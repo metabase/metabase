@@ -15,6 +15,7 @@
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
@@ -424,7 +425,9 @@
                ["PATCH" (request #(assoc % :method "PATCH")) #".*\bPATCH\b.*"]
                ["DELETE" (request #(assoc % :method "DELETE")) #".*\bDELETE\b.*"]
                ["a GraphQL mutation" (graphql "mutation M { a }")
-                "A GraphQL mutation or subscription can't cache its result. Rename anything else named so."]]]
+                (str "This query has the word mutation or subscription outside braces, so it counts as a write, which "
+                     "can't cache its result. If it only reads, rename the operation, variable, fragment or type with "
+                     "that name.")]]]
         (testing desc
           (create! (named action))
           (is (=? {:errors {:http_action.response.cache message}} (create! (with-cache action ttl) 400))))))))
@@ -678,6 +681,19 @@
       (mt/user-http-request :crowberto :put 200 path {:archived true})
       (is (=? {:id id :archived true :can_write true :status {:status string?}}
               (mt/user-http-request :crowberto :get 200 path))))))
+
+(deftest definitionless-action-broken-test
+  (mt/with-premium-features #{:data-apps}
+    (mt/with-model-cleanup [:model/Action]
+      (doseq [action-type ["http_action" "http_action_provider"]]
+        (testing (str "an action of type " action-type " whose row holds no definition is broken")
+          (let [id (t2/insert-returning-pk! :action {:type       action-type
+                                                     :name       (str "a" (mt/random-name))
+                                                     :entity_id  (u/generate-nano-id)
+                                                     :created_at [:now]
+                                                     :updated_at [:now]})]
+            (is (=? {:status {:status "broken" :reasons [(re-pattern (str ".*needs its " action-type ".*"))]}}
+                    (mt/user-http-request :crowberto :get 200 (str "action/" id))))))))))
 
 (deftest public-uuid-refused-test
   (mt/with-temporary-setting-values [enable-public-sharing true]

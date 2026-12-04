@@ -77,9 +77,10 @@
      :body    (merge {:message (ex-message e)} (api-error/response-data data))}))
 
 (defenterprise execute-http-action!
-  "Run the HTTP `action`, archived or not, which `request` names by `action-id`, its id or entity id, with `parameters`
-  and the body's `fresh` and `read` under the grant a data app's `request` gives, in place of the read check, since
-  only admins read HTTP actions. A result of an action that caches answers `X-Metabase-Result-Age`,
+  "Run the HTTP `action`, which `request` names by `action-id`, its id or entity id, with `parameters` and the body's
+  `fresh` and `read` under the grant a data app's `request` gives, in place of the read check, since only admins read
+  HTTP actions. The grant is checked first, so a caller without one gets a 403 for an archived action too; an archived
+  action is a 404. A result of an action that caches answers `X-Metabase-Result-Age`,
   `X-Metabase-Result-TTL` and `Cache-Status`. A user who calls more often than [[http-action-throttle]] allows gets a
   429 `too-many-requests` with a `Retry-After` header, and the call goes no further. An error of the call that says
   when to retry, `:retry-after`, gets the header too: a refusal of the user's upstream budget or of the action's hold,

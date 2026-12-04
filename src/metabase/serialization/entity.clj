@@ -108,6 +108,13 @@
   [defaults k v]
   (and (some? v) (not= v (get defaults k))))
 
+(defn as-exported
+  "`entity`, an entity of `model` as a file holds it, with only the keys the export writes of the row it loads: its
+  [[external-keys]] whose values are neither nil nor their column's default. Its nested children stay as they are."
+  [model entity]
+  (let [defaults (:defaults (serialization.spec/spec-of model))]
+    (into {} (filter (fn [[k v]] (exported? defaults k v))) (select-keys entity (external-keys model)))))
+
 (declare serialize-rows)
 
 (defn- serialize-children

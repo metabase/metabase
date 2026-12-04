@@ -388,6 +388,12 @@
       :http_action_provider.env.slack_api_url
       "github/create_issue" {:config github-config :env {:slack_api_url "x"}})))
 
+(deftest unknown-slot-message-test
+  (testing "a slot that the provider doesn't have is named as Data Studio names it"
+    (is (= {:http_action_provider.env.slack_api_url "The provider has no variable slot slack_api_url."}
+           (:errors (create! (template-action "github/create_issue" {:config github-config :env {:slack_api_url "x"}})
+                             400))))))
+
 (deftest loosening-refused-in-import-test
   (testing "an import is refused too"
     (is (=? {:status-code 400 :errors {:http_action_provider.parameters.title some?}}

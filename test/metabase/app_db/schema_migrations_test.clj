@@ -5931,3 +5931,58 @@
           (is (thrown? Exception (t2/count :metabot_prompt_snapshot)))
           (is (not (contains? (message) :system_prompt_hash)))
           (is (true? (:finished (message)))))))))
+
+(deftest http-action-rollback-deletes-http-actions-test
+  (testing "a rollback to before tors79 deletes the actions of an HTTP type, and keeps the other actions"
+    (impl/test-migrations ["tors79"] [migrate!]
+      (let [boundary       (with-open [conn (.getConnection (mdb/data-source))]
+                             (liquibase/with-liquibase [liquibase conn]
+                               (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+            insert-action! (fn [action]
+                             (t2/insert-returning-pk! :action (merge {:name       (mt/random-name)
+                                                                      :entity_id  (u/generate-nano-id)
+                                                                      :created_at [:now]
+                                                                      :updated_at [:now]}
+                                                                     action)))]
+        (migrate!)
+        (let [implicit-id     (insert-action! {:type "implicit"})
+              http-id         (insert-action! {:type        "http_action"
+                                               :http_action (json/encode {:request {:method "GET"
+                                                                                    :url    "https://crm.example.com/discounts"}})})
+              _               (insert-action! {:type                 "http_action_provider"
+                                               :http_action_provider (json/encode {:template "github/create_issue"
+                                                                                   :config   {:owner "metabase" :repo "support"}})})
+              user-id         (t2/insert-returning-pk! :core_user {:first_name  "Action"
+                                                                   :last_name   "Owner"
+                                                                   :email       "http-action-rollback-owner@metabase.com"
+                                                                   :password    "superstrong"
+                                                                   :entity_id   (u/generate-nano-id)
+                                                                   :date_joined [:now]})
+              dash-id         (t2/insert-returning-pk! :report_dashboard {:name       "Buttons"
+                                                                          :creator_id user-id
+                                                                          :parameters "[]"
+                                                                          :entity_id  (u/generate-nano-id)
+                                                                          :created_at [:now]
+                                                                          :updated_at [:now]})
+              insert-button!  (fn [action-id]
+                                (t2/insert-returning-pk! :report_dashboardcard {:dashboard_id           dash-id
+                                                                                :action_id              action-id
+                                                                                :parameter_mappings     "[]"
+                                                                                :visualization_settings "{}"
+                                                                                :entity_id              (u/generate-nano-id)
+                                                                                :size_x                 4
+                                                                                :size_y                 4
+                                                                                :row                    0
+                                                                                :col                    0
+                                                                                :created_at             [:now]
+                                                                                :updated_at             [:now]}))
+              http-button     (insert-button! http-id)
+              implicit-button (insert-button! implicit-id)]
+          (with-open [conn (.getConnection (mdb/data-source))]
+            (liquibase/with-liquibase [liquibase conn]
+              (rollback/rollback-to-deployment! conn liquibase boundary)))
+          (is (= {implicit-id "implicit"}
+                 (t2/select-fn->fn :id :type :action)))
+          (testing "with the dashboard buttons of the HTTP actions"
+            (is (= #{implicit-button}
+                   (t2/select-pks-set :report_dashboardcard :id [:in [http-button implicit-button]])))))))))

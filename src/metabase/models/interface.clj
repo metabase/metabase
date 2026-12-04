@@ -747,6 +747,21 @@
   [stored changes]
   (into {} (remove (fn [[k v]] (= (get stored k ::absent) v))) changes))
 
+(defn taken-name-ignoring-case
+  "The `:name` of the first of `rows`, those a write gives names, that, ignoring case, another of `rows` gives too or a
+  stored row with another `:id` has; nil when there is none. `named-ignoring-case`, called once, takes the lower-cased
+  names and returns the `:id` and `:name` of the stored rows with one of them. A row without a `:name`, an update that
+  keeps its name, is skipped."
+  [rows named-ignoring-case]
+  (let [lower  (comp u/lower-case-en :name)
+        named  (filter :name rows)
+        counts (frequencies (map lower named))
+        stored (group-by lower (named-ignoring-case (vec (keys counts))))]
+    (:name (u/seek (fn [row]
+                     (or (< 1 (counts (lower row)))
+                         (some #(not= (:id %) (:id row)) (stored (lower row)))))
+                   named))))
+
 (defn do-after-select
   "Do [[toucan2.tools.after-select]] stuff for row map `object` using methods for `modelable`."
   [modelable row-map]

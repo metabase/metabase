@@ -702,7 +702,7 @@ describe("getVisibleServerErrors", () => {
   const errors = {
     name: "An HTTP action named requestDiscount already exists.",
     "http_action.request.url":
-      "The scheme and host of the URL must be literal or come from env values.",
+      "The scheme and host of the URL must be literal or come from variables.",
     "http_action.secrets":
       "These placeholders aren't declared in secrets: {{secrets.x}}.",
   };

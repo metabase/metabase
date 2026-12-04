@@ -152,11 +152,15 @@
       (is (= [] (http-request/identity-setup-errors)))
       (testing "without the shared secret, what signing refuses with"
         (mt/with-temporary-setting-values [jwt-shared-secret nil]
-          (is (= [(:message (thrown #(http-request/sign-identity (identity-request :url "https://crm.acme.com/x"))))]
+          (is (= ["Sending the user's identity requires the JWT SSO secret, which isn't set."]
+                 [(:message (thrown #(http-request/sign-identity (identity-request :url "https://crm.acme.com/x"))))]
                  (http-request/identity-setup-errors)))))
       (testing "without the sso-jwt feature"
         (mt/with-premium-features #{}
-          (is (=? [#".*JWT authentication.*"] (http-request/identity-setup-errors)))))))
+          (is (= ["Sending the user's identity requires JWT SSO, which isn't available on your plan."]
+                 (http-request/identity-setup-errors)))))))
   (testing "without an origin allowed to receive identity"
     (with-identity-setup! []
-      (is (=? [#".*origin.*"] (http-request/identity-setup-errors))))))
+      (is (= [(str "No origin is allowed to receive the user's identity: add one to Origins that receive the identity, "
+                   "on the Secrets tab.")]
+             (http-request/identity-setup-errors))))))

@@ -194,6 +194,17 @@
                (is (=? {:status "successful" :outcome {:kind "pushed"}} (push!)))
                (is (= #{} (dirty-actions)))))))))))
 
+(deftest hand-written-omitted-keys-not-changed-test
+  (doseq [line ["archived: false\n" "description: null\n" "creator_id: rasta@metabase.com\n"]]
+    (remote-sync.tu/with-repository [url]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (mt/with-model-cleanup [:model/Action :model/RemoteSyncTask]
+          (remote-sync.tu/commit! url "main" {path (str line (str/replace @fixture-yaml #"description: .*\n" ""))})
+          (is (=? {:status "successful" :outcome {:kind "pulled" :count 1}} (import!)))
+          (testing (str "importing an HTTP action file holding `" (str/trim line) "`, which the export leaves out, "
+                        "leaves nothing to push")
+            (is (= #{} (dirty-actions)))))))))
+
 (defn- move-line-to-top
   "`text` with its `line` moved to the top."
   [text line]

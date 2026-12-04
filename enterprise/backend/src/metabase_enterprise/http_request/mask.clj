@@ -29,8 +29,9 @@
       (str/replace json-escaped "/" "\\/")])))
 
 (defn mask
-  "Replace every form of each of `secret-values` in the strings of `x`, which may be a string or nested maps and
-  vectors, with `***`. Blank secrets are skipped."
+  "Replace every form of each of `secret-values` in the strings and string keys of `x`, which may be a string or nested
+  maps and vectors, with `***`, and a number of `x` whose JSON text is one of those forms with the string `***`. Blank
+  secrets are skipped."
   [x secret-values]
   (let [needles (->> secret-values
                      (remove str/blank?)
@@ -61,10 +62,19 @@
                                                    e)
                                                  0 spans)]
                             (str (.append sb (subs s last-end)))))))
+        needle-set (set needles)
+        ;; a number that merely contains a secret's digits, such as an id, keeps its type
+        mask-number (fn [n]
+                      (if (contains? needle-set (json/encode n)) mask-text n))
+        ;; a keyword key is a name that Metabase or the admin gave, not the upstream; masking it could break the shape
+        ;; of the map
+        mask-key (fn [k]
+                   (if (string? k) (mask-string k) k))
         walk (fn walk [v]
                (cond
                  (string? v)     (mask-string v)
-                 (map? v)        (update-vals v walk)
+                 (number? v)     (mask-number v)
+                 (map? v)        (-> v (update-vals walk) (update-keys mask-key))
                  (sequential? v) (mapv walk v)
                  :else           v))]
     (if (seq needles) (walk x) x)))

@@ -14,6 +14,11 @@ databaseChangeLog:
                   type: ${text.type}
                   remarks: JSON definition of an action of type http_action
       rollback:
+        # The older release reads an action of these types as a data action with no definition. Their dashboard
+        # cards go with them through their foreign keys; the later changesets' rollbacks have already dropped the
+        # http_action_provider column and the data_app_allowed_action table.
+        - sql:
+            sql: DELETE FROM action WHERE type IN ('http_action', 'http_action_provider');
         - dropColumn:
             tableName: action
             columnName: http_action
