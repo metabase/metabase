@@ -1637,16 +1637,16 @@
 
 (deftest table-by-name-test
   (testing "GET /api/table/by-name returns the same Table as GET /api/table/:id"
-    (let [{:keys [schema name]} (t2/select-one :model/Table :id (mt/id :venues))]
+    (let [{table-schema :schema table-name :name} (t2/select-one :model/Table :id (mt/id :venues))]
       (is (= (mt/user-http-request :crowberto :get 200 (str "table/" (mt/id :venues)))
              (mt/user-http-request :crowberto :get 200 "table/by-name"
-                                   :db (:name (mt/db)) :schema schema :table name)))
+                                   :db (:name (mt/db)) :schema table-schema :table table-name)))
       (testing "an unknown name is a 404"
         (is (= "Not found."
                (mt/user-http-request :crowberto :get 404 "table/by-name"
-                                     :db (:name (mt/db)) :schema schema :table "NO_SUCH_TABLE"))))
+                                     :db (:name (mt/db)) :schema table-schema :table "NO_SUCH_TABLE"))))
       (testing "a db and a table are required"
-        (mt/user-http-request :crowberto :get 400 "table/by-name" :table name)
+        (mt/user-http-request :crowberto :get 400 "table/by-name" :table table-name)
         (mt/user-http-request :crowberto :get 400 "table/by-name" :db (:name (mt/db))))))
   (mt/with-temp [:model/Database {db-id :id}      {:name "by-name tables" :engine :h2 :details {}}
                  :model/Table    {schemaless :id} {:db_id db-id :schema nil :name "T"}
@@ -1663,9 +1663,50 @@
         (mt/user-http-request :rasta :put 403 "table/by-name" {:description "No"}
                               :db "by-name tables" :schema "S" :table "T")))))
 
+(deftest table-by-name-twins-test
+  (mt/with-temp [:model/Database {older-db :id}  {:name "by-name twin tables" :engine :h2 :details {}}
+                 :model/Database {newer-db :id}  {:name "by-name twin tables" :engine :h2 :details {}}
+                 :model/Table    {only-newer :id} {:db_id newer-db :schema "S" :name "ONLY_NEWER"}
+                 :model/Table    {older-t :id}   {:db_id older-db :schema "S" :name "T"}
+                 :model/Table    {newer-t :id}   {:db_id newer-db :schema "S" :name "T"}]
+    (testing "a Table name is looked up in every Database with the name, not only the oldest"
+      (is (=? {:id only-newer}
+              (mt/user-http-request :crowberto :get 200 "table/by-name"
+                                    :db "by-name twin tables" :schema "S" :table "ONLY_NEWER"))))
+    (testing "GET names the Table of the oldest Database when several Databases with the name have it"
+      (is (=? {:id older-t}
+              (mt/user-http-request :crowberto :get 200 "table/by-name"
+                                    :db "by-name twin tables" :schema "S" :table "T"))))
+    (testing "PUT refuses a name that several Tables the user can read share, and changes none of them"
+      (is (= "More than one Table has this name."
+             (mt/user-http-request :crowberto :put 409 "table/by-name" {:description "Ambiguous"}
+                                   :db "by-name twin tables" :schema "S" :table "T")))
+      (is (= #{nil} (t2/select-fn-set :description :model/Table :id [:in [older-t newer-t]]))))
+    (testing "a Table the user cannot read does not take the name from one they can"
+      (mt/with-no-data-perms-for-all-users!
+        (data-perms/set-database-permission! (perms-group/all-users) newer-db :perms/view-data :unrestricted)
+        (data-perms/set-database-permission! (perms-group/all-users) newer-db :perms/create-queries :query-builder)
+        (is (=? {:id newer-t}
+                (mt/user-http-request :rasta :get 200 "table/by-name"
+                                      :db "by-name twin tables" :schema "S" :table "T")))))))
+
+(deftest table-by-name-query-params-test
+  (testing "GET /api/table/by-name passes the query params of GET /api/table/:id on"
+    (let [{table-schema :schema table-name :name} (t2/select-one :model/Table :id (mt/id :venues))]
+      (is (= (mt/user-http-request :crowberto :get 200 (str "table/" (mt/id :venues))
+                                   :include_editable_data_model true)
+             (mt/user-http-request :crowberto :get 200 "table/by-name"
+                                   :db (:name (mt/db)) :schema table-schema :table table-name
+                                   :include_editable_data_model true)))
+      (testing "for a user who may read the Table but not edit its metadata"
+        (is (= (mt/user-http-request :rasta :get 403 (str "table/" (mt/id :venues)) :include_editable_data_model true)
+               (mt/user-http-request :rasta :get 403 "table/by-name"
+                                     :db (:name (mt/db)) :schema table-schema :table table-name
+                                     :include_editable_data_model true)))))))
+
 (deftest table-by-name-unreadable-test
-  (let [{:keys [schema name]} (t2/select-one :model/Table :id (mt/id :venues))
-        params                [:db (:name (mt/db)) :schema schema :table name]]
+  (let [{table-schema :schema table-name :name} (t2/select-one :model/Table :id (mt/id :venues))
+        params                                  [:db (:name (mt/db)) :schema table-schema :table table-name]]
     (testing "a Table the user cannot read is a 404 by name, as an unknown one is, so a name reveals nothing"
       (mt/with-no-data-perms-for-all-users!
         (is (= "Not found." (apply mt/user-http-request :rasta :get 404 "table/by-name" params)))
@@ -1678,7 +1719,8 @@
     (mt/with-temp [:model/Database {db-id :id}    {:name "by-name empty schema" :engine :h2 :details {}}
                    :model/Table    {empty-id :id} {:db_id db-id :schema "" :name "T"}]
       (is (=? {:id empty-id}
-              (mt/user-http-request :crowberto :get 200 "table/by-name" :db "by-name empty schema" :schema "" :table "T")))
+              (mt/user-http-request :crowberto :get 200 "table/by-name"
+                                    :db "by-name empty schema" :schema "" :table "T")))
       (is (=? {:id empty-id}
               (mt/user-http-request :crowberto :get 200 "table/by-name" :db "by-name empty schema" :table "T"))))))
 
@@ -1689,7 +1731,8 @@
                    :model/Table    {whitespace :id}    {:db_id db-id :schema " " :name "T"}
                    :model/Field    {field-id :id}      {:table_id whitespace :name "F" :base_type :type/Integer}]
       (is (=? {:id whitespace}
-              (mt/user-http-request :crowberto :get 200 "table/by-name" :db "by-name whitespace schema" :schema " " :table "T")))
+              (mt/user-http-request :crowberto :get 200 "table/by-name"
+                                    :db "by-name whitespace schema" :schema " " :table "T")))
       (is (=? {:id schemaless}
               (mt/user-http-request :crowberto :get 200 "table/by-name" :db "by-name whitespace schema" :table "T")))
       (is (=? {:id field-id}

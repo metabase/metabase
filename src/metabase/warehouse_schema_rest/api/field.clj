@@ -14,6 +14,7 @@
    [metabase.types.core :as types]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
+   [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.util.quick-task :as quick-task]
    [metabase.warehouse-schema-rest.db :as warehouse-schema-rest.db]
@@ -59,18 +60,18 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
-                      :metabase/validate-defendpoint-has-response-schema]}
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/by-name"
   "Get the Field named by `db`, its Database's name, `schema`, its Table's schema, left out or empty for none,
   `table`, its Table's name, and `field`, its name, repeated for a nested Field to name each of its ancestors, root
   first; as `GET /api/field/:id` does, taking its query params too. These are the names serialization and remote sync
-  name a Field by, and a Database name names the oldest Database with that name."
+  name a Field by. A name names only a Field the user can read; when several share it, the one of the oldest Database
+  with the name."
   {:scope api-scope/data-app}
   [_route-params
    {include-editable-data-model? :include_editable_data_model
     :as                          query-params} :- (into GetFieldQuery natural-keys/field-entries)]
-  (schema.field/get-field (natural-keys/field-id query-params)
+  (schema.field/get-field (natural-keys/field-id query-params false)
                           {:include-editable-data-model? include-editable-data-model?}))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
@@ -134,11 +135,12 @@
    [:settings           {:optional true} [:maybe ::lib.schema.visualization/visualization-settings]]
    [:json_unfolding     {:optional true} :boolean]])
 
-(defn- update-field!
-  "Update the Field with `id` from `body`, an `UpdateFieldBody`, returning what `PUT /api/field/:id` returns."
-  [id {coercion-strategy :coercion_strategy
-       json-unfolding    :json_unfolding
-       :as body}]
+(mu/defn- update-field!
+  "Update the Field with `id` from `body`, returning what `PUT /api/field/:id` returns."
+  [id :- ms/PositiveInt
+   {coercion-strategy :coercion_strategy
+    json-unfolding    :json_unfolding
+    :as body} :- UpdateFieldBody]
   (let [field          (api/write-check (warehouse-schema-rest.db/field id))
         effective-type (cond
                          (not (contains? body :coercion_strategy)) ((some-fn :effective_type :base_type) field)
@@ -197,11 +199,11 @@
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/by-name"
   "Update the Field named by `db`, `schema`, `table` and `field`, as `PUT /api/field/:id` does. See
-  `GET /api/field/by-name`."
+  `GET /api/field/by-name`. A 409 refuses a name that several Fields the user can read share."
   [_route-params
    query-params :- natural-keys/FieldQuery
    body :- UpdateFieldBody]
-  (update-field! (natural-keys/field-id query-params) body))
+  (update-field! (natural-keys/field-id query-params true) body))
 
 ;;; ------------------------------------------------- Field Metadata -------------------------------------------------
 

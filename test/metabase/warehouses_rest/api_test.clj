@@ -50,6 +50,8 @@
    [metabase.util.match :as match]
    [metabase.util.quick-task :as quick-task]
    [metabase.util.random :as u.random]
+   [metabase.warehouse-schema-rest.api.field]
+   [metabase.warehouse-schema-rest.api.table]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
    [metabase.warehouse-schema.models.field-values :as field-values]
    [metabase.warehouse-schema.table :as schema.table]
@@ -3490,11 +3492,6 @@
                (mt/user-http-request :crowberto :get 404 "database/by-name" :db "no such database"))))
       (testing "a name is required"
         (mt/user-http-request :crowberto :get 400 "database/by-name"))))
-  (testing "two Databases with one name resolve to the oldest, as in serialization"
-    (mt/with-temp [:model/Database {older :id} {:name "by-name twin" :engine :h2 :details {}}
-                   :model/Database _           {:name "by-name twin" :engine :h2 :details {}}]
-      (is (=? {:id older}
-              (mt/user-http-request :crowberto :get 200 "database/by-name" :db "by-name twin")))))
   (testing "PUT /api/database/by-name updates like PUT /api/database/:id"
     (mt/with-temp [:model/Database {db-id :id} {:name "by-name put" :engine :h2 :details {}}]
       (is (=? {:id db-id :description "Updated by name"}
@@ -3503,6 +3500,26 @@
       (is (= "Updated by name" (t2/select-one-fn :description :model/Database :id db-id)))
       (testing "and checks permissions"
         (mt/user-http-request :rasta :put 403 "database/by-name" {:description "No"} :db "by-name put")))))
+
+(deftest database-by-name-twins-test
+  (mt/with-temp [:model/Database {older :id} {:name "by-name twin" :engine :h2 :details {}}
+                 :model/Database {newer :id} {:name "by-name twin" :engine :h2 :details {}}]
+    (testing "GET names the oldest of the Databases with the name that the user can read"
+      (is (=? {:id older}
+              (mt/user-http-request :crowberto :get 200 "database/by-name" :db "by-name twin"))))
+    (testing "PUT refuses a name that several Databases the user can read share, and changes none of them"
+      (is (= "More than one Database has this name."
+             (mt/user-http-request :crowberto :put 409 "database/by-name" {:description "Ambiguous"}
+                                   :db "by-name twin")))
+      (is (= #{nil} (t2/select-fn-set :description :model/Database :id [:in [older newer]]))))
+    (testing "a Database the user cannot read does not take the name from one they can, so a name reveals nothing"
+      (mt/with-no-data-perms-for-all-users!
+        (data-perms/set-database-permission! (perms-group/all-users) newer :perms/view-data :unrestricted)
+        (data-perms/set-database-permission! (perms-group/all-users) newer :perms/create-queries :query-builder)
+        (is (=? {:id newer}
+                (mt/user-http-request :rasta :get 200 "database/by-name" :db "by-name twin")))
+        (is (= "You don't have permissions to do that."
+               (mt/user-http-request :rasta :put 403 "database/by-name" {:description "No"} :db "by-name twin")))))))
 
 (deftest database-by-name-schema-test
   (testing "GET /api/database/by-name/schema returns the Tables of a schema, like GET /api/database/:id/schema/:schema"
@@ -3515,8 +3532,25 @@
                        :model/Table    {table-id :id} {:db_id db-id :schema nil :name "SCHEMALESS"}]
           (is (=? [{:id table-id}]
                   (mt/user-http-request :crowberto :get 200 "database/by-name/schema" :db "by-name no schema")))))
+      (testing "takes the query params of GET /api/database/:id/schema/:schema"
+        (mt/with-temp [:model/Database {db-id :id}  {:name "by-name hidden" :engine :h2 :details {}}
+                       :model/Table    {hidden :id} {:db_id db-id :schema "S" :name "T" :data_layer :hidden}]
+          (is (= "Not found."
+                 (mt/user-http-request :crowberto :get 404 "database/by-name/schema" :db "by-name hidden" :schema "S")))
+          (is (=? [{:id hidden}]
+                  (mt/user-http-request :crowberto :get 200 "database/by-name/schema"
+                                        :db "by-name hidden" :schema "S" :include_hidden true)))))
       (testing "an unknown schema is a 404"
-        (mt/user-http-request :crowberto :get 404 "database/by-name/schema" :db db-name :schema "NO_SUCH_SCHEMA")))))
+        (mt/user-http-request :crowberto :get 404 "database/by-name/schema" :db db-name :schema "NO_SUCH_SCHEMA"))))
+  (testing "a schema of whitespace names that schema, not the Tables with no schema, as GET /api/table/by-name does"
+    (mt/with-temp [:model/Database {db-id :id}      {:name "by-name whitespace" :engine :h2 :details {}}
+                   :model/Table    _                {:db_id db-id :schema nil :name "SCHEMALESS"}]
+      (is (= "Not found."
+             (mt/user-http-request :crowberto :get 404 "database/by-name/schema" :db "by-name whitespace" :schema " ")))
+      (mt/with-temp [:model/Table {whitespace :id} {:db_id db-id :schema " " :name "WHITESPACE"}]
+        (is (=? [{:id whitespace}]
+                (mt/user-http-request :crowberto :get 200 "database/by-name/schema"
+                                      :db "by-name whitespace" :schema " ")))))))
 
 (deftest database-by-name-unreadable-test
   (let [db-name (:name (mt/db))
@@ -3538,7 +3572,7 @@
             (get-in [:paths path method :parameters]))))
 
 (deftest ^:parallel by-name-routes-document-their-query-params-test
-  (testing "the OpenAPI spec documents the query params of the by-name routes and of the /:id routes they share them with"
+  (testing "the OpenAPI spec documents the query params of the by-name routes and of GET /api/database/:id"
     (are [nmspace path method params] (= params (query-param-names nmspace path method))
       'metabase.warehouses-rest.api "/{id}" :get
       #{"include" "include_editable_data_model" "exclude_uneditable_details"}

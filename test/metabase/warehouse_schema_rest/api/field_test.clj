@@ -8,6 +8,7 @@
    [metabase.driver.mysql :as mysql]
    [metabase.driver.util :as driver.u]
    [metabase.permissions.data-permissions :as data-perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
@@ -1085,17 +1086,26 @@
 
 (deftest field-by-name-test
   (testing "GET /api/field/by-name returns the same Field as GET /api/field/:id"
-    (let [{:keys [schema name]} (t2/select-one :model/Table :id (mt/id :venues))
-          field-name            (t2/select-one-fn :name :model/Field :id (mt/id :venues :price))]
+    (let [{table-schema :schema table-name :name} (t2/select-one :model/Table :id (mt/id :venues))
+          field-name                              (t2/select-one-fn :name :model/Field :id (mt/id :venues :price))
+          params                                  [:db (:name (mt/db)) :schema table-schema :table table-name]]
       (is (= (mt/user-http-request :crowberto :get 200 (str "field/" (mt/id :venues :price)))
-             (mt/user-http-request :crowberto :get 200 "field/by-name"
-                                   :db (:name (mt/db)) :schema schema :table name :field field-name)))
+             (apply mt/user-http-request :crowberto :get 200 "field/by-name" :field field-name params)))
+      (testing "takes the query params of GET /api/field/:id"
+        (is (= (mt/user-http-request :crowberto :get 200 (str "field/" (mt/id :venues :price))
+                                     :include_editable_data_model true)
+               (apply mt/user-http-request :crowberto :get 200 "field/by-name" :field field-name
+                      :include_editable_data_model true params)))
+        (testing "for a user who may read the Field but not edit its metadata"
+          (is (= (mt/user-http-request :rasta :get 403 (str "field/" (mt/id :venues :price))
+                                       :include_editable_data_model true)
+                 (apply mt/user-http-request :rasta :get 403 "field/by-name" :field field-name
+                        :include_editable_data_model true params)))))
       (testing "an unknown name is a 404"
         (is (= "Not found."
-               (mt/user-http-request :crowberto :get 404 "field/by-name"
-                                     :db (:name (mt/db)) :schema schema :table name :field "NO_SUCH_FIELD"))))
+               (apply mt/user-http-request :crowberto :get 404 "field/by-name" :field "NO_SUCH_FIELD" params))))
       (testing "a field is required"
-        (mt/user-http-request :crowberto :get 400 "field/by-name" :db (:name (mt/db)) :schema schema :table name))))
+        (apply mt/user-http-request :crowberto :get 400 "field/by-name" params))))
   (mt/with-temp [:model/Database {db-id :id}     {:name "by-name fields" :engine :h2 :details {}}
                  :model/Table    {table-id :id}  {:db_id db-id :schema "S" :name "T"}
                  :model/Field    {parent-id :id} {:table_id table-id :name "address"}
@@ -1115,10 +1125,49 @@
         (mt/user-http-request :rasta :put 403 "field/by-name" {:description "No"}
                               :db "by-name fields" :schema "S" :table "T" :field "address")))))
 
+(deftest field-by-name-twins-test
+  (mt/with-temp [:model/Database {older-db :id}   {:name "by-name twin fields" :engine :h2 :details {}}
+                 :model/Database {newer-db :id}   {:name "by-name twin fields" :engine :h2 :details {}}
+                 :model/Table    {older-t :id}    {:db_id older-db :schema "S" :name "T"}
+                 :model/Table    {newer-t :id}    {:db_id newer-db :schema "S" :name "T"}
+                 :model/Field    {only-newer :id} {:table_id newer-t :name "ONLY_NEWER"}
+                 :model/Field    {older-f :id}    {:table_id older-t :name "F"}
+                 :model/Field    {newer-f :id}    {:table_id newer-t :name "F"}]
+    (let [params [:db "by-name twin fields" :schema "S" :table "T"]]
+      (testing "a Field name is looked up in every Database with the name, not only the oldest"
+        (is (=? {:id only-newer}
+                (apply mt/user-http-request :crowberto :get 200 "field/by-name" :field "ONLY_NEWER" params))))
+      (testing "GET names the Field of the oldest Database when several Databases with the name have it"
+        (is (=? {:id older-f}
+                (apply mt/user-http-request :crowberto :get 200 "field/by-name" :field "F" params))))
+      (testing "PUT refuses a name that several Fields the user can read share, and changes none of them"
+        (is (= "More than one Field has this name."
+               (apply mt/user-http-request :crowberto :put 409 "field/by-name" {:description "Ambiguous"}
+                      :field "F" params)))
+        (is (= #{nil} (t2/select-fn-set :description :model/Field :id [:in [older-f newer-f]]))))
+      (testing "a Field the user cannot read does not take the name from one they can"
+        (mt/with-no-data-perms-for-all-users!
+          (data-perms/set-database-permission! (perms-group/all-users) newer-db :perms/view-data :unrestricted)
+          (data-perms/set-database-permission! (perms-group/all-users) newer-db :perms/create-queries :query-builder)
+          (is (=? {:id newer-f}
+                  (apply mt/user-http-request :rasta :get 200 "field/by-name" :field "F" params))))))))
+
+(deftest field-by-name-defective-duplicate-test
+  (testing "a Field name never names a defective duplicate, which the live Field with the name replaced"
+    (mt/with-temp [:model/Database {db-id :id}    {:name "by-name defective fields" :engine :h2 :details {}}
+                   :model/Table    {table-id :id} {:db_id db-id :schema "S" :name "T"}
+                   :model/Field    _              {:table_id table-id :name "F" :active false
+                                                   :is_defective_duplicate true}
+                   :model/Field    {live-id :id}  {:table_id table-id :name "F"}]
+      (is (=? {:id live-id}
+              (mt/user-http-request :crowberto :get 200 "field/by-name"
+                                    :db "by-name defective fields" :schema "S" :table "T" :field "F"))))))
+
 (deftest field-by-name-unreadable-test
-  (let [{:keys [schema name]} (t2/select-one :model/Table :id (mt/id :venues))
-        field-name            (t2/select-one-fn :name :model/Field :id (mt/id :venues :price))
-        params                [:db (:name (mt/db)) :schema schema :table name :field field-name]]
+  (let [{table-schema :schema table-name :name} (t2/select-one :model/Table :id (mt/id :venues))
+        field-name                              (t2/select-one-fn :name :model/Field :id (mt/id :venues :price))
+        params                                  [:db (:name (mt/db)) :schema table-schema :table table-name
+                                                 :field field-name]]
     (testing "a Field the user cannot read is a 404 by name, as an unknown one is, so a name reveals nothing"
       (mt/with-no-data-perms-for-all-users!
         (is (= "Not found." (apply mt/user-http-request :rasta :get 404 "field/by-name" params)))

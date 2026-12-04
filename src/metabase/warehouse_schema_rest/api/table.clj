@@ -141,22 +141,21 @@
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case]}
 (api.macros/defendpoint :get "/by-name"
   ;; partial schema only
   :- [:map {:closed false}
       [:data_authority ::data-authority-read]]
   "Get the Table named by `db`, its Database's name, `schema`, its schema, left out or empty for none, and `table`, its
   name, as `GET /api/table/:id` does, taking its query params too. These are the names serialization and remote sync
-  name a Table by, and a Database name names the oldest Database with that name."
+  name a Table by. A name names only a Table the user can read; when several share it, the one of the oldest Database
+  with the name."
   {:scope api-scope/data-app}
   [_route-params
    query-params :- (into GetTableQuery natural-keys/table-entries)]
-  (fetch-table (natural-keys/table-id query-params) query-params))
+  (fetch-table (natural-keys/table-id query-params false) query-params))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case]}
 (api.macros/defendpoint :get "/:id"
   ;; partial schema only
   :- [:map {:closed false}
@@ -288,11 +287,12 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/by-name"
-  "Update the Table named by `db`, `schema` and `table`, as `PUT /api/table/:id` does. See `GET /api/table/by-name`."
+  "Update the Table named by `db`, `schema` and `table`, as `PUT /api/table/:id` does. See `GET /api/table/by-name`.
+  A 409 refuses a name that several Tables the user can read share."
   [_route-params
    query-params :- natural-keys/TableQuery
    body :- TableUpdateBodySingle]
-  (first (update-tables! [(natural-keys/table-id query-params)] body)))
+  (first (update-tables! [(natural-keys/table-id query-params true)] body)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen

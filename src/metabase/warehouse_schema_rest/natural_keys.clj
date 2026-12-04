@@ -1,25 +1,23 @@
 (ns metabase.warehouse-schema-rest.natural-keys
   "Tables and Fields named by their natural keys, the references serialization and remote sync name them by: a Table by
-  `[db-name schema table-name]` and a Field by `[db-name schema table-name & field-names]`, root Field first. A
-  Database name names the oldest Database with that name, as in serialization. A row the current user cannot read is
-  not found, as a row that does not exist is."
+  `[db-name schema table-name]` and a Field by `[db-name schema table-name & field-names]`, root Field first.
+
+  A name resolves among the rows the current user can read, so a row they cannot read is not found, as a row that does
+  not exist is. Routing destinations and defective duplicates have no name. When several rows have the name, as when
+  several Databases share one, a read names the row of the oldest Database, then the oldest row; a write refuses the
+  name."
   (:require
    [metabase.api.common :as api]
-   [metabase.models.interface :as mi]
-   [metabase.serialization.core :as serialization]
-   [metabase.serialization.resolve :as serialization.resolve]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
-   [metabase.warehouse-schema-rest.db :as warehouse-schema-rest.db]
-   [toucan2.core :as t2]))
-
-(set! *warn-on-reflection* true)
+   [metabase.warehouse-schema-rest.db :as warehouse-schema-rest.db]))
 
 ;; Plain `def`s rather than `mr/def`s: a registered query schema documents no params in the OpenAPI spec. A route
 ;; taking more params adds these entries to its own query schema with `into`.
 
 (def table-entries
   "The entries of the query params naming a Table: `db`, its Database's name; `schema`, its schema, which when left
-  out or empty names the Table with no schema or an empty one, never both there; and `table`, its name."
+  out or empty names the Table with no schema or an empty one; and `table`, its name."
   [[:db     ms/NonBlankString]
    [:schema {:optional true} [:maybe :string]]
    [:table  ms/NonBlankString]])
@@ -37,34 +35,48 @@
   "The query params naming a Field, and nothing else."
   (into [:map {:closed true}] field-entries))
 
-(defn- table-refs
-  "The refs of the Tables that `db`, `schema` and `table` may name: with no `schema` or an empty one, the Table with no
-  schema and the one with an empty schema, of which the unique index on Tables allows only one. A schema of whitespace
-  is a schema, as in serialization."
-  [db schema table]
-  (if (contains? #{nil ""} schema)
-    [[db nil table] [db "" table]]
-    [[db schema table]]))
+(defn- no-schema?
+  "Whether the `schema` query param names no schema: it is left out or empty. A schema of whitespace is a schema, as in
+  serialization."
+  [schema]
+  (contains? #{nil ""} schema))
 
-(defn- row-id-or-404
-  "The id of the row of `model` that one of `refs` names, with `fetch` a fn of an id returning its row, throwing a 404
-  when none does or when the current user cannot read it: a name is easy to guess, so a 403 would tell the user that
-  the row exists."
-  [model refs fetch]
-  (let [found (serialization.resolve/row-ids serialization/app-db-store model (set refs) {})
-        id    (some found refs)]
-    (api/check-404 (when (some-> id fetch (t2/hydrate :can_read) mi/can-read?) id))))
+(defn- in-parent-order
+  "`rows` ordered by the position in `parent-ids` of the parent their `parent-key` names, then oldest first."
+  [parent-ids parent-key rows]
+  (let [position (zipmap parent-ids (range))]
+    (sort-by (juxt (comp position parent-key) :id) rows)))
+
+(defn- tables
+  "The Tables that `db`, `schema` and `table` name, those of the oldest Database first."
+  [db schema table]
+  (when-let [database-ids (not-empty (warehouse-schema-rest.db/database-ids-named db))]
+    (in-parent-order database-ids
+                     :db_id
+                     (warehouse-schema-rest.db/tables-named database-ids (if (no-schema? schema) [nil ""] [schema]) table))))
+
+(defn- fields
+  "The Fields that `db`, `schema`, `table` and `field-names`, root first, name, those of the first of [[tables]] first."
+  [db schema table [root & nested]]
+  (reduce (fn [parents field-name]
+            (if (empty? parents)
+              (reduced [])
+              (let [parent-ids (mapv :id parents)]
+                (in-parent-order parent-ids
+                                 :parent_id
+                                 (warehouse-schema-rest.db/child-fields-named parent-ids field-name)))))
+          (when-let [table-ids (not-empty (mapv :id (tables db schema table)))]
+            (in-parent-order table-ids :table_id (warehouse-schema-rest.db/top-level-fields-named table-ids root)))
+          nested))
 
 (defn table-id
-  "The id of the Table that the query params `db`, `schema` and `table` name; throws a 404 when none does, or the
-  current user cannot read it."
-  [{:keys [db schema table]}]
-  (row-id-or-404 :model/Table (table-refs db schema table) warehouse-schema-rest.db/table))
+  "The id of the Table that the query params `db`, `schema` and `table` name. See [[api/read-check-named]] for `write?`
+  and what it throws."
+  [{:keys [db schema table]} write?]
+  (:id (api/read-check-named (tables db schema table) write? (tru "More than one Table has this name."))))
 
 (defn field-id
-  "The id of the Field that the query params `db`, `schema`, `table` and `field` name; throws a 404 when none does, or
-  the current user cannot read it."
-  [{:keys [db schema table field]}]
-  (row-id-or-404 :model/Field
-                 (mapv #(into % field) (table-refs db schema table))
-                 warehouse-schema-rest.db/field))
+  "The id of the Field that the query params `db`, `schema`, `table` and `field` name. See [[api/read-check-named]] for
+  `write?` and what it throws."
+  [{:keys [db schema table field]} write?]
+  (:id (api/read-check-named (fields db schema table field) write? (tru "More than one Field has this name."))))

@@ -24,8 +24,6 @@
    [metabase.request.core :as request]
    [metabase.sample-data.core :as sample-data]
    [metabase.secrets.core :as secret]
-   [metabase.serialization.core :as serialization]
-   [metabase.serialization.resolve :as serialization.resolve]
    [metabase.settings.core :as setting]
    [metabase.sync.core :as sync]
    [metabase.sync.schedules :as sync.schedules]
@@ -360,23 +358,13 @@
     :include-editable-data-model? include_editable_data_model
     :exclude-uneditable-details? exclude_uneditable_details}))
 
-(defn- visible-by-name?
-  "Whether the current user may know that `database` exists, when asking for it by name: they can read it, and, for a
-  routing destination, which a reader of its router can read too, they can also write it, as `GET /api/database/:id`
-  requires."
-  [database]
-  (let [database (t2/hydrate database :can_read :can_write)]
-    (and (mi/can-read? database)
-         (or (nil? (:router_database_id database))
-             (mi/can-write? database)))))
-
 (defn- database-id-by-name
-  "The id of the Database named `db-name`, the oldest one when several share the name, as serialization resolves it;
-  throws a 404 when none has it or when the current user may not know of it (see [[visible-by-name?]]): a name is easy
-  to guess, so a 403 would tell the user that the Database exists."
-  [db-name]
-  (let [id (get (serialization.resolve/row-ids serialization/app-db-store :model/Database #{db-name} {}) db-name)]
-    (api/check-404 (when (some-> id warehouses-rest.db/database visible-by-name?) id))))
+  "The id of the Database named `db-name` that is not a routing destination, which serialization never names. See
+  [[api/read-check-named]] for `write?` and what it throws."
+  [db-name write?]
+  (:id (api/read-check-named (warehouses-rest.db/databases-named db-name)
+                             write?
+                             (tru "More than one Database has this name."))))
 
 (def ^:private by-name-entry
   "The entry of the query param naming a Database by its name."
@@ -389,15 +377,14 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
-                      :metabase/validate-defendpoint-has-response-schema]}
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/by-name"
-  "Get the Database named `db`, as `GET /api/database/:id` does, taking its query params too. A name names the oldest
-  Database with that name, as in serialization and remote sync."
+  "Get the Database named `db`, as `GET /api/database/:id` does, taking its query params too. A name names only a
+  Database the user can read and never a routing destination, as in serialization; when several share it, the oldest."
   {:scope api-scope/data-app}
   [_route-params
    {:keys [db] :as query-params} :- (conj GetDatabaseQuery by-name-entry)]
-  (fetch-database (database-id-by-name db) query-params))
+  (fetch-database (database-id-by-name db false) query-params))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -951,12 +938,12 @@
    [:settings           {:optional true} [:maybe ::warehouses.schema/database.local-settings]]
    [:is_stub            {:optional true} [:maybe :boolean]]])
 
-(defn- update-database!
-  "Update the Database with `id` from `body`, an `UpdateDatabaseBody`, returning what `PUT /api/database/:id`
-  returns."
-  [id {:keys [name engine details write_data_details admin_details is_full_sync is_on_demand description caveats
-              points_of_interest schedules auto_run_queries refingerprint cache_ttl settings]
-       :as   body}]
+(mu/defn- update-database!
+  "Update the Database with `id` from `body`, returning what `PUT /api/database/:id` returns."
+  [id :- ms/PositiveInt
+   {:keys [name engine details write_data_details admin_details is_full_sync is_on_demand description caveats
+           points_of_interest schedules auto_run_queries refingerprint cache_ttl settings]
+    :as   body} :- UpdateDatabaseBody]
   (when (true? (:is_stub body))
     (throw (ex-info (tru "is_stub may not be set via the API")
                     {:status-code 400})))
@@ -1096,12 +1083,12 @@
 ;;
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :put "/by-name"
-  "Update the Database named `db`, as `PUT /api/database/:id` does. A name names the oldest Database with that name, as
-  in serialization and remote sync."
+  "Update the Database named `db`, as `PUT /api/database/:id` does. See `GET /api/database/by-name`. A 409 refuses a
+  name that several Databases the user can read share."
   [_route-params
    {:keys [db]} :- ByNameQuery
    body :- UpdateDatabaseBody]
-  (update-database! (database-id-by-name db) body))
+  (update-database! (database-id-by-name db true) body))
 
 ;;; -------------------------------------------- DELETE /api/database/:id --------------------------------------------
 
@@ -1274,14 +1261,14 @@
    [:include_measures            {:optional true} [:maybe :boolean]]])
 
 (defn- schema-tables
-  "The Tables of the Database with `db-id` whose schema is `schema`, or no schema or an empty one when `schema` is
-  blank, as `GET /api/database/:id/schema/` returns them; throws a 404 when there are none."
-  [db-id {:keys [schema include_hidden include_editable_data_model can-query include_measures]}]
+  "The Tables of the Database with `db-id` whose schema is `schema`, or no schema or an empty one when `no-schema?`
+  holds for `schema`, as `GET /api/database/:id/schema/` returns them; throws a 404 when there are none."
+  [db-id {:keys [schema include_hidden include_editable_data_model can-query include_measures]} no-schema?]
   (let [opts {:include-hidden?              include_hidden
               :include-editable-data-model? include_editable_data_model
               :can-query?                   can-query
               :include-measures?            include_measures}]
-    (api/check-404 (seq (if (str/blank? schema)
+    (api/check-404 (seq (if (no-schema? schema)
                           (concat (schema.table/schema-tables-list db-id nil opts)
                                   (schema.table/schema-tables-list db-id "" opts))
                           (schema.table/schema-tables-list db-id schema opts))))))
@@ -1343,7 +1330,7 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    query-params :- SchemaTablesQuery]
-  (schema-tables id query-params))
+  (schema-tables id query-params str/blank?))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -1351,16 +1338,16 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
-                      :metabase/validate-defendpoint-has-response-schema]}
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/by-name/schema"
   "Return the Tables of the Database named `db` whose schema is `schema`, as `GET /api/database/:id/schema/` does,
-  taking its query params too: no `schema`, or an empty one, names the Tables with no schema. A name names the oldest
-  Database with that name, as in serialization and remote sync."
+  taking its query params too. No `schema`, or an empty one, names the Tables with no schema; unlike by id, a schema
+  of whitespace is a schema, as in `GET /api/table/by-name` and serialization. See `GET /api/database/by-name` for
+  which Database a name names."
   {:scope api-scope/data-app}
   [_route-params
    {:keys [db] :as query-params} :- (conj SchemaTablesQuery by-name-entry)]
-  (schema-tables (database-id-by-name db) query-params))
+  (schema-tables (database-id-by-name db false) query-params #(contains? #{nil ""} %)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
