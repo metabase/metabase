@@ -97,3 +97,20 @@
     (is (= single (partition-reads)))
     (is (< (t2/with-call-count [calls] (read-all) (calls))
            (t2/with-call-count [calls] (partition-reads) (calls))))))
+
+(deftest models-on-tables-partitioned-read-test
+  (testing "models on more tables than one statement takes come back by ascending id, as from one statement"
+    (let [mp       (mt/metadata-provider)
+          model-on (fn [table-key]
+                     {:type          :model
+                      :database_id   (mt/id)
+                      :table_id      (mt/id table-key)
+                      :dataset_query (lib/query mp (lib.metadata/table mp (mt/id table-key)))})]
+      ;; the first model is on the last table, so the partitions return it after the others
+      (mt/with-temp [:model/Card {id-1 :id} (model-on :venues)
+                     :model/Card {id-2 :id} (model-on :checkins)
+                     :model/Card {id-3 :id} (model-on :categories)]
+        (let [table-ids [(mt/id :checkins) (mt/id :categories) (mt/id :venues)]
+              read-ids  #(filterv #{id-1 id-2 id-3} (map :id (metabot.db/models-on-tables table-ids)))]
+          (is (= [id-1 id-2 id-3] (read-ids)))
+          (is (= [id-1 id-2 id-3] (mt/with-partition-size 2 (read-ids)))))))))

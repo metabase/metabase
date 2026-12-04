@@ -1623,3 +1623,56 @@
               (is (= {:source_unavailable true}
                      (select-keys metric metric-source-keys))
                   "the source is explicitly marked unavailable"))))))))
+
+(defn- searched-metric-sources
+  "The metric source fields of each search result for `term` with an id among `metric-ids`, by id."
+  [term metric-ids]
+  (into {}
+        (keep (fn [{:keys [id type] :as result}]
+                (when (and (= "metric" type) (contains? (set metric-ids) id))
+                  [id (select-keys result metric-source-keys)])))
+        (search/search {:term-queries [term]})))
+
+(deftest enrich-with-metric-sources-offers-a-model-to-a-view-only-user-test
+  (testing "A table metric whose table the user can view but not query is offered on a readable model on that table"
+    (search.tu/with-temp-index-table
+      (mt/with-model-cleanup [:model/Card]
+        (let [mp           (mt/metadata-provider)
+              venues-q     (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+              card-row     (fn [card-name card-type query]
+                             {:name                   card-name
+                              :type                   card-type
+                              :creator_id             (mt/user->id :crowberto)
+                              :database_id            (mt/id)
+                              :display                :table
+                              :visualization_settings {}
+                              :dataset_query          query})
+              [{model-id :id model-eid :entity_id} {metric-id :id} {multi-id :id}]
+              (mt/with-test-user :crowberto
+                (card/create-cards! [(card-row "ViewOnly Venues model" :model venues-q)
+                                     (card-row "ViewOnly Venues count" :metric (lib/aggregate venues-q (lib/count)))
+                                     (card-row "ViewOnly Venues multi-stage count" :metric
+                                               (-> venues-q lib/append-stage (lib/aggregate (lib/count))))]))
+              model-fields {:source_card_id                 model-id
+                            :source_card_name               "ViewOnly Venues model"
+                            :source_card_portable_entity_id model-eid}]
+          (testing "with view-data and no create-queries"
+            (mt/with-no-data-perms-for-all-users!
+              (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+              (mt/with-test-user :rasta
+                (is (= {metric-id model-fields
+                        multi-id  {:source_unavailable true}}
+                       (searched-metric-sources "ViewOnly Venues" [metric-id multi-id]))
+                    "the single-stage metric gets the model; a multi-stage metric needs the bare table"))))
+          (testing "with the table blocked, the readable model is not offered"
+            (mt/with-no-data-perms-for-all-users!
+              (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+              (perms/set-table-permission! (perms-group/all-users) (mt/id :venues) :perms/view-data :blocked)
+              (mt/with-test-user :rasta
+                (is (= {metric-id {:source_unavailable true}}
+                       (searched-metric-sources "ViewOnly Venues count" [metric-id]))))))
+          (testing "an admin keeps the base table"
+            (mt/with-test-user :crowberto
+              (is (= (mt/id :venues)
+                     (get-in (searched-metric-sources "ViewOnly Venues count" [metric-id])
+                             [metric-id :base_table_id]))))))))))

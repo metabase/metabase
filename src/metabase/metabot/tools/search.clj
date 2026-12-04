@@ -179,7 +179,8 @@
 
   Return base-table fields, source-card fields, or `:source_unavailable`, as selected by
   [[metabase.metabot.tools.util/metric-required-source]]. Check table query access or card read access separately
-  from access to the metric itself.
+  from access to the metric itself. A single-stage metric on a table the user cannot query gets the source-card
+  fields of a model from [[metabase.metabot.tools.util/table-metric-models]] instead.
 
   Requires `:database_name` on each result (see [[enrich-with-database-engines]]) to build portable FKs.
   Query count is fixed per search call, except that a multi-stage metric defined on a card also reads the cards it is
@@ -211,13 +212,24 @@
                         (into {}
                               (comp (filter mi/can-query?)
                                     (map (juxt :id #(select-keys % [:id :schema :name]))))
-                              (t2/hydrate (metabot.db/table-schema-rows table-ids) :can_query)))]
+                              (t2/hydrate (metabot.db/table-schema-rows table-ids) :can_query)))
+        ;; A single-stage metric on a table the user cannot query still runs on a readable model on that table.
+        metric-id->model-table-id (into {}
+                                        (keep (fn [[metric-id r]]
+                                                (when (and (= :table (:kind r))
+                                                           (:table-id r)
+                                                           (not (:bare-table-only? r))
+                                                           (not (contains? table-id->row (:table-id r))))
+                                                  [metric-id (:table-id r)])))
+                                        metric-id->required)
+        table-id->model (metabot.tools.u/table-metric-models (vals metric-id->model-table-id))]
     (cond->> results
       (seq metric-ids)
       (mapv (fn [{:keys [id type database_name] :as result}]
               (if (= "metric" type)
                 (merge result (metabot.tools.u/metric-source-fields
-                               {:source-card   (get source-card-id->row (get metric-id->source-card-id id))
+                               {:source-card   (or (get source-card-id->row (get metric-id->source-card-id id))
+                                                   (get table-id->model (get metric-id->model-table-id id)))
                                 :source-table  (get table-id->row (get metric-id->table-id id))
                                 :database-name database_name}))
                 result))))))

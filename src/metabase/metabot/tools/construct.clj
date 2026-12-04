@@ -965,10 +965,11 @@
 ;;; ---------------------------------------- Result columns ----------------------------------------
 
 (defn- result-columns-for-query
-  "Generate result columns from a MBQL 5 query for LLM consumption."
+  "Generate result columns from a MBQL 5 query for LLM consumption, without the columns that the current user may not
+  see, such as the columns that a sandbox hides ([[entity-details/permission-filter-columns]])."
   [mbql5-query metadata-provider]
   (let [query (lib/query metadata-provider mbql5-query)
-        cols  (lib/returned-columns query)]
+        cols  (entity-details/permission-filter-columns (lib/returned-columns query))]
     (tools.u/->result-columns query cols)))
 
 ;;; ---------------------------------------- Query execution ----------------------------------------
@@ -998,6 +999,134 @@
                        causes)
                  (and (not (input-error-data? data))
                       (some #(contains? (ex-data %) :toucan2/context-trace) causes)))))))))
+
+(def ^:private preprocessing-message-limit 300)
+
+(defn- preprocessing-rejection-message
+  [cause]
+  (if (contains? #{:invalid-query :unsupported-feature} (:type (ex-data cause)))
+    (quoting/quoted (u/truncate (or (ex-message cause) "Invalid query.") preprocessing-message-limit))
+    (when (instance? clojure.lang.ExceptionInfo cause)
+      (case (ex-message cause)
+        "Incompatible metric"
+        (str "A metric is incompatible with this query stage. Use a metric that applies to the stage's "
+             "source table and columns.")
+
+        "Failed to replace metric"
+        (str "Metabase could not expand a metric reference. Check that it is in an aggregation and applies "
+             "to this stage's source.")
+
+        nil))))
+
+(defn- preprocessing-rejection
+  "The sentence that says why the query processor rejects a query, when `e` is that rejection, or nil.
+
+  A rejection is a known error of one preprocessing middleware. A permission, app-DB or warehouse failure is not one,
+  and nor is an error that the query processor does not know, such as a full connection pool."
+  [e]
+  (when (and (= :qp (:type (ex-data e)))
+             (:fn (ex-data e))
+             (not-any? #(or (= 403 (:status-code (ex-data %)))
+                            (instance? SQLException %)
+                            (contains? (ex-data %) :toucan2/context-trace))
+                       (u/full-exception-chain e)))
+    (preprocessing-rejection-message (ex-cause e))))
+
+;;; ----- a saved question, model or metric that the user cannot run ----------------------------
+
+(defn- card-source-not-runnable!
+  "Reject the query: the current user can read `card`, but not the data or the saved questions under it."
+  [card]
+  (throw (ex-info (format (str "You can open %s, but you do not have access to the data or the saved questions "
+                               "under it, so no query on it can run.")
+                          (quoting/quoted (:name card)))
+                  {:agent-error? true
+                   :status-code  403
+                   :error        :card-source-not-runnable})))
+
+(defn- card-preprocessing-failed!
+  "Reject the query: the query processor cannot prepare the query of `card`, so no query on it can run.
+
+  `cause` stays out of the message. It can name a table that the current user cannot view."
+  [card cause]
+  (throw (ex-info (format "Metabase cannot prepare the query of %s, so no query on it can run."
+                          (quoting/quoted (:name card)))
+                  {:agent-error? true
+                   :status-code  400
+                   :error        :card-source-preprocessing-failed}
+                  cause)))
+
+(defn- card-runnable?
+  "Whether the query processor lets the current user run a query on `card`.
+
+  Throws [[card-preprocessing-failed!]] when the query processor rejects the query of `card`. Rethrows a failure
+  that is neither that rejection nor a permission refusal."
+  [card]
+  (let [mp (lib-be/application-database-metadata-provider (:database_id card))]
+    (try
+      (shared.content-store/card-sources-accessible? (lib/query mp (lib.metadata/card mp (:id card))))
+      (catch Exception e
+        ;; Fail closed: nothing here lets the build go on. An app-DB failure stays an internal error, and a
+        ;; permission failure is a denial. Only a rejection that `check-query-preprocessing!` also knows says that the
+        ;; card is broken: any other failure, such as a full connection pool while a native sandbox card loads its
+        ;; metadata, stays an internal error. The permission check after preprocessing refuses an audit card with an
+        ;; unwrapped `:invalid-query` or `:disabled-feature` error, and a card over an inactive table with a bare
+        ;; `Exception`.
+        (cond
+          (database-error? e)                                                (throw e)
+          (some #(= 403 (:status-code (ex-data %))) (u/full-exception-chain e)) false
+          (or (preprocessing-rejection e)
+              (contains? #{:invalid-query :disabled-feature} (:type (ex-data e)))
+              (= Exception (class e)))                                       (card-preprocessing-failed! card e)
+          :else                                                              (throw e))))))
+
+(defn- metric-runnable-on-card?
+  "Whether the query processor lets the current user run `metric` as the aggregation of a stage on `card`."
+  [card metric]
+  (let [mp (lib-be/application-database-metadata-provider (:database_id card))]
+    ;; nil for a card that is not a metric, or that is in another database
+    (when-let [metric-metadata (lib.metadata/metric mp (:id metric))]
+      (try
+        (shared.content-store/card-sources-accessible?
+         (lib/aggregate (lib/query mp (lib.metadata/card mp (:id card))) metric-metadata))
+        (catch Exception e
+          ;; The metric already failed alone, so any other failure, such as an incompatible metric, keeps that refusal.
+          (if (database-error? e) (throw e) false))))))
+
+(defn- stage-source-refs-by-metric-ref
+  "A map from each metric ref in a stage of `parsed-query` to the `source-card:` refs of the stages that reference it.
+
+  A stage that reads no Card gives nil. The stages of a join are their own stages."
+  [parsed-query]
+  (reduce (fn [acc stage]
+            (reduce #(update %1 %2 (fnil conj #{}) (get stage "source-card"))
+                    acc
+                    (portable-metric-refs (dissoc stage "joins"))))
+          {}
+          (sequence (comp (filter map?) (mapcat #(get % "stages")) (filter map?))
+                    (tree-seq coll? seq parsed-query))))
+
+(defn- check-card-sources-runnable!
+  "Reject `parsed-query` when the current user cannot run a query on a Card it reads, as a source or as a metric.
+
+  The query processor refuses such a query, and repair's errors would name the Card's columns. A Card that is missing
+  or that the user cannot read is left to resolve's own answer.
+
+  A metric that the user cannot run alone passes when it runs on the source Card of every stage that references it:
+  the query processor lets a view-data user apply a table metric to a model on that table."
+  [parsed-query]
+  (let [refs           (distinct (concat (source-card-refs parsed-query) (portable-metric-refs parsed-query)))
+        card-by-ref    (readable-cards-by-ref refs)
+        metric-sources (stage-source-refs-by-metric-ref parsed-query)
+        runnable?      (fn [ref card]
+                         (or (card-runnable? card)
+                             (when-let [sources (seq (get metric-sources ref))]
+                               (every? #(some-> % card-by-ref (metric-runnable-on-card? card)) sources))))]
+    (when-let [card (some (fn [ref]
+                            (when-let [card (card-by-ref ref)]
+                              (when-not (runnable? ref card) card)))
+                          refs)]
+      (card-source-not-runnable! card))))
 
 (defn- has-valid-trailing-clause?
   "Return whether a stage has a nonempty trailing clause with a valid portable structure."
@@ -1337,7 +1466,8 @@
         ;; Permission checks happen before repair/resolve so the metadata-provider-backed pipeline
         ;; never inspects table/card metadata that the current user cannot use.
         checked     (check-source-table-query-permissions! mp parsed)
-        _curated    (check-curated-portable-sources! mp parsed checked)]
+        _curated    (check-curated-portable-sources! mp parsed checked)
+        _cards      (check-card-sources-runnable! parsed)]
     ;; Relay query-input errors while preserving database and permission failures.
     (try
       (let [;; Repair's mini-resolve lookups are best-effort - a failure is logged at debug and the
@@ -1403,44 +1533,19 @@
     (ex-info (str (ex-message e) "\n" hint) (ex-data e) e)
     e))
 
-(def ^:private preprocessing-message-limit 300)
-
-(defn- preprocessing-rejection-message
-  [cause]
-  (if (contains? #{:invalid-query :unsupported-feature} (:type (ex-data cause)))
-    (quoting/quoted (u/truncate (or (ex-message cause) "Invalid query.") preprocessing-message-limit))
-    (when (instance? clojure.lang.ExceptionInfo cause)
-      (case (ex-message cause)
-        "Incompatible metric"
-        (str "A metric is incompatible with this query stage. Use a metric that applies to the stage's "
-             "source table and columns.")
-
-        "Failed to replace metric"
-        (str "Metabase could not expand a metric reference. Check that it is in an aggregation and applies "
-             "to this stage's source.")
-
-        nil))))
-
 (defn- check-query-preprocessing!
   [query]
   (try
     (qp/preprocess query)
     (catch Throwable e
-      (let [chain   (u/full-exception-chain e)
-            message (preprocessing-rejection-message (ex-cause e))]
-        (if (and (= :qp (:type (ex-data e)))
-                 (:fn (ex-data e))
-                 message
-                 (not-any? #(or (= 403 (:status-code (ex-data %)))
-                                (instance? java.sql.SQLException %)
-                                (contains? (ex-data %) :toucan2/context-trace)) chain))
-          (throw (ex-info (str "Metabase could not prepare this query to run: "
-                               message)
-                          {:agent-error? true
-                           :error        :query-preprocessing-failed
-                           :status-code  400}
-                          e))
-          (log/warn e "Could not preprocess the constructed Metabot query"))))))
+      (if-let [message (preprocessing-rejection e)]
+        (throw (ex-info (str "Metabase could not prepare this query to run: "
+                             message)
+                        {:agent-error? true
+                         :error        :query-preprocessing-failed
+                         :status-code  400}
+                        e))
+        (log/warn e "Could not preprocess the constructed Metabot query")))))
 
 (defn execute-representations-query
   "Run `external-query` through the representations pipeline. See
