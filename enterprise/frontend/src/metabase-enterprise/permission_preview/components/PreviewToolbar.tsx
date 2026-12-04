@@ -11,6 +11,7 @@ import {
 } from "metabase/ui";
 
 import { AddressBox } from "./AddressBox";
+import { DelayedContent } from "./DelayedContent";
 import { GroupPreviewInfo } from "./GroupPreviewInfo";
 import S from "./PreviewToolbar.module.css";
 import { PreviewedUserName } from "./PreviewedUserName";
@@ -66,7 +67,11 @@ export function PreviewToolbar({
         <Flex align="center" gap="sm">
           <Icon name="eye" c="inherit" />
           <Text fw="bold" c="inherit">
-            {isStarted ? getSentence(target) : t`Starting the preview…`}
+            {isStarted ? (
+              getSentence(target)
+            ) : (
+              <DelayedContent>{t`Starting the preview…`}</DelayedContent>
+            )}
           </Text>
         </Flex>
         <Tooltip

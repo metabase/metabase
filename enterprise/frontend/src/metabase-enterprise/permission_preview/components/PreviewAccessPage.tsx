@@ -38,6 +38,7 @@ import {
 } from "../utils/preview-url";
 
 import { AttributeBar } from "./AttributeBar";
+import { DelayedContent } from "./DelayedContent";
 import { ExplainAccess } from "./ExplainAccess/ExplainAccess";
 import { PreviewEnded } from "./PreviewEnded";
 import { PreviewFrame } from "./PreviewFrame";
@@ -369,6 +370,8 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
           )}
           {isLoading && (
             <FrameLoading
+              // Each new frame waits again before its loader shows
+              key={`loading:${frameKey}`}
               text={session ? t`Loading ${name}'s view…` : t`Loading…`}
             />
           )}
@@ -402,8 +405,10 @@ function FrameLoading({ text }: { text: string }) {
       bg="background_page-primary"
       style={{ zIndex: 1 }}
     >
-      <Loader />
-      <Text c="text-secondary">{text}</Text>
+      <DelayedContent>
+        <Loader />
+        <Text c="text-secondary">{text}</Text>
+      </DelayedContent>
     </Flex>
   );
 }

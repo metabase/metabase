@@ -36,6 +36,7 @@ import {
   createMockUser,
 } from "metabase-types/api/mocks";
 
+import { LOADER_DELAY_MS } from "./DelayedContent";
 import {
   createAnswer,
   createSandbox,
@@ -337,10 +338,13 @@ describe("PreviewAccessPage", () => {
     await waitFor(() =>
       expect(startedBodies()).toEqual([JSON.stringify({ user_id: 2 })]),
     );
-    expect(
-      await screen.findByRole("status", { name: "Previewing as" }),
-    ).toHaveTextContent("Starting the preview…");
-    expect(screen.getByText("Loading…")).toBeVisible();
+    const toolbar = await screen.findByRole("status", {
+      name: "Previewing as",
+    });
+    await waitFor(() =>
+      expect(toolbar).toHaveTextContent("Starting the preview…"),
+    );
+    expect(await screen.findByText("Loading…")).toBeVisible();
     expect(screen.queryByTitle(/^What .* sees$/)).not.toBeInTheDocument();
     const explainButton = screen.getByRole("button", {
       name: "Explain access",
@@ -849,6 +853,67 @@ describe("PreviewAccessPage", () => {
         OWN_ORIGIN,
       );
       expect(startedBodies()).toHaveLength(1);
+    });
+  });
+
+  describe("the loader's delay", () => {
+    const lightModeMatchMedia = window.matchMedia;
+
+    afterEach(() => {
+      jest.useRealTimers();
+      window.matchMedia = lightModeMatchMedia;
+    });
+
+    it("shows neither 'Starting the preview…' nor 'Loading…' for the first 100ms after a pick", async () => {
+      jest.useFakeTimers();
+      const user = userEvent.setup({
+        advanceTimers: jest.advanceTimersByTime,
+      });
+      const { releaseStart } = setup({ holdStart: true });
+
+      await user.click(await screen.findByText("Sandy Sales"));
+      const toolbar = screen.getByRole("status", { name: "Previewing as" });
+      expect(toolbar).not.toHaveTextContent("Starting the preview…");
+      expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+
+      act(() => jest.advanceTimersByTime(LOADER_DELAY_MS - 1));
+      expect(toolbar).not.toHaveTextContent("Starting the preview…");
+      expect(screen.queryByText("Loading…")).not.toBeInTheDocument();
+
+      act(() => jest.advanceTimersByTime(1));
+      expect(toolbar).toHaveTextContent("Starting the preview…");
+      expect(screen.getByText("Loading…")).toBeInTheDocument();
+      releaseStart();
+      await getFrame("Sandy Sales");
+    });
+
+    it("waits 100ms again before the loader of the frame that a switch to dark mode loads", async () => {
+      const { switchToDark } = mockSystemColorScheme();
+      jest.useFakeTimers();
+      const user = userEvent.setup({
+        advanceTimers: jest.advanceTimersByTime,
+      });
+      setup();
+      await user.click(await screen.findByText("Sandy Sales"));
+      await getFrame("Sandy Sales");
+      expect(
+        await screen.findByText("Loading Sandy Sales's view…"),
+      ).toBeInTheDocument();
+
+      switchToDark();
+      expect(
+        screen.queryByText("Loading Sandy Sales's view…"),
+      ).not.toBeInTheDocument();
+
+      act(() => jest.advanceTimersByTime(LOADER_DELAY_MS - 1));
+      expect(
+        screen.queryByText("Loading Sandy Sales's view…"),
+      ).not.toBeInTheDocument();
+
+      act(() => jest.advanceTimersByTime(1));
+      expect(
+        screen.getByText("Loading Sandy Sales's view…"),
+      ).toBeInTheDocument();
     });
   });
 
