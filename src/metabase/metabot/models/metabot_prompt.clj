@@ -29,44 +29,66 @@
   [prompt]
   (let [changes (t2/changes prompt)]
     (when (and (contains? changes :model) (not (contains? changes :card_id)))
-      (throw (ex-info (tru "The model of a suggested prompt follows the type of its Card; change the Card instead.") {:status-code 400})))
+      (throw (ex-info (tru "The model of a suggested prompt is set from its Card; set its Card instead.")
+                      {:status-code 400})))
     prompt))
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
 (defn- card-types-of
-  "The map from the ID of each Card of `rows` to its type; the foreign key on `card_id` refuses a row without a Card."
-  [rows]
-  (let [card-ids (into [] (comp (map :card_id) (distinct)) rows)]
+  "The map from each of `card-ids` that names a Card to that Card's type; a nil or missing Card has no entry."
+  [card-ids]
+  (let [card-ids (into [] (comp (keep identity) (distinct)) card-ids)]
     (if (seq card-ids) (metabot.db/card-types card-ids) {})))
 
-(defn- add-prompt-models
-  "The MetabotPrompt `rows`, each with the type of its Card as its model."
+(defn- check-prompt-cards
+  "Throws a 400 unless every MetabotPrompt of `rows` satisfies these rules:
+
+  - its Card is of the default worktree, since every worktree shares the prompts"
   [rows]
-  (let [card-types (card-types-of rows)]
+  (when-let [card-ids (seq (keep :card_id rows))]
+    (when-not (metabot.db/default-worktree-cards-exist? card-ids)
+      (throw (ex-info (tru "A suggested prompt can only use an existing Card of the default worktree.")
+                      {:status-code 400})))))
+
+(defn- add-prompt-models
+  "The MetabotPrompt `rows`, each with the type of its Card as its model, after [[check-prompt-cards]]."
+  [rows]
+  (check-prompt-cards rows)
+  (let [card-types (card-types-of (map :card_id rows))]
     (mapv #(assoc % :model (card-types (:card_id %))) rows)))
 
 (mu/defn create-metabot-prompts! :- [:sequential ::metabot.schema/metabot-prompt]
   "Insert the MetabotPrompt `rows`, each with the type of its Card as its model, in one transaction and return the
-  inserted prompts, a row without an existing Card failing on the foreign key."
+  inserted prompts.
+  Throws a 400 when the Card of a row does not exist or is not of the default worktree."
   [rows :- [:sequential ::metabot.schema/metabot-prompt.create]]
   (mdb/create-batched! :model/MetabotPrompt rows {:before-create add-prompt-models}))
 
 (defn- prepare-prompt-updates
-  "The `rows` of the prompts of `id->stored`, the id of a MetabotPrompt and the columns to set, the model of a prompt
-  whose Card changes set to the type of the new Card."
+  "The `rows` of the prompts of `id->stored`, each with the model [[update-metabot-prompts!]] gives it."
   [rows id->stored]
-  (let [card-types (card-types-of (filter #(contains? % :card_id) rows))]
-    (into []
-          (comp (filter (comp id->stored :id))
-                (map (fn [{:keys [card_id] :as row}]
-                       (cond-> row
-                         (contains? row :card_id) (assoc :model (card-types card_id))))))
+  (check-prompt-cards rows)
+  ;; A SerDes import sends the changed columns only, and its exported model can differ from the derived one; the
+  ;; before-update hook refuses a change of model without a change of Card.
+  (let [rows       (filterv (comp id->stored :id) rows)
+        stored?    (fn [{:keys [id card_id]}] (= card_id (:card_id (id->stored id))))
+        card-types (card-types-of (map :card_id (remove stored? rows)))]
+    ;; The rows of one prompt merge with the last value of each column winning, so the batch writes its last Card's
+    ;; model. A repeated Card still carries a model, and a row without a Card none, so a Card and model are always
+    ;; written together even when another writer changed them since `id->stored` was read.
+    (mapv (fn [{:keys [id card_id] :as row}]
+            (cond
+              (not card_id) (dissoc row :model)
+              (stored? row) (assoc row :model (:model (id->stored id)))
+              :else         (assoc row :model (card-types card_id))))
           rows)))
 
 (mu/defn update-metabot-prompts! :- :nil
-  "Apply the changes in each of `rows`, the id of a MetabotPrompt and the columns to set, in one transaction, setting
-  the model of a prompt whose Card changes to the type of the new Card, a missing Card failing on the foreign key."
+  "Apply the changes in each of `rows`, the id of a MetabotPrompt and the columns to set, in one transaction.
+  A row that sets the stored Card keeps the stored model, one that sets another Card gets that Card's type as its
+  model, and a `:model` in a row is ignored.
+  Throws a 400 when the Card of a row does not exist or is not of the default worktree."
   [rows :- [:sequential ::metabot.schema/metabot-prompt.update]]
   (mdb/update-batched! :model/MetabotPrompt rows {:before-update prepare-prompt-updates}))
 
@@ -96,6 +118,6 @@
    :transform           {:metabot_id serialization/import-only-transform
                          :card_id (serialization/fk-transform :model/Card)}
    :insert!             create-metabot-prompts!
-   :update!             update-metabot-prompts!
+   :update!             #(do (update-metabot-prompts! %) %)
    :delete!             delete-metabot-prompts!
    :import-dependencies import-dependencies})

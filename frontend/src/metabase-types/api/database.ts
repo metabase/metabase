@@ -11,10 +11,12 @@ export type InitialSyncStatus = LongTaskStatus;
 export type DatabaseSettings = {
   [key: string]: any;
   "database-enable-actions"?: boolean;
+  "database-enable-workspaces"?: boolean;
 };
 
 export type DatabaseFeature =
   | "actions"
+  | "actions/bulk"
   | "actions/data-editing"
   | "basic-aggregations"
   | "binning"

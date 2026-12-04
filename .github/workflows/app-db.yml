@@ -26,7 +26,7 @@ jobs:
   app-db-matrix:
     needs: gate
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     name: Determine app DB versions
     outputs:
@@ -212,7 +212,7 @@ jobs:
   be-tests-mysql:
     needs: app-db-matrix
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

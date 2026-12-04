@@ -157,7 +157,7 @@ If you disable user provisioning, users without accounts or with deactivated acc
 
 On self-hosted Metabases, you can also turn user provisioning on or off with the [`MB_JWT_USER_PROVISIONING_ENABLED`](../configuring-metabase/environment-variables.md#mb_jwt_user_provisioning_enabled) environment variable or, on Pro and Enterprise plans, in the [config file](../configuring-metabase/config-file.md).
 
-Metabase accounts created with an external identity provider login don't have passwords. People who sign up for Metabase using an IdP must continue to use the IdP to log into Metabase, [even if their account previously had a password login](./managing.md#signing-in-via-sso-disables-your-password-login).
+Metabase accounts created with an external identity provider login don't have passwords. People who sign up for Metabase using an IdP must continue to use the IdP to log into Metabase. If someone had a password login before their first SSO login, [they keep their password](./managing.md#signing-in-via-sso-keeps-your-password-login).
 
 ## Disabling password logins
 

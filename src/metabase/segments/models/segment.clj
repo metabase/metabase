@@ -47,6 +47,7 @@
 
 (doto :model/Segment
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive :hook/timestamped?)
   (derive :hook/entity-id))
 
@@ -259,7 +260,7 @@
   {"segment"
    {:attrs {:archived true
             :collection-id false
-            :creator-id false
+            :creator-id true
             :database-id :table.db_id
             ;; should probably change this, but will break legacy search tests
             :created-at false

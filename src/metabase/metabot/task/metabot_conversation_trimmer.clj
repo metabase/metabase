@@ -36,7 +36,8 @@
 (task/defjob MetabotConversationTrimmer
   "Delete old metabot_conversation rows (cascades to metabot_message)"
   {:saved-class "metabase.metabot.task.metabot_conversation_trimmer.MetabotConversationTrimmer"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (trim-old-conversations!))
 

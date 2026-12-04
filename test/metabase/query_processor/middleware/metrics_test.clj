@@ -204,12 +204,11 @@
       (is (=?
            {:stages [{:source-table (meta/id :orders)
                       :joins [{:stages [{:source-table (meta/id :products)}]}]
-                      :aggregation [[:sum {} [:case {}
-                                              [[[:= {}
-                                                 [:field {} (meta/id :products :category)]
-                                                 [:value {} "Gadget"]]
-                                                1]]
-                                              0]]]}]}
+                      :aggregation [[:count {} [:case {}
+                                                [[[:= {}
+                                                   [:field {} (meta/id :products :category)]
+                                                   [:value {} "Gadget"]]
+                                                  1]]]]]}]}
            (adjust query)))
       (testing "With an explicit product join in consumer query"
         (is (=?
@@ -217,12 +216,11 @@
                         :joins [{:stages [{:source-table (meta/id :products)}]}
                                 {:stages [{:source-table (meta/id :products)}]}]
                         :filters [[:= {} [:field {} (meta/id :products :title)] "foobar"]]
-                        :aggregation [[:sum {} [:case {}
-                                                [[[:= {}
-                                                   [:field {} (meta/id :products :category)]
-                                                   [:value {} "Gadget"]]
-                                                  1]]
-                                                0]]]}]}
+                        :aggregation [[:count {} [:case {}
+                                                  [[[:= {}
+                                                     [:field {} (meta/id :products :category)]
+                                                     [:value {} "Gadget"]]
+                                                    1]]]]]}]}
              (adjust (as-> (lib/query mp (meta/table-metadata :orders)) $q
                        (lib/join $q (meta/table-metadata :products))
                        (lib/filter $q (lib/= (m/find-first (comp #{(meta/id :products :title)} :id) (lib/filterable-columns $q))
@@ -233,12 +231,11 @@
              {:stages [{:source-table (meta/id :orders)
                         :joins [{:stages [{:source-table (meta/id :products)}]}]
                         :filters [[:= {} [:field {} (meta/id :products :title)] "foobar"]]
-                        :aggregation [[:sum {} [:case {}
-                                                [[[:= {}
-                                                   [:field {} (meta/id :products :category)]
-                                                   [:value {} "Gadget"]]
-                                                  1]]
-                                                0]]]}]}
+                        :aggregation [[:count {} [:case {}
+                                                  [[[:= {}
+                                                     [:field {} (meta/id :products :category)]
+                                                     [:value {} "Gadget"]]
+                                                    1]]]]]}]}
              (adjust (as-> (lib/query mp (meta/table-metadata :orders)) $q
                        (lib/filter $q (lib/= (m/find-first (comp #{(meta/id :products :title)} :id) (lib/filterable-columns $q))
                                              "foobar"))
@@ -260,14 +257,16 @@
                   (lib/aggregate (lib.options/ensure-uuid [:metric {} (:id second-metric)])))]
     (is (=? {:stages [{:source-table (meta/id :orders)
                        :joins [{:stages [{:source-table (meta/id :products)}]}]
-                       :aggregation [[:sum {} [:case {}
-                                               [[[:= {} [:field {} (meta/id :products :category)] [:value {} "Gadget"]]
-                                                 1]]
-                                               0]]
-                                     [:sum {} [:case {}
-                                               [[[:= {} [:field {} (meta/id :products :title)] [:value {} "Title"]]
-                                                 1]]
-                                               0]]]}]}
+                       :aggregation [[:count {} [:case {}
+                                                 [[[:= {}
+                                                    [:field {} (meta/id :products :category)]
+                                                    [:value {} "Gadget"]]
+                                                   1]]]]
+                                     [:count {} [:case {}
+                                                 [[[:= {}
+                                                    [:field {} (meta/id :products :title)]
+                                                    [:value {} "Title"]]
+                                                   1]]]]]}]}
             (adjust query)))))
 
 (deftest ^:parallel adjust-aggregation-metric-ordering-test
@@ -728,46 +727,43 @@
                                               (add-aggregation-options {:display-name "My Cool Aggregation"})))
           before {:source-table (meta/id :venues)
                   :aggregation  [[:metric (:id source-metric)]]}
+          ;; the stage that `before` becomes once the metric is expanded
           after {:source-table (meta/id :venues)
-                 :aggregation  [[:aggregation-options
-                                 [:sum [:case [[[:= [:field (meta/id :venues :name) {}] [:value "abc" {}]]
-                                                [:field (meta/id :venues :price) {}]]]]]
-                                 {:display-name "Mock Metric"}]]}
+                 :aggregation  [[:sum
+                                 {:display-name "Mock Metric"}
+                                 [:case
+                                  {}
+                                  [[[:= {} [:field {} (meta/id :venues :name)] [:value {} "abc"]]
+                                    [:field {} (meta/id :venues :price)]]]]]]}
           expand-macros (fn [mbql-query]
-                          ;; existing usage -- do not use going forward
-                          #_{:clj-kondo/ignore [:deprecated-var]}
-                          (lib.convert/->legacy-MBQL (adjust (lib/query mp (lib.convert/->mbql5 mbql-query)))))]
-      (comment
-        (testing "nested 1 level"
-          (is (=? (lib.tu.macros/mbql-query nil
-                    {:source-query after})
-                  (expand-macros (lib.tu.macros/mbql-query nil
-                                   {:source-query before})))))
-        (testing "nested 2 levels"
-          (is (=? (lib.tu.macros/mbql-query nil
-                    {:source-query {:source-query after}})
-                  (expand-macros
-                   (lib.tu.macros/mbql-query nil
-                     {:source-query {:source-query before}})))))
-        (testing "nested 3 levels"
-          (is (=? (lib.tu.macros/mbql-query nil
-                    {:source-query {:source-query {:source-query after}}})
-                  (expand-macros
-                   (lib.tu.macros/mbql-query nil
-                     {:source-query {:source-query {:source-query before}}}))))))
-      (testing "inside :source-query inside :joins"
-        (is (=? (lib.tu.macros/mbql-query checkins
-                  {:joins [{:condition    [:= [:field (meta/id :checkins :id) nil] 2]
-                            :source-query after}]})
+                          (adjust (lib/query mp (lib.convert/->mbql5 mbql-query))))]
+      (testing "nested 1 level"
+        (is (=? {:stages [after {}]}
+                (expand-macros (lib.tu.macros/mbql-query nil
+                                 {:source-query before})))))
+      (testing "nested 2 levels"
+        (is (=? {:stages [after {} {}]}
+                (expand-macros
+                 (lib.tu.macros/mbql-query nil
+                   {:source-query {:source-query before}})))))
+      (testing "nested 3 levels"
+        (is (=? {:stages [after {} {} {}]}
+                (expand-macros
+                 (lib.tu.macros/mbql-query nil
+                   {:source-query {:source-query {:source-query before}}})))))
+      (testing "inside a stage inside :joins"
+        (is (=? {:stages [{:source-table (meta/id :checkins)
+                           :joins        [{:conditions [[:= {} [:field {} (meta/id :checkins :id)] 2]]
+                                           :stages     [after]}]}]}
                 (expand-macros
                  (lib.tu.macros/mbql-query checkins
                    {:joins [{:condition    [:= [:field (meta/id :checkins :id) nil] 2]
                              :source-query before}]})))))
-      (testing "inside :joins inside :source-query"
-        (is (=? (lib.tu.macros/mbql-query nil
-                  {:source-query {:source-table (meta/id :checkins)
-                                  :joins        [{:condition    [:= [:field (meta/id :checkins :venue-id) nil] 2]
-                                                  :source-query after}]}})
+      (testing "inside :joins inside an earlier stage"
+        (is (=? {:stages [{:source-table (meta/id :checkins)
+                           :joins        [{:conditions [[:= {} [:field {} (meta/id :checkins :venue-id)] 2]]
+                                           :stages     [after]}]}
+                          {}]}
                 (expand-macros (lib.tu.macros/mbql-query nil
                                  {:source-query {:source-table (meta/id :checkins)
                                                  :joins
@@ -821,11 +817,10 @@
                                         [:case {}
                                          [[[:< {} [:field {} "RATING"] [:value {} 5]]
                                            [:field {} "RATING"]]]]]
-                                       [:sum {:name "count"}
+                                       [:count {:name "count"}
                                         [:case {}
                                          [[[:> {} [:field {} "RATING"] [:value {} 3]]
-                                           1]]
-                                         0]]]}]}
+                                           1]]]]]}]}
               (adjust query))))))
 
 (deftest ^:parallel model-based-metric-with-implicit-join-test
@@ -1211,3 +1206,79 @@
                  (disj (descendants @lib.hierarchy/hierarchy :metabase.lib.schema.aggregation/aggregation-clause-tag)
                        :aggregation :metric :measure :offset)
                  (set (map :operator tested-aggregations)))))))
+
+(def ^:private count-aggregations
+  "The aggregations that count, each with the driver feature it needs, if any."
+  [{:operator :count, :count-fn lib/count}
+   {:operator :cum-count, :count-fn lib/cum-count, :feature :window-functions/cumulative}])
+
+(defn- metric-rows-by-year
+  "The values of `metric-ids`, one row per year of the test data's orders (2016 to 2020), for a query on orders that
+  references them."
+  [mp metric-ids]
+  (let [created-at (lib.metadata/field mp (mt/id :orders :created_at))
+        query      (reduce (fn [query metric-id]
+                             (lib/aggregate query (lib.metadata/metric mp metric-id)))
+                           (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                               (lib/breakout (lib/with-temporal-bucket created-at :year)))
+                           metric-ids)]
+    (map rest (mt/formatted-rows (into [identity] (map (constantly int)) metric-ids)
+                                 (qp/process-query query)))))
+
+(deftest ^:parallel filtered-metric-count-of-column-test
+  (testing "A referenced metric with a filter counts the non-NULL values of the column it counts, not the rows (#88988)"
+    (doseq [{:keys [operator count-fn feature]} count-aggregations]
+      (mt/test-drivers (if feature
+                         (mt/normal-drivers-with-feature feature)
+                         (mt/normal-drivers))
+        (let [mp     (mt/metadata-provider)
+              ;; most orders have no discount
+              metric (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                         (lib/filter (lib/> (lib.metadata/field mp (mt/id :orders :total)) 100))
+                         (lib/aggregate (count-fn (lib.metadata/field mp (mt/id :orders :discount)))))
+              mp     (lib.tu/mock-metadata-provider
+                      mp
+                      {:cards [{:id 1, :type :metric, :dataset-query metric}]})]
+          (testing operator
+            (is (= (case operator
+                     :count     [[0] [2] [226] [241] [78]]
+                     :cum-count [[0] [2] [228] [469] [547]])
+                   (metric-rows-by-year mp [1])))))))))
+
+(deftest ^:parallel count-metric-filtered-twice-test
+  (testing "A count metric is 0, not NULL, where no row passes, also when another metric adds a filter to it (#88989)"
+    (doseq [{:keys [operator count-fn feature]} count-aggregations]
+      (mt/test-drivers (if feature
+                         (mt/normal-drivers-with-feature feature)
+                         (mt/normal-drivers))
+        (let [mp           (mt/metadata-provider)
+              orders       (lib.metadata/table mp (mt/id :orders))
+              has-quantity #(lib/> (lib.metadata/field mp (mt/id :orders :quantity)) 0)
+              recent       #(lib/>= (lib.metadata/field mp (mt/id :orders :created_at)) "2019-01-01")
+              mp           (lib.tu/mock-metadata-provider
+                            mp
+                            {:cards [{:id            1
+                                      :type          :metric
+                                      :dataset-query (-> (lib/query mp orders)
+                                                         (lib/filter (has-quantity))
+                                                         (lib/aggregate (count-fn)))}]})
+              mp           (lib.tu/mock-metadata-provider
+                            mp
+                            {:cards [;; metric 1 with a second filter
+                                     {:id            2
+                                      :type          :metric
+                                      :dataset-query (-> (lib/query mp orders)
+                                                         (lib/filter (recent))
+                                                         (lib/aggregate (lib.metadata/metric mp 1)))}
+                                     ;; the same two filters on one metric
+                                     {:id            3
+                                      :type          :metric
+                                      :dataset-query (-> (lib/query mp orders)
+                                                         (lib/filter (has-quantity))
+                                                         (lib/filter (recent))
+                                                         (lib/aggregate (count-fn)))}]})]
+          (testing operator
+            (is (= (case operator
+                     :count     [[0 0] [0 0] [0 0] [6551 6551] [1980 1980]]
+                     :cum-count [[0 0] [0 0] [0 0] [6551 6551] [8531 8531]])
+                   (metric-rows-by-year mp [2 3])))))))))

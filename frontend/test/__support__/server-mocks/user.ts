@@ -44,9 +44,25 @@ export function setupDisconnectSlackEndpoint(
   );
 }
 
-export function setupUsersEndpoints(users: UserListResult[]) {
-  users.forEach((user) => setupUserEndpoints(user));
-  return fetchMock.get("path:/api/user", { data: users, total: users.length });
+type SetupUsersEndpointsOpts = {
+  /**
+   * Listed only when the request's `tenancy` asks for tenant users, as the API does. The other
+   * users are listed for every request, `tenancy=external` included.
+   */
+  tenantUsers?: UserListResult[];
+};
+
+export function setupUsersEndpoints(
+  users: UserListResult[],
+  { tenantUsers = [] }: SetupUsersEndpointsOpts = {},
+) {
+  [...users, ...tenantUsers].forEach((user) => setupUserEndpoints(user));
+  return fetchMock.get("path:/api/user", ({ url }) => {
+    const tenancy = new URL(url).searchParams.get("tenancy");
+    const includesTenantUsers = tenancy === "all" || tenancy === "external";
+    const data = includesTenantUsers ? [...users, ...tenantUsers] : users;
+    return { data, total: data.length };
+  });
 }
 
 export function setupCurrentUserEndpoint(user: User) {

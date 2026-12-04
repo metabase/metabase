@@ -33,6 +33,10 @@ export const hasActionsEnabled = (database: Pick<Database, "settings">) => {
   return Boolean(database.settings?.["database-enable-actions"]);
 };
 
+export const hasWorkspacesEnabled = (database: Pick<Database, "settings">) => {
+  return Boolean(database.settings?.["database-enable-workspaces"]);
+};
+
 export const hasNativeWritePermissions = (
   database: Pick<Database, "native_permissions">,
 ) => {

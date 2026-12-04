@@ -18,12 +18,13 @@
                           collection-ids))
 
 (mu/defn published-table-in-collections?
-  "Whether an unarchived published Table exists in the Collections with `collection-ids`."
+  "Whether an active, unarchived published Table exists in the Collections with `collection-ids`."
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (boolean (some #(t2/exists? :model/Table
                               {:from      [[(t2/table-name :model/Table) :t]]
                                :left-join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]]
                                :where     [:and
+                                           [:= :t.active true]
                                            [:= :t.archived_at nil]
                                            [:= :s.is_published true]
                                            [:in :s.collection_id %]]})
@@ -46,7 +47,7 @@
                                                                                                                                                    :permission-level          :read
                                                                                                                                                    :archive-operation-id      nil
                                                                                                                                                    :root-namespace            nil})]
-              :order-by [[:%lower.name :asc]]}))
+              :order-by [[[:lower :name] :asc]]}))
 
 (mu/defn collection-type
   "The type of the Collection with `collection-id`."

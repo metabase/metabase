@@ -18,7 +18,7 @@ jobs:
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
-      filters: backend_all mage_tests project_backend_checks project_codeowners_checks project_migration_checks project_ratchet_checks
+      filters: backend_all cljfmt_config mage_tests project_backend_checks project_codeowners_checks project_migration_checks project_ratchet_checks
 
   # Generated static-viz output can shift without any backend source changing, so the suite follows
   # it too. Only worth probing when nothing else has already decided the suite.
@@ -103,6 +103,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - name: Cache spec
+        id: cache-spec
+        run: .github/scripts/cache-keys.sh | tee -a "$GITHUB_OUTPUT"
+      - name: Restore M2 cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ steps.cache-spec.outputs.m2-path }}
+          key: ${{ steps.cache-spec.outputs.m2-key }}
+          restore-keys: ${{ steps.cache-spec.outputs.m2-restore-key }}
       - name: Check the generated CODEOWNERS block
         run: ./bin/mage update-codeowners --check
 
@@ -185,6 +194,20 @@ jobs:
       - name: Run clj-kondo
         run: ./bin/mage kondo
 
+  # Source code only. Linting the tests takes about an hour, so they are linted weekly instead (eastwood.yml).
+  be-linter-eastwood:
+    needs: *backend-gate-needs
+    if: *backend-gate
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 45
+    name: Eastwood
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare back-end environment
+        uses: ./.github/actions/prepare-backend
+      - name: Run Eastwood on the source code
+        run: clojure -X:dev:ee:ee-dev:drivers:drivers-dev:test:eastwood
+
   be-tests:
     needs: *backend-gate-needs
     if: *backend-gate
@@ -239,6 +262,7 @@ jobs:
         uses: ./.github/actions/prepare-backend
         with:
           java-version: "${{ matrix.java-version }}"
+          restore-app-db-snapshots: "true"
       - name: Download static-viz bundle
         uses: ./.github/actions/download-static-viz
         with:
@@ -410,16 +434,36 @@ jobs:
 
   be-cljfmt:
     needs: *backend-gate-needs
-    if: *backend-gate
+    if: >-
+      ${{ !cancelled() && needs.gate.result == 'success'
+      && needs.static-viz-files-changed.result != 'failure'
+      && (contains(fromJSON(needs.gate.outputs.matched), 'backend_all')
+      || contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config')
+      || needs.static-viz-files-changed.outputs.static_viz == 'true') }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     name: Cljfmt
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ needs.gate.outputs.diff-base != '' && '0' || '2' }}
       - name: Prepare back-end environment
         uses: ./.github/actions/prepare-backend
       - name: Run cljfmt
-        run: ./bin/mage cljfmt-all --force-check
+        env:
+          DIFF_BASE: ${{ needs.gate.outputs.diff-base }}
+          CHECK_CHANGED: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' }}
+        run: |
+          if [[ "$CHECK_CHANGED" == true ]]; then
+            exec ./bin/mage cljfmt check --pr --diff-base "$DIFF_BASE"
+          fi
+          exec ./bin/mage cljfmt check
+      # Reuse Mage's Babashka to test the launcher on formatter tooling changes.
+      - name: Test cljfmt CI launcher
+        if: >-
+          ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer'
+          && contains(fromJSON(needs.gate.outputs.matched), 'cljfmt_config') }}
+        run: ./bin/bb -m mage.cljfmt-check-integration
 
   be-tests-result:
     needs:
@@ -427,6 +471,7 @@ jobs:
       - static-viz-files-changed
       - project-tests
       - be-linter-clj-kondo
+      - be-linter-eastwood
       - be-cljfmt
       - be-check
       - be-tests

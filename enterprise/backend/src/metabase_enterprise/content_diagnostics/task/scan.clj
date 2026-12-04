@@ -103,7 +103,8 @@
 (task/defjob ContentDiagnosticsScan
   "Content Diagnostics - scan for problematic content."
   {:saved-class "metabase_enterprise.content_diagnostics.task.scan.ContentDiagnosticsScan"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [ctx]
   (scan-for-trigger! (.getKey (.getTrigger ^JobExecutionContext ctx))))
 
