@@ -1,3 +1,5 @@
+import { msgid, ngettext } from "ttag";
+
 import { dayjs } from "metabase/dayjs";
 
 import { type LocaleDataWithLanguage, setLocalization } from "./i18n";
@@ -59,5 +61,42 @@ describe("setLocalization", () => {
     expect(() => setLocalization(localeData)).not.toThrow();
     expect(translations[""].Year.msgid).toBe("Year");
     expect(translations[context].Year.msgid).toBe("Year");
+  });
+
+  it("should pick plural forms by the catalogue's Plural-Forms header (metabase#89102)", () => {
+    // Slovenian catalogues list forms as one, two, few, other (their header's order). The rule ttag
+    // bundles for "sl" puts other first, which shifted every form by one.
+    setLocalization({
+      headers: {
+        language: "sl",
+        "plural-forms":
+          "nplurals=4; plural=n%100==1 ? 0 : n%100==2 ? 1 : n%100==3 || n%100==4 ? 2 : 3;",
+      },
+      translations: {
+        "": {
+          "${ 0 } row": {
+            msgid_plural: "${ 0 } rows",
+            msgstr: [
+              "${ 0 } vrstica",
+              "${ 0 } vrstici",
+              "${ 0 } vrstice",
+              "${ 0 } vrstic",
+            ],
+          },
+        },
+      },
+    } as LocaleDataWithLanguage);
+
+    const rows = (n: number) => ngettext(msgid`${n} row`, `${n} rows`, n);
+    expect([1, 2, 3, 4, 5, 19, 101, 102].map(rows)).toEqual([
+      "1 vrstica",
+      "2 vrstici",
+      "3 vrstice",
+      "4 vrstice",
+      "5 vrstic",
+      "19 vrstic",
+      "101 vrstica",
+      "102 vrstici",
+    ]);
   });
 });
