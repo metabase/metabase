@@ -166,9 +166,12 @@ function Option({
   return (
     <UnstyledButton className={S.option} px="sm" py="xs" onClick={onClick}>
       <Group gap="sm" wrap="nowrap">
-        <Icon name={icon} c={isAction ? "brand" : "text-secondary"} />
+        <Icon name={icon} c={isAction ? "text-brand" : "text-secondary"} />
         <Box miw={0} flex={1}>
-          <Text fw={isAction ? "bold" : 500} c={isAction ? "brand" : undefined}>
+          <Text
+            fw={isAction ? "bold" : 500}
+            c={isAction ? "text-brand" : undefined}
+          >
             {label}
           </Text>
           {hint && (
