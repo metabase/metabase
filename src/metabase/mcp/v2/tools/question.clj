@@ -159,19 +159,19 @@
           #'string?] true)))
 
 (defn- can-show-repair-details?
-  "Whether the token and group policy allow the caller to use execute_query."
+  "Whether the token and group policy allow the caller to use `execute_query`."
   [token-scopes]
   (and (mcp.scope/matches? token-scopes metabot.scope/agent-query-run)
        (nil? (registry/tool-denial "execute_query" (message/raw "Showing query repair details")))))
 
 (defn- repair-inline-query
   "Return the repaired query in the input database.
-   Include repair details in teaching errors only for callers who can use execute_query."
+   Include repair details in teaching errors only for callers who can use `execute_query`."
   [query token-scopes]
   (let [repaired (try
                    (get-in (v2.queries/execute-representations-query query) [:structured-output :query])
                    (catch clojure.lang.ExceptionInfo e
-                     ;; Only execute_query exposes the same diagnostics, including metadata from indirect sources.
+                     ;; execute_query uses the same pipeline, including diagnostics about indirect sources.
                      (if (and (:agent-error? (ex-data e))
                               (not (can-show-repair-details? token-scopes)))
                        (common/throw-teaching-error

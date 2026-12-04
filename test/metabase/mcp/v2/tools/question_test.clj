@@ -352,7 +352,11 @@
                           text   (-> result :content first :text)]
                       (is (:isError result))
                       (if details?
-                        (is (str/includes? text (str "needs `\"source-card\": " source-id "`")) text)
+                        (let [validation (call-tool scopes (str (random-uuid)) "execute_query"
+                                                    {:query query, :validate_only true})]
+                          (is (:isError validation))
+                          (is (str/includes? text (str "needs `\"source-card\": " source-id "`")) text)
+                          (is (= (-> validation :content first :text) text)))
                         (is (= "Could not resolve the inline query. Check its column names and types." text)))))))
               (is (not (t2/exists? :model/Card :name card-name))))))))))
 
