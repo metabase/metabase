@@ -12,7 +12,6 @@
    [metabase.permissions.core :as perms]
    [metabase.search.appdb.core :as appdb]
    [metabase.search.appdb.index :as index]
-   [metabase.search.appdb.query :as query]
    [metabase.search.appdb.scoring :as scoring]
    [metabase.search.config :as config]
    [metabase.search.db :as db]
@@ -86,13 +85,17 @@
         response (impl/search ctx)]
     {:ms (u/since-ms started), :response response}))
 
+(defn- scored-query [ctx scorers]
+  (let [captured (volatile! nil)]
+    (mt/with-dynamic-fn-redefs [mdb/query (fn [qry & _options] (vreset! captured qry) [])]
+      (db/scored-search-rows (index/active-table) ctx (:search-string ctx) scorers))
+    @captured))
+
 (defn- query-plan! [ctx file]
   (let [percentiles    (when-not (zero? (:limit-int ctx))
                          (#'appdb/view-count-percentiles config/view-count-scaling-percentile))
         scorers        (scoring/scorers ctx percentiles)
-        sql-query      (scoring/with-scores ctx scorers
-                         (query/base-filtered-query (index/active-table) ctx (:search-string ctx)
-                                                    [:legacy_input]))
+        sql-query      (scored-query ctx scorers)
         [sql & params] (mdb/compile sql-query)
         db-type        (mdb/db-type)
         explain-prefix (case db-type
@@ -128,7 +131,7 @@
         (t2/query "SET timestamp = 0")))
     (thunk)))
 
-(defn- run-scenarios! [functions collection-id output-dir repeats limit]
+(defn- run-scenarios! [functions collection-id output-dir repeats limit warmups]
   (vec
    (for [user [:crowberto :rasta]
          [shape text] [["broad" "ibis"] ["specific" "pipeline"] ["empty" "unmatchedowl"] ["textless" nil]]]
@@ -145,7 +148,7 @@
                                            :collection           collection-id
                                            :limit                limit})
              samples (atom {:before [], :after []})]
-         (doseq [_ (range 2), variant [:before :after]]
+         (doseq [_ (range warmups), variant [:before :after]]
            (with-variant (functions variant) #(impl/search ctx)))
          (doseq [iteration (range repeats)
                  variant   (if (even? iteration) [:before :after] [:after :before])]
@@ -226,22 +229,23 @@
 
 (defn benchmark!
   "Compare appdb searches against `base-ref` on a test app DB.
-  Accepts `:cards` (default 10000), `:repeats` (default 7), and `:output-dir`.
+  Accepts `:cards` (default 10000), `:repeats` (default 7), `:warmups` (default 2), and `:output-dir`.
   Optional `:extra-collections`, `:extra-personal-collections`, and `:bookmarks-per-user` default to zero.
   The optional `:limit` defaults to 20; zero measures count-only requests.
   Refreshes PostgreSQL statistics before measurement unless `:analyze?` is false.
   MySQL samples use a fixed session clock."
-  [{:keys [base-ref cards extra-collections extra-personal-collections bookmarks-per-user limit repeats output-dir analyze?]
+  [{:keys [base-ref cards extra-collections extra-personal-collections bookmarks-per-user limit repeats warmups output-dir analyze?]
     :or   {cards                      10000
            extra-collections          0
            extra-personal-collections 0
            bookmarks-per-user         0
            limit                      20
            repeats                    7
+           warmups                    2
            output-dir                 "/tmp/search-recency-benchmark"
            analyze?                   true}}]
   (assert (and base-ref (<= 20 cards) (nat-int? extra-collections) (nat-int? extra-personal-collections)
-               (nat-int? bookmarks-per-user) (<= bookmarks-per-user cards) (nat-int? limit) (pos? repeats)))
+               (nat-int? bookmarks-per-user) (<= bookmarks-per-user cards) (nat-int? limit) (pos? repeats) (nat-int? warmups)))
   (mt/initialize-if-needed! :db :test-users)
   (assert (contains? #{:postgres :mysql :h2} (mdb/db-type)))
   (let [analyze? (and analyze? (= :postgres (mdb/db-type)))]
@@ -310,9 +314,10 @@
                                                                     {:where [:and [:not= :personal_owner_id nil]
                                                                              [:= :location "/"]]})
                               :repeats                    repeats
+                              :warmups                    warmups
                               :analyzed?                  analyze?
                               :view-rows-per-user         200
-                              :results                    (with-fixed-now #(run-scenarios! functions collection-id output-dir repeats limit))}]
+                              :results                    (with-fixed-now #(run-scenarios! functions collection-id output-dir repeats limit warmups))}]
                   (spit (io/file output-dir "results.edn") (pr-str report))
                   report))
               (finally
