@@ -209,6 +209,9 @@ export function SummarySidebar({
     handleFieldAdd(addField(query, stageIndex, wellId, field), wellId, detail);
 
   const focusedWellIdRef = useRef<SummaryWellId | null>(null);
+  const fieldListDrawerRef = useRef<HTMLDivElement>(null);
+  const isInFieldList = (target: EventTarget | null) =>
+    target instanceof Node && fieldListDrawerRef.current?.contains(target);
   const getFieldListWellId = (field: SummaryField) =>
     getTargetFieldWellId(field, {
       isPivotMode,
@@ -277,8 +280,11 @@ export function SummarySidebar({
             onPivotToggle={togglePivotMode}
             onPick={(wellId, field) => handleAdd(wellId, field, "typeahead")}
             onChange={handleQueryChange}
-            onFocusedWellChange={(wellId) => {
-              focusedWellIdRef.current = wellId;
+            onFocusedWellChange={(wellId, nextFocus) => {
+              // the well keeps the focus for the field list, for example while it is searched
+              if (wellId !== null || !isInFieldList(nextFocus)) {
+                focusedWellIdRef.current = wellId;
+              }
             }}
           />
           <Flex
@@ -310,10 +316,16 @@ export function SummarySidebar({
           </Flex>
         </Box>
         <Box
+          ref={fieldListDrawerRef}
           id={fieldListDrawerId}
           className={S.fieldListDrawer}
           data-open={isFieldListOpen || undefined}
           data-testid="summary-field-list-drawer"
+          onBlur={(event) => {
+            if (!isInFieldList(event.relatedTarget)) {
+              focusedWellIdRef.current = null;
+            }
+          }}
         >
           <SummaryFieldList
             query={query}

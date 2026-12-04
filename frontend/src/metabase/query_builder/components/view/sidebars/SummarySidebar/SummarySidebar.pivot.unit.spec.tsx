@@ -140,6 +140,33 @@ describe("SummarySidebar", () => {
         expect(getChipLabels("rows")).toEqual([]);
       });
 
+      it("keeps the focused well while the field list is searched", async () => {
+        await setupWithColumn();
+        await userEvent.click(screen.getByLabelText("Add a row by name"));
+        await userEvent.click(getFieldButton("Product", "Vendor"));
+
+        await userEvent.click(screen.getByLabelText("Add a row by name"));
+        await userEvent.type(screen.getByLabelText("Search fields"), "categ");
+        await userEvent.click(getFieldButton("Product", "Category"));
+
+        expect(getChipLabels("columns")).toEqual(["Created At: Month"]);
+        expect(getChipLabels("rows")).toEqual(["Product → Category"]);
+      });
+
+      it("forgets the focused well when the focus leaves the field list", async () => {
+        await setupWithColumn();
+        await userEvent.click(screen.getByLabelText("Add a row by name"));
+        await userEvent.click(getFieldButton("Product", "Vendor"));
+
+        await userEvent.click(screen.getByLabelText("Add a row by name"));
+        await userEvent.click(screen.getByLabelText("Search fields"));
+        await userEvent.click(document.body);
+        await userEvent.click(getFieldButton("Product", "Category"));
+
+        expect(getChipLabels("columns")).toEqual(["Product → Category"]);
+        expect(getChipLabels("rows")).toEqual(["Product → Vendor"]);
+      });
+
       it("puts a column in the empty Rows well when no dimension well has the focus", async () => {
         await setupWithColumn();
 
