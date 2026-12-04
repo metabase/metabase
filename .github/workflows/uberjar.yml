@@ -23,8 +23,16 @@ on:
         required: false
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: uberjar.yml
+
   setup:
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['setup'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
       build_editions: ${{ steps.matrix.outputs.build_editions }}
@@ -87,10 +95,10 @@ jobs:
             core.setOutput('node_version', requirements.node);
 
   build:
-    needs: [setup]
+    needs: [setup, runners]
     if: ${{ needs.setup.outputs.build_editions != '[]' }}
     name: build (${{ matrix.edition }})
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['build'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     strategy:
       matrix:

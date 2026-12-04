@@ -8,6 +8,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: embedding-sdk.yml
+
   # Each job below maps to its own filter, so they read `matched` rather than `run`.
   gate:
     uses: ./.github/workflows/test.gate.yml
@@ -17,9 +24,9 @@ jobs:
         embedding_sdk_host_sample_apps
 
   embedding-sdk-cli-snippets-type-check:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['embedding-sdk-cli-snippets-type-check'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -34,9 +41,9 @@ jobs:
         run: bun run embedding-sdk:cli-snippets:type-check
 
   embedding-sdk-docs-snippets-type-check:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'embedding_documentation') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['embedding-sdk-docs-snippets-type-check'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -51,9 +58,9 @@ jobs:
         run: bun run embedding-sdk:docs-snippets:type-check
 
   embedding-sdk-api-documentation-generation-validation:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_sources') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['embedding-sdk-api-documentation-generation-validation'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
@@ -116,13 +123,14 @@ jobs:
 
   embedding-sdk-tests-result:
     needs:
+      - runners
       - gate
       - embedding-sdk-cli-snippets-type-check
       - embedding-sdk-docs-snippets-type-check
       - embedding-sdk-api-documentation-generation-validation
       - embedding-sdk-component-tests
     if: ${{ !cancelled() }}
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['embedding-sdk-tests-result'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     env:
       needs: ${{ toJson(needs) }}

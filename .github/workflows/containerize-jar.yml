@@ -72,9 +72,17 @@ on:
         default: linux/amd64,linux/arm64
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: containerize-jar.yml
+
   containerize:
     name: containerize (${{ inputs.edition }})
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['containerize'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     outputs:
       full_image: ${{ steps.image.outputs.full_image }}
@@ -175,12 +183,12 @@ jobs:
           ```
 
   verify-docker-pull-amd64:
-    needs: containerize
+    needs: [containerize, runners]
     if: >-
       inputs.release &&
       inputs.registry != 'ecr'
     name: verify-docker-pull-amd64 (${{ inputs.edition }})
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['verify-docker-pull-amd64'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     steps:
     - name: Login to Docker Hub

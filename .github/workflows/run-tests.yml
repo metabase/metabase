@@ -21,6 +21,13 @@ permissions:
   security-events: write
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: run-tests.yml
+
   # Force-cancel is the only decision left here. The jobs below read `matched`;
   # each suite that owns its gating calls the gate itself with the filters it cares about.
   gate:
@@ -31,11 +38,11 @@ jobs:
   # The plan only ever narrows a PR's suites; every other run skips this and they run in full. A
   # planner failure does the same, so it must not fail the run either.
   create-test-plan:
-    needs: gate
+    needs: [gate, runners]
     name: Create test plan
     if: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' }}
     continue-on-error: true
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['create-test-plan'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     outputs:
       # The artifact is uploaded before the planner's last steps, so a later failure would otherwise
@@ -100,9 +107,9 @@ jobs:
   # The compile is doesn't depend on MB_EDITION
   e2e-cljs:
     name: Compile CLJS for e2e
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['e2e-cljs'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     steps:
       - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3

@@ -24,8 +24,16 @@ on:
         value: ${{ jobs.build-matrix.outputs.test-plan-artifact-id }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: e2e-matrix-builder.yml
+
   build-matrix:
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['build-matrix'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.matrix.outputs.config }}

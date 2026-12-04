@@ -18,15 +18,22 @@ env:
   PROFILE_TESTS: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: app-db.yml
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: backend_all app_db_snapshot
 
   app-db-matrix:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['app-db-matrix'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     name: Determine app DB versions
     outputs:
@@ -146,8 +153,8 @@ jobs:
             core.setOutput('mariadb-extra', JSON.stringify(mariadbExtra));
 
   be-tests-mariadb:
-    needs: app-db-matrix
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [app-db-matrix, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['be-tests-mariadb'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -210,8 +217,8 @@ jobs:
           test-args: ${{ matrix.job.test-args }}
 
   be-tests-mysql:
-    needs: app-db-matrix
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [app-db-matrix, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['be-tests-mysql'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -270,8 +277,8 @@ jobs:
     steps: *app-db-test-steps
 
   be-tests-postgres:
-    needs: app-db-matrix
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [app-db-matrix, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['be-tests-postgres'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -314,12 +321,13 @@ jobs:
 
   app-db-tests-result:
     needs:
+      - runners
       - gate
       - app-db-matrix
       - be-tests-mariadb
       - be-tests-mysql
       - be-tests-postgres
-    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map || '{}')['app-db-tests-result'] || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     name: app-db-tests-result
     if: ${{ !cancelled() }}

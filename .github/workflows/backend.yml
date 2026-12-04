@@ -17,6 +17,8 @@ env:
 jobs:
   runners:
     uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
     with:
       workflow: backend.yml
 
