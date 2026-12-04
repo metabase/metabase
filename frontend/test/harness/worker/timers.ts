@@ -184,16 +184,18 @@ export class TestTimeoutError extends Error {}
 let poisoned = false;
 
 /**
- * Whether a test outlived its deadline or its heap limit. Its body cannot be
- * cancelled, and in a shared process it keeps registering routes and timers
- * for later tests to trip over, so the worker is spent.
+ * Whether the worker is spent: a test outlived its deadline or its heap limit,
+ * or React is stuck inside a commit. A test body cannot be cancelled, and in a
+ * shared process it keeps registering routes and timers for later tests to
+ * trip over.
  */
 export function isPoisoned(): boolean {
   return poisoned;
 }
 
 /**
- * Skips the rest of the file, and replaces the worker after it.
+ * Marks the worker as spent. The runner then skips the rest of the file, and
+ * replaces the worker after it.
  */
 export function poisonWorker(): void {
   poisoned = true;
