@@ -339,8 +339,6 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
         {target.kind === "group" && !refusal && (
           <AttributeBar
             group={target.group}
-            userId={session?.user_id}
-            item={item}
             values={attributes}
             onApply={onApplyAttribute}
           />

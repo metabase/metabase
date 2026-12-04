@@ -7,7 +7,6 @@ import {
   useListDatabasesQuery,
   useListGroupTableAccessPoliciesQuery,
 } from "metabase/api";
-import { parseItem } from "metabase/embedding/permission-preview/item";
 import {
   Box,
   Button,
@@ -19,21 +18,16 @@ import {
   TextInput,
   UnstyledButton,
 } from "metabase/ui";
-import {
-  useGetPermissionDebugQuery,
-  useListImpersonationsQuery,
-} from "metabase-enterprise/api";
+import { useListImpersonationsQuery } from "metabase-enterprise/api";
 import {
   DataPermissionValue,
   type GroupInfo,
   type GroupPermissions,
-  type UserId,
 } from "metabase-types/api";
 
 import {
   type GroupAttribute,
   getGroupAttributes,
-  getReadAttributeNames,
   getUseDescription,
 } from "../utils/group-attributes";
 import { useAllUsersGroup } from "../utils/use-all-users-group";
@@ -42,10 +36,6 @@ import S from "./AttributeBar.module.css";
 
 interface AttributeBarProps {
   group: GroupInfo;
-  /** The group's stand-in, `undefined` until its preview started */
-  userId?: UserId;
-  /** The item the frame shows, as `type/id` */
-  item: string;
   values: Record<string, string>;
   /** Called with an empty `value` for "No value" */
   onApply: (name: string, value: string) => void;
@@ -53,16 +43,9 @@ interface AttributeBarProps {
 
 /**
  * The user attributes read by the rules of the groups a group's stand-in is in,
- * each with the value the preview uses. With a question open, only the ones it
- * reads.
+ * each with the value the preview uses.
  */
-export function AttributeBar({
-  group,
-  userId,
-  item,
-  values,
-  onApply,
-}: AttributeBarProps) {
+export function AttributeBar({ group, values, onApply }: AttributeBarProps) {
   const magicGroup = useAllUsersGroup();
   // the endpoint lists every group's policies even when asked for one group
   const { data: policies = [] } = useListGroupTableAccessPoliciesQuery({
@@ -74,7 +57,6 @@ export function AttributeBar({
   const { data: magicGraph } = useGetGroupPermissionsGraphQuery(
     magicGroup?.id ?? skipToken,
   );
-  const itemAttributeNames = useItemAttributeNames(userId, item);
 
   const attributes = getGroupAttributes({
     groupIds: new Set([group.id, magicGroup?.id ?? group.id]),
@@ -87,7 +69,7 @@ export function AttributeBar({
         ? getViewableDatabaseIds(magicGraph?.groups[magicGroup.id])
         : []),
     ]),
-  }).filter(({ name }) => itemAttributeNames?.has(name) ?? true);
+  });
 
   if (attributes.length === 0) {
     return null;
@@ -106,27 +88,6 @@ export function AttributeBar({
       ))}
     </Flex>
   );
-}
-
-/** The attributes the open question or dashboard reads: `undefined` on other items, and until the check answers */
-function useItemAttributeNames(userId: UserId | undefined, item: string) {
-  const parsed = parseItem(item);
-  const dataItem =
-    parsed?.type === "question" || parsed?.type === "dashboard"
-      ? parsed
-      : undefined;
-  const { currentData } = useGetPermissionDebugQuery(
-    userId === undefined || !dataItem
-      ? skipToken
-      : {
-          user_id: userId,
-          model_id: dataItem.id,
-          action_type:
-            dataItem.type === "question" ? "card/query" : "dashboard/query",
-        },
-  );
-
-  return currentData && getReadAttributeNames(currentData.reasons);
 }
 
 function getViewableDatabaseIds(permissions: GroupPermissions = {}) {

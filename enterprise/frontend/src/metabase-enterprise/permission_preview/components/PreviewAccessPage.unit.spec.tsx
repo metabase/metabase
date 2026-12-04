@@ -599,41 +599,33 @@ describe("PreviewAccessPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it.each([
-    { item: "question/13", action: "card/query" },
-    { item: "dashboard/3", action: "dashboard/query" },
-  ] as const)(
-    "shows only the attribute chips used by the open $item (all chips while loading or on other pages)",
-    async ({ item, action }) => {
-      const queryAnswer = defer<PermissionDebugAnswer>();
-      setupPermissionDebugEndpoints({ [action]: queryAnswer.promise });
-      setup({ policyAttributes: ["region", "plan"] });
-      await userEvent.click(screen.getByRole("radio", { name: "Group" }));
-      await userEvent.click(await screen.findByText("Sales"));
-      const frame = await getFrame("Sales");
-      sendMessage(createLocationMessage(item), frame.contentWindow);
+  it("shows every attribute chip with a question open, even one its rules don't read", async () => {
+    setupCardEndpoints(createMockCard({ id: 13, name: "Orders by region" }));
+    setupPermissionDebugEndpoints({
+      "card/read": createAnswer(),
+      "card/query": createRegionAnswer(),
+      "card/download-data": createAnswer(),
+    });
+    setup({ policyAttributes: ["region", "plan"] });
+    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+    await userEvent.click(await screen.findByText("Sales"));
+    const frame = await getFrame("Sales");
+    sendMessage(createLocationMessage("question/13"), frame.contentWindow);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Explain access" }),
+    );
+    // The question's check has answered that its rules read only region
+    expect(
+      await screen.findByText("A member of Sales can see this question."),
+    ).toBeInTheDocument();
 
-      expect(
-        await screen.findByRole("button", { name: "plan: No value" }),
-      ).toBeInTheDocument();
-      queryAnswer.resolve(createRegionAnswer());
-
-      await waitFor(() =>
-        expect(
-          screen.queryByRole("button", { name: "plan: No value" }),
-        ).not.toBeInTheDocument(),
-      );
-      expect(
-        screen.getByRole("button", { name: "region: No value" }),
-      ).toBeInTheDocument();
-
-      sendMessage(createLocationMessage("collection/5"), frame.contentWindow);
-
-      expect(
-        await screen.findByRole("button", { name: "plan: No value" }),
-      ).toBeInTheDocument();
-    },
-  );
+    expect(
+      screen.getByRole("button", { name: "region: No value" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "plan: No value" }),
+    ).toBeInTheDocument();
+  });
 
   it("keeps what was typed when it leads nowhere, and leaves the error to the frame", async () => {
     setup();
