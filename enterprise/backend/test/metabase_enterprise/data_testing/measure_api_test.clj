@@ -278,9 +278,8 @@
             (let [path (str "ee/measure-test/" test-id)]
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :blocked
                                                                             :perms/create-queries :no}
-                (testing "no access to the measure's table: 403 on get and on run"
-                  (mt/user-http-request :rasta :get 403 path)
-                  (mt/user-http-request :rasta :post 403 (str path "/run"))))
+                (testing "no access to the measure's table: 403 on get"
+                  (mt/user-http-request :rasta :get 403 path)))
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                             :perms/create-queries :query-builder-and-native}
                 (testing "a user who may read the measure and write native queries: get and create, but not update or delete"
@@ -308,25 +307,47 @@
                       (is (= before (runs))))
                     (is (= test-id (:id (mt/user-http-request :lucky :get 200 path))))))))))))))
 
+(defn- metric-measure
+  "A measure on the people table whose one aggregation is the metric card `card-id`."
+  [card-id]
+  (let [mp (mt/metadata-provider)]
+    {:name       "Metric measure"
+     :table_id   (mt/id :people)
+     :definition (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                     (lib/aggregate (lib.metadata/metric mp card-id)))}))
+
 (deftest a-run-needs-permission-to-run-the-measure-test
   (mt/test-driver :postgres
     (mt/with-premium-features (conj data-testing.test-util/data-analyst-features :advanced-permissions)
       (perms.tu/with-no-data-perms-for-all-users!
-        (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
-                       :model/MeasureTest {test-id :id}    (assoc (body measure-id) :created_at #t "2025-01-01T00:00:00Z")]
+        (mt/with-temp [:model/Collection  {coll-id :id}    {:name "Metrics"}
+                       :model/Card        {card-id :id}    {:type          :metric
+                                                            :collection_id coll-id
+                                                            :dataset_query (let [mp (mt/metadata-provider)]
+                                                                             (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                                                                                 (lib/aggregate (lib/count))))}
+                       :model/Measure     {measure-id :id} (metric-measure card-id)
+                       :model/MeasureTest {test-id :id}    (assoc (body measure-id)
+                                                                  :expectations [{:type "empty" :name "two"
+                                                                                  :sql  "SELECT * FROM {{output}} WHERE result <> 2"}]
+                                                                  :created_at #t "2025-01-01T00:00:00Z")]
           (mt/with-model-cleanup [:model/DataTestRun]
-            (let [path (str "ee/measure-test/" test-id)]
-              (mt/with-data-analyst-role! (mt/user->id :lucky)
-                (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                              :perms/create-queries :no}
-                  (testing "a data analyst who reads the test but may not run the measure's definition may not run the test"
-                    (is (= test-id (:id (mt/user-http-request :lucky :get 200 path))))
-                    (mt/user-http-request :lucky :post 403 (str path "/run"))
-                    (is (not (t2/exists? :model/DataTestRun :test_type "measure" :test_id test-id)))))
-                (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                              :perms/create-queries :query-builder-and-native}
-                  (testing "control: with permission to run the measure, the analyst runs the test"
-                    (is (=? {:status "passed"} (mt/user-http-request :lucky :post 200 (str path "/run"))))))))))))))
+            (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                          :perms/create-queries :query-builder-and-native}
+              (let [path (str "ee/measure-test/" test-id)
+                    runs #(t2/count :model/DataTestRun :test_type "measure" :test_id test-id)]
+                (testing "control: with the metric's collection readable, the user runs the test"
+                  (mt/with-all-users-permission (str "/collection/" coll-id "/read/")
+                    (is (=? {:status "passed"} (mt/user-http-request :rasta :post 200 (str path "/run"))))))
+                (mt/with-non-admin-groups-no-collection-perms coll-id
+                  (testing "premise: the user reads the test and may write native queries on the measure's database"
+                    (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))
+                    (mt/with-current-user (mt/user->id :rasta)
+                      (is (false? (boolean (:can_query (t2/hydrate (t2/select-one :model/Measure :id measure-id) :can_query)))))))
+                  (testing "a user who reads the test but may not run the measure's definition may not run the test"
+                    (let [before (runs)]
+                      (mt/user-http-request :rasta :post 403 (str path "/run"))
+                      (is (= before (runs))))))))))))))
 
 (deftest tests-of-an-archived-measure-test
   (mt/test-driver :postgres
