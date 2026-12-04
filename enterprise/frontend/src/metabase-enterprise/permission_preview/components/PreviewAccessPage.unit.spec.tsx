@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import {
   setupCardEndpoints,
   setupDatabasesEndpoints,
+  setupGroupTableAccessPoliciesEndpoint,
   setupGroupsEndpoint,
   setupPermissionDebugEndpoints,
   setupTenantEntpoints,
@@ -28,7 +29,11 @@ import {
 import { setBasename } from "metabase/utils/basename";
 import { type Deferred, defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
-import type { PermissionDebugAnswer, User } from "metabase-types/api";
+import type {
+  ParameterTarget,
+  PermissionDebugAnswer,
+  User,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockDatabase,
@@ -98,19 +103,18 @@ function setup({
       ? [createMockDatabase({ id: 5, router_user_attribute: "slug" })]
       : [],
   );
+  const target: ParameterTarget = ["dimension", ["field", 1, null]];
   const createPolicy = (groupId: number, attributes: string[]) => ({
     id: groupId,
     group_id: groupId,
     table_id: 10,
     card_id: null,
+    permission_id: null,
     attribute_remappings: Object.fromEntries(
-      attributes.map((attribute) => [
-        attribute,
-        ["dimension", ["field", 1, null]],
-      ]),
+      attributes.map((attribute) => [attribute, target]),
     ),
   });
-  fetchMock.get("path:/api/mt/gtap", [
+  setupGroupTableAccessPoliciesEndpoint([
     createPolicy(4, policyAttributes),
     ...(hasAllUsersRules ? [createPolicy(1, ["rating"])] : []),
   ]);

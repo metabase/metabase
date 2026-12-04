@@ -1,11 +1,12 @@
-import { useMedia } from "react-use";
 import { t } from "ttag";
 
 import { Icon, Stack, Text, Tooltip, UnstyledButton } from "metabase/ui";
 
+import { useIsWideScreen } from "../utils/use-is-wide-screen";
+
 /** What a group preview is, on hover or focus: it runs as a stand-in member. */
 export function GroupPreviewInfo() {
-  const isWide = useMedia("(min-width: 80rem)");
+  const isWide = useIsWideScreen();
 
   return (
     <Tooltip

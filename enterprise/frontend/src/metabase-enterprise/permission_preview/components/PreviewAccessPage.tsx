@@ -1,4 +1,3 @@
-import { useMediaQuery } from "@mantine/hooks";
 import { useCallback, useEffect, useState } from "react";
 import { t } from "ttag";
 
@@ -36,6 +35,7 @@ import {
   setAttributeValues,
   setTargetLink,
 } from "../utils/preview-url";
+import { useIsWideScreen } from "../utils/use-is-wide-screen";
 
 import { AttributeBar } from "./AttributeBar";
 import { DelayedContent } from "./DelayedContent";
@@ -208,7 +208,7 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
   const [openCount, setOpenCount] = useState(0);
   const [shownFrameKey, setShownFrameKey] = useState<string | null>(null);
   const [isExplainOpen, setIsExplainOpen] = useState(false);
-  const isWide = useMediaQuery("(min-width: 80rem)");
+  const isWide = useIsWideScreen();
   const { resolvedColorScheme } = useColorScheme();
   const targetKind = target.kind;
   const targetId = getTargetId(target);

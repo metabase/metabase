@@ -23,7 +23,12 @@ import {
   useGetPermissionDebugQuery,
   useListImpersonationsQuery,
 } from "metabase-enterprise/api";
-import type { GroupInfo, GroupPermissions, UserId } from "metabase-types/api";
+import {
+  DataPermissionValue,
+  type GroupInfo,
+  type GroupPermissions,
+  type UserId,
+} from "metabase-types/api";
 
 import {
   type GroupAttribute,
@@ -129,7 +134,7 @@ function getViewableDatabaseIds(permissions: GroupPermissions = {}) {
     Object.entries(permissions)
       .filter(([, database]) => {
         const viewData = database["view-data"];
-        return viewData != null && viewData !== "blocked";
+        return viewData != null && viewData !== DataPermissionValue.BLOCKED;
       })
       .map(([databaseId]) => Number(databaseId)),
   );

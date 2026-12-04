@@ -270,28 +270,9 @@ function ExplainedData({
           (table) => table["table-id"] === detail.tableId,
         )
       : undefined;
-  const getDetailView = () => {
-    if (detail?.kind === "collection" && read?.reasons.collection) {
-      return (
-        <CollectionDetail
-          target={target}
-          collection={read.reasons.collection}
-        />
-      );
-    }
-    if (detail?.kind === "table" && table && query) {
-      return (
-        <TableDetail
-          target={target}
-          permission={detail.permission}
-          table={table}
-          reasons={query.reasons}
-        />
-      );
-    }
-    return null;
-  };
-  const detailView = getDetailView();
+  const collection =
+    detail?.kind === "collection" ? read?.reasons.collection : undefined;
+  const hasDetailView = collection != null || (table != null && query != null);
 
   return (
     <Stack gap="xl">
@@ -311,9 +292,19 @@ function ExplainedData({
       >
         {answers && !isLoadingDownload && (
           <>
-            {detailView}
+            {collection && (
+              <CollectionDetail target={target} collection={collection} />
+            )}
+            {detail?.kind === "table" && table && query && (
+              <TableDetail
+                target={target}
+                permission={detail.permission}
+                table={table}
+                reasons={query.reasons}
+              />
+            )}
             {/* Hidden, not unmounted, so Back finds the folds as they were left */}
-            <Box display={detailView ? "none" : undefined}>
+            <Box display={hasDetailView ? "none" : undefined}>
               <ExplainAccessBody
                 target={target}
                 itemType={itemType}

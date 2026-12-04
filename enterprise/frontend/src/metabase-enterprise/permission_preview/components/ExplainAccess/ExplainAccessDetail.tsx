@@ -2,14 +2,15 @@ import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { Badge, Box, Flex, Icon, Stack } from "metabase/ui";
-import type {
-  PermissionDebugCollection,
-  PermissionDebugGroupValue,
-  PermissionDebugImpersonation,
-  PermissionDebugReasons,
-  PermissionDebugSandbox,
-  PermissionDebugTable,
-  TableId,
+import {
+  DataPermissionValue,
+  type PermissionDebugCollection,
+  type PermissionDebugGroupValue,
+  type PermissionDebugImpersonation,
+  type PermissionDebugReasons,
+  type PermissionDebugSandbox,
+  type PermissionDebugTable,
+  type TableId,
 } from "metabase-types/api";
 
 import { AttributeChip } from "../AttributeChip";
@@ -20,7 +21,7 @@ import {
   getCollectionName,
   getEnforcedSandboxes,
   getImpersonations,
-  getSourceText,
+  getSourceGroupNames,
   getTableStatus,
 } from "./explain";
 import {
@@ -54,16 +55,17 @@ export function CollectionDetail({
   const applying = collection.groups.filter((group) => group["applies?"]);
 
   const getSentence = () => {
-    if (collection.value === "none") {
+    const { value } = collection;
+    if (value === "none") {
       return t`${who} can't open ${name}.`;
     }
     if (collection["by-rule"]) {
-      return t`${who} has ${status.label} access to ${name}, by rule.`;
+      return getCollectionRuleSentence(who, name, value);
     }
-    const source = !isSameForAll(collection.groups) && getSourceText(applying);
-    return source
-      ? t`${who} has ${status.label} access to ${name}, ${source}.`
-      : t`${who} has ${status.label} access to ${name}.`;
+    const groupNames = isSameForAll(collection.groups)
+      ? null
+      : getSourceGroupNames(applying);
+    return getCollectionAccessSentence(who, name, value, groupNames);
   };
 
   return (
@@ -75,13 +77,60 @@ export function CollectionDetail({
           getStatus={getCollectionStatus}
           conclusion={
             isSameForAll(collection.groups)
-              ? t`${who} has collection access set to ${status.label} in every group they're in.`
+              ? getCollectionEveryGroupSentence(who, collection.value)
               : t`The most permissive group applies.`
           }
         />
       )}
     </Stack>
   );
+}
+
+type CollectionAccess = "curate" | "view";
+
+function getCollectionRuleSentence(
+  who: string,
+  name: string,
+  value: CollectionAccess,
+) {
+  switch (value) {
+    case "curate":
+      return t`${who} has Curate access to ${name}, by rule.`;
+    case "view":
+      return t`${who} has View access to ${name}, by rule.`;
+  }
+}
+
+function getCollectionAccessSentence(
+  who: string,
+  name: string,
+  value: CollectionAccess,
+  groupNames: string | null,
+) {
+  switch (value) {
+    case "curate":
+      return groupNames
+        ? t`${who} has Curate access to ${name}, from ${groupNames}.`
+        : t`${who} has Curate access to ${name}.`;
+    case "view":
+      return groupNames
+        ? t`${who} has View access to ${name}, from ${groupNames}.`
+        : t`${who} has View access to ${name}.`;
+  }
+}
+
+function getCollectionEveryGroupSentence(
+  who: string,
+  value: PermissionDebugCollection["value"],
+) {
+  switch (value) {
+    case "curate":
+      return t`${who} has collection access set to Curate in every group they're in.`;
+    case "view":
+      return t`${who} has collection access set to View in every group they're in.`;
+    case "none":
+      return t`${who} has collection access set to No access in every group they're in.`;
+  }
 }
 
 interface TableDetailProps {
@@ -98,7 +147,8 @@ export function TableDetail({
   reasons,
 }: TableDetailProps) {
   const isViewData = permission === "view-data";
-  const isBlocked = isViewData && table["view-data"].value === "blocked";
+  const isBlocked =
+    isViewData && table["view-data"].value === DataPermissionValue.BLOCKED;
   const sandboxes = isViewData && !isBlocked ? getEnforcedSandboxes(table) : [];
   const impersonations =
     isViewData && !isBlocked ? getImpersonations(table, reasons) : [];
@@ -136,14 +186,6 @@ const PERMISSION_STATUSES: Record<
   "download-results": getDownloadResultsStatus,
 };
 
-function getPermissionName(permission: TablePermissionName) {
-  return {
-    "view-data": t`View data`,
-    "create-queries": t`Create queries`,
-    "download-results": t`Download results`,
-  }[permission];
-}
-
 interface TableResultProps extends TableDetailProps {
   sandboxes: PermissionDebugSandbox[];
   impersonations: PermissionDebugImpersonation[];
@@ -161,7 +203,8 @@ function TableResult({
   const { value, groups } = table[permission];
   const tableName = table.name;
   const database = table["db-name"];
-  const isBlocked = permission === "view-data" && value === "blocked";
+  const isBlocked =
+    permission === "view-data" && value === DataPermissionValue.BLOCKED;
   const status =
     permission === "view-data"
       ? getTableStatusDisplay(getTableStatus(table, { reasons }))
@@ -185,15 +228,17 @@ function TableResult({
       return limits;
     }
     if (permission === "create-queries") {
-      return [getExploreSentence(who, tableName, value, getSourceText(groups))];
+      return [
+        getExploreSentence(who, tableName, value, getSourceGroupNames(groups)),
+      ];
     }
-    const permissionName = getPermissionName(permission);
-    const valueLabel = PERMISSION_STATUSES[permission](value).label;
-    const source = !isSameForAll(groups) && getSourceText(groups);
+    const groupNames = isSameForAll(groups)
+      ? null
+      : getSourceGroupNames(groups);
     return [
-      source
-        ? t`${who} has ${permissionName} set to ${valueLabel} on ${tableName}, ${source}.`
-        : t`${who} has ${permissionName} set to ${valueLabel} on ${tableName}.`,
+      permission === "view-data"
+        ? getViewDataSentence(who, tableName, value, groupNames)
+        : getDownloadResultsSentence(who, tableName, value, groupNames),
     ];
   };
 
@@ -204,20 +249,59 @@ function TableResult({
   );
 }
 
+/** View data other than blocked, which has its own sentence */
+function getViewDataSentence(
+  who: string,
+  tableName: string,
+  value: string,
+  groupNames: string | null,
+) {
+  if (value === DataPermissionValue.LEGACY_NO_SELF_SERVICE) {
+    return groupNames
+      ? t`${who} has View data set to No self-service (Deprecated) on ${tableName}, from ${groupNames}.`
+      : t`${who} has View data set to No self-service (Deprecated) on ${tableName}.`;
+  }
+  return groupNames
+    ? t`${who} has View data set to Can view on ${tableName}, from ${groupNames}.`
+    : t`${who} has View data set to Can view on ${tableName}.`;
+}
+
+function getDownloadResultsSentence(
+  who: string,
+  tableName: string,
+  value: string,
+  groupNames: string | null,
+) {
+  switch (value) {
+    case "one-million-rows":
+      return groupNames
+        ? t`${who} has Download results set to 1 million rows on ${tableName}, from ${groupNames}.`
+        : t`${who} has Download results set to 1 million rows on ${tableName}.`;
+    case "ten-thousand-rows":
+      return groupNames
+        ? t`${who} has Download results set to 10 thousand rows on ${tableName}, from ${groupNames}.`
+        : t`${who} has Download results set to 10 thousand rows on ${tableName}.`;
+    default:
+      return groupNames
+        ? t`${who} has Download results set to No on ${tableName}, from ${groupNames}.`
+        : t`${who} has Download results set to No on ${tableName}.`;
+  }
+}
+
 function getExploreSentence(
   who: string,
   tableName: string,
   value: string,
-  source: string | null,
+  groupNames: string | null,
 ) {
   switch (value) {
-    case "query-builder-and-native":
-      return source
-        ? t`${who} can explore ${tableName} with the query builder and native queries, ${source}.`
+    case DataPermissionValue.QUERY_BUILDER_AND_NATIVE:
+      return groupNames
+        ? t`${who} can explore ${tableName} with the query builder and native queries, from ${groupNames}.`
         : t`${who} can explore ${tableName} with the query builder and native queries.`;
-    case "query-builder":
-      return source
-        ? t`${who} can explore ${tableName} with the query builder, but not with native queries, ${source}.`
+    case DataPermissionValue.QUERY_BUILDER:
+      return groupNames
+        ? t`${who} can explore ${tableName} with the query builder, but not with native queries, from ${groupNames}.`
         : t`${who} can explore ${tableName} with the query builder, but not with native queries.`;
     default:
       return t`${who} can't explore ${tableName}.`;
@@ -237,12 +321,10 @@ function TableGroups({ target, permission, table }: TableGroupsProps) {
     if (!isSameForAll(groups)) {
       return t`The most permissive group applies.`;
     }
-    if (permission === "view-data" && value === "blocked") {
+    if (permission === "view-data" && value === DataPermissionValue.BLOCKED) {
       return t`${who} is blocked in every group they're in. To let them see this table, give one of those groups access.`;
     }
-    const permissionName = getPermissionName(permission);
-    const valueLabel = PERMISSION_STATUSES[permission](value).label;
-    return t`${who} has ${permissionName} set to ${valueLabel} in every group they're in.`;
+    return getEveryGroupSentence(who, permission, value);
   };
 
   return (
@@ -252,6 +334,38 @@ function TableGroups({ target, permission, table }: TableGroupsProps) {
       conclusion={getConclusion()}
     />
   );
+}
+
+/** A value every group gives, other than a blocked View data, which has its own sentence */
+function getEveryGroupSentence(
+  who: string,
+  permission: TablePermissionName,
+  value: string,
+) {
+  switch (permission) {
+    case "view-data":
+      return value === DataPermissionValue.LEGACY_NO_SELF_SERVICE
+        ? t`${who} has View data set to No self-service (Deprecated) in every group they're in.`
+        : t`${who} has View data set to Can view in every group they're in.`;
+    case "create-queries":
+      switch (value) {
+        case DataPermissionValue.QUERY_BUILDER_AND_NATIVE:
+          return t`${who} has Create queries set to Query builder and native in every group they're in.`;
+        case DataPermissionValue.QUERY_BUILDER:
+          return t`${who} has Create queries set to Query builder only in every group they're in.`;
+        default:
+          return t`${who} has Create queries set to No in every group they're in.`;
+      }
+    case "download-results":
+      switch (value) {
+        case "one-million-rows":
+          return t`${who} has Download results set to 1 million rows in every group they're in.`;
+        case "ten-thousand-rows":
+          return t`${who} has Download results set to 10 thousand rows in every group they're in.`;
+        default:
+          return t`${who} has Download results set to No in every group they're in.`;
+      }
+  }
 }
 
 /** The person as a sentence's subject */

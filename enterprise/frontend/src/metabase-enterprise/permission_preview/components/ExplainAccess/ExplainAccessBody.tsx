@@ -3,16 +3,17 @@ import { jt, msgid, ngettext, t } from "ttag";
 
 import { skipToken, useListDatabasesQuery } from "metabase/api";
 import { Code, Flex, Stack } from "metabase/ui";
-import type {
-  DatabaseId,
-  PermissionDebugAnswer,
-  PermissionDebugCollection,
-  PermissionDebugDownloads,
-  PermissionDebugImpersonation,
-  PermissionDebugReasons,
-  PermissionDebugRoute,
-  PermissionDebugSqlDownloadGroup,
-  PermissionDebugTable,
+import {
+  DataPermissionValue,
+  type DatabaseId,
+  type PermissionDebugAnswer,
+  type PermissionDebugCollection,
+  type PermissionDebugDownloads,
+  type PermissionDebugImpersonation,
+  type PermissionDebugReasons,
+  type PermissionDebugRoute,
+  type PermissionDebugSqlDownloadGroup,
+  type PermissionDebugTable,
 } from "metabase-types/api";
 
 import { AttributeChip } from "../AttributeChip";
@@ -199,22 +200,6 @@ function DataCard({ itemType, query, onOpenDetail }: DataCardProps) {
       info: t`View data on each table decides whether the dashboard's results load. Row and column security shows only the rows that match the person's user attributes.`,
     },
   }[itemType];
-  const getStatusButton = (
-    table: PermissionDebugTable,
-    status: TableStatus,
-  ) => (
-    <StatusButton
-      status={getTableStatusDisplay(status)}
-      rowName={table.name}
-      onClick={() =>
-        onOpenDetail({
-          kind: "table",
-          permission: "view-data",
-          tableId: table["table-id"],
-        })
-      }
-    />
-  );
 
   return (
     <SheetCard title={title} info={{ label: t`About View data`, text: info }}>
@@ -222,10 +207,16 @@ function DataCard({ itemType, query, onOpenDetail }: DataCardProps) {
         rows={blocked}
         reasons={query.reasons}
         hasChevronSlot={hasToggleRow}
-        getStatusButton={getStatusButton}
+        onOpenDetail={onOpenDetail}
       />
       {ruled.map(({ table, status }) => {
-        const tableStatus = getStatusButton(table, status);
+        const tableStatus = (
+          <TableStatusButton
+            table={table}
+            status={status}
+            onOpenDetail={onOpenDetail}
+          />
+        );
         const rules = <TableRules table={table} reasons={query.reasons} />;
         // A lone table has nothing to fold away from, so its rules stay shown
         return isLoneTable ? (
@@ -251,13 +242,13 @@ function DataCard({ itemType, query, onOpenDetail }: DataCardProps) {
         rows={noSelfService}
         reasons={query.reasons}
         hasChevronSlot={hasToggleRow}
-        getStatusButton={getStatusButton}
+        onOpenDetail={onOpenDetail}
       />
       <FoldedRows
         rows={canView}
         reasons={query.reasons}
         hasChevronSlot={hasToggleRow}
-        getStatusButton={getStatusButton}
+        onOpenDetail={onOpenDetail}
       />
       {usesSql(query.reasons) && (
         <>
@@ -303,10 +294,7 @@ interface FoldedRowsProps {
   rows: { table: PermissionDebugTable; status: TableStatus }[];
   reasons: PermissionDebugReasons;
   hasChevronSlot: boolean;
-  getStatusButton: (
-    table: PermissionDebugTable,
-    status: TableStatus,
-  ) => ReactNode;
+  onOpenDetail: (detail: ExplainDetail) => void;
 }
 
 /** Tables with one status: two or more fold into a row, one stays its own */
@@ -314,7 +302,7 @@ function FoldedRows({
   rows,
   reasons,
   hasChevronSlot,
-  getStatusButton,
+  onOpenDetail,
 }: FoldedRowsProps) {
   const items = rows.map(({ table, status }) => (
     <Row
@@ -325,7 +313,11 @@ function FoldedRows({
       note={<ConnectionNotes table={table} reasons={reasons} />}
       hasChevronSlot={rows.length === 1 && hasChevronSlot}
     >
-      {getStatusButton(table, status)}
+      <TableStatusButton
+        table={table}
+        status={status}
+        onOpenDetail={onOpenDetail}
+      />
     </Row>
   ));
 
@@ -343,6 +335,32 @@ function FoldedRows({
     >
       {items}
     </ToggleRow>
+  );
+}
+
+interface TableStatusButtonProps {
+  table: PermissionDebugTable;
+  status: TableStatus;
+  onOpenDetail: (detail: ExplainDetail) => void;
+}
+
+function TableStatusButton({
+  table,
+  status,
+  onOpenDetail,
+}: TableStatusButtonProps) {
+  return (
+    <StatusButton
+      status={getTableStatusDisplay(status)}
+      rowName={table.name}
+      onClick={() =>
+        onOpenDetail({
+          kind: "table",
+          permission: "view-data",
+          tableId: table["table-id"],
+        })
+      }
+    />
   );
 }
 
@@ -549,9 +567,11 @@ function DownloadCard({ tables, download, onOpenDetail }: DownloadCardProps) {
     <SheetCard title={t`Download`}>
       <DownloadRow
         name={reason.kind === "sql" ? t`SQL results` : t`Query builder results`}
-        value={isRefused ? "no" : reason.value}
+        value={isRefused ? DataPermissionValue.NO : reason.value}
         isUndecided={isUndecided}
-        isUnexplainedRefusal={isRefused && reason.value !== "no"}
+        isUnexplainedRefusal={
+          isRefused && reason.value !== DataPermissionValue.NO
+        }
       >
         {reason.kind === "sql" ? (
           <SqlDownloadRows groups={reason.groups} />
@@ -614,16 +634,16 @@ function DashboardDownloadCard({
   }
   const getKindValue = (items: { value: string }[]) => {
     if (isRefused) {
-      return "no";
+      return DataPermissionValue.NO;
     }
     const values = new Set(items.map((item) => item.value));
     return values.size === 1 ? items[0].value : null;
   };
   const isRefusedAbove = (items: { value: string }[]) =>
-    isRefused && items.some((item) => item.value !== "no");
+    isRefused && items.some((item) => item.value !== DataPermissionValue.NO);
   // A level of No alone still refuses, whatever Run answers
   const isKindUndecided = (items: { value: string }[]) =>
-    isUndecided && getKindValue(items) !== "no";
+    isUndecided && getKindValue(items) !== DataPermissionValue.NO;
   const hasUndecidedKind =
     (cards.length > 0 && isKindUndecided(cards)) ||
     (databases.length > 0 && isKindUndecided(databases));
@@ -705,7 +725,10 @@ function isAboveEveryGroup(
   value: string | null,
   groups: PermissionDebugSqlDownloadGroup[],
 ) {
-  return value === "no" && groups.some((group) => group.value !== "no");
+  return (
+    value === DataPermissionValue.NO &&
+    groups.some((group) => group.value !== DataPermissionValue.NO)
+  );
 }
 
 interface CardDownloadRowProps {
@@ -717,14 +740,16 @@ interface CardDownloadRowProps {
 
 function CardDownloadRow({ card, tables, onOpenDetail }: CardDownloadRowProps) {
   const hasBarringTable = tables.some(
-    (table) => table["download-results"].value === "no",
+    (table) => table["download-results"].value === DataPermissionValue.NO,
   );
 
   return (
     <DownloadRow
       name={card.name}
       value={card.value}
-      isUnexplainedRefusal={card.value === "no" && !hasBarringTable}
+      isUnexplainedRefusal={
+        card.value === DataPermissionValue.NO && !hasBarringTable
+      }
     >
       <TableDownloadRows
         tables={tables}
@@ -799,7 +824,9 @@ function TableDownloadRows({
       {tables.map((table) => {
         const { value, groups } = table["download-results"];
         const detail = [
-          value === "no" ? t`from every group` : getSourceText(groups),
+          value === DataPermissionValue.NO
+            ? t`from every group`
+            : getSourceText(groups),
           setsDownloadLimit(table, tables, level) ? t`sets the limit` : null,
         ]
           .filter(Boolean)

@@ -1,12 +1,13 @@
 import { t } from "ttag";
 
-import type {
-  PermissionDebugAnswer,
-  PermissionDebugCollection,
-  PermissionDebugGroupValue,
-  PermissionDebugReasons,
-  PermissionDebugSqlDownloadGroup,
-  PermissionDebugTable,
+import {
+  DataPermissionValue,
+  type PermissionDebugAnswer,
+  type PermissionDebugCollection,
+  type PermissionDebugGroupValue,
+  type PermissionDebugReasons,
+  type PermissionDebugSqlDownloadGroup,
+  type PermissionDebugTable,
 } from "metabase-types/api";
 
 import type { PreviewTarget } from "../types";
@@ -174,7 +175,7 @@ export function getTableStatus(
   query: Pick<PermissionDebugAnswer, "reasons">,
 ): TableStatus {
   const viewData = table["view-data"].value;
-  if (viewData === "blocked") {
+  if (viewData === DataPermissionValue.BLOCKED) {
     return "blocked";
   }
   // Read from the rules, not from what preparing the query did, which fails for an unset attribute
@@ -184,7 +185,9 @@ export function getTableStatus(
   if (getImpersonations(table, query.reasons).length > 0) {
     return "impersonated";
   }
-  return viewData === "legacy-no-self-service" ? "no-self-service" : "can-view";
+  return viewData === DataPermissionValue.LEGACY_NO_SELF_SERVICE
+    ? "no-self-service"
+    : "can-view";
 }
 
 export function getEnforcedSandboxes(table: PermissionDebugTable) {
@@ -245,8 +248,14 @@ export function getCollectionName(
 
 /** "from {group}", naming the groups that give the person their value */
 export function getSourceText(groups: PermissionDebugGroupValue[]) {
+  const names = getSourceGroupNames(groups);
+  return names ? t`from ${names}` : null;
+}
+
+/** The names of the groups that give the person their value, or `null` when none does */
+export function getSourceGroupNames(groups: PermissionDebugGroupValue[]) {
   const names = groups
     .filter((group) => group["applies?"])
     .map((group) => group["group-name"]);
-  return names.length > 0 ? t`from ${names.join(", ")}` : null;
+  return names.length > 0 ? names.join(", ") : null;
 }
