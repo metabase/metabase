@@ -1492,15 +1492,14 @@
   []
   {:enable_embedding true
    :embedding_params {:venue_id "locked"}
-   :dataset_query    {:database (mt/id)
-                      :type     :native
-                      :native   {:query         "SELECT COUNT(*) FROM VENUES WHERE {{venue_id}}"
-                                 :template-tags {"venue_id" {:id           "v1"
-                                                             :name         "venue_id"
-                                                             :display-name "Venue ID"
-                                                             :type         :dimension
-                                                             :widget-type  :id
-                                                             :dimension    [:field (mt/id :venues :id) nil]}}}}
+   :dataset_query    (-> (lib/native-query (mt/metadata-provider) "SELECT COUNT(*) FROM VENUES WHERE {{venue_id}}")
+                         (lib/with-template-tags
+                           {"venue_id" {:id           "v1"
+                                        :name         "venue_id"
+                                        :display-name "Venue ID"
+                                        :type         :dimension
+                                        :widget-type  :id
+                                        :field-id     (mt/id :venues :id)}}))
    :parameters       [{:id "v1", :type :id, :slug "venue_id", :name "Venue ID"
                        :target [:dimension [:template-tag "venue_id"]]}]})
 
@@ -1541,7 +1540,7 @@
 (deftest locked-filter-must-be-applied-by-query-processor-test
   (testing "with the locked-value check switched off, the query processor still refuses to drop the filter"
     (with-embedding-enabled-and-new-secret-key!
-      (mt/with-dynamic-fn-redefs [api.embed.common/check-locked-value! (constantly nil)]
+      (mt/with-dynamic-fn-redefs [api.embed.common/check-locked-value (constantly nil)]
         (with-temp-card [card (venue-id-native-card)]
           (testing "card"
             (is (=? {:status "failed", :error #"Filter `v1` must be applied, but it could not be.*"}
@@ -1566,13 +1565,13 @@
                                                :display-name "Price"
                                                :type         :dimension
                                                :widget-type  :number/=
-                                               :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :price)))}
+                                               :field-id     (mt/id :venues :price)}
                                       "cat"   {:id           "c1"
                                                :name         "cat"
                                                :display-name "Cat"
                                                :type         :dimension
                                                :widget-type  :number/=
-                                               :dimension    (lib/ref (lib.metadata/field mp (mt/id :venues :category_id)))}}))
+                                               :field-id     (mt/id :venues :category_id)}}))
                                :parameters [{:id "p1" :type :number/= :slug "price" :name "Price"
                                              :target [:dimension [:template-tag "price"]]}
                                             {:id "c1" :type :number/= :slug "cat" :name "Cat"

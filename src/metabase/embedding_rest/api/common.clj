@@ -94,7 +94,7 @@
   (or (not (string? v))
       (not (str/blank? v))))
 
-(defn- check-locked-value!
+(defn- check-locked-value
   "Throw a 400 unless `value`, from the JWT, is a single value or a list of single values (`[]` turns the filter off).
   The list may also hold nils, as long as it holds a value too. The query processor reads a list of only nils, like
   `[nil]`, as no value at all, which would drop the locked filter."
@@ -107,13 +107,13 @@
     (throw (ex-info (tru "Invalid value for locked parameter {0}." (name param))
                     {:status-code 400}))))
 
-(defn- check-locked-param!
+(defn- check-locked-param
   "Throw a 400 unless the JWT `token-values` (keyed by slug string) has a valid value for locked parameter `param`."
   [token-values param]
   (let [value (get token-values (name param))]
     (api/check (some? value)
                [400 (tru "You must specify a value for {0} in the JWT." (keyword param))])
-    (check-locked-value! param value)))
+    (check-locked-value param value)))
 
 (defn- check-params-are-allowed
   "Check that the conditions specified by `object-embedding-params` are satisfied."
@@ -134,7 +134,7 @@
                               [400 (tru "You can''t specify a value for {0} if it''s already set in the JWT." param)])
         ;; locked means JWT must specify param
         "locked"   (do
-                     (check-locked-param! token-values param)
+                     (check-locked-param token-values param)
                      (api/check (not (contains? user-param-names param))
                                 [400 (tru "You can only specify a value for {0} in the JWT." param)]))))))
 
@@ -317,7 +317,7 @@
   (let [token-values (update-keys token-params name)]
     (doseq [[param status] embedding-params
             :when (= status "locked")]
-      (check-locked-param! token-values param)))
+      (check-locked-param token-values param)))
   (into {}
         (comp (filter (fn [[slug _value]] (= (get embedding-params (name slug)) "locked")))
               (map (fn [[slug value]] [(name slug) value])))

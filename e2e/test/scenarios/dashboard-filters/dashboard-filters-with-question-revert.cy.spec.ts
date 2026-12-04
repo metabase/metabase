@@ -275,8 +275,12 @@ describe("issue 35954", () => {
           params: { number: [3] },
         };
 
+        cy.intercept("GET", "/api/embed/dashboard/**/card/*").as("cardQuery");
         H.visitEmbeddedPage(payload);
         // a locked parameter that can't be applied fails the query instead of being ignored
+        cy.wait("@cardQuery")
+          .its("response.body.error")
+          .should("match", /must be applied/);
         H.getDashboardCard()
           .findByText("There was a problem displaying this chart.")
           .should("be.visible");
