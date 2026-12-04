@@ -4,6 +4,11 @@ import fetchMock from "fetch-mock";
 
 import { isValidIgluEvent } from "__support__/iglu";
 import {
+  setupGetDashboardEndpoint,
+  setupUpdateDashboardEndpoint,
+} from "__support__/server-mocks";
+import { setupDashcardQueriesEndpoint } from "__support__/server-mocks/dashcard";
+import {
   act,
   screen,
   waitFor,
@@ -139,13 +144,12 @@ describe("DashboardApp > parameters", () => {
     function setupStringOperatorEndpoints() {
       const lastUsedParameterValues: Dashboard["last_used_param_values"] = {};
 
-      fetchMock.put(`path:/api/dashboard/${DASHBOARD_ID}`, (call) => {
-        const body: unknown = JSON.parse(String(call.options.body));
-        if (!isObject(body)) {
-          throw new Error("Expected a dashboard update object");
-        }
-        const dashcards: unknown[] = Array.isArray(body.dashcards)
-          ? body.dashcards
+      setupUpdateDashboardEndpoint(DASHBOARD_ID, (body) => {
+        const savedDashcards: unknown = new Map(Object.entries(body)).get(
+          "dashcards",
+        );
+        const dashcards: unknown[] = Array.isArray(savedDashcards)
+          ? savedDashcards
           : [];
         return createMockDashboard({
           // The frontend sends the dashboard in the API shape
@@ -162,8 +166,7 @@ describe("DashboardApp > parameters", () => {
         });
       });
 
-      fetchMock.post(DASHCARD_QUERY_URL, (call) => {
-        const body: unknown = JSON.parse(String(call.options.body));
+      setupDashcardQueriesEndpoint(DASHBOARD_ID, ({ body }) => {
         getQueryParameters(body).forEach(({ id, value }) => {
           const isTextList =
             Array.isArray(value) &&
@@ -426,11 +429,10 @@ describe("DashboardApp > parameters", () => {
     // card ignores the filter
     async function setupFieldFilterDashboard() {
       let currentCard = FIELD_FILTER_CARD;
-      fetchMock.get(`path:/api/dashboard/${DASHBOARD_ID}`, () =>
+      setupGetDashboardEndpoint(DASHBOARD_ID, () =>
         createFieldFilterDashboard(currentCard),
       );
-      fetchMock.post(DASHCARD_QUERY_URL, (call) => {
-        const body: unknown = JSON.parse(String(call.options.body));
+      setupDashcardQueriesEndpoint(DASHBOARD_ID, ({ body }) => {
         const isFilteredByGadget = getQueryParameters(body).some(
           ({ id, type, target, value }) =>
             id === TEXT_PARAMETER.id &&

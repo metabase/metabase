@@ -31,6 +31,31 @@ export function setupDashboardEndpoints(
   });
 }
 
+/**
+ * Answers `GET /api/dashboard/:id` with `response`. A function builds the
+ * answer for each request.
+ */
+export function setupGetDashboardEndpoint(
+  dashboardId: DashboardId,
+  response: MockResponse<Dashboard>,
+) {
+  fetchMock.get(`path:/api/dashboard/${dashboardId}`, response);
+}
+
+/**
+ * Answers `PUT /api/dashboard/:id` with the dashboard that `buildDashboard`
+ * builds from the request body. It does not change what GET returns.
+ */
+export function setupUpdateDashboardEndpoint(
+  dashboardId: DashboardId,
+  buildDashboard: (body: object) => Dashboard,
+) {
+  fetchMock.put(`path:/api/dashboard/${dashboardId}`, (call) => {
+    const body = parseRequestBody(call);
+    return buildDashboard(isObject(body) ? body : {});
+  });
+}
+
 type DashboardStoreOpts = {
   /**
    * With `cards`, PUT also stores the dashcards of the request: it drops the
