@@ -77,9 +77,7 @@
                       "SELECT $$ ' $$ AS c /* /* */ */ FROM orders"
                       "SELECT id AS \"a'b\" /* /* */ */ FROM orders"
                       ;; With `standard_conforming_strings` on, the literal ends at the quote after the backslash.
-                      "SELECT 'a\\' /* /* ' */ */ FROM orders"
-                      ;; With it off, the literal ends at the last quote.
-                      "SELECT 'a\\' || ' /* /* */ */ FROM orders -- '"]
+                      "SELECT 'a\\' /* /* ' */ */ FROM orders"]
    :form             "nested-comment"
    :statement-check? false}
 
@@ -95,7 +93,10 @@
               "SELECT id /* a */* 2 FROM orders"
               "SELECT id /*/ a */ FROM orders"
               "SELECT id /* a -- */ FROM orders"
-              "SELECT id /** a **/ FROM orders"]
+              "SELECT id /** a **/ FROM orders"
+              ;; With `standard_conforming_strings` on, `'a\'` is a whole literal and the `/*`s are in the next one.
+              ;; Only with it off, which a data test never runs with, would they start a comment.
+              "SELECT 'a\\' || ' /* /* */ */ FROM orders -- '"]
    :form     nil}
 
   ;; Outside Postgres the comment is looked for in the raw text, outside the string literals and quoted names sqlglot
