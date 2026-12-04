@@ -129,6 +129,26 @@ function ProjectsErrorsReader() {
   );
 }
 
+function RefundErrorsButton() {
+  const { execute, error } = useDataAppAction(REFUND_ORDER);
+
+  return (
+    <div>
+      <button onClick={() => execute({ id: 1 }).catch(() => undefined)}>
+        Refund
+      </button>
+      {error && (
+        <p>
+          {error.data.message}
+          {error.data.errors === undefined
+            ? " without errors"
+            : ` with errors ${JSON.stringify(error.data.errors)}`}
+        </p>
+      )}
+    </div>
+  );
+}
+
 function RefundButton({ parameters }: RefundButtonProps) {
   const { execute, result, error } = useDataAppAction(REFUND_ORDER);
   const [thrownMessage, setThrownMessage] = useState("");
@@ -364,5 +384,27 @@ describe("mockDataAppActionError", () => {
     expect(await screen.findByText("Refund failed")).toBeInTheDocument();
     expect(screen.getByText("Status is required")).toBeInTheDocument();
     expect(refund.lastCall()).toEqual({ parameters: { id: 1 } });
+  });
+
+  it("rejects a data action without field errors with the empty map the server sends", async () => {
+    const refund = mockDataAppActionError(REFUND_ORDER, {
+      status: 400,
+      message: "Other rows refer to this row so it cannot be deleted.",
+    });
+    render(
+      <MetabaseTestProvider dataAppActions={[refund]}>
+        <RefundErrorsButton />
+      </MetabaseTestProvider>,
+    );
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Refund" }),
+    );
+
+    expect(
+      await screen.findByText(
+        "Other rows refer to this row so it cannot be deleted. with errors {}",
+      ),
+    ).toBeInTheDocument();
   });
 });
