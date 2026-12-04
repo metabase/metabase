@@ -176,7 +176,7 @@
    :copy          [:path :source :entity_id]
    :skip          [:is_default]
    :insert!       create-python-libraries!
-   :update!       update-python-libraries!
+   :update!       #(do (update-python-libraries! %) %)
    :delete!       delete-python-libraries!
    :storage-paths storage-paths})
 

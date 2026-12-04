@@ -505,6 +505,7 @@
            :context-block         (some-> @memory-atom memory/context-block)
            :full-context?         (some-> @memory-atom memory/context-block-full?)
            :prompt-fingerprint    (some-> @memory-atom memory/prompt-fingerprint)
+           :prompt-snapshots      (some-> @memory-atom memory/prompt-snapshots)
            :context-window-tokens window
            ;; The reply's duration, on this server's clock at both ends.
            :created-at            assistant-created-at
