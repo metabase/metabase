@@ -3,6 +3,7 @@
    [buddy.sign.jwt :as jwt]
    [clojure.test :refer :all]
    [metabase-enterprise.audit-app.audit :as audit-app]
+   [metabase-enterprise.scim.v2.api-test :as scim.test]
    [metabase-enterprise.sso.test-setup :as sso.test-setup]
    [metabase.audit-app.core :as audit]
    [metabase.auth-identity.core :as auth-identity]
@@ -150,6 +151,31 @@
         (is (= 0 (->> (mt/user-http-request :crowberto :get 200 "permissions/group")
                       (some #(when (= group-id (:id %)) %))
                       :member_count)))))))
+
+(deftest scim-group-push-keeps-the-stand-in-test
+  (scim.test/with-scim-setup!
+    (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
+                   :model/User {member-id :id} {}
+                   :model/PermissionsGroupMembership _ {:group_id group-id :user_id member-id}]
+      (let [group-entity-id  (t2/select-one-fn :entity_id :model/PermissionsGroup :id group-id)
+            member-entity-id (t2/select-one-fn :entity_id :model/User :id member-id)
+            stand-in-id      (:id (stand-in-of (:id (start-group-preview! (admin-session-key) group-id nil))))
+            stand-in-entity  (t2/select-one-fn :entity_id :model/User :id stand-in-id)
+            scim-client      (fn [method status & args]
+                               (apply client/client method status (str "ee/scim/v2/Groups/" group-entity-id)
+                                      {:request-options {:headers {"authorization" (str "Bearer " scim.test/*scim-api-key*)}}}
+                                      args))]
+        (testing "the identity provider sees the group's real member, and not its stand-in"
+          (let [listed (set (map :value (:members (scim-client :get 200))))]
+            (is (contains? listed member-entity-id))
+            (is (not (contains? listed stand-in-entity)))))
+        (testing "a push of the members the identity provider knows leaves the stand-in in the group"
+          (scim-client :put 200 {:schemas     ["urn:ietf:params:scim:schemas:core:2.0:Group"]
+                                 :id          group-entity-id
+                                 :displayName (t2/select-one-fn :name :model/PermissionsGroup :id group-id)
+                                 :members     [{:value member-entity-id}]})
+          (is (= #{member-id stand-in-id}
+                 (t2/select-fn-set :user_id :model/PermissionsGroupMembership :group_id group-id))))))))
 
 (defn- model-user-ids
   "The user ids in the rows of the Usage analytics model named `model-name`."
