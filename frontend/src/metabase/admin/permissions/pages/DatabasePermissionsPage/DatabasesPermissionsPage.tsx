@@ -155,18 +155,14 @@ export function DatabasesPermissionsPage() {
           onBreadcrumbsItemSelect={handleBreadcrumbsItemSelect}
           onChange={handlePermissionChange}
           onAction={handleAction}
-          preHeaderContent={() => (
-            <>
-              {showSplitPermsMessage && <PermissionsEditorSplitPermsMessage />}
-            </>
-          )}
-          postHeaderContent={() => (
-            <>
-              {showLegacyNoSelfServiceWarning && (
-                <PermissionsEditorLegacyNoSelfServiceWarning />
-              )}
-            </>
-          )}
+          preHeaderContent={
+            showSplitPermsMessage && <PermissionsEditorSplitPermsMessage />
+          }
+          postHeaderContent={
+            showLegacyNoSelfServiceWarning && (
+              <PermissionsEditorLegacyNoSelfServiceWarning />
+            )
+          }
         />
       )}
 

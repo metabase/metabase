@@ -3,7 +3,9 @@ import fetchMock from "fetch-mock";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
+  setupListGraphNodeDependentsEndpoint,
   setupListSourceReplacementRunsEndpoint,
+  setupTableEndpoints,
   setupTablesBulkEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -48,7 +50,14 @@ function setup({ table, isAdmin = false }: SetupOpts) {
 
 describe("TableActionsMenu", () => {
   it("renders a menu with sync items for a regular table", async () => {
-    setup({ table: createMockTable({ db: createMockDatabase() }) });
+    setup({
+      table: createMockTable({
+        id: 42,
+        db_id: 7,
+        schema: "analytics",
+        db: createMockDatabase({ id: 7 }),
+      }),
+    });
 
     // it's a menu, not a standalone link
     expect(
@@ -59,7 +68,10 @@ describe("TableActionsMenu", () => {
 
     expect(
       await screen.findByRole("menuitem", { name: /View schema/ }),
-    ).toBeInTheDocument();
+    ).toHaveAttribute(
+      "href",
+      "/data-studio/schema-viewer?database-id=7&schema=analytics&table-ids=42",
+    );
     expect(
       screen.getByRole("menuitem", { name: /Re-sync schema/ }),
     ).toBeInTheDocument();
@@ -112,6 +124,31 @@ describe("TableActionsMenu", () => {
     expect(
       screen.queryByRole("menuitem", { name: /Re-sync schema/ }),
     ).not.toBeInTheDocument();
+  });
+
+  it("opens the find and replace modal with the table as the source", async () => {
+    const table = createMockTable({
+      id: 10,
+      display_name: "Source Table",
+      db: createMockDatabase(),
+    });
+    setupTableEndpoints(table);
+    setupListGraphNodeDependentsEndpoint([]);
+    setup({ table, isAdmin: true });
+
+    await userEvent.click(screen.getByRole("button", { name: "More actions" }));
+    const findAndReplaceItem = await screen.findByRole("menuitem", {
+      name: /Find and replace/,
+    });
+    // disabled until the list of active replacement runs loads
+    await waitFor(() => expect(findAndReplaceItem).toBeEnabled());
+    await userEvent.click(findAndReplaceItem);
+
+    const modal = await screen.findByRole("dialog");
+    expect(
+      within(modal).getByText("Find and replace a data source"),
+    ).toBeInTheDocument();
+    expect(await within(modal).findByText("Source Table")).toBeInTheDocument();
   });
 
   describe("error handling", () => {

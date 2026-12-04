@@ -37,7 +37,8 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms])
+   [metabase.util.malli.schema :as ms]
+   [metabase.visualization-settings.dynamic-goals :as dynamic-goals])
   (:import
    (java.net URL)
    (java.text DecimalFormat DecimalFormatSymbols)))
@@ -96,15 +97,26 @@
     :else
     (str value)))
 
-(defn get-color-from-segment
-  "Returns the color of the first segment who's max is higher than value and min is lower than value"
-  [viz-settings value]
-  (let [{segments :scalar.segments} viz-settings
-        ->min (fn [min] (if (number? min) min Double/NEGATIVE_INFINITY))
-        ->max (fn [max] (if (number? max) max Double/POSITIVE_INFINITY))]
+(defn- scalar-segments
+  "Resolve column names in scalar segment bounds using `data`, leaving a bound that can't resolve unset. Omit segments
+  with no bounds. Entity references must already be resolved by `metabase.channel.render.card`."
+  [viz-settings data]
+  (filterv (fn [{:keys [min max]}]
+             (or (some? min) (some? max)))
+           (dynamic-goals/resolve-segments (:scalar.segments viz-settings)
+                                           #(dynamic-goals/resolve-self-column-value % data))))
+
+(defn- scalar-color
+  "Return the color of the first segment containing `value`, or nil if none matches or `value` is not numeric.
+  Like the app, a numeric string counts as its number (\"42\" but not \"42%\") and a segment without a color gets
+  the default fallback."
+  [segments value]
+  (when-let [value (cond
+                     (number? value) value
+                     (string? value) (parse-double value))]
     (some (fn [{:keys [min max color]}]
-            (when (<= (->min min) value (->max max))
-              color))
+            (when (<= (or min Double/NEGATIVE_INFINITY) value (or max Double/POSITIVE_INFINITY))
+              (or color style/color-text-secondary)))
           segments)))
 
 ;;; --------------------------------------------------- Rendering ----------------------------------------------------
@@ -305,6 +317,7 @@
    [:channel.render/include-description?       {:description "default: false", :optional true} :boolean]
    [:channel.render/disable-links?             {:description "default: false", :optional true} :boolean]
    [:channel.render/include-inline-parameters? {:description "default: false", :optional true} :boolean]
+   [:channel.render/goal-values                {:description "resolves the card's dynamic goals", :optional true} [:maybe ::dynamic-goals/goal-values]]
    [:channel.render/padding-x                  {:description "default: 0, horizontal pixels around image", :optional true} [:maybe :int]]
    [:channel.render/padding-y                  {:description "default: 0, vertical pixels around image", :optional true} [:maybe :int]]
    [:channel.render/scale                      {:description "default: 1.0, a factor, or a fn of the laid-out content's logical width/height returning one", :optional true} [:maybe [:or number? ifn?]]]])
@@ -341,24 +354,26 @@
   "Render the assembled 2D pivot `rows` (header row first, then data rows) as an HTML table. Cells are
   `white-space: nowrap` so the table takes whatever width it needs (the surrounding pulse body provides
   horizontal scrolling). `opts` may include `:color-data`/`:color-settings` (the query results and viz-settings the
-  conditional-formatting rules evaluate against, see [[js.color/cell-background-colors]]), `:left-width` (number of
-  leading row-label columns), and `:measure-names` (ordered measure column names) to apply the card's conditional
-  formatting to the measure value cells."
-  [rows {:keys [color-data color-settings left-width measure-names]}]
+  conditional-formatting rules evaluate against, see [[js.color/cell-background-colors]]), `:header-row-count`
+  (number of leading column-header rows), `:left-width` (number of leading row-label columns), and `:measure-names`
+  (ordered measure column names) to apply the card's conditional formatting to the measure value cells."
+  [rows {:keys [color-data color-settings header-row-count left-width measure-names]}]
   (let [measure-count (max 1 (count measure-names))
-        colorable-cell (fn [cell ^long c]
-                         ;; value cells are NumericWrapper; map each value column back to its measure column
-                         ;; so the matching conditional-formatting rule applies. Row highlighting is disabled
-                         ;; for pivots (:table.pivot in pivot-table-content and simple-pivot-content), so the
-                         ;; row index is unused.
-                         (when (and color-data (formatter/NumericWrapper? cell))
+        colorable-cell (fn [cell ^long r ^long c]
+                         ;; value cells are NumericWrapper, or nil when empty or null, below the header rows; map each
+                         ;; value column back to its measure column so the matching conditional-formatting rule
+                         ;; applies. Row highlighting is disabled for pivots (:table.pivot in pivot-table-content and
+                         ;; simple-pivot-content), so the color JS gets row index 0.
+                         (when (and color-data
+                                    (>= r (long header-row-count))
+                                    (or (formatter/NumericWrapper? cell) (nil? cell)))
                            (let [vpos (- c (long left-width))]
                              (when (nat-int? vpos)
                                [cell 0 (nth measure-names (mod vpos measure-count))]))))
         ;; all value-cell colors are fetched in one batched JS call up front, keyed by [row col] position
         keyed-cells (for [[r row]  (map-indexed vector rows)
                           [c cell] (map-indexed vector row)
-                          :let     [colorable (colorable-cell cell c)]
+                          :let     [colorable (colorable-cell cell r c)]
                           :when    colorable]
                       [[r c] colorable])
         cell-colors (zipmap (map first keyed-cells)
@@ -479,6 +494,7 @@
                                    :rows (:rows data)}
                   ;; viz-settings carries :table.pivot, which tells the shared color JS to skip row-highlight rules
                   :color-settings viz-settings
+                  :header-row-count 1
                   :left-width     1
                   :measure-names  [(:name (nth cols cell))]}))
 
@@ -727,7 +743,7 @@
       (dissoc :result)))
 
 (mu/defmethod render :scalar :- ::RenderedPartCard
-  [_chart-type _render-type timezone-id _card _dashcard {:keys [cols rows viz-settings]}]
+  [_chart-type _render-type timezone-id _card _dashcard {:keys [cols rows viz-settings] :as data}]
   (let [field-name    (:scalar.field viz-settings)
         [row-idx col] (or (when field-name
                             (get-col-by-name cols field-name))
@@ -735,7 +751,7 @@
         row           (first rows)
         raw-value     (get row row-idx)
         value         (format-scalar-value timezone-id raw-value col viz-settings)
-        color         (get-color-from-segment viz-settings raw-value)]
+        color         (scalar-color (scalar-segments viz-settings data) raw-value)]
     {:attachments
      nil
 
@@ -995,6 +1011,7 @@
                                    ;; :table.pivot tells the shared color JS to skip row-highlight rules (which
                                    ;; don't map onto an assembled pivot); only value/range cell rules run.
                                    :color-settings (assoc settings :table.pivot true)
+                                   :header-row-count (:header-row-count (meta output))
                                    :left-width     (count row-idxs)
                                    :measure-names  (mapv #(:name (nth columns %)) val-idxs)})))))))
 

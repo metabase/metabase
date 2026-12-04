@@ -119,7 +119,7 @@
   to `f`, then let `mt/with-temp` clean them up."
   [f]
   (mt/with-temp [:model/User admin {:is_superuser true, :email "accepted-admin@example.com"}]
-    (t2/update! :model/User :id (:id admin) {:last_login :%now})
+    (t2/update! :model/User :id (:id admin) {:last_login [:now]})
     (f admin)))
 
 (deftest new-user-invite-email-test
@@ -182,8 +182,8 @@
       (mt/with-temporary-raw-setting-values [send-new-sso-user-admin-email? "true"]
         (mt/with-temp [:model/User admin-1 {:is_superuser true, :email "accepted-admin-1@example.com"}
                        :model/User admin-2 {:is_superuser true, :email "accepted-admin-2@example.com"}]
-          (t2/update! :model/User :id (:id admin-1) {:last_login :%now})
-          (t2/update! :model/User :id (:id admin-2) {:last_login :%now})
+          (t2/update! :model/User :id (:id admin-1) {:last_login [:now]})
+          (t2/update! :model/User :id (:id admin-2) {:last_login [:now]})
           (is (= {(:email admin-1) ["<New User> created a Metabase account"]
                   (:email admin-2) ["<New User> created a Metabase account"]}
                  (-> (invite-user-accept-and-check-inboxes! :sso-auth? true)
@@ -786,7 +786,7 @@
   `MB_ENCRYPTION_SECRET_KEY` is set, never reaching the code under test. What is left after decryption is not JSON, so
   the transform falls back to returning the raw column value (a String) instead of a map."
   [user-id]
-  (t2/query {:update :core_user
+  (t2/query {:update (t2/table-name :model/User)
              :set    {:settings (encryption/maybe-encrypt unparseable-settings-plaintext)}
              :where  [:= :id user-id]}))
 
@@ -1072,7 +1072,7 @@
 
 (deftest user-update-event-holds-only-columns-it-may-carry-test
   (mt/with-temp [:model/User {user-id :id} {}]
-    (t2/update! :core_user :id user-id {:password "stored-value" :password_salt "stored-value" :reset_token "stored-value"})
+    (t2/update! (t2/table-name :model/User) :id user-id {:password "stored-value" :password_salt "stored-value" :reset_token "stored-value"})
     (let [events  (events.tu/published-events! #(user/update-users! [{:id user-id :first_name "Test"}]))
           objects (for [[topic event] events
                         :when         (= :event/user-update topic)
@@ -1081,3 +1081,28 @@
                     object)]
       (is (seq objects))
       (is (every? #(empty? (select-keys % [:password :password_salt :reset_token :reset_triggered :settings])) objects)))))
+
+(deftest users-are-not-added-in-worktree-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (mdb/with-worktree-scope worktree-id
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Users can only be added in the default worktree"
+                              (mt/with-temp [:model/User _ {}])))))))
+
+(deftest demoted-admin-loses-worktree-checkout-test
+  (when config/ee-available?
+    (testing "admin demoted by user update"
+      (mt/with-temp [:model/User                   {user-id :id}     {:is_superuser true}
+                     :model/RemoteSyncWorktree     {worktree-id :id} {:branch "test-branch"}
+                     :model/RemoteSyncWorktreeUser _                 {:user_id user-id :worktree_id worktree-id}]
+        (user/update-users! [{:id user-id :is_superuser false}])
+        (is (not (t2/exists? :model/RemoteSyncWorktreeUser :user_id user-id)))))
+    (testing "admin removed from Administrators group"
+      (mt/with-temp [:model/User                   {user-id :id}     {}
+                     :model/RemoteSyncWorktree     {worktree-id :id} {:branch "test-branch"}
+                     :model/RemoteSyncWorktreeUser _                 {:user_id user-id :worktree_id worktree-id}]
+        (perms-group-membership/add-users-to-groups! [{:user user-id :group (perms-group/admin)}])
+        (is (true? (t2/select-one-fn :is_superuser :model/User :id user-id)))
+        (perms-group-membership/remove-users-from-groups! [user-id] [(perms-group/admin)])
+        (is (false? (t2/select-one-fn :is_superuser :model/User :id user-id)))
+        (is (not (t2/exists? :model/RemoteSyncWorktreeUser :user_id user-id)))))))

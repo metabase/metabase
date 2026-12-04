@@ -265,6 +265,106 @@
   [error]
   (or (known-error-message error) generic-error-message))
 
+(def ^:private text-block-separator
+  "Put between two text blocks of one response, so that Slack shows them as two paragraphs."
+  "\n\n")
+
+(def ^:private leading-blank-lines
+  "Whole lines with only spaces or tabs at the start of a text. A last line without a newline is not one of them."
+  #"^(?:[ \t]*\r?\n)+")
+
+(def ^:private trailing-blank-lines
+  "The newlines at the end of a text, with the spaces or tabs between them."
+  #"(?:\r?\n[ \t]*)+$")
+
+(defn- split-trailing-blank-lines
+  "Split `text` into its body and the [[trailing-blank-lines]] it ends with.
+
+  Example: `\"Answer.\\n\\n\"` gives `[\"Answer.\" \"\\n\\n\"]`, and `\"Answer.\"` gives `[\"Answer.\" \"\"]`."
+  [text]
+  (let [tail (or (re-find trailing-blank-lines text) "")]
+    [(subs text 0 (- (count text) (count tail))) tail]))
+
+(defn- separate-text-blocks-xf
+  "Transducer that puts a [[text-block-separator]] text part between two text blocks.
+
+  It adds none when a tool call comes between the blocks, or when the text parts have no `:id`. Where it adds one, the
+  blank lines at the end of the old block and at the start of the new block are dropped, so that the break shows once.
+  To see them, it holds back the blank lines that end a text part until the next part. When no new block follows, it
+  sends them unchanged: before the next text of the block, before a part that is not text (except reasoning, which
+  Slack does not show), and at the end of the stream.
+
+  Example: the parts `\"First \"` and `\"point.\\n\\n\"` of block `t1`, and `\"\\n\\nSecond point.\"` of block `t2`,
+  show as `\"First point.\\n\\nSecond point.\"`."
+  []
+  (fn [rf]
+    (let [last-text-id (volatile! nil)
+          ;; The text part with the blank lines that end the last block, not sent yet.
+          held-tail    (volatile! nil)
+          ;; The start of a new block that is only whitespace so far, such as an indent.
+          held-head    (volatile! "")]
+      (letfn [(send-text [result part]
+                (let [[body tail] (split-trailing-blank-lines (:text part))]
+                  (vreset! held-tail (when (seq tail) (assoc part :text tail)))
+                  (if (seq body)
+                    (let [result (rf result (assoc part :text body))]
+                      (when (reduced? result)
+                        (vreset! held-tail nil))
+                      result)
+                    result)))
+              (release-tail [result]
+                (if-let [tail @held-tail]
+                  (do (vreset! held-tail nil)
+                      (rf result tail))
+                  result))
+              (start-block [result part]
+                (let [text (str/replace-first (str @held-head (:text part)) leading-blank-lines "")]
+                  (if (str/blank? text)
+                    ;; Only whitespace so far: the separator waits for the block's first visible text.
+                    (do (vreset! held-head text)
+                        result)
+                    (do (vreset! held-head "")
+                        (vreset! held-tail nil)
+                        (vreset! last-text-id (:id part))
+                        (let [result (rf result {:type :text :id (:id part) :text text-block-separator})]
+                          (if (reduced? result)
+                            result
+                            (send-text result (assoc part :text text))))))))
+              (continue-block [result part]
+                (let [tail (:text @held-tail)]
+                  (vreset! held-tail nil)
+                  (vreset! last-text-id (:id part))
+                  (send-text result (update part :text #(str tail %)))))]
+        (fn
+          ([] (rf))
+          ([result] (rf (unreduced (release-tail result))))
+          ([result part]
+           (cond
+             (= :reasoning (:type part))
+             (rf result part)
+
+             (not= :text (:type part))
+             ;; The DM path adds its own break after a tool's task update, and the channel path at
+             ;; the tool's start. Text after a tool keeps its blank lines: the DM break is added by the
+             ;; Slack writer, which can run after that text is queued, so they can be the only break.
+             (do (when (= :tool-input (:type part))
+                   (vreset! last-text-id nil))
+                 (vreset! held-head "")
+                 (let [result (release-tail result)]
+                   (if (reduced? result)
+                     result
+                     (rf result part))))
+
+             (empty? (:text part))
+             (rf result part)
+
+             (let [id (:id part)]
+               (and @last-text-id id (not= @last-text-id id)))
+             (start-block result part)
+
+             :else
+             (continue-block result part))))))))
+
 (defn- make-streaming-ai-request
   "Run the agent loop for a slackbot conversation, dispatching parts to callbacks.
 
@@ -334,6 +434,8 @@
         thrown          (volatile! nil)
         dispatch-xf     (comp
                          (u/tee-xf parts-atom)
+                         ;; After the tee, so the stored parts get no separator.
+                         (separate-text-blocks-xf)
                          (keep (fn [part]
                                  (case (:type part)
                                    :text
@@ -354,7 +456,11 @@
                                    (when on-data
                                      (on-data (vswap! data-idx inc)
                                               {:type  (:data-type part)
-                                               :value (:data part)}))
+                                               :value (:data part)
+                                               ;; A chart that this reply draws runs its query for this reply.
+                                               :link  {:metabot-conversation-id conversation-id
+                                                       :metabot-message-id      assistant-msg-id
+                                                       :metabot-rerun?          false}}))
 
                                    :error
                                    (when on-text
@@ -373,7 +479,9 @@
                    :context         context
                    :memory-atom     memory-atom
                    :tracking-opts   {:source     "slackbot"
-                                     :session-id conversation-id}}))
+                                     :session-id conversation-id
+                                     ;; The turn's LLM call and tool call records belong to this reply.
+                                     :message-id assistant-msg-id}}))
       (catch Throwable t
         ;; Capture for the finally's `:error` payload, then re-throw so the
         ;; existing slack error-handling path (DM/channel) still surfaces a
@@ -392,6 +500,12 @@
            :profile-id            "slackbot"
            :slack-msg-id          (when get-res-slack-msg-id (get-res-slack-msg-id))
            :turn-state            (some-> @memory-atom memory/turn-state)
+           ;; The `<context>` block the turn sent, stored so that the row tells what the model read. Slack
+           ;; does not replay it: every turn sends a full block, and the history comes from the thread.
+           :context-block         (some-> @memory-atom memory/context-block)
+           :full-context?         (some-> @memory-atom memory/context-block-full?)
+           :prompt-fingerprint    (some-> @memory-atom memory/prompt-fingerprint)
+           :prompt-snapshots      (some-> @memory-atom memory/prompt-snapshots)
            :context-window-tokens window
            ;; A thrown error is more authoritative, but the agent loop catches most
            ;; failures internally and emits an `:error` part instead of throwing. Without
@@ -414,17 +528,17 @@
 
 (defn- generate-viz-output
   "Generate visualization output for a data-part. Called by the prefetch executor during streaming."
-  [{:keys [type value]}]
+  [{:keys [type value link]}]
   (case type
     "static_viz"
     (let [card-id (or (:entity_id value)
                       (throw (ex-info "static_viz missing entity_id" {:value value})))]
-      (slackbot.query/generate-card-output card-id))
+      (slackbot.query/generate-card-output card-id link))
     "adhoc_viz"
     (let [query   (or (:query value)
                       (throw (ex-info "adhoc_viz missing query" {:value value})))
           display (or (some-> (:display value) keyword) :table)]
-      (slackbot.query/generate-adhoc-output query :display display))))
+      (slackbot.query/generate-adhoc-output query :display display :link link))))
 
 (defn- viz-error-message
   "Classify a visualization exception into a user-friendly message."

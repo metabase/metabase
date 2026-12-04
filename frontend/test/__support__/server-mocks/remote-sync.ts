@@ -8,6 +8,7 @@ import type {
   RemoteSyncTask,
   RemoteSyncTaskId,
   RemoteSyncUnsyncedDependenciesErrorData,
+  RemoteSyncWorktree,
   UpdateRemoteSyncSettingsResponse,
 } from "metabase-types/api";
 import {
@@ -41,6 +42,7 @@ export function setupRemoteSyncDirtyEndpoint(
   fetchMock.get(
     "path:/api/ee/remote-sync/is-dirty",
     createMockRemoteSyncIsDirtyResponse({ is_dirty: dirty.length > 0 }),
+    { name: "remote-sync-is-dirty" },
   );
 }
 
@@ -87,8 +89,11 @@ export function setupRemoteSyncStashEndpoint() {
   );
 }
 
+/** Pass a function to change server state when the settings are saved. */
 export function setupRemoteSyncSettingsEndpoint(
-  response: UpdateRemoteSyncSettingsResponse = createMockUpdateRemoteSyncSettingsResponse(),
+  response:
+    | UpdateRemoteSyncSettingsResponse
+    | (() => UpdateRemoteSyncSettingsResponse) = createMockUpdateRemoteSyncSettingsResponse(),
 ) {
   fetchMock.removeRoute(REMOTE_SYNC_SETTINGS_ROUTE);
   fetchMock.put("path:/api/ee/remote-sync/settings", response, {
@@ -97,7 +102,7 @@ export function setupRemoteSyncSettingsEndpoint(
 }
 
 export function setupRemoteSyncSettingsEndpointError(
-  error: RemoteSyncUnsyncedDependenciesErrorData,
+  error: RemoteSyncUnsyncedDependenciesErrorData | string,
 ) {
   fetchMock.removeRoute(REMOTE_SYNC_SETTINGS_ROUTE);
   fetchMock.put(
@@ -114,11 +119,18 @@ export function setupRemoteSyncTestConnectionEndpoint() {
   );
 }
 
+export function setupRemoteSyncWorktreesEndpoint(
+  worktrees: RemoteSyncWorktree[] = [],
+) {
+  fetchMock.get("path:/api/ee/remote-sync/worktree", worktrees);
+}
+
 type SetupRemoteSyncEndpointsOpts = {
   dirty?: RemoteSyncDirtyItem[];
   hasRemoteChanges?: boolean;
   currentTask?: RemoteSyncTask | null;
   settingsTaskId?: RemoteSyncTaskId;
+  worktrees?: RemoteSyncWorktree[];
 };
 
 export function setupRemoteSyncEndpoints({
@@ -126,6 +138,7 @@ export function setupRemoteSyncEndpoints({
   hasRemoteChanges = false,
   currentTask = null,
   settingsTaskId,
+  worktrees = [],
 }: SetupRemoteSyncEndpointsOpts = {}) {
   setupRemoteSyncBranchesEndpoint(
     createMockGetBranchesResponse({ items: ["main", "develop"] }),
@@ -149,4 +162,5 @@ export function setupRemoteSyncEndpoints({
     ),
   );
   setupRemoteSyncTestConnectionEndpoint();
+  setupRemoteSyncWorktreesEndpoint(worktrees);
 }

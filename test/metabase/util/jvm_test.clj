@@ -138,3 +138,20 @@
            (u/all-ex-messages (RuntimeException. nil (RuntimeException. "test string 2")))))
     (is (nil?
          (u/all-ex-messages (RuntimeException. nil (RuntimeException. nil nil)))))))
+
+(deftest ^:parallel poll-test
+  (testing "returns the first result that is done"
+    (let [calls (atom 0)]
+      (is (= 3
+             (u/poll {:thunk       #(swap! calls inc)
+                      :done?       #(= 3 %)
+                      :timeout-ms  10000
+                      :interval-ms 1})))))
+  (testing "returns nil once the timeout has passed"
+    (let [timer (u/start-timer)]
+      (is (= {:result nil, :waited? true}
+             {:result  (u/poll {:thunk       (constantly :not-yet)
+                                :done?       #{:done}
+                                :timeout-ms  50
+                                :interval-ms 5})
+              :waited? (>= (u/since-ms timer) 50)})))))

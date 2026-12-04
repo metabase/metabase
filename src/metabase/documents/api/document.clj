@@ -20,6 +20,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.visualization-settings.dynamic-goals :as dynamic-goals]
    [toucan2.core :as t2]))
 
 (defn- cards-to-create-schema
@@ -194,6 +195,18 @@
              (map vector cards-to-copy (map :id new-cards))))
       (zipmap (map :id cards-to-copy) (map :id new-cards)))))
 
+(defn- rewire-copied-goals!
+  "Points the goals of the Document's cards that read a copied card (`card-id-map`: old id -> copy's id) at the copy."
+  [document-id card-id-map]
+  (when-let [updates (not-empty
+                      (into []
+                            (keep (fn [{:keys [id visualization_settings]}]
+                                    (let [viz (dynamic-goals/remap-goal-card-ids visualization_settings card-id-map)]
+                                      (when (not= viz visualization_settings)
+                                        {:id id :visualization_settings viz}))))
+                            (documents.db/cards-for-document document-id)))]
+    (queries.card/update-cards! updates)))
+
 (defn copy-document!
   "Copies the document with `from-document-id` into `:collection_id` (nil is the root) along with the questions saved
   inside it and returns the new document, requiring read permission on the source and create permission on the
@@ -212,14 +225,13 @@
         new-document (t2/with-transaction [_conn]
                        (when collection_position
                          (collection/maybe-reconcile-collection-position! (select-keys document-data [:collection_id :collection_position])))
-                       (let [new-document-id (:id (first (m.document/create-documents! [document-data])))
-                             card-id-map (copy-cards-for-document! from-document-id new-document-id collection_id)]
-                         (when (seq card-id-map)
-                           (m.document/update-documents! [(assoc (m.document/update-cards-in-ast
-                                                                  {:document (:document existing-document)
-                                                                   :content_type (:content_type existing-document)}
-                                                                  card-id-map) :id new-document-id)]))
-                         (m.document/get-document new-document-id)))]
+                       (m.document/get-document
+                        (m.document/create-document-with-embedded-cards!
+                         document-data
+                         (fn [new-document-id]
+                           (let [card-id-map (copy-cards-for-document! from-document-id new-document-id collection_id)]
+                             (rewire-copied-goals! new-document-id card-id-map)
+                             card-id-map)))))]
     new-document))
 
 (api.macros/defendpoint :post "/:from-document-id/copy" :- [:map [:id ::documents.schema/document.id]]

@@ -1,12 +1,12 @@
 (ns metabase.metabot.models.metabot
   (:require
-   [malli.util :as mut]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.schema :as metabot.schema]
    [metabase.models.interface :as mi]
    [metabase.serialization.core :as serialization]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
@@ -43,10 +43,29 @@
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
+(defn- check-metabot-collections
+  "Throws a 400 unless every Metabot change of `rows` satisfies these rules:
+
+  - its Collection is of the default worktree, since every worktree shares the Metabots"
+  [rows]
+  (when-let [collection-ids (seq (keep :collection_id rows))]
+    (when-not (metabot.db/default-worktree-collections-exist? collection-ids)
+      (throw (ex-info (tru "A Metabot can only use a Collection of the default worktree.") {:status-code 400})))))
+
+(mu/defn create-metabots! :- [:sequential :map]
+  "Insert the Metabot `rows` in one transaction and return the inserted instances, in the order of `rows`."
+  [rows :- [:sequential ::metabot.schema/metabot.create]]
+  (mdb/create-batched! :model/Metabot rows {:before-create check-metabot-collections}))
+
 (mu/defn update-metabots! :- :nil
   "Apply the changes in each of `rows`, the id of a Metabot and the columns to change, in one transaction."
-  [rows :- [:sequential (mut/select-keys ::metabot.schema/metabot.update [:id :use_verified_content :collection_id])]]
-  (mdb/update-batched! :model/Metabot rows {}))
+  [rows :- [:sequential ::metabot.schema/metabot.update]]
+  (mdb/update-batched! :model/Metabot rows {:before-update (fn [rows _id->stored] (check-metabot-collections rows))}))
+
+(mu/defn delete-metabots! :- :nil
+  "Delete the Metabots with `ids` in one transaction."
+  [ids :- [:sequential pos-int?]]
+  (mdb/delete-batched! :model/Metabot ids {}))
 
 ;;; ------------------------------------------------- Serialization -------------------------------------------------
 
@@ -77,4 +96,7 @@
    :children            {:prompts :model/MetabotPrompt}
    :defaults            {:use_verified_content false}
    :storage-paths       storage-paths
-   :import-dependencies import-dependencies})
+   :import-dependencies import-dependencies
+   :insert!             create-metabots!
+   :update!             #(do (update-metabots! %) %)
+   :delete!             delete-metabots!})

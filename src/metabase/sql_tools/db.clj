@@ -26,9 +26,7 @@
                                       ;; Mirrors the Table filter the MetadataProvider applies to an unfiltered fetch; an
                                       ;; `:id` lookup does not apply it, so it has to happen here.
                                       [:= :active true]
-                                      [:or
-                                       [:= :visibility_type nil]
-                                       [:not-in :visibility_type ["hidden" "technical" "cruft"]]]]})
+                                      [:not= :data_layer "hidden"]]})
          (into #{} (map u/lower-case-en) table-names)))))
 
 (mu/defn shadow-difference-seen-again! :- :int
@@ -37,10 +35,10 @@
   [input-hash :- :string
    changes    :- ::sql-tools.schema/shadow-difference.changes]
   (t2/update! :model/SqlParsingShadowDifference
-              {:input_hash [:auto/param input-hash]}
+              {:input_hash input-hash}
               (assoc changes
                      :seen_count   [:+ :seen_count 1]
-                     :last_seen_at :%now)))
+                     :last_seen_at [:now])))
 
 (mu/defn insert-shadow-difference! :- :int
   "Insert a shadow difference `row`. Returns the number of rows inserted."

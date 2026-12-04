@@ -24,10 +24,11 @@
 (mu/defn lock-databases! :- :nil
   "Lock the Database rows with `database-ids` for update until the transaction ends."
   [database-ids :- [:sequential ::lib.schema.id/database]]
-  (t2/query {:select [:id]
-             :from   [(t2/table-name :model/Database)]
-             :where  [:in :id [:auto/param database-ids]]
-             :for    [:update]})
+  (run! #(t2/query {:select [:id]
+                    :from   [(t2/table-name :model/Database)]
+                    :where  [:in :id %]
+                    :for    [:update]})
+        (mdb/select-partitions database-ids))
   nil)
 
 (mu/defn database
@@ -38,7 +39,7 @@
 (mu/defn database-settings-by-name :- [:map-of :string [:maybe ::warehouses.schema/database.settings]]
   "The `:settings` of the Databases named one of `database-names`, by name, with no other column read."
   [database-names :- [:sequential :string]]
-  (mdb/select-batched-map #(t2/select-fn->fn :name :settings [:model/Database :name :settings] :name [:in [:auto/param %]])
+  (mdb/select-batched-map #(t2/select-fn->fn :name :settings [:model/Database :name :settings] :name [:in %])
                           (distinct database-names)))
 
 (mu/defn non-destination-database
@@ -81,7 +82,7 @@
 (mu/defn health-check-candidate-ids
   "The `:id` of the lowest-id non-audit, non-sample, non-stub, non-destination Database of each engine."
   []
-  (t2/query {:select   [[:%min.id :id]]
+  (t2/query {:select   [[[:min :id] :id]]
              :from     [(t2/table-name :model/Database)]
              :where    [:and
                         [:= :is_audit false]
@@ -99,7 +100,7 @@
 (mu/defn active-tables-for-database
   "The active Tables of the Database with `database-id`, in case-insensitive display name order."
   [database-id :- ::lib.schema.id/database]
-  (t2/select :model/Table :db_id database-id :active true {:order-by [[:%lower.display_name :asc]]}))
+  (t2/select :model/Table :db_id database-id :active true {:order-by [[[:lower :display_name] :asc]]}))
 
 (mu/defn active-tables-for-databases
   "The active Tables of the Databases with `database-ids`, in database then display name order."
@@ -107,7 +108,7 @@
   (mdb/select-batched #(t2/select :model/Table
                                   :db_id  [:in %]
                                   :active true
-                                  {:order-by [[:db_id :asc] [:%lower.display_name :asc]]})
+                                  {:order-by [[:db_id :asc] [[:lower :display_name] :asc]]})
                       (sort (distinct database-ids))))
 
 (mu/defn active-table-ids-for-database

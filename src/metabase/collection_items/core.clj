@@ -23,13 +23,13 @@
    [metabase.collection-items.spec :as collection-items.spec]
    [metabase.collections.db :as collections.db]
    [metabase.collections.models.collection :as collection]
+   [metabase.funnysql.util :as funnysql.util]
    [metabase.models.interface :as mi]
    [metabase.models.resolution :as models.resolution]
    [metabase.request.core :as request]
    [metabase.revisions.schema :as revisions.schema]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -119,7 +119,7 @@
                            not-empty)]
       (into [:and]
             (for [token tokens
-                  :let  [pattern (h2x/like-substring token)]]
+                  :let  [pattern (funnysql.util/like-substring token)]]
               [:or
                [:like [:lower :name] pattern]
                [:like [:lower :last_edit_first_name] pattern]
@@ -219,7 +219,7 @@
     (map (fn [col]
            (let [[col-name type'] (u/one-or-many col)]
              (get columns col-name (if (and type' (= (mdb/db-type) :postgres))
-                                     [(h2x/cast type' nil) col-name]
+                                     [[:cast nil type'] col-name]
                                      [nil col-name]))))
          necessary-columns)))
 
@@ -248,44 +248,44 @@
         [[(official-collections-first-sort-clause sort-info)]
          [normal-collections-first-sort-clause]
          (case ((juxt :sort-column :sort-direction) sort-info)
-           [nil nil]               [[:%lower.name :asc]]
-           [:name :asc]            [[:%lower.name :asc]]
-           [:name :desc]           [[:%lower.name :desc]]
+           [nil nil]               [[[:lower :name] :asc]]
+           [:name :asc]            [[[:lower :name] :asc]]
+           [:name :desc]           [[[:lower :name] :desc]]
            [:last-edited-at :asc]  [(if (= db-type :mysql)
-                                      [:%isnull.last_edit_timestamp]
+                                      [[:isnull :last_edit_timestamp]]
                                       [:last_edit_timestamp :nulls-last])
                                     [:last_edit_timestamp :asc]
-                                    [:%lower.name :asc]]
+                                    [[:lower :name] :asc]]
            [:last-edited-at :desc] [(case db-type
-                                      :mysql    [:%isnull.last_edit_timestamp]
+                                      :mysql    [[:isnull :last_edit_timestamp]]
                                       :postgres [:last_edit_timestamp :desc-nulls-last]
                                       :h2       nil)
                                     [:last_edit_timestamp :desc]
-                                    [:%lower.name :asc]]
+                                    [[:lower :name] :asc]]
            [:last-edited-by :asc]  [(if (= db-type :mysql)
-                                      [:%isnull.last_edit_last_name]
+                                      [[:isnull :last_edit_last_name]]
                                       [:last_edit_last_name :nulls-last])
                                     [:last_edit_last_name :asc]
                                     (if (= db-type :mysql)
-                                      [:%isnull.last_edit_first_name]
+                                      [[:isnull :last_edit_first_name]]
                                       [:last_edit_first_name :nulls-last])
                                     [:last_edit_first_name :asc]
-                                    [:%lower.name :asc]]
+                                    [[:lower :name] :asc]]
            [:last-edited-by :desc] [(case db-type
-                                      :mysql    [:%isnull.last_edit_last_name]
+                                      :mysql    [[:isnull :last_edit_last_name]]
                                       :postgres [:last_edit_last_name :desc-nulls-last]
                                       :h2       nil)
                                     [:last_edit_last_name :desc]
                                     (case db-type
-                                      :mysql    [:%isnull.last_edit_first_name]
+                                      :mysql    [[:isnull :last_edit_first_name]]
                                       :postgres [:last_edit_last_name :desc-nulls-last]
                                       :h2       nil)
                                     [:last_edit_first_name :desc]
-                                    [:%lower.name :asc]]
-           [:model :asc]           [[:model_ranking :asc]  [:%lower.name :asc]]
-           [:model :desc]          [[:model_ranking :desc] [:%lower.name :asc]]
-           [:description :asc]     [[:%lower.description :asc-nulls-last] [:%lower.name :asc]]
-           [:description :desc]    [[:%lower.description :desc-nulls-last] [:%lower.name :asc]])
+                                    [[:lower :name] :asc]]
+           [:model :asc]           [[:model_ranking :asc]  [[:lower :name] :asc]]
+           [:model :desc]          [[:model_ranking :desc] [[:lower :name] :asc]]
+           [:description :asc]     [[[:lower :description] :asc-nulls-last] [[:lower :name] :asc]]
+           [:description :desc]    [[[:lower :description] :desc-nulls-last] [[:lower :name] :asc]])
          ;; add a fallback sort order so paging is still deterministic even if collection have the same name or
          ;; whatever
          [[:id :asc]]]))

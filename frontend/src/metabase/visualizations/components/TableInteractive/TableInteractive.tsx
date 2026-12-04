@@ -9,6 +9,7 @@ import type React from "react";
 import {
   type Ref,
   forwardRef,
+  isValidElement,
   useCallback,
   useEffect,
   useMemo,
@@ -21,6 +22,7 @@ import _ from "underscore";
 import { ErrorMessage } from "metabase/common/components/ErrorMessage";
 import { ExplicitSize } from "metabase/common/components/ExplicitSize";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
+import { Link } from "metabase/common/components/Link";
 import { useMemoizedCallback } from "metabase/common/hooks/use-memoized-callback";
 import { useNumberFormatter } from "metabase/common/hooks/use-number-formatter";
 import { getRowCountMessage } from "metabase/common/utils/get-row-count-message";
@@ -347,8 +349,9 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
       );
       const clicked = getCellClickedObject(columnIndex, rowIndex);
 
-      // Unjustified type cast. FIXME
-      const isLink = (formattedValue as any)?.type === ExternalLink;
+      const isLink =
+        isValidElement(formattedValue) &&
+        (formattedValue.type === ExternalLink || formattedValue.type === Link);
       if (getIsCellClickable(clicked) && !isLink) {
         onVisualizationClick?.({
           ...clicked,
@@ -462,12 +465,15 @@ export const TableInteractiveInner = forwardRef(function TableInteractiveInner(
   );
 
   const handleAddColumnButtonClick = useMemo(() => {
-    if (
-      !question ||
-      !mode?.hasColumnShortcutActions ||
-      !onVisualizationClick ||
-      isPivoted
-    ) {
+    if (!question || isPivoted) {
+      return undefined;
+    }
+
+    if (mode?.onAddColumn) {
+      return mode.onAddColumn;
+    }
+
+    if (!mode?.hasColumnShortcutActions || !onVisualizationClick) {
       return undefined;
     }
 

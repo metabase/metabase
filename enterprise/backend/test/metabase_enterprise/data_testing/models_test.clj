@@ -2,7 +2,7 @@
   "Transform testing model behavior: TransformTest column transforms and deletion, plus the
   DataTestRun heartbeat and terminal-state lifecycle."
   (:require
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.expectations.protocol :as expectations.protocol]
    [metabase-enterprise.data-testing.models :as data-testing.models]
@@ -12,16 +12,19 @@
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.impersonation.util-test :as impersonation.util-test]
    [metabase-enterprise.sandbox.test-util :as met]
+   [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.tu]
    [metabase.query-permissions.core :as query-perms]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [metabase.transforms-base.interface :as transforms-base.i]
    [metabase.transforms.models.transform :as transform]
    [toucan2.core :as t2])
@@ -29,6 +32,8 @@
    (java.time OffsetDateTime ZoneOffset)))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 ;;; ------------------------------------------------ Fixtures ------------------------------------------------
 
@@ -177,7 +182,7 @@
           ;; Raw: the model's before-delete hook reads the row back, which is the very thing under
           ;; test here. Nothing should have been written, but a leftover row would break the
           ;; Transform's own cleanup on its FK.
-          (t2/query {:delete-from :transform_test :where [:= :transform_id transform-id]}))))))
+          (t2/query {:delete-from (t2/table-name :model/TransformTest) :where [:= :transform_id transform-id]}))))))
 
 (deftest duplicate-expectation-names-test
   ;; Uniqueness is a property of the vector rather than of one expectation, so `::expectations`
@@ -191,7 +196,7 @@
         (is (re-find #"unique" (pr-str (keep (comp :error ex-data) (causes e))))
             (pr-str (mapv ex-message (causes e)))))
       (finally
-        (t2/query {:delete-from :transform_test :where [:= :transform_id transform-id]})))))
+        (t2/query {:delete-from (t2/table-name :model/TransformTest) :where [:= :transform_id transform-id]})))))
 
 (deftest update-is-validated-too-test
   (testing "an update goes through the same :in transform as an insert"
@@ -449,7 +454,7 @@
   "What the run permission check of a native query on the Database `db-id` answers, or `:throws`."
   [db-id]
   (try
-    (query-perms/can-run-query? (lib/native-query (lib-be/application-database-metadata-provider db-id) "SELECT 1"))
+    (first (query-perms/query-run-answers [(lib/native-query (lib-be/application-database-metadata-provider db-id) "SELECT 1")]))
     (catch Throwable _
       :throws)))
 
@@ -563,6 +568,18 @@
             :name     (str "NATIVE_DB_TARGET_" i)
             :database db-id}})
 
+(defn- mbql-transform
+  "Attributes of a transform whose source is an MBQL query of the Table `table-id` of the Database `db-id`, writing
+  table number `i`."
+  [db-id table-id i]
+  (let [mp (lib-be/application-database-metadata-provider db-id)]
+    {:source {:type  :query
+              :query (lib/query mp (lib.metadata/table mp table-id))}
+     :target {:type     "table"
+              :schema   "PUBLIC"
+              :name     (str "MBQL_DB_TARGET_" i)
+              :database db-id}}))
+
 (defn- native-card
   "Attributes of a card in the collection `collection-id` whose query is native SQL on the Database `db-id`."
   [collection-id db-id]
@@ -583,12 +600,13 @@
             (grant-native! (perms-group/all-users) db-id)
             (perms/set-database-permission! (perms-group/all-users) db-id :perms/transforms :yes))
           (perms/set-database-permission! (perms-group/all-users) d6 :perms/create-queries :query-builder)
-          (mt/with-temp [:model/Transform {tr1 :id} (native-transform d1 1)
-                         :model/Transform {tr2 :id} (native-transform d2 2)
-                         :model/Transform {tr3 :id} (native-transform d3 3)
-                         :model/Transform {tr4 :id} (native-transform d4 4)
-                         :model/Transform {tr5 :id} (native-transform d5 5)
-                         :model/Transform {tr6 :id} (native-transform d6 6)]
+          (mt/with-temp [:model/Table     {table-6 :id} {:db_id d6 :name "OTHER" :schema "PUBLIC" :active true}
+                         :model/Transform {tr1 :id}     (native-transform d1 1)
+                         :model/Transform {tr2 :id}     (native-transform d2 2)
+                         :model/Transform {tr3 :id}     (native-transform d3 3)
+                         :model/Transform {tr4 :id}     (native-transform d4 4)
+                         :model/Transform {tr5 :id}     (native-transform d5 5)
+                         :model/Transform {tr6 :id}     (mbql-transform d6 table-6 6)]
             (mt/with-data-analyst-role! (mt/user->id :lucky)
               (mt/with-current-user (mt/user->id :lucky)
                 (let [tests   (mapv (fn [i transform-id] (t2/instance :model/TransformTest {:id i :transform_id transform-id}))
@@ -608,7 +626,7 @@
                           beyond-own (fn [k subject-ks n]
                                        (own subject-ks n)
                                        (- (:statements (hydrate k n)) (own subject-ks n)))]
-                      (doseq [[k subject-k] [[:can_write [:can_write]] [:can_query [:can_read :can_query]]]]
+                      (doseq [[k subject-k] [[:can_write [:can_write]] [:can_query [:can_query]]]]
                         (beyond-own k subject-k 1)
                         (is (= (beyond-own k subject-k 2) (beyond-own k subject-k 6))))))
                   (testing "each test gets the answer the per-test check gave"
@@ -638,7 +656,7 @@
   (boolean
    (when subject
      (and (mi/can-read? (t2/hydrate subject :can_read))
-          (query-perms/can-run-query? query)
+          (first (query-perms/query-run-answers [query]))
           (or (mi/superuser?)
               (some-> (data-testing.models/query-database-id query) per-query-native?))))))
 
@@ -702,3 +720,72 @@
                     (check-can-query transform-tests single-row-can-run-transform-test? [true true true false])
                     (check-can-query card-tests single-row-can-run-card-test? [true true true true false])
                     (check-can-query segment-tests single-row-can-run-segment-test? [true false])))))))))))
+
+(deftest can-query-of-an-impersonated-user-test
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Database   {db-b :id}     {:engine :h2 :details (:details (mt/db))}
+                     :model/Collection {readable :id} {}]
+        (perms/grant-collection-read-permissions! (perms-group/all-users) readable)
+        (mt/with-temp [:model/Card      {c1 :id}        (native-card readable (mt/id))
+                       :model/Card      {c2 :id}        (native-card readable (mt/id))
+                       :model/Card      {c3 :id}        (native-card readable (mt/id))
+                       :model/Card      {c4 :id}        (native-card readable (mt/id))
+                       :model/Card      {c5 :id}        (native-card readable (mt/id))
+                       :model/Card      {c6 :id}        (native-card readable (mt/id))
+                       :model/Card      {card-b :id}    (native-card readable db-b)
+                       :model/Segment   {segment-id :id} (data-testing.test-util/from-google-segment)
+                       :model/Transform {transform-id :id} (native-transform (mt/id) 1)]
+          ;; rasta's group is impersonated on the test Database, with unrestricted view-data and native queries there,
+          ;; and has the same on `db-b`, where it is not impersonated.
+          (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "KEY"}]
+                                                         :attributes     {"KEY" "VAL"}}
+            (grant-native! &group db-b)
+            (perms/set-database-permission! &group (mt/id) :perms/transforms :yes)
+            (mt/with-data-analyst-role! (mt/user->id :rasta)
+              (let [card-ids     [c1 c2 c3 c4 c5 c6]
+                    card-tests   (mapv #(t2/instance :model/CardTest {:id %1 :card_id %2}) (range) card-ids)
+                    can-query    (fn [tests] (mapv mi/can-query? (t2/hydrate tests :can_query)))
+                    other-tests  {:segment   (t2/instance :model/SegmentTest {:id 0 :segment_id segment-id})
+                                  :transform (t2/instance :model/TransformTest {:id 0 :transform_id transform-id})
+                                  :card-b    (t2/instance :model/CardTest {:id 0 :card_id card-b})}
+                    answers      (fn [] (into {} (map (fn [[k saved-test]] [k (first (can-query [saved-test]))])) other-tests))]
+                (mt/with-current-user (mt/user->id :rasta)
+                  (testing "premise: rasta's connection is impersonated on the test Database and not on `db-b`"
+                    (is (perms/impersonation-enforced-for-db? (mt/id)))
+                    (is (not (perms/impersonation-enforced-for-db? db-b))))
+                  (testing "rasta may run no test of a subject on the Database he is impersonated on, and may run a test of a subject on another"
+                    (is (= [false false false false false false] (can-query card-tests)))
+                    (is (= {:segment false :transform false :card-b true} (answers))))
+                  (testing "the statements of the hydration, beyond loading the cards and their own checks, do not grow with tests"
+                    (let [own        (fn [n]
+                                       (t2/with-call-count [call-count]
+                                         (doall (t2/hydrate (data-testing.db/cards-by-ids (vec (take n card-ids))) :can_query))
+                                         (call-count)))
+                          beyond-own (fn [n]
+                                       (own n)
+                                       (- (t2/with-call-count [call-count]
+                                            (doall (can-query (vec (take n card-tests))))
+                                            (call-count))
+                                          (own n)))]
+                      (beyond-own 1)
+                      (is (= (beyond-own 2) (beyond-own 6))))))
+                (testing "control: an admin may run every test"
+                  (mt/with-current-user (mt/user->id :crowberto)
+                    (is (= [true true true true true true] (can-query card-tests)))
+                    (is (= {:segment true :transform true :card-b true} (answers)))))))))))))
+
+(deftest transform-test-runs-in-worktree-test
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (mdb/with-worktree-scope worktree-id
+        (mt/with-temp [:model/Transform     transform      (native-transform (mt/id) 1)
+                       :model/TransformTest transform-test {:transform_id (:id transform)}]
+          (mt/with-current-user (mt/user->id :crowberto)
+            (testing "transform itself is not run"
+              (is (false? (:can_execute (t2/hydrate transform :can_execute)))))
+            (testing "its test is run, created and moved to it"
+              (is (mi/can-query? (t2/hydrate transform-test :can_query)))
+              (is (mi/can-create? :model/TransformTest {:transform_id (:id transform)}))
+              (is (mi/can-update? (assoc (t2/hydrate transform-test :can_write) :transform_id Integer/MAX_VALUE)
+                                  {:transform_id (:id transform)})))))))))

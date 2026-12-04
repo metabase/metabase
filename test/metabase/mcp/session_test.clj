@@ -44,7 +44,7 @@
     (let [session-id (mcp.session/create! (mt/user->id :crowberto) nil)]
       (is (string? session-id))
       (is (some? (parse-uuid (session-correlator session-id))))
-      (is (not (t2/exists? :core_session :key_hashed (derived-hash session-id)))
+      (is (not (t2/exists? (t2/table-name :model/Session) :key_hashed (derived-hash session-id)))
           "No core_session should exist yet"))))
 
 (deftest session-ui-capability-is-stateless-test
@@ -56,17 +56,34 @@
       (is (some? (parse-uuid (session-correlator ui-session-id))))
       (is (true? (mcp.session/supports-mcp-ui? ui-session-id)))
       (is (false? (mcp.session/supports-mcp-ui? plain-session-id)))
-      (is (not (t2/exists? :core_session :key_hashed (derived-hash ui-session-id)))
+      (is (not (t2/exists? (t2/table-name :model/Session) :key_hashed (derived-hash ui-session-id)))
           "Capability tracking should not materialize a core_session")
-      (is (not (t2/exists? :core_session :key_hashed (derived-hash plain-session-id)))
+      (is (not (t2/exists? (t2/table-name :model/Session) :key_hashed (derived-hash plain-session-id)))
           "Capability tracking should not materialize a core_session"))))
+
+(deftest session-standard-input-schemas-flag-test
+  (testing "create! records whether the client reads standard tool input schemas"
+    (is (true? (mcp.session/standard-input-schemas?
+                (mcp.session/create! (mt/user->id :crowberto) {:standard-input-schemas? true}))))
+    (is (false? (mcp.session/standard-input-schemas?
+                 (mcp.session/create! (mt/user->id :crowberto) {:supports-mcp-ui? true})))))
+  (testing "a payload without the flag, as an older node mints, keeps UI support and the strict schemas"
+    (let [session-id (extended-session-id {:v 1 :ui true})]
+      (is (true? (mcp.session/valid-id? session-id)))
+      (is (true? (mcp.session/supports-mcp-ui? session-id)))
+      (is (false? (mcp.session/standard-input-schemas? session-id)))))
+  (testing "an unsigned payload's flag is not believed"
+    (let [encoded (->> (.getBytes (json/encode {:v 1, :ui false, :standard true}) StandardCharsets/UTF_8)
+                       (.encodeToString (.withoutPadding (Base64/getUrlEncoder))))]
+      (is (false? (mcp.session/standard-input-schemas? (str (random-uuid) "." encoded)))))))
 
 (deftest create-session-id-length-test
   (testing "generated session ids fit the persisted mcp_query_handle.mcp_session_id column (254)"
     ;; Exhaustive, not a sample: the correlator is a fixed-width UUID and `create-session-id`
-    ;; collapses its argument to `(true? supports-mcp-ui?)`, so these three calls cover every
-    ;; payload the encoder can produce. Payload growth that breaks the column fails here.
-    (doseq [metadata [{:supports-mcp-ui? true} {:supports-mcp-ui? false} nil]]
+    ;; reduces its argument to two flags, so these calls cover every payload the encoder can
+    ;; produce. Payload growth that breaks the column fails here.
+    (doseq [metadata (cons nil (for [ui [true false] standard [true false]]
+                                 {:supports-mcp-ui? ui, :standard-input-schemas? standard}))]
       (is (<= (count (mcp.session/create! (mt/user->id :crowberto) metadata)) 254)
           (str "session id exceeds the column width for metadata " (pr-str metadata))))))
 
@@ -224,11 +241,11 @@
           session-id (mcp.session/create! user-id nil)
           row        (mcp.session/get-or-create-embedding-session! session-id user-id)]
       (is (some? (:id row)))
-      (is (t2/exists? :core_session :key_hashed (derived-hash session-id))
+      (is (t2/exists? (t2/table-name :model/Session) :key_hashed (derived-hash session-id))
           "core_session should now exist")
       (testing "subsequent calls collapse to the same row rather than creating duplicates"
         (is (= (:id row) (:id (mcp.session/get-or-create-embedding-session! session-id user-id))))
-        (is (= 1 (t2/count :core_session :key_hashed (derived-hash session-id))))))))
+        (is (= 1 (t2/count (t2/table-name :model/Session) :key_hashed (derived-hash session-id))))))))
 
 (deftest embedding-session-key-never-escapes-the-namespace-test
   (testing "GHY-4333: `derive-embedding-session-key` takes only the MCP session id, which is client-supplied and
@@ -253,9 +270,9 @@
     (let [user-id    (mt/user->id :crowberto)
           session-id (mcp.session/create! user-id nil)
           _          (mcp.session/get-or-create-embedding-session! session-id user-id)]
-      (is (t2/exists? :core_session :key_hashed (derived-hash session-id)))
+      (is (t2/exists? (t2/table-name :model/Session) :key_hashed (derived-hash session-id)))
       (mcp.session/delete! session-id user-id)
-      (is (not (t2/exists? :core_session :key_hashed (derived-hash session-id)))))))
+      (is (not (t2/exists? (t2/table-name :model/Session) :key_hashed (derived-hash session-id)))))))
 
 (deftest delete-scoped-to-user-test
   (testing "delete! only removes sessions owned by the given user"
@@ -263,12 +280,12 @@
           other-id   (mt/user->id :rasta)
           session-id (mcp.session/create! user-id nil)
           _          (mcp.session/get-or-create-embedding-session! session-id user-id)]
-      (is (t2/exists? :core_session :key_hashed (derived-hash session-id)))
+      (is (t2/exists? (t2/table-name :model/Session) :key_hashed (derived-hash session-id)))
       (mcp.session/delete! session-id other-id)
-      (is (t2/exists? :core_session :key_hashed (derived-hash session-id))
+      (is (t2/exists? (t2/table-name :model/Session) :key_hashed (derived-hash session-id))
           "Session should still exist — wrong user")
       (mcp.session/delete! session-id user-id)
-      (is (not (t2/exists? :core_session :key_hashed (derived-hash session-id)))
+      (is (not (t2/exists? (t2/table-name :model/Session) :key_hashed (derived-hash session-id)))
           "Session should be deleted by the owning user"))))
 
 (deftest owned-by-user-test
@@ -295,7 +312,7 @@
         (is (true? (mcp.session/owned-by-user? session-id other-id))))
       (mcp.session/get-or-create-embedding-session! session-id owner-id)
       (mcp.session/get-or-create-embedding-session! session-id other-id)
-      (is (= 2 (t2/count :core_session :key_hashed (derived-hash session-id)))
+      (is (= 2 (t2/count (t2/table-name :model/Session) :key_hashed (derived-hash session-id)))
           "rows are scoped to (key_hashed, user_id), so each user materializes their own")
       (testing "neither user is locked out by the other's row"
         (is (true? (mcp.session/owned-by-user? session-id owner-id)))
@@ -356,7 +373,7 @@
           session-id (mcp.session/create! user-id nil)
           handle     (mcp.session/store-handle! session-id user-id "payload")]
       (is (= "payload" (:encoded_query (mcp.session/resolve-query-handle session-id user-id handle))))
-      (t2/delete! :core_session :key_hashed (derived-hash session-id))
+      (t2/delete! (t2/table-name :model/Session) :key_hashed (derived-hash session-id))
       (is (nil? (mcp.session/resolve-query-handle session-id user-id handle))
           "cascade should reap the handle when the core_session row goes"))))
 

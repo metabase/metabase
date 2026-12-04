@@ -69,6 +69,35 @@
     (is (= (vector-search-sql (semantic.settings/semantic-search-vector-strategy))
            (vector-search-sql nil)))))
 
+(deftest ^:parallel hybrid-search-query-has-no-unordered-limit-test
+  (testing "the join of the two arms is not limited, since it has no score to order by"
+    (is (not (contains? (#'semantic.index/hybrid-search-query {:table-name "idx_tbl"} [0.1 0.2 0.3]
+                                                              {:search-string "pasta" :archived? false})
+                        :limit)))))
+
+(deftest ^:parallel rank-windows-break-ties-test
+  (testing "every arm's rank window ends in the unique (model, model_id), so tied scores rank the same on every run"
+    (doseq [strategy [:hnsw :brute-force :hnsw-iterative-relaxed :hnsw-iterative-strict]]
+      (testing strategy
+        (let [[sql] (semantic.index/sql-format-quoted
+                     (#'semantic.index/hybrid-search-query {:table-name "idx_tbl"} [0.1 0.2 0.3]
+                                                           {:search-string "pasta" :archived? false
+                                                            :vector-search-strategy strategy}))
+              windows (re-seq #"row_number\(\) OVER \(ORDER BY (?:[^()]|\([^()]*\))*\)" sql)]
+          (is (= 2 (count windows)) "one keyword window and one vector window")
+          (is (every? #(str/ends-with? % ", model, model_id)") windows)))))))
+
+(deftest scores-break-ties-test
+  (testing "equal total scores are ordered by the index's unique (model, model_id) before the limit"
+    (let [index   {:table-name "idx_tbl"}
+          ctx     {:search-string "pasta" :archived? false}
+          ;; Every scorer set has a `:model` scorer, an output column named model beside the index's own.
+          scorers {:model [:inline 1]}
+          [sql]   (semantic.index/sql-format-quoted
+                   (#'semantic.index/scored-search-query index [0.1 0.2 0.3] ctx scorers))]
+      (is (re-find #"ORDER BY \"total_score\" DESC, \"search_index\".\"model\" ASC, \"search_index\".\"model_id\" ASC LIMIT"
+                   sql)))))
+
 (defn- flattened-vector-candidates-cte
   "Build the brute-force/hnsw hybrid query, flatten it the way `scored-search-query` does, and return the
   hoisted `:vector_candidates` CTE binding (e.g. `[:vector_candidates <query> :materialized]`)."
