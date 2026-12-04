@@ -22,6 +22,11 @@
                  :join   [[(t2/table-name :model/Session) :session] [:= :u.id :session.user_id]]
                  :where  [:= :key_hashed session-key-hashed]}))
 
+(mu/defn user-tenant-id :- [:maybe ms/PositiveInt]
+  "The id of the Tenant of the User with `user-id`, or nil."
+  [user-id :- ms/PositiveInt]
+  (t2/select-one-fn :tenant_id :model/User :id user-id))
+
 (mu/defn group-ids-by-name
   "The IDs of the PermissionsGroups named one of `group-names`."
   [group-names :- [:set :string]]

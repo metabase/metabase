@@ -4,6 +4,7 @@
    [buddy.sign.jwt :as jwt]
    [buddy.sign.util :as buddy-util]
    [metabase-enterprise.sso.db :as sso.db]
+   [metabase-enterprise.sso.http-identity :as http-identity]
    [metabase-enterprise.sso.integrations.sso-utils :as sso-utils]
    [metabase-enterprise.sso.settings :as sso-settings]
    [metabase.auth-identity.core :as auth-identity]
@@ -70,15 +71,23 @@
       (sso-utils/stringify-valid-attributes attrs))))
 
 (defn- decode-and-verify-jwt
-  "Decode and verify a JWT token. Returns the JWT data if valid, throws on error."
+  "Decode and verify a JWT token. Returns the JWT data if valid, throws on error.
+
+  Every JWT login (`/auth/sso`, the agent API, the OAuth JWT bearer grant) verifies here, so this is where the
+  identity tokens of HTTP actions, signed with the same secret, are refused."
   [token]
-  (try
-    (jwt/unsign token (sso-settings/jwt-shared-secret)
-                {:max-age three-minutes-in-seconds})
-    (catch Throwable e
-      (throw (ex-info (ex-message e)
+  (let [jwt-data (try
+                   (jwt/unsign token (sso-settings/jwt-shared-secret)
+                               {:max-age three-minutes-in-seconds})
+                   (catch Throwable e
+                     (throw (ex-info (ex-message e)
+                                     {:status-code 401
+                                      :error :invalid-jwt}))))]
+    (when (http-identity/identity-token? jwt-data)
+      (throw (ex-info (tru "This JWT is a user''s identity for an HTTP action, not a login.")
                       {:status-code 401
-                       :error :invalid-jwt})))))
+                       :error :invalid-jwt})))
+    jwt-data))
 
 (defn- check-exp-and-iat
   "Return the verified `jwt-data` after checking its `exp` and `iat` claims.
