@@ -1,34 +1,34 @@
-(ns metabase.actions.providers
+(ns metabase-enterprise.http-actions.providers
   "The providers of the templates that actions of type `http_action_provider` use, which Metabase ships in
-  `resources/metabase/actions/providers/<id>.yaml`. [[metabase.actions.http/provider-errors]] checks them in a unit
+  `enterprise/backend/src/metabase_enterprise/http_actions/providers/<id>.yaml`. [[metabase-enterprise.http-actions.impl/provider-errors]] checks them in a unit
   test, so that a broken one fails CI rather than an instance."
   (:require
    [clojure.string :as str]
-   [metabase.actions.schema :as actions.schema]
+   [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase.util.malli :as mu]
    [metabase.util.yaml :as yaml]))
 
 (set! *warn-on-reflection* true)
 
-(def ^:private providers-dir "metabase/actions/providers")
+(def ^:private providers-dir "metabase_enterprise/http_actions/providers")
 
 (def ^:private providers
   (delay
-    (->> (yaml/load-dir providers-dir #(mu/validate-throw ::actions.schema/provider %))
+    (->> (yaml/load-dir providers-dir #(mu/validate-throw ::http-actions.schema/provider %))
          (sort-by :id)
          vec)))
 
-(mu/defn all :- [:sequential ::actions.schema/provider]
+(mu/defn all :- [:sequential ::http-actions.schema/provider]
   "Every provider, by id."
   []
   @providers)
 
-(mu/defn provider :- [:maybe ::actions.schema/provider]
+(mu/defn provider :- [:maybe ::http-actions.schema/provider]
   "The provider with `provider-id`, or nil."
   [provider-id :- :string]
   (some #(when (= provider-id (:id %)) %) (all)))
 
-(mu/defn template :- [:maybe ::actions.schema/provider.template]
+(mu/defn template :- [:maybe ::http-actions.schema/provider.template]
   "The template that `template-ref`, `provider/template` as an action of type `http_action_provider` names it, refers
   to, or nil."
   [template-ref :- :string]

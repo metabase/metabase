@@ -7,10 +7,10 @@
    [clojure.string :as str]
    [malli.error :as me]
    [metabase-enterprise.http-actions.db :as http-actions.db]
+   [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase-enterprise.http-request.core :as http-request]
-   [metabase.actions.core :as actions :refer [check-enabled errors-summary]]
-   [metabase.actions.providers :as providers]
+   [metabase.actions.core :as actions :refer [check-enabled]]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.util :as u]
@@ -197,7 +197,7 @@
 (defn- definition-errors
   "The errors of `definition` as the definition of an `http_action`, by the key of their path, `path` leading to it."
   [path definition]
-  (or (schema-errors ::actions.schema/http-action definition path)
+  (or (schema-errors ::http-actions.schema/http-action definition path)
       (http-action-errors path definition nil)))
 
 ;;; ------------------------------------------------- Templates ----------------------------------------------------
@@ -254,7 +254,7 @@
                (let [merged (merge parameter override)]
                  (if-let [messages (seq (loosening-messages parameter override))]
                    {(path-key path) (str/join " " messages)}
-                   (or (schema-errors ::actions.schema/http-action.parameter merged path)
+                   (or (schema-errors ::http-actions.schema/http-action.parameter merged path)
                        (some->> (default-error merged) (hash-map (path-key (conj path :default)))))))
                {(path-key path) (tru "The template has no parameter {0}." slug)})))))
 
@@ -416,7 +416,7 @@
        (definition-errors [:http_action] definition)
 
        :else
-       (or (schema-errors ::actions.schema/http-action-provider definition [own-key])
+       (or (schema-errors ::http-actions.schema/http-action-provider definition [own-key])
            (let [{:keys [errors] :as resolved} (resolution action)]
              (cond
                errors
@@ -468,7 +468,7 @@
   template's config entries instead of being refused. An undeclared `{{secrets.*}}` or `{{env.*}}` placeholder is keyed
   by the template, as `templates[0].secrets`."
   [{:keys [secrets env templates] :as provider}]
-  (or (schema-errors ::actions.schema/provider provider [])
+  (or (schema-errors ::http-actions.schema/provider provider [])
       (let [secret-slots (map :slot secrets)
             env-slots    (map :slot env)]
         (not-empty
@@ -799,7 +799,8 @@
   "Whether the HTTP `action` can run on this instance, `{:status :reasons}`:
 
   - `:broken` when it is a template action whose template is unknown, as one written by a newer Metabase, or that
-    doesn't resolve to a valid definition
+    doesn't resolve to a valid definition, or an `http_action` whose definition [[validate!]] would refuse, as one that
+    an import without the data apps feature stored unchecked
   - `:needs-setup` when a secret or env value its definition names isn't set, an env slot with a default counting as
     set, or when it signs the user's identity and [[http-request/identity-setup-errors]] says what keeps the instance
     from it
@@ -812,9 +813,9 @@
 (defn with-statuses
   "`actions` with the [[status]] of each HTTP action among them as its `:status`, read as [[statuses]] reads them."
   [actions]
-  (let [http-actions (filter http-type? actions)
+  (let [http-actions (filter actions/http-type? actions)
         id->status   (zipmap (map :id http-actions) (statuses http-actions))]
-    (mapv #(cond-> % (http-type? %) (assoc :status (id->status (:id %)))) actions)))
+    (mapv #(cond-> % (actions/http-type? %) (assoc :status (id->status (:id %)))) actions)))
 
 ;;; --------------------------------------------------- Usages -----------------------------------------------------
 

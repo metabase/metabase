@@ -36,8 +36,8 @@ summary: Breaking changes to the Metabase API, listed by release.
     there and with `GET /api/action/:id`. A data app never reads them: `GET /api/action/:id` answers `403`.
   - Both return each HTTP action with `status: {status, reasons}`. `status` is `ok`, `needs-setup` when a secret or
     env value it uses isn't set (an env slot with a `default` counts as set) or it signs the user's identity and JWT
-    SSO or the identity origins aren't set up, or `broken` when its template is unknown or doesn't resolve. `reasons`
-    say what is missing or wrong.
+    SSO or the identity origins aren't set up, or `broken` when its template is unknown or doesn't resolve, or its definition was stored unchecked, by an
+    import without the data apps feature, and doesn't pass the checks. `reasons` say what is missing or wrong.
   - `POST /api/action/:id/execute` runs an HTTP action only for a data app that lists it in its `allowed_actions`,
     called by a user who can open the app, or for a data app's dev preview that a superuser's API key authenticates
     and that names the action by its entity id, with no list. It answers `403` with the `error-code` `not-allowed`
@@ -58,14 +58,14 @@ summary: Breaking changes to the Metabase API, listed by release.
     failed. The values of the secrets that the request uses, and of the `X-Metabase-Identity` header, are `***`
     everywhere in it. What stops the request from being built, such as invalid parameters or a secret that isn't set,
     is answered as an error of the endpoint. A data app can't call it: it answers `403`.
-  - The new `GET /api/action/template` lists, for superusers only, the providers of the templates that an action of
-    type `http_action_provider` names as `provider/template`, such as `github/create_issue`. Each provider has `id`,
+  - The new `GET /api/ee/http-action/template` lists, for superusers only, the providers of the templates that an
+    action of type `http_action_provider` names as `provider/template`, such as `github/create_issue`. Each provider has `id`,
     `name`, `icon`, `secrets`, its secret slots `{slot, name, description, allowed_hosts}`, `env`, its env slots
     `{slot, name, description, default?}`, whose `default` is the API root used when the instance hasn't set the
     value, and `templates`. Each template has `id`, `name`, `description`, `config` and `parameters`, typed parameters
     as in an `http_action`, `request` and `response`, as in an `http_action` but with the request's `timeout_ms` and
     `sign_identity` on the template itself, where they are optional. A data app can't call it: it answers `403`.
-    Without the Data Apps feature it answers `402`.
+    Without the data apps feature it answers `402`, for a non-superuser too.
   - A dashcard can't hold an HTTP action: `PUT /api/dashboard/:id` answers a dashcard with the `action_id` of one with
     `400`, and a serialization import refuses it. The dashcards of `GET /api/dashboard/:id` have no `action` for one.
   - The new `/api/ee/http-request/secret` and `/api/ee/http-request/env` endpoints manage, for superusers only, the

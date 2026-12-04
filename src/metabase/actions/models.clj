@@ -852,7 +852,10 @@
   - it fits the Collection it is in
   - an Action in a data app Collection is one a data app may hold"
   [rows cards collections writer]
-$1    (check-http-action-names http-actions))
+  (let [{http-actions true other-actions false} (group-by actions.http-action/http-type? rows)]
+    (run! check-no-http-definition other-actions)
+    (run! #(actions.http-action/validate! % (= :import writer)) http-actions)
+    (check-http-action-names http-actions))
   (doseq [{model-id :model_id, :as row} rows
           :let                          [collection (collection-of collections row)]]
     (when (and (implicit? row) model-id)
@@ -1019,7 +1022,8 @@ $1    (check-http-action-names http-actions))
   (let [{http-contexts true other-contexts false} (group-by (comp actions.http-action/http-type? :action) contexts)
         changing (fn [columns] (filter #(some (partial contains? (:changes %)) columns) http-contexts))]
     (run! (comp check-no-http-definition :changes) other-contexts)
-$1    (check-http-action-names (mapv :action (changing [:name :type])))))
+    (run! #(actions.http-action/validate! (:action %) (= :import writer)) (changing actions.http-action/checked-columns))
+    (check-http-action-names (mapv :action (changing [:name :type])))))
 
 (defn- check-action-updates
   "Throw unless every one of `contexts`, updates of stored Actions, satisfies these rules, unless `opts` has

@@ -1,15 +1,15 @@
-(ns ^:synchronized metabase.actions.http-provider-test
+(ns ^:synchronized metabase-enterprise.http-actions.provider-test
   (:require
    [clojure.java.io :as io]
    [clojure.test :refer :all]
-   [metabase.actions-rest.test-util :refer [app-grant create! do-with-http-setup! execute! json-response thrown]]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.providers :as providers]
+   [metabase-enterprise.http-actions.test-util :refer [app-grant create! do-with-http-setup! execute! json-response thrown]]
+   [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions]
-   [metabase.actions.http :as actions.http]
    [metabase.actions.models :as actions.models]
-   [metabase.actions.providers :as providers]
    [metabase.data-apps.core :as data-apps]
    [metabase.events.test-util :as events.tu]
-   [metabase.http-request.core :as http-request]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -70,7 +70,7 @@
 (deftest resolve-github-test
   (testing "the fixture resolves to an `http_action`: its config filled in, its slots named, its parameters narrowed"
     (let [action     (update (fixture) :type keyword)
-          definition (actions.http/resolve-definition action)]
+          definition (http-actions.impl/resolve-definition action)]
       (is (= {:parameters [{:slug "title" :type "string" :required true :max_length 120}
                            {:slug "body" :type "string" :max_length 65536}]
               :secrets    ["github_token"]
@@ -87,20 +87,20 @@
                                             :url    {:path "html_url" :type "string"}}}}
              definition))
       (testing "which an `http_action` with that definition is too"
-        (is (nil? (actions.http/validate! {:name "fileBugReport" :type :http_action :http_action definition} false))))))
+        (is (nil? (http-actions.impl/validate! {:name "fileBugReport" :type :http_action :http_action definition} false))))))
   (testing "config values are filled in as data: url-encoded in the URL, typed where a value is the whole string"
     (is (=? {:request {:url "{{env.github_api_url}}/repos/a%2Fb%20c/x%3Fy/issues"}}
-            (actions.http/resolve-definition
+            (http-actions.impl/resolve-definition
              (update (template-action "github/create_issue" {:config {:owner "a/b c" :repo "x?y"}}) :type keyword)))))
   (testing "a config value may name an env value, which the resolved definition declares"
     (is (=? {:env     ["github_api_url" "support_repo"]
              :request {:url "{{env.github_api_url}}/repos/metabase/{{env.support_repo}}/issues"}}
-            (actions.http/resolve-definition
+            (http-actions.impl/resolve-definition
              (update (template-action "github/create_issue" {:config {:owner "metabase" :repo "{{env.support_repo}}"}})
                      :type keyword)))))
   (testing "the action's timeout and identity override the template's, in the request"
     (is (=? {:request {:timeout_ms 5000 :sign_identity true}}
-            (actions.http/resolve-definition
+            (http-actions.impl/resolve-definition
              (update (template-action "github/create_issue" {:config        {:owner "metabase" :repo "support"}
                                                              :timeout_ms    5000
                                                              :sign_identity true})
@@ -147,7 +147,7 @@
                                                 :secrets {:github_token "github_token_support"}}))]
            (is (=? {:secrets ["github_token_support"]
                     :request {:headers {:Authorization "Bearer {{secrets.github_token_support}}"}}}
-                   (actions.http/resolve-definition action)))
+                   (http-actions.impl/resolve-definition action)))
            (is (=? {:number 1} (execute! :rasta action {"title" "Broken"} app-grant)))
            (is (= "Bearer github-test-token" (get-in (last @requests) [:headers "authorization"])))))))))
 
@@ -251,7 +251,7 @@
                                       parameters)))
           errors      (fn [overrides]
                         (mt/with-dynamic-fn-redefs [providers/template (constantly hidden-body)]
-                          (:errors (thrown #(actions.http/validate!
+                          (:errors (thrown #(http-actions.impl/validate!
                                              {:name                 "fileBugReport"
                                               :type                 :http_action_provider
                                               :http_action_provider {:template   "github/create_issue"
@@ -274,7 +274,7 @@
         (is (= "github/create_issue" (:template (t2/select-one-fn :http_action_provider :model/Action :id id))))))
     (testing "and as a draft the test endpoint runs"
       (is (=? {:errors {:http_action_provider.template some?}}
-              (mt/user-http-request :crowberto :post 400 "action/test"
+              (mt/user-http-request :crowberto :post 400 "ee/http-action/test"
                                     {:action     {:type                 "http_action_provider"
                                                   :http_action_provider {:template "github/no_such_template"}}
                                      :parameters {}}))))))
@@ -290,7 +290,7 @@
               action)))
     (testing "flagged broken"
       (is (=? {:status :broken :reasons [#".*github/no_such_template.*"]}
-              (actions.http/status action))))
+              (http-actions.impl/status action))))
     (testing "and isn't configured when it runs"
       (is (=? {:status-code 400 :error-code "not-configured" :message #".*github/no_such_template.*"}
               (thrown #(mt/with-test-user :crowberto
@@ -321,17 +321,17 @@
               counts as set"
       (is (=? {:status  :needs-setup
                :reasons [#".*github_token.*" #".*support_repo.*"]}
-              (actions.http/status action)))
-      (is (not-any? #(re-find #"github_api_url" %) (:reasons (actions.http/status action)))))
+              (http-actions.impl/status action)))
+      (is (not-any? #(re-find #"github_api_url" %) (:reasons (http-actions.impl/status action)))))
     (testing "with both set, it is ok"
       (mt/with-temp [:model/HttpRequestSecret _ {:name          "github_token"
                                                  :value         "t"
                                                  :allowed_hosts ["https://api.github.com"]}
                      :model/HttpRequestEnv    _ {:name "support_repo" :value "support"}]
-        (is (= {:status :ok :reasons []} (actions.http/status action)))
+        (is (= {:status :ok :reasons []} (http-actions.impl/status action)))
         (testing "unless it signs the user's identity, which needs JWT SSO"
           (is (=? {:status :needs-setup :reasons [#".*JWT.*"]}
-                  (actions.http/status
+                  (http-actions.impl/status
                    (saved! (template-action "github/create_issue" {:config        github-config
                                                                    :sign_identity true}))))))))))
 
