@@ -14,6 +14,7 @@
    [metabase.query-processor.middleware.enterprise :as qp.middleware.enterprise]
    [metabase.request.core :as request]
    [metabase.test :as mt]
+   [metabase.transforms.util :as transforms.u]
    [metabase.util.malli :as mu]))
 
 (defn- table-sandbox
@@ -570,3 +571,12 @@
                     {:id (mt/id :venues :name)}
                     {:id (mt/id :categories :name)}]
                    (mt/cols result)))))))))
+
+(deftest transform-source-with-hidden-column-is-not-readable-test
+  (testing "A transform's source query that uses a hidden column is not readable for the sandboxed user"
+    (met/with-gtaps! (mbql-card-column-sandbox)
+      (let [hidden  (mt/mbql-query venues {:aggregation [[:count]], :filter [:> $price 2]})
+            visible (mt/mbql-query venues {:aggregation [[:count]], :filter [:> $latitude 0]})]
+        (mt/with-current-user (mt/user->id :rasta)
+          (is (true? (#'transforms.u/source-query-permissions-ok? (lib/query (mt/metadata-provider) visible))))
+          (is (false? (#'transforms.u/source-query-permissions-ok? (lib/query (mt/metadata-provider) hidden)))))))))
