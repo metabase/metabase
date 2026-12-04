@@ -131,19 +131,25 @@ export function setupValidFilterFieldsEndpoint(
 /**
  * Without `parameterId`, answers for every parameter of the dashboard, such as one created in the test.
  */
+type DashboardParameterBasePathOpts = {
+  /** Embedded dashboards serve the same endpoints under `/api/embed/dashboard`, with the token as `dashboardId`. */
+  basePath?: string;
+};
+
 export function setupDashboardParameterValuesEndpoint({
   dashboardId,
   parameterId,
   parameterValues,
+  basePath = "/api/dashboard",
 }: {
   dashboardId: DashboardId;
   parameterId?: ParameterId;
   parameterValues: ParameterValues;
-}) {
+} & DashboardParameterBasePathOpts) {
   fetchMock.get(
     parameterId != null
-      ? `path:/api/dashboard/${dashboardId}/params/${parameterId}/values`
-      : `express:/api/dashboard/${dashboardId}/params/:parameterId/values`,
+      ? `path:${basePath}/${dashboardId}/params/${parameterId}/values`
+      : `express:${basePath}/${dashboardId}/params/:parameterId/values`,
     parameterValues,
   );
 }
@@ -156,15 +162,16 @@ export function setupDashboardParameterSearchEndpoint({
   dashboardId,
   parameterId,
   parameterValues,
+  basePath = "/api/dashboard",
 }: {
   dashboardId: DashboardId;
   parameterId?: ParameterId;
   parameterValues: ParameterValues;
-}) {
+} & DashboardParameterBasePathOpts) {
   fetchMock.get(
     parameterId != null
-      ? `begin:http://localhost/api/dashboard/${dashboardId}/params/${parameterId}/search/`
-      : `express:/api/dashboard/${dashboardId}/params/:parameterId/search/:query`,
+      ? `begin:http://localhost${basePath}/${dashboardId}/params/${parameterId}/search/`
+      : `express:${basePath}/${dashboardId}/params/:parameterId/search/:query`,
     ({ url }) => {
       const query = decodeURIComponent(
         new URL(url).pathname.split("/").pop() ?? "",
@@ -186,13 +193,14 @@ export function setupDashboardParameterRemappingEndpoint({
   dashboardId,
   parameterId,
   remappings,
+  basePath = "/api/dashboard",
 }: {
   dashboardId: DashboardId;
   parameterId: ParameterId;
   remappings: FieldValue[];
-}) {
+} & DashboardParameterBasePathOpts) {
   fetchMock.get(
-    `path:/api/dashboard/${dashboardId}/params/${parameterId}/remapping`,
+    `path:${basePath}/${dashboardId}/params/${parameterId}/remapping`,
     ({ url }) => {
       const value = new URL(url).searchParams.get("value");
       return (
