@@ -155,7 +155,7 @@ export function createPool({
         file,
         durationMs: 0,
         result: crashResult(code),
-        earlierFiles: worker.filesRun,
+        earlierFiles: [...worker.filesRun],
       });
       finished();
     }

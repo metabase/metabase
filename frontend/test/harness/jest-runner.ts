@@ -189,7 +189,9 @@ export default class HarnessRunner {
         callbacks.push(onStart(testOf(testsByFile, file)));
       },
       onFileDone: (done) => {
-        if (done.result.failed > 0 || done.result.suiteErrors.length > 0) {
+        const isFailed =
+          done.result.failed > 0 || done.result.suiteErrors.length > 0;
+        if (process.env.CI && isFailed) {
           failedFiles.push(done);
         }
         const test = testOf(testsByFile, done.file);
@@ -216,9 +218,7 @@ export default class HarnessRunner {
       pool.close();
     }
     await Promise.all(callbacks);
-    if (process.env.CI) {
-      failedFiles.forEach(printEarlierFiles);
-    }
+    failedFiles.forEach(printEarlierFiles);
   }
 
   #workerEnvironment(): NodeJS.ProcessEnv {
@@ -239,7 +239,7 @@ export default class HarnessRunner {
 }
 
 // A failure can come from a file that ran earlier in the same worker. The
-// list is what it takes to reproduce it.
+// list shows the files that ran before it, in order.
 function printEarlierFiles({ file, earlierFiles }: FileDone): void {
   if (earlierFiles.length === 0) {
     return;
@@ -247,7 +247,7 @@ function printEarlierFiles({ file, earlierFiles }: FileDone): void {
   const paths = earlierFiles.map((earlier) => path.relative(root, earlier));
   process.stderr.write(
     [
-      `::group::${path.relative(root, file)} ran after ${paths.length} files in its worker`,
+      `::group::${path.relative(root, file)} ran after ${paths.length} ${paths.length === 1 ? "file" : "files"} in its worker`,
       ...paths,
       "::endgroup::",
       "",
