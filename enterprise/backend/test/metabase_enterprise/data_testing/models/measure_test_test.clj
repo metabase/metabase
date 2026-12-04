@@ -7,6 +7,7 @@
    [metabase-enterprise.data-testing.models.measure-test :as data-testing.models.measure-test]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -18,6 +19,7 @@
    [metabase.permissions.test-util :as perms.tu]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -305,3 +307,40 @@
                    (testing "each test gets the answer the per-test check gave"
                      (is (= (mapv #(boolean (some-> (data-testing.db/measure (:measure_id %)) (t2/hydrate :can_write) mi/can-write?)) tests)
                             (:values (hydrate :can_write 6)))))))))))))))
+
+(deftest measure-tests-belong-to-the-worktree-they-are-created-in-test
+  (mt/with-premium-features #{:transforms-testing :remote-sync}
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "measure-test-branch"}
+                   :model/Measure            {main-measure :id} (data-testing.test-util/from-google-measure)]
+      (let [entity-id (u/generate-nano-id)
+            new-test  (fn [measure-id]
+                        {:measure_id   measure-id
+                         :entity_id    entity-id
+                         :creator_id   (mt/user->id :crowberto)
+                         :name         "Counts Google people"
+                         :inputs       []
+                         :expectations []})]
+        (mt/with-temp [:model/MeasureTest {main-test :id} {:measure_id main-measure :entity_id entity-id}]
+          (mdb/with-worktree-scope worktree-id
+            (mt/with-temp [:model/Measure {worktree-measure :id} (data-testing.test-util/from-google-measure)]
+              (mt/with-current-user (mt/user->id :crowberto)
+                (let [[{worktree-test :id}] (data-testing.models.measure-test/create-measure-tests!
+                                             [(new-test worktree-measure)])]
+                  (try
+                    (testing "a test created in a worktree is stored in it, beside the main app's test with the same entity id"
+                      (is (= #{[main-test mdb/default-worktree-id] [worktree-test worktree-id]}
+                             (mdb/with-all-worktrees-scope
+                               (t2/select-fn-set (juxt :id :worktree_id) :measure_test :entity_id entity-id)))))
+                    (testing "the worktree reads its own test and not the main app's"
+                      (is (= #{worktree-test} (t2/select-pks-set :model/MeasureTest :entity_id entity-id))))
+                    (testing "the main app reads its own test and not the worktree's"
+                      (is (= #{main-test} (mdb/with-default-worktree-scope
+                                            (t2/select-pks-set :model/MeasureTest :entity_id entity-id)))))
+                    (testing "in a worktree, a test may be created of the worktree's measures and not of the main app's"
+                      (is (true? (mi/can-create? :model/MeasureTest {:measure_id worktree-measure})))
+                      (is (false? (mi/can-create? :model/MeasureTest {:measure_id main-measure}))))
+                    (testing "control: with every worktree in scope, the main app's measure is one a test may be created of"
+                      (is (true? (mdb/with-all-worktrees-scope
+                                   (mi/can-create? :model/MeasureTest {:measure_id main-measure})))))
+                    (finally
+                      (t2/delete! :model/MeasureTest :id worktree-test))))))))))))
