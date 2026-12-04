@@ -96,7 +96,7 @@
                              (vals (scoring/scorers {:search-engine :search.engine/appdb
                                                      :search-string ""}
                                                     {})))
-                       (set (cons :model (keys search.spec/attr-types))))))))
+                       (into #{:model :model-id} (keys search.spec/attr-types)))))))
 
 ;; ---- index-ony rankers ----
 ;; These are the easiest to test, as they don't depend on other appdb state.
@@ -779,3 +779,48 @@
                 (let [response (search.impl/search ctx)]
                   (is (= 1 (:total response)))
                   (is (= [allowed-id] (mapv :id (:data response)))))))))))))
+
+(deftest ^:parallel bookmark-membership-query-test
+  (doseq [ctx [{:current-user-id 1, :models #{"card"}}
+               {:current-user-id 1, :limit-int 0}]]
+    (let [qry (scoring/with-scores ctx (scoring/base-scorers ctx {}) {:select [:legacy_input]})]
+      (is (not-any? #(str/includes? (pr-str %) "_bookmark") (:left-join qry))))))
+
+(deftest count-only-skips-ranking-lookups-test
+  (with-index-contents [{:model "card", :id 1, :name "countonlybenchmark one", :collection_id nil}
+                        {:model "card", :id 2, :name "countonlybenchmark two", :collection_id nil}]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [ctx (search.impl/search-context {:current-user-id           (mt/user->id :crowberto)
+                                             :is-superuser?             true
+                                             :is-impersonated-user?     false
+                                             :is-sandboxed-user?        false
+                                             :is-routed-user?           false
+                                             :search-engine             "appdb"
+                                             :search-string             "countonlybenchmark"
+                                             :models                    #{"card"}
+                                             :limit                     0})]
+        (mt/with-dynamic-fn-redefs [search.db/view-count-percentile-rows
+                                    (fn [& _] (throw (ex-info "Unnecessary percentile read" {})))
+                                    search.scoring/join-bookmarks
+                                    (fn [& _] (throw (ex-info "Unnecessary bookmark join" {})))]
+          (is (=? {:data [], :total 2, :limit 0} (search.impl/search ctx))))))))
+
+(deftest bookmark-membership-models-test
+  (search.tu/with-temp-index-table
+    (let [user-id (mt/user->id :crowberto)]
+      (mt/with-temp [:model/Card {mine :id} {}
+                     :model/Card {other :id} {}
+                     :model/CardBookmark _ {:card_id mine, :user_id user-id}
+                     :model/CardBookmark _ {:card_id other, :user_id (mt/user->id :rasta)}]
+        (with-index-contents
+          (for [model ["card" "metric" "dataset"]
+                [card-id title] [[mine "membership mine"] [other "membership other"]]]
+            {:model model, :id card-id, :name title})
+          (doseq [models [#{"card"} #{"metric"} #{"dataset"} #{"card" "metric" "dataset"}]]
+            (let [results (search-results** "membership" {:current-user-id user-id, :models models})]
+              (is (= (* 2 (count models)) (count results)))
+              (doseq [result results]
+                (is (= (= mine (:id result)) (:bookmark result)))
+                (is (= (if (= mine (:id result)) 1 0)
+                       (some (fn [{:keys [name score]}] (when (= name :bookmarked) score))
+                             (:all-scores result))))))))))))

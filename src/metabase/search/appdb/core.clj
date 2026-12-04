@@ -19,6 +19,7 @@
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.instrumentation :as search.instrumentation]
+   [metabase.search.scoring :as scoring]
    [metabase.search.util :as search.util]
    [metabase.settings.core :as setting]
    [metabase.tracing.core :as tracing]
@@ -81,7 +82,8 @@
   [table {:keys [search-string] :as search-ctx}]
   (let [query (fn []
                 (let [weights     (search.config/weights search-ctx)
-                      percentiles (view-count-percentiles search.config/view-count-scaling-percentile)
+                      percentiles (when-not (scoring/no-scoring-required? search-ctx)
+                                    (view-count-percentiles search.config/view-count-scaling-percentile))
                       scorers     (search.scoring/scorers search-ctx percentiles)]
                   (->> (search.instrumentation/with-stage search-ctx :query
                          #(search.db/scored-search-rows table search-ctx search-string scorers))
