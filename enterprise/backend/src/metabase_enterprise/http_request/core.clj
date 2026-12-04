@@ -1,6 +1,9 @@
 (ns metabase-enterprise.http-request.core
   (:require
    [metabase-enterprise.http-request.db :as http-request.db]
+   [metabase-enterprise.http-request.mask]
+   [metabase-enterprise.http-request.render]
+   [metabase-enterprise.http-request.response]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase-enterprise.http-request.send]
    [metabase-enterprise.http-request.settings]
@@ -10,10 +13,22 @@
    [potemkin :as p]))
 
 (p/import-vars
+ [metabase-enterprise.http-request.mask
+  mask]
+ [metabase-enterprise.http-request.render
+  host-placeholders-ok?
+  path-parameter-names
+  render-request
+  request-template-errors
+  template-names]
+ [metabase-enterprise.http-request.response
+  map-response]
  [metabase-enterprise.http-request.send
   allowed-origin?
   origin
-  origin-string]
+  origin-string
+  request-headers
+  send!]
  [metabase-enterprise.http-request.settings
   http-request-allowed-networks
   http-request-identity-allowed-origins])

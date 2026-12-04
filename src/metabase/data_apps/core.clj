@@ -7,7 +7,8 @@
    [metabase.data-apps.schema :as data-apps.schema]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.premium-features.core :refer [defenterprise defenterprise-schema]]))
+   [metabase.premium-features.core :refer [defenterprise defenterprise-schema]]
+   [metabase.util.i18n :refer [tru]]))
 
 (defenterprise visible-data-app-filter-select
   "A HoneySQL query of the ids of the data apps that the user described by `user-info` (`:user-id`, `:is-superuser?`)
@@ -88,6 +89,15 @@
   [_data-app  :- ::data-apps.schema/data-app-info
    _action-id :- ::lib.schema.id/action]
   nil)
+
+(defenterprise http-action-grant
+  "The grant under which a data app's `request` runs the HTTP `action`, as options of
+  [[metabase.actions.core/execute-action!]]: `{:http-grant :data-app :data-app app}`. Throws a 403 `not-allowed` unless
+  the request is confined to the data-app scope and comes from a live app that the user can open and that lists the
+  action. Without the data-apps feature, it always throws."
+  metabase-enterprise.data-apps.checks
+  [_request _action]
+  (throw (ex-info (tru "This action can''t be run here.") {:status-code 403 :error-code "not-allowed"})))
 
 (defenterprise-schema check-adhoc-action :- :nil
   "Throws a 400 unless `data-app` may run the ad-hoc `action`; does nothing without the data-apps feature."

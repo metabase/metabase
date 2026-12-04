@@ -317,6 +317,16 @@
       (is (= {:secret-names #{"token"} :env-names #{"base"}}
              (select-keys (render request {"id" 1}) [:secret-names :env-names]))))))
 
+(deftest ^:parallel path-parameter-names-test
+  (doseq [[url names]
+          [["{{env.base}}/deals/{{params.id}}/discounts"          #{"id"}]
+           ["{{env.base}}/deals/{{params.id}}?v={{params.v}}"     #{"id"}]
+           ["{{env.base}}/deals[[/{{params.id}}]]?v={{params.v}}" #{"id"}]
+           ["{{env.base}}/deals#{{params.id}}"                    #{}]
+           ["https://h/{{user.id}}/{{params.a}}{{params.b}}"      #{"a" "b"}]]]
+    (testing url
+      (is (= names (render/path-parameter-names {:method "GET" :url url :query {"q" "{{params.q}}"}}))))))
+
 (deftest ^:parallel host-placeholders-ok-test
   (doseq [[url ok?]
           [["https://api.example.com/{{params.id}}"            true]
@@ -345,3 +355,28 @@
            ["https://{{config.host}}/x"                        false]]]
     (testing url
       (is (= ok? (render/host-placeholders-ok? {:method "GET" :url url}))))))
+
+(deftest ^:parallel request-template-errors-test
+  (testing "a template render-request takes has none"
+    (is (nil? (render/request-template-errors {:method  "POST"
+                                               :url     "{{env.base}}/deals/{{params.id}}"
+                                               :headers {"Authorization" "Bearer {{secrets.token}}"}
+                                               :body    {:type "json" :content {"a" ["{{params.a}}"]}}}))))
+  (testing "each part render-request refuses whatever the values, by its path"
+    (is (= #{[:body] [:headers "X A"] [:headers "X-B"] [:query "q"] [:body :content "a" 0]}
+           (set (keys (render/request-template-errors {:method  "GET"
+                                                       :url     "https://h/x"
+                                                       :headers {"X A" "x" "X-B" "a\nb"}
+                                                       :query   {"q" "{{user.password}}"}
+                                                       :body    {:type "json" :content {"a" ["{{foo.x}}"]}}}))))))
+  (testing "the scheme and host, checked when they are literal"
+    (doseq [[url refused?] [["https://{{params.h}}/x" true]
+                            ["ftp://h/{{params.a}}"   true]
+                            ["/x/{{params.a}}"        true]
+                            ["https://h/%{{params.a}}" false]
+                            ["{{env.base}}/x"         false]]]
+      (testing url
+        (is (= refused? (contains? (render/request-template-errors {:method "POST" :url url}) [:url])))
+        (when refused?
+          (is (= "invalid-parameters"
+                 (error-code {:method "POST" :url url} {"h" "h" "a" "a"}))))))))

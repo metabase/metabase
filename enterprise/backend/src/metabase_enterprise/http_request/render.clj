@@ -9,6 +9,7 @@
    [metabase.util.json :as json]
    [ring.util.codec :as codec])
   (:import
+   (clojure.lang ExceptionInfo)
    (java.net URI URISyntaxException)
    (java.nio.charset StandardCharsets)))
 
@@ -159,18 +160,32 @@
                       v         (if (sequential? value) value [value])]
                   (str (codec/form-encode k) "=" (codec/form-encode (value->string v))))))
 
-(defn- render-headers [headers ctx]
+(defn- header-line-break-message [k]
+  (tru "The value of the header {0} can''t contain a line break." (u/qualified-name k)))
+
+(defn- header-errors
+  "The errors of `headers`, a map of header name to template, by path: a name that isn't an HTTP token (RFC 9110), and a
+  template with a CR or LF."
+  [headers]
   ;; every name, those whose value is missing included: the HTTP client writes names as they are, so a CR or LF in one
   ;; would add headers of its own, and `Host ` would get past the sender's drop of `Host`
-  (doseq [k (keys headers)
-          :let [header-name (u/qualified-name k)]]
-    (when-not (re-matches #"[!#$%&'*+.^_`|~0-9A-Za-z-]+" header-name)
-      (throw (invalid-parameters (tru "The header name {0} isn''t an HTTP token." (pr-str header-name))))))
+  (into {}
+        (keep (fn [[k template]]
+                (let [header-name (u/qualified-name k)]
+                  (cond
+                    (not (re-matches #"[!#$%&'*+.^_`|~0-9A-Za-z-]+" header-name))
+                    [[:headers k] (tru "The header name {0} isn''t an HTTP token." (pr-str header-name))]
+
+                    (and (string? template) (re-find #"[\r\n]" template))
+                    [[:headers k] (header-line-break-message k)]))))
+        headers))
+
+(defn- render-headers [headers ctx]
   (into {}
         (map (fn [[k value]]
                (let [s (value->string value)]
                  (when (re-find #"[\r\n]" s)
-                   (throw (invalid-parameters (tru "The value of the header {0} can''t contain a line break." k))))
+                   (throw (invalid-parameters (header-line-break-message k))))
                  [k s])))
         (render-entries headers ctx)))
 
@@ -250,13 +265,23 @@
     :text (:s (render-template (tokens content) ctx raw))
     (throw (invalid-parameters (tru "Unknown body type {0}." (name body-type))))))
 
-(defn- request-templates
-  "Every template string of `request-template`: its URL, its header and query values, and the strings of its body."
+(defn- content-entries
+  "The `[path template]` of each string in `content`, the content of a body, `path` being the keys that lead to it."
+  [path content]
+  (cond
+    (string? content)     [[path content]]
+    (map? content)        (mapcat (fn [[k v]] (content-entries (conj path k) v)) content)
+    (sequential? content) (mapcat (fn [i v] (content-entries (conj path i) v)) (range) content)))
+
+(defn- template-entries
+  "The `[path template]` of every template string of `request-template`, `path` being its keys in
+  `request-template`: its URL, its header and query values, and the strings of its body."
   [{:keys [url headers query body]}]
-  (filter string? (concat [url]
-                          (vals headers)
-                          (vals query)
-                          (tree-seq coll? #(if (map? %) (vals %) %) (:content body)))))
+  (filter (comp string? second)
+          (concat [[[:url] url]]
+                  (for [[k v] headers] [[:headers k] v])
+                  (for [[k v] query] [[:query k] v])
+                  (content-entries [:body :content] (:content body)))))
 
 (defn- token-placeholders [template-tokens]
   (mapcat #(cond
@@ -272,7 +297,42 @@
   (reduce (fn [names [ns-key placeholder-name]]
             (update names ns-key conj placeholder-name))
           (update-vals namespace-names (constantly #{}))
-          (mapcat (comp token-placeholders tokens) (request-templates request-template))))
+          (mapcat (comp token-placeholders tokens second) (template-entries request-template))))
+
+(defn- path-placeholders
+  "The placeholders among `template-tokens`, the tokens of a URL template, that come before literal text with a `?` or
+  `#`, and whether such text came. A `?` or `#` in a `[[...]]` block ends nothing after the block, which may be left
+  out."
+  [template-tokens]
+  (reduce (fn [[found query?] token]
+            (cond
+              query?                    (reduced [found true])
+              (string? token)           [found (boolean (re-find #"[?#]" token))]
+              (lib/parsed-param? token) [(conj found (placeholder token)) false]
+              :else                     [(into found (first (path-placeholders (:args token)))) false]))
+          [[] false]
+          template-tokens))
+
+(defn path-parameter-names
+  "The names of the `{{params.*}}` placeholders in the path of the URL of `request-template`: before the first literal
+  `?` or `#`. Throws a 400 for a URL template that doesn't parse."
+  [{:keys [url]}]
+  (into #{}
+        (keep (fn [[ns-key placeholder-name]] (when (= :params ns-key) placeholder-name)))
+        (first (path-placeholders (tokens url)))))
+
+(defn- template-errors
+  "The message of the template of each of `entries`, `[path template]` pairs, that doesn't parse or names an unknown
+  placeholder, by path."
+  [entries]
+  (into {}
+        (keep (fn [[path template]]
+                (try
+                  (dorun (token-placeholders (tokens template)))
+                  nil
+                  (catch ExceptionInfo e
+                    [path (ex-message e)]))))
+        entries))
 
 (defn- host-token-ok? [token]
   (cond
@@ -286,6 +346,18 @@
   (and (lib/parsed-optional-param? token)
        (let [first-token (first (:args token))]
          (and (string? first-token) (boolean (re-find #"^[/?#]" first-token))))))
+
+(defn- host-tokens
+  "The tokens of the URL template `url` in its scheme and host part, as [[host-placeholders-ok?]] finds it."
+  [url]
+  (let [url-tokens (remove after-host-block? (tokens url))
+        end        (host-end (apply str (map #(if (string? %) % "x") url-tokens)))]
+    (loop [[token & more] url-tokens
+           position       0
+           host-part      []]
+      (if (or (nil? token) (>= position end))
+        host-part
+        (recur more (+ position (if (string? token) (long (count token)) 1)) (conj host-part token))))))
 
 (defn host-placeholders-ok?
   "Whether the scheme and host of the URL of `request-template` hold only literal text and `{{env.*}}` placeholders, as
@@ -301,14 +373,44 @@
 
   Throws a 400 for a URL template that doesn't parse."
   [{:keys [url]}]
-  (let [url-tokens (remove after-host-block? (tokens url))
-        end        (host-end (apply str (map #(if (string? %) % "x") url-tokens)))]
-    (loop [[token & more] url-tokens
-           position       0]
-      (cond
-        (or (nil? token) (>= position end)) true
-        (host-token-ok? token)              (recur more (+ position (if (string? token) (long (count token)) 1)))
-        :else                               false))))
+  (every? host-token-ok? (host-tokens url)))
+
+(defn- url-template-error
+  "The message of what [[render-request]] refuses in the URL template `url` whatever the values, or nil: a host part
+  that fails [[host-placeholders-ok?]], or a literal host part that isn't the scheme and host of an http or https
+  URL."
+  [url]
+  (let [host-part (host-tokens url)]
+    (cond
+      (not (every? host-token-ok? host-part))
+      (tru "The scheme and host of the URL must be literal or come from env values.")
+
+      ;; the rendered URL starts with this scheme and host, and the rest of it can't change them
+      (every? string? host-part)
+      (let [literal (apply str host-part)]
+        (try
+          (check-url (subs literal 0 (host-end literal)))
+          nil
+          (catch ExceptionInfo e
+            (ex-message e)))))))
+
+(defn request-template-errors
+  "What [[render-request]] refuses in `request-template` whatever the values, as a map of the path of each refused
+  part, its keys in `request-template`, to the message; nil when it refuses nothing. That is a template that doesn't
+  parse or names an unknown placeholder, a GET with a body, a header name that isn't an HTTP token (RFC 9110), a header
+  template with a CR or LF, a URL that fails [[host-placeholders-ok?]], and a URL whose scheme and host, when literal,
+  aren't those of an http or https URL."
+  [{:keys [method url headers body] :as request-template}]
+  (let [template-errors (template-errors (template-entries request-template))]
+    (not-empty
+     (merge
+      (when (and (= :get (keyword (u/lower-case-en (name method))))
+                 (not= :none (keyword (name (or (:type body) :none)))))
+        {[:body] (tru "A GET request can''t have a body.")})
+      (header-errors headers)
+      (when-not (contains? template-errors [:url])
+        (some->> (url-template-error url) (hash-map [:url])))
+      template-errors))))
 
 (defn render-request
   "`request-template`, the `request` map of an HTTP action, filled in from `ctx`, a map of placeholder namespace to a
@@ -325,18 +427,15 @@
   `:content-type` is the value of a `Content-Type` header if there is one, which is then left out of `:headers`, or the
   default for the body type; nil without a body. `:secret-names` and `:env-names` are those the template names.
 
-  Throws a 400 `invalid-parameters` for a missing value outside an optional block, a header name that isn't an HTTP
-  token (RFC 9110), whether its value is set or not, a header value with a CR or LF, a URL that isn't http or https or
-  has a `.` or `..` path segment, a template that fails [[host-placeholders-ok?]], a value from a namespace other than
-  env or secrets in the rendered scheme or host, or a GET with a body; and a 400 `not-configured` for an env value or
-  secret `ctx` lacks."
+  Throws a 400 `invalid-parameters` for what [[request-template-errors]] finds, a missing value outside an optional
+  block, a header value with a CR or LF, a URL that isn't http or https or has a `.` or `..` path segment, or a value
+  from a namespace other than env or secrets in the rendered scheme or host; and a 400 `not-configured` for an env
+  value or secret `ctx` lacks."
   [{:keys [method url headers query body] :as request-template} ctx]
   (let [method    (keyword (u/lower-case-en (name method)))
         body-type (keyword (name (or (:type body) :none)))]
-    (when (and (= :get method) (not= :none body-type))
-      (throw (invalid-parameters (tru "A GET request can''t have a body."))))
-    (when-not (host-placeholders-ok? request-template)
-      (throw (invalid-parameters (tru "The scheme and host of the URL must be literal or come from env values."))))
+    (when-let [[_path message] (first (request-template-errors request-template))]
+      (throw (invalid-parameters message)))
     (let [headers          (render-headers headers ctx)
           content-type-key (some #(when (= "content-type" (u/lower-case-en %)) %) (keys headers))
           names            (template-names request-template)]

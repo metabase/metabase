@@ -74,7 +74,7 @@
 
 (defn- apply!
   "Makes the app DB, whose documents are `ours`, hold the `merged` documents, documents of `repo`, loading the documents
-  that change, returning how many entities changed."
+  that change, returning how many entities changed; an entity that fails to load names the path of its file."
   [repo ours merged]
   (let [ks      (changed-keys ours merged)
         loaded  (filterv #(contains? merged %) ks)
@@ -83,7 +83,10 @@
         ours    (content/load-documents repo ours removed)]
     (serialization/with-import-transaction
       (when (seq loaded)
-        (serialization/load-all loaded #(mapv (comp content/entity merged) %)))
+        (try
+          (serialization/load-all loaded #(mapv (comp content/entity merged) %))
+          (catch Exception e
+            (throw (serialization/load-error-in-file e (comp :path merged))))))
       (when (seq removed)
         (delete-rows! ours removed)))
     (count ks)))

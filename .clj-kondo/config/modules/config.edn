@@ -126,6 +126,7 @@
            dependencies
            driver
            events
+           http-request
            lib
            lib.be
            lib.metadata
@@ -154,6 +155,7 @@
                     :model/DashboardCard
                     :model/Database
                     :model/Field
+                    :model/PermissionsGroup
                     :model/Table}}
 
   actions.rest

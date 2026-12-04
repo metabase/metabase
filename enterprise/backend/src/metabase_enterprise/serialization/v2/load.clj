@@ -42,6 +42,19 @@
                        :files         file-names}
                       (first ingest-errors))))))
 
+(defn- load-entities!
+  "Loads the entities with the keys `ks` of `ingestion` by [[serialization/load-all]], returning the errors it returns
+  with `continue-on-error`; these, and the error it throws, name the file of their entity."
+  [ingestion ks continue-on-error]
+  (let [in-file #(serialization/load-error-in-file % (partial serdes.ingest/ingest-file-path ingestion))]
+    (try
+      (mapv in-file (serialization/load-all ks
+                                            #(serdes.ingest/ingest-many ingestion %)
+                                            :continue-on-error      continue-on-error
+                                            :skip-schema-validation (serialization.settings/serialization-skip-schema-validation)))
+      (catch Exception e
+        (throw (in-file e))))))
+
 (defn load-metabase!
   "Loads the entities of `ingestion`, any Ingestable, into the app DB, returning `{:seen keys :errors errors}`: the
   `[model ref]` keys it read, and with `continue-on-error` the errors of the files it could not read and the
@@ -56,10 +69,7 @@
          entities false}       (group-by #(= :model/Setting (first %)) ks)
         _                      (log/infof "Starting deserialization, total %s documents" (count ks))
         errors                 (try
-                                 (into (serialization/load-all entities
-                                                               #(serdes.ingest/ingest-many ingestion %)
-                                                               :continue-on-error      continue-on-error
-                                                               :skip-schema-validation (serialization.settings/serialization-skip-schema-validation))
+                                 (into (load-entities! ingestion entities continue-on-error)
                                        (load-settings! (into [] (keep second) (serdes.ingest/ingested ingestion settings))
                                                        continue-on-error))
                                  (catch Exception e

@@ -1,11 +1,18 @@
 (ns metabase.serialization.children-options-test
   (:require
    [clojure.test :refer :all]
+   [clojure.walk :as walk]
+   [metabase.lib.core :as lib]
    [metabase.serialization.core :as serialization]
+   [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.load :as serialization.load]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.spec :as serialization.spec]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.test :as mt]
+   [metabase.util :as u]
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.yaml :as yaml]
+   [toucan2.core :as t2]))
 
 (def ^:private inserted
   "The rows the `:insert!` of the specs below inserted, by model."
@@ -33,14 +40,12 @@
               [:serdes/meta {:optional true} :any]
               [:entity_id :string]
               [:kind [:enum {:decode/normalize keyword} :with-parts :without-parts]]
-              [:archived {:optional true} :boolean]
               [:parts {:optional true} [:maybe [:sequential [:map {:closed true}
                                                              [:serdes/meta {:optional true} :any]
                                                              [:entity_id :string]]]]]]
-   :copy     [:entity_id :kind :archived]
+   :copy     [:entity_id :kind]
    :skip     []
-   :defaults {:archived false}
-   :children {:parts {:model :model/SerdesTestPart :when #(and (= "with-parts" (name (:kind %))) (not (:archived %)))}}
+   :children {:parts {:model :model/SerdesTestPart :when (comp #{:with-parts} :kind)}}
    :insert!  (insert-rows! :model/SerdesTestParent)
    :update!  identity
    :delete!  (delete-rows! :model/SerdesTestParent)})
@@ -127,85 +132,105 @@
       (is (not (mr/validate ::serialization.spec/spec
                             (assoc writes :schema :any :children {:parts {:model :model/SerdesTestPart :if odd?}})))))))
 
-(defn- part [eid & {:as more}]
-  (merge {:serdes/meta [{:model "SerdesTestPart"}] :entity_id eid} more))
+(deftest ^:parallel when-false-omits-key-test
+  (testing "a parent row the :when of a child refuses exports without the child's key, whether it has children or not"
+    (is (= [(parent-entity "p1" :without-parts)
+            (parent-entity "p2" :without-parts)
+            (parent-entity "p3" :with-parts :parts [{:serdes/meta [{:model "SerdesTestPart"}] :entity_id "c3"}])]
+           (serialization/export-batch :model/SerdesTestParent
+                                       (parts-store [{:id 20 :parent_id 2 :entity_id "c2"}
+                                                     {:id 30 :parent_id 3 :entity_id "c3"}])
+                                       [{:id 1 :entity_id "p1" :kind :without-parts}
+                                        {:id 2 :entity_id "p2" :kind :without-parts}
+                                        {:id 3 :entity_id "p3" :kind :with-parts}])))))
+
+(deftest ^:parallel when-true-keeps-empty-key-test
+  (testing "a parent row the :when of a child accepts exports the child's key, empty when it has no children"
+    (is (= [(parent-entity "p1" :with-parts :parts [])]
+           (serialization/export-batch :model/SerdesTestParent
+                                       (parts-store [])
+                                       [{:id 1 :entity_id "p1" :kind :with-parts}])))))
+
+(deftest ^:parallel when-false-refuses-key-on-import-test
+  (testing "an entity holding the key of a child whose :when refuses its row is invalid, naming the entity"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                          #"Invalid SerdesTestParent \"p1\": \{:parts \[\"disallowed key\"\]\}"
+                          (serialization/load :model/SerdesTestParent (parts-store [])
+                                              [(parent-entity "p1" "without-parts" :parts [])]
+                                              {}))))
+  (testing "the :when gets the row the entity deserializes to, whose kind is a keyword though YAML holds a string"
+    (is (= [{:entity_id "p1" :kind :with-parts} {:entity_id "p2" :kind :without-parts}]
+           (serialization.entity/deserialize-entities :model/SerdesTestParent (parts-store [])
+                                                      [(parent-entity "p1" "with-parts" :parts [{:entity_id "c1"}])
+                                                       (parent-entity "p2" "without-parts")]
+                                                      {})))))
+
+(deftest ^:parallel when-false-children-have-no-dependencies-test
+  (let [part {:entity_id "c1" :database "missing-db"}]
+    (testing "what the children under a key whose :when refuses the row depend on is no dependency of the entity, so
+             its import fails on the disallowed key"
+      (is (= {}
+             (serialization/import-escapes
+              {:model/SerdesTestParent [(parent-entity "p1" "without-parts" :parts [part])]}))))
+    (testing "the :when gets the columns the spec copies, normalized, as the row has them"
+      (is (= {[:model/Database "missing-db"] #{[:model/SerdesTestParent "p1"]}}
+             (serialization/import-escapes
+              {:model/SerdesTestParent [(parent-entity "p1" "with-parts" :parts [part])]}))))))
+
+(deftest when-false-loads-no-children-test
+  (testing "when schema validation is skipped, a parent loads without the children under a key its :when refuses"
+    (reset! inserted {})
+    (serialization/load :model/SerdesTestParent (parts-store [])
+                        [(parent-entity "p1" "without-parts" :parts [{:entity_id "c1"}])
+                         (parent-entity "p2" "with-parts" :parts [{:entity_id "c2"}])]
+                        {:skip-schema-validation? true})
+    (is (= {:model/SerdesTestParent [{:entity_id "p1" :kind :without-parts} {:entity_id "p2" :kind :with-parts}]
+            :model/SerdesTestPart   [{:entity_id "c2" :parent_id 2}]}
+           @inserted))))
 
 (defn- app-entity [eid & {:as more}]
   (merge {:serdes/meta [{:model "SerdesTestApp"}] :entity_id eid} more))
 
-(defn- writes-of
-  "A fn of no arguments returning what `thunk` writes to `log`, [[inserted]] or [[deleted]]."
-  [log thunk]
-  (fn [] (reset! log {}) (thunk) @log))
+(deftest ^:parallel value-exports-flat-list-test
+  (testing "a child with a :value exports as the list of that key of each child, sorted by the :order of its parent"
+    (is (= [(app-entity "app1" :allowed_actions ["a" "b"])]
+           (serialization/export-batch :model/SerdesTestApp
+                                       (rows-store {:model/SerdesTestAllowedAction
+                                                    [{:id 10 :app_id 1 :action_entity_id "b"}
+                                                     {:id 11 :app_id 1 :action_entity_id "a"}]})
+                                       [{:id 1 :entity_id "app1"}])))))
 
-(defn- check-table
-  "Check each `[what f expected]` of `rows`: that `f`, a fn of no arguments, returns `expected`."
-  [rows]
-  (doseq [[what f expected] rows]
-    (testing what
-      (is (= expected (f))))))
+(deftest value-imports-scalars-test
+  (testing "each value under the key of a child with a :value loads as a child row holding it under that key"
+    (reset! inserted {})
+    (serialization/load :model/SerdesTestApp (rows-store {}) [(app-entity "app1" :allowed_actions ["a" "b"])] {})
+    (is (= {:model/SerdesTestApp            [{:entity_id "app1"}]
+            :model/SerdesTestAllowedAction [{:action_entity_id "a" :app_id 1} {:action_entity_id "b" :app_id 1}]}
+           @inserted))))
 
-(deftest when-table-test
-  (check-table
-   [["a row :when refuses exports without the key, children or not; one it accepts with it, empty without children"
-     #(serialization/export-batch :model/SerdesTestParent
-                                  (parts-store [{:id 20 :parent_id 2 :entity_id "c2"}
-                                                {:id 30 :parent_id 3 :entity_id "c3"}])
-                                  [{:id 1 :entity_id "p1" :kind :without-parts}
-                                   {:id 2 :entity_id "p2" :kind :without-parts}
-                                   {:id 3 :entity_id "p3" :kind :with-parts}
-                                   {:id 4 :entity_id "p4" :kind :with-parts :archived false}])
-     [(parent-entity "p1" :without-parts)
-      (parent-entity "p2" :without-parts)
-      (parent-entity "p3" :with-parts :parts [(part "c3")])
-      (parent-entity "p4" :with-parts :parts [])]]
-    ["what the children under a key depend on are dependencies of the entity, whether :when accepts it or not"
-     #(serialization/import-escapes
-       {:model/SerdesTestParent
-        [(parent-entity "p1" "without-parts" :parts [(part "c1" :database "missing-db")])
-         (parent-entity "p3" "with-parts" :parts [(part "c3" :database "missing-db")])]})
-     {[:model/Database "missing-db"] #{[:model/SerdesTestParent "p1"] [:model/SerdesTestParent "p3"]}}]
-    ["a parent loads without the children under a key :when refuses, judged on the entity as the file holds it"
-     (writes-of inserted #(serialization/load :model/SerdesTestParent (parts-store [])
-                                              [(parent-entity "p1" "without-parts" :parts [(part "c1")])
-                                               (parent-entity "p2" "with-parts" :parts [(part "c2")])]
-                                              {}))
-     {:model/SerdesTestParent [{:entity_id "p1" :kind :without-parts :archived false}
-                               {:entity_id "p2" :kind :with-parts :archived false}]
-      :model/SerdesTestPart   [{:entity_id "c2" :parent_id 2}]}]]))
+(deftest ^:parallel omit-empty-export-test
+  (testing "a row with no children of an :omit-empty? child exports without the child's key"
+    (is (= [(app-entity "app1")]
+           (serialization/export-batch :model/SerdesTestApp (rows-store {}) [{:id 1 :entity_id "app1"}])))))
 
-(deftest value-table-test
-  (check-table
-   [["a child with a :value exports as the list of that key of each child, sorted by the :order of its parent"
-     #(serialization/export-batch :model/SerdesTestApp
-                                  (rows-store {:model/SerdesTestAllowedAction
-                                               [{:id 10 :app_id 1 :action_entity_id "b"}
-                                                {:id 11 :app_id 1 :action_entity_id "a"}]})
-                                  [{:id 1 :entity_id "app1"}])
-     [(app-entity "app1" :allowed_actions ["a" "b"])]]
-    ["each value under the key of a child with a :value loads as a child row holding it under that key"
-     (writes-of inserted #(serialization/load :model/SerdesTestApp (rows-store {})
-                                              [(app-entity "app1" :allowed_actions ["a" "b"])] {}))
-     {:model/SerdesTestApp           [{:entity_id "app1"}]
-      :model/SerdesTestAllowedAction [{:action_entity_id "a" :app_id 1} {:action_entity_id "b" :app_id 1}]}]]))
-
-(deftest omit-empty-table-test
-  (let [app-store    (rows-store {:model/SerdesTestApp           [{:id 1 :entity_id "app1"}]
-                                  :model/SerdesTestAllowedAction [{:id 10 :app_id 1 :action_entity_id "a"}
-                                                                  {:id 11 :app_id 1 :action_entity_id "b"}]})
-        parent-store (rows-store {:model/SerdesTestParent [{:id 1 :entity_id "p1" :kind :with-parts}]
-                                  :model/SerdesTestPart   [{:id 10 :parent_id 1 :entity_id "c1"}]})]
-    (check-table
-     [["a row with no children of an :omit-empty? child exports without the child's key"
-       #(serialization/export-batch :model/SerdesTestApp (rows-store {}) [{:id 1 :entity_id "app1"}])
-       [(app-entity "app1")]]
-      ["an entity without the key of an :omit-empty? child deletes every child of the row it loads to"
-       (writes-of deleted #(serialization/load :model/SerdesTestApp app-store [(app-entity "app1")] {}))
-       {:model/SerdesTestAllowedAction #{10 11}}]
-      ["an entity without the key of a child that is not :omit-empty? keeps the children of its row"
-       (writes-of deleted #(serialization/load :model/SerdesTestParent parent-store
-                                               [(parent-entity "p1" "with-parts")] {}))
-       {}]])))
+(deftest omit-empty-absent-deletes-test
+  (testing "an entity without the key of an :omit-empty? child deletes every child of the row it loads to"
+    (reset! deleted {})
+    (serialization/load :model/SerdesTestApp
+                        (rows-store {:model/SerdesTestApp           [{:id 1 :entity_id "app1"}]
+                                     :model/SerdesTestAllowedAction [{:id 10 :app_id 1 :action_entity_id "a"}
+                                                                     {:id 11 :app_id 1 :action_entity_id "b"}]})
+                        [(app-entity "app1")]
+                        {})
+    (is (= {:model/SerdesTestAllowedAction #{10 11}} @deleted)))
+  (testing "an entity without the key of a child that is not :omit-empty? keeps the children of its row"
+    (reset! deleted {})
+    (serialization/load :model/SerdesTestParent
+                        (rows-store {:model/SerdesTestParent [{:id 1 :entity_id "p1" :kind :with-parts}]
+                                     :model/SerdesTestPart   [{:id 10 :parent_id 1 :entity_id "c1"}]})
+                        [(parent-entity "p1" "with-parts")]
+                        {})
+    (is (= {} @deleted))))
 
 (deftest omit-empty-stripped-keeps-test
   (testing "an entity loading without the key of an :omit-empty? child to close a dependency cycle keeps its children"
@@ -228,3 +253,98 @@
         (is (= [] (serialization/load-all (keys entities) read-batch :store store)))
         (is (= {} @deleted))
         (is (= {} @inserted))))))
+
+(defn- yaml-of
+  "The text of the YAML file of `entity`, with its keys sorted."
+  [entity]
+  (yaml/generate-string (walk/postwalk #(cond->> % (map? %) (into (sorted-map-by (fn [a b] (compare (str a) (str b))))))
+                                       (serialization/storable entity))
+                        {:dumper-options {:flow-style :block :split-lines false}}))
+
+(defn- unchanged-yaml
+  "The YAML files of a query Action and of a Dashboard with two tabs and a dashcard on the Database named `db-name`, as
+  exports wrote them before a child could have options."
+  [db-name]
+  [(str "creator_id: crowberto@metabase.com\n"
+        "entity_id: aaaaaaaaaaaaaaaaaaaaa\n"
+        "implicit: []\n"
+        "model_id: mmmmmmmmmmmmmmmmmmmmm\n"
+        "name: Query action\n"
+        "query:\n"
+        "- database_id: " db-name "\n"
+        "  dataset_query:\n"
+        "    database: " db-name "\n"
+        "    lib/type: mbql/query\n"
+        "    stages:\n"
+        "    - lib/type: mbql.stage/native\n"
+        "      native: UPDATE venues SET name = 'x'\n"
+        "serdes/meta:\n"
+        "- model: Action\n"
+        "type: query\n")
+   (str "creator_id: rasta@metabase.com\n"
+        "dashcards:\n"
+        "- card_id: mmmmmmmmmmmmmmmmmmmmm\n"
+        "  col: 0\n"
+        "  dashboard_tab_id: ttttttttttttttttttttt\n"
+        "  entity_id: ccccccccccccccccccccc\n"
+        "  inline_parameters: []\n"
+        "  parameter_mappings: []\n"
+        "  row: 0\n"
+        "  series: []\n"
+        "  size_x: 4\n"
+        "  size_y: 4\n"
+        "  visualization_settings: {}\n"
+        "entity_id: ddddddddddddddddddddd\n"
+        "name: Dashboard\n"
+        "parameters: []\n"
+        "serdes/meta:\n"
+        "- model: Dashboard\n"
+        "tabs:\n"
+        "- entity_id: ttttttttttttttttttttt\n"
+        "  name: Tab 1\n"
+        "  position: 0\n"
+        "- entity_id: uuuuuuuuuuuuuuuuuuuuu\n"
+        "  name: Tab 2\n"
+        "  position: 1\n"
+        "width: fixed\n")])
+
+(deftest keyword-children-unchanged-test
+  (let [eid #(apply str (repeat 21 %))]
+    (mt/with-temp [:model/Card          {model-id :id}  {:type          :model
+                                                         :entity_id     (eid \m)
+                                                         :name          "Model"
+                                                         :dataset_query (mt/native-query {:query "SELECT 1"})}
+                   :model/Action        {action-id :id} {:type       :query
+                                                         :entity_id  (eid \a)
+                                                         :name       "Query action"
+                                                         :model_id   model-id
+                                                         :creator_id (mt/user->id :crowberto)}
+                   :model/QueryAction   _               {:action_id     action-id
+                                                         :database_id   (mt/id)
+                                                         :dataset_query (lib/native-query (mt/metadata-provider)
+                                                                                          "UPDATE venues SET name = 'x'")}
+                   :model/Dashboard     {dash-id :id}   {:entity_id (eid \d) :name "Dashboard"}
+                   :model/DashboardTab  {tab-id :id}    {:dashboard_id dash-id :entity_id (eid \t) :name "Tab 1"
+                                                         :position 0}
+                   :model/DashboardTab  _               {:dashboard_id dash-id :entity_id (eid \u) :name "Tab 2"
+                                                         :position 1}
+                   :model/DashboardCard _               {:dashboard_id dash-id :entity_id (eid \c) :card_id model-id
+                                                         :dashboard_tab_id tab-id}]
+      (let [export   (fn []
+                       (mapv (fn [[model id]]
+                               (yaml-of (u/rfirst (serialization/export model (t2/select model :id id)))))
+                             [[:model/Action action-id] [:model/Dashboard dash-id]]))
+            expected (unchanged-yaml (:name (mt/db)))]
+        (testing "the specs export the same files as before"
+          (is (= expected (export))))
+        (testing "naming each child that is a model in a map of its model alone exports the same files"
+          (let [spec serialization.spec/spec]
+            (with-redefs [serialization.spec/spec (fn [model]
+                                                    (let [s (spec model)]
+                                                      (cond-> s
+                                                        (:children s) (update :children update-vals
+                                                                              (fn [child]
+                                                                                (if (keyword? child)
+                                                                                  {:model child}
+                                                                                  child))))))]
+              (is (= expected (export))))))))))

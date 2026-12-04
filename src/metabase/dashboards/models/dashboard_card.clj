@@ -337,19 +337,26 @@
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
 (defn- check-dashcards
-  "Throw a 400 unless each of `rows`, holding the `:dashboard_id`, `:dashboard_tab_id` and, when `documents?`, `:card_id` a
-  DashboardCard is about to have, satisfies these rules, with one read of the Cards and one of the tabs:
+  "Throw a 400 unless each of `rows`, holding the `:dashboard_id`, `:dashboard_tab_id`, `:action_id` and, when
+  `documents?`, `:card_id` a DashboardCard is about to have, satisfies these rules, with one read of the Cards, one of
+  the tabs and one of the Actions:
 
   - its tab, if it has one, belongs to its Dashboard
-  - its Card does not belong to a Document, when `documents?`"
+  - its Card does not belong to a Document, when `documents?`
+  - its Action, if it has one, is not an HTTP action, which only data apps run"
   [rows documents?]
-  (let [card-ids (when documents? (not-empty (into [] (comp (keep :card_id) (distinct)) rows)))
-        tab-ids  (not-empty (into [] (comp (keep :dashboard_tab_id) (distinct)) rows))
-        {:keys [document-card-ids tab-dashboard-ids]} (dashboards.db/dashcard-reference-problems tab-ids card-ids)]
+  (let [card-ids   (when documents? (not-empty (into [] (comp (keep :card_id) (distinct)) rows)))
+        tab-ids    (not-empty (into [] (comp (keep :dashboard_tab_id) (distinct)) rows))
+        action-ids (not-empty (into [] (comp (keep :action_id) (distinct)) rows))
+        {:keys [document-card-ids tab-dashboard-ids http-action-ids]}
+        (dashboards.db/dashcard-reference-problems tab-ids card-ids action-ids)]
     (when (seq document-card-ids)
       (throw (ex-info "Cards with 'document_id' cannot be added to dashboards"
                       {:status-code        400
                        :in-report-card-ids document-card-ids})))
+    (when (seq http-action-ids)
+      (throw (ex-info (tru "An HTTP action can''t be put on a dashboard.")
+                      {:status-code 400 :action-ids http-action-ids})))
     (doseq [{:keys [dashboard_id dashboard_tab_id]} rows
             :when dashboard_tab_id]
       (when (not= dashboard_id (get tab-dashboard-ids dashboard_tab_id))
@@ -403,14 +410,15 @@
 
 (defn- check-dashcard-updates
   "Throw a 400 unless every one of `changed`, the changes of the DashboardCards `id->stored`, satisfies these rules, with
-  one read of the tabs:
+  one read of the tabs and one of the Actions:
 
-  - the tab it moves to belongs to its Dashboard"
+  - the tab it moves to belongs to its Dashboard
+  - the Action it gets is not an HTTP action"
   [changed id->stored]
   (check-dashcards (for [change changed
-                         :when  (contains? change :dashboard_tab_id)]
-                     {:dashboard_id     (:dashboard_id (get id->stored (:id change)))
-                      :dashboard_tab_id (:dashboard_tab_id change)})
+                         :when  (some #(contains? change %) [:dashboard_tab_id :action_id])]
+                     (assoc (select-keys change [:dashboard_tab_id :action_id])
+                            :dashboard_id (:dashboard_id (get id->stored (:id change)))))
                    false))
 
 (defn- write-dashcard-updates!

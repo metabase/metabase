@@ -13,6 +13,46 @@ summary: Breaking changes to the Metabase API, listed by release.
   `authoritative`. Uploads are created as `ingested`. Table results from `GET /api/search` no longer contain
   `data_authority`.
 
+- Actions have two new types, `http_action` and `http_action_provider`, for HTTP actions, which send a request to a
+  third-party service and which data apps run. Creating, running and testing them needs the Data Apps premium feature;
+  without it, those endpoints answer `402 Payment Required`.
+  - Every action that the `/api/action` endpoints return has the fields `http_action` and `http_action_provider`. They
+    are `null` except on an action of the type of the same name, where they hold its definition.
+  - `POST /api/action` takes `{name, description, type: "http_action", http_action: {...}}` or
+    `{name, description, type: "http_action_provider", http_action_provider: {...}}`. Only superusers create HTTP
+    actions. The name starts with a letter, holds only letters, digits and underscores, and no other HTTP action has
+    it, ignoring case. An HTTP action has no `collection_id`, `model_id`, `parameters`, `parameter_mappings` or
+    `visualization_settings`; its `parameters` in responses are computed from its definition. An invalid definition
+    is answered with `400` and an `errors` map from the path of each wrong part to what is wrong.
+  - `PUT /api/action/:id` replaces the `http_action` or `http_action_provider` map whole.
+  - `GET /api/action` leaves HTTP actions out, unless `type` names an HTTP type. Only superusers read HTTP actions,
+    there and with `GET /api/action/:id`. A data app never reads them: `GET /api/action/:id` answers `403`.
+  - `POST /api/action/:id/execute` runs an HTTP action only for a data app allowed to run it, and answers `403` with
+    the `error-code` `not-allowed` otherwise. Success is a `200` whose body holds only the result fields the action
+    declares. An error's body is `{message, error-code, upstream-status?, errors?}`. The codes are
+    `invalid-parameters` (`400`, with `errors` by parameter), `not-configured` and `host-not-allowed` (`400`),
+    `upstream-rejected` (`400`), `upstream-unavailable`, `upstream-response-too-large` and
+    `upstream-invalid-response` (`502`), `upstream-timeout` (`504`), and `too-many-requests` (`429`, with
+    `Retry-After`) for a user who runs HTTP actions more than 60 times a minute.
+  - `POST /api/action/execute` answers an ad-hoc HTTP action with `400` and the `error-code` `invalid-parameters`, and
+    `POST /api/action/:id/public_link` answers an HTTP action with `400`.
+  - The new `POST /api/action/test` runs an HTTP action for a superuser: the saved one with `action_id`, or a draft,
+    `action: {type, http_action}` or `action: {type, http_action_provider}`, with `parameters`. A draft is checked as
+    a save would check it, but for its name, and is not saved. The answer is a `200` with `request: {method, url,
+    headers, body}`, the request as sent, `response: {status, headers, body, truncated}`, the raw response when one
+    arrived, and either `result`, the declared result fields, or `error: {message, error-code}` when the request
+    failed. The values of the secrets that the request uses, and of the `X-Metabase-Identity` header, are `***`
+    everywhere in it. What stops the request from being built, such as invalid parameters or a secret that isn't set,
+    is answered as an error of the endpoint. A data app can't call it: it answers `403`.
+  - A dashcard can't hold an HTTP action: `PUT /api/dashboard/:id` answers a dashcard with the `action_id` of one with
+    `400`, and a serialization import refuses it. The dashcards of `GET /api/dashboard/:id` have no `action` for one.
+  - The new `/api/http-request/secret` and `/api/http-request/env` endpoints manage, for superusers only, the secrets
+    and env values that HTTP actions name: `GET` lists them, `GET /:id` reads one, `POST` creates one, `PUT /:id`
+    changes one and `DELETE /:id` deletes one. A secret's `value` is never returned. Its `allowed_hosts`, origins
+    such as `https://api.example.com`, are where it may be sent, and a `PUT` that changes them needs the `value`
+    again. Each item has `set: true` and `used_by`, the actions that name it, and a list ends with
+    `{name, set: false, used_by}` for each name that actions use and no item has.
+
 ## Metabase 0.66.0
 
 - Transform jobs have `can_execute` in place of `can_query` in the responses of `GET /api/transform-job`,

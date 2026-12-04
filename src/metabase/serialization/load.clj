@@ -292,6 +292,15 @@
   [e]
   (= :load-error (::type (ex-data e))))
 
+(defn load-error-in-file
+  "`e`, an error of an import, naming the file its entity was read from when it is a [[load-error]], in its message and
+  as `:file`, by `file-of`, a fn of the `[model ref]` key of an entity returning the file of its entity or nil."
+  [e file-of]
+  (let [{:keys [model id] :as data} (ex-data e)]
+    (if-let [file (and (load-error? e) (file-of [model id]))]
+      (ex-info (format "%s from %s" (ex-message e) file) (assoc data :file file) (ex-cause e))
+      e)))
+
 (defn- load-batch!
   "Loads `entities` of `model` in a savepoint; when they fail, rolls back to it and loads them one at a time, each in
   its own savepoint, to tell the [[load-error]] of each entity that fails. Throws the first of them unless
