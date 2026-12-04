@@ -4,9 +4,32 @@ import fetchMock from "fetch-mock";
 import { createMockSettingsState, createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { Route } from "metabase/router";
-import { createMockDataApp } from "metabase-types/api/mocks";
+import type { DataApp } from "metabase-types/api";
+import { createMockDataApp, createMockUser } from "metabase-types/api/mocks";
 
 import { DataAppsNavbarSection } from "./DataAppsNavbarSection";
+
+type SetupOpts = {
+  apps: DataApp[];
+  isAdmin: boolean;
+};
+
+function setup({ apps, isAdmin }: SetupOpts) {
+  fetchMock.get("path:/api/ee/apps", apps);
+
+  renderWithProviders(
+    <Route
+      path="/"
+      element={<DataAppsNavbarSection onItemSelect={jest.fn()} />}
+    />,
+    {
+      withRouter: true,
+      storeInitialState: createMockState({
+        currentUser: createMockUser({ is_superuser: isAdmin }),
+      }),
+    },
+  );
+}
 
 describe("DataAppsNavbarSection", () => {
   it("does not show apps section when there are no data apps", async () => {
@@ -103,5 +126,51 @@ describe("DataAppsNavbarSection", () => {
       "href",
       "https://mb.example.com/apps/gizmo",
     );
+  });
+
+  it("points an admin to the guide when there are no data apps", async () => {
+    setup({ apps: [], isAdmin: true });
+
+    expect(
+      await screen.findByRole("heading", { name: "Data apps" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Guide/ })).toHaveAttribute(
+      "href",
+      "/data-apps",
+    );
+    expect(
+      screen.queryByRole("link", { name: "How to build a data app" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("moves the guide to the section heading for an admin once there are data apps", async () => {
+    setup({
+      apps: [createMockDataApp({ slug: "gizmo", name: "Gizmo" })],
+      isAdmin: true,
+    });
+
+    expect(
+      await screen.findByRole("link", { name: /Gizmo/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "How to build a data app" }),
+    ).toHaveAttribute("href", "/data-apps");
+    expect(
+      screen.queryByRole("link", { name: /Guide/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not point a regular user to the guide", async () => {
+    setup({
+      apps: [createMockDataApp({ slug: "gizmo", name: "Gizmo" })],
+      isAdmin: false,
+    });
+
+    expect(
+      await screen.findByRole("link", { name: /Gizmo/ }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: "How to build a data app" }),
+    ).not.toBeInTheDocument();
   });
 });

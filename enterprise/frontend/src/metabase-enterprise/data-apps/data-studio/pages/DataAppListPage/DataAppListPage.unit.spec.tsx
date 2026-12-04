@@ -18,6 +18,8 @@ import { DataAppListPage } from "./DataAppListPage";
 
 const BUILD_DOCS_URL =
   "https://www.metabase.com/docs/latest/data-apps/build.html";
+const GETTING_STARTED_DOCS_URL =
+  "https://www.metabase.com/docs/latest/data-apps/getting-started.html";
 const INTRO_TITLE = "Apps built on your semantic layer";
 const INTRO_DESCRIPTION =
   "Data apps are highly customizable applications built on top of your vetted metrics and data. Create a data app with your AI agent of choice and the Metabase CLI, then sync it with git, and choose which groups can open and use it.";
@@ -70,12 +72,16 @@ describe("DataAppListPage", () => {
     setup({ apps: [] });
 
     expect(
-      await screen.findByRole("heading", { name: INTRO_TITLE }),
+      await screen.findByRole("heading", { name: "How to build a data app" }),
     ).toBeInTheDocument();
-    expect(screen.getByText(INTRO_DESCRIPTION)).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Learn how to build data apps" }),
-    ).toHaveAttribute("href", BUILD_DOCS_URL);
+      screen.getByRole("heading", {
+        name: "1. Install the Metabase CLI and log in:",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Getting started with data apps" }),
+    ).toHaveAttribute("href", GETTING_STARTED_DOCS_URL);
   });
 
   it("shows the build guide above the apps", async () => {

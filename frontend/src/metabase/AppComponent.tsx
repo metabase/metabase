@@ -27,6 +27,7 @@ import CS from "metabase/css/core/index.css";
 import { EmbedSetupModals } from "metabase/embedding/embedding-iframe-sdk-setup/components/EmbedSetupModals";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { APP_BAR_HEIGHT } from "metabase/nav/constants";
+import { PLUGIN_DATA_APPS } from "metabase/plugins";
 import { useDispatch, useSelector } from "metabase/redux";
 import { setErrorPage } from "metabase/redux/app";
 import type { AppErrorDescriptor } from "metabase/redux/store";
@@ -163,6 +164,7 @@ export function App() {
             </Flex>
           </Flex>
           <Palette />
+          <PLUGIN_DATA_APPS.PrototypeControls />
         </AppKBarProvider>
       </ScrollToTop>
     </ErrorBoundary>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
@@ -15,13 +15,25 @@ import {
 } from "metabase/ui";
 import { useListDataAppsQuery } from "metabase-enterprise/api";
 
+import { DataAppGuideCard } from "../../../guide/DataAppGuideCard";
+import { useSimulatedDataApps } from "../../../prototype/prototype-state";
+import { getSimulatedDataApps } from "../../../prototype/simulated-data-apps";
+
 import { DataAppBuildGuide } from "./DataAppBuildGuide";
-import { DataAppListEmptyState } from "./DataAppListEmptyState";
 import { DataAppTable } from "./DataAppTable";
 
 export function DataAppListPage() {
   const [searchQuery, setSearchQuery] = useState("");
-  const { data: apps = [], isLoading, error } = useListDataAppsQuery();
+  const realAppsQuery = useListDataAppsQuery();
+  // PROTOTYPE: the picker can swap the real list for five fake apps, or for none.
+  const { simulation } = useSimulatedDataApps();
+  const isSimulated = simulation !== "real";
+  const apps = useMemo(
+    () => getSimulatedDataApps(simulation, realAppsQuery.data ?? []),
+    [simulation, realAppsQuery.data],
+  );
+  const isLoading = !isSimulated && realAppsQuery.isLoading;
+  const error = isSimulated ? undefined : realAppsQuery.error;
 
   if (error) {
     return <LoadingAndErrorWrapper loading={false} error={error} />;
@@ -37,7 +49,7 @@ export function DataAppListPage() {
         }
       />
       {isEmpty ? (
-        <DataAppListEmptyState />
+        <DataAppGuideCard />
       ) : (
         <Stack style={{ overflow: "hidden" }}>
           {!isLoading && <DataAppBuildGuide />}
