@@ -30,6 +30,8 @@ export const TAG_TYPES = [
   "field",
   "field-values",
   "glossary",
+  "http-request-env",
+  "http-request-secret",
   "indexed-entity",
   "table-index",
   "llm-models",

@@ -1,10 +1,13 @@
 import fetchMock from "fetch-mock";
 
 import type {
+  ActionProvider,
+  ActionTestResult,
   CardId,
   DashCardId,
   DashboardId,
   GetPublicAction,
+  HttpAction,
   ParametersForActionExecution,
   WritebackAction,
   WritebackActionId,
@@ -46,6 +49,51 @@ export function setupActionsEndpoints(actions: WritebackAction[]) {
   setupActionPostEndpoint();
 
   actions.forEach((action) => setupActionEndpoints(action));
+}
+
+/** The list answers one type and `archived` state per call, as the backend does. */
+export function setupHttpActionsEndpoints(actions: HttpAction[]) {
+  fetchMock.get("path:/api/action", ({ url }) => {
+    const params = new URL(url).searchParams;
+    const archived = params.get("archived") === "true";
+    return actions.filter(
+      (action) =>
+        action.type === params.get("type") && action.archived === archived,
+    );
+  });
+
+  actions.forEach((action) => {
+    fetchMock.get(`path:/api/action/${action.id}`, action);
+    fetchMock.put(`path:/api/action/${action.id}`, action, {
+      name: `http-action-${action.id}-put`,
+    });
+    fetchMock.delete(`path:/api/action/${action.id}`, 204);
+  });
+}
+
+/** `POST /api/action` answers with `action`, whatever it's sent, which `GET /api/action/:id` then serves. */
+export function setupCreateHttpActionEndpoint(action: HttpAction) {
+  fetchMock.post("path:/api/action", action, { name: "http-action-post" });
+  fetchMock.get(`path:/api/action/${action.id}`, action);
+}
+
+export function setupActionProvidersEndpoint(
+  providers: ActionProvider[],
+  { delay }: { delay?: number } = {},
+) {
+  fetchMock.get("path:/api/action/template", providers, { delay });
+}
+
+type TestActionRefusal = {
+  status: number;
+  body: { message: string; "error-code": string };
+};
+
+/** `POST /api/action/test` answers with a test run, or with the error status and body of a test it refuses. */
+export function setupTestActionEndpoint(
+  response: ActionTestResult | TestActionRefusal,
+) {
+  fetchMock.post("path:/api/action/test", response, { name: "action-test" });
 }
 
 export function setupModelActionsEndpoints(

@@ -2,16 +2,22 @@ import _ from "underscore";
 
 import type {
   ActionExecutionResult,
+  ActionTestResult,
   CreateActionRequest,
+  CreateHttpActionRequest,
   ExecuteActionRequest,
   ExecuteDashcardActionRequest,
   ExecuteUnsavedActionRequest,
   GetActionRequest,
+  HttpAction,
   ListActionsRequest,
+  ListHttpActionsRequest,
   ParametersForActionExecution,
   PrefetchActionValuesRequest,
   PrefetchDashcardValuesRequest,
+  TestHttpActionRequest,
   UpdateActionRequest,
+  UpdateHttpActionRequest,
   WritebackAction,
   WritebackActionId,
 } from "metabase-types/api";
@@ -25,6 +31,15 @@ import {
   provideActionListTags,
   provideActionTags,
 } from "./tags";
+
+const HTTP_ACTION_TYPES = ["http_action", "http_action_provider"] as const;
+
+// The secrets and env values a list shows depend on which actions use them.
+const HTTP_ACTION_CHANGE_TAGS = [
+  listTag("action"),
+  listTag("http-request-secret"),
+  listTag("http-request-env"),
+];
 
 export const actionApi = Api.injectEndpoints({
   endpoints: (builder) => ({
@@ -100,7 +115,80 @@ export const actionApi = Api.injectEndpoints({
         url: `/api/action/${id}`,
       }),
       invalidatesTags: (_, error, id) =>
-        invalidateTags(error, [listTag("action"), idTag("action", id)]),
+        invalidateTags(error, [
+          listTag("action"),
+          idTag("action", id),
+          listTag("http-request-secret"),
+          listTag("http-request-env"),
+        ]),
+    }),
+    listHttpActions: builder.query<HttpAction[], ListHttpActionsRequest | void>(
+      {
+        // The list serves one type at a time, and an HTTP action has one of two.
+        queryFn: async (params, _api, _extra, fetchWithBQ) => {
+          const [requests, providers] = await Promise.all(
+            HTTP_ACTION_TYPES.map((type) =>
+              fetchWithBQ({
+                method: "GET",
+                url: "/api/action",
+                params: { ...params, type },
+              }),
+            ),
+          );
+          if (requests.error) {
+            return { error: requests.error };
+          }
+          if (providers.error) {
+            return { error: providers.error };
+          }
+          // fetchWithBQ does not type its data
+          const lists = [requests.data, providers.data] as HttpAction[][];
+          return { data: lists.flat() };
+        },
+        providesTags: (actions = []) => [
+          listTag("action"),
+          ...actions.map((action) => idTag("action", action.id)),
+        ],
+      },
+    ),
+    getHttpAction: builder.query<HttpAction, GetActionRequest>({
+      query: ({ id }) => ({
+        method: "GET",
+        url: `/api/action/${id}`,
+      }),
+      // a secret or env write changes the status of an action, and invalidates the list
+      providesTags: (action) => [
+        listTag("action"),
+        ...(action ? [idTag("action", action.id)] : []),
+      ],
+    }),
+    createHttpAction: builder.mutation<HttpAction, CreateHttpActionRequest>({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/action",
+        body,
+      }),
+      invalidatesTags: (_action, error) =>
+        invalidateTags(error, HTTP_ACTION_CHANGE_TAGS),
+    }),
+    updateHttpAction: builder.mutation<HttpAction, UpdateHttpActionRequest>({
+      query: ({ id, ...body }) => ({
+        method: "PUT",
+        url: `/api/action/${id}`,
+        body,
+      }),
+      invalidatesTags: (_action, error, { id }) =>
+        invalidateTags(error, [
+          ...HTTP_ACTION_CHANGE_TAGS,
+          idTag("action", id),
+        ]),
+    }),
+    testAction: builder.mutation<ActionTestResult, TestHttpActionRequest>({
+      query: (body) => ({
+        method: "POST",
+        url: "/api/action/test",
+        body,
+      }),
     }),
     listPublicActions: builder.query<GetPublicAction[], void>({
       query: () => ({
@@ -211,6 +299,11 @@ export const {
   useCreateActionMutation,
   useUpdateActionMutation,
   useDeleteActionMutation,
+  useListHttpActionsQuery,
+  useGetHttpActionQuery,
+  useCreateHttpActionMutation,
+  useUpdateHttpActionMutation,
+  useTestActionMutation,
   useCreateActionPublicLinkMutation,
   useDeleteActionPublicLinkMutation,
   useExecuteActionMutation,

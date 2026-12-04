@@ -6,6 +6,7 @@ import { createMockQueryAction } from "metabase-types/api/mocks";
 
 import { actionApi } from "./action";
 import { Api } from "./api";
+import { httpRequestApi } from "./http-request";
 
 const ACTION = createMockQueryAction({ id: 1, name: "Old name" });
 
@@ -62,5 +63,82 @@ describe("actionApi cache updates", () => {
     );
 
     expect(getCachedAction()?.name).toBe("Old name");
+  });
+});
+
+describe("actionApi HTTP actions", () => {
+  afterEach(() => {
+    activeStore?.dispatch(Api.util.resetApiState());
+    activeStore = undefined;
+    fetchMock.removeRoutes().clearHistory();
+  });
+
+  it("should list the actions of both HTTP types", async () => {
+    fetchMock.get("path:/api/action", (call) => {
+      const type = new URL(call.url).searchParams.get("type");
+      return [{ id: type === "http_action" ? 1 : 2, type }];
+    });
+    const store = getStore({ [Api.reducerPath]: Api.reducer }, {}, [
+      Api.middleware,
+    ]);
+    activeStore = store;
+
+    const { data } = await store.dispatch(
+      actionApi.endpoints.listHttpActions.initiate(),
+    );
+
+    expect(data?.map((action) => action.id)).toEqual([1, 2]);
+  });
+
+  it("should post a draft to the test endpoint", async () => {
+    fetchMock.post("path:/api/action/test", {
+      request: {
+        method: "GET",
+        url: "https://x.test",
+        headers: {},
+        body: null,
+      },
+    });
+    const store = getStore({ [Api.reducerPath]: Api.reducer }, {}, [
+      Api.middleware,
+    ]);
+    activeStore = store;
+
+    await store.dispatch(
+      actionApi.endpoints.testAction.initiate({
+        action: {
+          type: "http_action",
+          http_action: { request: { method: "GET", url: "https://x.test" } },
+        },
+        parameters: {},
+      }),
+    );
+
+    expect(fetchMock.callHistory.lastCall()?.url).toContain("/api/action/test");
+  });
+
+  it("should refetch an open HTTP action when a secret is written", async () => {
+    fetchMock.get("path:/api/action/1", { id: 1, type: "http_action" });
+    fetchMock.post("path:/api/http-request/secret", { id: 5, name: "k" });
+    const store = getStore({ [Api.reducerPath]: Api.reducer }, {}, [
+      Api.middleware,
+    ]);
+    activeStore = store;
+    store.dispatch(actionApi.endpoints.getHttpAction.initiate({ id: 1 }));
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls("path:/api/action/1")).toHaveLength(1),
+    );
+
+    await store.dispatch(
+      httpRequestApi.endpoints.createHttpRequestSecret.initiate({
+        name: "k",
+        value: "v",
+        allowed_hosts: ["https://x.test"],
+      }),
+    );
+
+    await waitFor(() =>
+      expect(fetchMock.callHistory.calls("path:/api/action/1")).toHaveLength(2),
+    );
   });
 });

@@ -1,4 +1,5 @@
 export * from "./action";
+export * from "./action-template";
 export * from "./activity";
 export * from "./api";
 export * from "./automagic-dashboards";
@@ -21,6 +22,7 @@ export * from "./field";
 export * from "./frontend-errors";
 export * from "./glossary";
 export * from "./group-table-access-policy";
+export * from "./http-request";
 export * from "./index-manager";
 export * from "./llm";
 export * from "./measure";

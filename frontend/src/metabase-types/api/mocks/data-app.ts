@@ -17,6 +17,7 @@ export const createMockDataApp = (opts?: Partial<DataApp>): DataApp => ({
   enabled: true,
   resource_collection_id: 1,
   allowed_hosts: [],
+  allowed_actions: [],
   bundle_hash: "abc123",
   created_at: "2024-01-01T00:00:00Z",
   updated_at: "2024-01-01T00:00:00Z",

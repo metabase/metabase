@@ -36,6 +36,7 @@ export * from "./geojson";
 export * from "./glossary";
 export * from "./google";
 export * from "./group";
+export * from "./http-request";
 export * from "./impersonation";
 export * from "./index-manager";
 export * from "./library";
