@@ -10,8 +10,8 @@
   | `:card/query` | run the query associated with the card | card → tables used in query | perms/view-data perms/collection-access |
   | `:card/download-data` | download data from the card query | card → tables used in query | perms/download-results perms/collection-access |
 
-  Every answer carries the reasons per group (see [[metabase-enterprise.permission-debug.reasons]]). It says what is
-  set, not whether a query will work.
+  An answer carries the reasons per group (see [[metabase-enterprise.permission-debug.reasons]]), none for an admin and
+  none for an item that doesn't exist. It says what is set, not whether a query will work.
   "
   (:require
    [clojure.set :as set]
