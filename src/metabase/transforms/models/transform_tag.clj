@@ -129,15 +129,14 @@
   holds."
   [rows]
   (let [renamed (into #{} (comp (filter :name) (keep :id)) rows)]
-    (reduce (fn [taken [i {tag-name :name, :keys [id]}]]
-              (let [tag-name (some-> tag-name str not-empty)
-                    own      (or id [::row i])]
-                (when (and tag-name (contains? taken tag-name) (not= own (taken tag-name)))
-                  (throw (ex-info (i18n/tru "A tag with the name ''{0}'' already exists." tag-name) {:status-code 400})))
-                (cond-> taken tag-name (assoc tag-name own))))
-            (into {} (remove (comp renamed val)) (transforms.db/tag-names-to-ids))
-            (map-indexed vector rows))
-    nil))
+    (loop [taken (into {} (remove (comp renamed val)) (transforms.db/tag-names-to-ids))
+           rows  (map-indexed vector rows)]
+      (when-let [[[i {tag-name :name, :keys [id]}] & more] (seq rows)]
+        (let [tag-name (some-> tag-name str not-empty)
+              own      (or id [::row i])]
+          (when (and tag-name (contains? taken tag-name) (not= own (taken tag-name)))
+            (throw (ex-info (i18n/tru "A tag with the name ''{0}'' already exists." tag-name) {:status-code 400})))
+          (recur (cond-> taken tag-name (assoc tag-name own)) more))))))
 
 (mu/defn create-transform-tags! :- [:sequential ::transforms.schema/transform-tag]
   "Insert the TransformTag `rows` in one transaction, publishing their create event, refusing a name another tag or
