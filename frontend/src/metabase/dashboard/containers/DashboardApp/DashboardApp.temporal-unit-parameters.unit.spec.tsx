@@ -2,17 +2,22 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  parseRequestBody,
   setupBookmarksEndpoints,
+  setupCardQueriesEndpoint,
   setupCardQueryMetadataEndpoint,
   setupCardsEndpoints,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
+  setupDashboardParameterValuesEndpoint,
   setupDashboardQueryMetadataEndpoint,
+  setupDashboardStoreEndpoints,
   setupDatabasesEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
   setupUserAttributesEndpoint,
 } from "__support__/server-mocks";
+import { setupDashcardQueriesEndpoint } from "__support__/server-mocks/dashcard";
 import {
   setupNotificationChannelsEndpoints,
   setupSubscriptionsEndpoint,
@@ -207,16 +212,8 @@ type SentParameter = {
   target: unknown;
 };
 
-function parseBody(body: unknown): Record<string, unknown> {
-  const parsed: unknown = JSON.parse(String(body ?? "{}"));
-  if (!isObject(parsed) || Array.isArray(parsed)) {
-    throw new Error("Expected a JSON object body");
-  }
-  return parsed;
-}
-
 function getSentParameters(body: unknown): SentParameter[] {
-  const { parameters } = parseBody(body);
+  const parameters = isObject(body) ? body.parameters : undefined;
   return Array.isArray(parameters)
     ? parameters.filter(
         (parameter): parameter is SentParameter =>
@@ -275,58 +272,48 @@ function getDashcardResult(card: Card, parameters: SentParameter[]) {
   return `Created At: ${UNIT_LABELS[unit] ?? unit}, ${categoryText}`;
 }
 
+const RESULT_COLUMN = createMockColumn({
+  name: "RESULT",
+  display_name: "Result",
+  base_type: "type/Text",
+});
+
+function getCard(cardId: number) {
+  return checkNotNull(CARDS.find(({ id }) => id === cardId));
+}
+
+function setupQueryEndpoints() {
+  setupDashcardQueriesEndpoint(DASHBOARD_ID, ({ cardId, body }) =>
+    createMockDataset({
+      data: {
+        rows: [[getDashcardResult(getCard(cardId), getSentParameters(body))]],
+        cols: [RESULT_COLUMN],
+      },
+    }),
+  );
+  // a card added during editing runs through the card endpoint
+  setupCardQueriesEndpoint(({ cardId }) =>
+    createMockDataset({
+      data: {
+        rows: [[getDashcardResult(getCard(cardId), [])]],
+        cols: [createMockColumn({ name: "RESULT", display_name: "Result" })],
+      },
+    }),
+  );
+}
+
 const DASHCARD_QUERY_URL = new RegExp(
   `/api/dashboard/${DASHBOARD_ID}/dashcard/(-?\\d+)/card/(\\d+)/query$`,
 );
 
-function setupQueryEndpoints() {
-  fetchMock.post(
-    DASHCARD_QUERY_URL,
-    (call) => {
-      const cardId = Number(call.url.match(DASHCARD_QUERY_URL)?.[2]);
-      const card = checkNotNull(CARDS.find(({ id }) => id === cardId));
-      return createMockDataset({
-        data: {
-          rows: [
-            [getDashcardResult(card, getSentParameters(call.options.body))],
-          ],
-          cols: [
-            createMockColumn({
-              name: "RESULT",
-              display_name: "Result",
-              base_type: "type/Text",
-            }),
-          ],
-        },
-      });
-    },
-    { name: "dashcard-query" },
-  );
-  // a card added during editing runs through the card endpoint
-  fetchMock.post(
-    /\/api\/card\/\d+\/query$/,
-    (call) => {
-      const cardId = Number(call.url.match(/\/card\/(\d+)\/query$/)?.[1]);
-      const card = checkNotNull(CARDS.find(({ id }) => id === cardId));
-      return createMockDataset({
-        data: {
-          rows: [[getDashcardResult(card, [])]],
-          cols: [createMockColumn({ name: "RESULT", display_name: "Result" })],
-        },
-      });
-    },
-    { name: "card-query" },
-  );
-}
-
 function getLastDashcardParameters(dashcardId: number) {
   const calls = fetchMock.callHistory
-    .calls("dashcard-query")
+    .calls(DASHCARD_QUERY_URL)
     .filter(
       ({ url }) => Number(url.match(DASHCARD_QUERY_URL)?.[1]) === dashcardId,
     );
   const lastCall = checkNotNull(calls.at(-1));
-  return getSentParameters(lastCall.options.body).filter(
+  return getSentParameters(parseRequestBody(lastCall)).filter(
     ({ value }) => value != null,
   );
 }
@@ -352,7 +339,6 @@ function getParamFields(dashcards: DashboardCard[]) {
 // Like the real API, a PUT stores the parameters and the dashcards it gets,
 // gives new dashcards an id, and a GET returns the stored dashboard
 function setupPersistedDashboardEndpoints(dashboard: Dashboard) {
-  let persistedDashboard = dashboard;
   let nextDashcardId = 100;
   const toStoredDashcard = (value: unknown): DashboardCard => {
     const card = CARDS.find(
@@ -379,40 +365,37 @@ function setupPersistedDashboardEndpoints(dashboard: Dashboard) {
         : [],
     });
   };
-  fetchMock.get(
-    `path:/api/dashboard/${dashboard.id}`,
-    () => persistedDashboard,
-    { name: "get-dashboard" },
-  );
-  fetchMock.put(
-    `path:/api/dashboard/${dashboard.id}`,
-    (call) => {
-      const body = parseBody(call.options.body);
-      const savedDashcards: unknown = body.dashcards;
-      const savedParameters: unknown = body.parameters;
+  return setupDashboardStoreEndpoints(dashboard, {
+    updateDashboard: (storedDashboard, body) => {
+      const fields = new Map(Object.entries(body));
+      const savedDashcards: unknown = fields.get("dashcards");
+      const savedParameters: unknown = fields.get("parameters");
       const dashcards = Array.isArray(savedDashcards)
         ? savedDashcards.map(toStoredDashcard)
-        : persistedDashboard.dashcards;
-      persistedDashboard = {
-        ...persistedDashboard,
+        : storedDashboard.dashcards;
+      return {
+        ...storedDashboard,
         param_fields: getParamFields(dashcards),
         parameters: Array.isArray(savedParameters)
           ? savedParameters.filter(
               (parameter): parameter is Parameter =>
                 isObject(parameter) && typeof parameter.id === "string",
             )
-          : persistedDashboard.parameters,
+          : storedDashboard.parameters,
         dashcards,
       };
-      return persistedDashboard;
     },
-    { name: "put-dashboard" },
-  );
+  });
 }
 
-function getLastSavedBody() {
-  const call = checkNotNull(fetchMock.callHistory.lastCall("put-dashboard"));
-  return parseBody(call.options.body);
+function getLastSavedBody(): Record<string | number | symbol, unknown> {
+  const call = checkNotNull(
+    fetchMock.callHistory.lastCall(`path:/api/dashboard/${DASHBOARD_ID}`, {
+      method: "PUT",
+    }),
+  );
+  const body = parseRequestBody(call);
+  return isObject(body) ? body : {};
 }
 
 function getSavedMappings(): Array<{
@@ -525,13 +508,13 @@ function setupEndpoints({ parameters = [], dashcards }: SetupOpts) {
   setupBookmarksEndpoints([]);
   setupUserAttributesEndpoint([]);
   setupQueryEndpoints();
-  fetchMock.get(
-    `express:/api/dashboard/${DASHBOARD_ID}/params/:paramId/values`,
-    {
+  setupDashboardParameterValuesEndpoint({
+    dashboardId: DASHBOARD_ID,
+    parameterValues: {
       values: [["Doohickey"], ["Gadget"], ["Gizmo"], ["Widget"]],
       has_more_values: false,
     },
-  );
+  });
 }
 
 function renderDashboard(initialSearch = "") {
