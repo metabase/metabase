@@ -145,6 +145,7 @@ export type MeasureTest = {
   creator_id: UserId;
   name: string;
   description: string | null;
+  now: string | null;
   inputs: DataTestInput[];
   expectations: DataTestExpectation[];
   created_at: string;
