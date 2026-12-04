@@ -1,23 +1,33 @@
+import {
+  type QueryReturnValue,
+  QueryStatus,
+  defaultSerializeQueryArgs,
+} from "@reduxjs/toolkit/query/react";
 import _ from "underscore";
 
 import type {
   ActionExecutionResult,
+  BaseEntityId,
   CreateActionRequest,
   ExecuteActionRequest,
   ExecuteDashcardActionRequest,
+  ExecuteHttpActionRequest,
   ExecuteUnsavedActionRequest,
   GetActionRequest,
+  HttpActionRead,
   ListActionsRequest,
   ParametersForActionExecution,
   PrefetchActionValuesRequest,
   PrefetchDashcardValuesRequest,
+  QueryHttpActionRequest,
   UpdateActionRequest,
   WritebackAction,
   WritebackActionId,
 } from "metabase-types/api";
 import type { GetPublicAction } from "metabase-types/api/actions";
+import { isObject } from "metabase-types/guards";
 
-import { Api } from "./api";
+import { Api, type baseQuery } from "./api";
 import {
   idTag,
   invalidateTags,
@@ -25,6 +35,86 @@ import {
   provideActionListTags,
   provideActionTags,
 } from "./tags";
+
+/* eslint-disable metabase/no-literal-metabase-strings -- HTTP header names */
+const REQUEST_ID_HEADER = "X-Metabase-Request-Id";
+const RESULT_AGE_HEADER = "X-Metabase-Result-Age";
+const RESULT_TTL_HEADER = "X-Metabase-Result-TTL";
+/* eslint-enable metabase/no-literal-metabase-strings */
+
+type RunHttpActionRequest = {
+  id: WritebackActionId | BaseEntityId;
+  body: Record<string, unknown>;
+  headers?: Record<string, string>;
+};
+
+/**
+ * Runs an HTTP action through `runBaseQuery` on the raw response, so that the
+ * headers of a success reach `toData`, and an error keeps its own, such as
+ * `Retry-After`.
+ */
+async function runHttpAction<TData>(
+  runBaseQuery: (
+    args: Parameters<typeof baseQuery>[0],
+  ) => ReturnType<typeof baseQuery>,
+  { id, body, headers }: RunHttpActionRequest,
+  toData: (result: ActionExecutionResult, headers: Headers) => TData,
+): Promise<QueryReturnValue<TData, unknown, undefined>> {
+  const { data: response, error } = await runBaseQuery({
+    method: "POST",
+    url: `/api/action/${id}/execute`,
+    body,
+    headers,
+    rawResponse: true,
+  });
+
+  if (error !== undefined) {
+    return { error };
+  }
+
+  if (!(response instanceof Response)) {
+    return { error: new Error("Expected the raw execute response") };
+  }
+
+  try {
+    const result: unknown = await response.json();
+
+    return isObject(result)
+      ? { data: toData(result, response.headers) }
+      : { error: new Error("Expected an action result") };
+  } catch (parseError) {
+    return { error: parseError };
+  }
+}
+
+const parseSeconds = (value: string | null): number | null =>
+  value !== null && /^\d+$/.test(value) ? Number(value) : null;
+
+/**
+ * `fetchedAt` is the receipt less the result's age, so no server clock is
+ * compared. Without both of the server's headers nothing says how long the
+ * result may be kept, so it isn't.
+ */
+function toHttpActionRead(
+  result: ActionExecutionResult,
+  headers: Headers,
+  maxTtlSeconds: number,
+): HttpActionRead {
+  const ageSeconds = parseSeconds(headers.get(RESULT_AGE_HEADER));
+  const ttlSeconds = parseSeconds(headers.get(RESULT_TTL_HEADER));
+
+  return {
+    result,
+    fetchedAt: Date.now() - (ageSeconds ?? 0) * 1000,
+    ttlSeconds:
+      ageSeconds === null || ttlSeconds === null
+        ? 0
+        : Math.min(ttlSeconds, maxTtlSeconds),
+  };
+}
+
+const isUnexpiredRead = (read: HttpActionRead | undefined): boolean =>
+  read !== undefined && Date.now() < read.fetchedAt + read.ttlSeconds * 1000;
 
 export const actionApi = Api.injectEndpoints({
   endpoints: (builder) => ({
@@ -144,16 +234,64 @@ export const actionApi = Api.injectEndpoints({
       ActionExecutionResult,
       ExecuteActionRequest
     >({
-      query: ({ id, parameters, requestId }) => ({
+      query: ({ id, parameters }) => ({
         method: "POST",
         url: `/api/action/${id}/execute`,
         body: { parameters },
-        headers:
-          requestId === undefined
-            ? undefined
-            : // eslint-disable-next-line metabase/no-literal-metabase-strings -- HTTP header name
-              { "X-Metabase-Request-Id": requestId },
       }),
+    }),
+    executeHttpAction: builder.mutation<
+      ActionExecutionResult,
+      ExecuteHttpActionRequest
+    >({
+      queryFn: (
+        { id, parameters, requestId },
+        _api,
+        _extraOptions,
+        baseQuery,
+      ) =>
+        runHttpAction(
+          baseQuery,
+          {
+            id,
+            body: { parameters },
+            headers:
+              requestId === undefined
+                ? undefined
+                : { [REQUEST_ID_HEADER]: requestId },
+          },
+          (result) => result,
+        ),
+    }),
+    queryHttpAction: builder.query<HttpActionRead, QueryHttpActionRequest>({
+      queryFn: (
+        { id, parameters, maxTtlSeconds, fresh },
+        _api,
+        _extraOptions,
+        baseQuery,
+      ) =>
+        runHttpAction(
+          baseQuery,
+          { id, body: { parameters, read: true, fresh } },
+          (result, headers) => toHttpActionRead(result, headers, maxTtlSeconds),
+        ),
+      serializeQueryArgs: ({ endpointName, endpointDefinition, queryArgs }) =>
+        defaultSerializeQueryArgs({
+          endpointName,
+          endpointDefinition,
+          queryArgs: _.pick(queryArgs, "id", "parameters"),
+        }),
+      // RTK keeps the data of an entry whose last read failed, and would answer
+      // a new reader with that read's error until the data expires.
+      forceRefetch: ({ currentArg, endpointState }) =>
+        currentArg?.fresh === true ||
+        currentArg?.skipMemory === true ||
+        endpointState?.status === QueryStatus.rejected ||
+        // RTK types every entry's data as unknown; this entry's is this endpoint's result
+        !isUnexpiredRead(endpointState?.data as HttpActionRead | undefined),
+      // An app may read per row or per keystroke, so what no reader holds goes
+      // after this many seconds, before its TTL if that is longer.
+      keepUnusedDataFor: 300,
     }),
     executeUnsavedAction: builder.mutation<
       ActionExecutionResult,
@@ -219,6 +357,8 @@ export const {
     deleteActionPublicLink,
     createActionPublicLink,
     executeAction,
+    executeHttpAction,
+    queryHttpAction,
     executeUnsavedAction,
     prefetchActionValues,
     executeDashcardAction,

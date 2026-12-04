@@ -30,6 +30,12 @@ import type {
   QueryDatasetResult,
 } from "embedding-sdk-bundle/lib/query-dataset";
 import type {
+  HttpActionReadTarget,
+  HttpActionReadWatch,
+  QueryHttpActionParams,
+  QueryHttpActionResult,
+} from "embedding-sdk-bundle/lib/query-http-action";
+import type {
   QueryQuestionParams,
   QueryQuestionResult,
 } from "embedding-sdk-bundle/lib/query-question";
@@ -106,6 +112,12 @@ type ReduxStoreUtilityFunctionExports = {
   >;
   executeAction: ReduxStoreUtilityFunction<
     (params: ExecuteActionParams) => Promise<ExecuteActionResult>
+  >;
+  queryHttpAction: ReduxStoreUtilityFunction<
+    (params: QueryHttpActionParams) => QueryHttpActionResult
+  >;
+  watchHttpAction: ReduxStoreUtilityFunction<
+    (target: HttpActionReadTarget) => HttpActionReadWatch
   >;
 };
 

@@ -45,6 +45,18 @@ export { defineQuery } from "./hooks/public/use-metabase-query/define-query";
 export { defineAction } from "./hooks/public/use-action/define-action";
 export { useDataAppAction as useAction } from "./hooks/public/use-action";
 export {
+  useActionQuery,
+  type CachedHttpActionDefinition,
+  type RefetchActionQueryOptions,
+  type UseActionQueryOptions,
+  type UseActionQueryResult,
+} from "./hooks/public/use-action-query";
+export {
+  useActionInfiniteQuery,
+  type UseActionInfiniteQueryOptions,
+  type UseActionInfiniteQueryResult,
+} from "./hooks/public/use-action-infinite-query";
+export {
   aggregations,
   breakout,
   filter,
