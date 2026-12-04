@@ -524,6 +524,8 @@ interface AdminSettings {
   "query-caching-ttl-ratio": number;
   "google-auth-auto-create-accounts-domain": string | null;
   "google-auth-configured": boolean;
+  /** Origins (`scheme://host[:port]`) that may receive the signed identity header of an HTTP action. */
+  "http-request-identity-allowed-origins": string[];
   "premium-embedding-token": string | null;
   "oidc-login-providers"?: OidcAuthProvider[];
   "other-sso-enabled?"?: boolean; // yes the question mark is in the variable name

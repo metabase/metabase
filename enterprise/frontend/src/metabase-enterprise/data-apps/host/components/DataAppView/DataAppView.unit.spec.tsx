@@ -15,6 +15,7 @@ import { replaceLocation } from "metabase/utils/dom";
 import { useGetDataAppQuery } from "metabase-enterprise/api";
 import type { Settings } from "metabase-types/api";
 import { createMockDataApp, createMockUser } from "metabase-types/api/mocks";
+import { createMockEntityId } from "metabase-types/api/mocks/entity-id";
 
 import {
   DATA_APP_BROKER_READY_MESSAGE_TYPE,
@@ -203,6 +204,71 @@ describe("DataAppView", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByTitle("Sales")).not.toBeInTheDocument();
+  });
+
+  describe("shows the missing-action error instead of the app", () => {
+    it("to a viewer, with the server's message, which names no action", () => {
+      setup({
+        error: {
+          status: 409,
+          data: {
+            "error-code": "data-app-action-missing",
+            message:
+              "This app uses an action that no longer exists. Ask an admin to fix it.",
+          },
+        },
+      });
+
+      expect(
+        screen.getByText("This data app can’t be opened"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "This app uses an action that no longer exists. Ask an admin to fix it.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByTitle("Sales")).not.toBeInTheDocument();
+    });
+
+    it("to an admin, who still receives the app's metadata, with the missing ids", () => {
+      setup({
+        data: createMockDataApp({
+          name: "Sales",
+          missing_actions: [
+            createMockEntityId("aRcHiVeDaCtIoNiDxxxx1"),
+            createMockEntityId("gOnEaCtIoNeNtItYiDxx2"),
+          ],
+        }),
+        isAdmin: true,
+      });
+
+      expect(
+        screen.getByText("This data app can’t be opened"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "This app lists actions that don’t exist, were archived, or aren’t HTTP actions: aRcHiVeDaCtIoNiDxxxx1, gOnEaCtIoNeNtItYiDxx2. Remove them from its allowed actions, in Data Studio or its data_app.yaml, or restore them.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.queryByTitle("Sales")).not.toBeInTheDocument();
+    });
+
+    it("when the bundle is refused after the metadata loaded, with the message the frame reports", () => {
+      setup({ data: createMockDataApp({ name: "Sales" }), isAdmin: true });
+      const iframe = screen.getByTitle<HTMLIFrameElement>("Sales");
+
+      postMessage(iframe.contentWindow, {
+        type: DATA_APP_ERROR_MESSAGE_TYPE,
+        notReady: false,
+        message:
+          "This app lists actions that don't exist, were archived, or aren't HTTP actions: aRcHiVeDaCtIoNiDxxxx1. Remove them from its allowed actions, in Data Studio or its data_app.yaml, or restore them.",
+      });
+
+      expect(
+        screen.getByText(/aren't HTTP actions: aRcHiVeDaCtIoNiDxxxx1\./),
+      ).toBeInTheDocument();
+      expect(screen.queryByTitle("Sales")).not.toBeInTheDocument();
+    });
   });
 
   describe("when MB_ISOLATED_ORIGIN can't be used", () => {

@@ -39,6 +39,11 @@ export interface DataApp {
    * it.
    */
   allowed_actions: BaseEntityId[];
+  /**
+   * The entity ids in `allowed_actions` that name no live HTTP action. The app doesn't open while there are any. Only
+   * superusers receive it.
+   */
+  missing_actions?: BaseEntityId[];
   /** SHA-256 of the cached bundle; `null` while the app has none. */
   bundle_hash: string | null;
   created_at: string;
@@ -59,6 +64,11 @@ export interface DataAppRepoStatus {
 export interface SetDataAppEnabledRequest {
   slug: string;
   enabled: boolean;
+}
+
+export interface SetDataAppAllowedActionsRequest {
+  slug: string;
+  entity_ids: BaseEntityId[];
 }
 
 export interface DataAppGroup {

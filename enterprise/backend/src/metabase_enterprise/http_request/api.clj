@@ -17,10 +17,12 @@
 (set! *warn-on-reflection* true)
 
 (mr/def ::used-by
-  "The items that use a name, as the consumers of [[http-request/usages]] list them."
+  "The items that use a name, as the consumers of [[http-request/usages]] list them, an env item with the default it
+  falls back to while the env value isn't set."
   [:sequential [:map {:closed true}
-                [:id   ms/PositiveInt]
-                [:name :string]]])
+                [:id      ms/PositiveInt]
+                [:name    :string]
+                [:default {:optional true} :string]]])
 
 (mr/def ::usage
   "What a response adds to the columns of a stored secret or env value: that it is set, the items that use its name, and

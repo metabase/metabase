@@ -2,12 +2,14 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  setupHttpActionsEndpoints,
   setupPropertiesEndpoints,
   setupSettingsEndpoints,
   setupUpdateSettingEndpoint,
   setupUpdateSettingsEndpoint,
 } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { useListHttpActionsQuery } from "metabase/api";
 import { useGetSetupGuideChecklistQuery } from "metabase/embedding/setup-guide/api/setup-guide";
 import {
   createMockSettingDefinition,
@@ -58,6 +60,30 @@ const TestChecklistComponent = () => {
       }
     >
       change site name
+    </button>
+  );
+};
+
+const TestHttpActionsComponent = () => {
+  const { isLoading } = useListHttpActionsQuery();
+  const { updateSetting } = useAdminSetting(
+    "http-request-identity-allowed-origins",
+  );
+
+  if (isLoading) {
+    return <div>Loading...</div>;
+  }
+
+  return (
+    <button
+      onClick={() =>
+        updateSetting({
+          key: "http-request-identity-allowed-origins",
+          value: ["https://crm.acme.com"],
+        })
+      }
+    >
+      allow an origin
     </button>
   );
 };
@@ -187,6 +213,25 @@ describe("setup guide checklist invalidation", () => {
     await waitFor(() => {
       expect(fetchMock.callHistory.calls(CHECKLIST_URL)).toHaveLength(2);
     });
+  });
+});
+
+describe("HTTP action status invalidation", () => {
+  it("refetches the HTTP actions after the identity origins are written", async () => {
+    setupHttpActionsEndpoints([]);
+    setupPropertiesEndpoints(createMockSettings());
+    setupSettingsEndpoints([]);
+    setupUpdateSettingEndpoint();
+    renderWithProviders(<TestHttpActionsComponent />);
+    const updateButton = await screen.findByText("allow an origin");
+    const actionListCalls = () =>
+      fetchMock.callHistory.calls("path:/api/action");
+    // one request for each HTTP action type
+    expect(actionListCalls()).toHaveLength(2);
+
+    await userEvent.click(updateButton);
+
+    await waitFor(() => expect(actionListCalls()).toHaveLength(4));
   });
 });
 

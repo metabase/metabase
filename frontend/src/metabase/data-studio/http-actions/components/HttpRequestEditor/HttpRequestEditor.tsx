@@ -7,9 +7,7 @@ import {
   useListHttpRequestSecretsQuery,
 } from "metabase/api";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
-import { useSelector } from "metabase/redux";
-import { getApplicationName } from "metabase/selectors/whitelabel";
-import { Alert, Group, Icon, Select, Stack, Switch } from "metabase/ui";
+import { Group, Select, Stack, Switch } from "metabase/ui";
 import type {
   HttpRequestEnv,
   HttpRequestMethod,
@@ -27,6 +25,7 @@ import {
 } from "../../hooks/use-http-action-draft";
 import { NUMBER_INPUT_WIDTH, getPlaceholderOptions } from "../../utils";
 import { HttpActionErrorList } from "../HttpActionErrorList";
+import { IdentityTrustAlert } from "../IdentityTrustAlert";
 import { OptionalNumberInput } from "../OptionalNumberInput";
 
 import { DeclaredNamesSection } from "./DeclaredNamesSection";
@@ -273,8 +272,6 @@ function IdentitySection({
   readOnly,
   onChange,
 }: IdentitySectionProps) {
-  const applicationName = useSelector(getApplicationName);
-
   return (
     <TitleSection label={t`Identity`} withCard={false} asRegion>
       <Switch
@@ -285,9 +282,7 @@ function IdentitySection({
         disabled={readOnly}
         onChange={(event) => onChange(event.currentTarget.checked)}
       />
-      <Alert color="warning" icon={<Icon name="warning" />}>
-        {t`Any service that holds the JWT SSO secret can create ${applicationName} logins for anyone, admins included. Only send the identity to services that already hold it, such as your own backend that issues login tokens.`}
-      </Alert>
+      <IdentityTrustAlert />
       <HttpActionErrorList messages={errorMessages} />
     </TitleSection>
   );

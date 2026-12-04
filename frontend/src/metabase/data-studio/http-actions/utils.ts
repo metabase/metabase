@@ -1,6 +1,9 @@
+import { t } from "ttag";
 import _ from "underscore";
+import * as Yup from "yup";
 
 import { isValidIconName } from "metabase/ui";
+import * as Errors from "metabase/utils/errors";
 import type { ActionProvider, IconName } from "metabase-types/api";
 
 // matches the backend's limit on an HTTP action name
@@ -82,6 +85,24 @@ const USER_FIELDS = ["id", "email", "first_name", "last_name", "groups"];
 /** Whether `name` can name an HTTP action, a secret or an env value: a letter, then letters, digits and underscores. */
 export function isIdentifier(name: string): boolean {
   return IDENTIFIER.test(name);
+}
+
+export const getHttpRequestNameSchema = () =>
+  Yup.string()
+    .required(Errors.required)
+    .test(
+      "is-identifier",
+      () =>
+        t`A name starts with a letter and holds only letters, digits and underscores.`,
+      (value) => value === undefined || isIdentifier(value),
+    );
+
+/** The origins in `text`, one per line, trimmed, without blank lines. */
+export function parseOrigins(text: string): string[] {
+  return text
+    .split("\n")
+    .map((origin) => origin.trim())
+    .filter((origin) => origin !== "");
 }
 
 export type PlaceholderNames = {

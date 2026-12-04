@@ -1,12 +1,9 @@
-import { t } from "ttag";
-
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { Center } from "metabase/ui";
-import * as Urls from "metabase/urls";
 
+import { DataAppActionList } from "../../components/DataAppActionList";
 import { DataAppHeader } from "../../components/DataAppHeader";
-import { DataAppItemList } from "../../components/DataAppItemList";
 import { useRouteDataApp } from "../../hooks/use-route-data-app";
 
 export function DataAppActionsPage() {
@@ -23,14 +20,7 @@ export function DataAppActionsPage() {
   return (
     <PageContainer data-testid="data-app-actions" gap="lg">
       <DataAppHeader app={app} />
-      <DataAppItemList
-        app={app}
-        model="action"
-        emptyMessage={t`No actions yet`}
-        getItemUrl={(actionId) =>
-          Urls.dataStudioDataAppAction(app.slug, actionId)
-        }
-      />
+      <DataAppActionList app={app} />
     </PageContainer>
   );
 }

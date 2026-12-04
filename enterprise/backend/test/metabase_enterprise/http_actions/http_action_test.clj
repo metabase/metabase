@@ -387,8 +387,14 @@
       (is (some #{(item discount)} (get-in usages [:env "crm_base_url"])))
       (is (some #{(item bug)} (get-in usages [:secrets "github_token_support"])))
       (is (not-any? #{(item discount)} (get-in usages [:secrets "crm_base_url"])))
-      (is (every? #(= #{:id :name} (set (keys %)))
-                  (concat (mapcat val (:secrets usages)) (mapcat val (:env usages))))))))
+      (is (every? #(= #{:id :name} (set (keys %))) (mapcat val (:secrets usages))))
+      (testing "an env value a template action reads carries the default of its slot, which applies while it isn't set"
+        (is (some #{(assoc (item bug) :default "https://api.github.com")}
+                  (get-in usages [:env "github_api_url"]))))
+      (testing "an env value an HTTP request reads has no default"
+        (is (some #{(item discount)} (get-in usages [:env "crm_base_url"])))
+        (is (not-any? #(and (= (:id discount) (:id %)) (contains? % :default))
+                      (mapcat val (:env usages))))))))
 
 (deftest write-statement-counts-test
   (testing "creating HTTP actions runs as many statements for 2 as for 6"
