@@ -1755,13 +1755,14 @@
 
 (deftest copilot-studio-argument-roundtrip-test
   (v2.tu/do-with-temp-tool!
-   {:name           "copilot_roundtrip_probe"
-    :scope          "agent:query:run"
-    :default-access :allowed
-    :description    "Echo JSON query arguments and a numeric result row."
-    :args           [:map {:closed true} [:query [:map]]]
-    :handler        (fn [{:keys [query]} _]
-                      (common/success-content {:query query, :rows [[18760]]}))}
+   {:name                    "copilot_roundtrip_probe"
+    :json-string-object-args #{:query}
+    :scope                   "agent:query:run"
+    :default-access          :allowed
+    :description             "Echo JSON query arguments and a numeric result row."
+    :args                    [:map {:closed true} [:query [:map]]]
+    :handler                 (fn [{:keys [query]} _]
+                               (common/success-content {:query query, :rows [[18760]]}))}
    (fn []
      (v2.tu/do-with-bearer-token!
       #{"agent:query:run"}
