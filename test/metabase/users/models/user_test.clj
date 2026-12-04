@@ -500,6 +500,25 @@
           (finally
             (t2/delete! :model/User :email email)))))))
 
+(deftest stand-in-email-domain-is-only-for-stand-ins-test
+  (let [stand-in-email (str "permission-preview-group-1@" user/stand-in-email-domain)]
+    (testing "a personal user can't be created with a stand-in address, in any case"
+      (doseq [email [stand-in-email (u/upper-case-en stand-in-email)]]
+        (is (thrown-with-msg? Exception #"Invalid email"
+                              (user/create-users! [{:email email}])))
+        (is (not (t2/exists? :model/User :email (u/lower-case-en email))))))
+    (testing "a personal user can't change their email to a stand-in address"
+      (mt/with-temp [:model/User {user-id :id} {}]
+        (is (thrown-with-msg? Exception #"Invalid email"
+                              (user/update-users! [{:id user-id :email stand-in-email}])))
+        (is (not= stand-in-email (t2/select-one-fn :email :model/User :id user-id)))))
+    (testing "guard: a stand-in can be created and keeps its address on update"
+      (try
+        (let [[{user-id :id}] (user/create-users! [{:email stand-in-email :type :permission-preview :is_active false}])]
+          (is (nil? (user/update-users! [{:id user-id :email stand-in-email :first_name "Stand-in"}]))))
+        (finally
+          (t2/delete! :model/User :email stand-in-email))))))
+
 (deftest create-users-with-different-columns-keeps-defaults-test
   (mt/with-model-cleanup [:model/User]
     (let [emails [(mt/random-email) (mt/random-email)]
