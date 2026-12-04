@@ -10,9 +10,15 @@ import {
 
 import { initializePlugin } from "./index";
 
-function setupWithoutFeature() {
+function setup({
+  hasAdvancedPermissions,
+}: {
+  hasAdvancedPermissions: boolean;
+}) {
   const settings = mockSettings({
-    "token-features": createMockTokenFeatures({ advanced_permissions: false }),
+    "token-features": createMockTokenFeatures({
+      advanced_permissions: hasAdvancedPermissions,
+    }),
   });
   PLUGIN_APPLICATION_PERMISSIONS.tabs = [
     { name: "Application", value: "application" },
@@ -43,7 +49,7 @@ describe("permission preview plugin", () => {
   });
 
   it("adds no tab without advanced permissions", () => {
-    const storeInitialState = setupWithoutFeature();
+    const storeInitialState = setup({ hasAdvancedPermissions: false });
 
     renderWithProviders(
       <PermissionsTabs tab="data" onChangeTab={jest.fn()} />,
@@ -53,5 +59,26 @@ describe("permission preview plugin", () => {
     );
 
     expect(getTabNames()).toEqual(["Data", "Collections", "Application"]);
+  });
+
+  describe("inside an iframe, e.g. full app embed", () => {
+    beforeEach(() => {
+      window.overrideIsWithinIframe = true;
+    });
+
+    afterEach(() => {
+      window.overrideIsWithinIframe = false;
+    });
+
+    it("adds no tab, because the embedding page can't frame the preview", () => {
+      const storeInitialState = setup({ hasAdvancedPermissions: true });
+
+      renderWithProviders(
+        <PermissionsTabs tab="data" onChangeTab={jest.fn()} />,
+        { storeInitialState },
+      );
+
+      expect(getTabNames()).toEqual(["Data", "Collections", "Application"]);
+    });
   });
 });
