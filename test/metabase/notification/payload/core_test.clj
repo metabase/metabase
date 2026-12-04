@@ -12,6 +12,4 @@
     (notification.tu/with-card-notification
       [notification {}]
       (let [payload (notification/notification-payload notification)]
-        (is true) ;; To prevent warnings about 0 assertions in a successful test.
-        (match/match-all payload
-          {:lib/metadata _} (is false (str "No :lib/metadata should survive in the notification payload " &match)))))))
+        (is (= nil (match/match-all payload {:lib/metadata _} &match)))))))

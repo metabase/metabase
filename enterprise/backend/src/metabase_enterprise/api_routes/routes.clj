@@ -76,7 +76,7 @@
    :dependencies               (deferred-tru "Dependency Tracking")
    :schema-viewer              (deferred-tru "Schema Viewer")
    :embedding                  (deferred-tru "Embedding")
-   :remote-sync                (deferred-tru "Remote Sync")
+   :remote-sync                (deferred-tru "Git Integration")
    :etl-connections            (deferred-tru "ETL Connections")
    :etl-connections-pg         (deferred-tru "ETL Connections PG replication")
    :scim                       (deferred-tru "SCIM configuration")

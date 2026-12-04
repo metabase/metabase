@@ -40,6 +40,15 @@
       (is (= "en"
              (:userLocale (#'index/template-parameters true {:params {:locale "es"}})))))))
 
+(deftest locale-script-emitted-once-when-user-and-site-locale-match-test
+  (with-redefs [index/locale-script-urls (constantly {"es" "app/dist/locale-es-json.abc123.js"
+                                                      "fr" "app/dist/locale-fr-json.def456.js"})]
+    (binding [i18n/*user-locale* "es"]
+      (mt/with-temporary-setting-values [site-locale "es"]
+        (let [scripts (:localeScripts (#'index/template-parameters false {}))]
+          (is (= 1 (count (re-seq #"<script" scripts))))
+          (is (str/includes? scripts "locale-es-json.abc123.js")))))))
+
 (deftest load-entrypoint-template-contains-user-locale
   (binding [i18n/*user-locale* "es"]
     (is (= "es" (:language (#'index/template-parameters false {})))))
@@ -51,6 +60,15 @@
     ;; but we can override with the user locale
     (binding [i18n/*user-locale* "fr"]
       (is (= "fr" (:language (#'index/template-parameters false {})))))))
+
+(deftest base-href-keeps-the-case-of-the-site-path-test
+  (testing "the document's assets, bundled fonts included, load relative to <base href> (#82893)"
+    (mt/with-temporary-setting-values [site-url "https://example.com/CAPITALS.Analytics"]
+      (let [html (#'index/load-template "frontend_client/index_template.html"
+                                        (#'index/template-parameters false {:uri "/"}))]
+        (is (str/includes? html "<base href=\"/CAPITALS.Analytics/\" />"))
+        (testing "index_bootstrap.js compares this value with the path the browser is on"
+          (is (str/includes? html "<meta name=\"base-href\" content=\"/CAPITALS.Analytics/\" />")))))))
 
 (defn- data-app-response
   "What the `/embed/apps` entrypoint responds to `request`."

@@ -18,22 +18,23 @@
 (set! *warn-on-reflection* true)
 
 (defn- remote-sync-init!
-  "Ends the tasks that stopped sending heartbeats, stops syncing collections when remote sync is off, and pulls the
-  synced branch into a read-only instance."
+  "Ends the tasks that stopped sending heartbeats, stops syncing every collection but the Library when remote sync is
+  off, and pulls the synced branch into a read-only instance."
   []
   (remote-sync.task/supersede-stale-tasks!)
   (cond
     (nil? (setting/get-raw-value :remote-sync-url))
     (when (collections/has-remote-synced-collection?)
-      (log/info "Remote sync is off: no collection is synced any more")
+      (log/info "Remote sync is off: no collection but the Library is synced any more")
       (collections/clear-remote-synced-collection!))
 
     (remote-sync/read-only?)
     (let [branch (setting/get :remote-sync-branch)]
       (tasks/start! {:type "import" :branch branch :event :event/remote-sync-import}
                     (fn [report]
-                      (sync/pull! (remote-sync.settings/repository) branch (tasks/base-version)
-                                  {:force? true :report report}))))))
+                      (with-open [repo (remote-sync.settings/repository)]
+                        (sync/pull! repo branch (tasks/base-version)
+                                    {:force? true :report report})))))))
 
 (defmethod startup/def-startup-logic! ::remote-sync-setup
   [_]

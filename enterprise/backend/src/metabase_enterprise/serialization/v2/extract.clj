@@ -6,6 +6,7 @@
   [[dependency-validation/validate-dependencies!]] checks that what they depend on is exported or exists."
   (:require
    [clojure.set :as set]
+   [clojure.string :as str]
    [metabase-enterprise.serialization.db :as serialization.db]
    [metabase-enterprise.serialization.v2.dependency-validation :as dependency-validation]
    [metabase-enterprise.serialization.v2.models :as serdes.models]
@@ -33,9 +34,12 @@
     (not (:no-data-apps opts))         (conj :model/DataApp)))
 
 (defn make-targets-of-type
-  "The targets of an export of the `model` entities with `ids`, `model` a model keyword or name."
+  "The targets of an export of the `model` entities with `ids`, `model` a model keyword or name and each id a primary
+  key or an entity id, with or without an `eid:` prefix."
   [model ids]
-  (mapv vector (repeat (keyword "model" (name model))) ids))
+  (mapv vector
+        (repeat (keyword "model" (name model)))
+        (map #(cond-> % (string? %) (str/replace #"^eid:" "")) ids)))
 
 (defn- collection-set-for-user
   "The ids of the Collections an untargeted export takes for the User with `user-id`: every non-personal one, and the

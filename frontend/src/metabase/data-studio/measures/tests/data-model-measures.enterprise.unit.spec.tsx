@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { screen, waitFor, within } from "__support__/ui";
 import { waitForRequestsToSettle } from "__support__/utils";
 import { getDataStudioMetadataRoutes } from "metabase/data-studio/data-model/routes";
-import { IsAdmin } from "metabase/route-guards";
+import { CanAccessDataStudio } from "metabase/data-studio/route-guards";
 import { Route } from "metabase/router";
 import { createMockRevision } from "metabase-types/api/mocks";
 import { ORDERS, ORDERS_ID } from "metabase-types/api/mocks/presets";
@@ -26,12 +26,7 @@ function setup(opts: SetupOpts) {
   return setupMeasurePages({
     ...opts,
     routes: (
-      <>
-        <Route path="data-studio/data">
-          {getDataStudioMetadataRoutes(IsAdmin)}
-        </Route>
-        <Route path="unauthorized" element={<h1>Unauthorized page</h1>} />
-      </>
+      <Route path="data-studio/data">{getDataStudioMetadataRoutes()}</Route>
     ),
   });
 }
@@ -314,9 +309,19 @@ describe("measures in the data model (enterprise)", () => {
 
   describe("non-admin users", () => {
     it("are sent to the unauthorized page from the new measure page", async () => {
-      const { getPathname } = setup({
+      const { getPathname } = setupMeasurePages({
         isAdmin: false,
         initialRoute: `${DATA_MODEL_ORDERS_URL}/measures/new`,
+        routes: (
+          <>
+            <Route element={<CanAccessDataStudio />}>
+              <Route path="data-studio/data">
+                {getDataStudioMetadataRoutes()}
+              </Route>
+            </Route>
+            <Route path="unauthorized" element={<h1>Unauthorized page</h1>} />
+          </>
+        ),
       });
 
       expect(await screen.findByText("Unauthorized page")).toBeInTheDocument();

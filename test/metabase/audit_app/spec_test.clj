@@ -46,8 +46,7 @@
 
 (def ^:private function-topics
   "The topics that the functions in the `:topics` of the specs return, which cannot be enumerated from the specs."
-  #{:card-update
-    :document-create :document-update :document-delete
+  #{:document-create :document-update :document-delete
     :comment-update
     :user-update
     :api-key-update :api-key-regenerate

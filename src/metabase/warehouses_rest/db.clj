@@ -19,18 +19,20 @@
   (mdb/select-batched #(t2/select :model/Table
                                   :active          true
                                   :db_id           [:in %]
-                                  :visibility_type nil
+                                  :data_layer [:not= :hidden]
                                   {:order-by [[[:lower :schema] :asc]
                                               [[:lower :display_name] :asc]]})
                       database-ids))
 
 (mu/defn active-visible-schemas-for-databases
-  "The Database id and schema of each active, visible Table of the Databases with `database-ids`."
+  "The distinct Database id and schema pairs of the active, visible Tables of the Databases with `database-ids`."
   [database-ids :- [:sequential ::lib.schema.id/database]]
-  (mdb/select-batched #(t2/select [:model/Table :db_id :schema]
-                                  :db_id           [:in %]
-                                  :active          true
-                                  :visibility_type nil)
+  (mdb/select-batched #(t2/query {:select-distinct [:db_id :schema]
+                                  :from            [(t2/table-name :model/Table)]
+                                  :where           [:and
+                                                    [:in :db_id %]
+                                                    [:= :active true]
+                                                    [:not= :data_layer "hidden"]]})
                       database-ids))
 
 (mu/defn databases-where
@@ -91,7 +93,7 @@
              {:where    [:and [:= :db_id database-id]
                          [:= :active true]
                          [:like [:lower :name] like-pattern]
-                         [:= :visibility_type nil]]
+                         [:not= :data_layer "hidden"]]
               :order-by [[[:lower :name] :asc]]
               :limit    limit}))
 
@@ -208,13 +210,12 @@
   (t2/select :model/Table :db_id database-id :active true))
 
 (mu/defn active-table-schemas
-  "The distinct schemas of the active Tables of the Database with `database-id`, in schema order. When
-  `include-hidden?` is false, restricted to Tables with no `visibility_type` (a non-nil value means the Table is
-  hidden -- see [[metabase.warehouse-schema.models.table/visibility-types]])."
+  "The distinct schemas of the active Tables of the Database with `database-id`, in schema order. Unless
+  `include-hidden?`, Tables whose `data_layer` is hidden are left out."
   [database-id     :- ::lib.schema.id/database
    include-hidden? :- :boolean]
   (let [clauses (cond-> []
-                  (not include-hidden?) (conj [:= :visibility_type nil]))]
+                  (not include-hidden?) (conj [:not= :data_layer "hidden"]))]
     (t2/select-fn-set :schema :model/Table :db_id database-id :active true
                       (merge {:order-by [[[:lower :schema] :asc]]}
                              (when clauses
@@ -238,7 +239,7 @@
              :db_id database-id
              :schema schema
              :active true
-             :visibility_type nil
+             :data_layer [:not= :hidden]
              {:order-by [[:display_name :asc]]}))
 
 (defn- card-usage-count-subquery

@@ -273,9 +273,12 @@ describe("scenarios > data studio > measures > queries", () => {
     useMeasureInAdhocQuestion({
       customizeQuery() {
         H.getNotebookStep("summarize").findByText("Table Measure").click();
+        H.CustomExpressionEditor.value().should("eq", `[${MEASURE_NAME}]`);
+        H.CustomExpressionEditor.get().should("be.focused");
         H.CustomExpressionEditor.nameInput()
           .clear()
-          .type("Renamed aggregation");
+          .type("Renamed aggregation")
+          .should("have.value", "Renamed aggregation");
         H.popover().button("Update").click();
       },
     });
@@ -401,7 +404,9 @@ describe("scenarios > data studio > measures > queries", () => {
     });
 
     cy.findByTestId("dataset-edit-bar").button("Save changes").click();
-    verifyScalarValue("1,510,568.93");
+    cy.findByTestId("dataset-edit-bar").should("not.exist");
+    H.queryBuilderMain().findByText("1,510,568.93").should("be.visible");
+    H.assertQueryBuilderRowCount(1);
 
     cy.log("rename the measure without breaking queries that reference it");
     useMeasureInAdhocQuestion();

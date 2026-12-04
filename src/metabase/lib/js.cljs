@@ -2118,6 +2118,12 @@
   [a-query]
   (clj->js (lib.core/native-extras a-query)))
 
+(defn ^:export native-collection-table
+  "Returns the metadata of the table named by the `:collection` native extra of `a-query`, or `nil` when none matches."
+  [a-query]
+  (when-let [collection (:collection (lib.core/native-extras a-query))]
+    (first (lib.metadata/metadatas a-query {:lib/type :metadata/table, :name #{collection}}))))
+
 (defn ^:export engine
   "Returns the database engine of the database targeted by `a-query`, which must have a native first stage.
 

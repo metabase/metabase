@@ -1061,7 +1061,7 @@
   {:schema        ::warehouses.schema/external-database
    :identity      [:name]
    :copy          [:auto_run_queries :caveats
-                   :description :engine :is_audit :is_attached_dwh :is_full_sync :is_on_demand
+                   :description :engine :is_attached_dwh :is_full_sync :is_on_demand
                    :default_schema :name :points_of_interest :refingerprint :timezone :uploads_enabled
                    :uploads_schema_name :uploads_table_prefix]
    :skip          [:cache_ttl :initial_sync_error :dbms_version :provider_name]
@@ -1071,6 +1071,7 @@
                    :cache_field_values_schedule serialization/import-only-transform
                    :metadata_sync_schedule      serialization/import-only-transform
                    :initial_sync_status         {:import warehouses.serialization/import-complete}
+                   :is_audit                    {:export serialization/export-unchanged :import warehouses.serialization/import-false}
                    :is_sample                   {:import warehouses.serialization/import-false}
                    :is_stub                     {:import warehouses.serialization/import-false}
                    :creator_id                  serialization/user-transform

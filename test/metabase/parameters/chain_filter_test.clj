@@ -1059,6 +1059,15 @@
                   :op       :=
                   :value    "past32weeks"})))))))
 
+(deftest ^:parallel datetime-range-on-date-field-test
+  (testing "datetime range constraint on Date field ignores time like dashboard card filters do"
+    (let [values (fn [value]
+                   (chain-filter/chain-filter (mt/id :users :name)
+                                              [{:field-id (mt/id :checkins :date), :op :=, :value value}]))]
+      (is (seq (:values (values "2014-04-07~2014-05-07"))))
+      (is (= (values "2014-04-07~2014-05-07")
+             (values "2014-04-07T10:00~2014-05-07T10:00"))))))
+
 (mt/defdataset nil-values-dataset
   [["tbl"
     [{:field-name "mytype", :base-type :type/Text}

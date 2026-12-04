@@ -1,6 +1,7 @@
 (ns metabase-enterprise.data-testing.test-util
   "Helpers shared by the data-testing tests."
   (:require
+   [metabase-enterprise.data-testing.models.test-suite :as test-suite]
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -68,6 +69,19 @@
   is not Google."
   [{:type "empty" :name "only people from Google" :sql "SELECT * FROM {{output}} WHERE SOURCE <> 'Google'"}])
 
+(defn google-segment-inputs-of-driver
+  "[[google-segment-inputs]] under the current driver's names for the people table and its columns."
+  []
+  (let [mp                    (mt/metadata-provider)
+        {:keys [schema name]} (lib.metadata/table mp (mt/id :people))
+        field-name            #(:name (lib.metadata/field mp (mt/id :people %)))
+        [int-type text-type]  (cast-types)
+        [id source]           (map field-name [:id :source])]
+    [{:table   {:schema schema :name name}
+      :format  :rows
+      :columns [{:name id :cast_type int-type} {:name source :cast_type text-type}]
+      :rows    [{id 1 source "Google"} {id 2 source "Twitter"}]}]))
+
 (defn segment-on
   "Segment attributes for a segment named `segment-name` on the table `table-id`, selecting every row."
   [table-id segment-name]
@@ -102,11 +116,10 @@
               :database (mt/id)}}))
 
 (defn add-members!
-  "Insert `refs`, `[test-type entity-id]` pairs, as members of the suite `suite-id` at positions 0, 1, ..."
+  "Make `refs`, `[test-type entity-id]` pairs, the members of the suite `suite-id`, in order."
   [suite-id refs]
-  (t2/insert! :model/TestSuiteMember (map-indexed (fn [i [test-type eid]]
-                                                    {:suite_id suite-id :test_type test-type :test_entity_id eid :position i})
-                                                  refs)))
+  (test-suite/update-test-suite! suite-id {:members (mapv (fn [[test-type eid]] {:test_type test-type :test_entity_id eid})
+                                                          refs)}))
 
 (defn member-refs
   "The members of the suite `suite-id`, in order, as `[test-type test-entity-id]`."
