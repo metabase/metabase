@@ -62,22 +62,22 @@
   (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                  :model/MeasureTest {test-id :id}    {:measure_id measure-id}
                  :model/DataTestRun {other-run :id}  {:test_type :card, :test_id test-id}]
-    (let [{run-id :id} (data-testing.run-tracking/start-run! :measure test-id)]
-      (data-testing.run-tracking/finish-run! run-id :passed)
-      (data-testing.models.measure-test/delete-measure-tests! [test-id])
-      (testing "the run stays, with no test id"
-        (is (=? {:test_id nil :status :passed} (t2/select-one :model/DataTestRun :id run-id))))
-      (testing "a run of a card test with the same id keeps its test id"
-        (is (= test-id (t2/select-one-fn :test_id :model/DataTestRun :id other-run))))
-      (t2/delete! :model/DataTestRun :id run-id))))
+    (mt/with-model-cleanup [:model/DataTestRun]
+      (let [{run-id :id} (data-testing.run-tracking/start-run! :measure test-id)]
+        (data-testing.run-tracking/finish-run! run-id :passed)
+        (data-testing.models.measure-test/delete-measure-tests! [test-id])
+        (testing "the run stays, with no test id"
+          (is (=? {:test_id nil :status :passed} (t2/select-one :model/DataTestRun :id run-id))))
+        (testing "a run of a card test with the same id keeps its test id"
+          (is (= test-id (t2/select-one-fn :test_id :model/DataTestRun :id other-run))))))))
 
 (deftest deleting-a-measure-deletes-its-tests-test
   (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                  :model/MeasureTest {test-id :id}    {:measure_id measure-id}
                  :model/MeasureTest {other-id :id}   {:measure_id measure-id}]
-    (let [run-ids   (mapv #(:id (data-testing.run-tracking/start-run! :measure %)) [test-id other-id])
-          published (atom [])]
-      (try
+    (mt/with-model-cleanup [:model/DataTestRun]
+      (let [run-ids   (mapv #(:id (data-testing.run-tracking/start-run! :measure %)) [test-id other-id])
+            published (atom [])]
         (doseq [run-id run-ids]
           (data-testing.run-tracking/finish-run! run-id :passed))
         (with-redefs [events/publish-event! (fn [topic event]
@@ -88,9 +88,7 @@
           (is (=? [{:test_id nil :status :passed} {:test_id nil :status :passed}]
                   (mapv #(t2/select-one :model/DataTestRun :id %) run-ids))))
         (testing "each test published one delete event"
-          (is (= (sort [test-id other-id]) (sort @published))))
-        (finally
-          (t2/delete! :model/DataTestRun :id [:in run-ids]))))))
+          (is (= (sort [test-id other-id]) (sort @published))))))))
 
 ;;; ------------------------------------------------ Permissions ------------------------------------------------
 

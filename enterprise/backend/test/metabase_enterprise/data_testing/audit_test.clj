@@ -388,23 +388,23 @@
   (mt/with-current-user (mt/user->id :crowberto)
     (mt/with-temp [:model/Measure     {measure-id :id}      (data-testing.test-util/measure-on (mt/id :people) "A measure")
                    :model/MeasureTest {measure-test-id :id} {:measure_id measure-id}]
-      (let [initiated-by (mt/user->id :rasta)
-            {run-id :id} (data-testing.run-tracking/start-run! :measure measure-test-id initiated-by)
-            entry        (fn [topic status]
-                           {:model_id run-id
-                            :user_id  initiated-by
-                            :details  {:test_type "measure" :test_id measure-test-id :status status}
-                            :topic    topic
-                            :model    "DataTestRun"})]
-        (try
-          (testing "start, under the measure-test topic"
-            (is (= (entry :measure-test-run-start "started")
-                   (mt/latest-audit-log-entry :measure-test-run-start run-id))))
-          (testing "cluster reaping records the timeout under the measure-test topic"
-            (t2/update! :model/DataTestRun :id run-id {:last_heartbeat (minutes-ago 10)})
-            (is (= [run-id] (mapv :id (data-testing.run-tracking/reap-orphaned-runs! 5))))
-            (is (= (entry :measure-test-run-timeout "timeout")
-                   (mt/latest-audit-log-entry :measure-test-run-timeout run-id))))
-          (finally
-            (data-testing.run-tracking/finish-run! run-id :timeout)
-            (t2/delete! :model/DataTestRun :id run-id)))))))
+      (mt/with-model-cleanup [:model/DataTestRun]
+        (let [initiated-by (mt/user->id :rasta)
+              {run-id :id} (data-testing.run-tracking/start-run! :measure measure-test-id initiated-by)
+              entry        (fn [topic status]
+                             {:model_id run-id
+                              :user_id  initiated-by
+                              :details  {:test_type "measure" :test_id measure-test-id :status status}
+                              :topic    topic
+                              :model    "DataTestRun"})]
+          (try
+            (testing "start, under the measure-test topic"
+              (is (= (entry :measure-test-run-start "started")
+                     (mt/latest-audit-log-entry :measure-test-run-start run-id))))
+            (testing "cluster reaping records the timeout under the measure-test topic"
+              (t2/update! :model/DataTestRun :id run-id {:last_heartbeat (minutes-ago 10)})
+              (is (= [run-id] (mapv :id (data-testing.run-tracking/reap-orphaned-runs! 5))))
+              (is (= (entry :measure-test-run-timeout "timeout")
+                     (mt/latest-audit-log-entry :measure-test-run-timeout run-id))))
+            (finally
+              (data-testing.run-tracking/finish-run! run-id :timeout))))))))

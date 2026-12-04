@@ -45,9 +45,9 @@
     (mt/with-premium-features #{:transforms-testing}
       (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/from-google-measure)
                      :model/Measure {other-id :id}   (data-testing.test-util/from-google-measure)]
-        (let [created (mt/user-http-request :crowberto :post 200 "ee/measure-test" (assoc (body measure-id) :description "abc"))
-              path    (str "ee/measure-test/" (:id created))]
-          (try
+        (mt/with-model-cleanup [:model/MeasureTest]
+          (let [created (mt/user-http-request :crowberto :post 200 "ee/measure-test" (assoc (body measure-id) :description "abc"))
+                path    (str "ee/measure-test/" (:id created))]
             (testing "POST creates the test as the current user"
               (is (=? {:id           pos-int?
                        :entity_id    string?
@@ -71,9 +71,7 @@
             (testing "DELETE removes the test"
               (mt/user-http-request :crowberto :delete 204 path)
               (is (not (t2/exists? :model/MeasureTest :id (:id created))))
-              (mt/user-http-request :crowberto :get 404 path))
-            (finally
-              (t2/delete! :model/MeasureTest :id (:id created)))))))))
+              (mt/user-http-request :crowberto :get 404 path))))))))
 
 (defn- measure-tests-state
   "The id, name and measure of every MeasureTest, to compare before and after a refused request."
@@ -151,8 +149,8 @@
                      :model/MeasureTest {test-id :id}    {:measure_id   measure-id
                                                           :inputs       data-testing.test-util/google-measure-inputs
                                                           :expectations data-testing.test-util/google-measure-expectations}]
-        (let [path (str "ee/measure-test/" test-id)]
-          (try
+        (mt/with-model-cleanup [:model/DataTestRun]
+          (let [path (str "ee/measure-test/" test-id)]
             ;; Sync keeps the row of a dropped table and marks it inactive.
             (t2/update! :model/Table :id table-id {:active false})
             (testing "a measure whose table sync has marked inactive"
@@ -175,22 +173,20 @@
                              :where  [:= :id measure-id]})
               (is (=? {:error-code "measure-test.uncompilable-subject"
                        :message    "The measure's definition names no table, so there is no query to test."}
-                      (mt/user-http-request :crowberto :post 422 "ee/measure-test" (body measure-id)))))
-            (finally
-              (t2/delete! :model/DataTestRun :test_type "measure" :test_id test-id))))))))
+                      (mt/user-http-request :crowberto :post 422 "ee/measure-test" (body measure-id)))))))))))
 
 (deftest a-revert-cannot-move-a-test-onto-an-archived-measure-test
   (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}
       (mt/with-temp [:model/Measure {archived-id :id} (data-testing.test-util/from-google-measure)
                      :model/Measure {active-id :id}   (data-testing.test-util/from-google-measure)]
-        (let [test-id     (:id (mt/user-http-request :crowberto :post 200 "ee/measure-test" (body archived-id)))
-              path        (str "ee/measure-test/" test-id)
-              _           (mt/user-http-request :crowberto :put 200 path {:measure_id active-id})
-              creation-id (->> (mt/user-http-request :crowberto :get 200 (str "revision/measure-test/" test-id))
-                               (m/find-first :is_creation)
-                               :id)]
-          (try
+        (mt/with-model-cleanup [:model/MeasureTest]
+          (let [test-id     (:id (mt/user-http-request :crowberto :post 200 "ee/measure-test" (body archived-id)))
+                path        (str "ee/measure-test/" test-id)
+                _           (mt/user-http-request :crowberto :put 200 path {:measure_id active-id})
+                creation-id (->> (mt/user-http-request :crowberto :get 200 (str "revision/measure-test/" test-id))
+                                 (m/find-first :is_creation)
+                                 :id)]
             (t2/update! :model/Measure :id archived-id {:archived true})
             (testing "a revert to the revision on the archived measure is refused, and leaves the test where it is"
               (is (pos-int? creation-id))
@@ -202,9 +198,7 @@
               (t2/update! :model/Measure :id archived-id {:archived false})
               (mt/user-http-request :crowberto :post 200 "revision/revert"
                                     {:entity "measure-test" :id test-id :revision_id creation-id})
-              (is (= archived-id (t2/select-one-fn :measure_id :model/MeasureTest :id test-id))))
-            (finally
-              (t2/delete! :model/MeasureTest :id test-id))))))))
+              (is (= archived-id (t2/select-one-fn :measure_id :model/MeasureTest :id test-id))))))))))
 
 (deftest list-needs-data-studio-access-test
   (mt/with-premium-features data-testing.test-util/data-analyst-features
@@ -259,11 +253,11 @@
         ;; A run is listed only if it started after its test was created; see `run-saved-test-test`.
         (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                        :model/MeasureTest {test-id :id}    {:measure_id measure-id :created_at #t "2025-01-01T00:00:00Z"}]
-          (let [{run-id :id} (data-testing.run-tracking/start-run! :measure test-id)
-                listed       (fn [user & params]
-                               (set (map :id (:data (apply mt/user-http-request user :get 200 "ee/data-test-run"
-                                                           :test-type "measure" params)))))]
-            (try
+          (mt/with-model-cleanup [:model/DataTestRun]
+            (let [{run-id :id} (data-testing.run-tracking/start-run! :measure test-id)
+                  listed       (fn [user & params]
+                                 (set (map :id (:data (apply mt/user-http-request user :get 200 "ee/data-test-run"
+                                                             :test-type "measure" params)))))]
               (data-testing.run-tracking/finish-run! run-id :passed)
               (mt/with-data-analyst-role! (mt/user->id :lucky)
                 (testing "control: with the test id, the run is listed"
@@ -272,9 +266,7 @@
                   (is (contains? (listed :lucky) run-id))))
               (testing "without a test id, a user who may read the test but not enter Data Studio is refused"
                 (is (= #{run-id} (listed :rasta :test-id test-id)))
-                (mt/user-http-request :rasta :get 403 "ee/data-test-run" :test-type "measure"))
-              (finally
-                (t2/delete! :model/DataTestRun :id run-id)))))))))
+                (mt/user-http-request :rasta :get 403 "ee/data-test-run" :test-type "measure")))))))))
 
 (deftest permissions-test
   (mt/test-driver :postgres
@@ -282,8 +274,8 @@
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                        :model/MeasureTest {test-id :id}    (body measure-id)]
-          (let [path (str "ee/measure-test/" test-id)]
-            (try
+          (mt/with-model-cleanup [:model/MeasureTest :model/DataTestRun]
+            (let [path (str "ee/measure-test/" test-id)]
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :blocked
                                                                             :perms/create-queries :no}
                 (testing "no access to the measure's table: 403 on get and on run"
@@ -293,8 +285,7 @@
                                                                             :perms/create-queries :query-builder-and-native}
                 (testing "a user who may read the measure and write native queries: get and create, but not update or delete"
                   (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))
-                  (let [created (mt/user-http-request :rasta :post 200 "ee/measure-test" (body measure-id))]
-                    (t2/delete! :model/MeasureTest :id (:id created)))
+                  (mt/user-http-request :rasta :post 200 "ee/measure-test" (body measure-id))
                   (let [before (measure-tests-state)]
                     (mt/user-http-request :rasta :put 403 path {:name "nope"})
                     (mt/user-http-request :rasta :delete 403 path)
@@ -302,8 +293,7 @@
                       (is (= before (measure-tests-state))))))
                 (mt/with-data-analyst-role! (mt/user->id :lucky)
                   (testing "a data analyst who may edit the measure and write native queries: create and update"
-                    (let [created (mt/user-http-request :lucky :post 200 "ee/measure-test" (body measure-id))]
-                      (t2/delete! :model/MeasureTest :id (:id created)))
+                    (mt/user-http-request :lucky :post 200 "ee/measure-test" (body measure-id))
                     (is (=? {:name "renamed"} (mt/user-http-request :lucky :put 200 path {:name "renamed"}))))))
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                             :perms/create-queries :query-builder}
@@ -316,9 +306,7 @@
                           before (runs)]
                       (mt/user-http-request :lucky :post 403 (str path "/run"))
                       (is (= before (runs))))
-                    (is (= test-id (:id (mt/user-http-request :lucky :get 200 path)))))))
-              (finally
-                (t2/delete! :model/DataTestRun :test_type "measure" :test_id test-id)))))))))
+                    (is (= test-id (:id (mt/user-http-request :lucky :get 200 path))))))))))))))
 
 (deftest a-run-needs-permission-to-run-the-measure-test
   (mt/test-driver :postgres
@@ -326,8 +314,8 @@
       (perms.tu/with-no-data-perms-for-all-users!
         (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                        :model/MeasureTest {test-id :id}    (assoc (body measure-id) :created_at #t "2025-01-01T00:00:00Z")]
-          (let [path (str "ee/measure-test/" test-id)]
-            (try
+          (mt/with-model-cleanup [:model/DataTestRun]
+            (let [path (str "ee/measure-test/" test-id)]
               (mt/with-data-analyst-role! (mt/user->id :lucky)
                 (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                               :perms/create-queries :no}
@@ -338,9 +326,7 @@
                 (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                               :perms/create-queries :query-builder-and-native}
                   (testing "control: with permission to run the measure, the analyst runs the test"
-                    (is (=? {:status "passed"} (mt/user-http-request :lucky :post 200 (str path "/run")))))))
-              (finally
-                (t2/delete! :model/DataTestRun :test_type "measure" :test_id test-id)))))))))
+                    (is (=? {:status "passed"} (mt/user-http-request :lucky :post 200 (str path "/run"))))))))))))))
 
 (deftest tests-of-an-archived-measure-test
   (mt/test-driver :postgres
@@ -351,12 +337,11 @@
                                                           :inputs       data-testing.test-util/google-measure-inputs
                                                           :expectations data-testing.test-util/google-measure-expectations
                                                           :created_at   #t "2025-01-01T00:00:00Z"}]
-        (let [path      (str "ee/measure-test/" test-id)
-              run-ids   (atom #{})
-              test-name (t2/select-one-fn :name :model/MeasureTest :id test-id)
-              listed    (fn [& params]
-                          (into #{} (map :id) (apply mt/user-http-request :crowberto :get 200 "ee/measure-test" params)))]
-          (try
+        (mt/with-model-cleanup [:model/DataTestRun]
+          (let [path      (str "ee/measure-test/" test-id)
+                test-name (t2/select-one-fn :name :model/MeasureTest :id test-id)
+                listed    (fn [& params]
+                            (into #{} (map :id) (apply mt/user-http-request :crowberto :get 200 "ee/measure-test" params)))]
             (t2/update! :model/Measure :id measure-id {:archived true})
             (testing "the list leaves the test out, unless asked to include archived subjects"
               (is (not (contains? (listed) test-id)))
@@ -386,15 +371,9 @@
               (is (=? {:error-code "measure-test.archived-subject"}
                       (mt/user-http-request :crowberto :put 422 path {:measure_id measure-id}))))
             (testing "a test of an archived measure can be deleted"
-              ;; Deleting the test clears `test_id` on its runs, so the cleanup below finds them by id.
-              (reset! run-ids (t2/select-pks-set :model/DataTestRun :test_type "measure" :test_id test-id))
               (t2/update! :model/MeasureTest :id test-id {:measure_id measure-id})
               (mt/user-http-request :crowberto :delete 204 path)
-              (is (not (t2/exists? :model/MeasureTest :id test-id))))
-            (finally
-              (t2/delete! :model/DataTestRun :test_type "measure" :test_id test-id)
-              (when (seq @run-ids)
-                (t2/delete! :model/DataTestRun :id [:in @run-ids])))))))))
+              (is (not (t2/exists? :model/MeasureTest :id test-id))))))))))
 
 (deftest an-edit-of-a-test-of-an-archived-measure-with-no-definition-is-refused-for-no-query-test
   (mt/test-driver :postgres
@@ -417,17 +396,17 @@
       (mt/with-temp [:model/Measure {subject-id :id} (data-testing.test-util/from-google-measure)]
         ;; Created through the model, which does not validate, so that its creation revision has no inputs. A revision is
         ;; recorded only under a current user.
-        (let [test-id     (mt/with-current-user (mt/user->id :crowberto)
-                            (:id (first (data-testing.models.measure-test/create-measure-tests! [{:measure_id   subject-id
-                                                                                                  :name         "No inputs"
-                                                                                                  :inputs       []
-                                                                                                  :expectations (mapv #(update % :type keyword) data-testing.test-util/google-measure-expectations)
-                                                                                                  :creator_id   (mt/user->id :crowberto)}]))))
-              path        (str "ee/measure-test/" test-id)
-              creation-id (->> (mt/user-http-request :crowberto :get 200 (str "revision/measure-test/" test-id))
-                               (m/find-first :is_creation)
-                               :id)]
-          (try
+        (mt/with-model-cleanup [:model/MeasureTest]
+          (let [test-id     (mt/with-current-user (mt/user->id :crowberto)
+                              (:id (first (data-testing.models.measure-test/create-measure-tests! [{:measure_id   subject-id
+                                                                                                    :name         "No inputs"
+                                                                                                    :inputs       []
+                                                                                                    :expectations (mapv #(update % :type keyword) data-testing.test-util/google-measure-expectations)
+                                                                                                    :creator_id   (mt/user->id :crowberto)}]))))
+                path        (str "ee/measure-test/" test-id)
+                creation-id (->> (mt/user-http-request :crowberto :get 200 (str "revision/measure-test/" test-id))
+                                 (m/find-first :is_creation)
+                                 :id)]
             (is (pos-int? creation-id) "premise: the test has a creation revision")
             (mt/user-http-request :crowberto :put 200 path {:inputs data-testing.test-util/google-measure-inputs})
             (testing "control: an edit back to no inputs is refused"
@@ -453,9 +432,7 @@
                           (mt/user-http-request :crowberto :put 400 path {:inputs data-testing.test-util/google-measure-inputs}))))
                 (mt/user-http-request :crowberto :post 200 "revision/revert"
                                       {:entity "measure-test" :id test-id :revision_id revision-id})
-                (is (= "No inputs" (t2/select-one-fn :name :model/MeasureTest :id test-id)))))
-            (finally
-              (t2/delete! :model/MeasureTest :id test-id))))))))
+                (is (= "No inputs" (t2/select-one-fn :name :model/MeasureTest :id test-id)))))))))))
 
 (deftest run-saved-test-test
   (mt/test-driver :postgres
@@ -464,8 +441,8 @@
       ;; `created_at` is the JVM's clock and the run's start time is the app DB's, so the test is dated in the past.
       (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/from-google-measure)
                      :model/MeasureTest {test-id :id}    (assoc (body measure-id) :created_at #t "2025-01-01T00:00:00Z")]
-        (let [path (str "ee/measure-test/" test-id "/run")]
-          (try
+        (mt/with-model-cleanup [:model/DataTestRun]
+          (let [path (str "ee/measure-test/" test-id "/run")]
             (testing "a run of a test whose expectation holds passes, and reports the expectation"
               (is (=? {:status       "passed"
                        :expectations [{:name "one person from Google" :status "passed"}]}
@@ -477,9 +454,7 @@
                                            :sql  "SELECT * FROM {{output}} WHERE result <> 2"}]})
               (is (=? {:status       "failed"
                        :expectations [{:name "two people from Google" :status "failed"}]}
-                      (mt/user-http-request :crowberto :post 200 path))))
-            (finally
-              (t2/delete! :model/DataTestRun :test_type "measure" :test_id test-id))))))))
+                      (mt/user-http-request :crowberto :post 200 path))))))))))
 
 (deftest now-test
   (mt/test-driver :postgres
@@ -553,31 +528,28 @@
                      :statements ["CALL"]
                      :message    (data-testing.test-util/unreadable-statement-message "expectation \"calls\"" "CALL")}]
         (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/from-google-measure)]
-          (mt/with-model-cleanup [:model/MeasureTest]
+          (mt/with-model-cleanup [:model/MeasureTest :model/DataTestRun]
             (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/measure-test" (body measure-id))
                   path          (str "ee/measure-test/" test-id)
                   tests-before  (t2/count :model/MeasureTest)]
-              (try
-                (testing "control: a test with an expectation that is a SELECT is saved and runs"
-                  (is (=? {:status "passed"} (mt/user-http-request :crowberto :post 200 (str path "/run")))))
-                (testing "the save refuses an expectation whose SQL is, or holds, such a statement, naming the expectation"
-                  (is (= refused
-                         (mt/user-http-request :crowberto :post 400 "ee/measure-test"
-                                               (assoc (body measure-id) :expectations (calls call)))))
-                  (is (= refused
-                         (mt/user-http-request :crowberto :post 400 "ee/measure-test"
-                                               (assoc (body measure-id)
-                                                      :expectations (calls (str "SELECT * FROM {{output}} WHERE 1 = 0; " call))))))
-                  (is (= tests-before (t2/count :model/MeasureTest))))
-                (testing "the run of a stored test with such an expectation is refused, and records no run"
-                  (mt/with-temp [:model/MeasureTest {calling :id} (assoc (body measure-id) :expectations (calls call))]
-                    (let [measure-runs #(t2/count :model/DataTestRun :test_type "measure")
-                          runs-before  (measure-runs)]
-                      (is (= refused
-                             (mt/user-http-request :crowberto :post 400 (format "ee/measure-test/%d/run" calling))))
-                      (is (= runs-before (measure-runs))))))
-                (finally
-                  (t2/delete! :model/DataTestRun :test_type "measure" :test_id test-id))))))))))
+              (testing "control: a test with an expectation that is a SELECT is saved and runs"
+                (is (=? {:status "passed"} (mt/user-http-request :crowberto :post 200 (str path "/run")))))
+              (testing "the save refuses an expectation whose SQL is, or holds, such a statement, naming the expectation"
+                (is (= refused
+                       (mt/user-http-request :crowberto :post 400 "ee/measure-test"
+                                             (assoc (body measure-id) :expectations (calls call)))))
+                (is (= refused
+                       (mt/user-http-request :crowberto :post 400 "ee/measure-test"
+                                             (assoc (body measure-id)
+                                                    :expectations (calls (str "SELECT * FROM {{output}} WHERE 1 = 0; " call))))))
+                (is (= tests-before (t2/count :model/MeasureTest))))
+              (testing "the run of a stored test with such an expectation is refused, and records no run"
+                (mt/with-temp [:model/MeasureTest {calling :id} (assoc (body measure-id) :expectations (calls call))]
+                  (let [measure-runs #(t2/count :model/DataTestRun :test_type "measure")
+                        runs-before  (measure-runs)]
+                    (is (= refused
+                           (mt/user-http-request :crowberto :post 400 (format "ee/measure-test/%d/run" calling))))
+                    (is (= runs-before (measure-runs)))))))))))))
 
 (deftest a-test-with-input-sql-that-holds-a-statement-the-parser-keeps-as-text-is-refused-test
   (mt/test-driver :postgres
@@ -588,28 +560,25 @@
                      :statements ["CALL"]
                      :message    (data-testing.test-util/unreadable-input-statement-message "public.people" "CALL")}]
         (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/from-google-measure)]
-          (mt/with-model-cleanup [:model/MeasureTest]
+          (mt/with-model-cleanup [:model/MeasureTest :model/DataTestRun]
             (let [body          (fn [sql]
                                   (assoc (body measure-id)
                                          :inputs [{:table {:schema "public" :name "people"} :format "sql" :sql sql}]))
                   {test-id :id} (mt/user-http-request :crowberto :post 200 "ee/measure-test" (body one))
                   tests-before  (t2/count :model/MeasureTest)]
-              (try
-                (testing "control: a test whose input is the rows of a SELECT is saved and runs"
-                  (is (=? {:status "passed"}
-                          (mt/user-http-request :crowberto :post 200 (format "ee/measure-test/%d/run" test-id)))))
-                (testing "the save refuses an input whose SQL holds such a statement after a SELECT, naming the input"
-                  (is (= refused (mt/user-http-request :crowberto :post 400 "ee/measure-test" (body calling))))
-                  (is (= tests-before (t2/count :model/MeasureTest))))
-                (testing "the run of a stored test with such an input is refused, and records no run"
-                  (mt/with-temp [:model/MeasureTest {stored :id} (body calling)]
-                    (let [measure-runs #(t2/count :model/DataTestRun :test_type "measure")
-                          runs-before  (measure-runs)]
-                      (is (= refused
-                             (mt/user-http-request :crowberto :post 400 (format "ee/measure-test/%d/run" stored))))
-                      (is (= runs-before (measure-runs))))))
-                (finally
-                  (t2/delete! :model/DataTestRun :test_type "measure" :test_id test-id))))))))))
+              (testing "control: a test whose input is the rows of a SELECT is saved and runs"
+                (is (=? {:status "passed"}
+                        (mt/user-http-request :crowberto :post 200 (format "ee/measure-test/%d/run" test-id)))))
+              (testing "the save refuses an input whose SQL holds such a statement after a SELECT, naming the input"
+                (is (= refused (mt/user-http-request :crowberto :post 400 "ee/measure-test" (body calling))))
+                (is (= tests-before (t2/count :model/MeasureTest))))
+              (testing "the run of a stored test with such an input is refused, and records no run"
+                (mt/with-temp [:model/MeasureTest {stored :id} (body calling)]
+                  (let [measure-runs #(t2/count :model/DataTestRun :test_type "measure")
+                        runs-before  (measure-runs)]
+                    (is (= refused
+                           (mt/user-http-request :crowberto :post 400 (format "ee/measure-test/%d/run" stored))))
+                    (is (= runs-before (measure-runs)))))))))))))
 
 (deftest measure-test-on-audit-database-table-is-forbidden-test
   (mt/test-driver :postgres
@@ -628,12 +597,9 @@
             (let [test-ids #(t2/select-pks-set :model/MeasureTest)
                   before   (test-ids)]
               (testing "control: an admin may create and run a test of a measure on the test data Database"
-                (let [created (mt/user-http-request :crowberto :post 200 "ee/measure-test" (body measure-id))]
-                  (try
-                    (mt/user-http-request :crowberto :post 200 (str "ee/measure-test/" (:id created) "/run"))
-                    (finally
-                      (t2/delete! :model/DataTestRun :test_type "measure" :test_id (:id created))
-                      (t2/delete! :model/MeasureTest :id (:id created))))))
+                (mt/with-model-cleanup [:model/MeasureTest :model/DataTestRun]
+                  (let [created (mt/user-http-request :crowberto :post 200 "ee/measure-test" (body measure-id))]
+                    (mt/user-http-request :crowberto :post 200 (str "ee/measure-test/" (:id created) "/run")))))
               (testing "an admin may not create a test of a measure on an audit Database table"
                 (mt/user-http-request :crowberto :post 403 "ee/measure-test"
                                       {:measure_id audit-measure :name "Audit" :inputs inputs :expectations expectations})
