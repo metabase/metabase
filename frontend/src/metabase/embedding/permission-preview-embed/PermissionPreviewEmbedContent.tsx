@@ -133,8 +133,14 @@ function BrowserLocation({ onChange }: { onChange: (item: string) => void }) {
 
 /** The open dashboard or question, under a Back to collections button that matches the SDK's own back button. */
 function OpenItem({ item, onBack }: { item: string; onBack: () => void }) {
+  const isDashboard = parseItem(item)?.type === "dashboard";
   const content = (
-    <Stack h="100vh" gap={0}>
+    <Stack
+      h="100vh"
+      gap={0}
+      // the Back to collections bar sits on the dashboard's own background
+      bg={isDashboard ? "var(--mb-color-bg-dashboard)" : undefined}
+    >
       <BackBar onBack={onBack} />
       <Box flex={1} mih={0}>
         <PreviewItem item={item} />
@@ -142,7 +148,7 @@ function OpenItem({ item, onBack }: { item: string; onBack: () => void }) {
     </Stack>
   );
 
-  if (parseItem(item)?.type !== "dashboard") {
+  if (!isDashboard) {
     return content;
   }
 
