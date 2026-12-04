@@ -780,13 +780,15 @@
   (update-documents! (mapv (fn [[id position]] {:id id :collection_position position}) id->position)))
 
 (mu/defn revert-document! :- :int
-  "Write the revision `snapshot` to the Document with `id` in one statement without the cascades of an update."
+  "Write the revision `snapshot` to the Document with `id`, archiving or restoring its cards when `archived` changes."
   [id        :- ms/PositiveInt
    _user-id  :- [:maybe ::lib.schema.id/user]
    snapshot  :- ::documents.schema/document.revision]
   (t2/with-transaction [_conn]
     (let [previous (documents.db/document id)
           updated  (documents.db/update-document-columns! id snapshot)]
+      (when (and previous (changed? previous snapshot :archived))
+        (set-cards-archived! [id] (boolean (:archived snapshot)) nil))
       (when previous
         (events/publish-event! :event/document-update
                                (events/update-event {id previous} [(assoc snapshot :id id)]

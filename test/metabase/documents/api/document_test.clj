@@ -1672,6 +1672,38 @@
         ;; Verify other card remains unchanged
         (is (false? (:archived (t2/select-one :model/Card :id other-card-id))))))))
 
+(deftest revert-document-archive-state-archives-and-restores-cards-test
+  (let [mp (mt/metadata-provider)]
+    (mt/with-temp [:model/Collection {coll-id :id} {}
+                   :model/Document {doc-id :id} {:name "Document with Card"
+                                                 :document (documents.test-util/text->prose-mirror-ast "Doc")
+                                                 :collection_id coll-id}
+                   :model/Card {card-id :id} {:name "Document Card"
+                                              :document_id doc-id
+                                              :collection_id coll-id
+                                              :dataset_query (lib/query mp (lib.metadata/table mp (mt/id :venues)))}]
+      (mt/with-model-cleanup [:model/Revision]
+        (mt/user-http-request :crowberto :put 200 (str "document/" doc-id)
+                              {:document (documents.test-util/cards->prose-mirror-ast [card-id])})
+        (mt/user-http-request :crowberto :put 200 (str "document/" doc-id) {:archived true})
+        (let [revision-id (fn [archived?]
+                            (:id (m/find-first #(= archived? (get-in % [:object :archived]))
+                                               (t2/select :model/Revision :model "Document" :model_id doc-id))))
+              live-id     (revision-id false)
+              archived-id (revision-id true)]
+          (testing "revert of an archived Document to a live revision restores its card"
+            (mt/user-http-request :crowberto :post 200 "revision/revert"
+                                  {:entity "document" :id doc-id :revision_id live-id})
+            (is (= {:document false :card false}
+                   {:document (t2/select-one-fn :archived :model/Document :id doc-id)
+                    :card     (t2/select-one-fn :archived :model/Card :id card-id)})))
+          (testing "revert of a live Document to an archived revision archives its card"
+            (mt/user-http-request :crowberto :post 200 "revision/revert"
+                                  {:entity "document" :id doc-id :revision_id archived-id})
+            (is (= {:document true :card true}
+                   {:document (t2/select-one-fn :archived :model/Document :id doc-id)
+                    :card     (t2/select-one-fn :archived :model/Card :id card-id)}))))))))
+
 (deftest document-archive-permissions-test
   (testing "Document archiving permission requirements"
     (mt/with-non-admin-groups-no-root-collection-perms
