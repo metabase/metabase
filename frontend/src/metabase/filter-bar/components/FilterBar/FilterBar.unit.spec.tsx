@@ -10,7 +10,6 @@ import {
 } from "__support__/filter-bar";
 import {
   act,
-  getConfig,
   renderWithProviders,
   screen,
   waitFor,

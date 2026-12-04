@@ -1,8 +1,8 @@
 import { match } from "ts-pattern";
 
 import type {
+  ExternalEditorProps,
   FilterBarAdapter,
-  FilterEditorProps,
   FilterParts,
   PillContent,
   ValueKind,
@@ -84,10 +84,10 @@ const toPill = (
     : { type: "opaque", displayName, icon: "filter" };
 };
 
-const renderFilterEditor = (
+const renderExternalEditor = (
   query: Lib.Query,
   stageIndex: number,
-  { onChange, onClose, ...props }: FilterEditorProps<Lib.FilterClause>,
+  { onChange, onClose, ...props }: ExternalEditorProps<Lib.FilterClause>,
 ) => {
   const handleChange = (filter: Lib.Filterable) =>
     onChange(toFilterClause(query, stageIndex, filter));
@@ -125,8 +125,8 @@ export const createQueryAdapter = (
       toFilter: (parts) => toFilter(query, stageIndex, parts),
       toPill: (filter) => toPill(query, stageIndex, filter),
       formatValues: ({ values }) => values.map(String).join(", "),
-      renderFilterEditor: (props) =>
-        renderFilterEditor(query, stageIndex, props),
+      renderExternalEditor: (props) =>
+        renderExternalEditor(query, stageIndex, props),
     }),
   };
 };
