@@ -391,7 +391,7 @@
            (testing desc
              (doseq [[endpoint user path body] [["POST /api/action/:id/execute" :rasta (execute-path action)
                                                  {:parameters params}]
-                                                ["POST /api/action/test" :crowberto "action/test"
+                                                ["POST /api/ee/http-action/test" :crowberto "ee/http-action/test"
                                                  {:action_id (:id action) :parameters params}]]]
                (testing endpoint
                  (let [response (mt/user-http-request user :post 400 path body)]
@@ -528,8 +528,8 @@
                  (call! :lucky 200 action))))))))))
 
 (deftest retry-after-at-least-one-test
-  (doseq [[tier handle] [["per call" (actions-rest.api/http-action-throttle-handle)]
-                         ["upstream budget" (actions.http/upstream-budget-handle)]]]
+  (doseq [[tier handle] [["per call" (http-actions.api/http-action-throttle-handle)]
+                         ["upstream budget" (http-actions.impl/upstream-budget-handle)]]]
     (testing (str tier ": in the last half second of its wait, the 429 still says to wait at least 1 s")
       (do-with-http-action!
        (request-discount) approved
