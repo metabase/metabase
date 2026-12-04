@@ -20,6 +20,7 @@
    [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.notebook-helpers :as lib.tu.notebook]
    [metabase.permissions.data-permissions :as data-perms]
@@ -1772,7 +1773,12 @@
         (data-perms/set-database-permission! group (mt/id) :perms/create-queries :query-builder)
         (let [row-count (fn [user]
                           (mt/with-test-user user
-                            (ffirst (mt/rows (qp/process-query (mt/mbql-query venues {:aggregation [[:count]]}))))))]
+                            (let [mp (mt/metadata-provider)]
+                              (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                  (lib/aggregate (lib/count))
+                                  qp/process-query
+                                  mt/rows
+                                  ffirst))))]
           (testing "sandboxed user first"
             (lib-be/with-metadata-provider-cache
               (is (= 10 (row-count :rasta)))
@@ -2106,7 +2112,7 @@
                                 {:id 2003 :name "name" :base-type :type/Text :table-id 200}]})
           base     (lib/query mp (lib.metadata/table mp 100))
           customer (lib.metadata/field mp 1001)
-          project  #(#'sandboxing/project-only-columns-from-original-table mp % 100)
+          project  #(#'sandboxing/project-only-columns-from-original-table mp % {:table_id 100})
           returned #(mapv (juxt :id :name) (lib/returned-columns %))]
       (testing "a joined column named like a column of the sandboxed table"
         (let [query (-> base
@@ -2309,10 +2315,11 @@
                (attr-remapping->parameter mp {"cat" "a"} ["cat" [:variable [:field (mt/id :venues :latitude) nil]]]))))))))
 
 (deftest ^:parallel attr-remapping-target-with-options-test
-  (testing "A remapping target whose field ref carries options is still coerced to the field's type"
+  (testing "A remapping target whose field ref carries options is coerced to the type in the Field metadata"
     (let [attr-remapping->parameter #'sandboxing/attr-remapping->parameter
-          mp                        (mt/metadata-provider)
-          target                    [:variable [:field (mt/id :venues :price) {:base-type :type/Integer}]]]
+          mp                        meta/metadata-provider
+          ;; the ref's stale :base-type must lose to the Field's :type/Integer
+          target                    [:variable [:field (meta/id :venues :price) {:base-type :type/Text}]]]
       (is (= {:type :number/=, :value [50]}
              (select-keys (attr-remapping->parameter mp {"cat" "50"} ["cat" target]) [:type :value])))
       (testing "and an attribute that cannot be coerced still throws instead of becoming a text filter"
