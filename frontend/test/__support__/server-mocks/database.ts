@@ -16,8 +16,11 @@ import type {
 import { PERMISSION_ERROR } from "./constants";
 import { setupTableEndpoints } from "./table";
 
-export function setupGetDatabaseEndpoint(db: Database) {
-  fetchMock.get(`path:/api/database/${db.id}`, db);
+export function setupGetDatabaseEndpoint(
+  db: Database,
+  { delay }: { delay?: number } = {},
+) {
+  fetchMock.get(`path:/api/database/${db.id}`, db, { delay });
 }
 
 export function setupDatabaseEndpoints(db: Database) {

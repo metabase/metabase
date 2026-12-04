@@ -44,6 +44,13 @@ export function setupTableEndpoints(
   table.fields?.forEach((field) => setupFieldEndpoints({ ...field, table }));
 }
 
+export function setupGetTableEndpoint(
+  table: Table,
+  { delay }: { delay?: number } = {},
+) {
+  fetchMock.get(`path:/api/table/${table.id}`, table, { delay });
+}
+
 export function setupTableQueryMetadataEndpoint(table: Table) {
   fetchMock.get(`path:/api/table/${table.id}/query_metadata`, table);
 }

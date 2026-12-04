@@ -47,3 +47,28 @@ export function setupListUnreferencedGraphNodesEndpoint(
 export function setupDependencyGraphEndpoint(response: DependencyGraph) {
   fetchMock.get("path:/api/ee/dependencies/graph", response);
 }
+
+/**
+ * Answers the graph request of each entity with its graph, and any other
+ * entity with a 404. The route is named "dependency-graph".
+ */
+export function setupDependencyGraphsEndpoint(
+  graphs: {
+    entity: Pick<DependencyNode, "id" | "type">;
+    graph: DependencyGraph;
+  }[],
+) {
+  fetchMock.get(
+    "path:/api/ee/dependencies/graph",
+    (call) => {
+      const params = new URL(call.url).searchParams;
+      const match = graphs.find(
+        ({ entity }) =>
+          String(entity.id) === params.get("id") &&
+          entity.type === params.get("type"),
+      );
+      return match?.graph ?? { status: 404 };
+    },
+    { name: "dependency-graph" },
+  );
+}
