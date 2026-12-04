@@ -12,7 +12,7 @@ import type { MockResponse } from "./types";
 
 export function setupDashcardQueryEndpoints(
   dashboardId: DashboardId,
-  dashcard: StoreDashcard,
+  dashcard: Pick<StoreDashcard, "id" | "card_id">,
   // A promise holds the response until the test resolves it
   dataset: MockResponse<Dataset> | Promise<Dataset>,
   { delay }: { delay?: number } = {},

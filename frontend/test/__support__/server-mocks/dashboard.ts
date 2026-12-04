@@ -68,6 +68,12 @@ type DashboardStoreOpts = {
    * request body. It replaces the default merge.
    */
   updateDashboard?: (storedDashboard: Dashboard, body: object) => Dashboard;
+  /**
+   * Builds the dashboard that GET and PUT answer with from the stored
+   * dashboard, such as one with values that other requests change. By
+   * default, they answer with the stored dashboard.
+   */
+  serveDashboard?: (storedDashboard: Dashboard) => Dashboard;
 };
 
 /**
@@ -81,7 +87,11 @@ type DashboardStoreOpts = {
  */
 export function setupDashboardStoreEndpoints(
   dashboard: Dashboard,
-  { cards, updateDashboard }: DashboardStoreOpts = {},
+  {
+    cards,
+    updateDashboard,
+    serveDashboard = (storedDashboard) => storedDashboard,
+  }: DashboardStoreOpts = {},
 ) {
   let storedDashboard = dashboard;
   const mergeDashboard = (
@@ -99,9 +109,11 @@ export function setupDashboardStoreEndpoints(
     return Object.assign({}, current, fields, { dashcards });
   };
   const updateRouteName = `dashboard-store-${dashboard.id}-put`;
-  fetchMock.get(`path:/api/dashboard/${dashboard.id}`, () => storedDashboard, {
-    name: `dashboard-store-${dashboard.id}-get`,
-  });
+  fetchMock.get(
+    `path:/api/dashboard/${dashboard.id}`,
+    () => serveDashboard(storedDashboard),
+    { name: `dashboard-store-${dashboard.id}-get` },
+  );
   fetchMock.put(
     `path:/api/dashboard/${dashboard.id}`,
     (call) => {
@@ -111,7 +123,7 @@ export function setupDashboardStoreEndpoints(
         updateDashboard != null
           ? updateDashboard(storedDashboard, fields)
           : mergeDashboard(storedDashboard, fields);
-      return storedDashboard;
+      return serveDashboard(storedDashboard);
     },
     { name: updateRouteName },
   );
@@ -236,16 +248,19 @@ export function setupDashboardParameterValuesEndpoint({
   parameterId,
   parameterValues,
   basePath = "/api/dashboard",
+  delay,
 }: {
   dashboardId: DashboardId;
   parameterId?: ParameterId;
   parameterValues: ParameterValues;
+  delay?: number;
 } & DashboardParameterBasePathOpts) {
   fetchMock.get(
     parameterId != null
       ? `path:${basePath}/${dashboardId}/params/${parameterId}/values`
       : `express:${basePath}/${dashboardId}/params/:parameterId/values`,
     parameterValues,
+    { delay },
   );
 }
 
