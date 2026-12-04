@@ -27,12 +27,14 @@ jobs:
       filters: e2e_all
 
   e2e-matrix-builder:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ needs.gate.outputs.run == 'true' }}
     uses: ./.github/workflows/e2e-matrix-builder.yml
     with:
       chunks: 50
       test-plan-artifact-id: ${{ inputs.test-plan-artifact-id }}
+      # Every shard of the e2e-tests job below runs on this runner.
+      runner: ${{ fromJSON(needs.runners.outputs.map)['e2e-tests'] }}
 
   e2e-snapshots:
     name: Generate E2E snapshots
