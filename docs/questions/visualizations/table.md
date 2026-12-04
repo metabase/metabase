@@ -165,25 +165,27 @@ To make records easier to read, you can click on an entity key column (either a 
 
 ## Column formatting options
 
-To format the display of any column in a table, click on the column heading and choose the `Formatting` option (you can also get there by clicking on the gear on any column when in the `Columns` tab of the visualization settings).
+To format the display of any column in a table, click on the column heading and choose the **Formatting** option. You can also get there by clicking the three-dot menu (**...**) next to any column in the **Columns** tab of the visualization settings.
 
 ![Column formatting](../images/column-header-formatting.png)
 
-The options you see will differ depending on the type of column you're viewing:
+The options you see will differ depending on the type of column you're viewing. For number, currency, duration, and date options, see [Formatting values on a chart](./visualization-settings/formatting.md). Tables also have the following options.
 
-## Text formatting options
-
-### Title
+### Column title
 
 You can rename the column.
 
 ### Alignment
 
-You can display the text on the left, right, or in the middle (i.e., centered) of the column.
+You can display the values on the left, right, or in the middle (i.e., centered) of the column.
+
+### Show a mini bar chart
+
+For number columns, this option displays a small horizontal bar next to each number in this column to show its size relative to the other values in the column.
 
 ### Wrap text
 
-You can toggle text wrapping, which is useful for columns with long text values like comments.
+For text columns, you can toggle text wrapping, which is useful for columns with long text values like comments.
 
 ### Display as text, link, or image
 
@@ -194,6 +196,8 @@ You can display a column as:
 - Email link
 - [Image](#display-url-as-an-image)
 - Choose automatically (Metabase guesses based on the values).
+
+The options depend on the column's [semantic type](../../data-modeling/metadata/semantic-types.md).
 
 #### Display text as a link
 
@@ -214,106 +218,6 @@ https://www.example.com/widget
 #### Display URL as an image
 
 If you select image, and the text is a link to an image asset, Metabase will display the image in the table cell.
-
-## Date formatting options
-
-Date formatting options include the same options as [Text formatting](#text-formatting-options), as well as:
-
-### Alignment
-
-You can display the date on the left, right, or in the middle (i.e., centered) of the column.
-
-### Date style
-
-Styles include:
-
-- April 1, 2024
-- 1 April 2024
-- Monday, April 1, 2024
-- 4/1/2024
-- 1/4/2024
-- 2024/4/1
-
-### Abbreviate days and months
-
-If you select a date style that includes words, this toggle will abbreviate them. For example:
-
-- Unabbreviated: Monday, April 1, 2024
-- Abbreviated: Mon, Apr 1, 2024
-
-### Show the time
-
-This option determines whether Metabase includes the time along with the date.
-
-- Off
-- HH:MM
-- HH:MM:SS
-- HH:MM:SS:MS
-
-### Time style
-
-You can choose either 12-hour clock style, or 24-hour clock style.
-
-- 5:24 PM (12-hour clock)
-- 17:24 (24-hour clock)
-
-## Number formatting options
-
-### Show a mini bar chart
-
-This option displays a small horizontal bar next to each number in this column to show its size relative to the other values in the column.
-
-### Format
-
-Number formats are shown as examples of how the same value would look, using the column's separator style and currency symbol:
-
-- `1.23` (number)
-- `123%` (percent)
-- `$1.23` (currency)
-- `1.23e+0` (scientific)
-
-### Separator style
-
-Gives you various options for how commas and periods are used to separate the number.
-
-- 100,000.00
-- 100 000,00
-- 100.000,00
-- 100000.00
-- 100'000.00
-
-### Number of decimal places
-
-Forces the number to be displayed with exactly this many decimal places (from 0 to 20). Clear the field to go back to the default.
-
-### Multiply by a number
-
-Multiplies each number in this column by whatever you type here. Just don't type an emoji here; there is a nontrivial chance that it will manifest a temporal vortex.
-
-### Add a prefix/suffix
-
-Lets you put a symbol, word, or whatever before or after each cell's value.
-
-## Currency formatting options
-
-Currency columns have all the same options as [numbers](#number-formatting-options), plus the following:
-
-### Unit of Currency
-
-Lets you change the unit of currency from whatever the system default is.
-
-### Currency label style
-
-Choose how to display the currency label. For example, for Canadian dollars:
-
-- **Symbol**: `CA$`
-- **Local symbol**: `$`
-- **Code**: `CAD`
-- **Name**: `Canadian dollars`
-
-### Where to display the unit of currency
-
-Lets you toggle between showing the currency label in the column heading or in every cell in the column.
 
 ## Conditional table formatting
 

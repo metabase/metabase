@@ -97,7 +97,7 @@ On line charts and scatterplots, you can turn on **Unpin from zero** to start th
 
 ![The same scatterplot of products by price and average rating, colored by category. With Unpin from zero off, the dots sit in a band near the top of the chart. With it on, they spread out.](../../images/axes-y-axis-unpin-from-zero.png)
 
-**Unpin from zero** is only available for lines and scatterplots. If any series on the chart is displayed as bars or areas, Metabase hides the option, because bars and areas need to start at zero to show their size accurately. The option is also hidden when **Auto y-axis range** is off or the chart is stacked.
+**Unpin from zero** is only available for lines and scatterplots. If any series on the chart is displayed as bars or areas, Metabase hides the option, because bars and areas need to start at zero to show their size accurately. The option is also hidden when **Auto y-axis range** is off or the chart is [stacked](./series.md#stack-rows-bars-or-areas).
 
 Scatterplots are unpinned from zero by default.
 
@@ -149,13 +149,13 @@ When [**Split y-axis when necessary**](#split-y-axis-when-necessary) axes settin
 - The series have different [semantic types](../../../data-modeling/metadata/semantic-types.md), like a count of products and an average price, because things like count and price can't be compared on the same scale.
 - The series' columns are formatted differently, like an average order total formatted as currency next to a plain count of orders. See [Formatting values](./formatting.md).
 
-When the chart has only one series (even if the series has breakouts), and when you turn on **Stack series**, because each series gets its own panel and y-axis.
+When the chart has only one series (even if the series has breakouts), and when you turn on [Stack series](./series.md#put-each-series-in-its-own-panel), because each series gets its own panel and y-axis.
 
 ### Choose the axis for each series
 
-To put a series on a specific axis (left or right), use the series setting on the **Data** tab in visualization settings. See [series settings](./series.md#y-axis-position).
+To put a series on a specific axis (left or right), use the series setting on the **Data** tab in visualization settings. See [Choose Y-axis for the series](./series.md#choose-y-axis-for-the-series).
 
-You can force Metabase to add a second axis even when **Split y-axis when necessary** is off, and none of the [conditions for automatic splitting](#let-metabase-split-axes-automatically) apply - just use the [series settings](./series.md#y-axis-position) to put at least one series on the **Right** axis.
+You can force Metabase to add a second axis even when **Split y-axis when necessary** is off, and none of the [conditions for automatic splitting](#let-metabase-split-axes-automatically) apply - just use the [series settings](./series.md#choose-y-axis-for-the-series) to put at least one series on the **Right** axis.
 
 ### Label both of y-axes
 

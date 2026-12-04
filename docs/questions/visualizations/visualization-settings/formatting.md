@@ -53,7 +53,7 @@ The options you see depend on the column's [data and semantic types](../../../da
 
 ### Formatting follows the column across the chart
 
-On a chart, the formatting you set for a column applies everywhere the chart shows that column's values, like axis labels, tooltips, and values on data points.
+On a chart, the formatting you set for a column applies everywhere the chart shows that column's values, like axis labels, tooltips, and [values on data points](./series.md#show-values-on-data-points).
 
 ### Some charts apply formatting in their own way
 

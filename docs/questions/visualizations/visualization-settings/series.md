@@ -1,5 +1,5 @@
 ---
-title: Series sand display settings
+title: Series and display settings
 summary: Rename, recolor, reorder, and hide the series on a chart, change a series' display type, and style lines and bars.
 ---
 
@@ -55,7 +55,7 @@ In the **Data** tab, click the three-dot menu (**...**) next to a series, then s
 
 ![A bar chart by month with three series: Signups as cyan bars, Trials as a purple area that crosses the bars, and Visits as a blue line above both, with the series menu for Visits open and Display type set to Line](../../images/series-display-type.png)
 
-The display type isn't available when the chart is stacked. To mix display types, set **Stacking** to **Don't stack**, or use [Stack series](../line-bar-and-area-charts.md#stack-series) to put each series in its own panel.
+The display type isn't available when the chart is stacked. To mix display types, set **Stacking** to **Don't stack**, or use [Stack series](#put-each-series-in-its-own-panel) to put each series in its own panel.
 
 To see all the options for a series, click the three-dot menu (**...**) next to the series in the **Data** tab.
 
@@ -137,7 +137,7 @@ A few charts handle values differently:
 
 - On 100% stacked charts where every series is an area, you can't show values.
 - On row charts, you can't show values when the chart is stacked to 100%. The formatting option is called **Value labels formatting**, and it only has **Compact** and **Full**.
-- Box plots have their own value options. See [Box plots](../box-plot.md).
+- Box plots have their own value options. See [Box plots](../box-plot.md#show-values).
 
 ### Show or hide values for one series
 
@@ -153,4 +153,4 @@ Every series on a row chart displays as bars, and all series share one value axi
 
 ## Series on box plots
 
-A box plot draws every series as boxes, so you can't change a series' display type or set line options. On box plots, you can rename, recolor, reorder, and hide series, set each series' [Y-axis position](#y-axis-position), and [turn off values](#show-values-for-this-series) for a series.
+A box plot draws every series as boxes, so you can't change a series' display type or set line options. On box plots, you can rename, recolor, reorder, and hide series, set each series' [Y-axis position](#choose-y-axis-for-the-series), and [turn off values](#show-or-hide-values-for-one-series) for a series. For the box plot's own value options, see [Box plots](../box-plot.md#show-values).

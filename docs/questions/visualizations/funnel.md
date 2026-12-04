@@ -77,7 +77,7 @@ If you have more than two columns in your query results, you can select which co
 
 You can reorder funnel steps by dragging and dropping, or hide a step by clicking on the **Eye** icon on the step card.
 
-To edit the formatting of the metric, click on **Three dots** next to the metric. The formatting will only apply to the _metric itself_, but _not_ to the percentage values that compare each step's metric to the first step (which currently you can't format).
+To edit the [formatting](./visualization-settings/formatting.md) of the metric, click on **Three dots** next to the metric. The formatting will only apply to the _metric itself_, but _not_ to the percentage values that compare each step's metric to the first step. See [Metabase doesn't format the percentages it calculates](./visualization-settings/formatting.md#metabase-doesnt-format-the-percentages-it-calculates).
 
 ## Limitations and alternatives
 

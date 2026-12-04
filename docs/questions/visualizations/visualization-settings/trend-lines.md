@@ -69,7 +69,7 @@ To hide or configure trend lines for each individual series:
    - **Show trend line for this series**: Turn this off to hide the trend line for this series only.
    - **Trend line color** and **Trend line style**: Change how this series' trend line looks.
 
-See [Series settings](./series.md).
+See [Series and display settings](./series.md).
 
 ## Trend lines in subscriptions and alerts
 
