@@ -41,7 +41,11 @@ export function GettingStartedTab() {
   return (
     <>
       {canAddData && (
-        <SidebarLink icon="add_data" onClick={handleAddDataClick}>
+        <SidebarLink
+          icon="add_data"
+          onClick={handleAddDataClick}
+          data-testid="main-navbar-add-your-data-button"
+        >
           {t`Add your data`}
         </SidebarLink>
       )}
@@ -50,6 +54,7 @@ export function GettingStartedTab() {
         url={Urls.gettingStarted()}
         isSelected={selectedItems.nonEntity?.url === Urls.gettingStarted()}
         onClick={() => trackOnboardingChecklistOpened()}
+        data-testid="main-navbar-how-to-use-link"
       >
         {/* eslint-disable-next-line metabase/no-literal-metabase-strings -- We only show this to non-whitelabelled instances */}
         {t`How to use Metabase`}

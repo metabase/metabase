@@ -35,6 +35,7 @@ export * from "./e2e-embedding-sdk-assertion-helpers";
 export * from "./e2e-explorations-helpers";
 export * from "./e2e-filter-helpers";
 export * from "./e2e-ldap-helpers";
+export * from "./e2e-main-navbar-helpers";
 export * from "./e2e-metabot-helpers";
 export * from "./e2e-metaplow-helpers";
 export * from "./e2e-metric-page-helpers";

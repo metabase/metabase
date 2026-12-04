@@ -8,6 +8,16 @@ import { getNavbarTabElementId } from "../utils";
 
 import S from "./NavbarTabList.module.css";
 
+const TAB_TEST_IDS: Record<NavbarTabId, string> = {
+  "getting-started": "main-navbar-getting-started-tab",
+  "official-collections": "main-navbar-official-collections-tab",
+  collections: "main-navbar-collections-tab",
+  "external-collections": "main-navbar-external-collections-tab",
+  "data-apps": "main-navbar-data-apps-tab",
+  data: "main-navbar-data-tab",
+  bookmarks: "main-navbar-bookmarks-tab",
+};
+
 type NavbarTabListProps = {
   tabs: NavbarTab[];
   selectedTabId: NavbarTabId;
@@ -50,6 +60,7 @@ function NavbarTabButton({ tab, isSelected, onSelect }: NavbarTabButtonProps) {
       className={S.tab}
       role="tab"
       id={getNavbarTabElementId(tab.id)}
+      data-testid={TAB_TEST_IDS[tab.id]}
       aria-selected={isSelected}
       aria-controls={NAVBAR_TAB_PANEL_ID}
       bg={isSelected ? "core-brand" : undefined}

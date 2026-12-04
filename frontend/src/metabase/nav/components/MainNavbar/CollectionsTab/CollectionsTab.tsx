@@ -82,7 +82,11 @@ export function CollectionsTab() {
   return (
     <>
       {canCreateCollection && (
-        <SidebarLink icon="add" onClick={handleNewCollectionClick}>
+        <SidebarLink
+          icon="add"
+          onClick={handleNewCollectionClick}
+          data-testid="main-navbar-new-collection-button"
+        >
           {t`New collection`}
         </SidebarLink>
       )}

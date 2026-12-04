@@ -95,6 +95,7 @@ function NavbarTabs() {
         <Box
           role="tabpanel"
           id={NAVBAR_TAB_PANEL_ID}
+          data-testid="main-navbar-tab-panel"
           aria-labelledby={getNavbarTabElementId(selectedTabId)}
           mt="md"
           mb="lg"

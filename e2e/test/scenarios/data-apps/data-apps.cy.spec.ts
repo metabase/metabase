@@ -105,7 +105,8 @@ describe("scenarios > data apps", { tags: ["@external", "@actions"] }, () => {
     cy.log("a member of the group opens the app and uses it");
     cy.signInAsNormalUser();
     cy.visit("/");
-    H.navigationSidebar()
+    H.MainNavbar.DataApps.open();
+    H.MainNavbar.tabPanel()
       .findByRole("link", { name: new RegExp(`${APP_NAME}$`) })
       .invoke("removeAttr", "target")
       .click();

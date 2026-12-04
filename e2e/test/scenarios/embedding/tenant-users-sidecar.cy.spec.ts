@@ -174,7 +174,8 @@ describe("scenarios > sidecar > tenant users", () => {
 
     cy.log("admins see the synced collection icon");
     cy.visit("/");
-    H.navigationSidebar()
+    H.MainNavbar.ExternalCollections.open();
+    H.MainNavbar.tabPanel()
       .findByText("Shared tenant collection 1")
       .closest("li")
       .icon("synced_collection")

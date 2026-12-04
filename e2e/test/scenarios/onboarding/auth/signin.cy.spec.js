@@ -64,7 +64,8 @@ describe("scenarios > auth > signin", () => {
   it("should redirect to an unsaved question after login", () => {
     cy.signInAsAdmin();
     cy.visit("/");
-    H.browseDatabases().click();
+    H.MainNavbar.Data.open();
+    H.MainNavbar.Data.databasesLink().click();
     cy.findByRole("heading", { name: "Sample Database" }).click();
     cy.findByRole("heading", { name: "Orders" }).click();
     cy.wait("@dataset");

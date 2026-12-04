@@ -49,9 +49,7 @@ describe("Remote Sync", () => {
       );
 
       cy.visit("/");
-      H.navigationSidebar()
-        .findByRole("link", { name: /Test Synced Collection/ })
-        .click();
+      H.goToSyncedCollection("Test Synced Collection");
       H.collectionTable().findByText(REMOTE_QUESTION_NAME).should("exist");
 
       H.pushChanges();

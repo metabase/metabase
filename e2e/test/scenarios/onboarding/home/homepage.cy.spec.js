@@ -520,7 +520,7 @@ describe("scenarios > home > custom homepage", () => {
       H.dashboardHeader().findByText("Orders in a dashboard");
 
       cy.log("Ensure that internal state was updated");
-      H.navigationSidebar().findByText("Home").click();
+      cy.findByTestId("main-logo-link").click();
       H.dashboardHeader().findByText("Orders in a dashboard");
 
       cy.findByTestId("undo-list")
@@ -570,10 +570,7 @@ describe("scenarios > home > custom homepage", () => {
           cy.wait(["@getCollection"]);
 
           // Navigate to home
-          H.openNavigationSidebar();
-          H.navigationSidebar().within(() => {
-            cy.findByText("Home").click();
-          });
+          cy.findByTestId("main-logo-link").click();
           H.main().within(() => {
             cy.findByText("We're a little lost...").should("not.exist");
             cy.findByText("Customize").should("be.visible");
@@ -598,7 +595,6 @@ describe("scenarios > home > custom homepage", () => {
         .should("have.length", 0);
 
       cy.findByTestId("main-logo-link").click().click();
-      H.navigationSidebar().findByText("Home").click().click();
 
       H.main()
         .findByText(/Something.s gone wrong/)

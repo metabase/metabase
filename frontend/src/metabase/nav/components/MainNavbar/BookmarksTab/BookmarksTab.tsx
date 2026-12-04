@@ -211,7 +211,7 @@ export function BookmarksTab() {
         items={bookmarkIds ?? []}
         strategy={verticalListSortingStrategy}
       >
-        <ul ref={listRef}>
+        <ul ref={listRef} data-testid="main-navbar-bookmark-list">
           {orderedBookmarks.map((bookmark, index) => (
             <BookmarkItem
               bookmark={bookmark}

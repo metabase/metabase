@@ -475,7 +475,8 @@ function popoverByIndex(index: number) {
 }
 
 function librarySidebarSection() {
-  return H.navigationSidebar().findByRole("section", { name: "Library" });
+  H.MainNavbar.Data.open();
+  return H.MainNavbar.Data.library();
 }
 
 function assertQueryPermissionError() {

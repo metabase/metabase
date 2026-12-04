@@ -90,7 +90,10 @@ describe("scenarios > metrics > metric page", () => {
     H.MetricPage.aboutTab().click();
     H.MetricPage.moreMenu().click();
     H.popover().findByTextEnsureVisible("Bookmark").click();
-    H.navigationSidebar().findByText("Orders count").should("be.visible");
+    H.MainNavbar.Bookmarks.open();
+    H.MainNavbar.Bookmarks.list()
+      .findByText("Orders count")
+      .should("be.visible");
 
     cy.log("duplicate via more menu");
     H.MetricPage.moreMenu().click();

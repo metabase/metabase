@@ -24,7 +24,7 @@ export function TrashTree() {
   }
 
   return (
-    <SidebarSection>
+    <SidebarSection data-testid="main-navbar-trash">
       <CollectionTree collections={collections} />
     </SidebarSection>
   );

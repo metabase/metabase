@@ -35,17 +35,13 @@ describe("scenarios > organization > bookmarks", () => {
       });
 
       H.openNavigationSidebar();
-      H.navigationSidebar().within(() => {
-        H.getSidebarSectionTitle(/Bookmarks/);
-        cy.findByText("Orders");
-      });
+      H.MainNavbar.Bookmarks.open();
+      H.MainNavbar.Bookmarks.list().findByText("Orders");
 
       // Rename bookmarked question
       cy.findByTestId("saved-question-header-title").click().type(" 2").blur();
 
-      H.navigationSidebar().within(() => {
-        cy.findByText("Orders 2");
-      });
+      H.MainNavbar.Bookmarks.list().findByText("Orders 2");
 
       cy.log("Turn the question into a model");
       H.openQuestionActions();
@@ -59,11 +55,7 @@ describe("scenarios > organization > bookmarks", () => {
       H.undoToastList().icon("close").click();
 
       H.openNavigationSidebar();
-      H.navigationSidebar().within(() => {
-        cy.findByRole("section", { name: "Bookmarks" })
-          .icon("model")
-          .should("exist");
-      });
+      H.MainNavbar.Bookmarks.list().icon("model").should("exist");
 
       cy.log("Turn the model back into a question");
       H.openQuestionActions();
@@ -72,11 +64,7 @@ describe("scenarios > organization > bookmarks", () => {
 
       H.openNavigationSidebar();
       cy.log("Should not find bookmark");
-      H.navigationSidebar().within(() => {
-        cy.findByRole("section", { name: "Bookmarks" })
-          .icon("model")
-          .should("not.exist");
-      });
+      H.MainNavbar.Bookmarks.list().icon("model").should("not.exist");
 
       // Remove bookmark
       toggleQuestionBookmarkStatus({ wasSelected: true });
@@ -89,10 +77,8 @@ describe("scenarios > organization > bookmarks", () => {
         1,
       );
 
-      H.navigationSidebar().within(() => {
-        H.getSidebarSectionTitle(/Bookmarks/).should("not.exist");
-        cy.findByText("Orders 2").should("not.exist");
-      });
+      H.MainNavbar.Bookmarks.tab().should("not.exist");
+      H.MainNavbar.get().findByText("Orders 2").should("not.exist");
     });
   });
 
@@ -115,8 +101,7 @@ describe("scenarios > organization > bookmarks", () => {
           H.visitCollection("root");
           verifyBookmarksOrder(["Question 1", "Question 2"]);
 
-          H.navigationSidebar()
-            .findByRole("section", { name: "Bookmarks" })
+          H.MainNavbar.Bookmarks.list()
             .findByText("Question 2")
             .as("dragElement");
           H.moveDnDKitElementByAlias("@dragElement", { vertical: -100 });
@@ -156,18 +141,15 @@ describe("scenarios > organization > bookmarks", () => {
       H.visitCollection("root");
 
       // Verify bookmark appears in sidebar
-      H.navigationSidebar()
-        .findByRole("section", { name: "Bookmarks" })
-        .should("contain", questionName);
+      H.MainNavbar.Bookmarks.open();
+      H.MainNavbar.Bookmarks.list().should("contain", questionName);
 
       // Archive the collection
       H.openCollectionItemMenu(collectionName);
       H.popover().findByTextEnsureVisible("Move to trash").click();
 
       // The bookmarked question should be removed from bookmarks
-      H.navigationSidebar()
-        .findByRole("section", { name: "Bookmarks" })
-        .should("not.exist");
+      H.MainNavbar.Bookmarks.tab().should("not.exist");
 
       // Restore the collection
       cy.visit("/trash");
@@ -175,9 +157,8 @@ describe("scenarios > organization > bookmarks", () => {
       H.popover().findByTextEnsureVisible("Restore").click();
 
       // The bookmarked question should reappear in bookmarks
-      H.navigationSidebar()
-        .findByRole("section", { name: "Bookmarks" })
-        .should("contain", questionName);
+      H.MainNavbar.Bookmarks.open();
+      H.MainNavbar.Bookmarks.list().should("contain", questionName);
     });
   });
 });
@@ -202,13 +183,12 @@ function createQuestionIds(names: string[]): Cypress.Chainable<number[]> {
 }
 
 function verifyBookmarksOrder(expectedOrder: string[]) {
-  H.navigationSidebar()
-    .findByRole("section", { name: "Bookmarks" })
-    .within(() => {
-      cy.get("li")
-        .should("have.length", expectedOrder.length)
-        .each((bookmark, index) => {
-          cy.wrap(bookmark).should("contain", expectedOrder[index]);
-        });
-    });
+  H.MainNavbar.Bookmarks.open();
+  H.MainNavbar.Bookmarks.list().within(() => {
+    cy.get("li")
+      .should("have.length", expectedOrder.length)
+      .each((bookmark, index) => {
+        cy.wrap(bookmark).should("contain", expectedOrder[index]);
+      });
+  });
 }

@@ -22,11 +22,8 @@ describe("better onboarding via sidebar", { tags: "@external" }, () => {
 
     it("should track the button click from the 'Getting Started' section", () => {
       cy.visit("/");
-      H.navigationSidebar()
-        .findByRole("tab", { name: /^Getting Started/i })
-        .findByLabelText("Add your data")
-        .should("be.visible")
-        .click();
+      H.MainNavbar.GettingStarted.open();
+      H.MainNavbar.GettingStarted.addDataButton().should("be.visible").click();
       addDataModal().should("be.visible");
       H.expectUnstructuredSnowplowEvent({
         event: "data_add_modal_opened",
@@ -134,15 +131,11 @@ describe("Add data modal", () => {
     });
 
     cy.visit("/");
-    H.navigationSidebar().within(() => {
-      cy.findByText("Home").should("be.visible");
-      cy.findByText(/Getting Started/i).should("not.exist");
+    H.MainNavbar.tabPanel().should("be.visible");
+    H.MainNavbar.GettingStarted.tab().should("not.exist");
 
-      cy.log("Adding data from the 'Data' section should work");
-      cy.findByRole("section", { name: "Data" })
-        .findByLabelText("Add data")
-        .click();
-    });
+    cy.log("Adding data from the 'Data' tab should work");
+    openAddDataModalFromSidebar();
 
     addDataModal().should("be.visible");
   });
@@ -211,18 +204,16 @@ describe("Add data modal", () => {
       cy.signInAsNormalUser();
       H.visitFullAppEmbeddingUrl({ url: "/", qs: {} });
 
-      H.navigationSidebar().within(() => {
-        cy.findByText("Home").should("be.visible");
-        cy.log("Make sure we don't display the 'Getting Started' section");
-        cy.findByText(/Getting Started/i).should("not.exist");
-        cy.findByText("Add your data").should("not.exist");
+      H.MainNavbar.tabPanel().should("be.visible");
+      cy.log("Make sure we don't display the 'Getting Started' tab");
+      H.MainNavbar.GettingStarted.tab().should("not.exist");
 
-        cy.log(
-          "Make sure we don't display the 'Add data' button in the 'Data' section",
-        );
-        cy.findByText(/^Data$/i).should("be.visible");
-        cy.findByLabelText("Add data").should("not.exist");
-      });
+      cy.log(
+        "Make sure we don't display the 'Add data' button in the 'Data' tab",
+      );
+      H.MainNavbar.Data.open();
+      H.MainNavbar.Data.databasesLink().should("be.visible");
+      H.MainNavbar.Data.addDataButton().should("not.exist");
     });
   });
 
@@ -244,11 +235,7 @@ describe("Add data modal", () => {
       cy.wait("@enableUploads");
 
       H.goToMainApp();
-      H.navigationSidebar()
-        .findByRole("section", { name: "Data" })
-        .findByLabelText("Add data")
-        .should("be.visible")
-        .click();
+      openAddDataModalFromSidebar();
 
       openTab("CSV");
       addDataModal().within(() => {
@@ -379,21 +366,19 @@ describe("Add data modal", () => {
     it("should be hidden for non-admins without upload permissions", () => {
       cy.signInAsNormalUser();
       cy.visit("/");
-      cy.findByRole("section", { name: "Data" }).within(() => {
-        cy.findByLabelText("Add data").should("not.exist");
-      });
+      H.MainNavbar.Data.open();
+      H.MainNavbar.Data.databasesLink().should("be.visible");
+      H.MainNavbar.Data.addDataButton().should("not.exist");
     });
   });
 });
 
 const addDataModal = () => cy.findByRole("dialog", { name: "Add data" });
 
-const openAddDataModalFromSidebar = () =>
-  H.navigationSidebar()
-    .findByRole("section", { name: "Data" })
-    .findByLabelText("Add data")
-    .should("be.visible")
-    .click();
+const openAddDataModalFromSidebar = () => {
+  H.MainNavbar.Data.open();
+  H.MainNavbar.Data.addDataButton().should("be.visible").click();
+};
 
 const getTab = (tab: string) =>
   addDataModal().findAllByRole("tab").filter(`:contains(${tab})`);

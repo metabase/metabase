@@ -34,8 +34,9 @@ describe("scenarios > navigation > navbar", () => {
       });
 
       H.openNavigationSidebar();
-      H.assertNavigationSidebarItemSelected(/Third collection/);
-      H.assertNavigationSidebarBookmarkSelected(questionName);
+      assertCollectionSelected(/Third collection/);
+      H.MainNavbar.Bookmarks.open();
+      assertBookmarkSelected(questionName, "true");
 
       H.newButton().click();
       H.popover()
@@ -45,8 +46,9 @@ describe("scenarios > navigation > navbar", () => {
       H.navigationSidebar().should("not.be.visible");
 
       H.openNavigationSidebar();
-      H.assertNavigationSidebarItemSelected(/Third collection/, "false");
-      H.assertNavigationSidebarBookmarkSelected(questionName, "false");
+      assertBookmarkSelected(questionName, "false");
+      H.MainNavbar.Collections.open();
+      assertNoCollectionSelected();
 
       cy.visit("/collection/root");
       H.navigationSidebar().should("be.visible");
@@ -188,4 +190,22 @@ function assertBreadcrumbIsTruncated(name) {
     .findByText(name)
     .should("be.visible")
     .and(($element) => H.assertIsEllipsified($element[0]));
+}
+
+function assertCollectionSelected(name) {
+  H.MainNavbar.tabPanel()
+    .findByRole("treeitem", { name })
+    .should("have.attr", "aria-selected", "true");
+}
+
+function assertNoCollectionSelected() {
+  H.MainNavbar.tabPanel()
+    .findAllByRole("treeitem", { selected: true })
+    .should("not.exist");
+}
+
+function assertBookmarkSelected(name, value) {
+  H.MainNavbar.Bookmarks.list()
+    .findByRole("listitem", { name })
+    .should("have.attr", "aria-selected", value);
 }

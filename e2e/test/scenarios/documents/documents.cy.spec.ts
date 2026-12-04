@@ -93,10 +93,8 @@ describe("documents", () => {
       triggered_from: "collection_list",
     });
 
-    H.navigationSidebar()
-      .findByRole("section", { name: "Bookmarks" })
-      .findByText("Test Document")
-      .click();
+    H.MainNavbar.Bookmarks.open();
+    H.MainNavbar.Bookmarks.list().findByText("Test Document").click();
 
     cy.location("pathname").should("equal", "/document/1-test-document");
     H.documentContent().should("contain.text", "This is a paragraph");
@@ -119,7 +117,8 @@ describe("documents", () => {
     H.entityPickerModal().findByRole("button", { name: "Select" }).click();
     H.modal().findByRole("button", { name: "Duplicate" }).click();
     H.openNavigationSidebar();
-    H.navigationSidebar().findByText("Your personal collection").click();
+    H.MainNavbar.Collections.open();
+    H.MainNavbar.tabPanel().findByText("Your personal collection").click();
 
     cy.findByTestId("collection-table")
       .findByText("Test Document - Duplicate")
@@ -133,14 +132,14 @@ describe("documents", () => {
     H.documentContent().should("contain.text", "This is a paragraph");
 
     H.openNavigationSidebar();
-    H.navigationSidebar().findByText("Our analytics").click();
+    H.MainNavbar.tabPanel().findByText("Our analytics").click();
 
     H.openCollectionItemMenu("Test Document");
 
     H.popover().findByText("Move to trash").click();
 
     // Force the click since this is hidden behind a toast notification
-    H.navigationSidebar().findByText("Trash").click({ force: true });
+    H.MainNavbar.trash().findByText("Trash").click({ force: true });
     H.getUnpinnedSection().findByText("Test Document").should("exist").click();
     cy.findByTestId("archive-banner").should("be.visible");
   });

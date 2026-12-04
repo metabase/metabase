@@ -354,7 +354,7 @@ describe("scenarios > organization > entity picker", () => {
       cy.visit("/");
 
       // New Collection Flow
-      H.startNewCollectionFromSidebar();
+      H.MainNavbar.Collections.newCollectionButton().click();
       cy.findByTestId("new-collection-modal")
         .findByLabelText(/Collection it's saved in/)
         .click();
@@ -390,7 +390,7 @@ describe("scenarios > organization > entity picker", () => {
       cy.visit("/");
 
       H.openNavigationSidebar();
-      H.startNewCollectionFromSidebar();
+      H.MainNavbar.Collections.newCollectionButton().click();
       cy.findByTestId("new-collection-modal")
         .findByLabelText(/Collection it's saved in/)
         .click();

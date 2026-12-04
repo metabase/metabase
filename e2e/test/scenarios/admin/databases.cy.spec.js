@@ -499,9 +499,8 @@ describe("scenarios > admin > databases > sample database", () => {
     H.goToMainApp();
 
     cy.wait("@loadDatabases");
-    cy.findByTestId("main-navbar-root").within(() => {
-      cy.findByLabelText("Browse databases").should("not.exist");
-    });
+    H.MainNavbar.Data.open();
+    H.MainNavbar.Data.databasesLink().should("not.exist");
 
     cy.visit("/admin/databases");
     cy.findByTestId("database-list").within(() => {
@@ -516,10 +515,8 @@ describe("scenarios > admin > databases > sample database", () => {
     H.goToMainApp();
 
     cy.wait("@loadDatabases");
-    cy.findByTestId("main-navbar-root").within(() => {
-      cy.findByLabelText("Browse databases").should("exist");
-      cy.findByLabelText("Browse databases").click();
-    });
+    H.MainNavbar.Data.open();
+    H.MainNavbar.Data.databasesLink().click();
 
     cy.findByTestId("database-browser").within(() => {
       cy.findByText("Sample Database").should("exist");
