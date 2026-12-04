@@ -1,4 +1,3 @@
-import { skipToken } from "@reduxjs/toolkit/query/react";
 import {
   createContext,
   useCallback,
@@ -146,18 +145,11 @@ export function useNotificationConfig(): NotificationConfigValue {
   );
 }
 
-type UseNotificationConfigStateOpts = {
-  /** Skip loading the recipients and channels, for users who can't change the config. */
-  skip?: boolean;
-};
-
 /**
  * Creates the notification config state. Should be called once in the modal
  * and provided to children via NotificationConfigProvider.
  */
-export function useNotificationConfigState({
-  skip = false,
-}: UseNotificationConfigStateOpts = {}): NotificationConfigValue {
+export function useNotificationConfigState(): NotificationConfigValue {
   const savedEmailRecipients = useSetting("security-center-email-recipients");
   const savedSlackChannel = useSetting("security-center-slack-channel");
 
@@ -168,12 +160,8 @@ export function useNotificationConfigState({
 
   const [config, setConfig] = useState<NotificationConfig>(initialConfig);
 
-  const { data: userRecipients } = useListUserRecipientsQuery(
-    skip ? skipToken : undefined,
-  );
-  const { data: channelInfo } = useGetChannelInfoQuery(
-    skip ? skipToken : undefined,
-  );
+  const { data: userRecipients } = useListUserRecipientsQuery();
+  const { data: channelInfo } = useGetChannelInfoQuery();
   const [updateSettings] = useUpdateSettingsMutation();
 
   const users: User[] = useMemo(

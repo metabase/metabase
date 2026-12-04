@@ -35,6 +35,7 @@ function setup(
     initialRoute = "/",
     isError = false,
     isAdmin = true,
+    mockNotificationConfig = isAdmin,
     notificationsConfigured = true,
   }: {
     lastCheckedAt?: string | null;
@@ -43,6 +44,7 @@ function setup(
     initialRoute?: string;
     isError?: boolean;
     isAdmin?: boolean;
+    mockNotificationConfig?: boolean;
     notificationsConfigured?: boolean;
   } = {},
 ) {
@@ -57,11 +59,10 @@ function setup(
     acknowledgeAdvisories: mockAcknowledgeAll,
   });
 
-  // The real notification hook runs for non-admins, to show that it loads nothing.
   renderPage({
     initialRoute,
     isAdmin,
-    mockNotificationConfig: isAdmin,
+    mockNotificationConfig,
     notificationsConfigured,
   });
 }
@@ -85,11 +86,27 @@ function renderPage({
     slack: { configured: false },
   });
 
-  if (!mockNotificationConfig) {
-    renderAdvisoriesPage({ initialRoute, isAdmin });
-    return;
+  if (mockNotificationConfig) {
+    mockNotificationConfigState();
   }
 
+  renderWithProviders(<Route path="*" element={<AdvisoriesPage />} />, {
+    withRouter: true,
+    withUndos: true,
+    initialRoute,
+    storeInitialState: {
+      currentUser: createMockUser({
+        is_superuser: isAdmin,
+        permissions: { can_access_monitoring: !isAdmin },
+      }),
+      settings: createMockSettingsState({
+        version: createMockVersion({ tag: "v0.59.3" }),
+      }),
+    },
+  });
+}
+
+function mockNotificationConfigState() {
   jest.spyOn(notificationHook, "useNotificationConfigState").mockReturnValue({
     config: {
       email: {
@@ -109,28 +126,6 @@ function renderPage({
     toggleSlack: jest.fn(),
     save: jest.fn(),
     resetConfig: jest.fn(),
-  });
-
-  renderAdvisoriesPage({ initialRoute, isAdmin });
-}
-
-function renderAdvisoriesPage({
-  initialRoute,
-  isAdmin,
-}: Required<Pick<RenderPageOpts, "initialRoute" | "isAdmin">>) {
-  renderWithProviders(<Route path="*" element={<AdvisoriesPage />} />, {
-    withRouter: true,
-    withUndos: true,
-    initialRoute,
-    storeInitialState: {
-      currentUser: createMockUser({
-        is_superuser: isAdmin,
-        permissions: { can_access_monitoring: !isAdmin },
-      }),
-      settings: createMockSettingsState({
-        version: createMockVersion({ tag: "v0.59.3" }),
-      }),
-    },
   });
 }
 
@@ -867,19 +862,8 @@ describe("AdvisoriesPage", () => {
 
     describe("for an admin", () => {
       it("has loaded the notification recipients and channels by the time the advisories show", async () => {
-        jest.spyOn(advisoriesHook, "useSecurityAdvisories").mockReturnValue({
-          data: advisories,
-          lastCheckedAt: null,
-          lastSyncAttemptedAt: null,
-          lastSyncError: null,
-          isLoading: false,
-          isError: false,
-          acknowledgeAdvisory: mockAcknowledge,
-          acknowledgeAdvisories: mockAcknowledgeAll,
-        });
         setupUserRecipientsEndpoint({ users: [] });
-        renderPage({
-          isAdmin: true,
+        setup(advisories, {
           mockNotificationConfig: false,
           notificationsConfigured: false,
         });
