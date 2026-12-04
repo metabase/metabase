@@ -28,7 +28,7 @@ import {
 import { setBasename } from "metabase/utils/basename";
 import { type Deferred, defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
-import type { PermissionDebugAnswer } from "metabase-types/api";
+import type { PermissionDebugAnswer, User } from "metabase-types/api";
 import {
   createMockCard,
   createMockDatabase,
@@ -1102,6 +1102,23 @@ describe("PreviewAccessPage", () => {
 
       await userEvent.click(screen.getByText("Tina Tenant"));
       expect(router.location.search).toBe("?item=question%2F13&user=3");
+    });
+
+    it("shows the frame's loading state, never the empty state, while it looks up the user it names", async () => {
+      const userResponse = defer<User>();
+      fetchMock.get("path:/api/user/2", userResponse.promise);
+      setup({ initialRoute: `${PAGE_PATH}?user=2` });
+
+      expect(await screen.findByText("Loading…")).toBeInTheDocument();
+      expect(
+        screen.queryByText("Select a user or group to see what they can open"),
+      ).not.toBeInTheDocument();
+
+      userResponse.resolve(USERS[0]);
+      await getFrame("Sandy Sales");
+      expect(
+        screen.queryByText("Select a user or group to see what they can open"),
+      ).not.toBeInTheDocument();
     });
 
     it("guard: opens All collections when the item it names isn't one the frame can open", async () => {

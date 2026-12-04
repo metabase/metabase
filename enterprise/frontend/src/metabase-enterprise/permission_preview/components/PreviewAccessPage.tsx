@@ -55,7 +55,7 @@ export function PreviewAccessPage() {
   const [link] = useState(() =>
     getTargetLink(new URLSearchParams(location.search)),
   );
-  const linkedTarget = useLinkedTarget(link);
+  const { linkedTarget, isLinkLoading } = useLinkedTarget(link);
   const [pickedTarget, setPickedTarget] = useState<PreviewTarget | null>(null);
   const target = pickedTarget ?? linkedTarget;
   const [attributes, setAttributes] = useState<Record<string, string>>(() =>
@@ -109,6 +109,10 @@ export function PreviewAccessPage() {
                 attributes={attributes}
                 onApplyAttribute={handleApplyAttribute}
               />
+            ) : isLinkLoading ? (
+              <Box flex={1} pos="relative">
+                <FrameLoading text={t`Loading…`} />
+              </Box>
             ) : (
               <PermissionsEditorEmptyState
                 icon="eye"
@@ -123,33 +127,38 @@ export function PreviewAccessPage() {
 }
 
 /** The user or group the page's URL names, or `null` while it loads and when it names no one who can be previewed. */
-function useLinkedTarget(link: TargetLink | null): PreviewTarget | null {
+function useLinkedTarget(link: TargetLink | null): {
+  linkedTarget: PreviewTarget | null;
+  isLinkLoading: boolean;
+} {
   const hasTenants = useSetting("use-tenants");
-  const { data: user } = useGetUserQuery(
+  const { data: user, isLoading: isUserLoading } = useGetUserQuery(
     link?.kind === "user" ? link.id : skipToken,
   );
-  const { data: tenants } = useListTenantsQuery(
+  const { data: tenants, isLoading: areTenantsLoading } = useListTenantsQuery(
     { status: "active" },
     { skip: link?.kind !== "user" || !hasTenants },
   );
-  const { data: groups } = useListPermissionsGroupsQuery(
-    {},
-    { skip: link?.kind !== "group" },
-  );
+  const { data: groups, isLoading: areGroupsLoading } =
+    useListPermissionsGroupsQuery({}, { skip: link?.kind !== "group" });
+  const isLinkLoading = isUserLoading || areTenantsLoading || areGroupsLoading;
 
   if (link?.kind === "user" && user) {
     const tenantNames = new Map(
       tenants?.data.map((tenant) => [tenant.id, tenant.name]),
     );
-    return user.is_active && isPreviewable(user, tenantNames)
-      ? { kind: "user", user }
-      : null;
+    const isUserPreviewable =
+      user.is_active && isPreviewable(user, tenantNames);
+    return {
+      linkedTarget: isUserPreviewable ? { kind: "user", user } : null,
+      isLinkLoading,
+    };
   }
   const group = groups?.find((group) => group.id === link?.id);
   if (link?.kind === "group" && group && isPreviewableGroup(group)) {
-    return { kind: "group", group };
+    return { linkedTarget: { kind: "group", group }, isLinkLoading };
   }
-  return null;
+  return { linkedTarget: null, isLinkLoading };
 }
 
 function isSameTarget(first: PreviewTarget, second: PreviewTarget) {
@@ -359,21 +368,9 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
             />
           )}
           {isLoading && (
-            <Flex
-              pos="absolute"
-              inset={0}
-              direction="column"
-              align="center"
-              justify="center"
-              gap="md"
-              bg="background_page-primary"
-              style={{ zIndex: 1 }}
-            >
-              <Loader />
-              <Text c="text-secondary">
-                {session ? t`Loading ${name}'s view…` : t`Loading…`}
-              </Text>
-            </Flex>
+            <FrameLoading
+              text={session ? t`Loading ${name}'s view…` : t`Loading…`}
+            />
           )}
         </Box>
       </Flex>
@@ -390,5 +387,23 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
         />
       )}
     </>
+  );
+}
+
+function FrameLoading({ text }: { text: string }) {
+  return (
+    <Flex
+      pos="absolute"
+      inset={0}
+      direction="column"
+      align="center"
+      justify="center"
+      gap="md"
+      bg="background_page-primary"
+      style={{ zIndex: 1 }}
+    >
+      <Loader />
+      <Text c="text-secondary">{text}</Text>
+    </Flex>
   );
 }
