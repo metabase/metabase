@@ -836,6 +836,36 @@
     (testing "Results from an engine without the scorer have no Library attribute"
       (is (not (str/includes? (xml-for [{:name :text, :score 1}]) "is_in_library="))))))
 
+(deftest search-tool-library-membership-test
+  (mt/with-test-user :crowberto
+    (mt/with-premium-features #{:library :official-collections}
+      (search.tu/with-appdb-search-if-available-without-fallback
+        (mt/with-temp [:model/Collection {library-id :id}  {:type collection/library-metrics-collection-type}
+                       :model/Collection {official-id :id} {:authority_level "official"}]
+          (mt/with-model-cleanup [:model/Card]
+            (let [mp (mt/metadata-provider)
+                  metric {:type                   :metric
+                          :creator_id             api/*current-user-id*
+                          :database_id            (mt/id)
+                          :display                :scalar
+                          :visualization_settings {}
+                          :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                      (lib/aggregate (lib/count)))}
+                  [library-metric official-metric]
+                  (card/create-cards! [(assoc metric :name "MembershipScope Cedar" :collection_id library-id)
+                                       (assoc metric :name "MembershipScope Maple" :collection_id official-id)])
+                  result (invoke-search [#'search/search-tool] {:keyword_queries ["MembershipScope"]
+                                                                :entity_types    ["metric"]})
+                  data (get-in result [:structured-output :data])
+                  flags-by-id (into {}
+                                    (map (juxt :id #(select-keys % [:in_library :curated :official])))
+                                    data)]
+              (is (= {(:id library-metric)  {:in_library true, :curated true, :official false}
+                      (:id official-metric) {:in_library false, :curated true, :official true}}
+                     flags-by-id))
+              (is (str/includes? (:output result) "name=\"MembershipScope Cedar\" is_curated=\"true\" is_in_library=\"true\""))
+              (is (str/includes? (:output result) "name=\"MembershipScope Maple\" is_curated=\"true\" is_in_library=\"false\"")))))))))
+
 (deftest ^:parallel postprocess-search-result-test-2
   (testing "model (dataset) result postprocessing"
     (let [result {:model "dataset"
