@@ -121,7 +121,8 @@
                                                                  :calculate-available-models? false
                                                                  :enabled-transform-source-types (transforms.gating/enabled-source-types)})]
                                 [(count (:data results)) (call-count)]))))]
-            (search/init-index!)
+            (search.tu/with-sync-search-indexing
+              (search/init-index!))
             (counted small)
             (counted large)
             (let [[small-rows small-calls] (counted small)

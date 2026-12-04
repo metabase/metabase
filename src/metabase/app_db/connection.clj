@@ -153,6 +153,25 @@
     :h2       :h2
     :mysql    :mysql))
 
+(defn gated-data-source
+  "Wrap `data-source` so opening a connection takes the current application database's read lock.
+  Use this for auxiliary pools over the raw data source so snapshot restores block them too."
+  ^javax.sql.DataSource [^javax.sql.DataSource data-source]
+  (let [^ReentrantReadWriteLock lock (.lock (current-application-db))]
+    (reify javax.sql.DataSource
+      (getConnection [_]
+        (try
+          (.. lock readLock lock)
+          (.getConnection data-source)
+          (finally
+            (.. lock readLock unlock))))
+      (getConnection [_ user password]
+        (try
+          (.. lock readLock lock)
+          (.getConnection data-source user password)
+          (finally
+            (.. lock readLock unlock)))))))
+
 (defn data-source
   "Get a data source for the application DB, derived from environment variables. Usually this should be a pooled data
   source (i.e. a c3p0 pool) -- but in test situations it might not be."
@@ -675,6 +694,13 @@
         (when outermost?
           (end-callbacks! callbacks committed?))
         result))))
+
+(defn do-with-independent-connection-transaction
+  "Run `f` as a top-level transaction on `connection`, isolated from any ambient transaction.
+  App-db transaction nesting is thread-local; without this isolation, Toucan treats the new connection as a
+  nested savepoint and does not commit it independently."
+  [^java.sql.Connection connection f]
+  (call-outside-transaction #(t2.conn/do-with-transaction connection {} f)))
 
 ;;;; Unshared connections
 ;;;;

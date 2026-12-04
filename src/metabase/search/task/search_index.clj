@@ -3,8 +3,6 @@
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.schedule.simple :as simple]
    [clojurewerkz.quartzite.triggers :as triggers]
-   [metabase.app-db.cluster-lock :as cluster-lock]
-   [metabase.app-db.core :as mdb]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as ingestion]
@@ -20,7 +18,6 @@
 
 (def ^:private init-stem "metabase.task.search-index.init")
 (def ^:private reindex-stem "metabase.task.search-index.reindex")
-(def ^:private cluster-lock-name ::search-index-lock)
 
 (def init-job-key
   "Key used to define and trigger a job that ensures there is an active index."
@@ -32,22 +29,12 @@
 
 ;; We define the job bodies outside the defrecord, so that we can redefine them live from the REPL
 
-(defn- do-with-index-lock [thunk]
-  (if (= :mysql (mdb/db-type))
-    ;; MySQL index DDL commits implicitly, so keep the cluster lock on a separate connection.
-    ;; A rebuild then holds three app DB connections at once: the lock's, the transaction that streams source rows, and
-    ;; the one that writes batches. With a pool smaller than that, the rebuild times out waiting for a connection.
-    (cluster-lock/with-detached-cluster-lock {:lock cluster-lock-name}
-      (thunk))
-    (cluster-lock/with-cluster-lock cluster-lock-name
-      (thunk))))
-
 (defn init!
   "Create a new index, if necessary"
   []
   (when (search/supports-index?)
     (tracing/with-span :search "search.task.init" {}
-      (do-with-index-lock #(search/init-index! {:force-reset? false, :re-populate? false})))))
+      (search/init-index! {:force-reset? false, :re-populate? false}))))
 
 (task/defjob SearchIndexReindex
   "Populate a new Search Index"
@@ -55,7 +42,7 @@
    :concurrent? false
    :worktree-scope :main}
   [_ctx]
-  (do-with-index-lock #(search/reindex! {:async? false})))
+  (search/reindex! {:async? false}))
 
 (task/defjob SearchIndexInit
   "Ensure indexes exist for the active engines"

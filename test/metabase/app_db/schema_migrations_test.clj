@@ -5878,3 +5878,21 @@
           (migrate! :down 64)
           (is (not-any? #(contains? (message) %) columns))
           (is (true? (:finished (message)))))))))
+
+(deftest create-search-index-lease-table-test
+  (testing "search reindexes get a granular renewable lease table"
+    (impl/test-migrations ["r428su" "cw6hb9"] [migrate!]
+      (migrate!)
+      (let [row {:engine          "appdb"
+                 :version         "test-version"
+                 :lang_code       "en"
+                 :owner           (str (random-uuid))
+                 :acquired_at     :%now
+                 :last_renewed_at :%now
+                 :expires_at      :%now}]
+        (is (= 1 (t2/insert! :search_index_lease row)))
+        (is (thrown? Exception (t2/insert! :search_index_lease (assoc row :owner (str (random-uuid)))))
+            "engine/version/locale is unique")
+        (is (= (select-keys row [:engine :version :lang_code])
+               (some-> (t2/select-one :search_index_lease)
+                       (select-keys [:engine :version :lang_code]))))))))
