@@ -646,40 +646,34 @@
                     (mapv present-card))]
     (list-result :database-models models query-params)))
 
-(defn- curated-table-schemas
-  "The schemas of the Database with `db-id` that hold at least one curated active Table the current user can read.
-   Readable first, then curated, so the listing reveals nothing about a Table the user cannot read."
-  [db-id]
-  (let [tables  (mi/readable (metabot.db/active-tables-for-database db-id))
-        curated (curation/curated-ids (map (fn [{:keys [id]}] ["table" id]) tables))]
-    (into #{}
-          (comp (filter (fn [{:keys [id]}] (contains? curated ["table" id])))
-                (keep :schema))
-          tables)))
+(defn- curated-tables [tables]
+  (let [table-key (fn [table] ["table" (:id table)])
+        curated   (curation/curated-ids (map table-key tables))]
+    (filterv #(contains? curated (table-key %)) tables)))
 
 (defn- fetch-database-schemas [id-str query-params]
   (let [db-id   (parse-long id-str)
         _       (warehouses/get-database db-id)
-        rows    (metabot.db/active-schemas-for-database db-id)
-        schemas (->> (cond->> (keep :schema rows)
-                       (shared/curated-only?) (filter (curated-table-schemas db-id)))
-                     (mapv (fn [s]
-                             {:type        "schema"
-                              :name        s
-                              :database_id db-id
-                              :uri         (llm-shape/metabase-uri :database db-id "schemas" s "tables")})))]
+        tables  (cond-> (mi/readable (metabot.db/active-table-schema-rows db-id))
+                  (shared/curated-only?) curated-tables)
+        schemas (into []
+                      (comp (keep :schema)
+                            (distinct)
+                            (map (fn [schema]
+                                   {:type        "schema"
+                                    :name        schema
+                                    :database_id db-id
+                                    :uri         (llm-shape/metabase-uri :database db-id "schemas" schema "tables")})))
+                      tables)]
     (list-result :database-schemas schemas query-params)))
 
 (defn- fetch-database-schema-tables [id-str schema-name query-params]
   (let [db-id  (parse-long id-str)
         _      (warehouses/get-database db-id)
-        rows   (metabot.db/active-tables-in-schema db-id schema-name)
-        _      (when-not (seq rows)
-                 (missing-schema! {:database-id db-id :schema schema-name}))
-        tables (->> rows
-                    mi/readable
-                    (mapv present-table))]
-    (list-result :database-schema-tables tables query-params)))
+        tables (mi/readable (metabot.db/active-tables-in-schema db-id schema-name))]
+    (when-not (seq tables)
+      (missing-schema! {:database-id db-id, :schema schema-name}))
+    (list-result :database-schema-tables (mapv present-table tables) query-params)))
 
 ;; ----- Collection drill-down -----
 

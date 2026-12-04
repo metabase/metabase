@@ -1956,6 +1956,24 @@
           (is (str/includes? output (str "uri=\"metabase://table/" pub-id "\"")))
           (is (not (str/includes? output "PRIV-TABLE"))))))))
 
+(deftest read-database-schema-permissions-test
+  (mt/with-temp [:model/Database {db-id :id} {}
+                 :model/Table {public-id :id} {:db_id db-id, :schema "PUBLIC", :name "t1", :active true}
+                 :model/Table _ {:db_id db-id, :schema "PUBLIC", :name "t2", :active true}
+                 :model/Table _ {:db_id db-id, :schema "PRIVATE", :name "t3", :active true}]
+    (let [group       (perms-group/all-users)
+          schemas-uri (llm-shape/metabase-uri :database db-id "schemas")
+          public-uri  (llm-shape/metabase-uri :database db-id "schemas" "PUBLIC" "tables")
+          private-uri (llm-shape/metabase-uri :database db-id "schemas" "PRIVATE" "tables")]
+      (perms/set-database-permission! group db-id :perms/create-queries :no)
+      (perms/set-database-permission! group db-id :perms/view-data :unrestricted)
+      (perms/set-table-permission! group public-id :perms/create-queries :query-builder)
+      (mt/with-current-user (mt/user->id :rasta)
+        (is (=? [{:content {:structured-output {:total 1, :items [{:name "PUBLIC", :uri public-uri}]}}}
+                 {:content {:structured-output {:total 1, :items [{:id public-id}]}}}
+                 {:error #"(?s)Schema \"PRIVATE\" was not found.*"}]
+                (:resources (read-uris {:uris [schemas-uri public-uri private-uri]}))))))))
+
 (deftest read-database-schema-tables-with-slash-in-schema-name-test
   (testing "schema names containing '/' (which Postgres/Snowflake/etc. allow) survive URI round-trip"
     (mt/with-current-user (mt/user->id :crowberto)
