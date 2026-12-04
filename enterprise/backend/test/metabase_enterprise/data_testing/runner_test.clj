@@ -744,3 +744,22 @@
         (testing "a number followed by an alias, which SQLGlot cannot parse, is refused as unparseable"
           (is (=? {:error-type ::data-testing.errors/unparseable-source}
                   (refusal "SELECT 0o17 AS id FROM public.people" "SELECT * FROM {{output}} WHERE 1 = 0"))))))))
+
+(deftest h2-databases-do-not-support-data-tests-test
+  ;; A data test runs its SQL outside the H2 driver's own checks of native SQL, so the H2 driver must not offer
+  ;; `:transforms/testing`.
+  (testing "a data test whose subject is on an H2 database is refused as an unsupported driver"
+    (mt/test-driver :h2
+      (mt/with-temp [:model/Card card {:dataset_query (let [mp (mt/metadata-provider)]
+                                                        (lib/query mp (lib.metadata/table mp (mt/id :people))))}]
+        (let [definition {:inputs       [(data-testing.test-util/people-rows-input "ID")]
+                          :expectations [{:type :empty :name "none" :sql "SELECT * FROM PEOPLE WHERE 1 = 0"}]}
+              refusal    (data-testing.test-util/refusal
+                          #(mt/with-test-user :crowberto
+                             (data-testing.runner/validate-test :card card definition))
+                          :driver)]
+          (is (= {:error-type ::data-testing.errors/unsupported-driver
+                  :message    "This database (h2) does not support tests."
+                  :driver     :h2}
+                 refusal))
+          (is (= 422 (data-testing.errors/status-code (:error-type refusal)))))))))
