@@ -30,6 +30,7 @@ import {
   Tooltip,
 } from "metabase/ui";
 import { isWithinIframe } from "metabase/utils/iframe";
+import type { SearchRequest } from "metabase-types/api";
 
 import S from "../components/BrowseContainer.module.css";
 
@@ -254,12 +255,6 @@ function useFilteredModels(modelFilters: ModelFilterSettings) {
 function cleanModelFilters(
   modelFilters: ModelFilterSettings,
   hasCuratedModels: boolean,
-) {
-  const filters = { ...modelFilters };
-  if (!hasCuratedModels || !filters.curated) {
-    // we cannot pass false or undefined to the backend
-    // delete the key instead
-    delete filters.curated;
-  }
-  return filters;
+): Pick<SearchRequest, "curated"> {
+  return hasCuratedModels && modelFilters.curated ? { curated: true } : {};
 }

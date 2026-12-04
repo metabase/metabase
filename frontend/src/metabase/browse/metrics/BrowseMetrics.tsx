@@ -28,6 +28,7 @@ import {
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { isWithinIframe } from "metabase/utils/iframe";
+import type { SearchRequest } from "metabase-types/api";
 
 import S from "../components/BrowseContainer.module.css";
 
@@ -252,12 +253,6 @@ function useFilteredMetrics(metricFilters: MetricFilterSettings) {
 function cleanMetricFilters(
   metricFilters: MetricFilterSettings,
   hasCuratedMetrics: boolean,
-) {
-  const filters = { ...metricFilters };
-  if (!hasCuratedMetrics || !filters.curated) {
-    // we cannot pass false or undefined to the backend
-    // delete the key instead
-    delete filters.curated;
-  }
-  return filters;
+): Pick<SearchRequest, "curated"> {
+  return hasCuratedMetrics && metricFilters.curated ? { curated: true } : {};
 }

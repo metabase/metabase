@@ -24,6 +24,9 @@ export function getFiltersFromLocation(
     if (query.curated === undefined && query.verified !== undefined) {
       query.curated = query.verified;
     }
+    if (query.curated === "false") {
+      delete query.curated;
+    }
     return _.pick(query, Object.values(SearchFilterKeys));
   }
   return {};

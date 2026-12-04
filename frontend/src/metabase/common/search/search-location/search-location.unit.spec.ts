@@ -93,6 +93,17 @@ describe("curated search URL compatibility", () => {
       pathname: "/search",
       search: "?verified=true&curated=false",
     });
-    expect(getFiltersFromLocation(location)).toEqual({ curated: "false" });
+    expect(getFiltersFromLocation(location)).toEqual({});
   });
+
+  it.each(["curated=false", "verified=false"])(
+    "omits the disabled filter from %s",
+    (search) => {
+      const location = createMockLocation({
+        pathname: "/search",
+        search: `?${search}`,
+      });
+      expect(getFiltersFromLocation(location)).toEqual({});
+    },
+  );
 });
