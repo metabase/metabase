@@ -4,7 +4,6 @@
    [metabase.actions-rest.db :as actions-rest.db]
    [metabase.actions.core :as actions]
    [metabase.actions.models :as actions.models]
-   [metabase.actions.providers :as actions.providers]
    [metabase.actions.schema :as actions.schema]
    [metabase.analytics.core :as analytics]
    [metabase.api-scope.data-app :as api-scope]
@@ -56,14 +55,6 @@
   (public-sharing.validation/check-public-sharing-enabled)
   (actions-rest.db/public-actions))
 
-(api.macros/defendpoint :get "/template" :- [:sequential ::actions.schema/provider]
-  "The providers of the templates that HTTP actions of type `http_action_provider` use, each with its secret and env
-  slots and its templates. Superusers only, with the data apps feature that HTTP actions need."
-  []
-  (api/check-superuser)
-  (actions/check-enabled)
-  (actions.providers/all))
-
 (api.macros/defendpoint :get "/:action-id" :- ::actions.schema/action
   "Fetch an Action. An HTTP action, which only superusers read, comes with its `status`. A data app never reads one,
   whose definition names the hosts, secrets and env values it uses."
@@ -80,8 +71,9 @@
       (when (data-apps/data-app-request? request)
         (api/throw-403))
       (actions/check-enabled))
-    (cond-> action
-      (actions/http-type? action) (assoc :status (actions/status action)))))
+    (if (actions/http-type? action)
+      (first (actions/with-statuses [action]))
+      action)))
 
 (api.macros/defendpoint :delete "/:action-id" :- ::api/generic-204-no-content
   "Delete an Action."
