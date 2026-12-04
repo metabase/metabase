@@ -79,7 +79,7 @@
            :doc "Recovery bookkeeping. `:claim` is the pending trial's token, held from scheduling until the trial
   finishes, so other requests can't add trials meanwhile; a trial whose token is no longer the claim is stale and does
   nothing. `:delay-ms` is the claimed trial's delay, which is also the cooldown before the next claim, and `:failures`
-  counts consecutive failed recoveries since the breaker last closed."}
+  counts consecutive trials that left the breaker untrusted."}
   recovery-state
   (atom initial-recovery-state))
 
@@ -100,9 +100,13 @@
                   (recur)))))))
 
 (defn- release-claim!
-  "Release the claim if `token` still holds it. Returns whether it did."
-  [token]
-  (let [[before] (swap-vals! recovery-state #(cond-> % (identical? token (:claim %)) (assoc :claim nil)))]
+  "Update recovery state and release the claim if `token` still holds it. Returns whether it did."
+  [token update-state]
+  (let [[before] (swap-vals! recovery-state
+                             (fn [state]
+                               (if (identical? token (:claim state))
+                                 (assoc (update-state state) :claim nil)
+                                 state)))]
     (identical? token (:claim before))))
 
 (defn- run-recovery-probe! []
@@ -129,14 +133,17 @@
   probes nor touches the state of a trial a later outage claimed."
   [token]
   (when (identical? token (:claim @recovery-state))
-    (let [released? (volatile! false)]
-      (try
-        (run-recovery-trial!)
-        (finally
-          (vreset! released? (release-claim! token))))
-      ;; A still-untrusted breaker needs another delayed trial even when no user traffic or health consumer runs.
-      (when (and @released? (embedding/embedder-circuit-untrusted?))
-        (swap! recovery-state update :failures inc)
+    (let [untrusted? (try
+                       (run-recovery-trial!)
+                       (embedding/embedder-circuit-untrusted?)
+                       (catch Throwable e
+                         (release-claim! token identity)
+                         (throw e)))]
+      ;; Disabling the breaker or switching to a healthy endpoint can end recovery without a close event.
+      (when (release-claim! token (if untrusted?
+                                    #(update % :failures inc)
+                                    (constantly initial-recovery-state)))
+        ;; Check again in case the breaker opened while the trial still held the claim.
         (request-circuit-recovery!)))))
 
 (defn- schedule-recovery! [f delay-ms]
@@ -152,7 +159,7 @@
     (try
       (schedule-recovery! #(recover-circuit! token) delay-ms)
       (catch Exception e
-        (release-claim! token)
+        (release-claim! token identity)
         (log/errorf "Failed to schedule embedding service circuit recovery: %s" (ex-message e)))))
   nil)
 
