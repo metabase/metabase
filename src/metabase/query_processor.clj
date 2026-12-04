@@ -42,8 +42,8 @@
   ;; down any post-processing these around middlewares might do happens in reversed order.
   ;;
   ;; ↓↓↓ POST-PROCESSING ↓↓↓ happens from TOP TO BOTTOM
-  [#'qp.middleware.enterprise/handle-audit-app-internal-queries-middleware
-   #'qp.reject-sensitive-field-refs/reject-sensitive-field-refs
+  [#'qp.reject-sensitive-field-refs/reject-sensitive-field-refs
+   #'qp.middleware.enterprise/handle-audit-app-internal-queries-middleware
    #'qp.process-userland-query/process-userland-query-middleware
    ;; userland queries only: catch Exceptions and return a special error response
    #'qp.catch-exceptions/catch-exceptions])

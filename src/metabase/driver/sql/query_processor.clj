@@ -16,8 +16,9 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.lib.options :as lib.options]
+   [metabase.lib.schema :as lib.schema]
    [metabase.lib.util :as lib.util]
-   [metabase.query-processor.schema :as qp.schema]
+   [metabase.query-processor.timezone :as qp.timezone]
    [metabase.query-processor.util.add-alias-info :as add]
    [metabase.query-processor.util.persisted-cache :as qp.persisted]
    [metabase.util :as u]
@@ -346,14 +347,39 @@
 
 (defmulti current-datetime-honeysql-form
   "HoneySQL form that should be used to get the current `datetime` (or equivalent). Defaults to `:%now`. Should ideally
-  include the database type info on the form (ex: via [[h2x/with-type-info]])."
+  include the database type info on the form (ex: via [[h2x/with-type-info]]).
+
+  While [[qp.timezone/with-pinned-now]] pins the clock, returns instead a literal of the pinned moment, typed like the
+  driver's own form: the wall-clock time in the results timezone when that form is untyped or typed `timestamp` or
+  `datetime`, and otherwise an instant."
   {:added "0.34.2" :arglists '([driver])}
-  driver/dispatch-on-initialized-driver
+  (fn [driver]
+    (if (qp.timezone/pinned-now)
+      ::pinned-now
+      (driver/dispatch-on-initialized-driver driver)))
   :hierarchy #'driver/hierarchy)
 
 (defmethod current-datetime-honeysql-form :sql
   [_driver]
   :%now)
+
+(defn- zoned-type?
+  "Whether a current-time form of database type `database-type` holds an instant rather than a wall-clock time. Counts
+  an untyped form as a wall-clock time, which is right for Redshift's `GETDATE()`."
+  [database-type]
+  (boolean (and database-type
+                (not (contains? #{"timestamp" "datetime"} (u/lower-case-en database-type))))))
+
+(defmethod current-datetime-honeysql-form ::pinned-now
+  [driver]
+  (let [clock-form    ((get-method current-datetime-honeysql-form (driver/dispatch-on-initialized-driver driver))
+                       driver)
+        database-type (h2x/database-type clock-form)
+        now           (qp.timezone/now)]
+    (cond-> [:raw (inline-value driver (if (zoned-type? database-type)
+                                         (t/offset-date-time now)
+                                         (t/local-date-time now)))]
+      database-type (h2x/with-database-type-info database-type))))
 
 ;; TODO - rename this to `temporal-bucket` or something that better describes what it actually does
 (defmulti date
@@ -496,8 +522,8 @@
 
     (truncate-fn expr) => truncated-expr"
   [driver      :- :keyword
-   truncate-fn :- [:=> [:cat ::h2x/expr] ::h2x/expr]
-   expr        :- ::h2x/expr]
+   truncate-fn :- ifn?
+   expr        :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]]
   (let [offset (driver.common/start-of-week-offset driver)]
     (if (not= offset 0)
       (add-interval-honeysql-form driver
@@ -517,18 +543,18 @@
   adjusts as needed to match `start-of-week` by the [[driver.common/start-of-week-offset]], which comes
   from [[driver/db-start-of-week]]."
   ([driver                    :- :keyword
-    day-of-week-honeysql-expr :- ::h2x/expr]
+    day-of-week-honeysql-expr :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]]
    (adjust-day-of-week driver day-of-week-honeysql-expr (driver.common/start-of-week-offset driver)))
 
   ([driver                    :- :keyword
-    day-of-week-honeysql-expr :- ::h2x/expr
+    day-of-week-honeysql-expr :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]
     offset                    :- :int]
    (adjust-day-of-week driver day-of-week-honeysql-expr offset h2x/mod))
 
   ([driver                    :- :keyword
-    day-of-week-honeysql-expr :- ::h2x/expr
+    day-of-week-honeysql-expr :- [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]
     offset :- :int
-    mod-fn :- [:=> [:cat ::h2x/expr ::h2x/expr] ::h2x/expr]]
+    mod-fn :- ifn?]
    (cond
      (inline? offset) (recur driver day-of-week-honeysql-expr (second offset) mod-fn)
      (zero? offset)   day-of-week-honeysql-expr
@@ -977,8 +1003,11 @@
                                    (driver-api/field (driver-api/metadata-provider) id-or-name))
           ;; For fields with parent-id (struct-type nested fields), include parent field names
           ;; in the identifier so e.g. `result.tag_name` is rendered instead of just `tag_name`.
-          parent-names           (when-let [parent-id (:parent-id field-metadata)]
-                                   (parent-id->ancestor-names parent-id))
+          ;; A join or an earlier stage already selects the nested field as a column, so there the alias is enough.
+          source-table           (driver-api/qp.add.source-table options)
+          parent-names           (when-not (or (string? source-table)
+                                               (= source-table driver-api/qp.add.source))
+                                   (some-> (:parent-id field-metadata) parent-id->ancestor-names))
           allow-casting?         (and (or (:qp/native-sandbox-column.force-coercion-strategy options)
                                           (and field-metadata
                                                (or (pos-int? (driver-api/qp.add.source-table options))
@@ -1689,16 +1718,6 @@
      [:lower field])
    pattern])
 
-(def ^:private ^{:deprecated "0.64.0"} LegacyStringValueOrFieldOrExpression
-  "Deprecated: use MBQL 5 going forward."
-  ;; a deprecated schema assembled from equally-deprecated legacy MBQL schemas; they go away together
-  #_{:clj-kondo/ignore [:deprecated-var]}
-  [:or
-   [:and driver-api/mbql.schema.value
-    [:fn {:error/message "string value"} #(string? (second %))]]
-   driver-api/mbql.schema.FieldOrExpressionDef
-   [:ref :metabase.lib.schema.expression/string]])
-
 (defmulti escape-like-pattern
   "Handle escaping a literal string into a `LIKE` clause pattern which will match literally.
 
@@ -1739,8 +1758,11 @@
   "Generate pattern to match against in like clause. Lowercasing for case insensitive matching also happens here."
   [driver :- :keyword
    pre    :- [:maybe :string]
-   ;; still typed by the deprecated legacy schema above; both go away with the MBQL 5 migration
-   [type _ :as arg] :- #_{:clj-kondo/ignore [:deprecated-var]} LegacyStringValueOrFieldOrExpression
+   ;; a `:value` clause is valid whatever its type: [[metabase.query-processor.middleware.wrap-value-literals]] gives
+   ;; a wrapped literal the type of the column it is compared to, which is not always a string type
+   [type _ :as arg] :- [:or
+                        [:ref :metabase.lib.schema.expression/string]
+                        [:ref :mbql.clause/value]]
    post   :- [:maybe :string]
    {:keys [case-sensitive] :or {case-sensitive true} :as _options}
    :- [:merge :metabase.lib.schema.common/options :metabase.lib.schema.filter/string-filter-options]]
@@ -1772,7 +1794,7 @@
   [:or
    :metabase.lib.schema.expression/expression
    uuid?
-   [:tuple [:= ::compiled] ::h2x/honeysql-expr]
+   [:tuple [:= ::compiled] [:maybe [:or :keyword :string number? :boolean sequential? inst? [:fn #(instance? java.time.temporal.Temporal %)]]]]
    [:and
     vector?
     [:cat
@@ -2045,7 +2067,7 @@
 (defmethod ->honeysql [:sql :metadata/table]
   [driver table]
   ;; `:db` is normally absent on `:metadata/table` — sync doesn't populate it.
-  ;; A cross-DB rewriter can fill it to route the
+  ;; Workspace remap (and any future cross-DB rewriter) can fill it to route the
   ;; query at a database different from the connection's bound one. The
   ;; identifier helper drops nil components, so absent `:db` produces the same
   ;; `schema.table` shape as before.
@@ -2226,6 +2248,15 @@
   driver/dispatch-on-initialized-driver
   :hierarchy #'driver/hierarchy)
 
+(declare use-stage-ctes?)
+
+(defn- nest-single-row-aggregation?
+  [driver query]
+  (and (use-stage-ctes? driver (:stages query) query)
+       (driver/database-supports? driver
+                                  :stage-ctes/nest-single-row-aggregation
+                                  (driver-api/database (driver-api/metadata-provider)))))
+
 (defmethod preprocess :sql
   [driver mbql5-query]
   ;; Nest a pivot stage's joins into a prior stage only for drivers that opt into the UA CTE hoist —
@@ -2236,37 +2267,20 @@
       driver-api/nest-breakouts-in-stages-with-window-aggregation
       (cond-> (apply-cte-hoist? driver) driver-api/nest-pivot-joins)
       driver-api/nest-expressions
+      ;; Put a single-row aggregation in its own stage CTE, see [[driver-api/nest-single-row-aggregation]].
+      (cond-> (nest-single-row-aggregation? driver mbql5-query) driver-api/nest-single-row-aggregation)
       driver-api/add-alias-info
       :stages))
 
-(defmulti use-ctes-for-stages?
-  "Whether to compile the stages of a multi-stage query with CTEs instead of nested subselects, e.g.
-
-    WITH \"__mb_stage_0\" AS (SELECT \"a\", \"b\" FROM \"t\" WHERE \"b\" = 1)
-    SELECT \"a\", COUNT(*) FROM \"__mb_stage_0\" AS \"__mb_source\" GROUP BY \"a\"
-
-  instead of
-
-    SELECT \"a\", COUNT(*) FROM (SELECT \"a\", \"b\" FROM \"t\" WHERE \"b\" = 1) AS \"__mb_source\" GROUP BY \"a\"
-
-  Default is `false`. A driver should only opt in if its database accepts a `WITH` clause everywhere Metabase might
-  put a compiled query, not just at the top level of a statement:
-
-  * inside the parens of a `JOIN`, since a multi-stage join source compiles to `JOIN (WITH ... SELECT ...) AS j`
-  * as the body of another CTE, since a native first stage compiles to `WITH __mb_stage_0 AS (<native SQL>) ...` and
-    that native SQL may itself start with `WITH`
-  * inside a subquery, e.g. a card referenced from a native query via `{{#123}}` or a metadata probe
-  * after `CREATE TABLE ... AS` and `INSERT INTO ...`, for transforms and persisted models"
-  {:added "0.65.0", :arglists '([driver])}
-  driver/dispatch-on-initialized-driver
-  :hierarchy #'driver/hierarchy)
-
-(defmethod use-ctes-for-stages? :sql
-  [_driver]
-  false)
-
 (defn- desired-col-alias-ident [col]
   (h2x/identifier :field (:lib/desired-column-alias col)))
+
+(defn- cte-binding
+  "A `WITH` binding of `hsql` as `cte-name`. Renames the columns if their names are ambiguous."
+  [cte-name hsql columns-metadata]
+  (if (needs-cte-for-duplicate-cols? columns-metadata)
+    [[cte-name {:columns (mapv desired-col-alias-ident columns-metadata)}] hsql]
+    [cte-name hsql]))
 
 (defn- stage-source-form
   [driver hsql stage]
@@ -2277,8 +2291,7 @@
       {}
 
       (needs-cte-for-duplicate-cols? columns-metadata)
-      {:with [[[source-query-alias {:columns (mapv desired-col-alias-ident columns-metadata)}]
-               hsql]]
+      {:with [(cte-binding source-query-alias hsql columns-metadata)]
        :from [[table-alias]]}
 
       :else
@@ -2309,101 +2322,115 @@
 
 (def ^:private stage-cte-prefix "__mb_stage_")
 
-(defn- stage-cte-name
-  "Name of the CTE for the current nesting level and stage, e.g.
-   WITH
-   __mb_stage_0 AS (
-       WITH
-       __mb_stage_0_1 AS (...)
-       __mb_stage_1_1 AS (...)
-   )
-   __mb_stage_1 AS (...)"
-  [level stage-idx]
-  (cond-> (str stage-cte-prefix stage-idx)
-    (pos? level) (str "_" level)))
-
 (defn- cte-stage-source-form
   "The CTE is aliased as `__mb_source` so field refs can compile the same as with nested subselects."
-  [driver level prev-stage-idx]
-  {:from [[(->honeysql driver (h2x/identifier :table-alias (stage-cte-name level prev-stage-idx)))
+  [driver prev-cte-name]
+  {:from [[(->honeysql driver (h2x/identifier :table-alias prev-cte-name))
            [(->honeysql driver (h2x/identifier :table-alias source-query-alias))]]]})
 
 (defn- stage-cte
-  "Adds the CTE name to the CTE body, e.g. \"SELECT a FROM t\" becomes \"__mb_stage_N AS (SELECT a FROM t)\".
-  Applies the fix for duplicate column names similar to `stage-source-form`."
-  [level stage-idx hsql stage]
-  (let [cte-name         (stage-cte-name level stage-idx)
-        columns-metadata (get-in stage [:lib/stage-metadata :columns])]
-    (if (needs-cte-for-duplicate-cols? columns-metadata)
-      [[cte-name {:columns (mapv desired-col-alias-ident columns-metadata)}] hsql]
-      [cte-name hsql])))
+  "Adds the CTE name to the CTE body, e.g. \"SELECT a FROM t\" becomes \"__mb_stage_N AS (SELECT a FROM t)\"."
+  [hsql stage]
+  (cte-binding (::cte-name stage) hsql (get-in stage [:lib/stage-metadata :columns])))
+
+(defn- first-compiled-stage-index
+  "The index of the last stage that reads a persisted model cache, or 0. That stage does not read the stages before
+  it, so they do not have to be compiled."
+  [stages]
+  (or (last (keep-indexed (fn [idx stage] (when (:persisted-info/native stage) idx)) stages))
+      0))
 
 (defn- stages->honeysql-ctes
-  "Compile `stages` to a HoneySQL CTE, putting each stage in a CTE that the next stage selects from.
-   `level` is the CTE nesting level, it is added to each stage so that [[join-source]] can nest the joins properly"
-  [driver stages level]
-  (let [stages   (vec stages)
-        last-idx (dec (count stages))
-        cte-body (fn [idx]
-                   (let [prev-from (if (zero? idx) {} (cte-stage-source-form driver level (dec idx)))]
-                     (stage->honeysql driver prev-from (stages idx))))
-        ctes     (mapv #(stage-cte level % (cte-body %) (stages %)) (range last-idx))]
+  "Compile `stages` to a HoneySQL CTE, putting each stage in a CTE that the next stage selects from."
+  [driver stages]
+  (let [stages    (vec stages)
+        first-idx (first-compiled-stage-index stages)
+        last-idx  (dec (count stages))
+        cte-body  (fn [idx]
+                    (let [prev-from (if (= idx first-idx)
+                                      {}
+                                      (cte-stage-source-form driver (::cte-name (stages (dec idx)))))]
+                      (stage->honeysql driver prev-from (stages idx))))
+        ctes      (mapv #(stage-cte (cte-body %) (stages %)) (range first-idx last-idx))]
     (update (cte-body last-idx) :with #(into ctes %))))
 
-(defn- stages->honeysql [driver stages level]
-  (let [stages (mapv #(assoc % ::cte-level level) stages)]
-    (if (and (use-ctes-for-stages? driver)
-             (> (count stages) 1))
-      (stages->honeysql-ctes driver stages level)
-      (stages->honeysql-subselects driver stages))))
+(defn- stages->honeysql*
+  [driver stages]
+  (if (some ::cte-name stages)
+    (stages->honeysql-ctes driver stages)
+    (stages->honeysql-subselects driver stages)))
 
 (defmethod join-source :sql
   [driver {:keys [stages]}]
-  (stages->honeysql driver stages (inc (::cte-level *inner-query* 0))))
+  (stages->honeysql* driver stages))
 
 (defn- all-stages
-  "`stages` together with the stages of every join in them"
+  "Gets all the stages of a query including the join stages."
   [stages]
-  (mapcat (fn [stage]
-            (cons stage (mapcat (comp all-stages :stages) (:joins stage))))
-          stages))
+  (mapcat #(cons % (mapcat (comp all-stages :stages) (:joins %))) stages))
 
-(defn- native-sql-cte-level
+(defn- hoist-ctes
+  "Moves the `WITH` clauses of nested queries, e.g. multi-stage join sources, to one `WITH` clause at the top."
+  [hsql]
+  (let [ctes (volatile! [])
+        hsql (match/replace-all hsql
+               {:with with} (do (vswap! ctes into with)
+                                (dissoc &match :with)))]
+    (cond-> hsql
+      (and (map? hsql) (seq @ctes)) (assoc :with @ctes))))
+
+(defn- assign-cte-names
+  "Gives each stage that compiles to a CTE a unique `::cte-name`. These are the stages of a query or join from the one
+  that [[first-compiled-stage-index]] returns, except the last one."
+  [stages]
+  (let [n (volatile! 0)]
+    (letfn [(name-stage [stage]
+              (let [cte-name (str stage-cte-prefix @n)]
+                (vswap! n inc)
+                (assoc stage ::cte-name cte-name)))
+            (name-stages [stages]
+              (let [first-idx (first-compiled-stage-index stages)
+                    last-idx  (dec (count stages))]
+                (-> (subvec stages 0 first-idx)
+                    (into (map name-stage) (subvec stages first-idx last-idx))
+                    (into (subvec stages last-idx)))))]
+      (:stages (perf/postwalk (fn [form]
+                                (cond-> form
+                                  (and (map? form) (vector? (:stages form))) (update :stages name-stages)))
+                              {:stages stages})))))
+
+(defn- native-stage-has-cte?
+  "Whether the raw SQL of `stage` contains `WITH`. A false positive only makes the query use subselects."
   [stage]
   (let [sql (or (:persisted-info/native stage)
-                (when (= (:lib/type stage) :mbql.stage/native)
-                  (:native stage)))]
-    (when (string? sql)
-      (when-let [levels (seq (for [[_ level] (re-seq (re-pattern (str stage-cte-prefix #"\d+(?:_(\d+))?")) sql)]
-                               (if level (parse-long level) 0)))]
-        (apply max levels)))))
+                (when (lib/native-stage? stage) (:native stage)))]
+    (boolean (and (string? sql) (re-find #"(?i)\bwith\b" sql)))))
 
-(defn- top-level-cte-level
-  "The CTE nesting level for the top-level stages of query. Normally 0, but we check if there are any CTEs
-   inside the native SQL of any stage in the query, and set it to one above that to avoid name collisions."
-  [stages]
-  (if-let [levels (seq (keep native-sql-cte-level (all-stages stages)))]
-    (inc (apply max levels))
-    0))
+(defn- use-stage-ctes?
+  [driver stages query]
+  (when-let [db (and (driver-api/initialized?) (driver-api/database (driver-api/metadata-provider)))]
+    (and (driver/database-supports? driver :stage-ctes db)
+         ;; A card reference like {{#123}} is compiled into a subquery of the native query, and a native stage with a
+         ;; CTE would be in the body of a stage CTE. Use subselects for both, so we never put a `WITH` inside a query.
+         (not (get-in query [:middleware :card-reference?]))
+         (not-any? native-stage-has-cte? (all-stages stages)))))
+
+(defn- stages->honeysql
+  [driver stages query]
+  (if (use-stage-ctes? driver stages query)
+    (hoist-ctes (stages->honeysql* driver (assign-cte-names stages)))
+    (stages->honeysql* driver stages)))
 
 (mu/defn mbql->honeysql :- [:or :map [:tuple [:= :inline] :map]]
   "Build the HoneySQL form we will compile to SQL and execute."
   [driver :- :keyword
-   query  :- ::qp.schema/any-query]
-  (if (:lib/type query)
-    (binding [driver/*driver* driver]
-      (let [stages (preprocess driver query)]
-        (log/trace "Compiling MBQL query")
-        (u/prog1 (stages->honeysql driver stages (top-level-cte-level stages))
-          (log/debug "Compiled HoneySQL form")
-          (driver-api/debug> (list '🍯 <>)))))
-    (let [metadata-provider (driver-api/metadata-provider)
-          database-id       (if (:type query)
-                              (:database query)
-                              (u/the-id (driver-api/database metadata-provider)))
-          inner-query       (or (:query query) query)
-          mbql5-query (driver-api/query-from-legacy-inner-query metadata-provider database-id inner-query)]
-      (recur driver mbql5-query))))
+   query  :- ::lib.schema/query]
+  (binding [driver/*driver* driver]
+    (let [stages (preprocess driver query)]
+      (log/trace "Compiling MBQL query")
+      (u/prog1 (stages->honeysql driver stages query)
+        (log/debug "Compiled HoneySQL form")
+        (driver-api/debug> (list '🍯 <>))))))
 
 ;;;; MBQL -> Native
 
@@ -2412,9 +2439,9 @@
                           [:params [:maybe [:sequential :any]]]]
   "Transpile MBQL query into a native SQL statement. This is the `:sql` driver implementation
   of [[driver/mbql->native]] (actual multimethod definition is in [[metabase.driver.sql]]."
-  [driver      :- :keyword
-   outer-query :- ::qp.schema/any-query]
-  (let [honeysql-form (mbql->honeysql driver outer-query)
+  [driver :- :keyword
+   query  :- ::lib.schema/query]
+  (let [honeysql-form (mbql->honeysql driver query)
         [sql & args]  (format-honeysql driver honeysql-form)]
     {:query sql, :params args}))
 
@@ -2423,8 +2450,9 @@
 (defmethod driver/compile-transform :sql
   [driver {:keys [query output-db output-table]}]
   (let [{sql-query :query sql-params :params} query
-        ;; If `:output-db` is populated, qualify the output table with that DB
-        ;; so the CTAS lands in that database. The target namespace lives at the
+        ;; If the workspace remap populated `:output-db`, qualify the output
+        ;; table with that DB so the CTAS lands in the iso database. Used by
+        ;; MySQL workspace transforms today — the iso namespace lives at the
         ;; AST `:db` position and the canonical `output-table` is bare.
         ;;
         ;; 3-part `db.schema.name` writes (Snowflake / SQL Server / BigQuery

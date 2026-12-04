@@ -126,6 +126,26 @@ describe("diagnostics", () => {
         );
       });
 
+      it("should accept substring without length argument", () => {
+        expect(err(`substring("foo", 1)`)).toBeUndefined();
+        expect(err(`substring("foo", 1, 2)`)).toBeUndefined();
+      });
+
+      it("should reject substring with option tokens or too many arguments", () => {
+        expect(err(`substring("foo", 1, "case-insensitive")`)).toBe(
+          "Types are incompatible: substring expects an integer as the 3rd parameter.",
+        );
+        expect(err(`substring("foo", 1, 2, "case-insensitive")`)).toBe(
+          "Function substring expects 3 arguments",
+        );
+        expect(err(`substring("foo", 1, 2, 3)`)).toBe(
+          "Function substring expects 3 arguments",
+        );
+        expect(err(`substring("foo")`)).toBe(
+          "Function substring expects 2 arguments",
+        );
+      });
+
       it("should accept multiple arguments for number operators", () => {
         expect(err(`1 + 2 + 3 + 4`)).toBeUndefined();
       });
@@ -533,6 +553,58 @@ describe("diagnostics", () => {
       expect(err("Percentile([Total], 0.9)", mode)).toBe(
         "Aggregations like Percentile are not allowed when building a custom filter",
       );
+    });
+    it.each([
+      "isEmpty([Product → Title])",
+      "isEmpty(lTrim([Product → Title]))",
+      "isEmpty('AAA')",
+      "isEmpty(lTrim('AAA'))",
+      "notEmpty([Product → Title])",
+      "notEmpty(lTrim([Product → Title]))",
+      "notEmpty('AAA')",
+      "notEmpty(lTrim('AAA'))",
+    ])(
+      "should accept a string expression in %s (metabase#55687)",
+      (expression) => {
+        expect(err(expression)).toBeUndefined();
+      },
+    );
+
+    it.each([
+      'year("a string")',
+      'month("a string")',
+      'day("a string")',
+      'hour("a string")',
+      'minute("a string")',
+      'datetimeAdd("a string", 1, "day")',
+      'datetimeDiff("a string", 1, "day")',
+      "year(1)",
+      "month(42)",
+      "day(102)",
+      "hour(140)",
+      "minute(55)",
+      'datetimeAdd(42, 1, "day")',
+      'datetimeDiff(42, 1, "day")',
+      "year(true)",
+      "month(true)",
+      "day(true)",
+      "hour(true)",
+      "minute(true)",
+      'datetimeAdd(true, 1, "day")',
+      'datetimeDiff(true, 1, "day")',
+    ])(
+      "should reject a non-temporal argument in %s (metabase#26512)",
+      (expression) => {
+        expect(err(expression)).toMatch(/^Types are incompatible/);
+      },
+    );
+
+    it.each([
+      "year([Created At])",
+      'datetimeAdd([Created At], 1, "day")',
+      'datetimeDiff([Created At], [Created At], "day")',
+    ])("should accept a temporal argument in %s", (expression) => {
+      expect(err(expression)).toBeUndefined();
     });
   });
 

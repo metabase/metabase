@@ -127,7 +127,12 @@ export {
   type PermissionOption,
   type PostActionFunction,
 } from "./oss/permissions";
-export { PLUGIN_REMOTE_SYNC } from "./oss/remote-sync";
+export {
+  PLUGIN_REMOTE_SYNC,
+  type RemoteSyncSettingsModalProps,
+  type RemoteSyncSetupMenuItemProps,
+  type RemoteSyncWorktreesNavItemProps,
+} from "./oss/remote-sync";
 export {
   PLUGIN_REPLACEMENT,
   type SourceReplacementButtonChildProps,
@@ -151,11 +156,13 @@ export {
   type SnippetSidebarMenuOption,
 } from "./oss/snippets";
 export {
+  PLUGIN_DATA_TESTING,
+  type DataTestingPlugin,
+} from "./oss/data-testing";
+export {
   PLUGIN_TRANSFORMS,
   PLUGIN_TRANSFORMS_PYTHON,
-  PLUGIN_TRANSFORMS_TESTING,
   type TransformsPlugin,
-  type TransformsTestingPlugin,
   type PythonTransformEditorProps,
   type PythonTransformSourceSectionProps,
   type PythonTransformSourceValidationResult,
@@ -172,6 +179,10 @@ export {
   PLUGIN_WRITABLE_CONNECTION,
   type WritableConnectionInfoSectionProps,
 } from "./oss/writable-connection";
+export {
+  PLUGIN_WORKSPACES,
+  type WorkspaceDatabaseSectionProps,
+} from "./oss/workspaces";
 export { PLUGIN_SECURITY_CENTER } from "./oss/security-center";
 export { PLUGIN_AI_CONTROLS, type AiControlsPlugin } from "./oss/ai-controls";
 export { PLUGIN_SUPPORT } from "./oss/support";
@@ -179,12 +190,7 @@ export { PLUGIN_TENANTS } from "./oss/tenants";
 export { definePluginSlot } from "./slot";
 
 // Re-export types that are used by other files
-export type {
-  GetAuthProviders,
-  GitSyncSetupMenuItemProps,
-  PluginGroupManagersType,
-  SyncedCollectionsSidebarSectionProps,
-} from "./types";
+export type { GetAuthProviders, PluginGroupManagersType } from "./types";
 
 import { reinitializeRequestHandlers } from "metabase/api/client";
 

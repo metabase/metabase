@@ -167,6 +167,7 @@ export const createMockTokenFeatures = (
   writable_connection: false,
   admin_security_center: false,
   ai_controls: false,
+  workspaces: false,
   ...opts,
 });
 
@@ -190,6 +191,8 @@ export const createMockSettings = (
   "custom-viz-enabled": false,
   "custom-viz-plugin-dev-mode-enabled": false,
   "allowed-iframe-hosts": "*",
+  "isolated-origin": null,
+  "isolated-origin-misconfigured?": false,
   "csp-img-allowed-hosts": "",
   "csp-img-enabled": false,
   "anon-tracking-enabled": false,
@@ -332,6 +335,7 @@ export const createMockSettings = (
   "mcp-enabled?": true,
   "map-tile-server-url": "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
   "metabot-query-execution-enabled?": true,
+  "deprecated-agent-api-enabled?": false,
   "native-query-autocomplete-match-style": "substring",
   "openai-api-key": null,
   "openai-organization": null,
@@ -387,7 +391,6 @@ export const createMockSettings = (
   "show-homepage-pin-message": false,
   "show-homepage-xrays": false,
   "ai-features-enabled?": true,
-  "agent-api-enabled?": true,
   "metabot-enabled?": true,
   "metabot-name": "Metabot",
   "metabot-icon": "metabot",

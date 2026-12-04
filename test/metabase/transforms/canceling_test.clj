@@ -4,13 +4,18 @@
    [clojure.test :refer :all]
    [metabase.analytics.prometheus :as prometheus]
    [metabase.analytics.prometheus-test :as prometheus-test]
+   [metabase.config.core :as config]
    [metabase.events.core :as events]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
+   [metabase.run-tracking.core :as rt]
    [metabase.test :as mt]
    [metabase.transforms.canceling :as canceling]
    [metabase.transforms.models.transform-run-cancelation :as trc]
    [toucan2.core :as t2])
   (:import
-   (java.time OffsetDateTime)))
+   (java.time OffsetDateTime)
+   (java.util.concurrent Future)
+   (org.quartz JobExecutionContext)))
 
 (set! *warn-on-reflection* true)
 
@@ -83,7 +88,7 @@
           (t2/insert! :model/TransformRunCancelation
                       {:run_id run-id
                        :time   (.minusMinutes (OffsetDateTime/now) 5)})
-          (@#'canceling/cancel-old-transform-runs! nil)
+          (@#'canceling/cancel-old-transform-runs! (reify JobExecutionContext))
           (is (prometheus-test/approx= 1 (mt/metric-value system :metabase-transforms/cancelation-completed {:outcome "timeout"})))
           (is (== 0 (mt/metric-value system :metabase-transforms/cancelation-completed {:outcome "success"})))
           (is (== 0 (mt/metric-value system :metabase-transforms/cancelation-completed {:outcome "error"})))
@@ -112,7 +117,7 @@
             (t2/insert! :model/TransformRunCancelation {:run_id r2 :time old}))
           ;; Simulate r2 already finished by a concurrent path before the sweep fires.
           (t2/update! :model/TransformRun :id r2 {:is_active nil :status :canceled})
-          (@#'canceling/cancel-old-transform-runs! nil)
+          (@#'canceling/cancel-old-transform-runs! (reify JobExecutionContext))
           (is (prometheus-test/approx= 1 (mt/metric-value system :metabase-transforms/cancelation-completed {:outcome "timeout"})))
           (is (== 0 (mt/metric-value system :metabase-transforms/cancelation-completed {:outcome "error"})))
           (is (= :canceled (t2/select-one-fn :status :model/TransformRun :id r1)))))
@@ -125,7 +130,7 @@
           (t2/insert! :model/TransformRunCancelation
                       {:run_id run-id :time (.minusMinutes (OffsetDateTime/now) 5)})
           (with-redefs [t2/update! (fn [& _] (throw (ex-info "boom" {})))]
-            (@#'canceling/cancel-old-transform-runs! nil))
+            (@#'canceling/cancel-old-transform-runs! (reify JobExecutionContext)))
           ;; Aggregate error: we don't know per-row magnitude after a rollback, just that the sweep failed.
           (is (prometheus-test/approx= 1 (mt/metric-value system :metabase-transforms/cancelation-completed {:outcome "error"})))
           (is (== 0 (mt/metric-value system :metabase-transforms/cancelation-completed {:outcome "timeout"})))))
@@ -140,3 +145,18 @@
             ;; Healthy: success=1, error=0. Buggy (double-count): success=1, error=1.
             (is (prometheus-test/approx= 1 (mt/metric-value system :metabase-transforms/cancelation-completed {:outcome "success"})))
             (is (== 0 (mt/metric-value system :metabase-transforms/cancelation-completed {:outcome "error"})))))))))
+
+(deftest heartbeat-keeps-main-app-run-when-worktree-exists-test
+  (when config/ee-available?
+    (mt/with-premium-features #{:transforms-basic}
+      (worktree.tu/with-worktree [_worktree-id]
+        (mt/with-temp [:model/Transform    {transform-id :id} {}
+                       :model/TransformRun {run-id :id}       (assoc run-defaults :transform_id transform-id)]
+          (let [cancel-chan       (a/promise-chan)
+                _                 (canceling/chan-start-run! run-id cancel-chan)
+                ^Future heartbeat (rt/start-heartbeat! canceling/heartbeat-and-reconcile-runs! 60)]
+            (try
+              (is (nil? (first (a/alts!! [cancel-chan (a/timeout 3000)]))))
+              (finally
+                (.cancel heartbeat true)
+                (canceling/chan-end-run! run-id)))))))))

@@ -1,5 +1,6 @@
 (ns metabase.notification.payload.impl.dashboard
   (:require
+   [metabase.channel.email.result-attachment :as email.result-attachment]
    [metabase.channel.render.core :as channel.render]
    [metabase.events.core :as events]
    [metabase.notification.db :as notification.db]
@@ -40,6 +41,35 @@
        (filter #(or (:include_csv %) (:include_xls %)))
        (into #{} (keep :card_id))))
 
+(defn- top-level-parameters
+  "Removes the parameters that a dashcard or heading in `parts` shows inline."
+  [parameters parts]
+  (let [inline-param-ids (into #{}
+                               (comp (mapcat #(or (get-in % [:dashcard :visualization_settings :inline_parameters])
+                                                  (:inline_parameters %)))
+                                     (keep :id))
+                               parts)]
+    (remove (comp inline-param-ids :id) parameters)))
+
+(defn- remove-empty-parts
+  "Removes cards without rows, and each tab, with its title and text, whose cards all had no rows."
+  [parts]
+  (let [tab-title?  #(= :tab-title (:type %))
+        card?       #(= :card (:type %))
+        empty-card? #(and (card? %) (zero? (get-in % [:result :row_count] 0)))]
+    (->> parts
+         (reduce (fn [sections part]
+                   (if (tab-title? part)
+                     (conj sections [part])
+                     (update sections (dec (count sections)) conj part)))
+                 [[]])
+         (remove (fn [[first-part :as section]]
+                   (and (tab-title? first-part)
+                        (some card? section)
+                        (every? empty-card? (filter card? section)))))
+         (apply concat)
+         (remove empty-card?))))
+
 (mu/defmethod notification.payload/payload :notification/dashboard
   [{:keys [creator_id dashboard_subscription handlers] :as _notification-info} :- ::notification.payload/Notification]
   (log/with-context {:dashboard_id (:dashboard_id dashboard_subscription)}
@@ -48,20 +78,27 @@
           parameters   (parameters (:parameters dashboard_subscription) (:parameters dashboard))
           attached-ids (attached-card-ids dashboard_subscription)
           only-card-ids (when (attachment-only? handlers)
-                          attached-ids)]
-      {:dashboard_parts        (cond->> (notification.execute/execute-dashboard dashboard-id creator_id parameters
-                                                                                {:only-card-ids     only-card-ids
-                                                                                 :attached-card-ids attached-ids})
-                                 (:skip_if_empty dashboard_subscription)
-                                 (remove (fn [{part-type :type :as part}]
-                                           (and
-                                            (= part-type :card)
-                                            (zero? (get-in part [:result :row_count] 0))))))
+                          attached-ids)
+          all-parts    (notification.execute/execute-dashboard dashboard-id creator_id parameters
+                                                               {:dashboard         dashboard
+                                                                :only-card-ids     only-card-ids
+                                                                :attached-card-ids attached-ids})
+          dashboard-parts (cond->> all-parts
+                            (:skip_if_empty dashboard_subscription)
+                            remove-empty-parts)
+          attachment-parts (vec (email.result-attachment/assoc-attachment-booleans
+                                 (:dashboard_subscription_dashcards dashboard_subscription)
+                                 dashboard-parts))]
+      {:dashboard_parts        dashboard-parts
+       :timezone               (some->> dashboard-parts (some :card) channel.render/defaulted-timezone)
+       :download_levels        (email.result-attachment/download-levels attachment-parts creator_id)
+       :metadata_providers     (email.result-attachment/metadata-providers attachment-parts)
        :dashboard              dashboard
        :style                  {:color_text_dark   channel.render/color-text-dark
                                 :color_text_light  channel.render/color-text-light
                                 :color_text_medium channel.render/color-text-medium}
        :parameters             parameters
+       :top_level_parameters   (top-level-parameters parameters all-parts)
        :dashboard_subscription dashboard_subscription})))
 
 (mu/defmethod notification.payload/skip-reason :notification/dashboard

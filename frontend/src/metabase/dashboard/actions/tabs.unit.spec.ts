@@ -1,3 +1,5 @@
+import userEvent from "@testing-library/user-event";
+import { createElement } from "react";
 import _ from "underscore";
 
 import { getMainStore } from "__support__/entities-store";
@@ -6,10 +8,13 @@ import {
   createMockState,
   createMockStoreDashboard,
 } from "__support__/state";
-import { waitFor } from "__support__/ui";
-import type { StoreDashcard } from "metabase/redux/store";
+import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { UndoListing } from "metabase/common/components/UndoListing";
+import type { State, StoreDashcard } from "metabase/redux/store";
 import { performUndo } from "metabase/redux/undo";
 import { checkNotNull } from "metabase/utils/types";
+import * as Lib from "metabase-lib";
+import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
   DashCardDataMap,
   Parameter,
@@ -24,22 +29,32 @@ import {
   createMockHeadingDashboardCard,
   createMockParameter,
   createMockParameterMapping,
-  createMockStructuredDatasetQuery,
 } from "metabase-types/api/mocks";
-import { ORDERS, ORDERS_ID, PRODUCTS } from "metabase-types/api/mocks/presets";
+import { ORDERS, PRODUCTS } from "metabase-types/api/mocks/presets";
 
 import { TEST_DASHBOARD_STATE } from "../components/DashboardTabs/test-utils";
-import { getDashboard, getDashcards, getTabs } from "../selectors";
+import {
+  getCurrentDashcards,
+  getDashCardById,
+  getDashboard,
+  getDashcards,
+  getSelectedTabId,
+  getTabs,
+} from "../selectors";
 
+import {
+  addLinkDashCardToDashboard,
+  removeCardFromDashboard,
+} from "./cards-typed";
 import { setDashboardAttributes } from "./core";
 import { getIdFromSlug, moveTab, resetTempTabId, tabsReducer } from "./tabs";
-import { deleteTab, duplicateTab } from "./tabs-thunks";
+import { deleteTab, duplicateTab, moveDashCardToTab } from "./tabs-thunks";
 
 const ORDERS_CARD = createMockCard({
   id: 1,
-  dataset_query: createMockStructuredDatasetQuery({
-    query: { "source-table": ORDERS_ID },
-  }),
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+  ),
 });
 
 const DASHBOARD_LEVEL_PARAMETER = createMockParameter({
@@ -277,6 +292,42 @@ describe("duplicateTab", () => {
     ]);
   });
 
+  it("should skip removed dashcards and their card filters (#88616)", async () => {
+    const removedDashcard = createMockDashboardCard({
+      id: 1,
+      dashboard_tab_id: 1,
+      card_id: ORDERS_CARD.id,
+      card: ORDERS_CARD,
+      inline_parameters: [CARD_PARAMETER.id],
+    });
+    const keptDashcard = createMockHeadingDashboardCard({
+      id: 2,
+      dashboard_tab_id: 1,
+    });
+
+    const { store } = setup({
+      parameters: [CARD_PARAMETER],
+      dashcards: [removedDashcard, keptDashcard],
+    });
+
+    await store.dispatch(
+      removeCardFromDashboard({
+        dashcardId: removedDashcard.id,
+        cardId: ORDERS_CARD.id,
+      }),
+    );
+    duplicateTab(1)(store.dispatch, store.getState);
+
+    const newTabId = -2;
+    const newTabDashcards = Object.values(
+      getDashcards(store.getState()),
+    ).filter((dashcard) => dashcard.dashboard_tab_id === newTabId);
+    expect(newTabDashcards).toEqual([
+      expect.objectContaining({ card: keptDashcard.card }),
+    ]);
+    expect(getDashboard(store.getState())?.parameters).toEqual([]);
+  });
+
   it("should not crash when dashcard data is not loaded yet (#78876)", () => {
     const questionDashcard = createMockDashboardCard({
       id: 1,
@@ -469,6 +520,109 @@ describe("deleteTab", () => {
 
     expect(getTabs(store.getState()).map(({ id }) => id)).toEqual([1, 2]);
     expect(getDashboard(store.getState())?.parameters).toEqual(PARAMETERS);
+  });
+
+  it("should keep dashcards removed before tab deletion removed after undo", async () => {
+    const { store } = setupTabsWithCardFilters();
+
+    await store.dispatch(
+      removeCardFromDashboard({ dashcardId: 2, cardId: ORDERS_CARD.id }),
+    );
+    deleteTab(2)(store.dispatch, store.getState);
+    await waitFor(() =>
+      expect(
+        store
+          .getState()
+          .undo.some(({ message }) => message === 'Deleted "Tab 2"'),
+      ).toBe(true),
+    );
+    const tab2Undo = store
+      .getState()
+      .undo.find(({ message }) => message === 'Deleted "Tab 2"');
+    store.dispatch(performUndo(checkNotNull(tab2Undo).id));
+
+    expect(getTabs(store.getState()).map(({ id }) => id)).toEqual([1, 2]);
+    expect(getDashcards(store.getState())[2]).toMatchObject({
+      isRemoved: true,
+    });
+  });
+});
+
+describe("moveDashCardToTab", () => {
+  const ORDERS_DASHCARD = createMockDashboardCard({
+    id: 1,
+    dashboard_tab_id: 1,
+    card_id: ORDERS_CARD.id,
+    card: createMockCard({ ...ORDERS_CARD, name: "Orders" }),
+    row: 0,
+    col: 0,
+    // full width, so that the link card is placed in the row below it
+    size_x: 24,
+    size_y: 4,
+  });
+
+  function setupWithUndoListing(opts: SetupOpts) {
+    return renderWithProviders(createElement(UndoListing), {
+      storeInitialState: { dashboard: createDashboardState(opts) },
+    });
+  }
+
+  function getTabDashcards(store: { getState: () => State }) {
+    return _.groupBy(
+      getCurrentDashcards(store.getState()),
+      (dashcard) => dashcard.dashboard_tab_id ?? "none",
+    );
+  }
+
+  it("should move dashcards between tabs and restore their position on undo", async () => {
+    const { store } = setupWithUndoListing({
+      parameters: [],
+      dashcards: [ORDERS_DASHCARD],
+    });
+
+    store.dispatch(addLinkDashCardToDashboard({ dashId: 1, tabId: 1 }));
+    expect(getSelectedTabId(store.getState())).toBe(1);
+
+    const linkDashcard = checkNotNull(
+      getTabDashcards(store)[1].find(({ id }) => id !== ORDERS_DASHCARD.id),
+    );
+    const linkPosition = _.pick(linkDashcard, "row", "col");
+    expect(linkPosition).toEqual({ row: 4, col: 0 });
+
+    // Move the second card first so that their positions invert on the
+    // destination tab, which lets undo prove it restores the original one
+    store.dispatch(
+      moveDashCardToTab({ dashCardId: linkDashcard.id, destinationTabId: 2 }),
+    );
+    store.dispatch(
+      moveDashCardToTab({
+        dashCardId: ORDERS_DASHCARD.id,
+        destinationTabId: 2,
+      }),
+    );
+
+    expect(getTabDashcards(store)[1]).toBeUndefined();
+    expect(getTabDashcards(store)[2]).toHaveLength(2);
+    expect(getDashCardById(store.getState(), ORDERS_DASHCARD.id)).toMatchObject(
+      { size_x: 24, size_y: 4 },
+    );
+
+    const toasts = await screen.findAllByTestId("toast-undo");
+    expect(
+      toasts.map((toast) => within(toast).queryByText(/moved/)?.textContent),
+    ).toEqual(["Link card moved", "Card moved: Orders"]);
+
+    await userEvent.click(
+      within(toasts[0]).getByRole("button", { name: "Undo" }),
+    );
+
+    expect(getTabDashcards(store)[1]).toHaveLength(1);
+    expect(getTabDashcards(store)[2]).toHaveLength(1);
+    const restoredLink = getDashCardById(store.getState(), linkDashcard.id);
+    expect(restoredLink.dashboard_tab_id).toBe(1);
+    expect(restoredLink.col).toBe(linkPosition.col);
+    // the row is nudged up so that the grid places the card back in its cell
+    expect(restoredLink.row).toBeCloseTo(linkPosition.row, 0);
   });
 });
 

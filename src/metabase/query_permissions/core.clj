@@ -8,21 +8,29 @@
 
 (p/import-vars
  [metabase.query-permissions.impl
-  can-query-table?
+  assoc-can-query
   check-parameter-field-permissions
-  can-run-query?
-  check-card-read-perms
+  query-run-answers
+  check-cards-read-perms
   check-card-result-metadata-data-perms
+  check-cards-result-metadata-data-perms
   check-data-perms
   check-result-metadata-data-perms
-  check-run-permissions-for-query
+  check-run-permissions-for-queries
   has-perm-for-query?
+  merge-resolved-source-ids
+  native-query-database-ids
   perms-exception
+  queryable-table-ids
   query->resolved-source-ids
-  query->resolved-source-table-ids
   query->source-ids
-  query->source-table-ids
-  required-perms-for-query])
+  required-perms-for-query
+  resolved-query-run-answers
+  resolved-source-ids-answers
+  resolved-source-ids-transform
+  ResolvedSourceIds
+  stamped-resolved-source-ids
+  verified-resolved-source-ids])
 
 (defmacro with-card-instances
   "Provide a map of Card ID -> instance to use instead of hitting a metadata provider for more efficient perms

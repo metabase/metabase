@@ -7,7 +7,7 @@
    [malli.core :as mc]
    [malli.registry]
    [malli.util :as mut]
-   [metabase.util.performance :refer [postwalk]])
+   [metabase.util.match :as match])
   #?(:cljs (:require-macros [metabase.util.malli.registry])))
 
 (defonce ^:private cache (atom {}))
@@ -20,12 +20,8 @@
 
   work correctly as cache keys instead of creating new entries every time the code is evaluated."
   [x]
-  (postwalk
-   (fn [form]
-     (cond-> form
-       (instance? #?(:clj java.util.regex.Pattern :cljs js/RegExp) form)
-       str))
-   x))
+  (match/replace-all x
+    (re :guard (instance? #?(:clj java.util.regex.Pattern :cljs js/RegExp) re)) (str re)))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *cache-miss-hook*
@@ -185,10 +181,20 @@
 
 (malli.registry/set-default-registry! registry)
 
+#?(:cljs
+   (defn- remove-descriptions
+     "Remove `:description`s from a schema form. They are only read by [[metabase.util.malli.describe]] for API docs,
+  which never runs in CLJS."
+     [schema]
+     (match/replace-all schema
+       {:description _} (dissoc &match :description))))
+
 (defn register!
   "Register a spec with our Malli spec registry."
   [schema definition]
-  (swap! registry* assoc schema definition)
+  (swap! registry* assoc schema #?(:clj definition
+                                   ;; Ignore descriptions for CLJS.
+                                   :cljs (remove-descriptions definition)))
   (reset! cache {})
   nil)
 
