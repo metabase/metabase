@@ -1,0 +1,13 @@
+name: nestedError
+description: Always fails with a nested error body, to check error_message paths
+entity_id: XfiL4uTab9hy5S9EXXnkm
+type: http_action
+http_action:
+  env: [crm_base_url]
+  request:
+    method: POST
+    url: "{{env.crm_base_url}}/scenarios/nested-error"
+  response:
+    error_message: errors[0].text
+serdes/meta:
+  - model: Action
