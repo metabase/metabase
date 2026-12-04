@@ -44,9 +44,17 @@ If you summarize and add a grouping you can then summarize _again_. You can also
 
 ![Multiple summarize steps](../images/multiple-summarize-steps.png)
 
-You can also add metrics and groupings on the results page in a sidebar: the top of the sidebar is where you pick the number ("metric") you want to see, and the part below is where you pick how to group that number (or how to "break it out").
+You can also add metrics and groupings on the results page in the summarize sidebar. The **Summarize by** box is where you pick the number ("metric") you want to see, and the **Group by** box is where you pick how to group that number (or how to "break it out"). To add a metric or a grouping, type its name in the box and select it, or drag it from the list of fields next to the boxes. Each metric and grouping shows up in its box as a chip:
 
-If your admins have created any named [metrics](../../data-modeling/semantic-layer/metrics.md) or [measures](../../data-modeling/semantic-layer/measures.md) that are specific to your company or organization, they will be in this dropdown under the **Metrics** or **Measures** section. These might be things like your company’s official way of calculating revenue.
+- To change how a metric on a column is calculated, like a sum to an average, click the arrow on its chip.
+- To remove a metric or a grouping, click the **X** on its chip.
+- To remove all metrics and groupings, click **Clear all**.
+
+To write a metric or a grouping as a [custom expression](./expressions.md), type `=` in the box, or select **Custom aggregation** in **Summarize by** or **Custom column** in **Group by**. Then write the formula in the formula bar, and click **Add**.
+
+If you add a grouping without a metric, Metabase adds **Count of rows** to **Summarize by**.
+
+If your admins have created any named [metrics](../../data-modeling/semantic-layer/metrics.md) or [measures](../../data-modeling/semantic-layer/measures.md) that are specific to your company or organization, they will be in the **Summarize by** dropdown under the **Metrics** or **Measures** section. These might be things like your company’s official way of calculating revenue.
 
 By default, Metabase will limit the number of aggregated rows displayed to 10,000 rows. You can change this limit with the environment variable [`MB_AGGREGATED_QUERY_ROW_LIMIT`](../../configuring-metabase/environment-variables.md#mb_aggregated_query_row_limit).
 
@@ -56,13 +64,13 @@ Depending on the grouping column you select, Metabase will show you what it thin
 
 ![Grouping by a date column](../images/summarize-timeseries.png)
 
-When you click on a different grouping column than the one you currently have selected, the grouping will switch to use that column instead. But if you want to _add_ an additional grouping, just click the plus (+) icon on the right side of the column. To remove a grouping, click on the X icon.
+When you click a column in the list of fields, it replaces any groupings in **Group by**. To _add_ a grouping, drag the column to **Group by**, type its name in **Group by**, or Alt + click the column (Option + click on a Mac). To remove a grouping, click the **X** on its chip.
 
 ![Multiple groupings](../images/summarize-timeseries-breakout.png)
 
 Some grouping columns will give you the option of choosing how big or small to make the groupings:
 
-- For datetime columns, you can click on the words `by month` to change the grouping to day, week, hour, quarter, year, etc. You'll also be able to add multiple breakouts by the same datetime column with different time granularities (for example, group by week and day of the week). For information on grouping by week of year, see [Week of year](./expressions/week.md).
+- For datetime columns, you can click the time unit on the chip, like **Month** in **Created At: Month**, to change the grouping to day, week, hour, quarter, year, etc. You'll also be able to add multiple breakouts by the same datetime column with different time granularities (for example, group by week and day of the week). For information on grouping by week of year, see [Week of year](./expressions/week.md).
 - For numeric columns like age, Metabase will automatically "bin" the results, so you'll see your metric grouped in age brackets, like 0–10, 11–20, 21–30, etc. Just like with dates, you can click on the current binning option to change it to a specific number of bins. Currently, you can't choose your own ranges for bins.
 
 Automatic binning splits the range of values into about 8 bins. On self-hosted Metabases, admins can change that number with the [`MB_BREAKOUT_BINS_NUM`](../../configuring-metabase/environment-variables.md#mb_breakout_bins_num) environment variable.
@@ -74,3 +82,13 @@ If you select a fixed number of bins, Metabase will break the range of the data 
 - For latitude and longitude columns, Metabase bins the results automatically, using bins that are 10 degrees wide. Click the binning option to bin by a set number of degrees, or to turn binning off.
 
 On self-hosted Metabases, admins can change the default bin width with the [`MB_BREAKOUT_BIN_WIDTH`](../../configuring-metabase/environment-variables.md#mb_breakout_bin_width) environment variable.
+
+## Pivot your groupings into rows and columns
+
+To show your summary as a [pivot table](../visualizations/pivot-table.md), click the **Pivot into rows and columns** icon next to **Group by** in the summarize sidebar. The boxes change to **Values**, **Columns**, and **Rows**, and your groupings move to **Columns**. Once **Rows** has a grouping and **Values** has a metric, Metabase shows the results as a pivot table.
+
+You can also start a pivot without the icon: drag a column below the boxes, and drop it on **Create pivot**, which appears while you drag. The column goes in **Rows**.
+
+To go back, click the icon again (**Back to breakouts**). The groupings in **Rows** move back to **Group by**, and Metabase picks a chart for the results again.
+
+The pivot icon shows only when your database supports pivot tables, and the summary is the last step of the question.
