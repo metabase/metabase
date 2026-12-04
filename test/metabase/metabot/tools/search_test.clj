@@ -6,6 +6,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.documents.models.document :as document]
+   [metabase.global-system.mutable-component :as mc]
    [metabase.lib-be.metadata.jvm :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -24,9 +25,15 @@
    [metabase.search.test-util :as search.tu]
    [metabase.segments.models.segment :as segment]
    [metabase.test :as mt]
+   [metabase.test.util :as tu]
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.util :as u]
-   [toucan2.core :as t2]))
+   [metabase.util.malli.registry :as mr]
+   [toucan2.core :as t2])
+  (:import
+   (java.util.concurrent Semaphore)))
+
+(set! *warn-on-reflection* true)
 
 (defn- invoke-search
   ([tool-list args] (invoke-search tool-list args nil nil))
@@ -45,17 +52,19 @@
   `string->ranked`, and `search-results` paginating whatever ranking it is handed. A search string that
   `string->ranked` has no entry for throws the error of a missing search index."
   [engines string->ranked thunk]
-  (with-redefs [perms/impersonated-user?     (constantly false)
-                perms/sandboxed-user?        (constantly false)
-                search.engine/active-engines (constantly engines)
-                search.engine/disjunction    (fn [_ terms] terms)
-                search-core/ranked-results   (fn [{:keys [search-string]}]
-                                               (or (string->ranked search-string)
-                                                   (throw (ex-info "Search index unavailable"
-                                                                   {:search/index-not-found? true}))))
-                search-core/search-results   (fn [{:keys [limit-int]} _ ranked]
-                                               {:data  (vec (cond->> ranked limit-int (take limit-int)))
-                                                :total (count ranked)})]
+  (mt/with-dynamic-fn-redefs [perms/impersonated-user?     (constantly false)
+                              perms/sandboxed-user?        (constantly false)
+                              search.engine/active-engines (constantly engines)
+                              ;; Without a semantic engine every query goes to the default one, which must keep them
+                              ;; apart whatever engine this test run is configured with.
+                              search.engine/default-engine (constantly :search.engine/appdb)
+                              search-core/ranked-results   (fn [{:keys [search-string]}]
+                                                             (or (string->ranked search-string)
+                                                                 (throw (ex-info "Search index unavailable"
+                                                                                 {:search/index-not-found? true}))))
+                              search-core/search-results   (fn [{:keys [limit-int]} _ ranked]
+                                                             {:data  (vec (cond->> ranked limit-int (take limit-int)))
+                                                              :total (count ranked)})]
     (thunk)))
 
 (defn- result-notes
@@ -369,31 +378,168 @@
       ;; Item 99 appears in all 5 lists at position 2, so should rank very high
       (is (= 99 (:id (first result)))))))
 
+(defn- do-with-search-turns
+  "Call `(thunk permits)` with Metabot's search turns bound to a fresh fair semaphore of `n` permits and `wait-ms`."
+  [n wait-ms thunk]
+  (let [permits (Semaphore. n true)]
+    (mc/with-bindings* {@#'search/search-turns {:permits permits, :wait-ms wait-ms}} thunk permits)))
+
+(defn- term-search!
+  "Start a keyword search for `queries` on another thread."
+  [queries]
+  (future (search/search {:term-queries queries :entity-types ["question"] :limit 10 :partial-results? true})))
+
+(deftest search-concurrency-test
+  (testing "searches run at most five at once across concurrent calls, and every query is still searched"
+    (let [running  (atom 0)
+          peak     (atom 0)
+          release  (promise)
+          searched (atom #{})
+          queries  (fn [call] (mapv #(str "call " call " term " %) (range 6)))]
+      (mt/with-test-user :rasta
+        (do-with-search-turns
+         5 10000
+         (fn [^Semaphore permits]
+           ;; No semantic engine, so each call sends all its queries to appdb.
+           (do-with-search-stub!
+            [:search.engine/appdb]
+            (fn [query]
+              (swap! peak max (swap! running inc))
+              (swap! searched conj query)
+              (deref release 10000 nil)
+              (swap! running dec)
+              [{:id 1 :model "card" :name query}])
+            (fn []
+              (let [calls [(term-search! (queries 1)) (term-search! (queries 2))]]
+                ;; Hold the five until a sixth is waiting for a turn, so a missing limit would let it in first.
+                (tu/poll-until 10000 (= 5 @running))
+                (tu/poll-until 10000 (pos? (.getQueueLength permits)))
+                (is (= 5 @running))
+                (deliver release true)
+                (run! deref calls)))))))
+      (is (= 5 @peak))
+      (is (= (set (concat (queries 1) (queries 2))) @searched)))))
+
+(deftest search-turns-are-not-starved-test
+  (testing "a later call's search takes the next free turn, ahead of an earlier call's backlog"
+    (let [big      (mapv #(str "big " %) (range 10))
+          releases (into {} (map (juxt identity (fn [_] (promise)))) big)
+          entered  (atom [])]
+      (mt/with-test-user :rasta
+        (do-with-search-turns
+         5 10000
+         (fn [^Semaphore permits]
+           (do-with-search-stub!
+            [:search.engine/appdb]
+            (fn [query]
+              (swap! entered conj query)
+              (some-> (releases query) (deref 10000 nil))
+              [{:id 1 :model "card" :name query}])
+            (fn []
+              (let [big-call (term-search! big)]
+                (tu/poll-until 10000 (= 5 (count @entered)))
+                (let [small-call (term-search! ["small"])]
+                  (tu/poll-until 10000 (pos? (.getQueueLength permits)))
+                  (deliver (releases (first @entered)) true)
+                  @small-call
+                  (run! #(deliver % true) (vals releases))
+                  @big-call)))))))
+      (is (= "small" (nth @entered 5))))))
+
+(deftest search-turn-timeout-test
+  (testing "a search that gets no turn in time fails as its own query, and the call keeps the other's results"
+    (let [entered (atom nil)]
+      (mt/with-test-user :rasta
+        (do-with-search-turns
+         1 50
+         (fn [^Semaphore permits]
+           (do-with-search-stub!
+            [:search.engine/appdb]
+            (fn [query]
+              (reset! entered query)
+              ;; Keep the only turn until the other query has queued for it and given up.
+              (tu/poll-until 10000 (pos? (.getQueueLength permits)))
+              (tu/poll-until 10000 (zero? (.getQueueLength permits)))
+              [{:id 1 :model "card" :name query}])
+            (fn []
+              (let [results @(term-search! ["first" "second"])]
+                (is (= [@entered] (mapv :name results)))
+                (is (= (vec (remove #{@entered} ["first" "second"]))
+                       (:failed-queries (meta results)))))))))))))
+
+(deftest filters-only-search-takes-a-turn-test
+  (testing "a listing with no queries waits for a search turn like any other search"
+    (mt/with-test-user :rasta
+      (do-with-search-turns
+       0 50
+       (fn [_]
+         (do-with-search-stub!
+          [:search.engine/appdb]
+          (constantly [{:id 1 :model "card" :name "listed"}])
+          #(is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches are running"
+                                 (search/search {:entity-types ["question"] :limit 10 :filters-only? true})))))))))
+
 (deftest multi-query-total-is-deduped-not-summed-test
   (testing "under multi-query fusion, :total is the size of the deduped fused set, not the sum of
             per-query counts — the real reciprocal-rank-fusion feeds search-results, so an item
             appearing in both queries is counted once"
     (mt/with-test-user :rasta
-      (with-redefs [perms/impersonated-user? (fn [] false)
-                    perms/sandboxed-user? (fn [] false)
-                    ;; default engine only, so both queries run through the same ranked-fn* branch
-                    search.engine/active-engines (constantly [:search.engine/appdb])
-                    search.engine/disjunction (fn [_ terms] terms)
-                    ;; two queries, overlapping on item 1 (in both) — union is {1 2 3}, sum is 4
-                    search-core/ranked-results (fn [context]
-                                                 (if (= (:search-string context) "a")
-                                                   [{:id 1 :model "card" :name "Shared"}
-                                                    {:id 2 :model "card" :name "OnlyA"}]
-                                                   [{:id 1 :model "card" :name "Shared"}
-                                                    {:id 3 :model "card" :name "OnlyB"}]))
-                    ;; the real search-results is app-db-bound; stand in with a faithful passthrough
-                    ;; that reports total over the (already fused + deduped) ranking it is handed.
-                    search-core/search-results (fn [_ctx _model-set ranked]
-                                                 {:data (vec ranked) :total (count ranked)})]
+      (mt/with-dynamic-fn-redefs [perms/impersonated-user? (fn [] false)
+                                  perms/sandboxed-user? (fn [] false)
+                                  ;; default engine only, so both queries run through the same ranked-fn* branch
+                                  search.engine/active-engines (constantly [:search.engine/appdb])
+                                  search.engine/default-engine (constantly :search.engine/appdb)
+                                  ;; two queries, overlapping on item 1 (in both) — union is {1 2 3}, sum is 4
+                                  search-core/ranked-results (fn [context]
+                                                               (if (= (:search-string context) "a")
+                                                                 [{:id 1 :model "card" :name "Shared"}
+                                                                  {:id 2 :model "card" :name "OnlyA"}]
+                                                                 [{:id 1 :model "card" :name "Shared"}
+                                                                  {:id 3 :model "card" :name "OnlyB"}]))
+                                  ;; the real search-results is app-db-bound; stand in with a faithful passthrough
+                                  ;; that reports total over the (already fused + deduped) ranking it is handed.
+                                  search-core/search-results (fn [_ctx _model-set ranked]
+                                                               {:data (vec ranked) :total (count ranked)})]
         (let [results (search/search {:term-queries ["a" "b"] :entity-types ["question"] :limit 10})]
           ;; three distinct items survive fusion; total counts them once, not 2+2=4
           (is (= 3 (:total (meta results))))
           (is (= #{1 2 3} (set (map :id results)))))))))
+
+(deftest best-rank-fusion-test
+  (testing "an entity matching every query lower stays below the one a single query found first"
+    (mt/with-test-user :rasta
+      (do-with-search-stub!
+       [:search.engine/appdb]
+       {"weekly active users" [{:id 1 :model "card" :name "Weekly active users"}
+                               {:id 2 :model "card" :name "Long document"}]
+        "internal usage"      [{:id 3 :model "card" :name "Internal usage"}
+                               {:id 2 :model "card" :name "Long document"}]
+        "product analytics"   [{:id 4 :model "card" :name "Product analytics"}
+                               {:id 2 :model "card" :name "Long document"}]}
+       (fn []
+         ;; Summed, the long document's three second places would put it first.
+         (is (= 2 (->> (search/search {:term-queries ["weekly active users" "internal usage" "product analytics"]
+                                       :entity-types ["question"]
+                                       :limit        10})
+                       (map :id)
+                       last))))))))
+
+(deftest fusion-tie-break-test
+  (testing "entities that tie in the fusion keep the order they first appeared in, so the earlier query's comes first"
+    (mt/with-test-user :rasta
+      ;; More than eight entities, so the fused map is a hash map and its own order is no help.
+      (let [card    (fn [id] {:id id :model "card" :name (str "Card " id)})
+            queries {"first"  (mapv card [907 512 33 64])
+                     "second" (mapv card [11 740 288 5])
+                     "third"  (mapv card [376 19 821 450])}]
+        (do-with-search-stub!
+         [:search.engine/appdb]
+         queries
+         (fn []
+           (is (= [907 11 376 512 740 19 33 288 821 64 5 450]
+                  (map :id (search/search {:term-queries ["first" "second" "third"]
+                                           :entity-types ["question"]
+                                           :limit        20}))))))))))
 
 (deftest partial-results-test
   (mt/with-test-user :rasta
@@ -420,7 +566,7 @@
                                      (search* {:term-queries     ["broken" "also broken"]
                                                :semantic-queries []
                                                :partial-results? true})))))))))
-    (testing "a failed search that folded several queries into one lists every one of them"
+    (testing "a failed search that an engine folded from several queries lists every one of them"
       (do-with-search-stub!
        [:search.engine/semantic :search.engine/appdb]
        {"orders" [{:id 1 :model "card" :name "Orders"}]}
@@ -434,6 +580,35 @@
                                         :term-queries     ["a" "b"]
                                         :entity-types     ["question"]
                                         :partial-results? true}))))))))))
+
+(deftest repeated-queries-are-searched-once-test
+  (testing "a repeated keyword or semantic query is searched once, so its ranking enters the fusion once"
+    (let [searched (atom [])]
+      (mt/with-test-user :rasta
+        (do-with-search-stub!
+         [:search.engine/semantic :search.engine/appdb]
+         {}
+         (fn []
+           (mt/with-dynamic-fn-redefs [search-core/ranked-results (fn [{:keys [search-string]}]
+                                                                    (swap! searched conj search-string)
+                                                                    [{:id 1 :model "card" :name "Orders"}])]
+             (search/search {:term-queries     ["orders" "orders"]
+                             :semantic-queries ["monthly sales" "monthly sales"]
+                             :entity-types     ["question"]})
+             (is (= #{"orders" "monthly sales"} (set @searched)))
+             (is (= 2 (count @searched))))))))))
+
+(deftest ^:parallel queries-are-capped-test
+  (testing "a search takes at most ten keyword and ten semantic queries, since each runs as its own search"
+    (doseq [schema [@#'search/keyword-queries-schema @#'search/semantic-queries-schema]]
+      (is (mr/validate schema (repeat 10 "orders")))
+      (is (not (mr/validate schema (repeat 11 "orders"))))))
+  (testing "a caller that skips the tool schema, such as the Agent API, is refused too"
+    (let [eleven (map #(str "query " %) (range 11))]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"at most 10 keyword queries"
+                            (search/search {:term-queries eleven})))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"at most 10 keyword queries and 10 semantic queries"
+                            (search/search {:semantic-queries eleven}))))))
 
 (deftest ^:parallel postprocess-search-result-test
   (testing "table result postprocessing"
@@ -815,9 +990,9 @@
   (testing "a scalar where an array is declared is rejected with guidance on how to repair the call"
     (doseq [[field value message]
             [[:keyword_queries  "metabot byok"
-              "Invalid tool arguments: `keyword_queries` must be an array of strings; received a string."]
+              "Invalid tool arguments: `keyword_queries` must be an array of at most 10 strings; received a string."]
              [:semantic_queries "monthly revenue"
-              "Invalid tool arguments: `semantic_queries` must be an array of strings; received a string."]
+              "Invalid tool arguments: `semantic_queries` must be an array of at most 10 strings; received a string."]
              [:entity_types     "table"
               "Invalid tool arguments: `entity_types` must be an array of supported entity type strings; received a string."]]]
       (testing (str "a scalar " field)
@@ -839,7 +1014,7 @@
                                    [#'metabot.tools/sql-search-tool {:database_id 1}]
                                    [#'metabot.tools/nlq-search-tool {}]]]
       (testing (str tool-var)
-        (is (= "Invalid tool arguments: `keyword_queries` must be an array of strings; received a string."
+        (is (= "Invalid tool arguments: `keyword_queries` must be an array of at most 10 strings; received a string."
                (test-util/tool-boundary-error "search" tool-var
                                               (assoc extra-args :keyword_queries "metabot byok"))))))))
 

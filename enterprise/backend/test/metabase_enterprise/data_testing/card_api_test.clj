@@ -4,16 +4,23 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [medley.core :as m]
+   [metabase-enterprise.audit-app.audit-test :as audit-test]
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.data-testing.util :as data-testing.u]
+   [metabase.audit-app.core :as audit]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.tu]
    [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
    [toucan2.core :as t2]))
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (def ^:private inputs
   [{:table   {:schema "PUBLIC" :name "PEOPLE"}
@@ -31,6 +38,16 @@
    {:name          "People"
     :collection_id collection-id
     :dataset_query (lib/native-query (mt/metadata-provider) "SELECT ID, NAME FROM PUBLIC.PEOPLE")}))
+
+(defn- mbql-card
+  "An MBQL card reading the columns of the table `inputs` stands in for, in the collection `collection-id`."
+  [collection-id]
+  (let [mp (mt/metadata-provider)]
+    {:name          "People"
+     :collection_id collection-id
+     :dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                        (lib/with-fields [(lib.metadata/field mp (mt/id :people :id))
+                                          (lib.metadata/field mp (mt/id :people :name))]))}))
 
 (defn- body
   [card-id]
@@ -104,40 +121,90 @@
         (testing "control: the same requests on the existing card succeed"
           (mt/user-http-request :crowberto :put 200 (str "ee/card-test/" test-id) {:card_id card-id}))))))
 
-(deftest a-test-of-a-card-with-no-query-is-refused-test
+(deftest card-test-of-card-with-no-query-is-forbidden-test
   (mt/with-premium-features #{:transforms-testing}
     (mt/with-temp [:model/Card     {card-id :id} (assoc (card) :dataset_query {})
                    :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
-      (testing "premise: the card has no query"
-        (is (= {} (t2/select-one-fn :dataset_query :model/Card :id card-id))))
-      (testing "POST refuses a test of a card with no query, as one whose query cannot be compiled"
-        (is (=? {:error-code "card-test.uncompilable-subject"}
-                (mt/user-http-request :crowberto :post 422 "ee/card-test" (body card-id)))))
-      (testing "a run of a saved test of it is refused the same way"
-        (is (=? {:error-code "card-test.uncompilable-subject"}
-                (mt/user-http-request :crowberto :post 422 (str "ee/card-test/" test-id "/run")))))
-      (testing "an edit of the inputs of a saved test of it is refused the same way, and changes nothing"
-        (let [before (t2/select-one :model/CardTest :id test-id)]
-          (is (=? {:error-code "card-test.uncompilable-subject"}
-                  (mt/user-http-request :crowberto :put 422 (str "ee/card-test/" test-id)
-                                        {:inputs [(assoc (first inputs) :rows [{"ID" 2 "NAME" "def"}])]})))
-          (is (= before (t2/select-one :model/CardTest :id test-id))))))))
+      (let [tests #(t2/select :model/CardTest :card_id card-id)
+            runs  #(t2/count :model/DataTestRun :test_type "card" :test_id test-id)
+            before (tests)]
+        (testing "premise: the card has no query"
+          (is (= {} (t2/select-one-fn :dataset_query :model/Card :id card-id))))
+        (testing "an admin may not create a test of it, run one, or edit its inputs: its query names no database"
+          (mt/user-http-request :crowberto :post 403 "ee/card-test" (body card-id))
+          (let [runs-before (runs)]
+            (mt/user-http-request :crowberto :post 403 (str "ee/card-test/" test-id "/run"))
+            (is (= runs-before (runs))))
+          (mt/user-http-request :crowberto :put 403 (str "ee/card-test/" test-id)
+                                {:inputs [(assoc (first inputs) :rows [{"ID" 2 "NAME" "def"}])]})
+          (testing "and the refused requests created and changed no test"
+            (is (= before (tests)))))))))
 
-(deftest an-archived-card-with-no-query-gets-one-refusal-test
-  (testing "a card that is archived and has no query is refused for having no query, on every write and on a run"
-    (mt/with-premium-features #{:transforms-testing}
-      (mt/with-temp [:model/Card     {card-id :id} (assoc (card) :dataset_query {} :archived true)
-                     :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
-        (let [path    (str "ee/card-test/" test-id)
-              refused {:error-code "card-test.uncompilable-subject"}]
-          (testing "premise: the card is archived and has no query"
-            (is (=? {:archived true :dataset_query {}} (t2/select-one :model/Card :id card-id))))
-          (is (=? refused (mt/user-http-request :crowberto :post 422 "ee/card-test" (body card-id))))
-          (is (=? refused (mt/user-http-request :crowberto :post 422 (str path "/run"))))
-          (testing "an edit of the name"
-            (is (=? refused (mt/user-http-request :crowberto :put 422 path {:name "Renamed"}))))
-          (testing "an edit of the inputs"
-            (is (=? refused (mt/user-http-request :crowberto :put 422 path {:inputs inputs})))))))))
+(deftest archived-card-with-no-query-refusals-test
+  (mt/with-premium-features #{:transforms-testing}
+    (mt/with-temp [:model/Card     {card-id :id} (assoc (card) :dataset_query {} :archived true)
+                   :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
+      (let [path  (str "ee/card-test/" test-id)
+            tests #(t2/select :model/CardTest :card_id card-id)
+            before (tests)]
+        (testing "premise: the card is archived and has no query"
+          (is (=? {:archived true :dataset_query {}} (t2/select-one :model/Card :id card-id))))
+        (testing "creating a test and editing its inputs are forbidden: the query names no database"
+          (mt/user-http-request :crowberto :post 403 "ee/card-test" (body card-id))
+          (mt/user-http-request :crowberto :put 403 path {:inputs [(assoc (first inputs) :rows [{"ID" 2 "NAME" "def"}])]}))
+        (testing "an edit of the name is refused because the card has no query"
+          (is (=? {:error-code "card-test.uncompilable-subject"}
+                  (mt/user-http-request :crowberto :put 422 path {:name "Renamed"}))))
+        (testing "the refused requests created and changed no test"
+          (is (= before (tests))))))))
+
+(deftest card-test-of-audit-database-card-is-forbidden-test
+  (audit-test/with-audit-db-restoration!
+    (mt/with-premium-features #{:audit-app :transforms-testing}
+      (let [mp     (lib-be/application-database-metadata-provider audit/audit-db-id)
+            view   (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
+            query  (lib/query mp (lib.metadata/table mp (:id view)))
+            audit-inputs [{:table {:schema (:schema view) :name (:name view)} :format "sql" :sql "SELECT 1"}]]
+        (mt/with-temp [:model/Card     {card-id :id} {:name "Audit users" :dataset_query query}
+                       :model/CardTest {test-id :id} {:card_id card-id :inputs audit-inputs :expectations expectations}]
+          (testing "premise: the card's query is on the audit database"
+            (is (= audit/audit-db-id (t2/select-one-fn :database_id :model/Card :id card-id))))
+          (testing "an admin may not create a test of it, and the refused create writes no test"
+            (let [tests  #(t2/select-pks-set :model/CardTest :card_id card-id)
+                  before (tests)]
+              (mt/user-http-request :crowberto :post 403 "ee/card-test"
+                                    {:card_id card-id :name "My test" :inputs audit-inputs :expectations expectations})
+              (is (= before (tests)))))
+          (testing "an admin may not run a test of it, and the refused run is not recorded"
+            (mt/user-http-request :crowberto :post 403 (str "ee/card-test/" test-id "/run"))
+            (is (not (t2/exists? :model/DataTestRun :test_type "card" :test_id test-id)))))))))
+
+(deftest card-test-update-on-or-onto-audit-database-card-is-forbidden-test
+  (audit-test/with-audit-db-restoration!
+    (mt/with-premium-features #{:audit-app :transforms-testing}
+      (let [mp           (lib-be/application-database-metadata-provider audit/audit-db-id)
+            view         (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
+            audit-query  (lib/query mp (lib.metadata/table mp (:id view)))
+            audit-inputs [{:table {:schema (:schema view) :name (:name view)} :format "sql" :sql "SELECT 1"}]]
+        (mt/with-temp [:model/Card     {card-id :id}       (card)
+                       :model/Card     {audit-card-id :id} {:name "Audit users" :dataset_query audit-query}
+                       :model/CardTest {test-id :id}       {:card_id card-id :inputs inputs :expectations expectations}
+                       :model/CardTest {audit-test-id :id} {:card_id audit-card-id :inputs audit-inputs :expectations expectations}]
+          (let [state  #(t2/select-fn-set (juxt :id :card_id :inputs) :model/CardTest :id [:in [test-id audit-test-id]])
+                before (state)]
+            (testing "control: the same admin may change a test of an ordinary card"
+              (mt/user-http-request :crowberto :put 200 (str "ee/card-test/" test-id) {:name "Renamed"})
+              (mt/user-http-request :crowberto :put 200 (str "ee/card-test/" test-id)
+                                    {:inputs [(assoc (first inputs) :rows [{"ID" 2 "NAME" "def"}])]}))
+            (t2/update! :model/CardTest :id test-id {:inputs inputs})
+            (testing "an admin may not move a test onto an audit-database card"
+              (mt/user-http-request :crowberto :put 403 (str "ee/card-test/" test-id)
+                                    {:card_id audit-card-id :inputs audit-inputs}))
+            (testing "an admin may not change the inputs of a test of an audit-database card"
+              (mt/user-http-request :crowberto :put 403 (str "ee/card-test/" audit-test-id)
+                                    {:inputs [(assoc (first audit-inputs) :sql "SELECT 2")]}))
+            (testing "the refused requests changed no test's card or inputs"
+              (is (= before (state))))))))))
 
 (deftest write-endpoints-refuse-a-test-that-could-not-run-test
   (mt/with-premium-features #{:transforms-testing}
@@ -289,6 +356,36 @@
                   (mt/user-http-request :rasta :post 403 "ee/card-test" (body card-id))
                   (mt/user-http-request :rasta :post 403 (str path "/run"))
                   (is (= test-id (:id (mt/user-http-request :rasta :get 200 path))))))
+              (finally
+                (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id)))))))))
+
+(deftest card-run-endpoint-needs-native-queries-on-mbql-card-test
+  (mt/with-premium-features #{:transforms-testing}
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (perms.tu/with-no-data-perms-for-all-users!
+        (mt/with-temp [:model/Collection {coll-id :id} {}
+                       :model/Card       {card-id :id} (mbql-card coll-id)
+                       :model/CardTest   {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+          (let [path (str "ee/card-test/" test-id "/run")
+                runs #(t2/count :model/DataTestRun :test_type "card" :test_id test-id)]
+            (try
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                            :perms/create-queries :query-builder}
+                (testing "premise: the user may run the card itself"
+                  (is (true? (mt/with-current-user (mt/user->id :rasta)
+                               (mi/can-query? (t2/hydrate (t2/select-one :model/Card :id card-id) :can_query))))))
+                (testing "without native queries on the card's database, the run is refused and records no run"
+                  (let [before (runs)]
+                    (is (= "You don't have permissions to do that."
+                           (mt/user-http-request :rasta :post 403 path)))
+                    (is (= before (runs))))))
+              (testing "control: with native queries, the same user runs it and the run is recorded"
+                (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                              :perms/create-queries :query-builder-and-native}
+                  (let [before (runs)]
+                    (is (= "passed" (:status (mt/user-http-request :rasta :post 200 path))))
+                    (is (= (inc before) (runs))))))
               (finally
                 (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id)))))))))
 

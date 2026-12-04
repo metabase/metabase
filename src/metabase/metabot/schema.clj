@@ -240,7 +240,10 @@
    [:status        ::client-message-status]
    ;; how much of the window the conversation occupied once this message was
    ;; produced; absent on all user rows and legacy agent records
-   [:contextTokens {:optional true} :int]])
+   [:contextTokens {:optional true} :int]
+   ;; how long the server worked on the reply, in milliseconds; absent on user rows, on a reply
+   ;; that has not ended, on the copied replies of a fork, and on replies older than `finished_at`
+   [:elapsedMs     {:optional true} :int]])
 
 (mr/def ::ai-usage-log
   "A AiUsageLog as selected from the app DB: every column of `:ai_usage_log`."
@@ -398,7 +401,11 @@
    [:context_tokens         {:optional true} [:maybe :int]]
    [:finish_reason          {:optional true} [:maybe :string]]
    [:context_window_full    {:optional true} [:maybe :boolean]]
-   [:finished_at            {:optional true} [:maybe ms/TemporalInstant]]])
+   [:finished_at            {:optional true} [:maybe ms/TemporalInstant]]
+   [:prompt_template          {:optional true} [:maybe :string]]
+   [:prompt_template_hash     {:optional true} [:maybe :string]]
+   [:custom_instructions_hash {:optional true} [:maybe :string]]
+   [:tools_hash               {:optional true} [:maybe :string]]])
 
 (mr/def ::metabot-message.update
   "What an update of a MetabotMessage takes: its `:id` and the columns to set."
@@ -436,7 +443,11 @@
    [:forked_from_message_id {:optional true} [:maybe ms/PositiveInt]]
    [:context_tokens         {:optional true} [:maybe :int]]
    [:finish_reason          {:optional true} [:maybe :string]]
-   [:context_window_full    {:optional true} [:maybe :boolean]]])
+   [:context_window_full    {:optional true} [:maybe :boolean]]
+   [:prompt_template          {:optional true} [:maybe :string]]
+   [:prompt_template_hash     {:optional true} [:maybe :string]]
+   [:custom_instructions_hash {:optional true} [:maybe :string]]
+   [:tools_hash               {:optional true} [:maybe :string]]])
 
 (mr/def ::metabot-prompt
   "A MetabotPrompt as selected from the app DB: every column of `:metabot_prompt`."

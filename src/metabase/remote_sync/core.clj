@@ -16,14 +16,15 @@
  [remote-sync.spec
   spec]
  [remote-sync.synced
-  read-only?
+  current-worktree-read-only?
+  exported-models
   synced-changes?
   synced-models
   synced-name]
  [remote-sync.worktrees
   delete-checkouts!
   ensure-built-ins!
-  non-default-worktree
-  non-default-worktrees
-  user-non-default-worktree-id
+  user-worktree-id
+  worktree
+  worktrees
   worktrees-enabled?])

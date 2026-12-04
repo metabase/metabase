@@ -5,6 +5,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.api.response :as api.response]
+   [metabase.app-db.core :as mdb]
    [metabase.auth-identity.core :as auth-identity]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
@@ -565,7 +566,8 @@
   (when config/ee-available?
     (worktree.tu/with-worktree [worktree-id]
       (testing "admin without checkout works in main app"
-        (is (=? {:worktree nil} (mt/user-http-request :crowberto :get 200 "user/current"))))
+        (is (=? {:worktree {:id mdb/default-worktree-id :is_default true}}
+                (mt/user-http-request :crowberto :get 200 "user/current"))))
       (testing "admin who checked out worktree sees it"
         (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
         (try
@@ -573,8 +575,9 @@
                   (mt/user-http-request :crowberto :get 200 "user/current")))
           (finally
             (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil}))))
-      (testing "checkout back to main app clears it"
-        (is (=? {:worktree nil} (mt/user-http-request :crowberto :get 200 "user/current")))))))
+      (testing "checkout back to main app shows default worktree"
+        (is (=? {:worktree {:id mdb/default-worktree-id :is_default true}}
+                (mt/user-http-request :crowberto :get 200 "user/current")))))))
 
 (deftest get-current-user-custom-homepage-test
   (testing "GET /api/user/current"
@@ -2181,10 +2184,16 @@
                   :user_id (mt/user->id :crowberto)
                   :model "User"
                   :model_id id
-                  :details {:new {:first_name "Johnny"
-                                  :last_name "Appleseed"}
-                            :previous {:first_name "John"
-                                       :last_name "Cena"}}}
+                  :details {:first_name             "Johnny"
+                            :last_name              "Appleseed"
+                            :email                  (t2/select-one-fn :email :model/User :id id)
+                            :sso_source             nil
+                            :tenant_id              nil
+                            :user_group_memberships []
+                            :new                    {:first_name "Johnny"
+                                                     :last_name "Appleseed"}
+                            :previous               {:first_name "John"
+                                                     :last_name "Cena"}}}
                  (mt/latest-audit-log-entry :user-update id))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+

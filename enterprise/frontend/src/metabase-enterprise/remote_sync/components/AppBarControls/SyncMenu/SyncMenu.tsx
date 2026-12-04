@@ -8,11 +8,12 @@ import {
 
 type SyncMenuProps = {
   branch: string;
+  canPush: boolean;
   onPull: () => void;
   onPush: () => void;
 };
 
-export function SyncMenu({ branch, onPull, onPush }: SyncMenuProps) {
+export function SyncMenu({ branch, canPush, onPull, onPush }: SyncMenuProps) {
   return (
     <Menu position="bottom-start">
       <Menu.Target>
@@ -29,7 +30,7 @@ export function SyncMenu({ branch, onPull, onPush }: SyncMenuProps) {
         </Button>
       </Menu.Target>
       <Menu.Dropdown>
-        <PushMenuItem onClick={onPush} />
+        {canPush && <PushMenuItem onClick={onPush} />}
         <PullMenuItem onClick={onPull} />
       </Menu.Dropdown>
     </Menu>
@@ -41,9 +42,7 @@ type SyncMenuItemProps = {
 };
 
 function PushMenuItem({ onClick }: SyncMenuItemProps) {
-  const { data, isFetching } = useGetRemoteSyncIsDirtyQuery(undefined, {
-    refetchOnMountOrArgChange: true,
-  });
+  const { data, isFetching } = useGetRemoteSyncIsDirtyQuery();
 
   return (
     <Menu.Item
@@ -58,9 +57,7 @@ function PushMenuItem({ onClick }: SyncMenuItemProps) {
 }
 
 function PullMenuItem({ onClick }: SyncMenuItemProps) {
-  const { data, isFetching } = useGetHasRemoteChangesQuery(undefined, {
-    refetchOnMountOrArgChange: true,
-  });
+  const { data, isFetching } = useGetHasRemoteChangesQuery();
 
   return (
     <Menu.Item

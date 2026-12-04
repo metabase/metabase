@@ -111,13 +111,13 @@
   Recording errors are logged, never thrown: the warehouse transaction has already committed or rolled back, and a
   500 after a destructive write invites a retry of it. The thunk's own exception is rethrown unchanged."
   [base result->row thunk]
-  (let [start-ms (System/currentTimeMillis)
+  (let [timer    (u/start-timer)
         row      (execution-row base)
         record!  (fn [extra-fn]
                    (try
                      (let [row (-> row
                                    (merge (extra-fn))
-                                   (assoc :running_time (u/since-ms-wall-clock start-ms)))]
+                                   (assoc :running_time (long (u/since-ms timer))))]
                        (query/save-queries-and-update-average-execution-times!
                         [{:query             (:json_query row)
                           :query-hash        (:hash row)

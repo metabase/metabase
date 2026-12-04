@@ -681,7 +681,7 @@
                  (is (true? (:can_execute (some #(when (= job-id (:id %)) %)
                                                 (mt/user-http-request :lucky :get 200 "transform-job"))))))
                (testing "an analyst who reads the job, on an instance where remote sync keeps synced content read-only"
-                 (mt/with-dynamic-fn-redefs [remote-sync/read-only? (constantly true)]
+                 (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
                    (mt/user-http-request :lucky :post 204 (str "transform-job/" job-id "/runs/" run-id "/cancel"))
                    (is (= :canceled (t2/select-one-fn :status :model/TransformJobRun :id run-id)))
                    (mt/with-model-cleanup [:model/TransformJobRun]

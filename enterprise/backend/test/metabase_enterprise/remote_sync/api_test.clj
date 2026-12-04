@@ -3,12 +3,14 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.queries.models.card :as card]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -73,9 +75,11 @@
           (is (= "main" (mt/user-http-request :crowberto :get 200 "setting/remote-sync-branch")))
           (is (true? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id collection)))))
         (testing "a repository URL with a scheme other than http, https or file is refused"
-          (is (re-find #"Use an HTTP or HTTPS repository URL"
-                       (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
-                                             {:remote-sync-url "ftp://example.com/repo.git"}))))
+          (doseq [branch ["main" ""]]
+            (is (re-find #"Use an HTTP or HTTPS repository URL"
+                         (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                               {:remote-sync-url "ftp://example.com/repo.git"
+                                                :remote-sync-branch branch})))))
         (testing "a branch the repository lacks is refused"
           (is (re-find #"The repository has no branch missing"
                        (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
@@ -116,6 +120,19 @@
         (is (false? (mt/user-http-request :crowberto :get 200 "setting/remote-sync-enabled")))
         (is (nil? (mt/user-http-request :crowberto :get 204 "setting/remote-sync-url")))
         (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id collection))))))))
+
+(deftest settings-default-branch-lookup-outside-transaction-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (let [lookups (atom [])
+            real    (mt/original-fn #'remote-sync.settings/default-branch)]
+        (mt/with-dynamic-fn-redefs [remote-sync.settings/default-branch (fn [settings]
+                                                                          (swap! lookups conj (mdb/in-transaction?))
+                                                                          (real settings))]
+          (testing "blank branch is resolved to repository's default branch before settings transaction"
+            (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:remote-sync-branch ""})
+            (is (= "main" (remote-sync.settings/remote-sync-branch)))
+            (is (= [false] @lookups))))))))
 
 (deftest read-only-setup-replaces-library-with-branch-test
   (testing "read-only setup from branch without Library removes the synced Library and its content"
@@ -462,6 +479,49 @@
                                              {:collections {(:id library) false}})))
           (is (true? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id library)))))))))
 
+(deftest settings-refuse-read-only-while-worktrees-exist-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/RemoteSyncWorktree _ {:branch "main"}]
+        (testing "read-write instance with worktree stays read-write"
+          (is (re-find #"Delete the worktrees before publishing from Git"
+                       (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                             {:remote-sync-type :read-only})))
+          (is (= "read-write" (:remote-sync-type (mt/user-http-request :crowberto :get 200 "session/properties")))))
+        (testing "null type, which saves as read-only, is refused too"
+          (is (re-find #"Delete the worktrees before publishing from Git"
+                       (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                             {:remote-sync-type nil}))))
+        (testing "other settings still save"
+          (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                {:remote-sync-type :read-write :remote-sync-auto-import true}))))))
+
+(deftest turning-off-deletes-worktrees-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "main"}]
+        (testing "admin working in worktree can't turn git integration off"
+          (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+          (is (= "Git integration settings can only be changed in the default worktree."
+                 (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings" {:remote-sync-url nil})))
+          (is (t2/exists? :model/RemoteSyncWorktree :id worktree-id))
+          (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil}))
+        (testing "turning off in main app deletes every worktree but default one"
+          (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                {:remote-sync-url nil :remote-sync-type :read-only})
+          (is (not (t2/exists? :model/RemoteSyncWorktree :is_default false)))
+          (is (t2/exists? :model/RemoteSyncWorktree :is_default true)))))))
+
+(deftest settings-allow-read-only-setup-while-off-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask]
+        (mt/with-temporary-setting-values [remote-sync-url nil]
+          (mt/with-temp [:model/RemoteSyncWorktree _ {:branch "main"}]
+            (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                  {:remote-sync-url url :remote-sync-type :read-only})
+            (is (= "read-only" (:remote-sync-type (mt/user-http-request :crowberto :get 200 "session/properties"))))))))))
+
 (deftest settings-refuse-unsynced-dependencies-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
@@ -521,7 +581,7 @@
                       :force_push_casualties {:deleted [] :overwritten ["Renamed remotely"]}
                       :reason                nil}
                      (preflight))))
-            (t2/update! :model/Card :id (:id card) {:name "Renamed locally"})
+            (card/update-cards! [{:id (:id card) :name "Renamed locally"}])
             (testing "a local change to the entity the remote changed conflicts"
               (is (=? {:has_changes true :clean false :conflicts ["Renamed locally"]}
                       (preflight))))
@@ -537,7 +597,7 @@
                       (mt/user-http-request :crowberto :get 409 "ee/remote-sync/export-preflight" :branch "other"))))))))))
 
 (defn- checked-out-worktree-id
-  "The id of the worktree the user `user` checked out, as the `:worktree` hydration of the user reads it, or nil."
+  "The id of the worktree the user `user` works in, as the `:worktree` hydration of the user reads it."
   [user]
   (:id (:worktree (t2/hydrate (t2/select-one :model/User :id (mt/user->id user)) :worktree))))
 
@@ -552,14 +612,15 @@
         (apply mt/user-http-request :rasta method 403 path (when body [body]))))
     (testing "refused requests change nothing"
       (is (t2/exists? :model/RemoteSyncWorktree :id worktree-id))
-      (is (nil? (checked-out-worktree-id :rasta))))))
+      (is (= mdb/default-worktree-id (checked-out-worktree-id :rasta))))))
 
 (deftest worktree-list-and-get-test
   (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
-    (testing "list has worktree and not default worktree"
+    (testing "list has default worktree first, then worktree"
       (let [worktrees (mt/user-http-request :crowberto :get 200 "ee/remote-sync/worktree")]
-        (is (=? [{:id worktree-id :branch "test-branch"}] (filter (comp #{worktree-id} :id) worktrees)))
-        (is (not-any? (comp #{mdb/default-worktree-id} :id) worktrees))))
+        (is (=? {:id mdb/default-worktree-id :is_default true} (first worktrees)))
+        (is (=? [{:id worktree-id :branch "test-branch" :is_default false}]
+                (filter (comp #{worktree-id} :id) worktrees)))))
     (testing "worktree is read by id"
       (is (=? {:id worktree-id :branch "test-branch" :users []}
               (mt/user-http-request :crowberto :get 200 (str "ee/remote-sync/worktree/" worktree-id)))))
@@ -591,11 +652,15 @@
               (mt/user-http-request :crowberto :get 200 (str "ee/remote-sync/worktree/" worktree-id)))))
     (testing "checkout of nothing moves user to default worktree"
       (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id nil})
-      (is (nil? (checked-out-worktree-id :crowberto))))
-    (testing "default worktree and unknown worktree cannot be checked out"
-      (mt/user-http-request :crowberto :put 400 "ee/remote-sync/checkout" {:worktree_id mdb/default-worktree-id})
+      (is (= mdb/default-worktree-id (checked-out-worktree-id :crowberto))))
+    (testing "checkout of default worktree moves user to it"
+      (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+      (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id mdb/default-worktree-id})
+      (is (= mdb/default-worktree-id (checked-out-worktree-id :crowberto)))
+      (is (=? {:users []} (mt/user-http-request :crowberto :get 200 (str "ee/remote-sync/worktree/" worktree-id)))))
+    (testing "unknown worktree cannot be checked out"
       (mt/user-http-request :crowberto :put 404 "ee/remote-sync/checkout" {:worktree_id (+ worktree-id 1000)})
-      (is (nil? (checked-out-worktree-id :crowberto))))))
+      (is (= mdb/default-worktree-id (checked-out-worktree-id :crowberto))))))
 
 (deftest worktree-snowplow-events-test
   (remote-sync.tu/with-repository [url]
@@ -634,7 +699,7 @@
             (is (not (t2/exists? :model/RemoteSyncWorktree :id worktree-id)))
             (is (not (t2/exists? :model/Card :id card-id)))
             (is (not (t2/exists? :model/Collection :id collection-id)))
-            (is (nil? (checked-out-worktree-id :crowberto))))
+            (is (= mdb/default-worktree-id (checked-out-worktree-id :crowberto))))
           (testing "default worktree content is untouched"
             (is (t2/exists? :model/Card :id main-card-id))
             (is (t2/exists? :model/Collection :id main-collection-id))))))))
@@ -663,7 +728,7 @@
             (remote-sync.tu/wait-for-task! task_id opts)))
     (f worktree-id (worktree-card worktree-id card))))
 
-(deftest worktree-pushes-its-branch-on-read-only-instance-test
+(deftest worktree-pushes-its-branch-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
@@ -673,28 +738,137 @@
            card
            (fn [worktree-id wt-card]
              (let [opts (worktree.tu/worktree-request-options worktree-id)]
-               (mt/with-temporary-setting-values [remote-sync-type :read-only]
-                 (testing "worktree edits synced content that main app keeps read-only"
-                   (mt/user-http-request :crowberto :put 403 (str "card/" (:id card)) {:name "Main edit"})
-                   (is (=? {:name "Worktree edit"}
-                           (mt/user-http-request :crowberto :put 200 (str "card/" (:id wt-card)) opts
-                                                 {:name "Worktree edit"}))))
-                 (testing "only worktree is dirty"
-                   (is (= {:is_dirty true} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts)))
-                   (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty"))))
-                 (testing "main app cannot push and worktree cannot push to main"
-                   (is (= "You can only push from a read-write instance or a worktree."
-                          (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" {:branch "main"})))
-                   (is (=? {:current_branch "feature"}
-                           (mt/user-http-request :crowberto :post 409 "ee/remote-sync/export" opts {:branch "main"}))))
-                 (testing "worktree pushes to its branch and leaves main as it was"
+               (testing "worktree edits its own copy of synced content"
+                 (is (=? {:name "Worktree edit"}
+                         (mt/user-http-request :crowberto :put 200 (str "card/" (:id wt-card)) opts
+                                               {:name "Worktree edit"}))))
+               (testing "only worktree is dirty"
+                 (is (= {:is_dirty true} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty" opts)))
+                 (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty"))))
+               (testing "worktree cannot push to main"
+                 (is (=? {:current_branch "feature"}
+                         (mt/user-http-request :crowberto :post 409 "ee/remote-sync/export" opts {:branch "main"}))))
+               (testing "worktree pushes to its branch and leaves main as it was"
+                 (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export" opts
+                                                               {:branch "feature"})]
+                   (is (=? {:status "successful" :outcome {:kind "pushed" :branch "feature"}}
+                           (remote-sync.tu/wait-for-task! task_id opts))))
+                 (is (str/includes? (entity-file! url "feature" card) "name: Worktree edit"))
+                 (is (str/includes? (entity-file! url "main" card) "name: Synced card"))
+                 (is (= "Synced card" (t2/select-one-fn :name :model/Card :id (:id card)))))))))))))
+
+(deftest read-only-instance-has-no-worktrees-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection         synced            {:name "Synced" :is_remote_synced true :location "/"}
+                     :model/Card               card              {:name "Synced card" :collection_id (:id synced)}
+                     :model/RemoteSyncWorktree {worktree-id :id} {:branch "feature"}]
+        (mt/user-http-request :crowberto :put 204 "ee/remote-sync/checkout" {:worktree_id worktree-id})
+        (mt/with-temporary-setting-values [remote-sync-type :read-only]
+          (testing "requests naming worktree are refused"
+            (mt/user-http-request :crowberto :get 400 "ee/remote-sync/is-dirty"
+                                  (worktree.tu/worktree-request-options worktree-id)))
+          (testing "admin who checked out worktree works in main app, which keeps synced content read-only"
+            (is (=? {:worktree {:id mdb/default-worktree-id :is_default true}}
+                    (mt/user-http-request :crowberto :get 200 "user/current")))
+            (mt/user-http-request :crowberto :put 403 (str "card/" (:id card)) {:name "Main edit"}))
+          (testing "main app cannot push"
+            (is (= "You can only push when using git-backed version control."
+                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export" {:branch "main"}))))
+          (testing "worktrees cannot be created or checked out"
+            (is (= "Worktrees are only available with git-backed version control."
+                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/worktree" {:branch "feature"})))
+            (is (= "Worktrees are only available with git-backed version control."
+                   (mt/user-http-request :crowberto :put 400 "ee/remote-sync/checkout"
+                                         {:worktree_id worktree-id})))))))))
+
+(def ^:private protected-message
+  "The message of a refused push to the read-only synced branch `main`."
+  "The branch main is read-only. Changes reach it only through a reviewed pull request.")
+
+(defn- branch-read-only-setting
+  "The value of `remote-sync-branch-read-only` the session properties show."
+  []
+  (:remote-sync-branch-read-only (mt/user-http-request :crowberto :get 200 "session/properties")))
+
+(deftest protected-main-branch-settings-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temporary-setting-values [remote-sync-branch-read-only false]
+        (mt/with-model-cleanup [:model/RemoteSyncTask]
+          (mt/with-temp [:model/Collection         unsynced        {:name "Unsynced" :location "/"}
+                         :model/RemoteSyncWorktree {worktree-id :id} {:branch "main"}]
+            (testing "worktree cannot change git settings"
+              (is (= "Git integration settings can only be changed in the default worktree."
+                     (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                           (worktree.tu/worktree-request-options worktree-id)
+                                           {:remote-sync-branch-read-only true})))
+              (is (false? (branch-read-only-setting))))
+            (testing "refused settings save stores nothing"
+              (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                    {:remote-sync-branch-read-only true
+                                     :collections                  {(:id unsynced) true}})
+              (is (false? (branch-read-only-setting)))
+              (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id unsynced)))))
+            (testing "switching to read-only is still refused while worktrees exist"
+              (is (re-find #"Delete the worktrees before publishing from Git"
+                           (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
+                                                 {:remote-sync-type :read-only}))))
+            (testing "read-only synced branch is pulled into main app"
+              (let [{:keys [task_id]} (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                                            {:remote-sync-branch-read-only true})]
+                (is (pos-int? task_id))
+                (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id)))))
+            (testing "turning git integration off makes synced branch writable again"
+              (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:remote-sync-url ""})
+              (is (false? (branch-read-only-setting))))))))))
+
+(deftest protected-main-branch-main-app-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temporary-setting-values [remote-sync-branch-read-only true]
+        (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Collection unsynced {:name "Unsynced" :location "/"}
+                       :model/Card       card     {:name "Synced card" :collection_id (:id synced)}]
+          (testing "main app keeps synced content read-only and cannot push"
+            (mt/user-http-request :crowberto :put 403 (str "card/" (:id card)) {:name "Main edit"})
+            (is (= protected-message (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export"
+                                                           {:branch "main"})))
+            (is (= protected-message (mt/user-http-request :crowberto :post 400 "ee/remote-sync/stash"
+                                                           {:new_branch "other" :message "Stash"}))))
+          (testing "main app cannot switch synced branch by pulling another one"
+            (is (= "Change the synced branch in the git settings."
+                   (mt/user-http-request :crowberto :post 400 "ee/remote-sync/import" {:branch "feature"})))
+            (is (= "main" (mt/user-http-request :crowberto :get 200 "setting/remote-sync-branch"))))
+          (testing "main app cannot change which collections sync"
+            (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings" {:collections {(:id unsynced) true}})
+            (is (false? (t2/select-one-fn :is_remote_synced :model/Collection :id (:id unsynced))))))))))
+
+(deftest protected-main-branch-worktrees-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask :model/RemoteSyncWorktree]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced)}]
+          (do-with-pulled-worktree!
+           card
+           (fn [worktree-id wt-card]
+             (mt/with-temporary-setting-values [remote-sync-branch-read-only true]
+               (let [opts (worktree.tu/worktree-request-options worktree-id)]
+                 (testing "worktree edits synced content and pushes its branch"
+                   (mt/user-http-request :crowberto :put 200 (str "card/" (:id wt-card)) opts {:name "Worktree edit"})
                    (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export" opts
                                                                  {:branch "feature"})]
-                     (is (=? {:status "successful" :outcome {:kind "pushed" :branch "feature"}}
-                             (remote-sync.tu/wait-for-task! task_id opts))))
-                   (is (str/includes? (entity-file! url "feature" card) "name: Worktree edit"))
-                   (is (str/includes? (entity-file! url "main" card) "name: Synced card"))
-                   (is (= "Synced card" (t2/select-one-fn :name :model/Card :id (:id card))))))))))))))
+                     (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id opts)))))
+                 (testing "worktree of synced branch cannot push anywhere"
+                   (let [main-opts (worktree.tu/worktree-request-options
+                                    (:id (mt/user-http-request :crowberto :post 200 "ee/remote-sync/worktree"
+                                                               {:branch "main"})))]
+                     (is (= protected-message (mt/user-http-request :crowberto :post 400 "ee/remote-sync/export"
+                                                                    main-opts {:branch "main"})))
+                     (is (= protected-message (mt/user-http-request :crowberto :post 400 "ee/remote-sync/stash"
+                                                                    main-opts
+                                                                    {:new_branch "other" :message "Stash"}))))))))))))))
 
 (deftest worktree-pulls-its-branch-test
   (remote-sync.tu/with-repository [url]

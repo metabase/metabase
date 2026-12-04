@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import type { ComponentPropsWithoutRef } from "react";
 
+import { TestAppBarLayout } from "__support__/app-bar";
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupAdhocQueryMetadataEndpoint,
@@ -50,6 +51,7 @@ import type {
   Collection,
   Database,
   Dataset,
+  EnterpriseSettings,
   Settings,
   Timeline,
   TokenFeatures,
@@ -250,7 +252,7 @@ interface SetupOpts {
    * Overrides of the instance settings, in the store and in
    * GET /api/session/properties.
    */
-  settings?: Partial<Settings>;
+  settings?: Partial<Settings | EnterpriseSettings>;
   /**
    * Set to false to look at the page while the question is still loading.
    */
@@ -267,6 +269,10 @@ interface SetupOpts {
    */
   syncWindowLocation?: boolean;
   hasEnterprisePlugins?: boolean;
+  /**
+   * Renders the app bar above the query builder, as the app does.
+   */
+  withAppBar?: boolean;
 }
 
 export const setup = async ({
@@ -299,6 +305,7 @@ export const setup = async ({
   tokenFeatures,
   syncWindowLocation = false,
   hasEnterprisePlugins = false,
+  withAppBar = false,
 }: SetupOpts) => {
   const instanceSettings = mockSettings({
     "site-url": "http://localhost:3000",
@@ -355,7 +362,7 @@ export const setup = async ({
 
   const { container, router, store } = renderWithProviders(
     <>
-      <Route>
+      <Route element={withAppBar ? <TestAppBarLayout /> : undefined}>
         <Route path="/" element={<TestHome />} />
         <Route path="/model">
           <Route path="query" element={<TestQueryBuilder />} />
@@ -381,6 +388,7 @@ export const setup = async ({
     {
       withRouter: true,
       withUndos,
+      withKBar: withAppBar,
       initialRoute,
       storeInitialState: createMockState({
         currentUser,
@@ -452,7 +460,8 @@ export const waitForQueryToStart = async () => {
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 };
 
-const QUERY_RUN_PATH = /^\/api\/(card\/\d+\/query|dataset)$/;
+const QUERY_RUN_PATH =
+  /^\/api\/(card\/(pivot\/)?\d+\/query|dataset(\/pivot)?)$/;
 
 /**
  * A saved question runs its query as it opens. The loader can be gone before

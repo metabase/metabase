@@ -9,6 +9,7 @@ import type { RemoteSyncDirtyItem, RemoteSyncType } from "metabase-types/api";
 import {
   createMockRemoteSyncDirtyItem,
   createMockRemoteSyncTask,
+  createMockRemoteSyncWorktree,
   createMockSettings,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -34,7 +35,14 @@ function setup({
 
   renderWithProviders(<AppBarControls />, {
     storeInitialState: createMockState({
-      currentUser: createMockUser({ is_superuser: true }),
+      currentUser: createMockUser({
+        is_superuser: true,
+        worktree: createMockRemoteSyncWorktree({
+          id: 1,
+          branch: "",
+          is_default: true,
+        }),
+      }),
       settings: mockSettings(
         createMockSettings({
           "remote-sync-enabled": true,

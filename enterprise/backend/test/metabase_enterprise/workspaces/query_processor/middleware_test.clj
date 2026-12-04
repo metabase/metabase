@@ -622,7 +622,7 @@
 
 ;;; =========== T0.1 — native-origin queries: stage `:native` must be rewritten ============
 ;;;
-;;; The stage's `:native` is the source of truth for native-origin SQL. `lib/->legacy-MBQL`
+;;; The stage's `:native` is the source of truth for native-origin SQL. `lib/->legacy-native-query`
 ;;; (called inside `metabase.query-processor.execute/run` immediately before driver dispatch)
 ;;; rebuilds the legacy top-level `:native` from `(get-in query [:stages -1 :native])`. So
 ;;; patching legacy `:native` directly is futile — the rebuild from the stage clobbers it.
@@ -646,7 +646,7 @@
           (wrapped query identity)
           (testing ":qp/compiled is rewritten (covers FE :native_form display)"
             (is (re-find #"(?i)ws_alice" (get-in @called-with [:qp/compiled :query]))))
-          (testing "stage's :native is rewritten -- this is what reaches the warehouse via lib/->legacy-MBQL"
+          (testing "stage's :native is rewritten -- this is what reaches the warehouse via lib/->legacy-native-query"
             (is (re-find #"(?i)ws_alice" (get-in @called-with [:stages 0 :native])))
             (is (not (re-find #"(?i)PUBLIC\.VENUES" (get-in @called-with [:stages 0 :native])))
                 "no canonical reference survives in the stage")))))))

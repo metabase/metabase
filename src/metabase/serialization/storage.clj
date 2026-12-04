@@ -26,6 +26,20 @@
   (when-let [f (some->> entity :serdes/meta last :model (keyword "model") serialization.spec/spec :resource-paths)]
     (f entity)))
 
+(defn resource-path-segments
+  "The directories and file name of the resource `path`, relative to its entity's directory, without `.` segments."
+  [path]
+  (into [] (remove #{"."}) (str/split path #"/" -1)))
+
+(defn resource-path?
+  "Whether the resource `path` is relative to its entity's directory and stays inside it."
+  [path]
+  (and (string? path)
+       (not (str/starts-with? path "/"))
+       (not (str/includes? path "\\"))
+       (let [segments (resource-path-segments path)]
+         (and (seq segments) (not-any? #{"" ".."} segments)))))
+
 (defn collection-namespace-folder
   "The folder under `collections/` that holds the collections of `collection-namespace`, `main` for the default one.
   A dashed namespace is spelled with an underscore, like the top-level `data_apps` directory of the apps themselves."

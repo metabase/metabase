@@ -113,11 +113,11 @@
   (get-in request [:headers "referer"]))
 
 (defn host-names
-  "The host names `request` may have reached Metabase under: the first `X-Forwarded-Host` entry, which a proxy sets
-  and a client can forge, then `Host`."
+  "The host names `request` may have reached Metabase under: every `X-Forwarded-Host` entry, which a proxy sets or
+  appends to and a client can forge, then `Host`."
   [{:keys [headers]}]
-  (keep u.http/host-name [(some-> (get headers "x-forwarded-host") (str/split #",") first)
-                          (get headers "host")]))
+  (keep u.http/host-name (concat (some-> (get headers "x-forwarded-host") (str/split #","))
+                                 [(get headers "host")])))
 
 (defn cookie-header-entries
   "The `[name value]` pairs of `request`'s `Cookie` header in order, or nil when it has none. Ring's `:cookies` keeps
@@ -143,13 +143,11 @@
   "Information about the device that made this request, as recorded by the `LoginHistory` table."
   [{{:strs [user-agent]} :headers, :keys [browser-id token-exchange?], :as request} :- ::request.schema/request]
   (let [id          (or browser-id
-                        (log/warn "Login request is missing device ID information"))
+                        (log/debug "Login request is missing device ID information"))
         description (or user-agent
-                        (log/warn "Login request is missing user-agent information"))
+                        (log/debug "Login request is missing user-agent information"))
         ip-address  (or (request.current/ip-address request)
-                        (log/warn "Unable to determine login request IP address"))]
-    (when-not (and id description ip-address)
-      (log/warn "Error determining login history for request"))
+                        (log/debug "Unable to determine login request IP address"))]
     {:device_id          (or id (trs "unknown"))
      :device_description (or description (trs "unknown")),
      :embedded           (embed.util/is-modular-embedding-request? request)

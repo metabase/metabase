@@ -222,7 +222,7 @@ type RunDisabledReasonOpts = {
 };
 
 function getRunDisabledReason({ job, worktree }: RunDisabledReasonOpts) {
-  if (worktree != null) {
+  if (worktree != null && !worktree.is_default) {
     return t`Transform jobs can't be run in a worktree.`;
   }
   if (job.tag_ids == null || job.tag_ids.length === 0) {

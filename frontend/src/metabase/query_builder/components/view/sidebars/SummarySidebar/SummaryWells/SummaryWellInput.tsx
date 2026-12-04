@@ -54,6 +54,7 @@ type SummaryWellInputProps = {
   formulaGenerator?: SummaryFormulaGenerator;
   onPick: (field: SummaryField) => void;
   onRemoveLast: () => void;
+  onFocusChange: (isFocused: boolean, nextFocus: EventTarget | null) => void;
 };
 
 export function SummaryWellInput({
@@ -66,6 +67,7 @@ export function SummaryWellInput({
   formulaGenerator,
   onPick,
   onRemoveLast,
+  onFocusChange,
 }: SummaryWellInputProps) {
   const fieldRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -279,7 +281,9 @@ export function SummaryWellInput({
                 handleSearchChange(event.currentTarget.value)
               }
               onKeyDown={handleKeyDown}
-              onBlur={() => {
+              onFocus={() => onFocusChange(true, null)}
+              onBlur={(event) => {
+                onFocusChange(false, event.relatedTarget);
                 if (!isGenerating) {
                   combobox.closeDropdown();
                 }
