@@ -534,8 +534,7 @@
       (do-with-http-action!
        (request-discount) approved
        (fn [action requests]
-         (mc/binding handle
-           (user-throttle 1)
+         (mc/with-bindings* {handle (user-throttle 1)}
            (fn []
              (let [start (u.throttle/now-ms)]
                (with-redefs [throttle/now-ms (constantly start)]
