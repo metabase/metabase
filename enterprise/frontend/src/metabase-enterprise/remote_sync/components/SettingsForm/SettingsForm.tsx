@@ -12,6 +12,7 @@ import {
   FormProvider,
   FormSubmitButton,
 } from "metabase/forms";
+import { useUserContentSettingVisible } from "metabase/nav/prototype/use-user-content-setting-visible";
 import { useSelector } from "metabase/redux";
 import {
   getSettings,
@@ -24,7 +25,16 @@ import {
   SETTINGS_CARD_TITLE_PROPS,
   SettingsSection,
 } from "metabase/settings-components";
-import { Button, Divider, Group, Loader, Stack, Text } from "metabase/ui";
+import {
+  Button,
+  Divider,
+  Group,
+  Loader,
+  Radio,
+  Stack,
+  Switch,
+  Text,
+} from "metabase/ui";
 import {
   useCreateLibraryMutation,
   useGetLibraryCollectionQuery,
@@ -51,6 +61,7 @@ import { SyncTaskModal } from "../SyncTaskModal";
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
 import { MainCollectionList } from "./MainCollectionList";
+import { OfficialCollectionsMigration } from "./OfficialCollectionsMigration/OfficialCollectionsMigration";
 import { PullChangesButton } from "./PullChangesButton";
 import { SyncTypeRadioGroup } from "./SyncTypeRadioGroup";
 import { TenantCollectionList } from "./TenantCollectionList";
@@ -279,6 +290,8 @@ function PageFormBody({
             hasUnpushedChanges={hasUnpushedChanges}
           />
         </SettingsSection>
+        {/* PROTOTYPE: hidden unless turned on in the prototype controls. */}
+        <UserContentSection />
         <SettingsSection
           title={t`Connect to a repository`}
           titleProps={SETTINGS_CARD_TITLE_PROPS}
@@ -286,6 +299,8 @@ function PageFormBody({
         >
           <ConnectionSection />
         </SettingsSection>
+        {/* PROTOTYPE: only when the instance still has Official collections. */}
+        <OfficialCollectionsMigration />
         <CollapsibleSettingsSection
           title={t`Advanced`}
           description={getAdvancedDescription(values, autoImportRate)}
@@ -364,14 +379,73 @@ function SyncSection({
       <BranchInput />
       {match(values.type)
         .with("read-write", () => (
-          <CollectionsSection
-            regularCollections={regularCollections}
-            tenantCollections={tenantCollections}
-          />
+          <>
+            <CollectionsSection
+              regularCollections={regularCollections}
+              tenantCollections={tenantCollections}
+            />
+            {/* PROTOTYPE: only with git-backed version control. */}
+            <BranchProtectionSwitch />
+          </>
         ))
         .with("read-only", () => <AutoImportSwitch />)
         .exhaustive()}
     </>
+  );
+}
+
+// PROTOTYPE: mocked. With git worktrees, version control can protect the
+// main branch. There's no setting for this yet, so it isn't saved.
+function BranchProtectionSwitch() {
+  const [isMainBranchProtected, setIsMainBranchProtected] = useState(true);
+
+  return (
+    <Switch
+      label={t`Protect the main branch`}
+      description={t`Changes are made on separate branches in their own worktrees, and only reach the main branch through a reviewed pull request.`}
+      checked={isMainBranchProtected}
+      onChange={(event) =>
+        setIsMainBranchProtected(event.currentTarget.checked)
+      }
+    />
+  );
+}
+
+// PROTOTYPE: mocked. There's no setting for this yet, so it isn't saved.
+// Hidden unless turned on in the prototype controls.
+function UserContentSection() {
+  const [userContentAccess, setUserContentAccess] = useState("allowed");
+  const { isVisible } = useUserContentSettingVisible();
+
+  if (!isVisible) {
+    return null;
+  }
+
+  return (
+    <SettingsSection
+      title={t`Also allow user-generated content?`}
+      titleProps={SETTINGS_CARD_TITLE_PROPS}
+      stackProps={SETTINGS_CARD_STACK_PROPS}
+    >
+      <Radio.Group
+        value={userContentAccess}
+        onChange={setUserContentAccess}
+        aria-label={t`Also allow user-generated content?`}
+      >
+        <Stack gap="md">
+          <Radio
+            value="allowed"
+            label={t`Yes`}
+            description={t`Content from your git repo will coexist with user-generated content, which will appear in a separate section of the nav.`}
+          />
+          <Radio
+            value="blocked"
+            label={t`No`}
+            description={t`Only content from the synced repository will appear. Users won’t be able to save dashboards, documents, or reports. Existing user generated content will be hidden, not deleted.`}
+          />
+        </Stack>
+      </Radio.Group>
+    </SettingsSection>
   );
 }
 

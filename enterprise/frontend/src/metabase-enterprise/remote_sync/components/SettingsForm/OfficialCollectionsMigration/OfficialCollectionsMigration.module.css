@@ -1,0 +1,54 @@
+.treeCard {
+  margin: 0;
+  padding: var(--mantine-spacing-sm);
+  list-style: none;
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-background_page-secondary);
+}
+
+.group {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  width: 100%;
+  min-height: 2rem;
+  padding-right: var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-sm);
+  color: var(--mb-color-text-primary);
+}
+
+button.row:hover {
+  background-color: var(--mb-color-background_surface-hover);
+}
+
+.chevron {
+  flex-shrink: 0;
+  color: var(--mb-color-text-secondary);
+  transition: transform 200ms;
+}
+
+.chevronExpanded {
+  transform: rotate(90deg);
+}
+
+/* Keeps leaves' icons in line with their sibling collections' icons. */
+.chevronSpacer {
+  flex-shrink: 0;
+  width: 12px;
+}
+
+.icon {
+  flex-shrink: 0;
+  color: var(--mb-color-icon-secondary);
+}
+
+.badgeIcon {
+  flex-shrink: 0;
+}

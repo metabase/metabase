@@ -15,7 +15,11 @@ import {
   AreaTab,
   AreaTabGroup,
 } from "metabase/nav/components/AreaLayout";
-import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import {
+  PLUGIN_DATA_APPS,
+  PLUGIN_LIBRARY,
+  PLUGIN_REMOTE_SYNC,
+} from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
 import { useSetting } from "metabase/settings";
@@ -56,6 +60,7 @@ export function DataStudioLayout() {
 
   const settings = useDataStudioSettings();
   const currentTab = getCurrentTab(pathname);
+  PLUGIN_LIBRARY.useEnsureLibrary();
 
   const upperNav = (
     <>
@@ -88,15 +93,45 @@ export function DataStudioLayout() {
         )}
       </AreaTabGroup>
 
-      <AreaTabGroup label={t`Library`} showLabel={isNavbarOpened}>
+      <AreaTabGroup label={t`Semantic layer`} showLabel={isNavbarOpened}>
         <AreaTab
-          label={t`Semantic layer`}
-          icon="repository"
-          to={Urls.dataStudioLibrary()}
-          isSelected={currentTab === "library"}
+          label={t`Metrics`}
+          icon="metric"
+          // Without the library feature, both items lead to its upsell page.
+          to={
+            hasLibraryFeature
+              ? Urls.dataStudioLibraryMetrics()
+              : Urls.dataStudioLibrary()
+          }
+          isSelected={currentTab === "library-metrics"}
           showLabel={isNavbarOpened}
           isGated={!hasLibraryFeature}
         />
+        <AreaTab
+          label={t`Published datasets`}
+          icon="table"
+          to={
+            hasLibraryFeature
+              ? Urls.dataStudioLibraryTables()
+              : Urls.dataStudioLibrary()
+          }
+          isSelected={currentTab === "library-tables"}
+          showLabel={isNavbarOpened}
+          isGated={!hasLibraryFeature}
+        />
+      </AreaTabGroup>
+
+      <AreaTabGroup label={t`Content`} showLabel={isNavbarOpened}>
+        {isAdmin && (
+          <AreaTab
+            label={t`Data apps`}
+            icon="app"
+            to={Urls.dataStudioDataApps()}
+            isSelected={currentTab === "data-apps"}
+            showLabel={isNavbarOpened}
+            isGated={!PLUGIN_DATA_APPS.isEnabled}
+          />
+        )}
         <AreaTab
           label={t`SQL snippets`}
           icon="snippet"
@@ -111,16 +146,6 @@ export function DataStudioLayout() {
           isSelected={currentTab === "actions"}
           showLabel={isNavbarOpened}
         />
-        {isAdmin && (
-          <AreaTab
-            label={t`Data apps`}
-            icon="app"
-            to={Urls.dataStudioDataApps()}
-            isSelected={currentTab === "data-apps"}
-            showLabel={isNavbarOpened}
-            isGated={!PLUGIN_DATA_APPS.isEnabled}
-          />
-        )}
         <AreaTab
           label={t`Glossary`}
           icon="glossary"

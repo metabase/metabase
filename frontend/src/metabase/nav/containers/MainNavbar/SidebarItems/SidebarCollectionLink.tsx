@@ -1,6 +1,13 @@
 import cx from "classnames";
-import type { KeyboardEvent } from "react";
-import { forwardRef, useCallback, useEffect, useRef } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
+import {
+  createContext,
+  forwardRef,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+} from "react";
 import { usePrevious } from "react-use";
 
 import { getCollectionIcon } from "metabase/common/collections/utils";
@@ -30,6 +37,15 @@ type Props = DroppableProps &
   };
 
 const TIME_BEFORE_EXPANDING_ON_HOVER = 600;
+
+/**
+ * PROTOTYPE: lets a nav tree put an action at the end of some collection rows
+ * (e.g. the other users' collections button on your own personal collection).
+ * The shared Tree no longer passes a right section through to its rows.
+ */
+export const SidebarCollectionRowActionContext = createContext<
+  ((collection: Collection) => ReactNode) | null
+>(null);
 
 const SidebarCollectionLink = forwardRef<HTMLLIElement, Props>(
   function SidebarCollectionLink(
@@ -87,14 +103,21 @@ const SidebarCollectionLink = forwardRef<HTMLLIElement, Props>(
       [isExpanded, hasChildren, onToggleExpand],
     );
 
-    const icon = getCollectionIcon(collection, { isTenantUser });
+    const collectionIcon = getCollectionIcon(collection, { isTenantUser });
+    const renderRowAction = useContext(SidebarCollectionRowActionContext);
+    // PROTOTYPE: plain folders show as open while expanded.
+    const icon =
+      isExpanded && collectionIcon.name === "folder"
+        ? { ...collectionIcon, name: "folder_open" as const }
+        : collectionIcon;
 
     const content = (
       <>
-        <TreeNode.IconContainer transparent={false} c="core-brand">
+        <TreeNode.IconContainer transparent={false} className={S.icon}>
           <Icon {...icon} />
         </TreeNode.IconContainer>
         <SidebarItemName>{collection.name}</SidebarItemName>
+        {renderRowAction?.(collection)}
       </>
     );
 
@@ -108,12 +131,18 @@ const SidebarCollectionLink = forwardRef<HTMLLIElement, Props>(
           [S.dropTarget]: isHovered,
         })}
         bdrs="xxs"
+        // PROTOTYPE: nav items use the regular weight.
+        fw={400}
         aria-selected={isSelected}
         onClick={isSelected ? onToggleExpand : undefined}
         ref={ref}
       >
         <TreeNode.ExpandToggleButton
-          c="core-brand"
+          // PROTOTYPE: the same color as the row's icon (secondary in the tab
+          // variants' lists, brand elsewhere and when hovered or selected).
+          style={{
+            color: "var(--nav-item-icon-color, var(--mb-color-core-brand))",
+          }}
           py="xxs"
           pl="xxxs"
           pr={0}

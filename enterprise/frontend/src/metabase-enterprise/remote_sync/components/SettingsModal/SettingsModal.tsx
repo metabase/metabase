@@ -12,7 +12,7 @@ export function SettingsModal({
   return (
     <Modal
       opened={opened}
-      title={t`Set up git integration for your Library`}
+      title={t`Set up git integration for your content`}
       size="xl"
       onClose={onClose}
     >
