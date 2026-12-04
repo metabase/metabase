@@ -315,6 +315,12 @@ Choose how to display the currency label. For example, for Canadian dollars:
 
 Lets you toggle between showing the currency label in the column heading or in every cell in the column.
 
+### Currency label position
+
+Choose whether to show the currency label **Before amount** or **After amount**. If **Currency label style** is **Name**, the position options are turned off, because currency names always appear after the amount.
+
+On tables, this option appears only when **Where to display the unit of currency** is set to **In every table cell**, which isn't the default.
+
 ## Conditional table formatting
 
 Sometimes it's helpful to highlight certain rows or columns in your tables when they meet a specific condition. You can set up conditional formatting rules by going to the visualization settings while looking at any table, then clicking on the **Conditional Formatting** tab.
