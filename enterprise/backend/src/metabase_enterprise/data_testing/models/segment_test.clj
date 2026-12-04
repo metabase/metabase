@@ -57,7 +57,7 @@
   (data-testing.models/with-readable-subjects k segment-tests :segment_id
     (data-testing.db/segments-by-ids (into [] (comp (keep :segment_id) (distinct)) segment-tests))))
 
-(defn- segment-database-id
+(defn segment-database-id
   "The id of the Database of the query of `segment`."
   [segment]
   (data-testing.models/query-database-id (:definition segment)))

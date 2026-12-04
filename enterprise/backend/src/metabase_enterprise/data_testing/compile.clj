@@ -2,20 +2,24 @@
   "Pure SQL for a test run: the subject's query rewritten to read temp tables, and every query the run executes against
   them. No I/O.
 
-    parsing  — `referenced-tables`, `dangling-qualifiers`
+    parsing  — `referenced-tables`, `referenced-catalogs`, `dangling-qualifiers`
     rewrite  — `table-replacements`, `replace-tables`, `rewrite-query`
     queries  — `compile-input`, `rows-query`, `columns-query`, `row-count-query`, `comparison-query`
 
-  Every identifier is built with `h2x/identifier` and every cast with `h2x/cast`, which quote what cannot be written
-  bare, and every value is a bound parameter, so nothing an author writes is spliced into the SQL."
+  The queries this namespace builds (`rows-query`, `columns-query`, `row-count-query`, `comparison-query`) quote each
+  identifier with `h2x/identifier` and each cast with `h2x/cast`, and bind every value as a parameter. The author's
+  own SQL (an input given as SQL, the query under test, an expectation) is used as written, apart from the table
+  names that `replace-tables` changes."
   (:require
    [clojure.string :as str]
+   [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.util :as data-testing.u]
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.util.honey-sql-2 :as h2x]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr])
   (:import
@@ -63,6 +67,23 @@
   (into #{}
         (map (fn [{:keys [schema table]}] {:schema schema :name table}))
         (sql-tools/referenced-tables-raw driver sql {:fail-on-parse-error? true})))
+
+(mr/def ::catalog-reference
+  "A reference to a table that writes a catalog before the table's schema."
+  [:map {:closed true}
+   [:catalog :string]
+   [:schema  [:maybe :string]]
+   [:name    :string]])
+
+(mu/defn referenced-catalogs :- [:set ::catalog-reference]
+  "The references in `sql` to a table that write a catalog before its schema. Throws when `sql` does not parse."
+  [driver :- :keyword
+   sql    :- :string]
+  (into #{}
+        (keep (fn [{:keys [db schema table]}]
+                (when db
+                  {:catalog db :schema schema :name table})))
+        (sql-tools/referenced-tables-raw-with-catalog driver sql)))
 
 (mu/defn dangling-qualifiers :- [:set :string]
   "The names qualifying a column in `sql` that are not a FROM-clause table or alias."
@@ -112,7 +133,7 @@
   "A placeholder SQL may write for the output, such as `{{output}}`: a name in double braces."
   [:re #"^\{\{\s*[^{}\s]+\s*\}\}$"])
 
-(mu/defn- replace-output-token :- :string
+(mu/defn replace-output-token :- :string
   "`sql` with every occurrence of `output-token`, whitespace inside its braces allowed, replaced by [[output-name]]."
   [sql          :- :string
    output-token :- ::output-token]
@@ -121,11 +142,49 @@
                  (re-pattern (str "\\{\\{\\s*" (Pattern/quote inner) "\\s*\\}\\}"))
                  (constantly output-name))))
 
+(defn- unreplaceable-reference
+  "The `::data-testing.errors/unreplaceable-reference` refusal for the `reason` and `detail` that
+  [[sql-tools/swap-tables]] gives. `source-label`, when given, names whose SQL was refused."
+  [reason detail source-label]
+  (data-testing.errors/ex
+   ::data-testing.errors/unreplaceable-reference
+   ;; Each message is one whole string, with and without `source-label`, so that a translator sees the sentence.
+   (case reason
+     "ambiguous-table-name"
+     (if source-label
+       (tru "The test stands in for each table with a table of its own, and the SQL of {0} reads more than one table named {1} without an alias. Give each an alias, such as `FROM my_schema.my_table AS a`, and qualify its columns by the alias."
+            source-label detail)
+       (tru "The test stands in for each table with a table of its own, and the SQL reads more than one table named {0} without an alias. Give each an alias, such as `FROM my_schema.my_table AS a`, and qualify its columns by the alias."
+            detail))
+     (cond
+       (and detail source-label)
+       (tru "The test could not point the reference to {0} in the SQL of {1} at a test table: it could not find the reference exactly in the text. Write it as a plain name, such as `my_schema.my_table`, with no comment inside the name."
+            detail source-label)
+
+       detail
+       (tru "The test could not point the reference to {0} in the SQL at a test table: it could not find the reference exactly in the text. Write it as a plain name, such as `my_schema.my_table`, with no comment inside the name."
+            detail)
+
+       source-label
+       (tru "The test could not point the SQL of {0} at its test tables: it could not find a table reference exactly in the text."
+            source-label)
+
+       :else
+       (tru "The test could not point the SQL at its test tables: it could not find a table reference exactly in the text.")))
+   (cond-> {:reason reason}
+     detail (assoc :detail detail))))
+
 (mu/defn replace-tables :- :string
-  "`sql` reading from the temp tables of `replacements` instead of the tables they replace.
+  "`sql` reading from the temp tables of `replacements` instead of the tables they replace, and every other character
+  as written. A replaced table in FROM or a JOIN that has no alias takes its own name as its alias, quoted when the
+  database reserves the name, so a column qualified by the table's name still resolves; a qualifier that also names
+  the schema loses the schema.
 
   With `output-token`, every occurrence of it, whitespace inside its braces allowed, first becomes [[output-name]],
-  string literals included."
+  string literals included.
+
+  Throws `::data-testing.errors/unreplaceable-reference` when a reference cannot be replaced in the text of `sql`.
+  Its message names `source-label`, when given, as the owner of the SQL."
   ([driver       :- :keyword
     sql          :- :string
     replacements :- ::table-replacements]
@@ -134,18 +193,28 @@
     sql          :- :string
     replacements :- ::table-replacements
     output-token :- [:maybe ::output-token]]
-   (sql-tools/replace-names driver
-                            (cond-> sql
-                              output-token (replace-output-token output-token))
-                            {:tables replacements}
-                            {:allow-unused? true})))
+   (replace-tables driver sql replacements output-token nil))
+  ([driver       :- :keyword
+    sql          :- :string
+    replacements :- ::table-replacements
+    output-token :- [:maybe ::output-token]
+    source-label :- [:maybe :string]]
+   (let [{swapped :sql :keys [reason detail]} (sql-tools/swap-tables driver
+                                                                     (cond-> sql
+                                                                       output-token (replace-output-token output-token))
+                                                                     replacements)]
+     (or swapped
+         (throw (unreplaceable-reference reason detail source-label))))))
 
 (mu/defn rewrite-query :- ::compiled-query
-  "`compiled` reading from the temp tables of `replacements` instead of the tables they replace."
+  "`compiled`, the query under test, reading from the temp tables of `replacements` instead of the tables they replace,
+  and every other character as written. `:params` stay as they are: the placeholders do not move.
+
+  Throws `::data-testing.errors/unreplaceable-reference` when a reference cannot be replaced in the text of the query."
   [driver       :- :keyword
    compiled     :- ::compiled-query
    replacements :- ::table-replacements]
-  (update compiled :query #(replace-tables driver % replacements)))
+  (update compiled :query #(replace-tables driver % replacements nil (tru "the query under test"))))
 
 ;;; ------------------------------------------------- Queries -------------------------------------------------
 

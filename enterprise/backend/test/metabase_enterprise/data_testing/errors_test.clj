@@ -37,11 +37,15 @@
    ::errors/unused-inputs              400
    ::errors/duplicate-input-table      400
    ::errors/unparseable-source         400
+   ::errors/ambiguous-comment          400
+   ::errors/ambiguous-catalog          400
    ::errors/unremapped-reference       400
+   ::errors/unreplaceable-reference    400
    ::errors/no-expectations            400
    ::errors/unknown-placeholder        400
    ::errors/missing-input-columns      400
    ::errors/colliding-columns          400
+   ::errors/impersonated-user          403
    ::errors/unsupported-transform      422
    ::errors/unsupported-driver         422
    ::errors/uncompilable-subject       422
@@ -73,12 +77,18 @@
              ::errors/unused-inputs
              ::errors/duplicate-input-table
              ::errors/unparseable-source
+             ::errors/ambiguous-comment
+             ::errors/ambiguous-catalog
              ::errors/unremapped-reference
+             ::errors/unreplaceable-reference
              ::errors/no-expectations
              ::errors/unknown-placeholder
              ::errors/missing-input-columns
              ::errors/colliding-columns}
            (types-with-status 400))))
+  (testing "permission refusals — the current user may not save or run the test — are 403"
+    (is (= #{::errors/impersonated-user}
+           (types-with-status 403))))
   (testing "environment errors — the subject or its database prevents a run here — are 422"
     (is (= #{::errors/unsupported-transform
              ::errors/unsupported-driver
@@ -115,11 +125,15 @@
    ::errors/unused-inputs              "transform-test.unused-inputs"
    ::errors/duplicate-input-table      "transform-test.duplicate-input-table"
    ::errors/unparseable-source         "transform-test.unparseable-source"
+   ::errors/ambiguous-comment          "transform-test.ambiguous-comment"
+   ::errors/ambiguous-catalog          "transform-test.ambiguous-catalog"
    ::errors/unremapped-reference       "transform-test.unremapped-reference"
+   ::errors/unreplaceable-reference    "transform-test.unreplaceable-reference"
    ::errors/no-expectations            "transform-test.no-expectations"
    ::errors/unknown-placeholder        "transform-test.unknown-placeholder"
    ::errors/missing-input-columns      "transform-test.missing-input-columns"
    ::errors/colliding-columns          "transform-test.colliding-columns"
+   ::errors/impersonated-user          "transform-test.impersonated-user"
    ::errors/archived-subject           "transform-test.archived-subject"
    ::errors/unsupported-transform      "transform-test.unsupported-transform"
    ::errors/unsupported-driver         "transform-test.unsupported-driver"
