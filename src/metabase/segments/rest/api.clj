@@ -18,7 +18,7 @@
 (defn- checked-definition
   "The normalized `definition`, after checking that it fits a Segment, for every caller of this entry point."
   [definition]
-  (mu/validate-throw ::segments.schema/definition (lib-be/normalize-query definition)))
+  (mu/validate-throw ::segments.schema/segment.definition (lib-be/normalize-query definition)))
 
 (defn create-segment!
   "Create-check and insert a new Segment and return the hydrated Segment."
@@ -41,7 +41,7 @@
    _query-params
    body :- [:map {:closed true}
             [:name        ::segments.schema/segment.name]
-            [:definition  ::segments.schema/definition]
+            [:definition  ::segments.schema/segment.definition]
             [:description {:optional true} [:maybe :string]]]]
   (create-segment! body))
 
@@ -97,7 +97,7 @@
    _query-params
    body :- [:map {:closed true}
             [:name                    {:optional true} [:maybe ::segments.schema/segment.name]]
-            [:definition              {:optional true} [:maybe ::segments.schema/definition]]
+            [:definition              {:optional true} [:maybe ::segments.schema/segment.definition]]
             [:revision_message        ms/NonBlankString]
             [:archived                {:optional true} [:maybe :boolean]]
             [:caveats                 {:optional true} [:maybe :string]]

@@ -109,7 +109,7 @@ jobs:
             core.info(`diff-base: ${data.merge_base_commit.sha}`);
             core.setOutput('sha', data.merge_base_commit.sha);
       # The filter definitions are the only thing on disk that paths-filter reads.
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
         if: ${{ steps.decide.outputs.verdict == 'defer' && inputs.filters != '' }}
         with:
           sparse-checkout: .github

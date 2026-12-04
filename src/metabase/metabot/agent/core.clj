@@ -688,8 +688,11 @@
         system-msg    (messages/system-message prompt-inputs)
         ;; Computed here, where the system message and the tools of the whole turn exist. Memory keeps it for
         ;; the caller that stores the turn, as it keeps the `<context>` block.
-        fingerprint   (prompt-fingerprint/turn-fingerprint prompt-inputs (vals tools))]
-    (swap! memory-atom memory/set-prompt-fingerprint fingerprint)
+        {:keys [fingerprint snapshots]}
+        (prompt-fingerprint/turn-fingerprint prompt-inputs (:content system-msg) (vals tools))]
+    (swap! memory-atom #(-> %
+                            (memory/set-prompt-fingerprint fingerprint)
+                            (memory/set-prompt-snapshots snapshots)))
     (log/info "Starting agent" {:profile  profile-id
                                 :tools    (count tools)
                                 :max-iter (:max-iterations profile)

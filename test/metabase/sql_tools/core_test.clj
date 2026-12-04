@@ -145,6 +145,27 @@
                 (catch Exception e e))]
         (is (sql-parsing/parse-error? e))))))
 
+(deftest ^:parallel referenced-tables-raw-with-catalog-test
+  (testing "each reference carries the catalog written before its schema, nil when none is written"
+    (is (= #{{:db "erp" :schema "dbo" :table "orders"}
+             {:db "archive" :schema "dbo" :table "orders"}
+             {:db nil :schema "dbo" :table "orders"}
+             {:db nil :schema nil :table "items"}}
+           (set (sql-tools/referenced-tables-raw-with-catalog
+                 :sqlserver
+                 "SELECT 1 FROM erp.dbo.orders, [archive].[dbo].[orders], dbo.orders, items")))))
+  (testing "on MySQL a two-part name has a schema and no catalog"
+    (is (= [{:db nil :schema "erp" :table "orders"}]
+           (sql-tools/referenced-tables-raw-with-catalog :mysql "SELECT 1 FROM erp.orders"))))
+  (testing "SQL that does not parse throws the parser's error"
+    (is (sql-parsing/parse-error? (try
+                                    (sql-tools/referenced-tables-raw-with-catalog :postgres "SELECT !!!")
+                                    (catch Exception e e)))))
+  (testing "referenced-tables-raw gives the same reference without its catalog"
+    (test-parser-backends
+     (is (= [{:schema "dbo" :table "orders"}]
+            (sql-tools/referenced-tables-raw :postgres "SELECT * FROM erp.dbo.orders"))))))
+
 ;;; -------------------------------------------- transpile-sql ---------------------------------------------
 ;; transpile-sql is only implemented for the sqlglot backends, so these tests bind one (GraalPy, or the Java port
 ;; under MB_SQL_TOOLS_PARSER_BACKEND=sqlglot-java) rather than using test-parser-backends.

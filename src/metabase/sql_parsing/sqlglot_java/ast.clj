@@ -51,12 +51,30 @@
   (.sqlPretty (Generator/forDialect dialect) expr))
 
 (defn tokenize
-  "`sql` as `[token-type text start]` triples (`sqlglot.tokenize`)."
+  "`sql` as `[token-type text start end]` tuples (`sqlglot.tokenize`), `end` exclusive."
   [^String sql ^String dialect]
-  (mapv (fn [^Token token] [(str (.type token)) (.text token) (.start token)])
+  (mapv (fn [^Token token] [(str (.type token)) (.text token) (.start token) (.end token)])
+        (.tokenize (Tokenizer. dialect) sql)))
+
+(defn token-spans
+  "The tokens of `sql` as a map from each token's start offset to `[text end]`, `end` the offset of the token's last
+  character."
+  [^String sql ^String dialect]
+  (into {}
+        (map (fn [^Token token] [(.start token) [(.text token) (dec (.end token))]]))
         (.tokenize (Tokenizer. dialect) sql)))
 
 ;;; ------------------------------------------------------- nodes -------------------------------------------------------
+
+(defn position
+  "`[start end]`, the offsets of the first and last characters the parser read `node` from (`node.meta`), or nil when
+  it recorded none."
+  [^Expr node]
+  (let [meta (.meta node)
+        start (get meta "start")
+        end   (get meta "end")]
+    (when (and start end)
+      [(long start) (long end)])))
 
 (defn arg
   "The value of `node`'s argument `k` (`node.args.get(k)`)."
@@ -172,6 +190,12 @@
   "`name` as an identifier, quoted unless it is safe bare (`exp.to_identifier`)."
   ^Expr [^String name]
   (identifier name (not (Dialect/safeIdentifier name))))
+
+(defn normalize-identifier
+  "The identifier node `identifier` with its name as `dialect` resolves it, changed in place
+  (`Dialect.get_or_raise(dialect).normalize_identifier(identifier)`)."
+  ^Expr [^Expr identifier ^String dialect]
+  (.normalizeIdentifier (Dialect/getOrRaise dialect) identifier))
 
 (defn to-table
   "`table-name` as a Table node (`exp.to_table`): parsed in the default dialect, or, when that fails, split on dots

@@ -327,6 +327,7 @@
                  :full-context?         (some-> @memory-atom memory/context-block-full?)
                  :preload-parts         (some-> @memory-atom memory/dialect-preload)
                  :prompt-fingerprint    (some-> @memory-atom memory/prompt-fingerprint)
+                 :prompt-snapshots      (some-> @memory-atom memory/prompt-snapshots)
                  :context-window-tokens window
                  :finished-at           @finished-at))
               (catch Exception e

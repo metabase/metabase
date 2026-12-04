@@ -277,7 +277,7 @@
    :transform     {:creator_id serialization/user-transform}
    :children      {:members :model/TestSuiteMember}
    :insert!       #(create-test-suites! % {:writer :import})
-   :update!       #(update-test-suites! % {:writer :import})
+   :update!       #(do (update-test-suites! % {:writer :import}) %)
    :delete!       delete-test-suites!
    :storage-paths data-testing.serialization/test-suite-storage-paths})
 

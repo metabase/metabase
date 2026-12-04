@@ -210,7 +210,7 @@
   [model-parents]
   (u/group-by (comp :fk peek) pop conj []
               (for [model               (concat (remote-sync/exported-models) (keys model-parents))
-                    [column transform] (:transform (serialization/spec model))
+                    [column transform] (serialization/transforms model)
                     :when               (:fk transform)]
                 [model column transform])))
 
