@@ -618,21 +618,23 @@
                  (is (= 200 (status :rasta :put url {:name "Renamed"}))))
                (testing "a user who can read the goal's card"
                  (is (= 200 (status :crowberto :put url {:display "progress"})))))))
-         (doseq [archived? [false true]]
-           (testing (str "on a public dashboard, archived: " archived?)
+         (doseq [[sharing dashboard-props] [["public" (public-dashboard)]
+                                            ["archived public" (assoc (public-dashboard) :archived true)]
+                                            ["private" {}]]]
+           (testing (str "on a " sharing " dashboard")
              (mt/with-temp [:model/Card          {card-id :id}     {:dataset_query (count-query) :display :scalar}
                             :model/Card          {shown-id :id}    {:dataset_query          (count-query)
                                                                     :display                :progress
                                                                     :visualization_settings goal}
                             :model/Dashboard     {dash-id :id
-                                                  uuid    :public_uuid} (assoc (public-dashboard) :archived archived?)
+                                                  uuid    :public_uuid} dashboard-props
                             :model/DashboardCard {dashcard-id :id} (dashcard-row dash-id card-id
                                                                                  :visualization_settings goal)
                             :model/DashboardCard _                 (dashcard-row dash-id shown-id :row 4)]
                (let [url (format "card/%d" card-id)]
                  (testing "a display that draws a goal its dashcard stores, though another dashcard already shows it"
                    (is (= 403 (status :rasta :put url {:display "progress"})))
-                   (when-not archived?
+                   (when (and uuid (not (:archived dashboard-props)))
                      (is (= {} (dashcard-goal-values uuid dashcard-id card-id)))))
                  (testing "a user who can read the goal's card"
                    (is (= 200 (status :crowberto :put url {:display "progress"})))))))))))))

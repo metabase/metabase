@@ -1211,7 +1211,7 @@
   [dashcard]
   (if-let [card-id (:card_id dashcard)]
     [card-id]
-    (map #(cond-> % (map? %) :id) (:series dashcard))))
+    (rest (dashcard-card-ids dashcard))))
 
 (defn- dashcards-newly-shown-references
   "The `[type id column]` of each goal that `new-dashcards` show on the Dashboard `dashboard-id` and that its current
@@ -1363,6 +1363,8 @@
                       (mapcat (fn [dashcard]
                                 (set/difference (dynamic-goals/shown-goal-references after dashcard)
                                                 (dynamic-goals/shown-goal-references card dashcard)))
+                              ;; unlike a dashboard save, no goal the card shows on its own counts as shown before
+                              ;; on a private dashboard: a card update can't undo a dashcard's own hiding of a goal
                               (cons nil (get id->dashcards (:id card))))))
             pairs))))
 
