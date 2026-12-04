@@ -18,6 +18,19 @@
   (-> (t2.before-update/before-update model (merge previous changes))
       (assoc :updated_at (:updated_at previous))))
 
+;; The flags are inferred in the models' hooks, which take no arguments, so an import tells them through this var.
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:dynamic *importing?*
+  "Whether the write is an import's, whose rows state every flag: a flag they leave out is unchanged, not set."
+  false)
+
+(defn as-import
+  "The write function `f`, of settings rows, run as an import's write (see [[*importing?*]])."
+  [f]
+  (fn [rows]
+    (binding [*importing?* true]
+      (f rows))))
+
 (defn add-created
   "`writes`, the writes of one call as `{id {:before row :after row}}`, with `:before` nil for a row the call created
   and `:after` `::deleted` for one it deleted, with the creation of the settings `rows`, the inserted instances."
@@ -65,6 +78,11 @@
   "The rows, as they were before the call, of the settings that `writes` deletes and that existed before the call."
   [writes]
   (into [] (keep (fn [{:keys [before after]}] (when (and before (= ::deleted after)) before))) (vals writes)))
+
+(defn written-rows
+  "The settings rows that `writes` creates or updates, as it leaves them, flags included."
+  [writes]
+  (into [] (keep (fn [{:keys [after]}] (when-not (= ::deleted after) after))) (vals writes)))
 
 (defn publish-writes!
   "Publish the deletes, the creates and the updates that change something of `writes`, one event of each of the

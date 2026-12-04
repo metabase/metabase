@@ -45,12 +45,12 @@ summary: Breaking changes to the Metabase API, listed by release.
   and a table that isn't published has `collection: null`. Search results and collection items keep both fields.
 
 - Tables no longer have `visibility_type`. The endpoints that return tables, such as `GET /api/table`,
-  `GET /api/table/:id` and `GET /api/database/:id/metadata`, leave it out, and a table is hidden when its `data_layer`
-  is `hidden`. `PUT /api/table/:id` and `PUT /api/table` no longer accept `visibility_type`: send
-  `data_layer: "hidden"` to hide a table and `data_layer: "internal"` to show it. Requests can no longer set
-  `data_layer` to `null`, and responses always hold a value. `GET /api/table` no longer accepts the query parameter
-  `visibility-type`; use `data-layer`. The table nodes of `GET /api/ee/erd` have `data_layer` in place of
-  `visibility_type`.
+  `GET /api/table/:id` and `GET /api/database/:id/metadata`, leave it out, and a table is hidden when its `data_layer` is
+  `hidden`. `PUT /api/table/:id` and `PUT /api/table` ignore `visibility_type`, like any key an endpoint does not
+  declare, so a request that sends it still succeeds and leaves the table as it is: send `data_layer: "hidden"` to hide
+  a table and `data_layer: "internal"` to show it. Requests can no longer set `data_layer` to `null`, and responses
+  always hold a value. `GET /api/table` ignores the query parameter `visibility-type`, and returns every table it would
+  without it; use `data-layer`. The table nodes of `GET /api/ee/erd` have `data_layer` in place of `visibility_type`.
 
 - Tables no longer have `transform_id` in the responses of the endpoints that return them, such as `GET /api/table`
   and `GET /api/table/:id`. The transform that writes to a table is the hydrated `transform` of the table, and a

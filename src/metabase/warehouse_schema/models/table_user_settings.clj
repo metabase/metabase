@@ -8,6 +8,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.dependencies.core :as dependencies]
    [metabase.events.core :as events]
+   [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
@@ -54,23 +55,25 @@
 
 ;;; ----------------------------------------------------- Hooks ------------------------------------------------------
 
-(defn- complete-pair
-  "Fill in the other half of the two-column choice in `settings`: `is_published`/`collection_id`, kept from `row`, the
-  settings as stored, if any."
-  [settings row]
-  (cond-> settings
-    (and (contains? settings :collection_id) (not (contains? settings :is_published)))
-    (assoc :is_published (boolean (:is_published row)))))
-
 (defn- with-set-flags
-  "Set the `_set` flag of every flagged column in `effective`, unless `explicit` sets the flag itself."
+  "Set the `_set` flag of every flagged column in `effective`.
+  It leaves a flag `explicit` sets itself, and every flag of an import's write, as they are."
   [settings effective explicit]
-  (reduce-kv (fn [m column flag]
-               (cond-> m
-                 (and (contains? effective column) (not (contains? explicit flag)))
-                 (assoc flag true)))
-             settings
-             user-settings/table-set-flags))
+  (if user-settings-writes/*importing?*
+    settings
+    (reduce-kv (fn [m column flag]
+                 (cond-> m
+                   (and (contains? effective column) (not (contains? explicit flag)))
+                   (assoc flag true)))
+               settings
+               user-settings/table-set-flags)))
+
+(defn- without-null-data-layer-choice
+  "`settings`, a whole row, with the flag of a nil `data_layer` false: a nil `data_layer` is never a user value, since
+  the Table it would apply to cannot hold one."
+  [settings]
+  (cond-> settings
+    (and (nil? (:data_layer settings)) (:data_layer_set settings)) (assoc :data_layer_set false)))
 
 (defn- check-publication
   "Throws a 400 when `settings` put a Table in a Collection without publishing it."
@@ -81,14 +84,14 @@
 (t2/define-before-insert :model/TableUserSettings
   [settings]
   (check-publication settings)
-  (with-set-flags settings settings settings))
+  (without-null-data-layer-choice (with-set-flags settings settings settings)))
 
 (t2/define-before-update :model/TableUserSettings
   [settings]
   (let [changes (t2/changes settings)]
     (when (some #(contains? changes %) user-settings/settings-only-table-columns)
       (check-publication settings))
-    (with-set-flags settings changes changes)))
+    (without-null-data-layer-choice (with-set-flags settings changes changes))))
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 
@@ -102,9 +105,12 @@
 
 (defn- completed-changes
   "`explicit`, the columns a write sets, with its two-column pair completed from `stored`, the settings as stored, if
-  any, and the flags of what it sets."
+  any, and the flags of what it sets.
+  The pair is `is_published`/`collection_id`: a write that sets the Collection alone keeps the stored `is_published`."
   [explicit stored]
-  (let [completed (complete-pair explicit stored)]
+  (let [completed (cond-> explicit
+                    (and (contains? explicit :collection_id) (not (contains? explicit :is_published)))
+                    (assoc :is_published (boolean (:is_published stored))))]
     (with-set-flags completed completed explicit)))
 
 (defn- changed-columns
@@ -209,7 +215,7 @@
              writes  (reduce #(write-settings-updates! %1 stored (vec %2))
                              {}
                              (partition-all mdb/update-partition-size written))]
-         (mirror-onto-tables! (map #(merge (stored (:id %)) %) written) opts)
+         (mirror-onto-tables! (user-settings-writes/written-rows writes) opts)
          (user-settings-writes/publish-writes! writes writes-spec opts))))
    (vec rows)))
 
@@ -231,12 +237,18 @@
           (update-or-insert-settings! table-id stored settings)
           (throw e))))))
 
+(def ^:private upserted-settings
+  "The settings an upsert records. It writes them onto the Table too, which cannot hold a nil `data_layer`."
+  [:merge
+   (mut/dissoc ::warehouse-schema.schema/table-user-settings.update :id)
+   [:map [:data_layer {:optional true} ::lib.schema.common/keyword]]])
+
 (mu/defn upsert-table-user-settings!
   "Record the user-settable Table columns present in `settings` as the user values of `table`: in its settings, and in
   its row outside a remote sync worktree, which reads them through the settings. In a worktree, throws a 400 for a
   change the Table cannot take. A nil for a column without a set flag unsets it."
   [{:keys [id]} :- ::warehouse-schema.schema/table
-   settings     :- (mut/dissoc ::warehouse-schema.schema/table-user-settings.update :id)]
+   settings     :- upserted-settings]
   (let [settings (u/select-keys-when settings :present user-settings/user-settable-table-columns)]
     (when (seq settings)
       (t2/with-transaction [_conn]
@@ -257,7 +269,7 @@
   It inserts the missing settings rows and updates the existing ones, once per distinct change.
   Settings rows the change leaves empty are deleted, and the Tables are updated."
   [table-ids :- [:set ::lib.schema.id/table]
-   settings  :- (mut/dissoc ::warehouse-schema.schema/table-user-settings.update :id)]
+   settings  :- upserted-settings]
   (let [settings (u/select-keys-when settings :present user-settings/user-settable-table-columns)]
     (when (and (seq settings) (seq table-ids))
       (t2/with-transaction [_conn]
@@ -377,6 +389,15 @@
   [_store _entities values _opts]
   (mapv #(when-not (table/retired-data-authority? %) (some-> % keyword)) values))
 
+(defn- loaded-entities
+  "The TableUserSettings `entities` an import loads, with a user-set `data_layer` of hidden for those an older export
+  hides with a user-set `visibility_type`."
+  [entities]
+  (mapv (fn [{:keys [visibility_type visibility_type_set] :as entity}]
+          (cond-> (dissoc entity :visibility_type :visibility_type_set)
+            (and visibility_type_set (some? visibility_type)) (assoc :data_layer "hidden" :data_layer_set true)))
+        entities))
+
 (defmethod serialization/spec :model/TableUserSettings [_]
   {:schema              ::warehouse-schema.schema/external-table-user-settings
    :identity            [:table_id]
@@ -394,10 +415,11 @@
                          :data_authority {:export serialization/export-unchanged :import import-data-authorities}}
    :storage-paths       warehouse-schema.serialization/table-user-settings-storage-paths
    :import-dependencies warehouse-schema.serialization/table-user-settings-import-dependencies
-   :insert!             create-table-user-settings!
-   :update!             #(do (update-table-user-settings! %) %)
+   :insert!             (user-settings-writes/as-import create-table-user-settings!)
+   :update!             (user-settings-writes/as-import #(do (update-table-user-settings! %) %))
    :delete!             delete-table-user-settings!
    :after-load          after-load
+   :loaded-entities     loaded-entities
    :rows-by-refs        serialization/table-user-settings-rows-by-refs})
 
 (defmethod remote-sync/spec :model/TableUserSettings

@@ -209,39 +209,6 @@
   [database-id :- ::lib.schema.id/database]
   (t2/select :model/Table :db_id database-id :active true))
 
-(mu/defn active-table-schemas
-  "The distinct schemas of the active Tables of the Database with `database-id`, in schema order. Unless
-  `include-hidden?`, Tables whose `data_layer` is hidden are left out."
-  [database-id     :- ::lib.schema.id/database
-   include-hidden? :- :boolean]
-  (let [clauses (cond-> []
-                  (not include-hidden?) (conj [:not= :data_layer "hidden"]))]
-    (t2/select-fn-set :schema :model/Table :db_id database-id :active true
-                      (merge {:order-by [[[:lower :schema] :asc]]}
-                             (when clauses
-                               {:where (into [:and] clauses)})))))
-
-(mu/defn active-tables-in-schema
-  "The active Tables in `schema` of the Database with `database-id`, in display name order."
-  [database-id :- ::lib.schema.id/database
-   schema      :- [:maybe :string]]
-  (t2/select :model/Table
-             :db_id database-id
-             :schema schema
-             :active true
-             {:order-by [[:display_name :asc]]}))
-
-(mu/defn active-visible-tables-in-schema
-  "The active, visible Tables in `schema` of the Database with `database-id`, in display name order."
-  [database-id :- ::lib.schema.id/database
-   schema      :- [:maybe :string]]
-  (t2/select :model/Table
-             :db_id database-id
-             :schema schema
-             :active true
-             :data_layer [:not= :hidden]
-             {:order-by [[:display_name :asc]]}))
-
 (defn- card-usage-count-subquery
   [database-id model type-str]
   ^:allow-subquery {:select [[[:count :*] model]]
