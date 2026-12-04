@@ -534,10 +534,6 @@
                             id          ids]
                         [model id])))
 
-(def ^:private http-action-type-names
-  "The HTTP action types, as the `type` column of an Action stores them."
-  (mapv name actions.schema/http-types))
-
 (mu/defn dashcard-reference-problems :- [:map {:closed true}
                                          [:document-card-ids [:sequential ms/PositiveInt]]
                                          [:tab-dashboard-ids [:map-of ms/PositiveInt ms/PositiveInt]]
@@ -551,7 +547,7 @@
   {:document-card-ids (mdb/select-batched #(t2/select-pks-vec :model/Card :id [:in %] :document_id [:<> nil]) card-ids)
    :tab-dashboard-ids (mdb/select-batched-map #(t2/select-pk->fn :dashboard_id :model/DashboardTab :id [:in %]) tab-ids)
    :http-action-ids   (mdb/select-batched
-                       #(t2/select-pks-vec :model/Action {:where [:and [:in :id %] [:in :type http-action-type-names]]})
+                       #(t2/select-pks-vec :model/Action {:where [:and [:in :id %] [:in :type actions.schema/http-type-names]]})
                        action-ids)})
 
 (mu/defn pulse-cards-in-tabs

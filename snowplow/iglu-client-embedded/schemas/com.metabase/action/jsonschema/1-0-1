@@ -62,7 +62,10 @@
     },
     "source": {
       "description": "Where an action was executed: data_app, dev_preview and admin_test are the runs of HTTP actions",
-      "type": "string",
+      "type": [
+        "string",
+        "null"
+      ],
       "enum": [
         "model_detail",
         "dashboard",

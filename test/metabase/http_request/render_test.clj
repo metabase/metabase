@@ -21,23 +21,32 @@
    :action  {"entity_id" "action-eid"}
    :config  {"path" "x/y"}})
 
-(defn- render [request params]
-  (render/render-request request (assoc base-ctx :params params)))
+(defn- render
+  "Renders `request` with `params`, in [[base-ctx]] with the parts `ctx` holds in place of its own."
+  ([request params]
+   (render request params {}))
+  ([request params ctx]
+   (render/render-request request (merge base-ctx ctx {:params params}))))
 
 (defn- body-string [rendered]
   (some-> ^bytes (:body-bytes rendered) (String. StandardCharsets/UTF_8)))
 
-(defn- error-data
-  "The ex-data of the error rendering `request` with `params` throws, or nil when it renders."
-  [request params]
+(defn- render-error
+  "The error [[render]] throws with `args`, or nil when it renders."
+  [& args]
   (try
-    (render request params)
+    (apply render args)
     nil
     (catch ExceptionInfo e
-      (ex-data e))))
+      e)))
 
-(defn- error-code [request params]
-  (:error-code (error-data request params)))
+(defn- error-data
+  "The ex-data of the error [[render]] throws with `args`, or nil when it renders."
+  [& args]
+  (ex-data (apply render-error args)))
+
+(defn- error-code [& args]
+  (:error-code (apply error-data args)))
 
 (deftest ^:parallel url-encodes-params-not-env-test
   (doseq [[url params expected]
@@ -231,13 +240,7 @@
                          ["https:///x"                {}]
                          ["https://{{params.host}}/x" {}]]]
     (testing url
-      (is (= "invalid-parameters"
-             (:error-code (try
-                            (render/render-request {:method "GET" :url url}
-                                                   (assoc base-ctx :env ctx-env :params {"host" "h"}))
-                            nil
-                            (catch ExceptionInfo e
-                              (ex-data e)))))))))
+      (is (= "invalid-parameters" (error-code {:method "GET" :url url} {"host" "h"} {:env ctx-env}))))))
 
 (deftest ^:parallel underscore-host-test
   (testing "a host with an underscore, as a Docker service name has, renders though `URI` reads no host from it"
@@ -258,12 +261,7 @@
       (testing url
         (is (render/host-placeholders-ok? {:url url}))
         (is (= {:status-code 400 :error-code "invalid-parameters"}
-               (select-keys (try
-                              (render/render-request {:method "GET" :url url}
-                                                     (assoc base-ctx :env env :params {"host" "evil" "b" "evil"}))
-                              nil
-                              (catch ExceptionInfo e
-                                (ex-data e)))
+               (select-keys (error-data {:method "GET" :url url} {"host" "evil" "b" "evil"} {:env env})
                             [:status-code :error-code]))))))
   (testing "values after the host render"
     (doseq [[url params expected]
@@ -275,12 +273,8 @@
         (is (= expected (:url (render {:method "GET" :url url} params))))))))
 
 (deftest ^:parallel invalid-url-message-leaves-out-secrets-test
-  (let [e (try
-            (render/render-request {:method "GET" :url "https://h/x?key={{secrets.token}}"}
-                                   (assoc base-ctx :secrets {"token" "s3cr3t value"}))
-            nil
-            (catch ExceptionInfo e
-              e))]
+  (let [e (render-error {:method "GET" :url "https://h/x?key={{secrets.token}}"} {}
+                        {:secrets {"token" "s3cr3t value"}})]
     (is (= "invalid-parameters" (:error-code (ex-data e))))
     (is (not (re-find #"s3cr3t" (ex-message e))))))
 

@@ -3,7 +3,7 @@
    [clojure.test :refer :all]
    [metabase.http-request.mask :as mask]))
 
-(deftest mask-forms-test
+(deftest ^:parallel mask-forms-test
   (doseq [form ["ab+c/d" "ab%2Bc%2Fd" "ab+c\\/d"]]
     (is (= "token=*** end" (mask/mask (str "token=" form " end") ["ab+c/d"])) form))
   (testing "a space is masked in its url and form encodings"
@@ -11,15 +11,15 @@
   (testing "a quote in JSON"
     (is (= "***" (mask/mask "a\\\"b" ["a\"b"])))))
 
-(deftest mask-walk-test
+(deftest ^:parallel mask-walk-test
   (is (= {:a ["*** x" {:b "***"}] :n 1}
          (mask/mask {:a ["s3 x" {:b "s3"}] :n 1} ["s3"])))
   (testing "blank secrets are skipped"
     (is (= "abc" (mask/mask "abc" ["" "  " nil])))))
 
-(deftest mask-overlapping-secrets-test
+(deftest ^:parallel mask-overlapping-secrets-test
   (is (= "***" (mask/mask "abcd" ["abc" "bcd"])))
   (is (= "x***y" (mask/mask "x*y" ["*"]))))
 
-(deftest mask-does-not-remask-output-test
+(deftest ^:parallel mask-does-not-remask-output-test
   (is (= "x***y" (mask/mask "x**y" ["**" "*"]))))

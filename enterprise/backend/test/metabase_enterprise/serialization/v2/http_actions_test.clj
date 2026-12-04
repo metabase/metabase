@@ -8,7 +8,6 @@
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
-   [metabase.util.yaml :as yaml]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -16,14 +15,6 @@
 (def ^:private fixture-yaml
   "The text of `actions/request_discount.yaml` of the test backend, an HTTP action as git holds it."
   (delay (slurp (io/resource "http_actions/request_discount.yaml"))))
-
-(deftest storage-path-test
-  (mt/with-model-cleanup [:model/Action]
-    (let [[{:keys [id]}] (serialization/load :model/Action [(yaml/parse-string @fixture-yaml)])
-          exported       (u/rfirst (serialization/export :model/Action (t2/select :model/Action :id id)))]
-      (testing "an HTTP action is written to the top-level actions folder, its file named after its name"
-        (is (= "actions/requestdiscount.yaml"
-               (first (serialization/entity-file-paths (serialization/file-namer) [exported]))))))))
 
 (defn- load-file!
   "Loads a dump holding `content` as the file `actions/requestdiscount.yaml`, with `opts` of

@@ -142,22 +142,18 @@
    :parameter_mappings :parameters :public_uuid :public_uuid_prefix :type :updated_at :visualization_settings
    :http_action :http_action_provider])
 
-(def ^:private http-type-names
-  "The HTTP action types, as the `type` column stores them."
-  (mapv name actions.schema/http-types))
-
 (mu/defn http-actions-named-ignoring-case :- [:sequential [:map [:id ::lib.schema.id/action] [:name :string]]]
   "The id and name of each HTTP action, archived or not, whose lower-cased name is one of `lower-names`."
   [lower-names :- [:sequential :string]]
   (app-db/select-batched #(t2/select [:model/Action :id :name]
-                                     {:where [:and [:in :type http-type-names] [:in [:lower :name] %]]})
+                                     {:where [:and [:in :type actions.schema/http-type-names] [:in [:lower :name] %]]})
                          lower-names))
 
 (mu/defn unarchived-http-actions
   "The id, name, type and definitions of each unarchived HTTP action."
   []
   (t2/select [:model/Action :id :name :type :http_action :http_action_provider]
-             {:where [:and [:in :type http-type-names] [:= :archived false]]}))
+             {:where [:and [:in :type actions.schema/http-type-names] [:= :archived false]]}))
 
 (mu/defn user-group-names :- [:sequential :string]
   "The names of the groups the User with `user-id` is a member of, in order."
@@ -419,7 +415,7 @@
                          (collections.listing/visible-in-collections-clause :action opts include-archived nil)]
                         [:and
                          [:= :action.model_id nil]
-                         [:not-in :action.type http-type-names]
+                         [:not-in :action.type actions.schema/http-type-names]
                          (collections.listing/visible-in-collections-clause :action opts include-archived :data-actions)]]
                        (collections.listing/archived-clause :action include-archived)
                        (when-not include-personal-collections?
@@ -441,5 +437,5 @@
               (collections.listing/poison-when-pinned-clause pinned-state)
               [:= :action.collection_id (:id collection)]
               [:= :action.model_id nil]
-              [:not-in :action.type http-type-names]
+              [:not-in :action.type actions.schema/http-type-names]
               [:= :action.archived (boolean archived?)]]}))

@@ -4,7 +4,7 @@
    [metabase.http-request.path :as path]
    [metabase.util.malli.registry :as mr]))
 
-(deftest parse-path-test
+(deftest ^:parallel parse-path-test
   (testing "the three forms"
     (is (= ["error" "messages" 0 "text"] (path/parse-path "error.messages[0].text")))
     (is (= ["error" "detail.text"] (path/parse-path "error['detail.text']")))

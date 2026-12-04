@@ -3,32 +3,18 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.http-request.send :as send]
+   [metabase.http-request.test-util :refer [do-with-server]]
    [metabase.test :as mt]
    [metabase.util.http :as u.http]
-   [ring.adapter.jetty :as jetty]
    [ring.core.protocols :as ring.protocols])
   (:import
    (clojure.lang ExceptionInfo)
    (java.io IOException OutputStream)
    (java.net InetAddress InetSocketAddress Proxy Proxy$Type ProxySelector)
    (java.nio.charset StandardCharsets)
-   (org.apache.http.conn DnsResolver)
-   (org.eclipse.jetty.server Server)))
+   (org.apache.http.conn DnsResolver)))
 
 (set! *warn-on-reflection* true)
-
-(defn- do-with-server
-  "Calls `f` with the base URL of a local server that answers with `handler`, and an atom of the requests it got."
-  [handler f]
-  (let [requests       (atom [])
-        ^Server server (jetty/run-jetty (fn [req]
-                                          (swap! requests conj (update req :body slurp))
-                                          (handler req))
-                                        {:port 0 :join? false})]
-    (try
-      (f (str "http://localhost:" (.. server getURI getPort)) requests)
-      (finally
-        (.stop server)))))
 
 (defn- request
   "A rendered GET request to `url`, as [[metabase.http-request.render/render-request]] returns one, with `overrides`."
@@ -79,11 +65,17 @@
           (finally
             (try (.close ^OutputStream out) (catch IOException _))))))))
 
+(defn- do-with-reachable-server!
+  "[[do-with-server]], under a network policy that lets the request reach the local server."
+  [handler f]
+  (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "allow-all"]
+    (do-with-server handler f)))
+
 (deftest policy-refuses-localhost-test
   (do-with-server
    (constantly {:status 200 :body "ok"})
    (fn [url requests]
-     (let [url (str (str/replace url "localhost" "127.0.0.1") "/x")]
+     (let [url (str url "/x")]
        (testing "external-only refuses a loopback host"
          (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "external-only"]
            (is (=? {:status-code 400 :error-code "host-not-allowed" :message #"The host 127\.0\.0\.1 is on a network .*"}
@@ -189,127 +181,120 @@
       (is (not-any? #(str/includes? (:message %) "127.0.0.1") (messages))))))
 
 (deftest sends-request-test
-  (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "allow-all"]
-    (do-with-server
-     (constantly {:status 201 :headers {"Content-Type" "application/json" "X-Upstream" "u"} :body "{\"id\":7}"})
-     (fn [url requests]
-       (let [response (send/send! (request (str url "/deals?source=metabase")
-                                           {:method       :post
-                                            :headers      {"Authorization" "Bearer t" "X-Deal" "42"}
-                                            :body-bytes   (.getBytes "{\"deal\":42}" StandardCharsets/UTF_8)
-                                            :content-type "application/json"})
-                                  {:timeout-ms 5000 :identity-header "signed.jwt.value"})]
-         (testing "the response is returned raw"
-           (is (=? {:status     201
-                    :headers    {"content-type" "application/json" "x-upstream" "u"}
-                    :truncated? false}
-                   response))
-           (is (= "{\"id\":7}" (body-string response))))
-         (testing "the upstream got the method, URL, headers, content type, body and identity header"
-           (is (=? {:request-method :post
-                    :uri            "/deals"
-                    :query-string   "source=metabase"
-                    :headers        {"authorization"       "Bearer t"
-                                     "x-deal"              "42"
-                                     "content-type"        "application/json"
-                                     "x-metabase-identity" "signed.jwt.value"}
-                    :body           "{\"deal\":42}"}
-                   (first @requests)))))))))
+  (do-with-reachable-server!
+   (constantly {:status 201 :headers {"Content-Type" "application/json" "X-Upstream" "u"} :body "{\"id\":7}"})
+   (fn [url requests]
+     (let [response (send/send! (request (str url "/deals?source=metabase")
+                                         {:method       :post
+                                          :headers      {"Authorization" "Bearer t" "X-Deal" "42"}
+                                          :body-bytes   (.getBytes "{\"deal\":42}" StandardCharsets/UTF_8)
+                                          :content-type "application/json"})
+                                {:timeout-ms 5000 :identity-header "signed.jwt.value"})]
+       (testing "the response is returned raw"
+         (is (=? {:status     201
+                  :headers    {"content-type" "application/json" "x-upstream" "u"}
+                  :truncated? false}
+                 response))
+         (is (= "{\"id\":7}" (body-string response))))
+       (testing "the upstream got the method, URL, headers, content type, body and identity header"
+         (is (=? {:request-method :post
+                  :uri            "/deals"
+                  :query-string   "source=metabase"
+                  :headers        {"authorization"       "Bearer t"
+                                   "x-deal"              "42"
+                                   "content-type"        "application/json"
+                                   "x-metabase-identity" "signed.jwt.value"}
+                  :body           "{\"deal\":42}"}
+                 (first @requests))))))))
 
 (deftest sender-owns-host-and-identity-headers-test
   (testing (str "the template can't set the Host header, which would point a secret bound to the URL's origin at "
                 "another site on the same server, nor the identity header, which only the signer sets")
-    (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "allow-all"]
-      (do-with-server
-       (constantly {:status 200 :body "ok"})
-       (fn [url requests]
-         (let [authority (subs url (count "http://"))
-               headers   {"host" "evil.example" "X-METABASE-IDENTITY" "forged"}]
-           (send/send! (request (str url "/x") {:headers headers}) {:timeout-ms 5000})
-           (send/send! (request (str url "/x") {:headers headers}) {:timeout-ms 5000 :identity-header "signed"})
-           (let [[without-identity with-identity] (map :headers @requests)]
-             (is (= authority (get without-identity "host")))
-             (is (not (contains? without-identity "x-metabase-identity")))
-             (is (= authority (get with-identity "host")))
-             (is (= "signed" (get with-identity "x-metabase-identity"))))))))))
+    (do-with-reachable-server!
+     (constantly {:status 200 :body "ok"})
+     (fn [url requests]
+       (let [authority (subs url (count "http://"))
+             headers   {"host" "evil.example" "X-METABASE-IDENTITY" "forged"}]
+         (send/send! (request (str url "/x") {:headers headers}) {:timeout-ms 5000})
+         (send/send! (request (str url "/x") {:headers headers}) {:timeout-ms 5000 :identity-header "signed"})
+         (let [[without-identity with-identity] (map :headers @requests)]
+           (is (= authority (get without-identity "host")))
+           (is (not (contains? without-identity "x-metabase-identity")))
+           (is (= authority (get with-identity "host")))
+           (is (= "signed" (get with-identity "x-metabase-identity")))))))))
 
 (deftest no-redirect-test
-  (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "allow-all"]
-    (do-with-server
-     (fn [{:keys [uri]}]
-       (if (= "/redirect" uri)
-         {:status 302 :headers {"Location" "/ok"} :body ""}
-         {:status 200 :body "ok"}))
-     (fn [url requests]
-       (is (=? {:status 302 :headers {"location" "/ok"}}
-               (send/send! (request (str url "/redirect")) {:timeout-ms 5000})))
-       (is (= ["/redirect"] (map :uri @requests)))))))
+  (do-with-reachable-server!
+   (fn [{:keys [uri]}]
+     (if (= "/redirect" uri)
+       {:status 302 :headers {"Location" "/ok"} :body ""}
+       {:status 200 :body "ok"}))
+   (fn [url requests]
+     (is (=? {:status 302 :headers {"location" "/ok"}}
+             (send/send! (request (str url "/redirect")) {:timeout-ms 5000})))
+     (is (= ["/redirect"] (map :uri @requests))))))
 
 (deftest cap-test
-  (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "allow-all"]
-    (let [cap 1048576]
-      (do-with-server
-       (fn [{:keys [uri]}]
-         (case uri
-           "/2mb"     {:status 200 :body (java.io.ByteArrayInputStream. (byte-array (* 2 cap) (byte 120)))}
-           "/1mb"     {:status 200 :body (java.io.ByteArrayInputStream. (byte-array cap (byte 120)))}
-           ;; a declared length, as closing the stream of a length-delimited body reads the rest of it
-           "/endless" {:status  200
-                       :headers {"Content-Length" (str (* 100 1024 1024 1024))}
-                       :body    (streamed-body (byte-array 65536 (byte 120)) 0)}
-           "/empty"   {:status 204}))
-       (fn [url _]
-         (testing "a 2 MB body is cut at 1 MB"
-           (let [{:keys [^bytes body-bytes] :as response} (send/send! (request (str url "/2mb")) {:timeout-ms 5000})]
-             (is (true? (:truncated? response)))
-             (is (= cap (alength body-bytes)))))
-         (testing "a body of exactly 1 MB is whole"
-           (let [{:keys [^bytes body-bytes] :as response} (send/send! (request (str url "/1mb")) {:timeout-ms 5000})]
-             (is (false? (:truncated? response)))
-             (is (= cap (alength body-bytes)))))
-         (testing "the rest of an endless body is never read, so it ends well within the deadline"
-           (let [[ms {:keys [^bytes body-bytes] :as response}]
-                 (elapsed-ms #(send/send! (request (str url "/endless")) {:timeout-ms 5000}))]
-             (is (true? (:truncated? response)))
-             (is (= cap (alength body-bytes)))
-             (is (< ms 4000))))
-         (testing "a response without a body has empty body bytes"
-           (let [{:keys [^bytes body-bytes] :as response} (send/send! (request (str url "/empty")) {:timeout-ms 5000})]
-             (is (=? {:status 204 :truncated? false} response))
-             (is (zero? (alength body-bytes))))))))))
+  (let [cap 1048576]
+    (do-with-reachable-server!
+     (fn [{:keys [uri]}]
+       (case uri
+         "/2mb"     {:status 200 :body (java.io.ByteArrayInputStream. (byte-array (* 2 cap) (byte 120)))}
+         "/1mb"     {:status 200 :body (java.io.ByteArrayInputStream. (byte-array cap (byte 120)))}
+         ;; a declared length, as closing the stream of a length-delimited body reads the rest of it
+         "/endless" {:status  200
+                     :headers {"Content-Length" (str (* 100 1024 1024 1024))}
+                     :body    (streamed-body (byte-array 65536 (byte 120)) 0)}
+         "/empty"   {:status 204}))
+     (fn [url _]
+       (testing "a 2 MB body is cut at 1 MB"
+         (let [{:keys [^bytes body-bytes] :as response} (send/send! (request (str url "/2mb")) {:timeout-ms 5000})]
+           (is (true? (:truncated? response)))
+           (is (= cap (alength body-bytes)))))
+       (testing "a body of exactly 1 MB is whole"
+         (let [{:keys [^bytes body-bytes] :as response} (send/send! (request (str url "/1mb")) {:timeout-ms 5000})]
+           (is (false? (:truncated? response)))
+           (is (= cap (alength body-bytes)))))
+       (testing "the rest of an endless body is never read, so it ends well within the deadline"
+         (let [[ms {:keys [^bytes body-bytes] :as response}]
+               (elapsed-ms #(send/send! (request (str url "/endless")) {:timeout-ms 5000}))]
+           (is (true? (:truncated? response)))
+           (is (= cap (alength body-bytes)))
+           (is (< ms 4000))))
+       (testing "a response without a body has empty body bytes"
+         (let [{:keys [^bytes body-bytes] :as response} (send/send! (request (str url "/empty")) {:timeout-ms 5000})]
+           (is (=? {:status 204 :truncated? false} response))
+           (is (zero? (alength body-bytes)))))))))
 
 (deftest timeout-test
-  (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "allow-all"]
-    (do-with-server
-     (fn [_]
-       (Thread/sleep 2000)
-       {:status 200 :body "late"})
-     (fn [url _]
-       (let [[ms error] (elapsed-ms #(send-error! (request (str url "/slow")) {:timeout-ms 500}))]
-         (is (=? {:status-code 504 :error-code "upstream-timeout" :message "The request timed out after 0.5 s."} error))
-         (is (< ms 1500)))))))
+  (do-with-reachable-server!
+   (fn [_]
+     (Thread/sleep 2000)
+     {:status 200 :body "late"})
+   (fn [url _]
+     (let [[ms error] (elapsed-ms #(send-error! (request (str url "/slow")) {:timeout-ms 500}))]
+       (is (=? {:status-code 504 :error-code "upstream-timeout" :message "The request timed out after 0.5 s."} error))
+       (is (< ms 1500))))))
 
 (deftest trickle-deadline-test
   (testing "an upstream that sends a byte every 200 ms, each read well under any socket timeout, still ends at the
             total deadline"
-    (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "allow-all"]
-      (do-with-server
-       (constantly {:status 200 :body (streamed-body (byte-array [(byte 120)]) 200)})
-       (fn [url _]
-         (let [[ms error] (elapsed-ms #(send-error! (request (str url "/trickle")) {:timeout-ms 1000}))]
-           (is (=? {:status-code 504 :error-code "upstream-timeout" :message "The request timed out after 1 s."} error))
-           (is (<= 950 ms 1500))))))))
+    (do-with-reachable-server!
+     (constantly {:status 200 :body (streamed-body (byte-array [(byte 120)]) 200)})
+     (fn [url _]
+       (let [[ms error] (elapsed-ms #(send-error! (request (str url "/trickle")) {:timeout-ms 1000}))]
+         (is (=? {:status-code 504 :error-code "upstream-timeout" :message "The request timed out after 1 s."} error))
+         (is (<= 950 ms 1500)))))))
 
 (deftest timeout-bound-test
   (testing "a timeout over the 30000 ms maximum is refused before anything is sent"
-    (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "allow-all"]
-      (do-with-server
-       (constantly {:status 200 :body "ok"})
-       (fn [url requests]
-         (is (=? {:status 200} (send/send! (request (str url "/x")) {:timeout-ms 30000})))
-         (is (thrown-with-msg? ExceptionInfo #"Invalid input: .*timeout-ms.*"
-                               (send/send! (request (str url "/x")) {:timeout-ms 30001})))
-         (is (= 1 (count @requests))))))))
+    (do-with-reachable-server!
+     (constantly {:status 200 :body "ok"})
+     (fn [url requests]
+       (is (=? {:status 200} (send/send! (request (str url "/x")) {:timeout-ms 30000})))
+       (is (thrown-with-msg? ExceptionInfo #"Invalid input: .*timeout-ms.*"
+                             (send/send! (request (str url "/x")) {:timeout-ms 30001})))
+       (is (= 1 (count @requests)))))))
 
 (deftest upstream-unavailable-test
   (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "allow-all"]
