@@ -3,10 +3,9 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase.actions.core :as actions]
-   [metabase.actions.http :as actions.http]
-   [metabase.actions.provider-test-util :as provider-tu]
    [metabase.analytics.snowplow :as snowplow]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.dashboards.models.dashboard-card :as dashboard-card]
@@ -321,7 +320,7 @@
             http_action))
     (is (= {:github_api_url "https://api.github.com"} env_defaults))
     (testing "the resolved definition is one an `http_action` may have, so detach can save it as is"
-      (is (nil? (actions.http/validate! {:name "detached" :type :http_action :http_action http_action} false))))
+      (is (nil? (http-actions.impl/validate! {:name "detached" :type :http_action :http_action http_action} false))))
     (testing "nothing is saved"
       (is (some? resolved)))))
 

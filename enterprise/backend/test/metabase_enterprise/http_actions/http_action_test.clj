@@ -2,11 +2,11 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.test-util :refer [create! request-discount thrown]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions]
    [metabase.actions.models :as actions.models]
-   [metabase.actions.provider-test-util :as provider-tu]
    [metabase.collections.models.collection :as collection]
    [metabase.events.test-util :as events.tu]
    [metabase.permissions.core :as perms]
@@ -215,7 +215,7 @@
   (testing "PUT detaches a template action: it becomes an http_action with what the template resolves to"
     (let [{:keys [id]}          (create! (named file-bug-report))
           path                  (str "action/" id)
-          {:keys [http_action]} (mt/user-http-request :crowberto :post 200 "action/resolve"
+          {:keys [http_action]} (mt/user-http-request :crowberto :post 200 "ee/http-action/resolve"
                                                       {:action (select-keys file-bug-report
                                                                             [:type :http_action_provider])})]
       (testing "a PUT is refused while the template's map is still set, and changes nothing"

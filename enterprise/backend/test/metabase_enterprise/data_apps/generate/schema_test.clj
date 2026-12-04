@@ -4,7 +4,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.data-apps.generate.schema :as generate.schema]
    [metabase-enterprise.data-apps.generate.schema.http-action :as schemas.http-action]
-   [metabase.actions.provider-test-util :as provider-tu]))
+   [metabase-enterprise.http-actions.provider-test-util :as provider-tu]))
 
 (use-fixtures :once provider-tu/do-with-fixture-providers!)
 

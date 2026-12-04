@@ -1,19 +1,25 @@
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { lazyLoaders } from "__support__/lazy-routes";
 import {
   setupActionProvidersEndpoint,
   setupHttpActionsEndpoints,
+  setupListDataAppsEndpoint,
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
 import { createMockSettingsState, createMockState } from "__support__/state";
 import { act, renderWithProviders, screen } from "__support__/ui";
 import { delay } from "__support__/utils";
-import { PLUGIN_DATA_APPS, reinitialize } from "metabase/plugins";
+import { reinitialize } from "metabase/plugins";
 import { Outlet, Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { defer } from "metabase/utils/promise";
-import { createMockUser } from "metabase-types/api/mocks";
+import {
+  createMockTokenFeatures,
+  createMockUser,
+} from "metabase-types/api/mocks";
 
 import {
   DataStudioIndexRedirect,
@@ -28,7 +34,7 @@ describe("data-studio routes", () => {
 
     // Includes the transform, data model, glossary, settings, snippet and
     // action routes, which this tree nests.
-    expect(loaders).toHaveLength(53);
+    expect(loaders).toHaveLength(54);
 
     for (const load of loaders) {
       expect((await load()).Component).toBeDefined();
@@ -164,28 +170,74 @@ describe("Data Studio data apps route", () => {
   });
 });
 
+type SetupHttpActionsRouteOpts = {
+  hasHttpActionsPlugin?: boolean;
+  hasDataAppsFeature?: boolean;
+};
+
+function setupHttpActionsRoute({
+  hasHttpActionsPlugin = false,
+  hasDataAppsFeature = false,
+}: SetupHttpActionsRouteOpts = {}) {
+  setupHttpActionsEndpoints([]);
+  setupActionProvidersEndpoint([]);
+  setupListDataAppsEndpoint([]);
+  setupUserKeyValueEndpoints({
+    namespace: "data_studio",
+    key: "isNavbarOpened",
+    value: true,
+  });
+  const settings = mockSettings({
+    "has-user-setup": true,
+    "token-features": createMockTokenFeatures({
+      "data-apps": hasDataAppsFeature,
+    }),
+  });
+  if (hasHttpActionsPlugin) {
+    setupEnterpriseOnlyPlugin("http-actions");
+  }
+
+  renderWithProviders(<Route path="/">{getDataStudioRoutes(Outlet)}</Route>, {
+    withRouter: true,
+    initialRoute: Urls.dataStudioHttpActions(),
+    storeInitialState: createMockState({
+      currentUser: createMockUser({ is_superuser: true }),
+      settings,
+    }),
+  });
+}
+
 describe("Data Studio HTTP actions route", () => {
   afterEach(() => {
     reinitialize();
   });
 
-  it("routes /data-studio/http-actions", async () => {
-    PLUGIN_DATA_APPS.isEnabled = true;
-    setupHttpActionsEndpoints([]);
-    setupActionProvidersEndpoint([]);
-    setupUserKeyValueEndpoints({
-      namespace: "data_studio",
-      key: "isNavbarOpened",
-      value: true,
-    });
+  it("shows the HTTP actions upsell to admins without the http-actions plugin", async () => {
+    setupHttpActionsRoute();
 
-    renderWithProviders(<Route path="/">{getDataStudioRoutes(Outlet)}</Route>, {
-      withRouter: true,
-      initialRoute: Urls.dataStudioHttpActions(),
-      storeInitialState: createMockState({
-        currentUser: createMockUser({ is_superuser: true }),
-        settings: createMockSettingsState({ "has-user-setup": true }),
+    expect(
+      await screen.findByRole("heading", {
+        name: "Call your APIs from data apps",
       }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("http-actions-page")).not.toBeInTheDocument();
+  });
+
+  it("shows the HTTP actions upsell to admins without the data-apps feature", async () => {
+    setupHttpActionsRoute({ hasHttpActionsPlugin: true });
+
+    expect(
+      await screen.findByRole("heading", {
+        name: "Call your APIs from data apps",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("http-actions-page")).not.toBeInTheDocument();
+  });
+
+  it("routes /data-studio/http-actions to the section with the data-apps feature", async () => {
+    setupHttpActionsRoute({
+      hasHttpActionsPlugin: true,
+      hasDataAppsFeature: true,
     });
 
     expect(await screen.findByTestId("http-actions-page")).toBeInTheDocument();

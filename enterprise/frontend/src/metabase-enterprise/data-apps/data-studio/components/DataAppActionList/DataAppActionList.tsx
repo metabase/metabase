@@ -3,23 +3,21 @@ import type { Row } from "@tanstack/react-table";
 import { useCallback, useMemo, useState } from "react";
 import { t } from "ttag";
 
-import {
-  useListActionProvidersQuery,
-  useListCollectionItemsQuery,
-  useListHttpActionsQuery,
-} from "metabase/api";
+import { useListCollectionItemsQuery } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { useMetadataToasts } from "metabase/common/hooks";
-import { HttpListTable } from "metabase/data-studio/http-actions/components/HttpListTable";
-import { ManagedInGitBanner } from "metabase/data-studio/http-actions/components/ManagedInGitBanner";
 import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
 import { Button, Card, Flex, Icon, Stack, TextInput } from "metabase/ui";
 import {
   useGetDataAppQuery,
+  useListActionProvidersQuery,
+  useListHttpActionsQuery,
   useSetDataAppAllowedActionsMutation,
 } from "metabase-enterprise/api";
+import { HttpListTable } from "metabase-enterprise/http-actions/components/HttpListTable";
+import { ManagedInGitBanner } from "metabase-enterprise/http-actions/components/ManagedInGitBanner";
 import type { BaseEntityId, DataApp } from "metabase-types/api";
 
 import { AllowHttpActionModal } from "./AllowHttpActionModal";

@@ -10,7 +10,7 @@
    [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase-enterprise.http-request.core :as http-request]
-   [metabase.actions.core :as actions :refer [check-enabled]]
+   [metabase.actions.core :as actions :refer [check-enabled errors-summary]]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.util :as u]
@@ -116,11 +116,6 @@
     (into {}
           (map (fn [error] [(path-key (into path (:in error))) (me/error-message error)]))
           (:errors explanation))))
-
-(defn- errors-summary
-  "`errors`, messages by key, as one line."
-  [errors]
-  (str/join "; " (for [[k message] (sort-by key errors)] (str (u/qualified-name k) ": " message))))
 
 (defn- undeclared-error
   "The error, by its key, of the placeholders of namespace `ns-name` that `used` names and `declared` doesn't, nil when
