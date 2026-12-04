@@ -54,13 +54,13 @@
         official? (= "official" (:authority_level collection-info))
         ;; Both indexed engines score Library membership as 0 or 1 before weighting.
         library-score (:score (u/seek #(= :library (:name %)) scores))
-        common-fields (cond-> {:id          (:id result)
-                               :type        (metabot.search-models/search-model->entity-type model)
-                               :name        (:name result)
-                               :description (:description result)
-                               :updated_at  (:updated_at result)
-                               :created_at  (:created_at result)}
-                        (some? library-score) (assoc :in_library (pos? library-score)))]
+        common-fields (m/assoc-some {:id          (:id result)
+                                     :type        (metabot.search-models/search-model->entity-type model)
+                                     :name        (:name result)
+                                     :description (:description result)
+                                     :updated_at  (:updated_at result)
+                                     :created_at  (:created_at result)}
+                                    :in_library (some-> library-score pos?))]
     (case model
       "database"
       common-fields

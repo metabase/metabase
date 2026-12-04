@@ -969,6 +969,8 @@
    human-readable name the LLM needs as the first slot of every portable FK in
    `construct_notebook_query`. A result in the audit database carries `sql_unavailable`, as in [[table->xml]].
 
+   The Library attribute preserves both boolean values and is omitted when membership is unknown.
+
    Metric results also identify the source to use with `[metric, {}, <portable_entity_id>]` in an aggregation.
    `base_table_fully_qualified_name` and `database_name` identify a table source; `source_card_portable_entity_id`
    identifies a card source. `source_unavailable` means that no usable source can be offered."
