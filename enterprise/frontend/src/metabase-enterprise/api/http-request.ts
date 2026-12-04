@@ -29,16 +29,6 @@ export const httpRequestApi = EnterpriseApi.injectEndpoints({
       }),
       providesTags: (secrets = []) => provideHttpRequestSecretListTags(secrets),
     }),
-    getHttpRequestSecret: builder.query<
-      StoredHttpRequestSecret,
-      HttpRequestSecretId
-    >({
-      query: (id) => ({
-        method: "GET",
-        url: `/api/ee/http-request/secret/${id}`,
-      }),
-      providesTags: (_secret, _error, id) => [idTag("http-request-secret", id)],
-    }),
     createHttpRequestSecret: builder.mutation<
       StoredHttpRequestSecret,
       CreateHttpRequestSecretRequest
@@ -90,13 +80,6 @@ export const httpRequestApi = EnterpriseApi.injectEndpoints({
       }),
       providesTags: (envs = []) => provideHttpRequestEnvListTags(envs),
     }),
-    getHttpRequestEnv: builder.query<StoredHttpRequestEnv, HttpRequestEnvId>({
-      query: (id) => ({
-        method: "GET",
-        url: `/api/ee/http-request/env/${id}`,
-      }),
-      providesTags: (_env, _error, id) => [idTag("http-request-env", id)],
-    }),
     createHttpRequestEnv: builder.mutation<
       StoredHttpRequestEnv,
       CreateHttpRequestEnvRequest
@@ -142,12 +125,10 @@ export const httpRequestApi = EnterpriseApi.injectEndpoints({
 
 export const {
   useListHttpRequestSecretsQuery,
-  useGetHttpRequestSecretQuery,
   useCreateHttpRequestSecretMutation,
   useUpdateHttpRequestSecretMutation,
   useDeleteHttpRequestSecretMutation,
   useListHttpRequestEnvsQuery,
-  useGetHttpRequestEnvQuery,
   useCreateHttpRequestEnvMutation,
   useUpdateHttpRequestEnvMutation,
   useDeleteHttpRequestEnvMutation,
