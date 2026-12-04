@@ -483,6 +483,7 @@
       (throw (ex-info (tru "Invalid email: {0}" (pr-str email)) {:status-code 400})))
     (when (and (contains? row :email) (not= email (:email stored))
                (some-> email u/lower-case-en (str/ends-with? (str "@" stand-in-email-domain)))
+               ;; a new User gives its own type; an update through the API gives none, so it's the stored type
                (not= :permission-preview (keyword (or (:type row) (:type stored)))))
       (throw (ex-info (tru "Invalid email: {0}" (pr-str email)) {:status-code 400})))
     (when (and locale (not= locale (:locale stored)) (not (i18n/available-locale? locale)))
