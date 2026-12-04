@@ -1,6 +1,6 @@
 (ns metabase.driver.postgres
   "Database driver for PostgreSQL databases. Builds on top of the SQL JDBC driver, which implements most functionality
-  for JDBC-based drivers."
+  for JDBC-based drivers. Redshift builds on this driver."
   (:refer-clojure :exclude [some select-keys mapv not-empty])
   (:require
    [clojure.java.jdbc :as jdbc]
