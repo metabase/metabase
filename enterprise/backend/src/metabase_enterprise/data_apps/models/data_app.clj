@@ -10,6 +10,7 @@
    [metabase.data-apps.schema :as data-apps.schema]
    [metabase.dependencies.core :as dependencies]
    [metabase.events.core :as events]
+   [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
@@ -146,6 +147,11 @@
   "The bundle path of `entity`, a data app entity."
   [entity]
   (:path entity))
+
+(defn- import-bundle-paths
+  "An import transform fn normalizing the bundle paths `values`."
+  [_store _batch values _opts]
+  (mapv #(lib/normalize ::data-apps.schema/bundle-path %) values))
 
 (defn- export-bundles
   "Exports the `bundles` of data `apps` as the files at their bundle paths."
@@ -351,7 +357,7 @@
    :transform           {:resource_collection_id (assoc (serialization/fk-transform :model/Collection) :as :collection)
                          :bundle_path            {:as     :path
                                                   :export serialization/export-unchanged
-                                                  :import serialization/import-unchanged}
+                                                  :import import-bundle-paths}
                          :bundle                 {:as     :serdes/resources
                                                   :export export-bundles
                                                   :import import-bundles}}

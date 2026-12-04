@@ -152,8 +152,12 @@
   (update-cards! (into []
                        (keep (fn [[metric dimensions dimension-mappings]]
                                (when-let [metric-id (:id metric)]
-                                 {:id metric-id :dimensions dimensions :dimension_mappings dimension-mappings})))
-                       changes)))
+                                 {:id                 metric-id
+                                  :dimensions         dimensions
+                                  :dimension_mappings dimension-mappings
+                                  :updated_at         :updated_at})))
+                       changes)
+                 {:writer :sync}))
 
 (t2/deftransforms :model/Card
   {:dataset_query          lib-be/transform-query
@@ -2603,9 +2607,20 @@
        (save-pending-metadata! futures)
        nil))))
 
+(defn- reset-values-sources-of-deleted-cards!
+  "Resets the parameters of the Dashboards and the other Cards that take their values from the Cards with `card-ids`."
+  [card-ids]
+  (let [deleted? (set card-ids)]
+    (reset-values-sources! (into []
+                                 (remove #(and (= :card (:parameterized_object_type %))
+                                               (deleted? (:parameterized_object_id %))))
+                                 (queries.db/parameter-cards-for-cards card-ids))
+                           (fn [param-cards _parameters] (set (map :parameter_id param-cards))))))
+
 (defn- delete-card-dependents!
   "Deletes the rows that depend on the Cards with `card-ids`, one batch of a call."
   [card-ids]
+  (reset-values-sources-of-deleted-cards! card-ids)
   (delete-card-tests-for-cards! card-ids)
   (actions.models/delete-actions! (actions.models/action-ids-of-models card-ids))
   (parameter-card/delete-parameter-cards-for-objects! "card" card-ids card-ids)
@@ -2696,19 +2711,6 @@
   [id   :- ::lib.schema.id/card
    time :- ms/TemporalInstant]
   (queries.db/set-card-last-used-at! id time))
-
-(defmethod collection/shift-positions-in-collection! :model/Card
-  [_model collection-id positions direction]
-  (t2/with-transaction [_conn]
-    (let [previous (vec (queries.db/cards-at-positions collection-id positions))]
-      (u/prog1 (queries.db/shift-card-positions! collection-id positions direction)
-        (events/publish-event! :event/card-update
-                               (events/update-event (u/index-by :id previous)
-                                                    (mapv (fn [card]
-                                                            {:id                  (:id card)
-                                                             :collection_position (({:+ inc :- dec} direction)
-                                                                                   (:collection_position card))})
-                                                          previous)))))))
 
 (defmethod collection/positioned-rows-in-collections :model/Card
   [_model collection-ids]
@@ -3055,8 +3057,8 @@
    :revert!       revert-card!})
 
 (defmethod audit/spec :model/Card [_model]
-  {:track          [:name :description :database_id :table_id]
-   :track-redacted [:archived :archived_directly :cache_ttl :card_schema :collection_id :creator_id :dashboard_id
+  {:track          [:name :description :database_id :table_id :archived]
+   :track-redacted [:archived_directly :cache_ttl :card_schema :collection_id :creator_id :dashboard_id
                     :dataset_query :dataset_query_metrics_v2_migration_backup :dimension_mappings :dimensions :display
                     :document_id :embedding_params :embedding_type :enable_embedding :initially_published_at
                     :legacy_query :made_public_by_id :metabase_version :metabot_chart_id :metabot_conversation_id
@@ -3066,7 +3068,7 @@
    :details        queries.audit/details
    :same?          {:result_metadata queries.revisions/same-result-metadata?}
    :topics         {:create :card-create
-                    :update queries.audit/update-topic
+                    :update :card-update
                     :delete :card-delete}
    :moments        [{:topic :card-public-link-created, :when queries.audit/public-link-created?}
                     {:topic :card-public-link-deleted, :when queries.audit/public-link-deleted?}]})

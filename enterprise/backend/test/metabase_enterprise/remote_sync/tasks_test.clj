@@ -75,9 +75,9 @@
     (tasks/run-now! {:type "import" :branch "main"} (fn [_report] {:status :success :version "v1"}))
     (testing "a task asked to stop stops at its next progress report, before it changes anything"
       (let [task (tasks/run-now! {:type "import" :branch "main"}
-                                 (fn [report]
+                                 (fn [report-progress]
                                    (remote-sync.task/cancel-sync-task! (:id (remote-sync.task/current-task)))
-                                   (report 0.5)
+                                   (report-progress 0.5)
                                    {:status :success :version "v2"}))]
         (is (remote-sync.task/cancelled? (t2/select-one :model/RemoteSyncTask :id (:id task))))
         (is (some? (t2/select-one-fn :ended_at :model/RemoteSyncTask :id (:id task))))

@@ -2,10 +2,14 @@
   "`/api/ee/segment-test`."
   (:require
    [clojure.test :refer :all]
+   [java-time.api :as t]
    [medley.core :as m]
+   [metabase-enterprise.audit-app.audit-test :as audit-test]
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
+   [metabase.audit-app.core :as audit]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -116,48 +120,25 @@
                (:error-code (mt/user-http-request :crowberto :put 400 (str "ee/segment-test/" test-id) {:inputs []}))))
         (is (= 1 (count (:inputs (t2/select-one :model/SegmentTest :id test-id)))))))))
 
-(deftest a-test-of-a-segment-with-no-definition-is-refused-test
+(deftest segment-test-of-segment-with-no-definition-is-forbidden-test
   (mt/with-premium-features #{:transforms-testing}
     (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                    :model/SegmentTest {test-id :id}    {:segment_id   segment-id
                                                         :inputs       data-testing.test-util/google-segment-inputs
                                                         :expectations data-testing.test-util/google-segment-expectations}]
       (data-testing.test-util/empty-segment-definition! segment-id)
-      (testing "POST refuses a test of a segment with no definition, as one whose query cannot be compiled"
-        (is (=? {:error-code "segment-test.uncompilable-subject"}
-                (mt/user-http-request :crowberto :post 422 "ee/segment-test" (body segment-id)))))
-      (testing "a run of a saved test of it is refused the same way"
-        (is (=? {:error-code "segment-test.uncompilable-subject"}
-                (mt/user-http-request :crowberto :post 422 (str "ee/segment-test/" test-id "/run")))))
-      (testing "an edit of the data-testing.test-util/google-segment-inputs of a saved test of it is refused the same way, and changes nothing"
-        (let [before (t2/select-one :model/SegmentTest :id test-id)]
-          (is (=? {:error-code "segment-test.uncompilable-subject"}
-                  (mt/user-http-request :crowberto :put 422 (str "ee/segment-test/" test-id)
-                                        {:inputs [(assoc (first data-testing.test-util/google-segment-inputs) :rows [{"ID" 3 "SOURCE" "Google"}])]})))
-          (is (= before (t2/select-one :model/SegmentTest :id test-id))))))))
-
-(deftest a-run-by-a-non-admin-of-a-test-of-a-segment-with-no-definition-gets-its-refusal-test
-  (testing "a non-admin may run a test of a segment with an empty definition, and gets its refusal"
-    (mt/with-premium-features data-testing.test-util/data-analyst-features
-      (perms.tu/with-no-data-perms-for-all-users!
-        (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                      :perms/create-queries :query-builder-and-native}
-          (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
-                         :model/SegmentTest {test-id :id}    {:segment_id   segment-id
-                                                              :inputs       data-testing.test-util/google-segment-inputs
-                                                              :expectations data-testing.test-util/google-segment-expectations}]
-            (let [path (str "ee/segment-test/" test-id "/run")]
-              (try
-                (testing "control: the non-admin runs the test while the segment has its definition"
-                  (is (=? {:status "passed"} (mt/user-http-request :rasta :post 200 path))))
-                (data-testing.test-util/empty-segment-definition! segment-id)
-                (is (=? {:error-code "segment-test.uncompilable-subject"}
-                        (mt/user-http-request :rasta :post 422 path)))
-                (testing "control: an admin gets the refusal of the empty definition"
-                  (is (=? {:error-code "segment-test.uncompilable-subject"}
-                          (mt/user-http-request :crowberto :post 422 path))))
-                (finally
-                  (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id))))))))))
+      (let [tests  #(t2/select :model/SegmentTest :segment_id segment-id)
+            runs   #(t2/count :model/DataTestRun :test_type "segment" :test_id test-id)
+            before (tests)]
+        (testing "an admin may not create a test of it, run one, or edit its inputs: its definition names no database"
+          (mt/user-http-request :crowberto :post 403 "ee/segment-test" (body segment-id))
+          (let [runs-before (runs)]
+            (mt/user-http-request :crowberto :post 403 (str "ee/segment-test/" test-id "/run"))
+            (is (= runs-before (runs))))
+          (mt/user-http-request :crowberto :put 403 (str "ee/segment-test/" test-id)
+                                {:inputs [(assoc (first data-testing.test-util/google-segment-inputs) :rows [{"ID" 3 "SOURCE" "Google"}])]})
+          (testing "and the refused requests created and changed no test"
+            (is (= before (tests)))))))))
 
 (deftest a-test-of-a-segment-with-no-table-to-read-is-refused-test
   (mt/with-premium-features #{:transforms-testing}
@@ -316,11 +297,14 @@
             (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                           :perms/create-queries :query-builder}
               (mt/with-data-analyst-role! (mt/user->id :lucky)
-                (testing "no native queries on the segment's database: 403 on create, and the run is allowed"
+                (testing "no native queries on the segment's database: 403 on create and on run"
                   (let [before (segment-tests-state)]
                     (mt/user-http-request :lucky :post 403 "ee/segment-test" (body segment-id))
                     (is (= before (segment-tests-state))))
-                  (is (= "passed" (:status (mt/user-http-request :lucky :post 200 (str path "/run")))))
+                  (let [runs #(t2/count :model/DataTestRun :test_type "segment" :test_id test-id)
+                        before (runs)]
+                    (mt/user-http-request :lucky :post 403 (str path "/run"))
+                    (is (= before (runs))))
                   (is (= test-id (:id (mt/user-http-request :lucky :get 200 path)))))))
             (finally
               (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id))))))))
@@ -379,18 +363,75 @@
             (when (seq @run-ids)
               (t2/delete! :model/DataTestRun :id [:in @run-ids]))))))))
 
-(deftest segment-test-ignores-now-test
-  (testing "a segment test has no `now`: the API drops it as it drops any key a request does not declare"
+(defn- body-of-driver
+  "[[body]] with inputs under the current driver's names."
+  [segment-id]
+  (assoc (body segment-id) :inputs (data-testing.test-util/google-segment-inputs-of-driver)))
+
+;; The tests that save or run a valid segment test run on Postgres only: #87670 refuses every data test on H2.
+
+(deftest now-test
+  (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}
-      (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
-                     :model/SegmentTest {test-id :id}    {:segment_id segment-id}]
-        (let [path (str "ee/segment-test/" test-id)]
-          (mt/with-model-cleanup [:model/SegmentTest]
-            (is (not (contains? (mt/user-http-request :crowberto :post 200 "ee/segment-test"
-                                                      (assoc (body segment-id) :now "2020-06-17T12:00:00Z"))
-                                :now))))
-          (is (not (contains? (mt/user-http-request :crowberto :put 200 path {:now "2020-06-17T12:00:00Z"}) :now)))
-          (is (not (contains? (mt/user-http-request :crowberto :put 200 path {:now nil}) :now))))))))
+      (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/from-google-segment)]
+        (mt/with-model-cleanup [:model/SegmentTest]
+          (let [created (mt/user-http-request :crowberto :post 200 "ee/segment-test"
+                                              (assoc (body-of-driver segment-id) :now "2026-10-13T09:00:00+09:00"))
+                path    (str "ee/segment-test/" (:id created))]
+            (testing "POST saves `now` as the moment it names"
+              (is (= (t/instant "2026-10-13T00:00:00Z") (t/instant (:now created))))
+              (is (= (t/instant "2026-10-13T00:00:00Z")
+                     (t/instant (:now (mt/user-http-request :crowberto :get 200 path))))))
+            (testing "PUT with a null `now` returns the test to the real clock"
+              (is (=? {:now nil} (mt/user-http-request :crowberto :put 200 path {:now nil}))))
+            (testing "a date-time without an offset is refused, since it names no moment, and only for that"
+              (let [[refusal & more] (-> (mt/user-http-request :crowberto :post 400 "ee/segment-test"
+                                                               (assoc (body-of-driver segment-id)
+                                                                      :now "2026-10-13T00:00:00"))
+                                         (get-in [:specific-errors :now])
+                                         vec)]
+                (is (empty? more))
+                (is (re-find #"with an offset" refusal))))))))))
+
+(deftest put-of-only-now-validates-the-test-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (let [runnable (select-keys (body-of-driver nil) [:inputs :expectations])]
+        (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
+                       :model/SegmentTest {bad-id :id}     (assoc runnable :segment_id segment-id)
+                       :model/SegmentTest {good-id :id}    (assoc runnable :segment_id segment-id)]
+          ;; The API refuses to save a test that could not run, so the app DB is written directly.
+          (t2/update! :model/SegmentTest :id bad-id {:inputs []})
+          (testing "control: a PUT of only the name is not validated, so it succeeds on the test that could not run"
+            (is (=? {:name "Renamed"}
+                    (mt/user-http-request :crowberto :put 200 (str "ee/segment-test/" bad-id) {:name "Renamed"}))))
+          (testing "a PUT of only `now` on the test that could not run is refused, and `now` is not saved"
+            (is (= "segment-test.missing-inputs"
+                   (:error-code (mt/user-http-request :crowberto :put 400 (str "ee/segment-test/" bad-id)
+                                                      {:now "2026-10-13T00:00:00Z"}))))
+            (is (nil? (t2/select-one-fn :now :model/SegmentTest :id bad-id))))
+          (testing "control: the same PUT on a test that can run saves `now`"
+            (is (= (t/instant "2026-10-13T00:00:00Z")
+                   (t/instant (:now (mt/user-http-request :crowberto :put 200 (str "ee/segment-test/" good-id)
+                                                          {:now "2026-10-13T00:00:00Z"})))))))))))
+
+(deftest put-refuses-a-now-without-an-offset-test
+  (mt/with-premium-features #{:transforms-testing}
+    (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
+                   :model/SegmentTest {test-id :id}    {:segment_id   segment-id
+                                                        :inputs       data-testing.test-util/google-segment-inputs
+                                                        :expectations data-testing.test-util/google-segment-expectations
+                                                        :now          (t/offset-date-time "2026-10-13T00:00:00Z")}]
+      (testing "a PUT of only a date-time without an offset is refused, and only for that"
+        (let [[refusal & more] (-> (mt/user-http-request :crowberto :put 400 (str "ee/segment-test/" test-id)
+                                                         {:now "2030-01-01T00:00:00"})
+                                   (get-in [:specific-errors :now])
+                                   vec)]
+          (is (empty? more))
+          (is (re-find #"with an offset" refusal))))
+      (testing "the saved `now` is unchanged"
+        (is (= (t/instant "2026-10-13T00:00:00Z")
+               (some-> (t2/select-one-fn :now :model/SegmentTest :id test-id) t/instant)))))))
 
 (deftest a-revert-to-a-state-that-an-edit-would-refuse-is-refused-segment-test
   (mt/with-premium-features #{:transforms-testing}
@@ -436,3 +477,33 @@
               (is (= "No data-testing.test-util/google-segment-inputs" (t2/select-one-fn :name :model/SegmentTest :id test-id)))))
           (finally
             (t2/delete! :model/SegmentTest :id test-id)))))))
+
+(deftest segment-test-on-audit-database-table-is-forbidden-test
+  (audit-test/with-audit-db-restoration!
+    (mt/with-premium-features #{:audit-app :transforms-testing}
+      (let [mp           (lib-be/application-database-metadata-provider audit/audit-db-id)
+            view         (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
+            inputs       [{:table {:schema (:schema view) :name (:name view)} :format "sql" :sql "SELECT 1"}]
+            expectations [{:type "empty" :name "no other rows" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}]]
+        (mt/with-temp [:model/Segment     {segment-id :id}   (data-testing.test-util/from-google-segment)
+                       :model/Segment     {audit-segment :id} {:name       "All audit users"
+                                                               :table_id   (:id view)
+                                                               :definition (lib/filter (lib/query mp (lib.metadata/table mp (:id view)))
+                                                                                       (lib/= 1 1))}
+                       :model/SegmentTest {audit-test-id :id} {:segment_id audit-segment :inputs inputs :expectations expectations}]
+          (let [test-ids #(t2/select-pks-set :model/SegmentTest)
+                before   (test-ids)]
+            (testing "control: an admin may create and run a test of a segment on the test data Database"
+              (let [created (mt/user-http-request :crowberto :post 200 "ee/segment-test" (body segment-id))]
+                (try
+                  (mt/user-http-request :crowberto :post 200 (str "ee/segment-test/" (:id created) "/run"))
+                  (finally
+                    (t2/delete! :model/DataTestRun :test_type "segment" :test_id (:id created))
+                    (t2/delete! :model/SegmentTest :id (:id created))))))
+            (testing "an admin may not create a test of a segment on an audit Database table"
+              (mt/user-http-request :crowberto :post 403 "ee/segment-test"
+                                    {:segment_id audit-segment :name "Audit" :inputs inputs :expectations expectations})
+              (is (= before (test-ids))))
+            (testing "an admin may not run one, and the refused run is not recorded"
+              (mt/user-http-request :crowberto :post 403 (str "ee/segment-test/" audit-test-id "/run"))
+              (is (not (t2/exists? :model/DataTestRun :test_type "segment" :test_id audit-test-id))))))))))

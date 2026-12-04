@@ -7,6 +7,8 @@
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.models.interface :as mi]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.tu]
@@ -292,6 +294,37 @@
           (testing "rejects a test that doesn't replace every table the transform reads"
             (run 400 {:inputs [] :expectations []})))))))
 
+(defn- table-transform
+  "A transform whose source is an MBQL query of the Table `table-id` of the Database `db-id`."
+  [db-id table-id]
+  (let [mp (lib-be/application-database-metadata-provider db-id)]
+    {:source {:type :query :query (lib/query mp (lib.metadata/table mp table-id))}
+     :target {:type "table" :schema "PUBLIC" :name "OTHER_SUMMARY" :database db-id}}))
+
+(deftest moving-transform-test-needs-native-queries-on-new-source-database-test
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (mt/with-temp [:model/Database      {other-db :id}     {:engine :h2 :details (:details (mt/db))}
+                   :model/Table         {other-table :id}  {:db_id other-db :name "OTHER" :schema "PUBLIC" :active true}
+                   :model/Transform     {transform-id :id} (data-testing.test-util/id-transform :people)
+                   :model/Transform     other-transform    (table-transform other-db other-table)
+                   :model/TransformTest {test-id :id}      {:transform_id transform-id
+                                                            :inputs       inputs
+                                                            :expectations expectations}]
+      (mt/with-data-analyst-role! (mt/user->id :lucky)
+        (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms     :yes
+                                                                      :perms/create-queries :query-builder-and-native}
+          (mt/with-db-perms-for-group! (perms-group/all-users) other-db {:perms/view-data      :unrestricted
+                                                                         :perms/create-queries :query-builder}
+            (testing "premise: the analyst may edit the test and run the other transform"
+              (mt/with-current-user (mt/user->id :lucky)
+                (is (true? (boolean (mi/can-write? (t2/hydrate (t2/select-one :model/TransformTest :id test-id)
+                                                               :can_write)))))
+                (is (true? (boolean (mi/can-query? (t2/hydrate other-transform :can_query)))))))
+            (testing "a PUT that moves the test to a transform on a database without native queries is refused"
+              (mt/user-http-request :lucky :put 403 (str "ee/transform-test/" test-id)
+                                    {:transform_id (:id other-transform)})
+              (is (= transform-id (t2/select-one-fn :transform_id :model/TransformTest :id test-id))))))))))
+
 (deftest permissions-test
   (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
     (mt/with-temp [:model/Transform     {transform-id :id} (data-testing.test-util/id-transform :people)
@@ -316,10 +349,10 @@
                                                                             :perms/create-queries :query-builder}
                 (is (some #{test-id} (map :id (mt/user-http-request :lucky :get 200 "ee/transform-test"))))
                 (mt/user-http-request :lucky :get 200 path)
-                (testing "and run them without native access to source database"
+                (testing "but may not run them without native access to the source database"
                   (let [runs-before (t2/count :model/DataTestRun :test_type "transform" :test_id test-id)]
-                    (is (= "passed" (:status (mt/user-http-request :lucky :post 200 (str path "/run")))))
-                    (is (= (inc runs-before) (t2/count :model/DataTestRun :test_type "transform" :test_id test-id)))))))
+                    (mt/user-http-request :lucky :post 403 (str path "/run"))
+                    (is (= runs-before (t2/count :model/DataTestRun :test_type "transform" :test_id test-id)))))))
             (testing "data analysts who can read transform and write native queries on its source database can run its tests"
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms     :no
                                                                             :perms/create-queries :query-builder-and-native}

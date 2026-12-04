@@ -586,9 +586,7 @@ async function setup({
       </Route>
     ) : (
       <Route element={layout}>
-        <Route path="data-studio/data">
-          {getDataStudioMetadataRoutes(Outlet)}
-        </Route>
+        <Route path="data-studio/data">{getDataStudioMetadataRoutes()}</Route>
       </Route>
     );
 

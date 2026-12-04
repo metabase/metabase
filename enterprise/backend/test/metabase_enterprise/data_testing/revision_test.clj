@@ -409,6 +409,31 @@
                                        :revision_id (:id creation)})
                 (is (= old-card (t2/select-one-fn :card_id :model/CardTest :id card-test-id)))))))))))
 
+(deftest card-test-revert-without-native-queries-is-refused-test
+  (mt/with-premium-features #{:transforms-testing}
+    (testing "a user without native queries on the card's database may not revert a card test to another card"
+      (mt/with-non-admin-groups-no-root-collection-perms
+        (perms.tu/with-no-data-perms-for-all-users!
+          (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                        :perms/create-queries :query-builder}
+            (mt/with-temp [:model/Collection {writable :id} {}
+                           :model/Card       {old-card :id} (assoc (id-card) :collection_id writable)
+                           :model/Card       {new-card :id} (assoc (id-card) :collection_id writable)]
+              (perms/grant-collection-readwrite-permissions! (perms-group/all-users) writable)
+              (mt/with-current-user (mt/user->id :crowberto)
+                (let [{card-test-id :id} (card-test! (assoc revertible :card_id old-card))]
+                  (data-testing.models.card-test/update-card-tests! [{:id card-test-id :card_id new-card}])
+                  (let [creation (last (revisions/revisions :model/CardTest card-test-id))]
+                    (testing "premise: rasta may edit the test as it is now"
+                      (mt/with-current-user (mt/user->id :rasta)
+                        (is (true? (boolean (mi/can-write? (t2/hydrate (t2/select-one :model/CardTest :id card-test-id)
+                                                                       :can_write)))))))
+                    (mt/user-http-request :rasta :post 403 "revision/revert"
+                                          {:entity      "card-test"
+                                           :id          card-test-id
+                                           :revision_id (:id creation)})
+                    (is (= new-card (t2/select-one-fn :card_id :model/CardTest :id card-test-id)))))))))))))
+
 (defn- check-revert-requires-the-feature
   "Check that a revert of the saved test `test-id` of `model`, the revision entity `entity`, is refused with 402 under
   the premium features `without` and done under `with`, while both history endpoints serve its revisions under both.
@@ -573,10 +598,9 @@
                 (is (= ["changed the inputs"] (strings {:inputs one-input}))))
               (testing "a change of the expectations"
                 (is (= ["changed the expectations"] (strings {:expectations one-expectation}))))
-              (when-not (= "SegmentTest" model)
-                (testing "a change of `now`"
-                  (is (= ["changed the time the test reads as now"]
-                         (strings {:now (t/offset-date-time "2026-10-13T00:00:00Z")})))))
+              (testing "a change of `now`"
+                (is (= ["changed the time the test reads as now"]
+                       (strings {:now (t/offset-date-time "2026-10-13T00:00:00Z")}))))
               (testing "a change of the subject names both subjects"
                 (is (= [(str "moved this " (#'revision.diff/model-str->i18n-str model) " from " from-name " to " to-name)]
                        (strings {subject-key to}))))
@@ -669,6 +693,33 @@
           (data-testing.models.segment-test/update-segment-tests! [{:id segment-test-id :name "Renamed"}])
           (check-revert-requires-the-feature :model/SegmentTest "segment-test" segment-test-id #{} #{:transforms-testing}))))))
 
+(deftest segment-test-revision-revert-restores-now-test
+  ;; Not on H2: #87670 refuses every data test there, and a revert that changes `now` is checked as the same edit
+  ;; would be.
+  (mt/test-drivers #{:postgres :mysql}
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-current-user (mt/user->id :crowberto)
+        (mt/with-temp [:model/Segment {segment-id :id} (data-testing.test-util/from-google-segment)]
+          (mt/with-model-cleanup [:model/SegmentTest]
+            (let [{segment-test-id :id} (first (data-testing.models.segment-test/create-segment-tests!
+                                                [{:segment_id   segment-id
+                                                  :name         "Test"
+                                                  :inputs       (data-testing.test-util/google-segment-inputs-of-driver)
+                                                  :expectations (mapv #(update % :type keyword)
+                                                                      data-testing.test-util/google-segment-expectations)
+                                                  :creator_id   (mt/user->id :crowberto)
+                                                  :now          (t/offset-date-time "2026-10-13T00:00:00Z")}]))
+                  revisions             #(revisions/revisions :model/SegmentTest segment-test-id)]
+              (data-testing.models.segment-test/update-segment-tests! [{:id segment-test-id :now nil}])
+              (testing "an update of `now` is recorded"
+                (is (= 2 (count (revisions))))
+                (is (=? {:object {:now nil}} (first (revisions)))))
+              (mt/user-http-request :crowberto :post 200 "revision/revert"
+                                    {:entity "segment-test" :id segment-test-id :revision_id (:id (last (revisions)))})
+              (testing "a revert restores the moment"
+                (is (= (t/instant "2026-10-13T00:00:00Z")
+                       (some-> (t2/select-one-fn :now :model/SegmentTest :id segment-test-id) t/instant)))))))))))
+
 (deftest segment-test-revision-history-after-the-old-segment-is-deleted-test
   (mt/with-premium-features #{:transforms-testing}
     (testing "After a segment test moves to another segment and the old one is deleted, the history loads and hides the revision about the deleted segment from a non-admin"
@@ -697,11 +748,17 @@
                          :model/Transform     {transform-id :id}      (data-testing.test-util/id-transform :people)
                          :model/TransformTest {transform-test-id :id} (merge revertible
                                                                              {:transform_id transform-id
-                                                                              :name         "Before"})]
+                                                                              :name         "Before"})
+                         :model/Segment       {segment-id :id}        (data-testing.test-util/segment-on (mt/id :people)
+                                                                                                         "A segment")
+                         :model/SegmentTest   {segment-test-id :id}   (merge revertible
+                                                                             {:segment_id segment-id :name "Before"})]
             (doseq [[model model-name entity id subject] [[:model/CardTest "CardTest" "card-test" card-test-id
                                                            {:card_id card-id}]
                                                           [:model/TransformTest "TransformTest" "transform-test"
-                                                           transform-test-id {:transform_id transform-id}]]]
+                                                           transform-test-id {:transform_id transform-id}]
+                                                          [:model/SegmentTest "SegmentTest" "segment-test"
+                                                           segment-test-id {:segment_id segment-id}]]]
               (testing model
                 (let [;; A revision as a release before `now` wrote it.
                       revision-id (t2/insert-returning-pk! :model/Revision

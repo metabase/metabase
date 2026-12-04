@@ -209,8 +209,8 @@
     #(or (not (string? %)) (mr/validate ::now (->offset-date-time %)))]])
 
 (def ^:private subject-keys-with-now
-  "The subject keys of the test types that have `now`. The `segment_test` table has no `now` column."
-  #{:card_id :transform_id})
+  "The subject keys of the test types that have `now`: those whose table has a `now` column."
+  #{:card_id :transform_id :segment_id})
 
 (defn- with-now
   "`map-schema`, a closed map schema of a test of the subject under `subject-key`, with an optional `now` entry of
@@ -288,8 +288,8 @@
   (saved-test :segment_id ::lib.schema.id/segment :segment :metabase.segments.schema/segment))
 
 (defn- without-now
-  "`snapshot`, a snapshot of a saved test, with a nil `:now` when it has none: a Revision written before tests had `now`
-  has none, and the test then read the real clock."
+  "`snapshot`, a snapshot of a saved test, with a nil `:now` when it has none: a Revision written before its test type
+  had `now` has none, and the test read the real clock when the Revision was written."
   [snapshot]
   (cond->> snapshot
     (map? snapshot) (merge {:now nil})))
@@ -304,7 +304,7 @@
 
 (mr/def ::segment-test.revision
   "A segment test as a Revision stores it: its tracked columns."
-  (test-update :segment_id ::lib.schema.id/segment))
+  [:schema {:decode/normalize without-now} (test-update :segment_id ::lib.schema.id/segment)])
 
 (def ^:private row-now
   "The `now` of a row a write takes, as an import reads it, before the column transform normalizes it: a moment or its

@@ -1052,10 +1052,7 @@ describe("GoalValueInput", () => {
           15: {
             status: "completed",
             data: {
-              cols: [
-                createMockColumn({ name: "revenue" }),
-                createMockColumn({ name: "target" }),
-              ],
+              cols: [{ name: "revenue" }, { name: "target" }],
               rows: [[100, 200]],
             },
           },
@@ -1309,10 +1306,7 @@ describe("GoalValueInput", () => {
         9: {
           status: "completed",
           data: {
-            cols: [
-              createMockColumn({ name: "total" }),
-              createMockColumn({ name: "avg" }),
-            ],
+            cols: [{ name: "total" }, { name: "avg" }],
             rows: [[250, 12]],
           },
         },
@@ -1379,10 +1373,7 @@ describe("GoalValueInput", () => {
           9: {
             status: "completed",
             data: {
-              cols: [
-                createMockColumn({ name: "total" }),
-                createMockColumn({ name: "avg" }),
-              ],
+              cols: [{ name: "total" }, { name: "avg" }],
               rows: [[250, 12]],
             },
           },
@@ -1505,7 +1496,7 @@ describe("GoalValueInput", () => {
             9: {
               status: "completed",
               data: {
-                cols: [createMockColumn({ name: "total" })],
+                cols: [{ name: "total" }],
                 rows: [[250]],
               },
             },
@@ -1536,7 +1527,7 @@ describe("GoalValueInput", () => {
             4: {
               status: "completed",
               data: {
-                cols: [createMockColumn({ name: "revenue" })],
+                cols: [{ name: "revenue" }],
                 rows: [[999]],
               },
             },
@@ -1640,7 +1631,7 @@ describe("GoalValueInput", () => {
             [value.id]: {
               status: "completed",
               data: {
-                cols: [createMockColumn({ name: value.column })],
+                cols: [{ name: value.column }],
                 rows: [[250]],
               },
             },
@@ -2192,10 +2183,7 @@ function createMultiColumnSourceResults(rows: RowValues[]): GoalSourceResults {
       9: {
         status: "completed",
         data: {
-          cols: [
-            createMockColumn({ name: "LOW" }),
-            createMockColumn({ name: "HIGH" }),
-          ],
+          cols: [{ name: "LOW" }, { name: "HIGH" }],
           rows,
         },
       },

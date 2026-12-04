@@ -129,6 +129,19 @@
   :include-in-list?   false
   :can-read-from-env? false)
 
+(defsetting security-center-health-check-refresh-started-at
+  "When the running refresh of the background health checks started, on any node; nil while none runs."
+  :type               :timestamp
+  :default            nil
+  :encryption         :no
+  :feature            :admin-security-center
+  :visibility         :internal
+  :export?            false
+  :doc                false
+  :audit              :never
+  :include-in-list?   false
+  :can-read-from-env? false)
+
 (defn repeat-days-for-severity
   "Return repeat days for severity, defaults to 1 if not configured"
   [severity]

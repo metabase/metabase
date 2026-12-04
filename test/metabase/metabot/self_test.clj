@@ -34,6 +34,7 @@
    [metabase.metabot.tools.create-alert :as tools.create-alert]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.runtime :as tools.runtime]
+   [metabase.metabot.tools.shared :as tools.shared]
    [metabase.metabot.usage :as usage]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -687,6 +688,24 @@
                  :toolName   "get-time"
                  :result     string?}
                 tool-result))))))
+
+(deftest ^:parallel tool-executor-xf-binds-the-tool-call-id-test
+  (testing "a tool runs with the id of its own call bound, so a query it runs can name the call (BOT-2381)"
+    (let [seen   (atom {})
+          tools  {"note" {:tool-name "note"
+                          :doc       "Note the id of the running call."
+                          :schema    [:=> [:cat [:map {:closed true} [:n :int]]] :any]
+                          :fn        (fn [{:keys [n]}]
+                                       (swap! seen assoc n tools.shared/*tool-call-id*)
+                                       "ok")}}
+          chunks (test-util/parts->aisdk-chunks
+                  [{:type :start :id "msg-1"}
+                   {:type :tool-input :id "call-1" :function "note" :arguments {:n 1}}
+                   {:type :tool-input :id "call-2" :function "note" :arguments {:n 2}}])]
+      (is (= 2 (count (filter #(= :tool-output-available (:type %))
+                              (into [] (self.core/tool-executor-xf tools) chunks)))))
+      (is (= {1 "call-1", 2 "call-2"} @seen))
+      (is (nil? tools.shared/*tool-call-id*)))))
 
 (deftest ^:parallel tool-executor-xf-test-3
   (testing "tool-executor-xf handles multiple concurrent tool calls"
@@ -1598,6 +1617,35 @@
     (is (= "data-mystery"
            (-> (sse-events [{:type :mystery :id "x"}]) first :type)))))
 
+(deftest parts->aisdk-sse-xf-elapsed-ms-test
+  (testing "the finish event carries the server's elapsed time, read once at completion"
+    (let [calls  (atom 0)
+          events (sse-events {:elapsed-ms #(do (swap! calls inc) 1234)}
+                             [{:type :start :id "m"} {:type :text :id "t" :text "hi"} (usage-part "stop" "stop")])]
+      (is (=? {:type "finish" :messageMetadata {:elapsedMs 1234 :usage {:totalTokens 3}}}
+              (last events)))
+      (is (= 1 @calls))))
+  (testing "a turn that observed no usage still carries it"
+    (is (=? {:type "finish" :finishReason "error" :messageMetadata {:elapsedMs 50}}
+            (last (sse-events {:elapsed-ms (constantly 50)} [{:type :error :error {:message "boom"}}])))))
+  (testing "no :elapsed-ms, or one that returns nil, leaves it out"
+    (is (not (contains? (:messageMetadata (last (sse-events [(usage-part "stop" "stop")]))) :elapsedMs)))
+    (is (not (contains? (last (sse-events {:elapsed-ms (constantly nil)} [{:type :text :id "t" :text "hi"}]))
+                        :messageMetadata)))))
+
+(deftest format-error-frames-elapsed-ms-test
+  (let [finish-event (fn [frames]
+                       (some #(when (str/includes? % "\"finish\"") (json/decode+kw (subs % 6)))
+                             (str/split-lines frames)))
+        error-part   {:error {:message "boom"}}]
+    (testing "the closing finish of a failed stream carries the server's elapsed time"
+      (is (= {:type "finish" :finishReason "error" :messageMetadata {:elapsedMs 900}}
+             (finish-event (self.core/format-error-frames error-part 900)))))
+    (testing "without one it has no metadata"
+      (is (= {:type "finish" :finishReason "error"}
+             (finish-event (self.core/format-error-frames error-part))
+             (finish-event (self.core/format-error-frames error-part nil)))))))
+
 (deftest parts->aisdk-sse-xf-error-test
   (testing "an error before any :start synthesizes start + start-step, and flips finish_reason"
     (let [events (sse-events [{:type :error :error {:message "Something went wrong"}}])]
@@ -1785,14 +1833,14 @@
       (let [calls (atom 0)]
         (is (= :ok (#'self/with-retries
                     {:model "test-model" :tag "agent"}
-                    (fn [] (swap! calls inc) :ok))))
+                    (fn [_call] (swap! calls inc) :ok))))
         (is (= 1 @calls))))
     (testing "retries on retryable error and succeeds"
       (let [calls (atom 0)]
         (is (= :ok (mt/with-log-level [metabase.metabot.self :fatal]
                      (#'self/with-retries
                       {:model "test-model" :tag "agent"}
-                      (fn []
+                      (fn [_call]
                         (when (< (swap! calls inc) 3)
                           (throw (ex-info "rate limited" {:status 429})))
                         :ok)))))
@@ -1803,7 +1851,7 @@
              clojure.lang.ExceptionInfo #"unauthorized"
              (#'self/with-retries
               {:model "test-model" :tag "agent"}
-              (fn []
+              (fn [_call]
                 (swap! calls inc)
                 (throw (ex-info "unauthorized" {:status 401}))))))
         (is (= 1 @calls))))
@@ -1814,7 +1862,7 @@
              (mt/with-log-level [metabase.metabot.self :fatal]
                (#'self/with-retries
                 {:model "test-model" :tag "agent"}
-                (fn []
+                (fn [_call]
                   (swap! calls inc)
                   (throw (ex-info "overloaded" {:status 529})))))))
         (is (= 3 @calls))))
@@ -1823,7 +1871,7 @@
         (is (= :ok (mt/with-log-level [metabase.metabot.self :fatal]
                      (#'self/with-retries
                       {:model "test-model" :tag "agent"}
-                      (fn []
+                      (fn [_call]
                         (when (< (swap! calls inc) 2)
                           (throw (java.net.ConnectException. "refused")))
                         :ok)))))

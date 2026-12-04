@@ -90,7 +90,7 @@
               (test-suite/update-test-suites! [{:id suite-id :name "Renamed"}])
               (is (= {:model_id suite-id
                       :user_id  (mt/user->id :rasta)
-                      :details  {:previous {:name "Nightly"} :new {:name "Renamed"}}
+                      :details  {:name "Renamed" :description "abc" :previous {:name "Nightly"} :new {:name "Renamed"}}
                       :topic    :test-suite-update
                       :model    "TestSuite"}
                      (mt/latest-audit-log-entry :test-suite-update suite-id))))
@@ -101,7 +101,7 @@
                 (is (= (inc before) (count (updates))))
                 (is (= {:model_id suite-id
                         :user_id  (mt/user->id :rasta)
-                        :details  {:previous {} :new {}}
+                        :details  {:name "Renamed" :description "abc"}
                         :topic    :test-suite-update
                         :model    "TestSuite"}
                        (first (updates))))))
