@@ -712,7 +712,7 @@
             (is (= [] (sources-on {setting nil})))
             (is (= [] (sources-on {setting (goal 50)})))))))))
 
-(deftest shown-goal-references-match-chart-goal-sources-test
+(deftest ^:parallel shown-goal-references-match-chart-goal-sources-test
   (testing "the goals the save check counts as shown are the goals the chart runs"
     (let [triples  (fn [sources] (into #{} (for [{:keys [type id columns]} sources, column columns] [type id column])))
           goal     (fn [id column] {:id id :type "card" :column column})
@@ -723,6 +723,11 @@
           progress {:id 3 :display :progress :visualization_settings {:progress.goal (goal 9 "d")}}
           scalar   {:id 4 :display :scalar :visualization_settings {:progress.goal   (goal 9 "d")
                                                                     :scalar.segments [{:min (goal 10 "e")}]}}
+          ;; 22 entities, with a second column of the 20th and of the 21st
+          crowded  {:id                     5
+                    :display                :gauge
+                    :visualization_settings {:gauge.segments (conj (mapv #(hash-map :min (goal % "h")) (range 101 123))
+                                                                   {:min (goal 120 "i") :max (goal 121 "i")})}}
           cases    [[line nil]
                     [(assoc-in line [:visualization_settings :graph.show_goal] false) nil]
                     [line {:card_id 1 :visualization_settings {:graph.show_goal false}}]
@@ -735,15 +740,26 @@
                     [line {:card_id 99 :visualization_settings {}}]
                     [line {:card_id                1
                            :visualization_settings {:visualization {:display  "progress"
-                                                                    :settings {:progress.goal (goal 12 "g")}}}}]]]
+                                                                    :settings {:progress.goal (goal 12 "g")}}}}]
+                    [line {:card_id nil :visualization_settings {:graph.goal_value (goal 13 "j")}}]
+                    [line {:visualization_settings {:visualization {:display  "progress"
+                                                                    :settings {:progress.goal (goal 14 "k")}}}}]
+                    [crowded nil]
+                    [crowded {:card_id 5 :visualization_settings {:gauge.segments [{:min (goal 121 "h")}]}}]]]
       (doseq [[card dashcard] cases]
         (testing (pr-str [card dashcard])
-          (is (= (triples (dynamic-goals/chart-goal-sources card dashcard))
+          ;; the route runs the first `max-sources` of them
+          (is (= (triples (take dynamic-goals/max-sources (dynamic-goals/chart-goal-sources card dashcard)))
                  (viz.dynamic-goals/shown-goal-references card dashcard)))))))
-  (testing "a dashcard without a card and a missing card show nothing"
+  (testing "a missing card shows nothing"
     (let [visualizer {:visualization {:display "progress" :settings {:progress.goal {:id 1 :type "card" :column "a"}}}}]
-      (is (= #{} (viz.dynamic-goals/shown-goal-references {:id 1 :display :line} {:visualization_settings visualizer})))
-      (is (= #{} (viz.dynamic-goals/shown-goal-references nil {:card_id 1 :visualization_settings visualizer}))))))
+      (is (= #{} (viz.dynamic-goals/shown-goal-references nil {:card_id 1 :visualization_settings visualizer})))))
+  (testing "the goals past the limit are those of the entities after the first ones"
+    (let [limit    viz.dynamic-goals/max-sources
+          segments (mapv #(hash-map :min {:id % :type "card" :column "c"}) (range 1 (+ 3 limit)))
+          card     {:id 1 :display :gauge :visualization_settings {:gauge.segments segments}}]
+      (is (= (into #{} (map #(vector "card" % "c")) (range 1 (inc limit)))
+             (viz.dynamic-goals/shown-goal-references card nil))))))
 
 (deftest chart-goal-values-test
   (testing "a saved chart's goals run from its viz settings, its dashcard's included"

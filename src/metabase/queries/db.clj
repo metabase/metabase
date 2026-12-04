@@ -384,19 +384,16 @@
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched #(t2/select :model/DashboardCard :card_id [:in %]) card-ids))
 
-(mu/defn shared-dashcards-for-cards
-  "The DashboardCards showing the Cards with `card-ids` on public or embedded Dashboards, archived Dashboards included."
+(mu/defn cardless-dashcards-with-series-cards
+  "The DashboardCards without a Card that have one of the Cards with `card-ids` as a series, once for each such Card,
+  with its id as `:series_card_id`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched #(t2/select :model/DashboardCard
-                                  {:select [:dashcard.*]
+                                  {:select [:dashcard.* [:series.card_id :series_card_id]]
                                    :from   [[(t2/table-name :model/DashboardCard) :dashcard]]
-                                   :join   [[(t2/table-name :model/Dashboard) :dashboard]
-                                            [:= :dashboard.id :dashcard.dashboard_id]]
-                                   :where  [:and
-                                            [:in :dashcard.card_id %]
-                                            [:or
-                                             [:not= :dashboard.public_uuid nil]
-                                             [:= :dashboard.enable_embedding true]]]})
+                                   :join   [[(t2/table-name :model/DashboardCardSeries) :series]
+                                            [:= :series.dashboardcard_id :dashcard.id]]
+                                   :where  [:and [:in :series.card_id %] [:= :dashcard.card_id nil]]})
                       card-ids))
 
 (mu/defn dashcards-of-dashboard-with-ids

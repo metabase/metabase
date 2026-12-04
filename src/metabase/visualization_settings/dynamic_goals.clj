@@ -125,15 +125,10 @@
   (concat (goal-values viz-settings)
           (goal-values (get-in viz-settings visualizer-settings-path))))
 
-(defn- references-in
-  "The `[type id column]` of each entity column that `goal-values` reference."
-  [goal-values]
-  (into #{} (comp (keep goal-source) (map (juxt :type :id :column))) goal-values))
-
 (defn goal-references
   "The `[type id column]` of each entity column the goals in `viz-settings` reference, from [[dashcard-goal-values]]."
   [viz-settings]
-  (references-in (dashcard-goal-values viz-settings)))
+  (into #{} (comp (keep goal-source) (map (juxt :type :id :column))) (dashcard-goal-values viz-settings)))
 
 (defn goal-dependencies
   "The entities the dynamic goals in `viz-settings` read, visualizer goals included, as `{entity-type #{entity-id}}`."
@@ -205,15 +200,23 @@
       {:display            (:display card)
        :effective-settings (merge (:visualization_settings card) dash-viz)})))
 
+(def max-sources
+  "How many distinct goal sources one chart runs at most. A chart needs a handful; past this is a client bug or a
+  fan-out attempt."
+  20)
+
 (defn shown-goal-references
   "The `[type id column]` of each entity column that the goals `card` draws reference, on `dashcard`, or on its own
-  when `dashcard` is nil: the goals [[goal-scope]] and [[shown-goal-values]] select. Empty for a nil `card`, a series
-  card and a dashcard without a card."
+  when `dashcard` is nil, among the first [[max-sources]] entities they read: the goals [[goal-scope]] and
+  [[shown-goal-values]] select, that a chart runs. Empty for a nil `card` and for a series card of a dashcard with a
+  card."
   [card dashcard]
-  (or (when-let [{:keys [display effective-settings]} (and card
-                                                           (or (nil? dashcard) (pos-int? (:card_id dashcard)))
-                                                           (goal-scope card dashcard))]
-        (references-in (shown-goal-values display effective-settings)))
+  (or (when-let [{:keys [display effective-settings]} (and card (goal-scope card dashcard))]
+        (let [sources (into []
+                            (comp (keep goal-source) (filter (comp goal-entity-types :type)))
+                            (shown-goal-values display effective-settings))
+              run?    (into #{} (comp (map (juxt :type :id)) (distinct) (take max-sources)) sources)]
+          (into #{} (comp (filter (comp run? (juxt :type :id))) (map (juxt :type :id :column))) sources)))
       #{}))
 
 (defn describe-goal-source

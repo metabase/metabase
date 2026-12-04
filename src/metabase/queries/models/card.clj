@@ -1206,15 +1206,23 @@
                   [card_id card])))
         dashcards))
 
+(defn- drawn-card-ids
+  "The ids of the cards whose goals `dashcard` draws: its card, or the series cards of a dashcard without a card."
+  [dashcard]
+  (if-let [card-id (:card_id dashcard)]
+    [card-id]
+    (map #(cond-> % (map? %) :id) (:series dashcard))))
+
 (defn- dashcards-newly-shown-references
   "The `[type id column]` of each goal that `new-dashcards` show on the Dashboard `dashboard-id` and that its current
   dashcards did not. `existing-dashcards` are the current dashcards the caller holds; the others that `new-dashcards`
-  name are read. `id->card` holds the Cards already read, by id.
+  name are read. `placed-cards-by-id` holds the Cards already read.
 
-  A goal counts as shown before when a dashcard of a card that isn't archived showed it, or the same dashcard showed
-  it with the same card. A sent dashcard keeps the stored columns it leaves out, as the write does, except on
-  `deleted-tab-ids`, whose dashcards the save creates anew."
-  [dashboard-id existing-dashcards new-dashcards deleted-tab-ids id->card]
+  A goal counts as shown before when a dashcard showed it for a card that isn't archived, or the same dashcard showed
+  it for the same card, or, unless the Dashboard is `shared?`, when the card shows it on its own, which its save
+  checked. A sent dashcard keeps the stored columns it leaves out, as the write does, except on `deleted-tab-ids`,
+  whose dashcards the save creates anew."
+  [dashboard-id shared? existing-dashcards new-dashcards deleted-tab-ids placed-cards-by-id]
   (let [id->existing (u/index-by :id (filter :id existing-dashcards))
         unheld-ids   (into [] (comp (keep :id) (filter pos-int?) (remove id->existing) (distinct)) new-dashcards)
         id->stored   (merge (when (seq unheld-ids)
@@ -1228,38 +1236,47 @@
                             new-dashcards)
         id->hydrated  (hydrated-cards-by-id existing-dashcards)
         unread-ids    (into #{}
-                            (comp (keep :card_id) (filter pos-int?) (remove id->hydrated) (remove id->card))
+                            (comp (mapcat drawn-card-ids) (filter pos-int?) (remove id->hydrated)
+                                  (remove placed-cards-by-id))
                             (concat (vals id->stored) (map first merged+stored)))
         id->card      (merge (when (seq unread-ids) (queries.db/cards-by-ids (vec unread-ids)))
-                             id->card
+                             placed-cards-by-id
                              id->hydrated)
-        shown         (fn [dashcard]
-                        (dynamic-goals/shown-goal-references (id->card (:card_id dashcard)) dashcard))
+        shown         (fn [dashcard card-ids]
+                        (into #{}
+                              (mapcat #(dynamic-goals/shown-goal-references (id->card %) dashcard))
+                              card-ids))
         ;; anonymous routes serve no archived card
-        live-shown    (into #{} (comp (remove (comp :archived id->card :card_id)) (mapcat shown)) (vals id->stored))]
+        live-shown    (into #{}
+                            (mapcat #(shown % (remove (comp :archived id->card) (drawn-card-ids %))))
+                            (vals id->stored))]
     (into #{}
           (mapcat (fn [[dashcard stored]]
-                    (let [allowed (cond-> live-shown
-                                    (and stored (= (:card_id dashcard) (:card_id stored)))
-                                    (into (shown stored)))]
-                      (remove allowed (shown dashcard)))))
+                    (let [drawn   (drawn-card-ids dashcard)
+                          allowed (cond-> live-shown
+                                    stored       (into (shown stored (filter (set (drawn-card-ids stored)) drawn)))
+                                    (not shared?) (into (shown nil drawn)))]
+                      (remove allowed (shown dashcard drawn)))))
           merged+stored)))
 
 (defn check-newly-exposed-dashcards-goal-permissions!
-  "When `dashboard` is publicly shared or embedded, [[check-new-goal-references]] for every goal reference of the cards
-  that `new-dashcards` newly place on it, as a card or a series, and for the goals they newly show.
+  "[[check-new-goal-references]] for the goals that `new-dashcards` newly show on `dashboard`, and, when it is publicly
+  shared or embedded, for every goal reference of the cards they newly place on it, as a card or a series.
   `deleted-tab-ids` are the tabs the save deletes."
   ([dashboard existing-dashcards new-dashcards]
    (check-newly-exposed-dashcards-goal-permissions! dashboard existing-dashcards new-dashcards nil))
   ([dashboard existing-dashcards new-dashcards deleted-tab-ids]
-   (when (and (shared-dashboard? dashboard) api/*current-user-id*)
+   (when api/*current-user-id*
      ;; unlike timeline events, a visualizer dashcard's cards still resolve their own goals, so no dashcard is skipped
-     (let [new-card-ids (newly-placed-card-ids (comp (mapcat dashcard-card-ids) (filter pos-int?))
-                                               existing-dashcards
-                                               new-dashcards)
+     (let [shared?      (shared-dashboard? dashboard)
+           new-card-ids (when shared?
+                          (newly-placed-card-ids (comp (mapcat dashcard-card-ids) (filter pos-int?))
+                                                 existing-dashcards
+                                                 new-dashcards))
            placed       (when (seq new-card-ids) (queries.db/cards new-card-ids))]
        (check-new-goal-references (mapv new-goal-entry placed)
                                   (dashcards-newly-shown-references (:id dashboard)
+                                                                    shared?
                                                                     existing-dashcards
                                                                     new-dashcards
                                                                     (set deleted-tab-ids)
@@ -1324,8 +1341,8 @@
 
 (defn- updated-shown-references
   "The `[type id column]` of each goal that `card-changes`, `[card changes]` pairs, newly show: on the Card alone, and
-  on the dashcards of public or embedded Dashboards that have it as their card. Those dashcards are read only for
-  Cards whose display or visualization settings change. Nil when no user is bound."
+  on the dashcards that draw it, as their card or as a series of a dashcard without a card. Those dashcards are read
+  only for Cards whose display or visualization settings change. Nil when no user is bound."
   [card-changes]
   (when api/*current-user-id*
     (let [pairs         (mapv (fn [[card changes]] [card (updated-card card changes)]) card-changes)
@@ -1337,7 +1354,10 @@
                                     (distinct))
                               pairs)
           id->dashcards (when (seq redrawn-ids)
-                          (group-by :card_id (queries.db/shared-dashcards-for-cards redrawn-ids)))]
+                          (merge-with into
+                                      (group-by :card_id (queries.db/dashcards-for-cards redrawn-ids))
+                                      (group-by :series_card_id
+                                                (queries.db/cardless-dashcards-with-series-cards redrawn-ids))))]
       (into #{}
             (mapcat (fn [[card after]]
                       (mapcat (fn [dashcard]
@@ -1350,7 +1370,7 @@
   "The `[viz-settings previous-viz-settings]` entry of each of `card-changes`, `[card changes]` pairs."
   [card-changes]
   (mapv (fn [[card changes]]
-          [(:visualization_settings (updated-card card changes)) [(:visualization_settings card)]])
+          [(:visualization_settings (merge card changes)) [(:visualization_settings card)]])
         card-changes))
 
 (defn check-updated-goal-references
