@@ -12,6 +12,7 @@
    [metabase.http-request.core :as http-request]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.yaml :as yaml]
    [toucan2.core :as t2])
@@ -334,11 +335,6 @@
                    (saved! (template-action "github/create_issue" {:config        github-config
                                                                    :sign_identity true}))))))))))
 
-(defn- status-of
-  "The `status` of the action with `id` in `actions`, as the API lists them."
-  [actions id]
-  (:status (some #(when (= id (:id %)) %) actions)))
-
 (deftest status-in-api-test
   (mt/with-temp [:model/HttpRequestSecret _ {:name          "github_token"
                                              :value         "t"
@@ -354,16 +350,13 @@
       (testing "an admin reads an action with its status and the parameters its template resolves to"
         (is (=? {:status     {:status "ok" :reasons []}
                  :parameters [{:id "title" :required true} {:id "body" :required false}]}
-                (mt/user-http-request :crowberto :get 200 (str "action/" (:id ok)))))
-        (is (=? {:status {:status "needs-setup" :reasons [#".*unset_token.*"]}}
-                (mt/user-http-request :crowberto :get 200 (str "action/" (:id unset)))))
-        (is (=? {:status {:status "broken" :reasons [#".*no_such_template.*"]} :parameters []}
-                (mt/user-http-request :crowberto :get 200 (str "action/" broken)))))
+                (mt/user-http-request :crowberto :get 200 (str "action/" (:id ok))))))
       (testing "and lists them with theirs"
-        (let [listed (mt/user-http-request :crowberto :get 200 "action" :type "http_action_provider")]
-          (is (= {:status "ok" :reasons []} (status-of listed (:id ok))))
-          (is (=? {:status "needs-setup"} (status-of listed (:id unset))))
-          (is (=? {:status "broken"} (status-of listed broken))))))))
+        (let [listed (u/index-by :id (mt/user-http-request :crowberto :get 200 "action" :type "http_action_provider"))]
+          (is (= {:status "ok" :reasons []} (:status (listed (:id ok)))))
+          (is (=? {:status {:status "needs-setup" :reasons [#".*unset_token.*"]}} (listed (:id unset))))
+          (is (=? {:status {:status "broken" :reasons [#".*no_such_template.*"]} :parameters []}
+                  (listed broken))))))))
 
 (deftest list-status-statement-count-test
   (testing "listing HTTP actions with their statuses runs as many statements for 6 as for 2, each using secrets of its
