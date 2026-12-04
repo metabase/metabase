@@ -1,7 +1,7 @@
-(ns metabase.http-request.render-test
+(ns metabase-enterprise.http-request.render-test
   (:require
    [clojure.test :refer :all]
-   [metabase.http-request.render :as render]
+   [metabase-enterprise.http-request.render :as render]
    [metabase.util.json :as json]
    [ring.util.codec :as codec])
   (:import

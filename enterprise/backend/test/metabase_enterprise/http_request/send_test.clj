@@ -1,9 +1,9 @@
-(ns metabase.http-request.send-test
+(ns metabase-enterprise.http-request.send-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase.http-request.send :as send]
-   [metabase.http-request.test-util :refer [do-with-server]]
+   [metabase-enterprise.http-request.send :as send]
+   [metabase-enterprise.http-request.test-util :refer [do-with-server]]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.http :as u.http]
@@ -18,7 +18,7 @@
 (set! *warn-on-reflection* true)
 
 (defn- request
-  "A rendered GET request to `url`, as [[metabase.http-request.render/render-request]] returns one, with `overrides`."
+  "A rendered GET request to `url`, as [[metabase-enterprise.http-request.render/render-request]] returns one, with `overrides`."
   ([url]
    (request url nil))
   ([url overrides]
@@ -164,7 +164,7 @@
 
 (deftest messages-mask-secrets-test
   (testing "no error message names a secret's value, nor does the log"
-    (mt/with-log-messages-for-level [messages [metabase.http-request.send :info]]
+    (mt/with-log-messages-for-level [messages [metabase-enterprise.http-request.send :info]]
       (let [secrets {"host" {:value "127.0.0.1" :allowed_hosts ["https://api.github.com"]}}]
         (testing "not-configured"
           (let [{:keys [error-code message]} (send-error! (request "http://127.0.0.1:1/x" {:secret-names #{"host"}})

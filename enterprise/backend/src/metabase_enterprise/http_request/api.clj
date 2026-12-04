@@ -1,15 +1,16 @@
 (ns metabase-enterprise.http-request.api
-  "`/api/http-request/` endpoints: the secrets and env values that HTTP requests refer to by name. Superusers only, and
-  outside the data-app scope."
+  "`/api/ee/http-request/` endpoints: the secrets and env values that HTTP requests refer to by name. Superusers only,
+  and outside the data-app scope."
   (:require
    [clojure.string :as str]
-   [metabase.api.common :as api]
-   [metabase.api.macros :as api.macros]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.http-request.db :as http-request.db]
    [metabase-enterprise.http-request.models.env :as env]
    [metabase-enterprise.http-request.models.secret :as secret]
    [metabase-enterprise.http-request.schema :as http-request.schema]
+   [metabase.api.common :as api]
+   [metabase.api.macros :as api.macros]
+   [metabase.api.routes.common :refer [+auth]]
    [metabase.premium-features.core :as premium-features]
    [metabase.users.schema]
    [metabase.util.i18n :refer [tru]]
@@ -181,3 +182,7 @@
   (api/check-404 (http-request.db/env id))
   (env/delete-http-request-envs! [id])
   api/generic-204-no-content)
+
+(def routes
+  "`/api/ee/http-request` routes."
+  (api.macros/ns-handler *ns* +auth))

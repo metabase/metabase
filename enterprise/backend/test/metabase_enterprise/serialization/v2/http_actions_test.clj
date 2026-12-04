@@ -32,18 +32,21 @@
   (try (thunk) nil (catch Exception e e)))
 
 (deftest unknown-key-import-test
-  (mt/with-model-cleanup [:model/Action]
-    (let [content (str/replace @fixture-yaml "    sign_identity: true\n" "    sign_identity: true\n    retries: 3\n")]
-      (testing "an HTTP action file with a key its definition doesn't have fails to load, naming the file and the key"
-        (let [e (thrown #(load-file! content))]
-          (is (serialization/load-error? e))
-          (is (=? {:model :model/Action :id "2cfpNUk0Pb5sItOz4jVAg" :file "actions/requestdiscount.yaml"} (ex-data e)))
-          (is (str/includes? (ex-message e) "actions/requestdiscount.yaml"))
-          (is (str/includes? (u/strip-error e nil) "{:retries \"disallowed key\"}"))))
-      (testing "an import that continues on errors reports the file it couldn't load"
-        (is (=? [{:file "actions/requestdiscount.yaml"}]
-                (map ex-data (:errors (load-file! content {:continue-on-error true}))))))
-      (is (not (t2/exists? :model/Action :entity_id "2cfpNUk0Pb5sItOz4jVAg"))))))
+  ;; the definition check needs the feature: without it, an import stores the definition unchecked
+  (mt/with-premium-features #{:data-apps}
+    (mt/with-model-cleanup [:model/Action]
+      (let [content (str/replace @fixture-yaml "    sign_identity: true\n" "    sign_identity: true\n    retries: 3\n")]
+        (testing "an HTTP action file with a key its definition doesn't have fails to load, naming the file and the key"
+          (let [e (thrown #(load-file! content))]
+            (is (serialization/load-error? e))
+            (is (=? {:model :model/Action :id "2cfpNUk0Pb5sItOz4jVAg" :file "actions/requestdiscount.yaml"}
+                    (ex-data e)))
+            (is (str/includes? (ex-message e) "actions/requestdiscount.yaml"))
+            (is (str/includes? (u/strip-error e nil) "http_action.request.retries: disallowed key"))))
+        (testing "an import that continues on errors reports the file it couldn't load"
+          (is (=? [{:file "actions/requestdiscount.yaml"}]
+                  (map ex-data (:errors (load-file! content {:continue-on-error true}))))))
+        (is (not (t2/exists? :model/Action :entity_id "2cfpNUk0Pb5sItOz4jVAg")))))))
 
 (deftest query-key-import-test
   (mt/with-model-cleanup [:model/Action :model/Database]

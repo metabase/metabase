@@ -3,7 +3,7 @@
   encoded for its position, and is never parsed again."
   (:require
    [clojure.string :as str]
-   [metabase.http-request.send :as send]
+   [metabase-enterprise.http-request.send :as send]
    [metabase.lib.core :as lib]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]

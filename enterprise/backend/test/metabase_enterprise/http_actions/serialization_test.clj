@@ -1,4 +1,4 @@
-(ns metabase.actions.http-serialization-test
+(ns metabase-enterprise.http-actions.serialization-test
   (:require
    [clojure.java.io :as io]
    [clojure.test :refer :all]

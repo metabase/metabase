@@ -1,6 +1,6 @@
 (ns metabase-enterprise.http-request.settings
   (:require
-   [metabase.http-request.schema :as http-request.schema]
+   [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.startup.core :as startup]
    [metabase.util.http :as u.http]

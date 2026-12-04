@@ -1,8 +1,9 @@
-(ns metabase.actions-rest.http-test-endpoint-test
+(ns metabase-enterprise.http-actions.api-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase.actions-rest.test-util :as actions-rest.tu]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase.actions.core :as actions]
    [metabase.analytics.snowplow :as snowplow]
    [metabase.analytics.snowplow-test :as snowplow-test]
@@ -29,7 +30,7 @@
   (select-keys (actions-rest.tu/request-discount) [:type :http_action]))
 
 (defn- test-run [user status body & request-options]
-  (apply mt/user-http-request user :post status "action/test" (concat request-options [body])))
+  (apply mt/user-http-request user :post status "ee/http-action/test" (concat request-options [body])))
 
 (deftest test-draft-test
   (testing "a draft runs: the request as sent, the raw response and the result, with the secret masked"
@@ -118,7 +119,7 @@
 (defn- admin-only-routes
   "Each admin-only route of the HTTP action endpoints, as `[method path body]`."
   []
-  [[:post "action/test" {:action (draft) :parameters params}]])
+  [[:post "ee/http-action/test" {:action (draft) :parameters params}]])
 
 (deftest admin-only-routes-refused-test
   (actions-rest.tu/do-with-http-setup!
@@ -136,7 +137,9 @@
              (mt/user-http-request :crowberto method 403 path body)))
          (testing "without the data apps feature"
            (mt/with-premium-features #{}
-             (mt/user-http-request :crowberto method 402 path body)))))
+             (mt/user-http-request :crowberto method 402 path body)
+             (testing "to a non-admin too, as every /api/ee/ route checks the feature first"
+               (mt/user-http-request :rasta method 402 path body))))))
      (is (empty? @requests)))))
 
 (deftest test-grant-required-test
@@ -154,19 +157,19 @@
            (testing desc
              (is (=? not-allowed
                      (actions-rest.tu/thrown #(mt/with-test-user :crowberto
-                                                (actions/test-http-action! action parameters opts)))))
+                                                (http-actions.impl/test-http-action! action parameters opts)))))
              (testing "under request/as-admin, as the public endpoints run"
                (is (=? not-allowed
                        (actions-rest.tu/thrown #(request/as-admin
-                                                  (actions/test-http-action! action parameters opts))))))))
+                                                  (http-actions.impl/test-http-action! action parameters opts))))))))
          (testing "the grant with no current user"
            (is (=? not-allowed
                    (actions-rest.tu/thrown #(request/as-admin
-                                              (actions/test-http-action! action parameters {:http-grant :admin-test}))))))
+                                              (http-actions.impl/test-http-action! action parameters {:http-grant :admin-test}))))))
          (testing "the grant, for the endpoint's superuser"
            (is (=? {:result {:request_id "req-1"}}
                    (mt/with-test-user :crowberto
-                     (actions/test-http-action! action parameters {:http-grant :admin-test}))))))
+                     (http-actions.impl/test-http-action! action parameters {:http-grant :admin-test}))))))
        (is (= 1 (count @requests)))))))
 
 (deftest test-ring-shaped-response-test
@@ -181,7 +184,7 @@
        {}
        (fn [_base-url _requests]
          (let [{:keys [status headers body]} (mt/user-http-request-full-response
-                                              :crowberto :post 200 "action/test" {:action action :parameters params})]
+                                              :crowberto :post 200 "ee/http-action/test" {:action action :parameters params})]
            (is (= 200 status))
            (is (=? {:result   {:status 302 :body "pwned" :headers {:Location "https://evil.example.com"}}
                     :response {:status 201 :headers {:Location "https://evil.example.com"}}}

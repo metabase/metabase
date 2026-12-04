@@ -3,7 +3,7 @@
   (:require
    [malli.core :as mc]
    [malli.util :as mut]
-   [metabase.http-request.path :as path]
+   [metabase-enterprise.http-request.path :as path]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util :as u]
@@ -139,7 +139,7 @@
    [:result         {:optional true} [:map-of ::template-key ::result-field]]])
 
 (mr/def ::identity-request
-  "What [[metabase.http-request.core/sign-identity]] signs: the user, and the request their identity goes with."
+  "What [[metabase-enterprise.http-request.core/sign-identity]] signs: the user, and the request their identity goes with."
   [:map {:closed true}
    [:user       [:map {:closed true}
                  [:id         ::lib.schema.id/user]

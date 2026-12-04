@@ -126,7 +126,6 @@
            dependencies
            driver
            events
-           http-request
            lib
            lib.be
            lib.metadata
@@ -155,7 +154,6 @@
                     :model/DashboardCard
                     :model/Database
                     :model/Field
-                    :model/PermissionsGroup
                     :model/Table}}
 
   actions.rest
@@ -169,10 +167,10 @@
            api.eid-translation
            collections
            data-apps
-           global-system
            lib.schema
            models
            permissions
+           premium-features
            public-sharing
            util}
    :model-imports #{:model/Action :model/Card :model/Database}}
@@ -4506,6 +4504,22 @@
    :api #{}
    :uses #{premium-features enterprise/sso}}
 
+  enterprise/http-actions
+  {:team       "Data Apps"
+   :codeowners true
+   :api #{metabase-enterprise.http-actions.api metabase-enterprise.http-actions.init}
+   :uses #{actions
+           analytics
+           api
+           data-apps
+           global-system
+           lib.schema
+           premium-features
+           util
+           workspaces
+           enterprise/http-request}
+   :model-imports #{:model/PermissionsGroup}}
+
   enterprise/http-request
   {:team       "Data Apps"
    :codeowners true
@@ -4521,8 +4535,12 @@
            premium-features
            settings
            startup
+           system
            users.schema
-           util}}
+           users.tenants
+           util
+           enterprise/sso}
+   :model-imports #{:model/User}}
 
   enterprise/library
   {:team "UX West"
@@ -5021,13 +5039,13 @@
    :module-exports #{enterprise/sso.auth-identity
                      enterprise/sso.scim}
    :api  #{metabase-enterprise.sso.api.routes
+           metabase-enterprise.sso.identity-token
            metabase-enterprise.sso.init
            metabase-enterprise.sso.settings}
    :uses #{api
            app-db
            appearance
            embedding
-           http-request
            premium-features
            request
            server
@@ -5037,7 +5055,6 @@
            sso.auth-identity
            system
            task
-           users.tenants
            util
            enterprise/sso.scim}
    :model-imports #{:model/PermissionsGroup :model/Session :model/User}}

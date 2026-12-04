@@ -155,15 +155,6 @@
   (t2/select [:model/Action :id :name :type :http_action :http_action_provider]
              {:where [:and [:in :type actions.schema/http-type-names] [:= :archived false]]}))
 
-(mu/defn user-group-names :- [:sequential :string]
-  "The names of the groups the User with `user-id` is a member of, in order."
-  [user-id :- ::lib.schema.id/user]
-  (t2/select-fn-vec :name [:model/PermissionsGroup :permissions_group.name]
-                    {:join     [:permissions_group_membership
-                                [:= :permissions_group_membership.group_id :permissions_group.id]]
-                     :where    [:= :permissions_group_membership.user_id user-id]
-                     :order-by [[:permissions_group.name :asc]]}))
-
 (mu/defn insert-actions!
   "Insert the Action `rows` and return the inserted instances."
   [rows :- [:sequential (mut/select-keys ::actions.schema/action.create action-columns)]]
