@@ -5,6 +5,7 @@
    [java-time.api :as t]
    [malli.util :as mut]
    [medley.core :as m]
+   [metabase.actions.schema :as actions.schema]
    [metabase.app-db.core :as mdb]
    [metabase.collections.listing :as collections.listing]
    [metabase.collections.models.collection :as collection]
@@ -533,15 +534,25 @@
                             id          ids]
                         [model id])))
 
+(def ^:private http-action-type-names
+  "The HTTP action types, as the `type` column of an Action stores them."
+  (mapv name actions.schema/http-types))
+
 (mu/defn dashcard-reference-problems :- [:map {:closed true}
                                          [:document-card-ids [:sequential ms/PositiveInt]]
-                                         [:tab-dashboard-ids [:map-of ms/PositiveInt ms/PositiveInt]]]
+                                         [:tab-dashboard-ids [:map-of ms/PositiveInt ms/PositiveInt]]
+                                         [:http-action-ids   [:sequential ms/PositiveInt]]]
   "What the checks of the DashboardCards that are about to be written read: the ids among `card-ids` of Cards that belong
-  to a Document, and a map from each of `tab-ids` to the Dashboard it belongs to, each read once, nil for none."
-  [tab-ids  :- [:maybe [:sequential ms/PositiveInt]]
-   card-ids :- [:maybe [:sequential ms/PositiveInt]]]
+  to a Document, a map from each of `tab-ids` to the Dashboard it belongs to, and the ids among `action-ids` of HTTP
+  actions, each read once, nil for none."
+  [tab-ids    :- [:maybe [:sequential ms/PositiveInt]]
+   card-ids   :- [:maybe [:sequential ms/PositiveInt]]
+   action-ids :- [:maybe [:sequential ms/PositiveInt]]]
   {:document-card-ids (mdb/select-batched #(t2/select-pks-vec :model/Card :id [:in %] :document_id [:<> nil]) card-ids)
-   :tab-dashboard-ids (mdb/select-batched-map #(t2/select-pk->fn :dashboard_id :model/DashboardTab :id [:in %]) tab-ids)})
+   :tab-dashboard-ids (mdb/select-batched-map #(t2/select-pk->fn :dashboard_id :model/DashboardTab :id [:in %]) tab-ids)
+   :http-action-ids   (mdb/select-batched
+                       #(t2/select-pks-vec :model/Action {:where [:and [:in :id %] [:in :type http-action-type-names]]})
+                       action-ids)})
 
 (mu/defn pulse-cards-in-tabs
   "The PulseCards of the DashboardCards on the DashboardTabs with `tab-ids`, which the delete of the tabs deletes with

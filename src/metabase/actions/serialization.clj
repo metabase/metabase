@@ -2,20 +2,43 @@
   "The SerDes of Actions."
   (:require
    [metabase.actions.db :as actions.db]
+   [metabase.actions.http :as actions.http]
    [metabase.collections.models.collection :as collection]
    [metabase.serialization.core :as serialization]))
 
 (set! *warn-on-reflection* true)
 
 (defn storage-paths
-  "The storage path of each of the Action `entities`, in the data actions folder when it has no model."
+  "The storage path of each of the Action `entities`: in the top-level actions folder for an HTTP action, which no
+  collection holds, else in the data actions folder when it has no model."
   [entities ctx]
   (mapv (fn [{:keys [model_id] :as action}]
-          (serialization/storage-default-collection-path
-           action ctx (if (nil? model_id)
-                        (serialization/collection-namespace-folder collection/data-actions-ns)
-                        "main")))
+          (if (actions.http/http-type? action)
+            [{:label "actions"} {:label (:name action) :key (:entity_id action)}]
+            (serialization/storage-default-collection-path
+             action ctx (if (nil? model_id)
+                          (serialization/collection-namespace-folder collection/data-actions-ns)
+                          "main"))))
         entities))
+
+(defn nests-details?
+  "Whether the Action `row` nests the QueryAction and ImplicitAction keys: every type but the HTTP ones, whose definition
+  is a column of their own, so their files have neither key."
+  [row]
+  (not (actions.http/http-type? row)))
+
+(defn- without-http-values
+  "`values`, those of a column of the Actions `actions`, with nil for each HTTP action."
+  [actions values]
+  (mapv #(when-not (actions.http/http-type? %1) %2) actions values))
+
+(def creator-transform
+  "The serialization transform of the creator of an Action, by email, but none for an HTTP action either way: git,
+  where its file lives, records authorship, and importing an email the instance doesn't know would create a user."
+  {:export (fn [store actions creator-ids opts]
+             ((:export serialization/user-transform) store actions (without-http-values actions creator-ids) opts))
+   :import (fn [store entities emails opts]
+             ((:import serialization/user-transform) store entities (without-http-values entities emails) opts))})
 
 (defn import-dependencies
   "The `[model ref]` of the Collection, model and query references of each of the Action `entities`."

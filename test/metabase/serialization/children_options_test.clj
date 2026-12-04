@@ -50,17 +50,23 @@
    :update!  identity
    :delete!  (delete-rows! :model/SerdesTestParent)})
 
+(defn- part-dependencies
+  "The `:import-dependencies` of SerdesTestPart: the Database its `:database` names."
+  [entities]
+  (mapv (fn [{:keys [database]}] (if database #{[:model/Database database]} #{})) entities))
+
 (defmethod serialization/spec :model/SerdesTestPart [_]
-  {:schema    [:map {:closed true}
-               [:serdes/meta {:optional true} :any]
-               [:entity_id :string]]
-   :copy      [:entity_id]
-   :skip      []
-   :transform {:parent_id serialization/import-only-transform}
-   :parent    {:model :model/SerdesTestParent :key :parent_id}
-   :insert!   (insert-rows! :model/SerdesTestPart)
-   :update!   identity
-   :delete!   (delete-rows! :model/SerdesTestPart)})
+  {:schema              [:map {:closed true}
+                         [:serdes/meta {:optional true} :any]
+                         [:entity_id :string]]
+   :copy                [:entity_id]
+   :skip                []
+   :transform           {:parent_id serialization/import-only-transform}
+   :parent              {:model :model/SerdesTestParent :key :parent_id}
+   :import-dependencies part-dependencies
+   :insert!             (insert-rows! :model/SerdesTestPart)
+   :update!             identity
+   :delete!             (delete-rows! :model/SerdesTestPart)})
 
 (defn- peer-dependencies
   "The `:import-dependencies` of SerdesTestApp: the app its `:peer` names."
@@ -158,6 +164,18 @@
                                                       [(parent-entity "p1" "with-parts" :parts [{:entity_id "c1"}])
                                                        (parent-entity "p2" "without-parts")]
                                                       {})))))
+
+(deftest ^:parallel when-false-children-have-no-dependencies-test
+  (let [part {:entity_id "c1" :database "missing-db"}]
+    (testing "what the children under a key whose :when refuses the row depend on is no dependency of the entity, so
+             its import fails on the disallowed key"
+      (is (= {}
+             (serialization/import-escapes
+              {:model/SerdesTestParent [(parent-entity "p1" "without-parts" :parts [part])]}))))
+    (testing "the :when gets the columns the spec copies, normalized, as the row has them"
+      (is (= {[:model/Database "missing-db"] #{[:model/SerdesTestParent "p1"]}}
+             (serialization/import-escapes
+              {:model/SerdesTestParent [(parent-entity "p1" "with-parts" :parts [part])]}))))))
 
 (deftest when-false-loads-no-children-test
   (testing "when schema validation is skipped, a parent loads without the children under a key its :when refuses"
@@ -317,13 +335,16 @@
                                (yaml-of (u/rfirst (serialization/export model (t2/select model :id id)))))
                              [[:model/Action action-id] [:model/Dashboard dash-id]]))
             expected (unchanged-yaml (:name (mt/db)))]
-        (testing "specs that name each child by its model export the same files as before"
+        (testing "the specs export the same files as before"
           (is (= expected (export))))
-        (testing "naming each child in a map of its model alone exports the same files"
+        (testing "naming each child that is a model in a map of its model alone exports the same files"
           (let [spec serialization.spec/spec]
             (with-redefs [serialization.spec/spec (fn [model]
                                                     (let [s (spec model)]
                                                       (cond-> s
                                                         (:children s) (update :children update-vals
-                                                                              (fn [child] {:model child})))))]
+                                                                              (fn [child]
+                                                                                (if (keyword? child)
+                                                                                  {:model child}
+                                                                                  child))))))]
               (is (= expected (export))))))))))

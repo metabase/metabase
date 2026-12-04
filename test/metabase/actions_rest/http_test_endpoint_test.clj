@@ -1,0 +1,299 @@
+(ns metabase.actions-rest.http-test-endpoint-test
+  (:require
+   [clojure.string :as str]
+   [clojure.test :refer :all]
+   [metabase.actions-rest.test-util :as actions-rest.tu]
+   [metabase.actions.core :as actions]
+   [metabase.analytics.snowplow :as snowplow]
+   [metabase.analytics.snowplow-test :as snowplow-test]
+   [metabase.dashboards.models.dashboard-card :as dashboard-card]
+   [metabase.data-apps.core :as data-apps]
+   [metabase.dependencies.core :as dependencies]
+   [metabase.request.core :as request]
+   [metabase.test :as mt]
+   [metabase.util :as u]
+   [metabase.util.json :as json]
+   [toucan2.core :as t2])
+  (:import
+   (clojure.lang ExceptionInfo)
+   (com.github.erosb.jsonsKema FormatValidationPolicy JsonParser SchemaLoader Validator ValidatorConfig)))
+
+(set! *warn-on-reflection* true)
+
+(defn- approved
+  "The upstream's answer to a discount request: created, with a field and a header that echo the token."
+  [_request]
+  (-> (actions-rest.tu/json-response 201 {:id "req-1" :status "approved" :token "token-123"})
+      (assoc-in [:headers "X-Echo"] "token-123")))
+
+(def ^:private params
+  {:deal_id 5 :discount_pct 10})
+
+(defn- draft
+  "[[actions-rest.tu/request-discount]] as the editor sends a draft: its type and definition."
+  []
+  (select-keys (actions-rest.tu/request-discount) [:type :http_action]))
+
+(defn- test-run [user status body & request-options]
+  (apply mt/user-http-request user :post status "action/test" (concat request-options [body])))
+
+(deftest test-draft-test
+  (testing "a draft runs: the request as sent, the raw response and the result, with the secret masked"
+    (actions-rest.tu/do-with-http-setup!
+     approved {}
+     (fn [base-url requests]
+       (let [action-count (t2/count :model/Action)
+             run          (test-run :crowberto 200 {:action (draft) :parameters params})]
+         (is (=? {:request  {:method  "POST"
+                             :url     (str base-url "/api/v2/deals/5/discounts")
+                             :headers {:Authorization     "Bearer ***"
+                                       :X-Idempotency-Key string?
+                                       :Content-Type      "application/json"}
+                             :body    string?}
+                  :response {:status    201
+                             :headers   {:Content-Type #"application/json.*" :X-Echo "***"}
+                             :body      string?
+                             :truncated false}
+                  :result   {:request_id "req-1" :status "approved"}}
+                 run))
+         (is (not (contains? run :error)))
+         (is (= {"discount"     10
+                 "priority"     "normal"
+                 "source"       "metabase"
+                 "requested_by" {"id" (mt/user->id :crowberto) "email" "crowberto@metabase.com"}}
+                (json/decode (get-in run [:request :body]))))
+         (is (= {"id" "req-1" "status" "approved" "token" "***"} (json/decode (get-in run [:response :body]))))
+         (testing "the upstream got the real secret"
+           (is (= "Bearer token-123" (get-in (last @requests) [:headers "authorization"]))))
+         (testing "nothing is saved"
+           (is (= action-count (t2/count :model/Action)))))))))
+
+(deftest test-saved-action-test
+  (testing "a saved action runs by its id"
+    (actions-rest.tu/do-with-http-action!
+     (actions-rest.tu/request-discount) approved
+     (fn [action requests]
+       (is (=? {:request  {:headers {:Authorization "Bearer ***"}}
+                :response {:status 201}
+                :result   {:request_id "req-1" :status "approved"}}
+               (test-run :crowberto 200 {:action_id (:id action) :parameters params})))
+       (is (= 1 (count @requests)))))))
+
+(deftest test-upstream-error-test
+  (testing "an upstream failure is a 200 with the request, the raw response and the error, all masked"
+    (actions-rest.tu/do-with-http-setup!
+     (constantly (actions-rest.tu/json-response 422 {:error {:message "Too large for token-123"}})) {}
+     (fn [_base-url _requests]
+       (let [run (test-run :crowberto 200 {:action (draft) :parameters params})]
+         (is (=? {:request  {:headers {:Authorization "Bearer ***"}}
+                  :response {:status 422}
+                  :error    {:message "Too large for ***" :error-code "upstream-rejected"}}
+                 run))
+         (is (not (str/includes? (get-in run [:response :body]) "token-123")))
+         (is (not (contains? run :result))))))))
+
+(deftest test-before-the-request-test
+  (testing "what stops the request from being built is an error of the endpoint, and nothing is sent"
+    (actions-rest.tu/do-with-http-setup!
+     approved {:secret? false}
+     (fn [_base-url requests]
+       (testing "invalid parameters"
+         (is (=? {:error-code "invalid-parameters" :errors {:discount_pct string?}}
+                 (test-run :crowberto 400 {:action (draft) :parameters (assoc params :discount_pct 60)}))))
+       (testing "an invalid draft, which needs no name"
+         (let [errors (:errors (test-run :crowberto 400 {:action (assoc-in (draft) [:http_action :request :url]
+                                                                           "{{env.crm_base_url}}/{{params.nope}}")
+                                                         :parameters params}))]
+           (is (=? {:http_action.parameters string?} errors))
+           (is (not (contains? errors :name)))))
+       (testing "a secret that isn't set"
+         (is (=? {:error-code "not-configured" :message #".*crm_api_token.*"}
+                 (test-run :crowberto 400 {:action (draft) :parameters params}))))
+       (is (empty? @requests))))))
+
+(deftest test-request-shape-test
+  (actions-rest.tu/do-with-http-action!
+   (actions-rest.tu/request-discount) approved
+   (fn [action requests]
+     (testing "either a saved action or a draft"
+       (test-run :crowberto 400 {:parameters params})
+       (test-run :crowberto 400 {:action_id (:id action) :action (draft) :parameters params}))
+     (testing "an action that isn't an HTTP action"
+       (mt/with-temp [:model/Action {other-id :id} {:type :implicit :name "Create venue"}
+                      :model/ImplicitAction _ {:action_id other-id :kind "row/create" :table_id (mt/id :venues)}]
+         (test-run :crowberto 400 {:action_id other-id})))
+     (testing "an action that doesn't exist"
+       (test-run :crowberto 404 {:action_id Integer/MAX_VALUE}))
+     (is (empty? @requests)))))
+
+(deftest test-superuser-only-test
+  (actions-rest.tu/do-with-http-setup!
+   approved {}
+   (fn [_base-url requests]
+     (test-run :rasta 403 {:action (draft) :parameters params})
+     (is (empty? @requests)))))
+
+(deftest test-not-in-app-scope-test
+  (actions-rest.tu/do-with-http-setup!
+   approved {}
+   (fn [_base-url requests]
+     (testing "a request a data app sends is refused, even an admin's"
+       (test-run :crowberto 403 {:action (draft) :parameters params}
+                 {:request-options {:headers {"x-metabase-client" "data-app"}}}))
+     (testing "and so is any request confined to the data-app scope that gets to the endpoint"
+       (mt/with-dynamic-fn-redefs [data-apps/data-app-request? (constantly true)]
+         (test-run :crowberto 403 {:action (draft) :parameters params})))
+     (is (empty? @requests)))))
+
+(defn- thrown
+  "The ex-data of what `thunk` throws, or nil when it returns."
+  [thunk]
+  (try
+    (thunk)
+    nil
+    (catch ExceptionInfo e
+      (ex-data e))))
+
+(deftest test-grant-required-test
+  (testing "a caller that doesn't pass the :admin-test grant, as an in-process caller might not, is refused"
+    (actions-rest.tu/do-with-http-setup!
+     approved {}
+     (fn [_base-url requests]
+       (let [action      (update (draft) :type keyword)
+             parameters  {"deal_id" 5 "discount_pct" 10}
+             not-allowed {:status-code 403 :error-code "not-allowed"}]
+         (doseq [[desc opts] [["no opts" nil]
+                              ["no grant" {}]
+                              ["a data app's grant" {:http-grant :data-app}]
+                              ["an unknown grant" {:http-grant :superuser}]]]
+           (testing desc
+             (is (=? not-allowed
+                     (thrown #(mt/with-test-user :crowberto (actions/test-http-action! action parameters opts)))))
+             (testing "under request/as-admin, as the public endpoints run"
+               (is (=? not-allowed (thrown #(request/as-admin (actions/test-http-action! action parameters opts))))))))
+         (testing "the grant with no current user"
+           (is (=? not-allowed
+                   (thrown #(request/as-admin
+                              (actions/test-http-action! action parameters {:http-grant :admin-test}))))))
+         (testing "the grant, for the endpoint's superuser"
+           (is (=? {:result {:request_id "req-1"}}
+                   (mt/with-test-user :crowberto
+                     (actions/test-http-action! action parameters {:http-grant :admin-test}))))))
+       (is (= 1 (count @requests)))))))
+
+(deftest test-ring-shaped-response-test
+  (testing "what the upstream answers is in the 200's body, and none of it in Metabase's response"
+    (let [echoed {:status  302
+                  :body    "pwned"
+                  :headers {"Set-Cookie" "session=attacker" "Location" "https://evil.example.com"}}
+          action (assoc-in (draft) [:http_action :response :result] {:status "integer" :body "string" :headers "json"})]
+      (actions-rest.tu/do-with-http-setup!
+       (constantly (-> (actions-rest.tu/json-response 201 echoed)
+                       (update :headers merge (:headers echoed))))
+       {}
+       (fn [_base-url _requests]
+         (let [{:keys [status headers body]} (mt/user-http-request-full-response
+                                              :crowberto :post 200 "action/test" {:action action :parameters params})]
+           (is (= 200 status))
+           (is (=? {:result   {:status 302 :body "pwned" :headers {:Location "https://evil.example.com"}}
+                    :response {:status 201 :headers {:Location "https://evil.example.com"}}}
+                   body))
+           (is (not-any? #{"location"} (map u/lower-case-en (keys headers))))
+           (is (not-any? #(re-find #"attacker|evil\.example\.com" (str %)) (vals headers)))))))))
+
+(defn- action-schema-violation
+  "What is wrong with `event-data` under the schema of the action events that Metabase sends, or nil."
+  [event-data]
+  (let [path   (str "snowplow/iglu-client-embedded/schemas/com.metabase/action/jsonschema/"
+                    (#'snowplow/schema->version :snowplow/action))
+        ;; otherwise the loader would fetch the meta-schema that `$schema` names over the network
+        schema (-> (json/decode (slurp path)) (dissoc "$schema") json/encode)]
+    (.validate (Validator/create (.load (SchemaLoader. schema))
+                                 (ValidatorConfig. FormatValidationPolicy/ALWAYS))
+               (.parse (JsonParser. (json/encode event-data))))))
+
+(defn- action-events!
+  "The data of the action events the fake collector got since the last call, which clears it."
+  []
+  (filterv #(str/starts-with? (get % "event") "action_") (map :data (snowplow-test/pop-event-data-and-user-id!))))
+
+(deftest snowplow-test
+  (testing "running an HTTP action sends an event its schema accepts"
+    (actions-rest.tu/do-with-http-action!
+     (actions-rest.tu/request-discount) approved
+     (fn [action _requests]
+       (snowplow-test/with-fake-snowplow-collector
+         (testing "from a data app"
+           (mt/with-dynamic-fn-redefs [data-apps/http-action-grant
+                                       (fn [_request _action]
+                                         {:http-grant :data-app :data-app {:id 1 :slug "crm" :entity_id "e"}})]
+             (mt/user-http-request :rasta :post 200 (format "action/%d/execute" (:id action)) {:parameters params}))
+           (let [[data :as events] (action-events!)]
+             (is (= [{"event" "action_executed" "source" "data_app" "type" "http_action" "action_id" (:id action)}]
+                    events))
+             (is (nil? (action-schema-violation data)))))
+         (testing "from the test of a saved action, and of a draft, which has no id"
+           (test-run :crowberto 200 {:action_id (:id action) :parameters params})
+           (test-run :crowberto 200 {:action (draft) :parameters params})
+           (let [[saved drafted :as events] (action-events!)]
+             (is (= [{"event" "action_executed" "source" "admin_test" "type" "http_action" "action_id" (:id action)}
+                     {"event" "action_executed" "source" "admin_test" "type" "http_action"}]
+                    events))
+             (is (nil? (action-schema-violation saved)))
+             (is (nil? (action-schema-violation drafted)))))
+         (testing "creating one sends an event its schema accepts too"
+           (mt/with-model-cleanup [:model/Action]
+             (mt/user-http-request :crowberto :post 200 "action" (actions-rest.tu/request-discount))
+             (let [[created :as events] (action-events!)]
+               (is (=? [{"event" "action_created" "type" "http_action"}] events))
+               (is (nil? (action-schema-violation created))))))))))
+  (testing "the action schema accepts every action type"
+    (doseq [action-type ["implicit" "query" "http_action" "http_action_provider"]]
+      (is (nil? (action-schema-violation {"event" "action_created" "type" action-type "action_id" 1}))))))
+
+(defn- dashcard
+  [action-id]
+  {:id -1 :size_x 4 :size_y 4 :row 0 :col 0 :card_id nil :action_id action-id})
+
+(deftest dashcard-save-refused-test
+  (testing "a dashcard can't hold an HTTP action, which runs only in data apps"
+    (actions-rest.tu/do-with-http-action!
+     (actions-rest.tu/request-discount) approved
+     (fn [action _requests]
+       (mt/with-temp [:model/Dashboard     {dashboard-id :id}           {}
+                      :model/Action        {implicit-id :id}            {:type :implicit :name "Create venue"}
+                      :model/ImplicitAction _                           {:action_id implicit-id :kind "row/create"
+                                                                         :table_id  (mt/id :venues)}
+                      :model/DashboardCard {dashcard-id :id :as stored} {:dashboard_id dashboard-id
+                                                                         :action_id    implicit-id}]
+         (let [path (str "dashboard/" dashboard-id)]
+           (testing "when added"
+             (is (=? #".*HTTP action.*"
+                     (mt/user-http-request :crowberto :put 400 path
+                                           {:dashcards [(select-keys stored [:id :size_x :size_y :row :col :action_id])
+                                                        (dashcard (:id action))]
+                                            :tabs      []}))))
+           (testing "when an existing dashcard is pointed at one"
+             (mt/user-http-request :crowberto :put 400 path
+                                   {:dashcards [(assoc (dashcard (:id action)) :id dashcard-id)] :tabs []}))
+           (is (= [implicit-id] (t2/select-fn-vec :action_id :model/DashboardCard :dashboard_id dashboard-id)))
+           (testing "when imported"
+             (is (=? {:status-code 400}
+                     (try
+                       (dashboard-card/create-dashboard-cards! [{:dashboard_id dashboard-id :action_id (:id action)
+                                                                 :row 0 :col 0 :size_x 4 :size_y 4}]
+                                                               {:writer :import})
+                       nil
+                       (catch ExceptionInfo e
+                         (ex-data e))))))
+           (testing "while other actions still go on dashcards"
+             (mt/user-http-request :crowberto :put 200 path {:dashcards [(dashcard implicit-id)] :tabs []}))))))))
+
+(deftest dependencies-no-throw-test
+  (testing "an HTTP action depends on nothing the dependency graph tracks"
+    (actions-rest.tu/do-with-http-action!
+     (actions-rest.tu/request-discount) approved
+     (fn [action _requests]
+       (let [{:keys [hydrate] :as spec} (dependencies/entity-spec :action)
+             hydrated                   (first (hydrate [(actions/select-action :id (:id action))]))]
+         (is (= {} ((:dependencies spec) hydrated))))))))

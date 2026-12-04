@@ -34,13 +34,20 @@
                  :model/DashboardCard {dc2 :id} {:dashboard_id d1 :card_id c1}
                  :model/DashboardCard {dc3 :id} {:dashboard_id d5 :card_id c1}
                  :model/DashboardCard {dc4 :id} {:dashboard_id d2 :card_id c1}
-                 :model/DashboardCard {dc5 :id} {:dashboard_id d4 :card_id c1}]
+                 :model/DashboardCard {dc5 :id} {:dashboard_id d4 :card_id c1}
+                 :model/Action        {a1 :id}  {:type :http_action :name "a1"}
+                 :model/Action        {a2 :id}  {:type :implicit :name "a2"}
+                 :model/Action        {a3 :id}  {:type :http_action_provider :name "a3"}
+                 :model/Action        {a4 :id}  {:type :http_action :name "a4"}]
     (let [dashboard-ids [d1 d2 d3 d4 d5]
           reads         {:ordered-tabs      #(mapv :id (dashboards.db/dashboard-tabs-for-dashboards dashboard-ids))
                          :ordered-dashcards #(mapv :id (dashboards.db/dashcards-with-visible-cards-for-dashboards dashboard-ids))
                          :map-by-id         #(dashboards.db/dashboards-by-ids dashboard-ids)
                          :id-map            #(dashboards.db/id->dashcard [dc1 dc2 dc3 dc4 dc5])
-                         :tab-dashboards    #(:tab-dashboard-ids (dashboards.db/dashcard-reference-problems [t1 t2 t3 t4 t5] nil))}]
+                         :tab-dashboards    #(:tab-dashboard-ids
+                                              (dashboards.db/dashcard-reference-problems [t1 t2 t3 t4 t5] nil nil))
+                         :http-actions      #(set (:http-action-ids
+                                                   (dashboards.db/dashcard-reference-problems nil nil [a1 a2 a3 a4])))}]
       (doseq [[read-name read-fn] reads]
         (testing read-name
           (let [whole (read-fn)]

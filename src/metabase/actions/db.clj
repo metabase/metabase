@@ -137,9 +137,36 @@
   (t2/select-one-fn :action_id :model/DashboardCard :id dashcard-id))
 
 (def action-columns
-  "The columns that are common to all Action types."
+  "The columns of the Action table: those every type of Action has, and the definitions of the HTTP types."
   [:archived :archived_directly :collection_id :created_at :creator_id :description :entity_id :made_public_by_id :model_id :name
-   :parameter_mappings :parameters :public_uuid :public_uuid_prefix :type :updated_at :visualization_settings])
+   :parameter_mappings :parameters :public_uuid :public_uuid_prefix :type :updated_at :visualization_settings
+   :http_action :http_action_provider])
+
+(def ^:private http-type-names
+  "The HTTP action types, as the `type` column stores them."
+  (mapv name actions.schema/http-types))
+
+(mu/defn http-actions-named-ignoring-case :- [:sequential [:map [:id ::lib.schema.id/action] [:name :string]]]
+  "The id and name of each HTTP action, archived or not, whose lower-cased name is one of `lower-names`."
+  [lower-names :- [:sequential :string]]
+  (app-db/select-batched #(t2/select [:model/Action :id :name]
+                                     {:where [:and [:in :type http-type-names] [:in [:lower :name] %]]})
+                         lower-names))
+
+(mu/defn unarchived-http-actions
+  "The id, name, type and definitions of each unarchived HTTP action."
+  []
+  (t2/select [:model/Action :id :name :type :http_action :http_action_provider]
+             {:where [:and [:in :type http-type-names] [:= :archived false]]}))
+
+(mu/defn user-group-names :- [:sequential :string]
+  "The names of the groups the User with `user-id` is a member of, in order."
+  [user-id :- ::lib.schema.id/user]
+  (t2/select-fn-vec :name [:model/PermissionsGroup :permissions_group.name]
+                    {:join     [:permissions_group_membership
+                                [:= :permissions_group_membership.group_id :permissions_group.id]]
+                     :where    [:= :permissions_group_membership.user_id user-id]
+                     :order-by [[:permissions_group.name :asc]]}))
 
 (mu/defn insert-actions!
   "Insert the Action `rows` and return the inserted instances."
@@ -343,15 +370,17 @@
 
 (mu/defn synced-action-items :- [:sequential ::actions.schema/action]
   "The Actions with `ids`, with their model and its Collection, and their own Collection, with ancestors, as remote
-  sync lists them."
+  sync lists them; an HTTP action, which lives in the top-level actions folder, in no Collection."
   [ids :- [:sequential pos-int?]]
   (let [root         (collection.root/hydrated-root-collection)
         actions-root (collection.root/hydrated-root-collection :data-actions)]
     (-> (app-db/select-batched #(t2/select [:model/Action :id :name :type :model_id :collection_id] :id [:in %]) ids)
         (t2/hydrate [:model [:collection :effective_ancestors]] [:collection :effective_ancestors])
         (->> (mapv (fn [action]
-                     (-> (collection.root/hydrate-root-collection action (if (:model_id action) root actions-root))
-                         (update :model #(some-> % (collection.root/hydrate-root-collection root))))))))))
+                     (if (contains? actions.schema/http-types (:type action))
+                       (assoc action :model nil :collection nil)
+                       (-> (collection.root/hydrate-root-collection action (if (:model_id action) root actions-root))
+                           (update :model #(some-> % (collection.root/hydrate-root-collection root)))))))))))
 
 (mu/defn query-action-queries :- [:map-of ::lib.schema.id/action :map]
   "The `:dataset_query` of the QueryActions of the Actions with `action-ids`, keyed by Action id."
@@ -367,9 +396,9 @@
 
 (mu/defn dependency-action-items :- :map
   "The query of the Actions the dependencies lists hold for `opts`, as `entity_id`, `name` and `location`: those of a
-  model in the collections the user reads, and those without one in the data actions collections the user reads,
-  without those in personal collections unless `:include-personal-collections?`, located by their collection or the
-  root they sit in."
+  model in the collections the user reads, and those without one in the data actions collections the user reads but
+  HTTP actions, which no collection holds, without those in personal collections unless
+  `:include-personal-collections?`, located by their collection or the root they sit in."
   [{:keys [include-archived include-personal-collections?] :as opts}
    :- :metabase.dependencies.items/items-opts]
   (let [location [:coalesce
@@ -390,15 +419,17 @@
                          (collections.listing/visible-in-collections-clause :action opts include-archived nil)]
                         [:and
                          [:= :action.model_id nil]
+                         [:not-in :action.type http-type-names]
                          (collections.listing/visible-in-collections-clause :action opts include-archived :data-actions)]]
                        (collections.listing/archived-clause :action include-archived)
                        (when-not include-personal-collections?
                          (collections.listing/outside-personal-collections-clause :action :collection))])}))
 
 (mu/defn collection-action-items :- [:maybe :map]
-  "The query of the actions without a model in `collection` that the collection items listing of `opts` holds, nil when
-  `collection` is not in the namespace of data actions or data apps or `opts` restrict the items to those created by a user,
-  which actions do not record, and none of them when `opts` restrict the items to the pinned ones, which no action is."
+  "The query of the actions without a model in `collection`, HTTP actions left out as no collection holds them, that
+  the collection items listing of `opts` holds, nil when `collection` is not in the namespace of data actions or data
+  apps or `opts` restrict the items to those created by a user, which actions do not record, and none of them when
+  `opts` restrict the items to the pinned ones, which no action is."
   [collection                                       :- :map
    {:keys [archived? pinned-state created-by-id]} :- :map]
   (when (and (contains? #{collection/data-actions-ns collection/data-apps-ns} (some-> (:namespace collection) keyword))
@@ -410,4 +441,5 @@
               (collections.listing/poison-when-pinned-clause pinned-state)
               [:= :action.collection_id (:id collection)]
               [:= :action.model_id nil]
+              [:not-in :action.type http-type-names]
               [:= :action.archived (boolean archived?)]]}))

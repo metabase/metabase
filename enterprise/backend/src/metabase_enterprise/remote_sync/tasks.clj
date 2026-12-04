@@ -23,9 +23,12 @@
   (let [load-error (u/seek serialization/load-error? (take-while some? (iterate ex-cause e)))]
     (cond
       load-error
-      (let [{:keys [model id name]} (ex-data load-error)]
-        (tru "Couldn''t load {0} {1} from the repository: {2}"
-             (some-> model clojure.core/name) (or name id) (some-> load-error ex-cause ex-message)))
+      (let [{:keys [model id name file]} (ex-data load-error)
+            model-name                   (some-> model clojure.core/name)
+            cause                        (some-> load-error ex-cause ex-message)]
+        (if file
+          (tru "Couldn''t load {0} {1} from {2}: {3}" model-name (or name id) file cause)
+          (tru "Couldn''t load {0} {1} from the repository: {2}" model-name (or name id) cause)))
 
       (instance? clojure.lang.ExceptionInfo e)
       (ex-message e)
