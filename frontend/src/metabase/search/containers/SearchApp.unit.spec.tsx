@@ -699,6 +699,9 @@ describe("SearchApp", () => {
       { query: "curated=false", enabled: false },
       { query: "verified=false", enabled: false },
       { query: "verified=true&curated=false", enabled: false },
+      { query: "curated=false&curated=false", enabled: false },
+      { query: "verified=false&verified=false", enabled: false },
+      { query: "verified=true&curated=invalid", enabled: false },
       { query: "verified=false&curated=true", enabled: true },
       { query: "verified=true", enabled: true },
     ])(
