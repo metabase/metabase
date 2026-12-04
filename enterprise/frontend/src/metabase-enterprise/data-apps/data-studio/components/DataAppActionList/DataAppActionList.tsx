@@ -8,24 +8,14 @@ import {
   useListCollectionItemsQuery,
   useListHttpActionsQuery,
 } from "metabase/api";
-import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { useMetadataToasts } from "metabase/common/hooks";
+import { HttpListTable } from "metabase/data-studio/http-actions/components/HttpListTable";
 import { ManagedInGitBanner } from "metabase/data-studio/http-actions/components/ManagedInGitBanner";
 import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
-import {
-  Button,
-  Card,
-  Flex,
-  Icon,
-  Stack,
-  TextInput,
-  TreeTable,
-  TreeTableSkeleton,
-  useTreeTableInstance,
-} from "metabase/ui";
+import { Button, Card, Flex, Icon, Stack, TextInput } from "metabase/ui";
 import {
   useGetDataAppQuery,
   useSetDataAppAllowedActionsMutation,
@@ -50,7 +40,7 @@ export function DataAppActionList({ app }: DataAppActionListProps) {
   const [isAllowing, { open: openAllowing, close: closeAllowing }] =
     useDisclosure(false);
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
   );
 
   const collectionActionsQuery = useListCollectionItemsQuery({
@@ -114,15 +104,6 @@ export function DataAppActionList({ app }: DataAppActionListProps) {
     [app, navigate],
   );
 
-  const treeTableInstance = useTreeTableInstance({
-    data: rows,
-    columns,
-    getNodeId: (row) => row.id,
-    globalFilter: searchQuery,
-    onGlobalFilterChange: setSearchQuery,
-    onRowActivate: handleRowActivate,
-  });
-
   const isLoading =
     collectionActionsQuery.isLoading ||
     httpActionsQuery.isLoading ||
@@ -160,19 +141,17 @@ export function DataAppActionList({ app }: DataAppActionListProps) {
       </Flex>
       <Flex direction="column" flex={1} mih={0}>
         <Card withBorder p={0}>
-          {isLoading ? (
-            <TreeTableSkeleton columnWidths={[0.4, 0.3, 0.25, 0.05]} />
-          ) : (
-            <TreeTable
-              instance={treeTableInstance}
-              emptyState={
-                <ListEmptyState
-                  label={searchQuery ? t`Nothing found` : t`No actions yet`}
-                />
-              }
-              onRowClick={handleRowActivate}
-            />
-          )}
+          <HttpListTable
+            rows={rows}
+            columns={columns}
+            isLoading={isLoading}
+            searchQuery={searchQuery}
+            emptyMessage={t`No actions yet`}
+            notFoundMessage={t`Nothing found`}
+            skeletonColumnWidths={[0.4, 0.3, 0.25, 0.05]}
+            onSearchQueryChange={setSearchQuery}
+            onRowActivate={handleRowActivate}
+          />
         </Card>
       </Flex>
       {isAllowing && (

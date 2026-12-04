@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { t } from "ttag";
+import _ from "underscore";
 
 import { useListHttpRequestSecretsQuery } from "metabase/api";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
-import { Badge, Button, Group, Stack, Text } from "metabase/ui";
+import { Button, Group, Stack, Text } from "metabase/ui";
 import type {
   ActionProviderSecretSlot,
   HttpActionProviderDefinition,
@@ -19,10 +20,9 @@ import {
 } from "../../hooks/use-http-provider-action-draft";
 import { HttpActionErrorList } from "../HttpActionErrorList";
 import { HttpRequestSecretModal } from "../HttpRequestSecretModal";
+import { HttpRequestValueStatusBadge } from "../HttpRequestValueTable";
 
 import { TemplateBindingSelect } from "./TemplateBindingSelect";
-import { getErrorsBesides } from "./utils";
-
 type TemplateSecretBindingsProps = {
   slots: ActionProviderSecretSlot[];
   definition: HttpActionProviderDefinition;
@@ -71,13 +71,7 @@ export function TemplateSecretBindings({
                   onChange={(next) => onChange(slot.slot, next)}
                 />
                 {isSet !== undefined && (
-                  <Badge
-                    variant="light"
-                    color={isSet ? "positive" : "warning"}
-                    mb="sm"
-                  >
-                    {isSet ? t`Set` : t`Not set`}
-                  </Badge>
+                  <HttpRequestValueStatusBadge isSet={isSet} mb="sm" />
                 )}
                 {!readOnly && isSet === false && (
                   <Button onClick={() => setCreatingSlot(slot)}>
@@ -93,7 +87,7 @@ export function TemplateSecretBindings({
       )}
       <HttpActionErrorList
         messages={getErrorMessages(
-          getErrorsBesides(errors, slotKeys),
+          _.omit(errors, (_message, key) => slotKeys.includes(key)),
           SECRETS_KEY,
         )}
       />

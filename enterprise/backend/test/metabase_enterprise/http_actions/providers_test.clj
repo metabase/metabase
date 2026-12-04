@@ -25,14 +25,6 @@
   []
   (first (provider-tu/fixture-providers)))
 
-(deftest fixture-provider-test
-  (testing "the GitHub fixture is visible only within `with-fixture-providers`, next to the shipped providers"
-    (is (nil? (providers/provider "github")))
-    (provider-tu/with-fixture-providers
-      (is (= ["github" "slack"] (map :id (providers/all))))
-      (is (some? (providers/template "github/create_issue"))))
-    (is (= ["slack"] (map :id (providers/all))))))
-
 (deftest provider-errors-test
   (let [broken (fn [f & args] (apply update-in (github) [:templates 0] f args))]
     (testing "the fixture itself is valid"

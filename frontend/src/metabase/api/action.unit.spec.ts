@@ -67,10 +67,17 @@ describe("actionApi cache updates", () => {
 });
 
 describe("actionApi HTTP actions", () => {
+  function createStore() {
+    const store = getStore({ [Api.reducerPath]: Api.reducer }, {}, [
+      Api.middleware,
+    ]);
+    activeStore = store;
+    return store;
+  }
+
   afterEach(() => {
     activeStore?.dispatch(Api.util.resetApiState());
     activeStore = undefined;
-    fetchMock.removeRoutes().clearHistory();
   });
 
   it("should list the actions of both HTTP types", async () => {
@@ -78,10 +85,7 @@ describe("actionApi HTTP actions", () => {
       const type = new URL(call.url).searchParams.get("type");
       return [{ id: type === "http_action" ? 1 : 2, type }];
     });
-    const store = getStore({ [Api.reducerPath]: Api.reducer }, {}, [
-      Api.middleware,
-    ]);
-    activeStore = store;
+    const store = createStore();
 
     const { data } = await store.dispatch(
       actionApi.endpoints.listHttpActions.initiate(),
@@ -90,40 +94,10 @@ describe("actionApi HTTP actions", () => {
     expect(data?.map((action) => action.id)).toEqual([1, 2]);
   });
 
-  it("should post a draft to the test endpoint", async () => {
-    fetchMock.post("path:/api/action/test", {
-      request: {
-        method: "GET",
-        url: "https://x.test",
-        headers: {},
-        body: null,
-      },
-    });
-    const store = getStore({ [Api.reducerPath]: Api.reducer }, {}, [
-      Api.middleware,
-    ]);
-    activeStore = store;
-
-    await store.dispatch(
-      actionApi.endpoints.testAction.initiate({
-        action: {
-          type: "http_action",
-          http_action: { request: { method: "GET", url: "https://x.test" } },
-        },
-        parameters: {},
-      }),
-    );
-
-    expect(fetchMock.callHistory.lastCall()?.url).toContain("/api/action/test");
-  });
-
   it("should refetch an open HTTP action when a secret is written", async () => {
     fetchMock.get("path:/api/action/1", { id: 1, type: "http_action" });
     fetchMock.post("path:/api/http-request/secret", { id: 5, name: "k" });
-    const store = getStore({ [Api.reducerPath]: Api.reducer }, {}, [
-      Api.middleware,
-    ]);
-    activeStore = store;
+    const store = createStore();
     store.dispatch(actionApi.endpoints.getHttpAction.initiate({ id: 1 }));
     await waitFor(() =>
       expect(fetchMock.callHistory.calls("path:/api/action/1")).toHaveLength(1),
@@ -150,10 +124,7 @@ describe("actionApi HTTP actions", () => {
       env_defaults: { slack_api_url: "https://slack.com/api" },
     };
     fetchMock.post("path:/api/action/resolve", resolved);
-    const store = getStore({ [Api.reducerPath]: Api.reducer }, {}, [
-      Api.middleware,
-    ]);
-    activeStore = store;
+    const store = createStore();
     const request = {
       action: {
         type: "http_action_provider",

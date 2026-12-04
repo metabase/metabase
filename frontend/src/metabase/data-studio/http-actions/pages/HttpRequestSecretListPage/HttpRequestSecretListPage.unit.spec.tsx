@@ -9,6 +9,7 @@ import {
   setupSettingsEndpoints,
   setupStatefulSettingsEndpoints,
   setupUpdateHttpRequestSecretEndpoint,
+  setupUpdateSettingEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -76,10 +77,17 @@ const JWT_SHARED_SECRET_DEFINITIONS: Record<
   }),
 };
 
+const IDENTITY_ORIGINS_ENV_DEFINITION = createMockSettingDefinition({
+  key: "http-request-identity-allowed-origins",
+  is_env_setting: true,
+  env_name: "MB_HTTP_REQUEST_IDENTITY_ALLOWED_ORIGINS",
+});
+
 type SetupOpts = {
   secrets?: HttpRequestSecret[];
   jwtSharedSecret?: JwtSharedSecret;
   identityOrigins?: string[];
+  areIdentityOriginsFromEnv?: boolean;
   isRemoteSyncReadOnly?: boolean;
 };
 
@@ -87,6 +95,7 @@ function setup({
   secrets = [CRM_API_TOKEN, SLACK_BOT_TOKEN],
   jwtSharedSecret = "none",
   identityOrigins = [],
+  areIdentityOriginsFromEnv = false,
   isRemoteSyncReadOnly = false,
 }: SetupOpts = {}) {
   const settings: Partial<EnterpriseSettings> = {
@@ -104,7 +113,10 @@ function setup({
   setupUpdateHttpRequestSecretEndpoint(CRM_API_TOKEN);
   setupDeleteHttpRequestSecretEndpoint(CRM_API_TOKEN.id);
   setupStatefulSettingsEndpoints(createMockSettings(settings));
-  setupSettingsEndpoints([JWT_SHARED_SECRET_DEFINITIONS[jwtSharedSecret]]);
+  setupSettingsEndpoints([
+    JWT_SHARED_SECRET_DEFINITIONS[jwtSharedSecret],
+    ...(areIdentityOriginsFromEnv ? [IDENTITY_ORIGINS_ENV_DEFINITION] : []),
+  ]);
   if (isRemoteSyncReadOnly) {
     setupEnterpriseOnlyPlugin("remote_sync");
   }
@@ -351,12 +363,13 @@ describe("HttpRequestSecretListPage", () => {
 
   it("shows an origin the backend refuses on the origins field", async () => {
     const message = "The origins a secret may be sent to, at least one.";
-    // registered first, so it answers before the setup's route
-    fetchMock.post("path:/api/http-request/secret", {
-      status: 400,
-      body: { errors: { allowed_hosts: message } },
-    });
     setup();
+    setupCreateHttpRequestSecretEndpoint(
+      createMockHttpRequestSecret({ id: 2, name: "erp_token" }),
+    );
+    fetchMock.modifyRoute("http-request-secret-post", {
+      response: { status: 400, body: { errors: { allowed_hosts: message } } },
+    });
 
     const dialog = await openNewSecret();
     await userEvent.type(within(dialog).getByLabelText("Value"), SECRET_VALUE);
@@ -374,11 +387,10 @@ describe("HttpRequestSecretListPage", () => {
   it("shows the backend's refusal to change the origins without the value under the form, since it names no field", async () => {
     const message =
       "Changing the allowed hosts of a secret requires its value.";
-    fetchMock.put("path:/api/http-request/secret/1", {
-      status: 400,
-      body: message,
-    });
     setup();
+    fetchMock.modifyRoute("http-request-secret-1-put", {
+      response: { status: 400, body: message },
+    });
 
     await openRowMenuItem("crm_api_token", /Edit/);
     const dialog = await screen.findByRole("dialog", { name: "Edit secret" });
@@ -433,23 +445,17 @@ describe("HttpRequestSecretListPage", () => {
       ).toBeInTheDocument();
     });
 
-    it("says that the JWT SSO secret is set, which is all that signing the identity needs", async () => {
-      setup({ jwtSharedSecret: "stored" });
+    it.each<JwtSharedSecret>(["stored", "env"])(
+      "says that a JWT SSO secret set as %s is set, which is all that signing the identity needs",
+      async (jwtSharedSecret) => {
+        setup({ jwtSharedSecret });
 
-      const panel = await screen.findByRole("region", { name: "Identity" });
-      expect(
-        await within(panel).findByText("The JWT SSO secret is set."),
-      ).toBeInTheDocument();
-    });
-
-    it("counts a JWT SSO secret set by an environment variable", async () => {
-      setup({ jwtSharedSecret: "env" });
-
-      const panel = await screen.findByRole("region", { name: "Identity" });
-      expect(
-        await within(panel).findByText("The JWT SSO secret is set."),
-      ).toBeInTheDocument();
-    });
+        const panel = await screen.findByRole("region", { name: "Identity" });
+        expect(
+          await within(panel).findByText("The JWT SSO secret is set."),
+        ).toBeInTheDocument();
+      },
+    );
 
     it("saves no origin once the field is cleared", async () => {
       setup({ identityOrigins: ["https://crm.acme.com"] });
@@ -475,12 +481,8 @@ describe("HttpRequestSecretListPage", () => {
     it("shows an origin the backend refuses on the origins field", async () => {
       const message =
         'Invalid origin: "crm.acme.com". Expected scheme://host[:port] with scheme http or https.';
-      // registered first, so it answers before the setup's route
-      fetchMock.put("path:/api/setting/http-request-identity-allowed-origins", {
-        status: 400,
-        body: message,
-      });
       setup();
+      setupUpdateSettingEndpoint({ status: 400, body: message });
 
       const panel = await screen.findByRole("region", { name: "Identity" });
       const origins = within(panel).getByLabelText(
@@ -493,6 +495,28 @@ describe("HttpRequestSecretListPage", () => {
 
       expect(await within(panel).findByText(message)).toBeInTheDocument();
       expect(origins).toHaveAttribute("aria-invalid", "true");
+    });
+
+    it("shows origins that an environment variable sets, read-only and with no save", async () => {
+      setup({
+        identityOrigins: ["https://crm.acme.com"],
+        areIdentityOriginsFromEnv: true,
+      });
+
+      const panel = await screen.findByRole("region", { name: "Identity" });
+      expect(
+        await within(panel).findByText(
+          /MB_HTTP_REQUEST_IDENTITY_ALLOWED_ORIGINS/,
+        ),
+      ).toBeInTheDocument();
+      const origins = within(panel).getByLabelText(
+        "Origins that receive the identity",
+      );
+      expect(origins).toHaveValue("https://crm.acme.com");
+      expect(origins).toHaveAttribute("readonly");
+      expect(
+        within(panel).queryByRole("button", { name: "Save" }),
+      ).not.toBeInTheDocument();
     });
 
     it("saves the origins allowed to receive the identity, one per line", async () => {

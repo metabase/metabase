@@ -27,7 +27,7 @@ import { useGetDataAppQuery } from "metabase-enterprise/api";
 
 import { installHostBroker } from "../../../broker/host-broker";
 import {
-  DATA_APP_ACTION_MISSING_ERROR_CODE,
+  DATA_APP_ACTION_MISSING_ERROR_BODY_PATTERN,
   DATA_APP_ERROR_MESSAGE_TYPE,
   DATA_APP_LOAD_TIMEOUT_MS,
   DATA_APP_OUTDATED_ERROR_CODE,
@@ -55,7 +55,7 @@ const OUTDATED_ERROR_PATTERN = {
 
 const ACTION_MISSING_ERROR_PATTERN = {
   status: 409,
-  data: { "error-code": DATA_APP_ACTION_MISSING_ERROR_CODE, message: P.string },
+  data: DATA_APP_ACTION_MISSING_ERROR_BODY_PATTERN,
 };
 
 const CenteredEmptyState = ({

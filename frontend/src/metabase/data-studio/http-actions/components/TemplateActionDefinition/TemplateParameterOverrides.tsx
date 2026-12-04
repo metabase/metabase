@@ -1,4 +1,5 @@
 import { t } from "ttag";
+import _ from "underscore";
 
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import {
@@ -31,8 +32,6 @@ import {
   getParameterLimits,
 } from "../HttpParameterInputs";
 import { getParameterTypeLabel } from "../HttpParametersEditor";
-
-import { getErrorsBesides } from "./utils";
 
 /** The fields of an override that show their own errors; the parameter lists its other errors below them. */
 const FIELDS_WITH_ERRORS = [
@@ -112,9 +111,11 @@ function TemplateParameterOverride({
   const templateLimits = getParameterLimits(parameter);
   const getFieldError: GetFieldError = (field) =>
     errors[`${errorKey}.${field}`];
-  const otherErrors = getErrorsBesides(
-    errors,
-    FIELDS_WITH_ERRORS.map((field) => `${errorKey}.${field}`),
+  const fieldErrorKeys = FIELDS_WITH_ERRORS.map(
+    (field) => `${errorKey}.${field}`,
+  );
+  const otherErrors = _.omit(errors, (_message, key) =>
+    fieldErrorKeys.includes(key),
   );
 
   return (

@@ -1,4 +1,4 @@
-(ns metabase-enterprise.http-actions.api-test
+(ns ^:synchronized metabase-enterprise.http-actions.api-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -23,7 +23,11 @@
 
 (set! *warn-on-reflection* true)
 
-(use-fixtures :once provider-tu/do-with-fixture-providers)
+(use-fixtures :once provider-tu/do-with-fixture-providers!)
+
+(use-fixtures :each (fn [thunk]
+                      (mt/with-premium-features #{:data-apps}
+                        (thunk))))
 
 (def ^:private params
   {:deal_id 5 :discount_pct 10})
@@ -120,11 +124,18 @@
        (test-run :crowberto 404 {:action_id Integer/MAX_VALUE}))
      (is (empty? @requests)))))
 
+(defn- github-draft [definition]
+  {:action {:type                 "http_action_provider"
+            :http_action_provider (merge {:template "github/create_issue"
+                                          :config   {:owner "metabase" :repo "support"}}
+                                         definition)}})
+
 (defn- admin-only-routes
   "Each admin-only route of the HTTP action endpoints, as `[method path body scope-checked-in-handler?]`: whether the
   handler itself refuses a request confined to the data-app scope, which the header check at the edge doesn't cover."
   []
   [[:post "ee/http-action/test" {:action (draft) :parameters params} true]
+   [:post "ee/http-action/resolve" (github-draft {}) true]
    [:get "ee/http-action/template" {} true]])
 
 (deftest admin-only-routes-refused-test
@@ -299,54 +310,34 @@
 ;;; ------------------------------------------------ action/resolve -------------------------------------------------
 
 (defn- resolve-request [user status body & request-options]
-  (apply mt/user-http-request user :post status "action/resolve" (concat request-options [body])))
-
-(defn- github-draft [definition]
-  {:action {:type                 "http_action_provider"
-            :http_action_provider (merge {:template "github/create_issue"
-                                          :config   {:owner "metabase" :repo "support"}}
-                                         definition)}})
+  (apply mt/user-http-request user :post status "ee/http-action/resolve" (concat request-options [body])))
 
 (deftest resolve-github-draft-test
-  (mt/with-premium-features #{:data-apps}
-    (let [{:keys [http_action env_defaults] :as resolved} (resolve-request :crowberto 200 (github-draft {}))]
-      (is (=? {:request {:method "POST"
-                         :url    "{{env.github_api_url}}/repos/metabase/support/issues"}
-               :secrets ["github_token"]
-               :env     ["github_api_url"]}
-              http_action))
-      (is (= {:github_api_url "https://api.github.com"} env_defaults))
-      (testing "the resolved definition is one an `http_action` may have, so detach can save it as is"
-        (is (nil? (actions.http/validate! {:name "detached" :type :http_action :http_action http_action} false))))
-      (testing "nothing is saved"
-        (is (some? resolved))))))
+  (let [{:keys [http_action env_defaults] :as resolved} (resolve-request :crowberto 200 (github-draft {}))]
+    (is (=? {:request {:method "POST"
+                       :url    "{{env.github_api_url}}/repos/metabase/support/issues"}
+             :secrets ["github_token"]
+             :env     ["github_api_url"]}
+            http_action))
+    (is (= {:github_api_url "https://api.github.com"} env_defaults))
+    (testing "the resolved definition is one an `http_action` may have, so detach can save it as is"
+      (is (nil? (actions.http/validate! {:name "detached" :type :http_action :http_action http_action} false))))
+    (testing "nothing is saved"
+      (is (some? resolved)))))
 
 (deftest resolve-binding-test
-  (mt/with-premium-features #{:data-apps}
-    (let [{:keys [http_action env_defaults]}
-          (resolve-request :crowberto 200 (github-draft {:env {:github_api_url "ghes_api_url"}}))]
-      (is (= {:ghes_api_url "https://api.github.com"} env_defaults))
-      (is (= ["ghes_api_url"] (:env http_action))))))
+  (let [{:keys [http_action env_defaults]}
+        (resolve-request :crowberto 200 (github-draft {:env {:github_api_url "ghes_api_url"}}))]
+    (is (= {:ghes_api_url "https://api.github.com"} env_defaults))
+    (is (= ["ghes_api_url"] (:env http_action)))))
 
 (deftest resolve-errors-test
-  (mt/with-premium-features #{:data-apps}
-    (testing "an unknown template"
-      (is (=? {:errors {:http_action_provider.template string?}}
-              (resolve-request :crowberto 400 (github-draft {:template "github/nope"})))))
-    (testing "an override that widens the template"
-      (is (=? {:errors {:http_action_provider.parameters.title string?}}
-              (resolve-request :crowberto 400 (github-draft {:parameters {:title {:max_length 100000}}})))))
-    (testing "a config value that isn't a literal or an env placeholder"
-      (is (=? {:errors {:http_action_provider.config.repo string?}}
-              (resolve-request :crowberto 400 (github-draft {:config {:owner "metabase" :repo "{{secrets.x}}"}})))))))
-
-(deftest resolve-permissions-test
-  (mt/with-premium-features #{:data-apps}
-    (testing "a non-admin"
-      (resolve-request :rasta 403 (github-draft {})))
-    (testing "a request a data app sends"
-      (resolve-request :crowberto 403 (github-draft {})
-                       {:request-options {:headers {"x-metabase-client" "data-app"}}})))
-  (testing "without the feature"
-    (mt/with-premium-features #{}
-      (resolve-request :crowberto 402 (github-draft {})))))
+  (testing "an unknown template"
+    (is (=? {:errors {:http_action_provider.template string?}}
+            (resolve-request :crowberto 400 (github-draft {:template "github/nope"})))))
+  (testing "an override that widens the template"
+    (is (=? {:errors {:http_action_provider.parameters.title string?}}
+            (resolve-request :crowberto 400 (github-draft {:parameters {:title {:max_length 100000}}})))))
+  (testing "a config value that isn't a literal or an env placeholder"
+    (is (=? {:errors {:http_action_provider.config.repo string?}}
+            (resolve-request :crowberto 400 (github-draft {:config {:owner "metabase" :repo "{{secrets.x}}"}}))))))

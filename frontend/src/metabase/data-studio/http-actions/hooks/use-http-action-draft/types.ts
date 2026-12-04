@@ -66,6 +66,12 @@ export type HttpActionEditorDraft = {
  */
 export type HttpActionErrors = Partial<Record<string, string>>;
 
+/** The errors a save of `draft` was refused with. */
+export type SubmittedErrors<Draft> = {
+  draft: Draft;
+  errors: HttpActionErrors;
+};
+
 export type HttpActionParameterItem = {
   parameter: HttpActionParameter;
   /** Whether a `{{params.x}}` placeholder uses the parameter. */

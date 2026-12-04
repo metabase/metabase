@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { t } from "ttag";
+import _ from "underscore";
 
 import { useListHttpRequestEnvsQuery } from "metabase/api";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
@@ -21,7 +22,7 @@ import {
 import { HttpActionErrorList } from "../HttpActionErrorList";
 
 import { TemplateBindingSelect } from "./TemplateBindingSelect";
-import { getEnvValueInUse, getErrorsBesides } from "./utils";
+import { getEnvValueInUse } from "./utils";
 
 type TemplateEnvBindingsProps = {
   slots: ActionProviderEnvSlot[];
@@ -67,7 +68,10 @@ export function TemplateEnvBindings({
         <Text c="text-secondary">{t`The template reads no variables.`}</Text>
       )}
       <HttpActionErrorList
-        messages={getErrorMessages(getErrorsBesides(errors, slotKeys), ENV_KEY)}
+        messages={getErrorMessages(
+          _.omit(errors, (_message, key) => slotKeys.includes(key)),
+          ENV_KEY,
+        )}
       />
     </TitleSection>
   );

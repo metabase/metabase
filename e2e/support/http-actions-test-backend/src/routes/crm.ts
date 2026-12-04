@@ -6,7 +6,6 @@ import {
   errorReply,
   isRecord,
   json,
-  mediaType,
 } from "../http.ts";
 import { identityUser } from "../identity.ts";
 
@@ -81,22 +80,6 @@ function validateDiscountRequest(body: unknown): string | undefined {
 }
 
 function createDiscount(ctx: Context, deal: Deal): Reply {
-  const idempotencyKey = ctx.req.headers["x-idempotency-key"];
-  const replayKey =
-    typeof idempotencyKey === "string"
-      ? `${deal.id}:${idempotencyKey}`
-      : undefined;
-  const replay =
-    replayKey === undefined
-      ? undefined
-      : ctx.state.repliesByIdempotencyKey.get(replayKey);
-  if (replay !== undefined) {
-    return {
-      ...replay,
-      headers: { ...replay.headers, "idempotent-replayed": "true" },
-    };
-  }
-
   const body = ctx.body.kind === "json" ? ctx.body.value : undefined;
   const problem = validateDiscountRequest(body);
   if (problem !== undefined || !isRecord(body)) {
@@ -113,7 +96,7 @@ function createDiscount(ctx: Context, deal: Deal): Reply {
   const needsApproval = discount > MAX_SELF_APPROVED_DISCOUNT;
 
   ctx.state.discountCount += 1;
-  const reply = json(201, {
+  return json(201, {
     id: `dr_${ctx.state.discountCount}`,
     deal_id: deal.id,
     discount,
@@ -124,22 +107,6 @@ function createDiscount(ctx: Context, deal: Deal): Reply {
     requested_by: body.requested_by ?? null,
     source: ctx.url.searchParams.get("source"),
   });
-  if (replayKey !== undefined) {
-    ctx.state.repliesByIdempotencyKey.set(replayKey, reply);
-  }
-  return reply;
-}
-
-function deleteDiscounts(ctx: Context, deal: Deal): Reply {
-  const body = ctx.body.kind === "json" ? ctx.body.value : undefined;
-  const ids = isRecord(body) ? body.ids : undefined;
-  if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) {
-    return errorReply(
-      400,
-      "The body must be a JSON object with an ids array of strings.",
-    );
-  }
-  return json(200, { deal_id: deal.id, deleted: ids.length });
 }
 
 function getDeal(ctx: Context, deal: Deal): Reply {
@@ -152,31 +119,6 @@ function getDeal(ctx: Context, deal: Deal): Reply {
     200,
     Object.fromEntries(Object.entries(deal).filter(([key]) => wanted.has(key))),
   );
-}
-
-function createFormNote(ctx: Context): Reply {
-  const refusal = checkAccess(ctx);
-  if (refusal !== undefined) {
-    return refusal;
-  }
-  if (ctx.body.kind !== "form") {
-    return errorReply(
-      415,
-      "The body must be application/x-www-form-urlencoded.",
-    );
-  }
-  return json(201, { note: ctx.body.value });
-}
-
-function createTextNote(ctx: Context): Reply {
-  const refusal = checkAccess(ctx);
-  if (refusal !== undefined) {
-    return refusal;
-  }
-  if (mediaType(ctx.req.headers["content-type"]) !== "text/plain") {
-    return errorReply(415, "The body must be text/plain.");
-  }
-  return json(201, { text: ctx.body.kind === "text" ? ctx.body.value : "" });
 }
 
 const DEAL = /^\/api\/v2\/deals\/(?<dealId>[^/]+)$/;
@@ -193,11 +135,4 @@ export const crmRoutes: Route[] = [
     path: DISCOUNTS,
     handle: (ctx) => withDeal(ctx, (deal) => createDiscount(ctx, deal)),
   },
-  {
-    method: "DELETE",
-    path: DISCOUNTS,
-    handle: (ctx) => withDeal(ctx, (deal) => deleteDiscounts(ctx, deal)),
-  },
-  { method: "POST", path: /^\/api\/v2\/notes$/, handle: createFormNote },
-  { method: "POST", path: /^\/api\/v2\/notes\/text$/, handle: createTextNote },
 ];

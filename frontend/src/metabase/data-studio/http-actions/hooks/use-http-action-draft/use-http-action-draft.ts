@@ -1,17 +1,18 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import _ from "underscore";
 
 import type { HttpActionDefinition } from "metabase-types/api";
 
 import {
-  type SubmittedHttpActionErrors,
+  getFirstErrorMessage,
   getHttpActionClientErrors,
   getMissingRequiredMessage,
   getMissingUrlMessage,
+  getTestErrorMessage,
   getVisibleServerErrors,
-  isErrorKeyIn,
 } from "./errors";
 import type { HttpActionEditorDraft, HttpActionErrors } from "./types";
+import { useEditorDraft } from "./use-editor-draft";
 import { getHttpActionDefinition, getHttpActionParameterItems } from "./utils";
 
 type UseHttpActionDraftOpts = {
@@ -31,10 +32,10 @@ export function useHttpActionDraft({
   getInitialDraft,
   stored,
 }: UseHttpActionDraftOpts) {
-  const [savedDraft, setSavedDraft] = useState(getInitialDraft);
-  const [draft, setDraft] = useState(savedDraft);
-  const [submittedErrors, setSubmittedErrors] =
-    useState<SubmittedHttpActionErrors>();
+  const { draft, savedDraft, saveErrors, ...editorDraft } = useEditorDraft({
+    getInitialDraft,
+    getVisibleSaveErrors: getVisibleServerErrors,
+  });
 
   const parameterItems = useMemo(
     () => getHttpActionParameterItems(draft),
@@ -42,13 +43,8 @@ export function useHttpActionDraft({
   );
   const clientErrors = useMemo(() => getHttpActionClientErrors(draft), [draft]);
   const errors = useMemo<HttpActionErrors>(
-    () => ({
-      ...(submittedErrors !== undefined
-        ? getVisibleServerErrors(submittedErrors, draft)
-        : {}),
-      ...clientErrors,
-    }),
-    [submittedErrors, draft, clientErrors],
+    () => ({ ...saveErrors, ...clientErrors }),
+    [saveErrors, clientErrors],
   );
   const isDirty = useMemo(
     () =>
@@ -62,13 +58,9 @@ export function useHttpActionDraft({
     [draft, savedDraft, stored, clientErrors],
   );
   const saveBlocker =
-    getMissingRequiredMessage(draft) ??
-    Object.values(clientErrors).find((message) => message !== undefined);
+    getMissingRequiredMessage(draft) ?? getFirstErrorMessage(clientErrors);
   const testBlocker =
-    getMissingUrlMessage(draft) ??
-    Object.entries(clientErrors).find(
-      ([key, message]) => message !== undefined && !isErrorKeyIn(key, "name"),
-    )?.[1];
+    getMissingUrlMessage(draft) ?? getTestErrorMessage(clientErrors);
 
   return {
     draft,
@@ -77,20 +69,6 @@ export function useHttpActionDraft({
     saveBlocker,
     testBlocker,
     isDirty,
-    setDraft,
-    /** Shows the `errors` a save of `submittedDraft` was refused with. */
-    setSaveErrors: (
-      submittedDraft: HttpActionEditorDraft,
-      errors: HttpActionErrors,
-    ) => setSubmittedErrors({ draft: submittedDraft, errors }),
-    /** Marks `submittedDraft` as the saved state that the draft is compared with. */
-    setSaved: (submittedDraft: HttpActionEditorDraft) => {
-      setSavedDraft(submittedDraft);
-      setSubmittedErrors(undefined);
-    },
-    discardChanges: () => {
-      setDraft(savedDraft);
-      setSubmittedErrors(undefined);
-    },
+    ...editorDraft,
   };
 }
