@@ -29,7 +29,7 @@ databaseChangeLog:
                     nullable: false
               - column:
                   name: name
-                  type: varchar(254)
+                  type: ${text.type}
                   remarks: The name of the fixture, which names its file in serialization
                   constraints:
                     nullable: false
