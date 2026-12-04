@@ -492,14 +492,6 @@
     (let [fmt (common/response-format args)]
       (mapv #(projections/project :search-result fmt %) rows))))
 
-(defn- append-lines
-  "Append extra lines, messages such as a disclosure or a floor line, to the text block of an already-built MCP
-   response, after whatever steering line `common/list-content` appended."
-  [content lines]
-  (if (seq lines)
-    (update-in content [:content 0 :text] str "\n" (str/join "\n" (map message/render lines)))
-    content))
-
 (registry/deftool search-tool
   "Find content across the Metabase instance by relevance. Two modes: (1) ranked search — term_queries (keywords)
   and/or semantic_queries (natural language), optionally narrowed by type, collection_id (scopes to the collection
@@ -536,7 +528,7 @@
               ;; already-filtered set) is a floor on how much the user has actually viewed, never
               ;; an exact count.
               floor-line (recents-floor-line {:returned (count rows) :total total :offset offset :limit limit})]
-          (append-lines
+          (common/append-lines
            (common/list-content rows total {:param :type :offset offset :limit limit :total-floor? true})
            (cond-> [] floor-line (conj floor-line))))
         ;; `validate-filters!` has already rejected snippet alongside any other type, so these
@@ -562,7 +554,7 @@
                   ;; The engine total is the size of the ranked pool, capped at the search ranking
                   ;; limit — so it is a floor, not an exact count, when the cap is hit.
                   {:rows (vec (:rows engine)) :total (:total engine) :total-floor? true}))]
-          (append-lines
+          (common/append-lines
            (common/list-content (project-rows args rows) total
                                 {:param :type :offset offset :limit limit :total-floor? total-floor?})
            disclosures))))))

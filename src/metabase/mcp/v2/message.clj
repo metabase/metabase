@@ -177,14 +177,16 @@
 
 (defn- cleaned-parts
   "Every line and argument of `message`, in the order its fully cleaned rendering joins them."
-  [{:keys [lines args]}]
-  (concat (if (sequential? lines) lines [lines])
-          (map #(unwrap-arg % identity) args)))
+  ([message]
+   (cleaned-parts message nil))
+  ([{:keys [lines args]} options]
+   (concat (if (sequential? lines) lines [lines])
+           (map #(unwrap-arg % identity options) args))))
 
 (defn- cleaned-rendering
   "Every line and argument of `message` cleaned and joined with spaces, trusting none of them."
-  [message]
-  (str/join " " (map (comp str clean) (cleaned-parts message))))
+  [message options]
+  (str/join " " (map (comp str clean) (cleaned-parts message options))))
 
 (defn- formatted
   "The lines of `message` joined with newlines and formatted with `format-args`, or nil when `message` isn't
@@ -214,7 +216,7 @@
    (try
      (cond
        (message? x)       (or (formatted x (map #(unwrap-arg % clean options) (:args x)))
-                              (cleaned-rendering x))
+                              (cleaned-rendering x options))
        (instance? Raw x)  (str (clean (:value x)))
        (instance? Data x) (data-text x options)
        :else              (str (clean x)))
