@@ -83,8 +83,9 @@ function shapeLoopback(): void {
   asRoot("tc qdisc del dev lo root");
 
   const steps = [
-    // Some runner kernels lack prio. Use ETS with the same strict bands and priority map.
-    "tc qdisc add dev lo root handle 1: ets strict 3 priomap 1 2 2 2 1 2 0 0 1 1 1 1 1 1 1 1",
+    // Unmatched traffic bypasses the HTB class. Its high rate leaves netem in control of the benchmark speed.
+    "tc qdisc add dev lo root handle 1: htb default 0",
+    "tc class add dev lo parent 1: classid 1:1 htb rate 100gbit",
     `tc qdisc add dev lo parent 1:1 handle 10: netem delay ${perDirectionMs}ms rate ${bitsPerSecond}bit`,
     // Only the backend is shaped. The harness drives Chrome over CDP on
     // loopback as well, and delaying that channel would move the moment each
