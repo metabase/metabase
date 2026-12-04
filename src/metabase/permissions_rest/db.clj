@@ -89,9 +89,13 @@
   (t2/select-one :model/PermissionsGroupMembership :id id))
 
 (mu/defn group-member-ids :- [:sequential ms/PositiveInt]
-  "The ids of the Users with a membership in the PermissionsGroup with `group-id`, active or not."
+  "The ids of the Users with a membership in the PermissionsGroup with `group-id`, active or not, leaving out a
+  permission preview's stand-in."
   [group-id :- ms/PositiveInt]
-  (t2/select-fn-vec :user_id :model/PermissionsGroupMembership :group_id group-id))
+  (t2/select-fn-vec :user_id [:model/PermissionsGroupMembership :pgm.user_id]
+                    {:from  [[(t2/table-name :model/PermissionsGroupMembership) :pgm]]
+                     :join  [[(t2/table-name :model/User) :u] [:= :u.id :pgm.user_id]]
+                     :where [:and [:= :pgm.group_id group-id] [:not= :u.type "permission-preview"]]}))
 
 (mu/defn permission-preview-user?
   "Whether the User with `user-id` is a permission preview's stand-in."

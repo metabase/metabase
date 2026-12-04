@@ -201,6 +201,16 @@
           (is (= #{member-id stand-in-id}
                  (t2/select-fn-set :user_id :model/PermissionsGroupMembership :group_id group-id))))))))
 
+(deftest clearing-a-group-keeps-the-stand-in-test
+  (mt/with-temp [:model/PermissionsGroup {group-id :id} {}
+                 :model/User {member-id :id} {}
+                 :model/PermissionsGroupMembership _ {:group_id group-id :user_id member-id}]
+    (let [stand-in-id (:id (stand-in-of (:id (start-group-preview! (admin-session-key) group-id nil))))]
+      (mt/user-http-request :crowberto :put 204 (format "permissions/membership/%d/clear" group-id))
+      (testing "clearing a group's members removes its real member and leaves its stand-in"
+        (is (= #{stand-in-id}
+               (t2/select-fn-set :user_id :model/PermissionsGroupMembership :group_id group-id)))))))
+
 (deftest stand-in-has-no-personal-collection-test
   (mt/with-temp [:model/PermissionsGroup {group-id :id} {}]
     (let [{:keys [id token]} (start-group-preview! (admin-session-key) group-id nil)
