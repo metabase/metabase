@@ -10,6 +10,7 @@ import type {
   EnterpriseSettings,
   SettingDefinition,
 } from "metabase-types/api";
+import { isObject } from "metabase-types/guards";
 
 import { setupPropertiesEndpoints } from "./session";
 
@@ -87,6 +88,54 @@ export function setupStatefulSettingsEndpoints(
   );
 
   return store;
+}
+
+/**
+ * Replaces the route of `setupStatefulSettingsEndpoints` for
+ * GET /api/session/properties. It answers with the store only after `gate`
+ * resolves.
+ */
+export function setupHeldSettingsReadEndpoint(
+  store: Record<string, unknown>,
+  gate: Promise<void>,
+) {
+  fetchMock.removeRoute("get-session-properties");
+  fetchMock.get(
+    "path:/api/session/properties",
+    async () => {
+      await gate;
+      return { ...store };
+    },
+    { name: "get-session-properties" },
+  );
+}
+
+/**
+ * Replaces the route of `setupStatefulSettingsEndpoints` for PUT /api/setting.
+ * The first `successfulWrites` writes change the store, and each write after
+ * them gets a 500.
+ */
+export function setupFailingUpdateSettingsEndpoint(
+  store: Record<string, unknown>,
+  { successfulWrites }: { successfulWrites: number },
+) {
+  let writeCount = 0;
+  fetchMock.removeRoute("update-settings");
+  fetchMock.put(
+    "path:/api/setting",
+    ({ options }) => {
+      writeCount += 1;
+      if (writeCount > successfulWrites) {
+        return { status: 500 };
+      }
+      const body: unknown = JSON.parse(String(options.body));
+      if (isObject(body)) {
+        Object.assign(store, body);
+      }
+      return { status: 204 };
+    },
+    { name: "update-settings" },
+  );
 }
 
 export function setupUpdateSettingsEndpoint(
