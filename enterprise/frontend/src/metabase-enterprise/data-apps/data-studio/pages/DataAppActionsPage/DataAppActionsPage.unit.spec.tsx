@@ -178,7 +178,7 @@ function setupDataAppActionsServer({
     return actions.find((action) => action.id === id);
   });
   if (failingRequest === "action-providers") {
-    fetchMock.get("path:/api/action/template", SERVER_ERROR);
+    fetchMock.get("path:/api/ee/http-action/template", SERVER_ERROR);
   } else {
     setupActionProvidersEndpoint([createMockActionProvider()]);
   }
