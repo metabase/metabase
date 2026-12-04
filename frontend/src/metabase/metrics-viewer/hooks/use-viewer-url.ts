@@ -189,7 +189,7 @@ export function useViewerUrl(
       // current page instead of jumping to /explore.
       const isPrototype =
         window.location.pathname.startsWith("/prototypes") ||
-        /^\/data-studio\/library\/metrics\/[^/]+\/query/.test(
+        /^\/data-studio\/library\/metrics\/(new|[^/]+\/query)/.test(
           window.location.pathname,
         );
       const url = isPrototype

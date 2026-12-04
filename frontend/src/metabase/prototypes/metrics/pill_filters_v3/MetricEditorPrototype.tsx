@@ -1125,7 +1125,10 @@ function ExplorerBody({
         style={withoutSidebar ? labelStyle : undefined}
       >
         {!hasDefinitions ? (
-          <MetricsViewerEmptyState description="Use the expression bar above to build your metric." />
+          <MetricsViewerEmptyState
+            hideTitle
+            description="Use the expression bar above to build your metric."
+          />
         ) : activeDimensionBreakout ? (
           <MetricsViewerDimensionBreakoutContent />
         ) : hasLoadedDefinitions ? (

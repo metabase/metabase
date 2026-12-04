@@ -9,7 +9,7 @@ function MetricsViewerEmptyStateLayout({
   title,
   description,
 }: {
-  title: string;
+  title?: string;
   description: string;
 }): JSX.Element {
   return (
@@ -23,7 +23,7 @@ function MetricsViewerEmptyStateLayout({
           />
         </Box>
         <Stack gap="0.5rem" maw="25rem" ta="center" align="center">
-          <Title order={4}>{title}</Title>
+          {title && <Title order={4}>{title}</Title>}
           <Text c="text-secondary">{description}</Text>
         </Stack>
       </Stack>
@@ -33,12 +33,14 @@ function MetricsViewerEmptyStateLayout({
 
 export function MetricsViewerEmptyState({
   description = t`Use the search above to find and select metrics.`,
+  hideTitle = false,
 }: {
   description?: string;
+  hideTitle?: boolean;
 } = {}): JSX.Element {
   return (
     <MetricsViewerEmptyStateLayout
-      title={t`Start exploring`}
+      title={hideTitle ? undefined : t`Start exploring`}
       description={description}
     />
   );
