@@ -4317,6 +4317,7 @@
   {:team "Verification"
    :api #{metabase-enterprise.data-testing.api
           metabase-enterprise.data-testing.card-api
+          metabase-enterprise.data-testing.core
           metabase-enterprise.data-testing.init
           metabase-enterprise.data-testing.run-api
           metabase-enterprise.data-testing.schema
@@ -4517,6 +4518,7 @@
            lib.schema
            settings
            util
+           enterprise/data-testing
            enterprise/dependencies}}
 
   enterprise/mcp
