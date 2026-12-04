@@ -11,7 +11,7 @@
 (set! *warn-on-reflection* true)
 
 (defn export-strings
-  "A transform fn exporting the values as strings."
+  "A transform fn exporting the values as strings, and nil as nil."
   [_store _rows values _opts]
   (mapv #(some-> % str) values))
 
@@ -146,22 +146,6 @@
           (set (for [{tag-id :tag_id} job_tags]
                  [:model/TransformTag tag-id])))
         entities))
-
-(defn rename-taken-tag-names
-  "`rows`, TransformTag rows, with each name that another tag holds replaced by the first of the name followed by
-  ` (2)`, ` (3)` and so on that none holds, `taken` mapping each name in the app DB to the id of its tag, a row owning
-  the name held by its own `:id` and a name an earlier row took being held by that row."
-  [rows taken]
-  (first
-   (reduce (fn [[renamed taken] {tag-name :name :as row}]
-             (if-not (string? (not-empty tag-name))
-               [(conj renamed row) taken]
-               (let [own   (or (:id row) (:entity_id row))
-                     free? (fn [candidate] (let [owner (get taken candidate)] (or (nil? owner) (= owner own))))
-                     n     (first (filter free? (cons tag-name (map #(str tag-name " (" % ")") (iterate inc 2)))))]
-                 [(conj renamed (assoc row :name n)) (assoc taken n own)])))
-           [[] taken]
-           rows)))
 
 (defn transform-tag-storage-paths
   "The storage path of each of the TransformTag `entities`, under `transforms/transform_tags/` by name."
