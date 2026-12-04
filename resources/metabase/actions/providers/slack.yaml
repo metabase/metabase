@@ -1,0 +1,46 @@
+# Template ids are append-only: actions name a template by id and resolve it at run time, so a breaking change to a
+# template ships as a new id, and the old one stays.
+id: slack
+name: Slack
+icon: slack
+secrets:
+  - slot: slack_bot_token
+    name: Slack bot token
+    description: A bot token (xoxb-) with the chat:write scope, from a bot that is a member of the channel
+    allowed_hosts: [https://slack.com]
+env:
+  - slot: slack_api_url
+    name: Slack API URL
+    description: The Web API root
+    default: https://slack.com/api
+templates:
+  # Slack answers a failed call with a 200 and `{ok: false, error}`, so the result has `ok` and `error` for the app to
+  # check; `error_message` reads the same field of a non-200 answer, such as a 429
+  - id: post_message
+    name: Post a message
+    description: Post a message to a channel, or reply in a thread
+    config:
+      - { slug: channel, name: Channel ID, type: string, required: true, description: "The channel's ID, such as C0123456789" }
+    parameters:
+      - { slug: text,      type: string, required: true, max_length: 40000 }
+      - { slug: thread_ts, type: string, description: The ts of the message to reply to }
+    request:
+      method: POST
+      url: "{{env.slack_api_url}}/chat.postMessage"
+      headers:
+        Authorization: "Bearer {{secrets.slack_bot_token}}"
+        Content-Type: application/json; charset=utf-8
+      body:
+        type: json
+        content:
+          channel: "{{config.channel}}"
+          text: "{{params.text}}"
+          thread_ts: "{{params.thread_ts}}"
+    response:
+      success_status: [200]
+      error_message: error
+      result:
+        ok: boolean
+        error: string
+        channel: string
+        ts: string

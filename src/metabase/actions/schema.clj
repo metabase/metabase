@@ -102,6 +102,14 @@
    :http_action
    :http_action_provider])
 
+(mr/def ::http-action.status
+  "Whether an HTTP action can run on this instance, and why not: `ok`; `needs-setup` when a secret or env value it uses
+  isn't set, or it sends the user's identity and the instance can't sign it; `broken` when its template is unknown or
+  doesn't resolve to a valid definition."
+  [:map {:closed true}
+   [:status  [:enum {:decode/normalize keyword} :ok :needs-setup :broken]]
+   [:reasons [:sequential :string]]])
+
 (mr/def ::implicit-action.kind
   [:enum
    {:decode/normalize keyword
@@ -178,7 +186,8 @@
                                          [:creator {:optional true} [:maybe ::users.schema/user]]
                                          [:collection {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]
                                          [:model {:optional true} [:maybe :metabase.queries.schema/card]]
-                                         [:can_write {:optional true} :boolean]]
+                                         [:can_write {:optional true} :boolean]
+                                         [:status {:optional true} ::http-action.status]]
                                 :update [[:id {:optional true} ::id]]
                                 :insert nil)
                               [[:name                   required-for-insert :string]

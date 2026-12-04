@@ -61,7 +61,8 @@
  [metabase.actions.http-action
   check-enabled
   errors-summary
-  http-type?]
+  http-type?
+  with-statuses]
  [metabase.actions.execution
   execute-action!
   execute-dashcard!

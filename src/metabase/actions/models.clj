@@ -601,14 +601,11 @@
         action))))
 
 (defn- enrich-http-actions
-  "`actions` with the parameters of each `http_action` computed from its definition; a template action has none until
-  its template is resolved."
+  "`actions` with the parameters of each HTTP action computed from the definition it resolves to."
   [actions]
   (for [action actions]
-    (case (keyword (:type action))
-      :http_action          (assoc action :parameters (actions.http-action/computed-parameters (:http_action action)))
-      :http_action_provider (assoc action :parameters [])
-      action)))
+    (cond-> action
+      (actions.http-action/http-type? action) (assoc :parameters (actions.http-action/action-parameters action)))))
 
 (mu/defn adhoc-action :- ::actions.schema/action.for-insert
   "The ad-hoc `action`, built without saving it: an implicit one with its parameters derived from its Table, and a query
@@ -846,17 +843,15 @@
   "Throw unless every one of `rows`, new Actions with the model `cards` and `collections` they read, written by
   `writer`, satisfies these rules:
 
-  - an HTTP action passes [[actions.http-action/validate!]], which an import without the data apps feature skips,
-    and no other HTTP action has its name, ignoring case
+  - an HTTP action passes [[actions.http-action/validate!]], which keeps an unknown template only when `writer`
+    imports, and which an import without the data apps feature skips, and no other HTTP action has its name, ignoring
+    case
   - another type of action has no HTTP definition
   - an implicit Action of a model has a model Card that can hold implicit Actions
   - it fits the Collection it is in
   - an Action in a data app Collection is one a data app may hold"
   [rows cards collections writer]
-  (let [{http-actions true other-actions false} (group-by actions.http-action/http-type? rows)]
-    (run! check-no-http-definition other-actions)
-    (run! #(actions.http-action/validate! % (= :import writer)) http-actions)
-    (check-http-action-names http-actions))
+$1    (check-http-action-names http-actions))
   (doseq [{model-id :model_id, :as row} rows
           :let                          [collection (collection-of collections row)]]
     (when (and (implicit? row) model-id)
@@ -1014,16 +1009,16 @@
 (defn- check-http-updates
   "Throw unless every one of `contexts`, updates of stored Actions written by `writer`, keeps an HTTP action one and
   another type of action not one, gives another type of action no HTTP definition, and leaves an HTTP action that
-  passes [[actions.http-action/validate!]], which an import without the data apps feature skips, when it changes a
-  column that reads, with a name no other HTTP action has, ignoring case, when it sets the name or type. An archive or
-  a restore changes none of those columns, so it succeeds for a stored definition that a later rule refuses."
+  passes [[actions.http-action/validate!]] when it changes a column that reads, an unknown template kept only when
+  `writer` imports and every check skipped by an import without the data apps feature, with a name no other HTTP
+  action has, ignoring case, when it sets the name or type. An archive or a restore changes none of those columns, so
+  it succeeds for a stored definition that a later rule refuses."
   [contexts writer]
   (run! check-http-type-unchanged contexts)
   (let [{http-contexts true other-contexts false} (group-by (comp actions.http-action/http-type? :action) contexts)
         changing (fn [columns] (filter #(some (partial contains? (:changes %)) columns) http-contexts))]
     (run! (comp check-no-http-definition :changes) other-contexts)
-    (run! #(actions.http-action/validate! (:action %) (= :import writer)) (changing actions.http-action/checked-columns))
-    (check-http-action-names (mapv :action (changing [:name :type])))))
+$1    (check-http-action-names (mapv :action (changing [:name :type])))))
 
 (defn- check-action-updates
   "Throw unless every one of `contexts`, updates of stored Actions, satisfies these rules, unless `opts` has

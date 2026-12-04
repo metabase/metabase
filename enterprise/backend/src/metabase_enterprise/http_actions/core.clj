@@ -14,14 +14,21 @@
   "Throws what [[metabase-enterprise.http-actions.impl/validate!]] throws for `action`, an HTTP action about to be
   written, an import's too."
   :feature :data-apps
-  [action _import?]
-  (impl/validate! action))
+  [action import?]
+  (impl/validate! action import?))
 
-(defenterprise computed-parameters
-  "The parameters [[metabase-enterprise.http-actions.impl/computed-parameters]] computes from `http-action-map`."
+(defenterprise action-parameters
+  "The parameters [[metabase-enterprise.http-actions.impl/action-parameters]] computes for the HTTP `action`."
   :feature :data-apps
-  [http-action-map]
-  (impl/computed-parameters http-action-map))
+  [action]
+  (impl/action-parameters action))
+
+(defenterprise with-statuses
+  "`actions` with the status of each HTTP action among them, as [[metabase-enterprise.http-actions.impl/with-statuses]]
+  reads them."
+  :feature :data-apps
+  [actions]
+  (impl/with-statuses actions))
 
 (defenterprise execute!
   "Run the HTTP `action` as [[metabase-enterprise.http-actions.impl/execute!]] does."
