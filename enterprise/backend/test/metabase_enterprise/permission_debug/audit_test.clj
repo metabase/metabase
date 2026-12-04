@@ -14,7 +14,10 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.http-client :as client]
-   [toucan2.core :as t2]))
+   [metabase.util :as u]
+   [toucan2.core :as t2])
+  (:import
+   (java.sql Connection DatabaseMetaData ResultSet)))
 
 (set! *warn-on-reflection* true)
 
@@ -239,13 +242,34 @@
 (defn- last-id [model]
   (or (t2/select-one-fn :id model {:order-by [[:id :desc]]}) 0))
 
+(defn- columns-pointing-at-users
+  "Every `[table column]` of the app DB with a foreign key to `core_user`, read from the database's own metadata so that
+  a table added later is counted too."
+  []
+  (t2/with-connection [^Connection conn]
+    (let [^DatabaseMetaData md (.getMetaData conn)
+          user-table           (if (.storesUpperCaseIdentifiers md) "CORE_USER" "core_user")]
+      (with-open [^ResultSet rs (.getExportedKeys md (.getCatalog conn) (.getSchema conn) user-table)]
+        (loop [columns #{}]
+          (if (.next rs)
+            (recur (conj columns [(.getString rs "FKTABLE_NAME") (.getString rs "FKCOLUMN_NAME")]))
+            columns))))))
+
 (defn- rows-of-the-person
-  "How many rows of each table of the person's activity name `person-id`, one table per kind of write a read makes."
+  "How many rows name `person-id` through each foreign key to `core_user`, and in the query log, keyed by
+  `table.column`."
   [person-id]
-  {:view-log     (t2/count :model/ViewLog :user_id person-id)
-   :query-log    (t2/count :model/QueryExecution :executor_id person-id)
-   :recent-views (t2/count :model/RecentViews :user_id person-id)
-   :filter-value (t2/count :model/UserParameterValue :user_id person-id)})
+  (into (sorted-map)
+        (for [[table column] (conj (columns-pointing-at-users)
+                                   ;; the query log names its user with no foreign key
+                                   ["query_execution" "executor_id"])]
+          [(u/lower-case-en (str table "." column))
+           (t2/count (keyword table) (keyword column) person-id)])))
+
+(defn- changed-counts
+  "The entries of `after` whose count differs from `before`'s."
+  [before after]
+  (into (sorted-map) (remove (fn [[column row-count]] (= row-count (get before column)))) after))
 
 (deftest a-previews-reads-are-logged-under-the-admin-and-leave-nothing-for-the-person-test
   (do-with-readable-items!
@@ -255,7 +279,8 @@
              admin-tenant  (t2/select-one-fn :tenant_id :model/User :id admin-id)
              {:keys [token]} (start-preview! (admin-session-key!) {:user_id person-id})
              view-log-from (last-id :model/ViewLog)
-             query-from    (last-id :model/QueryExecution)]
+             query-from    (last-id :model/QueryExecution)
+             person-rows   (rows-of-the-person person-id)]
          (read-everything! (fn [method status endpoint & args]
                              (apply client/client method status endpoint
                                     {:request-options {:headers {"x-metabase-preview-token" token
@@ -284,17 +309,19 @@
                     (sort (map :context rows))))
              (is (= #{[admin-id admin-tenant "preview"]}
                     (into #{} (map (juxt :executor_id :tenant_id :auth_method)) rows)))))
-         (testing "nothing is left in the person's name"
-           (is (= {:view-log 0, :query-log 0, :recent-views 0, :filter-value 0}
-                  (rows-of-the-person person-id)))))))))
+         (testing "no row is added or removed in the person's name, in any table with a foreign key to the user"
+           (is (= {} (changed-counts person-rows (rows-of-the-person person-id))))))))))
 
 (deftest guard-the-same-reads-by-the-person-write-in-their-name-test
   (do-with-readable-items!
    (fn [items]
      (mt/with-user-in-groups [{person-id :id} []]
-       (read-everything! (partial client/client (session.tu/insert-session! person-id)) items)
-       (doseq [[table row-count] (rows-of-the-person person-id)]
-         (is (pos? row-count) (name table)))))))
+       (let [session-key (session.tu/insert-session! person-id)
+             person-rows (rows-of-the-person person-id)]
+         (read-everything! (partial client/client session-key) items)
+         (is (set/subset? #{"query_execution.executor_id" "recent_views.user_id" "user_parameter_value.user_id"
+                            "view_log.user_id"}
+                          (set (keys (changed-counts person-rows (rows-of-the-person person-id)))))))))))
 
 (deftest a-preview-request-is-not-counted-as-react-sdk-traffic-test
   (mt/with-prometheus-system! [_ system]
