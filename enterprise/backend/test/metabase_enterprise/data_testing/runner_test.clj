@@ -122,10 +122,16 @@
                                                          [{:type :equals :name "rows" :format :sql
                                                            :sql  (str "SELECT id, name FROM " schema ".people_summary")}]))))))))))
 
+;; Do the statements of a transform test still run after one fails in the warehouse? A transform test runs every
+;; statement in one transaction, and some databases abort that transaction on any error. Postgres recovers by setting a
+;; savepoint before each statement. A driver with no such recovery returns false in its test extensions.
+(defmethod driver/database-supports? [::driver/driver :test/transforms-testing-continues-after-error]
+  [_driver _feature _database]
+  true)
+
 (deftest run-transform-test-expectation-after-a-warehouse-error-test
   (testing "an expectation whose query fails at the warehouse does not change the result of the next one"
-    ;; Redshift rejects SAVEPOINT, so there a failed statement still aborts the rest of the run.
-    (mt/test-drivers (disj (mt/normal-drivers-with-feature :transforms/testing) :redshift)
+    (mt/test-drivers (mt/normal-drivers-with-feature :transforms/testing :test/transforms-testing-continues-after-error)
       (with-people-transform
         (fn [schema table transform]
           (let [output   (str schema ".people_summary")
