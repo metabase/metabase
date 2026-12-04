@@ -62,8 +62,8 @@ export type UseActionQueryResult<
    */
   isFetching: boolean;
   /**
-   * When the action's upstream answered with `data`, which can be before this
-   * read, since the server reuses a result too.
+   * When the request that got `data` was sent to the action's upstream, which
+   * can be before this read, since the server reuses a result too.
    */
   fetchedAt: Date | null;
   /**

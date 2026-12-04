@@ -16,8 +16,9 @@ summary: Breaking changes to the Metabase API, listed by release.
 - Actions have two new types, `http_action` and `http_action_provider`, for HTTP actions, which send a request to a
   third-party service and which data apps run. Creating, running and testing them needs the Data Apps premium feature;
   without it, those endpoints answer `402 Payment Required`.
-  - Every action that the `/api/action` endpoints return has the fields `http_action` and `http_action_provider`. They
-    are `null` except on an action of the type of the same name, where they hold its definition.
+  - Every action that the endpoints returning full actions return has the fields `http_action` and
+    `http_action_provider`; `GET /api/action/public` doesn't return them. They are `null` except on an action of the
+    type of the same name, where they hold its definition.
   - `POST /api/action` takes `{name, description, type: "http_action", http_action: {...}}` or
     `{name, description, type: "http_action_provider", http_action_provider: {...}}`. Only superusers create HTTP
     actions. The name starts with a letter, holds only letters, digits and underscores, and no other HTTP action has
@@ -41,15 +42,20 @@ summary: Breaking changes to the Metabase API, listed by release.
     SSO or the identity origins aren't set up, or `broken` when its template is unknown or doesn't resolve, or its definition was stored unchecked, by an
     import without the data apps feature, and doesn't pass the checks. `reasons` say what is missing or wrong.
   - `POST /api/action/:id/execute` runs an HTTP action only for a data app that lists it in its `allowed_actions`,
-    called by a user who can open the app, and answers `403` with the `error-code` `not-allowed` otherwise. Success is
+    called by a user who can open the app, or for a data app's dev preview that a superuser's API key authenticates
+    and that names the action by its entity id, with no list. It answers `403` with the `error-code` `not-allowed`
+    otherwise. The header `X-Metabase-Request-Id` is the call's idempotency key, which an action's request can send
+    with `{{request.id}}`: the server uses it, per user, only when it is a UUID, and makes a new id for any other
+    value and for a call without the header, as it does for a dev preview's call. Success is
     a `200` whose body holds only the result fields the action declares. An error's body is
     `{message, error-code, upstream-status?, errors?}`. The codes are `action-missing` (`404`) for an action the app
-    lists that is archived or no longer exists, `invalid-parameters` (`400`, with `errors` by parameter),
+    lists, or the dev preview names, that is archived, no longer exists or has no HTTP type, `invalid-parameters` (`400`, with `errors` by parameter),
     `not-configured` and `host-not-allowed` (`400`),
     `upstream-rejected` (`400`), `upstream-unavailable`, `upstream-response-too-large` and
     `upstream-invalid-response` (`502`), `upstream-timeout` (`504`), and `too-many-requests` (`429`, with
     `Retry-After`). A `429` answers a user who runs HTTP actions more than 120 times a minute, or whose calls that
-    reach the third-party service, the ones not answered from a stored result, pass 60 a minute. It also answers a
+    reach the third-party service, the ones not answered from a stored result, pass 60 a minute, each counted on
+    each Metabase node on its own, so a refused caller can call again after each `Retry-After` delay. It also answers a
     call that reached the service when the service answered `429`: then it has `upstream-status` and the service's
     `Retry-After`, at most 300 seconds, or 30 when it sent none. For that long, every call of the action, by any
     user, that the same Metabase node gets is answered `429` with the seconds left in `Retry-After`, and isn't sent.

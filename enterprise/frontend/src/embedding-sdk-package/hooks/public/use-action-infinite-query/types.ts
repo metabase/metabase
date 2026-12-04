@@ -88,10 +88,10 @@ export type UseActionInfiniteQueryResult<
    */
   error: ActionExecuteError | null;
   /**
-   * When the upstream answered with the oldest of `pages`. The server reuses
-   * results, so a later page can be older than one read before it, and an
-   * item that moved between pages can show twice, or not at all, until the
-   * TTL ends.
+   * When the request that got the oldest of `pages` was sent to the
+   * upstream. The server reuses results, so a later page can be older than
+   * one read before it, and an item that moved between pages can show twice,
+   * or not at all, until the TTL ends.
    */
   fetchedAt: Date | null;
   /**
