@@ -215,19 +215,21 @@
             (is (= transforms (t2/select-fn-set :source_database_id :model/Transform)))
             (is (= 2 (t2/count :model/PythonLibrary)))))))))
 
-(deftest baseline-imports-over-local-tag-of-same-name-test
+(deftest baseline-import-over-local-tag-of-same-name-fails-test
   (search.tu/with-index-disabled
     (mt/with-empty-h2-app-db!
-      (let [local-id (t2/insert-returning-pk! :model/TransformTag {:name "nightly-refresh"})
-            names    #(t2/select-fn-vec :name :model/TransformTag :name [:like "nightly-refresh%"] {:order-by [:id]})]
+      (let [local-id (t2/insert-returning-pk! :model/TransformTag {:name "nightly-refresh"})]
         (mt/with-dynamic-fn-redefs [search/reindex! (constantly nil)]
-          (load/load-metabase! (ingest/ingest-yaml source-dir))
-          (testing "the incoming tag takes a free name and the local one keeps its own"
-            (is (= ["nightly-refresh" "nightly-refresh (2)"] (names)))
-            (is (= "nightly-refresh" (t2/select-one-fn :name :model/TransformTag :id local-id))))
-          (testing "importing the same files again keeps the name the tag got"
-            (load/load-metabase! (ingest/ingest-yaml source-dir))
-            (is (= ["nightly-refresh" "nightly-refresh (2)"] (names)))))))))
+          (testing "the import of a tag named like a local tag fails, naming the tag, and writes nothing"
+            (let [error (try
+                          (load/load-metabase! (ingest/ingest-yaml source-dir))
+                          nil
+                          (catch clojure.lang.ExceptionInfo e
+                            (some #(when-let [status-code (:status-code (ex-data %))] [status-code (ex-message %)])
+                                  (take-while some? (iterate ex-cause e)))))]
+              (is (= [400 "A tag with the name 'nightly-refresh' already exists."] error)))
+            (is (= [local-id] (t2/select-pks-vec :model/TransformTag :name [:like "nightly-refresh%"])))
+            (is (zero? (t2/count :model/Transform)))))))))
 
 (defn- update-baseline!
   "Run this if you've examined the output of [[directory-comparison-test]], and are happy to accept the changes."

@@ -307,6 +307,16 @@
    [:use_verified_content {:optional true} [:maybe :boolean]]
    [:collection_id        {:optional true} [:maybe ::lib.schema.id/collection]]])
 
+(mr/def ::metabot.create
+  "What creating a Metabot takes: its name, and optionally its description, entity id, Collection and whether it uses
+  only verified content."
+  [:map {:closed true}
+   [:name                 :string]
+   [:description          {:optional true} [:maybe :string]]
+   [:entity_id            {:optional true} [:maybe :string]]
+   [:use_verified_content {:optional true} [:maybe :boolean]]
+   [:collection_id        {:optional true} [:maybe ::lib.schema.id/collection]]])
+
 (mr/def ::metabot-conversation
   "A MetabotConversation as selected from the app DB: every column of `:metabot_conversation`."
   [:merge
