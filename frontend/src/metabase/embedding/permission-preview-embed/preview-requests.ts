@@ -37,11 +37,12 @@ export const addPreviewTokenHeader: OnBeforeRequestHandler = async () =>
   previewToken ? { headers: { [TOKEN_HEADER]: previewToken } } : undefined;
 
 /**
- * Sends every `fetch` of this document without cookies, so a request only ever
- * runs as the person, and tells `onWriteRefused` about each write the server
- * refuses because a preview is read-only, except the one that logs a recent
- * item, which the person never asked for. Also tells `onItemMissing` about
- * items that don't exist. Returns a function that undoes it.
+ * Sends every `fetch` of this document without cookies, so API requests run
+ * as the person. A request that isn't a `fetch`, such as a plain image, still
+ * sends the admin's cookie. Also tells `onWriteRefused` about each write the
+ * server refuses because a preview is read-only, except the one that logs a
+ * recent item, which the person never asked for. Also tells `onItemMissing`
+ * about items that don't exist. Returns a function that undoes it.
  */
 export function installPreviewFetch({
   onWriteRefused,
