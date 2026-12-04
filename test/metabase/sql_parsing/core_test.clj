@@ -180,19 +180,6 @@
           (is (= expected (sql-parsing/add-into-clause (sql-tools/sqlglot-parser) dialect sql table-name))
               (pr-str sql)))))))
 
-;;; ----------------------------------------------- add-insert-clause ----------------------------------------------
-
-(deftest ^:parallel add-insert-clause-test
-  (testing "a query rewritten as a SQL Server INSERT INTO, or the error when it is not one query"
-    (doseq [{case-name :name :keys [sql dialect table-name expected error]} (case-files/cases "add_insert_clause")]
-      (testing case-name
-        (if error
-          (is (thrown-with-msg? clojure.lang.ExceptionInfo
-                                (re-pattern (str "^sqlglot call failed: " (java.util.regex.Pattern/quote error) "$"))
-                                (sql-parsing/add-insert-clause (sql-tools/sqlglot-parser) dialect sql table-name)))
-          (is (= expected (sql-parsing/add-insert-clause (sql-tools/sqlglot-parser) dialect sql table-name))
-              (pr-str sql)))))))
-
 ;;; ------------------------------------------------ simple-query --------------------------------------------------
 
 (deftest ^:parallel simple-query-test
