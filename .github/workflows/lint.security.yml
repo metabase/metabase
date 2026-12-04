@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   codeql:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 30
     env:
       # disables overlay DB cache
@@ -47,7 +47,7 @@ jobs:
           - edition: oss
             repo: metabase/metabase-head
             tag: latest
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     name: Run Trivy for (${{ matrix.edition }})
     steps:
       - uses: actions/checkout@v7
@@ -72,7 +72,7 @@ jobs:
   # Generate pom.xml files for all Maven projects
   snyk-generate-poms:
     name: Generate pom.xml files
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -91,7 +91,7 @@ jobs:
   # Yarn/NPM projects that don't need pom files
   snyk-frontend-projects:
     name: ${{ matrix.project.name }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     strategy:
       matrix:
@@ -146,7 +146,7 @@ jobs:
   snyk-maven-projects:
     needs: snyk-generate-poms
     name: ${{ matrix.project.name }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     strategy:
       matrix:
@@ -221,7 +221,7 @@ jobs:
   notify:
     needs: [codeql, trivy, snyk-frontend-projects, snyk-maven-projects]
     if: ${{ failure() && github.repository == 'metabase/metabase' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7

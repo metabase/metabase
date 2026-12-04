@@ -32,7 +32,7 @@ jobs:
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
       || contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -60,7 +60,7 @@ jobs:
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
       || contains(fromJSON(needs.gate.outputs.matched), 'ui_package') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -84,7 +84,7 @@ jobs:
   fe-tests-unit:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -156,7 +156,7 @@ jobs:
     if: >-
       ${{ github.event_name == 'push'
       && contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -200,7 +200,7 @@ jobs:
   fe-tests-timezones:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -213,7 +213,7 @@ jobs:
   fe-tests-ci-scripts:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'ci_scripts') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -229,7 +229,7 @@ jobs:
   fe-custom-viz:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'custom_viz_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     defaults:
       run:

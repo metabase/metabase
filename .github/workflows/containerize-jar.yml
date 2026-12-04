@@ -15,6 +15,11 @@ on:
       repo:
         description: Repository name the image is pushed to, e.g. "metabase-enterprise".
         type: string
+      runner:
+        description: Runner for the default-runner jobs. Empty selects by event partition.
+        type: string
+        required: false
+        default: ''
       tag:
         description:  Image tag, e.g. v1.87.2.
         type: string
@@ -74,7 +79,7 @@ on:
 jobs:
   containerize:
     name: containerize (${{ inputs.edition }})
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner || (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     outputs:
       full_image: ${{ steps.image.outputs.full_image }}
@@ -180,7 +185,7 @@ jobs:
       inputs.release &&
       inputs.registry != 'ecr'
     name: verify-docker-pull-amd64 (${{ inputs.edition }})
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ inputs.runner || (github.event_name == 'pull_request' && startsWith(github.base_ref, 'release-') && (vars.RUNNER_KEY_PR_RELEASE || vars.DEFAULT_RUNNER_KEY)) || (github.event_name == 'pull_request' && !startsWith(github.base_ref, 'release-') && vars.RUNNER_KEY_PR_MASTER) || (github.event_name == 'push' && github.ref == 'refs/heads/master' && vars.RUNNER_KEY_PUSH_MASTER) || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-') && vars.RUNNER_KEY_PUSH_RELEASE) || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     steps:
     - name: Login to Docker Hub

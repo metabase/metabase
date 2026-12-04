@@ -58,7 +58,7 @@ concurrency:
 jobs:
   bump-version:
     name: Bump SDK version and open review PR
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.RUNNER_KEY_RELEASE || vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 10
     permissions:
       contents: write
