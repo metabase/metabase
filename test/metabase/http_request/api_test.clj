@@ -135,9 +135,9 @@
                 created))
         (is (=? {:value "https://crm.example.com"} (listed :crowberto "http-request/env" "crm_base_url")))
         (is (= {"crm_base_url" "https://crm.example.com"} (http-request/env-values ["crm_base_url"]))))
-      (testing "a second value with the same name is refused"
-        (is (= "An env value named crm_base_url already exists."
-               (mt/user-http-request :crowberto :post 400 "http-request/env" {:name "crm_base_url" :value "x"}))))
+      (testing "a second value with the same name, in any case, is refused"
+        (is (= "An env value named CRM_BASE_URL already exists."
+               (mt/user-http-request :crowberto :post 400 "http-request/env" {:name "CRM_BASE_URL" :value "x"}))))
       (testing "an update replaces the value, also with an empty one"
         (is (=? {:value "https://staging.example.com"}
                 (mt/user-http-request :crowberto :put 200 path {:value "https://staging.example.com"})))
@@ -178,29 +178,19 @@
    [:put    (str "http-request/env/" env-id)          {:value "https://other.example.com"}]
    [:delete (str "http-request/env/" env-id)          nil]])
 
-(deftest non-admin-refused-test
+(deftest routes-refused-test
   (mt/with-temp [:model/HttpRequestSecret {secret-id :id} {:name          "crm_api_token"
                                                            :value         "token-123"
                                                            :allowed_hosts ["https://api.example.com"]}
                  :model/HttpRequestEnv    {env-id :id}    {:name "crm_base_url" :value "https://crm.example.com"}]
-    (doseq [[method path body] (routes secret-id env-id)]
+    (doseq [[method path body] (routes secret-id env-id)
+            :let [refused (fn [user & request-options]
+                            (apply mt/user-http-request user method 403 path
+                                   (concat request-options (some-> body vector))))]]
       (testing (str method " " path)
-        (is (= "You don't have permissions to do that."
-               (if body
-                 (mt/user-http-request :rasta method 403 path body)
-                 (mt/user-http-request :rasta method 403 path))))))
-    (is (= "token-123" (stored-value "crm_api_token")))))
-
-(deftest data-app-scope-refused-test
-  (mt/with-temp [:model/HttpRequestSecret {secret-id :id} {:name          "crm_api_token"
-                                                           :value         "token-123"
-                                                           :allowed_hosts ["https://api.example.com"]}
-                 :model/HttpRequestEnv    {env-id :id}    {:name "crm_base_url" :value "https://crm.example.com"}]
-    (let [as-data-app {:request-options {:headers {"x-metabase-client" "data-app"}}}]
-      (doseq [[method path body] (routes secret-id env-id)]
-        (testing (str method " " path)
+        (testing "for a non-admin"
+          (is (= "You don't have permissions to do that." (refused :rasta))))
+        (testing "for a data app's request, even an admin's"
           (is (= "scope_not_permitted"
-                 (:error (if body
-                           (mt/user-http-request :crowberto method 403 path as-data-app body)
-                           (mt/user-http-request :crowberto method 403 path as-data-app))))))))
+                 (:error (refused :crowberto {:request-options {:headers {"x-metabase-client" "data-app"}}})))))))
     (is (= "token-123" (stored-value "crm_api_token")))))

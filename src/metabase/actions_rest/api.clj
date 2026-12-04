@@ -11,6 +11,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.data-apps.core :as data-apps]
    [metabase.eid-translation.core :as eid-translation]
+   [metabase.global-system.system :as system]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -25,15 +26,29 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- new-http-action-throttle
+(defn new-http-action-throttle
   "A throttle of at most 60 calls of HTTP actions per user in any minute, as each can hold a request thread for up to
   its timeout."
   []
   (throttle/make-throttler :user-id :attempts-threshold 60 :attempt-ttl-ms 60000))
 
 (def ^:private http-action-throttle
-  "The [[new-http-action-throttle]] of this process."
-  (new-http-action-throttle))
+  (system/mutable-component-handle ::http-action-throttle new-http-action-throttle))
+
+(defn http-action-throttle-handle
+  "The [[metabase.global-system.mutable-component/MutableComponentHandle]] for the throttle on calls of HTTP actions, a
+  [[new-http-action-throttle]]."
+  []
+  http-action-throttle)
+
+(defn- check-http-action-admin-request
+  "Throws a 403 unless the current user is a superuser and `request` isn't a data app's, whose code would see what an
+  admin-only HTTP action endpoint answers, and a 402 without the feature HTTP actions need."
+  [request]
+  (api/check-superuser)
+  (when (data-apps/data-app-request? request)
+    (api/throw-403))
+  (actions/check-enabled))
 
 (api.macros/defendpoint :get "/" :- [:sequential ::actions.schema/action]
   "Returns the actions the current user can read, unarchived unless `?archived=true`. Pass optional
@@ -260,7 +275,7 @@
   (let [grant     (data-apps/http-action-grant request action)
         _         (api/check-404 (not (:archived action)))
         throttled (try
-                    (throttle/check http-action-throttle api/*current-user-id*)
+                    (throttle/check @http-action-throttle api/*current-user-id*)
                     nil
                     (catch ExceptionInfo e
                       e))]
@@ -320,10 +335,7 @@
        [:action     {:optional true} [:maybe ::actions.schema/http-action.draft]]
        [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]
    request]
-  (api/check-superuser)
-  (when (data-apps/data-app-request? request)
-    (api/throw-403))
-  (actions/check-enabled)
+  (check-http-action-admin-request request)
   (api/check-400 (= 1 (count (keep identity [action_id action]))) (tru "Give either action_id or action."))
   (let [action (if action_id
                  (api/check-404 (actions/select-action :id action_id :archived false))

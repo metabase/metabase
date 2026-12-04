@@ -2,19 +2,19 @@
   (:require
    [metabase.actions-rest.api :as actions-rest.api]
    [metabase.actions.core :as actions]
+   [metabase.global-system.mutable-component :as mc]
+   [metabase.http-request.test-util :as http-request.tu]
    [metabase.test :as mt]
-   [metabase.util.json :as json]
-   [ring.adapter.jetty :as jetty])
+   [metabase.util.json :as json])
   (:import
-   (org.eclipse.jetty.server Server)))
+   (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
 
 (defn do-with-fresh-http-action-throttle!
   "Call `thunk` with a new throttle on calls of HTTP actions, so the calls of earlier tests in the JVM don't count."
   [thunk]
-  (with-redefs [actions-rest.api/http-action-throttle (#'actions-rest.api/new-http-action-throttle)]
-    (thunk)))
+  (mc/binding (actions-rest.api/http-action-throttle-handle) (actions-rest.api/new-http-action-throttle) thunk))
 
 (defn request-discount
   "An HTTP action modelled on the test backend's `actions/request_discount.yaml`, with a hidden parameter, and a name no
@@ -49,40 +49,65 @@
   [status body]
   {:status status :headers {"Content-Type" "application/json"} :body (json/encode body)})
 
-(defn do-with-server
-  "Calls `f` with the base URL of a local server that answers with `handler`, and an atom of the requests it got."
-  [handler f]
-  (let [requests       (atom [])
-        ^Server server (jetty/run-jetty (fn [req]
-                                          (swap! requests conj (update req :body slurp))
-                                          (handler req))
-                                        {:port 0 :join? false})]
-    (try
-      (f (str "http://localhost:" (.. server getURI getPort)) requests)
-      (finally
-        (.stop server)))))
+(defn approved
+  "The upstream's answer to a [[request-discount]]: created, with a field that isn't declared and a header, both of
+  which echo the token."
+  [_request]
+  (-> (json-response 201 {:id "req-1" :status "approved" :token "token-123"})
+      (assoc-in [:headers "X-Echo"] "token-123")))
+
+(defn create!
+  "Create `action` through the API as an admin, expecting `status`, 200 by default."
+  ([action]
+   (create! action 200))
+  ([action status]
+   (mt/user-http-request :crowberto :post status "action" action)))
+
+(def app-grant
+  "The grant a data app gives."
+  {:http-grant :data-app :data-app {:id 1 :slug "crm" :entity_id "app_entity_id_00000000"}})
+
+(defn execute!
+  "Run `action` with `params` and `opts` as `user`."
+  [user action params opts]
+  (mt/with-test-user user
+    (actions/execute-action! action params opts)))
+
+(defn thrown
+  "The ex-data of what `thunk` throws, with its `:message`, or nil when it returns."
+  [thunk]
+  (try
+    (thunk)
+    nil
+    (catch ExceptionInfo e
+      (assoc (ex-data e) :message (ex-message e)))))
 
 (defn do-with-http-setup!
   "Calls `f` with the base URL of a local server answering with `handler` and an atom of the requests it got, the
-  server being reachable, `crm_base_url` its URL and `crm_api_token` a secret bound to it, unless `opts` say
-  `:secret? false`. The calls of HTTP actions that earlier tests made don't count toward the throttle."
-  [handler {:keys [secret?] :or {secret? true}} f]
+  server being reachable and the calls of HTTP actions that earlier tests made not counting toward the throttle. The
+  env value `:env-name` holds the server's URL followed by `:env-path`, and the secret `:secret-name` holds
+  `:secret-value`, bound to the server; the defaults are those [[request-discount]] uses."
+  [handler {:keys [env-name env-path secret-name secret-value]
+            :or   {env-name     "crm_base_url"
+                   env-path     ""
+                   secret-name  "crm_api_token"
+                   secret-value "token-123"}} f]
   (do-with-fresh-http-action-throttle!
    (fn []
      (mt/with-premium-features #{:data-apps}
        (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "allow-all"]
-         (do-with-server
+         (http-request.tu/do-with-server
           handler
           (fn [base-url requests]
-            (mt/with-temp [:model/HttpRequestEnv    _ {:name "crm_base_url" :value base-url}
-                           :model/HttpRequestSecret _ {:name          (if secret? "crm_api_token" "other_token")
-                                                       :value         "token-123"
+            (mt/with-temp [:model/HttpRequestEnv    _ {:name env-name :value (str base-url env-path)}
+                           :model/HttpRequestSecret _ {:name          secret-name
+                                                       :value         secret-value
                                                        :allowed_hosts [base-url]}]
               (f base-url requests)))))))))
 
 (defn do-with-http-action!
   "Calls `f` with `action`, saved, and an atom of the requests a local server answering with `handler` got, set up as
-  [[do-with-http-setup!]] says."
+  [[do-with-http-setup!]] says with `opts`."
   ([action handler f]
    (do-with-http-action! action handler {} f))
   ([action handler opts f]
@@ -90,5 +115,5 @@
     handler opts
     (fn [_base-url requests]
       (mt/with-model-cleanup [:model/Action]
-        (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 "action" action)]
+        (let [{:keys [id]} (create! action)]
           (f (actions/select-action :id id) requests)))))))

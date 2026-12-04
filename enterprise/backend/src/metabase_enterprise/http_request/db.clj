@@ -3,6 +3,7 @@
   (:require
    [metabase.app-db.core :as mdb]
    [metabase-enterprise.http-request.schema :as http-request.schema]
+   [metabase.users.schema]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -48,3 +49,9 @@
   "The id and name of each HttpRequestEnv whose lower-cased name is one of `lower-names`."
   [lower-names :- [:sequential :string]]
   (mdb/select-batched #(t2/select [:model/HttpRequestEnv :id :name] {:where [:in [:lower :name] %]}) lower-names))
+
+(mu/defn hydrate-creators :- [:sequential [:map [:creator {:optional true} [:maybe :metabase.users.schema/user]]]]
+  "`rows`, HttpRequestSecrets or HttpRequestEnvs, each with the User who created it as `:creator`, read for all of them
+  at once."
+  [rows :- [:sequential [:or ::http-request.schema/secret ::http-request.schema/env]]]
+  (t2/hydrate rows :creator))

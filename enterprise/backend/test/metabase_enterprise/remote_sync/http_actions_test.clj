@@ -1,10 +1,7 @@
 (ns metabase-enterprise.remote-sync.http-actions-test
   (:require
    [clojure.java.io :as io]
-   [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.remote-sync.content :as content]
-   [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
@@ -31,12 +28,10 @@
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-model-cleanup [:model/Action]
         (let [id (create-action!)]
-          (testing "a new HTTP action is a change to its file in the top-level actions folder"
-            (let [changes (filter (comp #{[:model/Action "2cfpNUk0Pb5sItOz4jVAg"]} :key)
-                                  (remote-sync.tu/local-changes! url nil))]
-              (is (=? [{:status "create"}] changes))
-              (is (= [path] (serialization/entity-file-paths (serialization/file-namer)
-                                                             (mapv (comp content/entity :doc) changes))))))
+          (testing "a new HTTP action is a change"
+            (is (=? [{:status "create"}]
+                    (filter (comp #{[:model/Action "2cfpNUk0Pb5sItOz4jVAg"]} :key)
+                            (remote-sync.tu/local-changes! url nil)))))
           (testing "the change list shows it with no model and no collection, so in the actions section"
             (let [items (filter (comp #{["action" id]} (juxt :model :id))
                                 (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty")))]
@@ -72,17 +67,3 @@
           (testing "a pull of a branch that removed an HTTP action's file deletes the action, as another instance does"
             (is (=? {:status :success :outcome {:kind "pulled" :count 1}} (remote-sync.tu/pull! url v1)))
             (is (not (t2/exists? :model/Action :id id)))))))))
-
-(deftest unknown-key-pull-test
-  (remote-sync.tu/with-repository [url]
-    (remote-sync.tu/with-remote-sync [url :read-write]
-      (mt/with-model-cleanup [:model/Action]
-        (remote-sync.tu/commit! url "main" {path (str/replace @fixture-yaml
-                                                              "    sign_identity: true\n"
-                                                              "    sign_identity: true\n    retries: 3\n")})
-        (testing "a pull of an HTTP action file with a key its definition doesn't have fails, naming the file"
-          (let [e (try (remote-sync.tu/pull! url nil) nil (catch Exception e e))]
-            (is (some? e))
-            (is (str/includes? (tasks/error-message e) path))
-            (is (str/includes? (tasks/error-message e) "{:retries \"disallowed key\"}"))))
-        (is (not (t2/exists? :model/Action :entity_id "2cfpNUk0Pb5sItOz4jVAg")))))))

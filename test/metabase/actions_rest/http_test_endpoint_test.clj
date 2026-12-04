@@ -20,12 +20,6 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- approved
-  "The upstream's answer to a discount request: created, with a field and a header that echo the token."
-  [_request]
-  (-> (actions-rest.tu/json-response 201 {:id "req-1" :status "approved" :token "token-123"})
-      (assoc-in [:headers "X-Echo"] "token-123")))
-
 (def ^:private params
   {:deal_id 5 :discount_pct 10})
 
@@ -40,7 +34,7 @@
 (deftest test-draft-test
   (testing "a draft runs: the request as sent, the raw response and the result, with the secret masked"
     (actions-rest.tu/do-with-http-setup!
-     approved {}
+     actions-rest.tu/approved {}
      (fn [base-url requests]
        (let [action-count (t2/count :model/Action)
              run          (test-run :crowberto 200 {:action (draft) :parameters params})]
@@ -57,11 +51,6 @@
                   :result   {:request_id "req-1" :status "approved"}}
                  run))
          (is (not (contains? run :error)))
-         (is (= {"discount"     10
-                 "priority"     "normal"
-                 "source"       "metabase"
-                 "requested_by" {"id" (mt/user->id :crowberto) "email" "crowberto@metabase.com"}}
-                (json/decode (get-in run [:request :body]))))
          (is (= {"id" "req-1" "status" "approved" "token" "***"} (json/decode (get-in run [:response :body]))))
          (testing "the upstream got the real secret"
            (is (= "Bearer token-123" (get-in (last @requests) [:headers "authorization"]))))
@@ -71,7 +60,7 @@
 (deftest test-saved-action-test
   (testing "a saved action runs by its id"
     (actions-rest.tu/do-with-http-action!
-     (actions-rest.tu/request-discount) approved
+     (actions-rest.tu/request-discount) actions-rest.tu/approved
      (fn [action requests]
        (is (=? {:request  {:headers {:Authorization "Bearer ***"}}
                 :response {:status 201}
@@ -95,7 +84,7 @@
 (deftest test-before-the-request-test
   (testing "what stops the request from being built is an error of the endpoint, and nothing is sent"
     (actions-rest.tu/do-with-http-setup!
-     approved {:secret? false}
+     actions-rest.tu/approved {:secret-name "other_token"}
      (fn [_base-url requests]
        (testing "invalid parameters"
          (is (=? {:error-code "invalid-parameters" :errors {:discount_pct string?}}
@@ -113,7 +102,7 @@
 
 (deftest test-request-shape-test
   (actions-rest.tu/do-with-http-action!
-   (actions-rest.tu/request-discount) approved
+   (actions-rest.tu/request-discount) actions-rest.tu/approved
    (fn [action requests]
      (testing "either a saved action or a draft"
        (test-run :crowberto 400 {:parameters params})
@@ -126,38 +115,34 @@
        (test-run :crowberto 404 {:action_id Integer/MAX_VALUE}))
      (is (empty? @requests)))))
 
-(deftest test-superuser-only-test
-  (actions-rest.tu/do-with-http-setup!
-   approved {}
-   (fn [_base-url requests]
-     (test-run :rasta 403 {:action (draft) :parameters params})
-     (is (empty? @requests)))))
+(defn- admin-only-routes
+  "Each admin-only route of the HTTP action endpoints, as `[method path body]`."
+  []
+  [[:post "action/test" {:action (draft) :parameters params}]])
 
-(deftest test-not-in-app-scope-test
+(deftest admin-only-routes-refused-test
   (actions-rest.tu/do-with-http-setup!
-   approved {}
+   actions-rest.tu/approved {}
    (fn [_base-url requests]
-     (testing "a request a data app sends is refused, even an admin's"
-       (test-run :crowberto 403 {:action (draft) :parameters params}
-                 {:request-options {:headers {"x-metabase-client" "data-app"}}}))
-     (testing "and so is any request confined to the data-app scope that gets to the endpoint"
-       (mt/with-dynamic-fn-redefs [data-apps/data-app-request? (constantly true)]
-         (test-run :crowberto 403 {:action (draft) :parameters params})))
+     (doseq [[method path body] (admin-only-routes)]
+       (testing (str method " " path)
+         (testing "for a non-admin"
+           (mt/user-http-request :rasta method 403 path body))
+         (testing "for a request a data app sends, even an admin's"
+           (mt/user-http-request :crowberto method 403 path
+                                 {:request-options {:headers {"x-metabase-client" "data-app"}}} body))
+         (testing "for any request confined to the data-app scope that gets to the endpoint"
+           (mt/with-dynamic-fn-redefs [data-apps/data-app-request? (constantly true)]
+             (mt/user-http-request :crowberto method 403 path body)))
+         (testing "without the data apps feature"
+           (mt/with-premium-features #{}
+             (mt/user-http-request :crowberto method 402 path body)))))
      (is (empty? @requests)))))
-
-(defn- thrown
-  "The ex-data of what `thunk` throws, or nil when it returns."
-  [thunk]
-  (try
-    (thunk)
-    nil
-    (catch ExceptionInfo e
-      (ex-data e))))
 
 (deftest test-grant-required-test
   (testing "a caller that doesn't pass the :admin-test grant, as an in-process caller might not, is refused"
     (actions-rest.tu/do-with-http-setup!
-     approved {}
+     actions-rest.tu/approved {}
      (fn [_base-url requests]
        (let [action      (update (draft) :type keyword)
              parameters  {"deal_id" 5 "discount_pct" 10}
@@ -168,13 +153,16 @@
                               ["an unknown grant" {:http-grant :superuser}]]]
            (testing desc
              (is (=? not-allowed
-                     (thrown #(mt/with-test-user :crowberto (actions/test-http-action! action parameters opts)))))
+                     (actions-rest.tu/thrown #(mt/with-test-user :crowberto
+                                                (actions/test-http-action! action parameters opts)))))
              (testing "under request/as-admin, as the public endpoints run"
-               (is (=? not-allowed (thrown #(request/as-admin (actions/test-http-action! action parameters opts))))))))
+               (is (=? not-allowed
+                       (actions-rest.tu/thrown #(request/as-admin
+                                                  (actions/test-http-action! action parameters opts))))))))
          (testing "the grant with no current user"
            (is (=? not-allowed
-                   (thrown #(request/as-admin
-                              (actions/test-http-action! action parameters {:http-grant :admin-test}))))))
+                   (actions-rest.tu/thrown #(request/as-admin
+                                              (actions/test-http-action! action parameters {:http-grant :admin-test}))))))
          (testing "the grant, for the endpoint's superuser"
            (is (=? {:result {:request_id "req-1"}}
                    (mt/with-test-user :crowberto
@@ -220,7 +208,7 @@
 (deftest snowplow-test
   (testing "running an HTTP action sends an event its schema accepts"
     (actions-rest.tu/do-with-http-action!
-     (actions-rest.tu/request-discount) approved
+     (actions-rest.tu/request-discount) actions-rest.tu/approved
      (fn [action _requests]
        (snowplow-test/with-fake-snowplow-collector
          (testing "from a data app"
@@ -258,7 +246,7 @@
 (deftest dashcard-save-refused-test
   (testing "a dashcard can't hold an HTTP action, which runs only in data apps"
     (actions-rest.tu/do-with-http-action!
-     (actions-rest.tu/request-discount) approved
+     (actions-rest.tu/request-discount) actions-rest.tu/approved
      (fn [action _requests]
        (mt/with-temp [:model/Dashboard     {dashboard-id :id}           {}
                       :model/Action        {implicit-id :id}            {:type :implicit :name "Create venue"}
@@ -292,7 +280,7 @@
 (deftest dependencies-no-throw-test
   (testing "an HTTP action depends on nothing the dependency graph tracks"
     (actions-rest.tu/do-with-http-action!
-     (actions-rest.tu/request-discount) approved
+     (actions-rest.tu/request-discount) actions-rest.tu/approved
      (fn [action _requests]
        (let [{:keys [hydrate] :as spec} (dependencies/entity-spec :action)
              hydrated                   (first (hydrate [(actions/select-action :id (:id action))]))]

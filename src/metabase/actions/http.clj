@@ -13,6 +13,7 @@
    [metabase.http-request.core :as http-request]
    [metabase.premium-features.core :as premium-features]
    [metabase.util :as u]
+   [metabase.util.humanization :as u.humanization]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -49,15 +50,11 @@
    "date"     :date/single
    "datetime" :date/single})
 
-(defn- titleize
-  "`slug` as a label: `deal_id` -> `Deal Id`."
-  [slug]
-  (str/join " " (map u/capitalize-first-char (str/split slug #"_+"))))
-
 (defn computed-parameters
   "The parameters of an Action with the `http_action` definition `http-action-map`, in the shape of the `:parameters` of
   every Action: one for each typed parameter that isn't hidden, whose id is its slug, whose name defaults to the slug
-  as a label, and whose type is the Metabase parameter type of its own, an enum taking its values from a static list."
+  humanized as a native query's template tag is (`deal_id` -> `Deal ID`), and whose type is the Metabase parameter
+  type of its own, an enum taking its values from a static list."
   [{:keys [parameters]}]
   (into []
         (comp (remove :hidden)
@@ -65,7 +62,7 @@
                      (let [param-type (u/qualified-name param-type)]
                        (cond-> {:id       slug
                                 :slug     slug
-                                :name     (or param-name (titleize slug))
+                                :name     (or param-name (u.humanization/name->human-readable-name :simple slug))
                                 :type     (parameter-types param-type)
                                 :target   [:variable [:template-tag slug]]
                                 :required (boolean required)}
