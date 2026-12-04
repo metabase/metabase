@@ -247,6 +247,32 @@ export function setupCollectionItemsEndpoint({
   );
 }
 
+/**
+ * Serves `GET /api/collection/:id/items` and its `metadata` for every
+ * collection, from the items that `getItems` returns for the collection when
+ * the request arrives. Thus a write that moves an item shows in the next
+ * request. It filters and paginates the items like
+ * `setupCollectionItemsEndpoint`.
+ */
+export function setupCollectionItemsByIdEndpoints(
+  getItems: (collectionId: CollectionId) => CollectionItem[],
+) {
+  const getCollectionId = (id: string | undefined): CollectionId =>
+    id === "root" ? "root" : Number(id);
+  fetchMock.get("express:/api/collection/:id/items", (call) =>
+    handleCollectionItemsResponse({
+      call,
+      collectionItems: getItems(getCollectionId(call.expressParams?.id)),
+    }),
+  );
+  fetchMock.get("express:/api/collection/:id/items/metadata", (call) =>
+    collectionItemsMetadata(
+      call,
+      getItems(getCollectionId(call.expressParams?.id)),
+    ),
+  );
+}
+
 export function setupTenantCollectionItemsEndpoint({
   collection,
   collectionItems = [],
