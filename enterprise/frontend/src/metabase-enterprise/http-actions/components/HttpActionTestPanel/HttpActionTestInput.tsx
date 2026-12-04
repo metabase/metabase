@@ -99,7 +99,7 @@ export function HttpActionTestInput({
       {...fieldProps}
       type={parameter.type}
       values={parameter.values}
-      value={value}
+      value={Array.isArray(value) ? undefined : value}
       placeholder={parameter.type === "boolean" ? t`Not set` : undefined}
       error={error}
       disabled={false}

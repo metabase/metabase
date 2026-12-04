@@ -274,10 +274,6 @@ function getParameterErrorsAt(
     parameter.type === "list" && parameter.default !== undefined
       ? getListValueError(parameter.items.type, parameter.default)
       : undefined;
-  const notNumberFields = [
-    ...getNotNumberFields(parameter),
-    ...getNotNumberFields(items ?? {}).map((field) => `items.${field}`),
-  ];
   return {
     ...(isHiddenWithoutDefault
       ? { [key]: t`A hidden parameter needs a default.` }
@@ -292,10 +288,9 @@ function getParameterErrorsAt(
       ? { [`${key}.default`]: listDefaultMessage }
       : {}),
     ...Object.fromEntries(
-      notNumberFields.map((field): [string, string] => [
-        `${key}.${field}`,
-        t`Enter a number.`,
-      ]),
+      getParameterNotNumberFields(parameter, items).map(
+        (field): [string, string] => [`${key}.${field}`, t`Enter a number.`],
+      ),
     ),
   };
 }
@@ -307,6 +302,17 @@ export function getNotNumberFields(
   return Object.entries(record).flatMap(([field, value]) =>
     typeof value === "number" && Number.isNaN(value) ? [field] : [],
   );
+}
+
+/** `getNotNumberFields` of a parameter, and of its list `items` as `items.<field>`. */
+export function getParameterNotNumberFields(
+  parameter: Readonly<Record<string, unknown>>,
+  items: Readonly<Record<string, unknown>> = {},
+): string[] {
+  return [
+    ...getNotNumberFields(parameter),
+    ...getNotNumberFields(items).map((field) => `items.${field}`),
+  ];
 }
 
 function getResultFieldErrors(

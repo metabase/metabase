@@ -59,7 +59,7 @@
 (mr/def ::http-action.list-default
   "The default of a list parameter. Its items' type is a sibling's, `items.type`, which the schema can't read, so the
   value check types the items; every item type is a string or a number in JSON."
-  [:sequential [:any {:json-schema {:type ["string" "number"]}}]])
+  [:sequential [:any {:json-schema {:anyOf [{:type "string"} {:type "number"}]}}]])
 
 (mr/def ::http-action.parameter
   "A typed parameter of an HTTP action, which the server checks a value against before the call. `hidden` with a

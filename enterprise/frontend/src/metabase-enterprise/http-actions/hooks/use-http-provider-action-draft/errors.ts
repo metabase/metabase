@@ -12,6 +12,7 @@ import {
   getCacheTtlMessage,
   getHttpActionNameErrors,
   getNotNumberFields,
+  getParameterNotNumberFields,
 } from "../use-http-action-draft";
 
 import type { HttpProviderActionEditorDraft } from "./types";
@@ -89,12 +90,9 @@ function getNotNumberErrors({
     (slug) => `${CONFIG_KEY}.${slug}`,
   );
   const parameterKeys = Object.entries(parameters).flatMap(([slug, override]) =>
-    [
-      ...getNotNumberFields(override),
-      ...getNotNumberFields(override.items ?? {}).map(
-        (field) => `items.${field}`,
-      ),
-    ].map((field) => `${PARAMETERS_KEY}.${slug}.${field}`),
+    getParameterNotNumberFields(override, override.items).map(
+      (field) => `${PARAMETERS_KEY}.${slug}.${field}`,
+    ),
   );
   return Object.fromEntries(
     [...configKeys, ...parameterKeys].map((key): [string, string] => [

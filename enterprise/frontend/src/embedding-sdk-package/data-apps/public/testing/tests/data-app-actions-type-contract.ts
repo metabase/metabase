@@ -1,4 +1,5 @@
 import { defineAction } from "embedding-sdk-package/hooks/public/use-action/define-action";
+import { LINEAR_PROJECTS } from "embedding-sdk-package/hooks/public/use-action/tests/fixtures";
 
 import { mockDataAppAction, mockDataAppActionError } from "../data-app-actions";
 
@@ -55,22 +56,6 @@ mockDataAppAction(UPDATE_ORDER, { "rows-updated": 1 });
 
 // @ts-expect-error a table update returns a count of rows
 mockDataAppAction(UPDATE_ORDER, { "rows-updated": [1] });
-
-// The data app schema's entry for an HTTP action, as the schema generator writes it.
-const LINEAR_PROJECTS = {
-  type: "http-action",
-  entityId: "linearProjects0000001",
-  name: "linearProjects",
-  parameters: {
-    first: { type: "integer", jsType: "number", required: true },
-    after: { type: "string", jsType: "string" },
-  },
-  result: {
-    end_cursor: { type: "string", jsType: "string" },
-    status: { type: "enum", jsType: "string", values: ["active", "done"] },
-  },
-  cache: { ttlSeconds: 300 },
-} as const;
 
 const linearProjects = mockDataAppAction(LINEAR_PROJECTS, {
   end_cursor: "c-1",

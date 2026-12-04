@@ -24,6 +24,7 @@ export {
   getHttpActionSaveErrors,
   getMissingNameMessage,
   getNotNumberFields,
+  getParameterNotNumberFields,
   getTestErrorMessage,
   getUnplacedErrorMessages,
   isErrorKeyIn,

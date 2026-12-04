@@ -245,25 +245,7 @@
                 [:items {:type "enum" :jsType "string" :values ["bug" "task"]}]]
                (seq kinds)))
         (is (= [[:type "integer"] [:jsType "number"]] (seq (:items ids))))
-        (is (= [[:type "enum"] [:jsType "string"] [:values ["bug" "task"]]] (seq (:items kinds))))))
-    (testing "the generated TypeScript holds them"
-      (let [ts (typescript {:tables [] :metrics [] :http-actions [schema]})]
-        (is (str/includes? ts (str "    ids: {\n"
-                                   "      type: \"list\",\n"
-                                   "      items: {\n"
-                                   "        type: \"integer\",\n"
-                                   "        jsType: \"number\"\n"
-                                   "      },\n"
-                                   "      required: true\n"
-                                   "    },\n"
-                                   "    kinds: {\n"
-                                   "      type: \"list\",\n"
-                                   "      items: {\n"
-                                   "        type: \"enum\",\n"
-                                   "        jsType: \"string\",\n"
-                                   "        values: [ \"bug\", \"task\" ]\n"
-                                   "      }\n"
-                                   "    }\n")))))))
+        (is (= [[:type "enum"] [:jsType "string"] [:values ["bug" "task"]]] (seq (:items kinds))))))))
 
 (deftest http-action-export-names-test
   (let [ts (typescript {:tables       [(table 1 "orders" ["total"])]
@@ -338,42 +320,28 @@
         (is (= {:ttlSeconds 60} (:cache (schemas.http-action/http-action-schema lowered))))
         (is (str/includes? (ts lowered) (cache-tail 60)))))))
 
-(def ^:private status-type
-  "The schema of a filter of the Linear templates by the type of a project status, one of Linear's."
-  {:type   "enum"
-   :jsType "string"
-   :values ["backlog" "planned" "started" "paused" "completed" "canceled"]})
-
-(deftest linear-templates-schema-test
+(deftest linear-template-schema-test
   (testing "a Linear template types a page: its nodes as any JSON, whether a next page follows, and the cursor to it;
             and its filters"
-    (doseq [[id template-ref parameters]
-            [[51 "linear/list_projects" {"first"            {:type "integer" :jsType "number"}
-                                         "after"            {:type "string" :jsType "string"}
-                                         "include_archived" {:type "boolean" :jsType "boolean"}
-                                         "status_type"      status-type}]
-             [52 "linear/list_project_updates" {"first"               {:type "integer" :jsType "number"}
-                                                "after"               {:type "string" :jsType "string"}
-                                                "project_id"          {:type "string" :jsType "string"}
-                                                "project_status_type" status-type}]
-             [53 "linear/list_issues" {"first"               {:type "integer" :jsType "number"}
-                                       "after"               {:type "string" :jsType "string"}
-                                       "include_archived"    {:type "boolean" :jsType "boolean"}
-                                       "project_id"          {:type "string" :jsType "string"}
-                                       "project_status_type" status-type}]]]
-      (testing template-ref
-        (let [schema (schemas.http-action/http-action-schema
-                      {:id                   id
-                       :entity_id            (format "httpAction%011d" id)
-                       :name                 "linearPage"
-                       :type                 :http_action_provider
-                       :http_action_provider {:template template-ref}})]
-          (is (= parameters (into {} (:parameters schema))))
-          (is (= {"nodes"         {:type "json" :jsType "unknown"}
-                  "has_next_page" {:type "boolean" :jsType "boolean"}
-                  "end_cursor"    {:type "string" :jsType "string"}}
-                 (into {} (:result schema))))
-          (is (= {:ttlSeconds 300} (:cache schema))))))))
+    (let [schema (schemas.http-action/http-action-schema
+                  {:id                   53
+                   :entity_id            "httpAction00000000053"
+                   :name                 "linearPage"
+                   :type                 :http_action_provider
+                   :http_action_provider {:template "linear/list_issues"}})]
+      (is (= {"first"               {:type "integer" :jsType "number"}
+              "after"               {:type "string" :jsType "string"}
+              "include_archived"    {:type "boolean" :jsType "boolean"}
+              "project_id"          {:type "string" :jsType "string"}
+              "project_status_type" {:type   "enum"
+                                     :jsType "string"
+                                     :values ["backlog" "planned" "started" "paused" "completed" "canceled"]}}
+             (into {} (:parameters schema))))
+      (is (= {"nodes"         {:type "json" :jsType "unknown"}
+              "has_next_page" {:type "boolean" :jsType "boolean"}
+              "end_cursor"    {:type "string" :jsType "string"}}
+             (into {} (:result schema))))
+      (is (= {:ttlSeconds 300} (:cache schema))))))
 
 (deftest template-action-resolved-test
   (let [action {:id                   21

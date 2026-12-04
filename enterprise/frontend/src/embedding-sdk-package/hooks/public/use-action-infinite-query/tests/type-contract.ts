@@ -1,30 +1,8 @@
+import {
+  LINEAR_PROJECTS,
+  REQUEST_DISCOUNT,
+} from "../../use-action/tests/fixtures";
 import { useActionInfiniteQuery } from "../use-action-infinite-query";
-
-// The data app schema's entries for HTTP actions, as the schema generator writes them.
-const LINEAR_PROJECTS = {
-  type: "http-action",
-  entityId: "linearProjects0000001",
-  name: "linearProjects",
-  parameters: {
-    first: { type: "integer", jsType: "number", required: true },
-    after: { type: "string", jsType: "string" },
-  },
-  result: {
-    end_cursor: { type: "string", jsType: "string" },
-    has_next_page: { type: "boolean", jsType: "boolean" },
-  },
-  cache: { ttlSeconds: 300 },
-} as const;
-
-const REQUEST_DISCOUNT = {
-  type: "http-action",
-  entityId: "requestDiscount000001",
-  name: "requestDiscount",
-  parameters: {
-    deal_id: { type: "integer", jsType: "number", required: true },
-  },
-  result: {},
-} as const;
 
 export function useTypedPages() {
   const {

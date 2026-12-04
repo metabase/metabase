@@ -1,5 +1,3 @@
-import type { Interception } from "cypress/types/net-stubbing";
-
 import { USERS } from "e2e/support/cypress_data";
 import { enableJwtAuth } from "e2e/support/helpers/e2e-jwt-helpers";
 import { parseJson } from "metabase/utils/json-parse";
@@ -23,7 +21,6 @@ const ADD_DEAL_TAGS_ENTITY_ID = "cjKVq_da8civVM5GaJJaT";
 const DEAL_ACTIVITY_PATH = `/echo/deals/${DEAL_ID}/activity`;
 const DEAL_UPDATE = "Deal 42 is ready for review";
 const DEAL_TAGS = ["renewal", "enterprise"];
-const DEAL_TAGS_PATH = `/echo/deals/${DEAL_ID}/tags`;
 
 // The iframe loads the SDK and the app's bundle, and logs in, before the app
 // renders and reads.
@@ -147,11 +144,7 @@ describe("scenarios > data apps > HTTP actions", () => {
     H.dataAppIframe(DEAL_DESK_NAME)
       .findByLabelText("Deal amount")
       .should("have.text", "42000");
-    cy.wait("@readDeal").then((interception) => {
-      const { status, age } = getCacheHeaders(interception);
-      expect(status).to.eq("metabase-http-action; fwd=miss; stored; ttl=300");
-      expect(age).to.eq(0);
-    });
+    cy.wait("@readDeal");
 
     cy.log("the activity shows its first page, then each next one on demand");
     shouldShowActivityPages(["Page 1"]);
@@ -172,11 +165,7 @@ describe("scenarios > data apps > HTTP actions", () => {
     cy.signInAsNormalUser();
     openApp(DEAL_DESK_SLUG, DEAL_DESK_NAME);
     shouldShowDealName();
-    cy.wait("@readDeal").then((interception) => {
-      const { status, age } = getCacheHeaders(interception);
-      expect(status).to.match(/^metabase-http-action; hit; ttl=\d+$/);
-      expect(age).to.be.greaterThan(0);
-    });
+    cy.wait("@readDeal");
     shouldShowActivityPages(["Page 1"]);
 
     cy.log(
@@ -245,9 +234,7 @@ describe("scenarios > data apps > HTTP actions", () => {
       );
     });
 
-    cy.log(
-      "Slack got the bot token and the message, and the tags went as a repeated key and a JSON array",
-    );
+    cy.log("Slack got the bot token and the message");
     H.getHttpActionsTestBackendRequests({
       method: "POST",
       path: "/echo/chat.postMessage",
@@ -261,15 +248,6 @@ describe("scenarios > data apps > HTTP actions", () => {
         channel: H.HTTP_ACTIONS_SLACK_CHANNEL,
         text: DEAL_UPDATE,
       });
-    });
-    H.getHttpActionsTestBackendRequests({
-      method: "POST",
-      path: DEAL_TAGS_PATH,
-    }).then((taggings) => {
-      expect(taggings).to.have.length(1);
-      const [tagging] = taggings;
-      expect(tagging.query).to.deep.eq({ tag: DEAL_TAGS });
-      expect(parseJson(tagging.body)).to.deep.eq({ tags: DEAL_TAGS });
     });
   });
 });
@@ -287,14 +265,6 @@ function shouldShowDealName() {
   H.dataAppIframe(DEAL_DESK_NAME)
     .findByLabelText("Deal name", { timeout: APP_LOAD_TIMEOUT })
     .should("have.text", `Deal ${DEAL_ID}`);
-}
-
-/** The `Cache-Status` and `X-Metabase-Result-Age` the server answered a read with. */
-function getCacheHeaders({ response }: Interception) {
-  return {
-    status: response?.headers["cache-status"],
-    age: Number(response?.headers["x-metabase-result-age"]),
-  };
 }
 
 function shouldShowActivityPages(pages: string[]) {

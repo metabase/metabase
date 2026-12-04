@@ -1,30 +1,8 @@
+import {
+  LINEAR_PROJECTS,
+  REQUEST_DISCOUNT,
+} from "../../use-action/tests/fixtures";
 import { useActionQuery } from "../use-action-query";
-
-// The data app schema's entries for HTTP actions, as the schema generator writes them.
-const LINEAR_PROJECTS = {
-  type: "http-action",
-  entityId: "linearProjects0000001",
-  name: "linearProjects",
-  parameters: {
-    first: { type: "integer", jsType: "number", required: true },
-    after: { type: "string", jsType: "string" },
-  },
-  result: {
-    end_cursor: { type: "string", jsType: "string" },
-    status: { type: "enum", jsType: "string", values: ["active", "done"] },
-  },
-  cache: { ttlSeconds: 300 },
-} as const;
-
-const REQUEST_DISCOUNT = {
-  type: "http-action",
-  entityId: "requestDiscount000001",
-  name: "requestDiscount",
-  parameters: {
-    deal_id: { type: "integer", jsType: "number", required: true },
-  },
-  result: {},
-} as const;
 
 export function useTypedRead() {
   const { data, error, isLoading, fetchedAt, refetch } = useActionQuery(
