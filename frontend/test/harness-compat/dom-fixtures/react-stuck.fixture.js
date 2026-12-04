@@ -1,11 +1,5 @@
-const { createElement } = require("react");
-
 const { recordRun } = require("./record-run");
-const {
-  leaveReactStuck,
-  renderInto,
-  renderParagraph,
-} = require("./react-helpers");
+const { leaveReactStuck, renderParagraph } = require("./react-helpers");
 
 recordRun(__filename);
 
@@ -18,6 +12,6 @@ test("is skipped, because React cannot render", () => {
 });
 
 describe("a later block", () => {
-  beforeAll(() => renderInto(createElement("div")));
+  beforeAll(() => renderParagraph());
   test("is skipped too", () => {});
 });
