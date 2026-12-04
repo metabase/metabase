@@ -40,6 +40,37 @@
   [database-id :- ::lib.schema.id/database]
   (t2/exists? :model/Table :db_id database-id :schema "public" :active true))
 
+(mu/defn current-schema :- :string
+  "The schema of the Postgres app DB's connection."
+  []
+  (:schema (t2/query-one {:select [[[:current_schema] :schema]]})))
+
+(mu/defn active-public-view-exists?
+  "Whether the Database with `database-id` has an active audit-view Table (named `v_...`) in the `public` schema.
+  Postgres only."
+  [database-id :- ::lib.schema.id/database]
+  (t2/exists? :model/Table :db_id database-id :schema "public" :active true :name [:like "v\\_%"]))
+
+(mu/defn view-table-ids-to-move :- [:sequential ::lib.schema.id/table]
+  "The IDs of the audit-view Tables (named `v_...`) of the Database with `database-id` in schema `from` that have no
+  same-named Table in schema `to`. Postgres only."
+  [database-id :- ::lib.schema.id/database
+   from        :- :string
+   to          :- :string]
+  (mapv :id
+        (t2/query {:select [:table.id]
+                   :from   [[(t2/table-name :model/Table) :table]]
+                   :where  [:and
+                            [:= :table.db_id database-id]
+                            [:= :table.schema from]
+                            [:like :table.name "v\\_%"]
+                            [:not [:exists ^:allow-subquery {:select [1]
+                                                             :from   [[(t2/table-name :model/Table) :self_table]]
+                                                             :where  [:and
+                                                                      [:= :self_table.db_id :table.db_id]
+                                                                      [:= :self_table.schema to]
+                                                                      [:= :self_table.name :table.name]]}]]]})))
+
 (mu/defn table-ids-to-downcase
   "The IDs of the Metabase-managed Tables of the Database with `database-id` that have no lower-cased counterpart
   yet."
