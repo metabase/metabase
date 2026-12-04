@@ -151,6 +151,7 @@
     "/api/ee/transforms/{}/inspect/{}/query"
     "/api/ee/workspace-instance/current"
     "/api/ee/workspace-manager"
+    "/api/ee/workspace-manager/{}/schemas"
     "/api/eid-translation/translate"
     "/api/email/test"
     "/api/embed-mcp/drills"
