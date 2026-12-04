@@ -192,6 +192,8 @@ export function setupCardStoreEndpoints({
   const updateRouteNames = new Set(cardIds.map(getRouteName));
 
   return {
+    /** The card as the store keeps it now, or `undefined` if it is not stored. */
+    getCard: (cardId: CardId) => cards.get(cardId),
     /** The PUT requests for the stored cards, in the order they arrived. */
     getUpdateRequests: () =>
       fetchMock.callHistory
@@ -275,8 +277,9 @@ type SetupCardQueryEndpointsOpts = {
 
 export function setupCardQueryEndpoints(
   card: Card,
-  // A promise holds the response until the test resolves it
-  dataset: Dataset | Promise<Dataset>,
+  // A promise holds the response until the test resolves it. A function
+  // builds the response for each request.
+  dataset: MockResponse<Dataset> | Promise<Dataset>,
   { echoParameters = false }: SetupCardQueryEndpointsOpts = {},
 ) {
   if (!echoParameters) {
@@ -285,7 +288,8 @@ export function setupCardQueryEndpoints(
   }
 
   fetchMock.post(`path:/api/card/${card.id}/query`, async (call) => {
-    const resolvedDataset = await dataset;
+    const resolvedDataset =
+      typeof dataset === "function" ? await dataset(call) : await dataset;
     const body: unknown = JSON.parse(String(call.options.body ?? "{}"));
     const parameters =
       typeof body === "object" && body != null && "parameters" in body

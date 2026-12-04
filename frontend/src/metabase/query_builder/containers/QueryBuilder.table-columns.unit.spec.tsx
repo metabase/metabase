@@ -2,7 +2,12 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
-import { setupCardsEndpoints } from "__support__/server-mocks";
+import {
+  setupAdhocQueryEndpoint,
+  setupCardQueryEndpoints,
+  setupCardStoreEndpoints,
+  setupCardsEndpoints,
+} from "__support__/server-mocks";
 import {
   act,
   createMockDOMRect,
@@ -577,19 +582,11 @@ describe("QueryBuilder > table columns settings", () => {
     };
 
     const setupCardStore = (initialCard: Card) => {
-      let storedCard = initialCard;
-      fetchMock.get(`path:/api/card/${CARD_ID}`, () => storedCard);
-      fetchMock.put(`path:/api/card/${CARD_ID}`, (call) => {
-        storedCard = createMockCard({
-          ...storedCard,
-          ...JSON.parse(String(call.options.body)),
-        });
-        return storedCard;
-      });
-      fetchMock.post(`path:/api/card/${CARD_ID}/query`, () =>
-        getDataset(storedCard.dataset_query),
+      const { getCard } = setupCardStoreEndpoints({ cards: [initialCard] });
+      setupCardQueryEndpoints(initialCard, () =>
+        getDataset(checkNotNull(getCard(initialCard.id)).dataset_query),
       );
-      fetchMock.post("path:/api/dataset", (call) =>
+      setupAdhocQueryEndpoint((call) =>
         getDataset(JSON.parse(String(call.options.body))),
       );
     };
@@ -2785,7 +2782,7 @@ function getReturnedColumnNamesOfLastRun() {
 
 function setupDatasetEndpoint() {
   // registered before `setup` does, so this route answers the runs
-  fetchMock.post("path:/api/dataset", (call) =>
+  setupAdhocQueryEndpoint((call) =>
     getJoinDataset(JSON.parse(String(call.options.body))),
   );
 }
@@ -2874,7 +2871,7 @@ async function setupColumnsQuestion({
   mockGetBoundingClientRect(WIDE_RECT);
   columnsProvider = getColumnsProvider(sourceCards);
   // registered before `setup` does, so this route answers the runs
-  fetchMock.post("path:/api/dataset", (call) =>
+  setupAdhocQueryEndpoint((call) =>
     transformDataset(
       getQueryDataset(columnsProvider, JSON.parse(String(call.options.body))),
     ),
