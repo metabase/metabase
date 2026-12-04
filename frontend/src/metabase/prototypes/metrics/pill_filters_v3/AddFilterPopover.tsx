@@ -21,33 +21,49 @@ import S from "./AddFilterPopover.module.css";
 
 type Term = Extract<FormulaToken, { kind: "term" }>;
 
-/**
- * The filter button on the right of the bar: pick a pill, then one of its
- * segments or New segment. Same result as filtering from the pill itself.
- */
-export function AddFilterPopover({
-  formula,
-  measureName,
-  segmentsForTerm,
-  onPick,
-}: {
+type AddFilterPopoverProps = {
   formula: FormulaToken[];
   measureName: (id: string) => string;
-  segmentsForTerm: (
-    measureId: string,
-    query: string,
-    exclude: string[],
-  ) => BarItem[];
-  onPick: (termKey: string, item: BarItem) => void;
-}) {
+} & (
+  | {
+      segmentsForTerm: (
+        measureId: string,
+        query: string,
+        exclude: string[],
+      ) => BarItem[];
+      onPick: (termKey: string, item: BarItem) => void;
+    }
+  | {
+      /** Instead of listing the pill's segments: the caller filters it. */
+      onPickTerm: (termKey: string) => void;
+    }
+);
+
+/**
+ * The filter button on the right of the bar: pick a pill, then one of its
+ * segments or New segment, or hand the pill to `onPickTerm`. Same result as
+ * filtering from the pill itself.
+ */
+export function AddFilterPopover(props: AddFilterPopoverProps) {
+  const { formula, measureName } = props;
   const [opened, setOpened] = useState(false);
   const [termKey, setTermKey] = useState<string | null>(null);
   const terms = formula.filter((token): token is Term => token.kind === "term");
   const term = terms.find((t) => t.key === termKey);
+  const isHandOff = "onPickTerm" in props;
 
   const close = () => {
     setOpened(false);
     setTermKey(null);
+  };
+
+  const pickTerm = (key: string) => {
+    if ("onPickTerm" in props) {
+      close();
+      props.onPickTerm(key);
+    } else {
+      setTermKey(key);
+    }
   };
 
   return (
@@ -98,30 +114,34 @@ export function AddFilterPopover({
                     ? `${t.filters.length} filter${t.filters.length > 1 ? "s" : ""}`
                     : undefined
                 }
-                hasChevron
-                onClick={() => setTermKey(t.key)}
+                hasChevron={!isHandOff}
+                onClick={() => pickTerm(t.key)}
               />
             ))}
           </Stack>
         ) : (
-          <Stack gap={0} p="xs" mah={320} className={S.scroll}>
-            {segmentsForTerm(term.measureId, "", term.filters).map((item) => {
-              const isNew = item.id.startsWith(NEW_SEGMENT_PREFIX);
-              return (
-                <Option
-                  key={item.id}
-                  icon={isNew ? "add" : "segment"}
-                  label={item.label}
-                  hint={isNew ? undefined : item.description}
-                  isAction={isNew}
-                  onClick={() => {
-                    onPick(term.key, item);
-                    close();
-                  }}
-                />
-              );
-            })}
-          </Stack>
+          "segmentsForTerm" in props && (
+            <Stack gap={0} p="xs" mah={320} className={S.scroll}>
+              {props
+                .segmentsForTerm(term.measureId, "", term.filters)
+                .map((item) => {
+                  const isNew = item.id.startsWith(NEW_SEGMENT_PREFIX);
+                  return (
+                    <Option
+                      key={item.id}
+                      icon={isNew ? "add" : "segment"}
+                      label={item.label}
+                      hint={isNew ? undefined : item.description}
+                      isAction={isNew}
+                      onClick={() => {
+                        props.onPick(term.key, item);
+                        close();
+                      }}
+                    />
+                  );
+                })}
+            </Stack>
+          )
         )}
       </Popover.Dropdown>
     </Popover>

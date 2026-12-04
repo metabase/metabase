@@ -7,7 +7,7 @@ import { useSyncExternalStore } from "react";
  */
 export const DEFINITION_VARIANTS = [
   { value: "filters-in-pill", label: "V4" },
-  { value: "extended-mapping", label: "Extended mapping" },
+  { value: "extended-mapping", label: "Columns stitching" },
   { value: "current", label: "Current" },
 ] as const;
 

@@ -196,7 +196,7 @@ export const METRICS_PROTOTYPES: PrototypeDefinition[] = [
   // Last, so /prototypes opens it.
   {
     id: "extended-mapping",
-    name: "V3 extended mapping",
+    name: "V3 columns stitching",
     description:
       "The expression bar drives a full dimension mapping canvas, with one column per component and a compact chart preview on the right. Connect dimensions by dragging or clicking.",
     group: "Iteration 3",

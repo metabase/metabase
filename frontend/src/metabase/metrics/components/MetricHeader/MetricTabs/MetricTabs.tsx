@@ -35,7 +35,7 @@ export function MetricTabs({ card, urls }: MetricTabsProps) {
   const canSeeDependencies = useSelector(
     (state) => getUserIsAdmin(state) || getUserIsEntitledAnalyst(state),
   );
-  // The Extended mapping prototype matches dimensions inside the Definition.
+  // The Columns stitching prototype matches dimensions inside the Definition.
   const dimensionVariant = useDimensionVariant();
   const showDimensions =
     useDefinitionVariant() !== "extended-mapping" ||

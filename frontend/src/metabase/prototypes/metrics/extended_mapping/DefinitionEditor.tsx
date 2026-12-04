@@ -6,6 +6,7 @@ import {
   Button,
   Group,
   Icon,
+  Menu,
   Popover,
   Stack,
   Text,
@@ -30,6 +31,7 @@ import {
   search,
   toOp,
 } from "../explorer_v3/formula";
+import { AddFilterPopover } from "../pill_filters_v3/AddFilterPopover";
 
 type Editing = { key: string; part: string };
 
@@ -356,14 +358,37 @@ export function DefinitionEditor({
             />
           </span>
         ) : (
-          <button
-            className={cx(S.seg, S.segMeasure, {
-              [S.partSelected]: selectedPart === "measure",
-            })}
-            onClick={() => setEditing({ key: token.key, part: "measure" })}
-          >
-            {name}
-          </button>
+          <Menu position="bottom-start" offset={8}>
+            <Menu.Target>
+              <button
+                className={cx(S.seg, S.segMeasure, {
+                  [S.partSelected]: selectedPart === "measure",
+                })}
+              >
+                {name}
+              </button>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item
+                leftSection={<Icon name="filter" />}
+                onClick={() => startFilter(token.key)}
+              >
+                Filter {name}
+              </Menu.Item>
+              <Menu.Item
+                leftSection={<Icon name="refresh" />}
+                onClick={() => setEditing({ key: token.key, part: "measure" })}
+              >
+                Replace
+              </Menu.Item>
+              <Menu.Item
+                leftSection={<Icon name="close" />}
+                onClick={() => removeToken(token.key)}
+              >
+                Remove
+              </Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
         )}
         {token.filters.map((filter) =>
           isEditing(token.key, `filter:${filter}`) ? (
@@ -437,21 +462,6 @@ export function DefinitionEditor({
             </span>
           ),
         )}
-        {!isHost && (
-          <Tooltip label={`Filter ${name}`}>
-            <button
-              className={S.pillAction}
-              aria-label={`Filter ${name}`}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={(event) => {
-                event.stopPropagation();
-                startFilter(token.key);
-              }}
-            >
-              <Icon name="filter" size={12} />
-            </button>
-          </Tooltip>
-        )}
         <Icon
           name="close"
           size={12}
@@ -521,7 +531,16 @@ export function DefinitionEditor({
 
   return (
     <Stack gap="xs">
-      <Box className={S.explorerBox}>{formulaBar}</Box>
+      <Group className={S.explorerBox} gap={0} wrap="nowrap" align="flex-start">
+        <Box flex={1} miw={0}>
+          {formulaBar}
+        </Box>
+        <AddFilterPopover
+          formula={formula}
+          measureName={measureName}
+          onPickTerm={startFilter}
+        />
+      </Group>
       {problem && (
         <Text size="sm" c="feedback-negative">
           {problem.message}

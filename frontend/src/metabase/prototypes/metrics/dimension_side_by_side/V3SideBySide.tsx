@@ -27,7 +27,7 @@ import { ambiguousNamesOf, describeMatch } from "../extended_mapping/origin";
 
 import type { SideBySideExample } from "./data";
 
-/** V3 extended mapping's canvas, without the definition and the preview: match, then name. */
+/** V3 columns stitching's canvas, without the definition and the preview: match, then name. */
 export function V3SideBySide({ example }: { example: SideBySideExample }) {
   const [matching, setMatching] = useState(EMPTY_MATCHING);
   const [editing, setEditing] = useState<string | null>(null);
