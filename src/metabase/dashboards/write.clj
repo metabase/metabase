@@ -262,8 +262,9 @@
        (lib/normalize ::queries.schema/card.create)))
 
 (defn- check-create-new-cards
-  "Checks the current user can create `cards`, asking once for all of them and one by one only to throw the error of
-  the one that cannot, and that their goals are valid."
+  "Checks that the current user can create `cards`, which includes reading the timelines they show and the entities
+  their goals reference, and that their goal references are valid. Asks once for all of them, and one by one only to
+  throw the 403 of the first Card that cannot be created. An invalid goal reference throws 400, 403 or 404."
   [cards]
   (let [pairs (mapv #(vector % nil) cards)]
     (when-not (queries.card/can-create-all? pairs)

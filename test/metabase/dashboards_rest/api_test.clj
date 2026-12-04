@@ -6186,14 +6186,23 @@
                                :dataset_query          q
                                :visualization_settings (if (= i 0) (or extra-settings {}) {})}}))}))
 
+(defn- venues-count-query []
+  (let [mp (mt/metadata-provider)]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        (lib/aggregate (lib/count)))))
+
 (deftest save-transient-dashboard-create-check-statements-do-not-grow-with-cards-test
-  (mt/with-temp [:model/Collection {coll-id :id} {}]
+  (mt/with-temp [:model/Collection {coll-id :id}      {}
+                 :model/Timeline   {timeline-id :id}  {:collection_id coll-id}
+                 :model/Card       {goal-card-id :id} {:collection_id coll-id :dataset_query (venues-count-query)}]
     (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
     (mt/with-test-user :rasta
-      (let [check!     #'dashboards.write/check-create-new-cards
-            cards      (fn [n] (mapv #(assoc (:card %) :collection_id coll-id)
+      (let [check      #'dashboards.write/check-create-new-cards
+            settings   {:timeline.selected_timeline_ids [timeline-id]
+                        :graph.goal_value               {:id goal-card-id :type "card" :column "count"}}
+            cards      (fn [n] (mapv #(assoc (:card %) :collection_id coll-id :visualization_settings settings)
                                      (:dashcards (transient-dashboard-body n))))
-            statements (fn [n] (t2/with-call-count [call-count] (check! (cards n)) (call-count)))]
+            statements (fn [n] (t2/with-call-count [call-count] (check (cards n)) (call-count)))]
         (statements 2)
         (is (= (statements 4) (statements 10)))))))
 
@@ -6274,7 +6283,7 @@
 
 (deftest save-transient-dashboard-checks-goals-of-new-card-with-unknown-id-test
   (search.tu/with-index-disabled
-    (let [count-query (mt/mbql-query venues {:aggregation [[:count]]})]
+    (let [count-query (venues-count-query)]
       (mt/with-temp [:model/Collection {coll-id :id}        {}
                      :model/Collection {secret-coll-id :id} {}
                      :model/Card       {secret-id :id}      {:collection_id secret-coll-id :dataset_query count-query}
@@ -6349,8 +6358,7 @@
                      :model/Collection {archived-id :id}    {}
                      :model/Collection {secret-coll-id :id} {}
                      :model/Card       {secret-id :id}      {:collection_id secret-coll-id
-                                                             :dataset_query (mt/mbql-query venues
-                                                                              {:aggregation [[:count]]})}]
+                                                             :dataset_query (venues-count-query)}]
         (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
         (perms/grant-collection-readwrite-permissions! (perms-group/all-users) archived-id)
         (perms/revoke-collection-permissions! (perms-group/all-users) secret-coll-id)
