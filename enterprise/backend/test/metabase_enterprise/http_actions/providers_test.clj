@@ -1,10 +1,10 @@
-(ns metabase.actions.providers-test
+(ns metabase-enterprise.http-actions.providers-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase.actions.http :as actions.http]
-   [metabase.actions.providers :as providers]
-   [metabase.http-request.core :as http-request]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.providers :as providers]
+   [metabase-enterprise.http-request.core :as http-request]
    [metabase.test :as mt]))
 
 (set! *warn-on-reflection* true)
@@ -16,7 +16,7 @@
   (testing "each provider is one its schema accepts, and each of its templates is checked like an http_action"
     (doseq [provider (providers/all)]
       (testing (:id provider)
-        (is (= nil (actions.http/provider-errors provider)))))))
+        (is (= nil (http-actions.impl/provider-errors provider)))))))
 
 (defn- github
   "The GitHub provider."
@@ -26,9 +26,9 @@
 (deftest provider-errors-test
   (let [broken (fn [f & args] (apply update-in (github) [:templates 0] f args))]
     (testing "the fixture itself is valid"
-      (is (= nil (actions.http/provider-errors (github)))))
+      (is (= nil (http-actions.impl/provider-errors (github)))))
     (testing "each rule refuses the provider, naming where"
-      (are [k provider] (contains? (actions.http/provider-errors provider) k)
+      (are [k provider] (contains? (http-actions.impl/provider-errors provider) k)
         :templates
         (update (github) :templates conj (first (:templates (github))))
 
@@ -74,7 +74,7 @@
         :id
         (assoc (github) :id "GitHub")))
     (testing "a template's own timeout and identity, which an action may override, are accepted"
-      (is (= nil (actions.http/provider-errors (broken assoc :timeout_ms 5000 :sign_identity false)))))))
+      (is (= nil (http-actions.impl/provider-errors (broken assoc :timeout_ms 5000 :sign_identity false)))))))
 
 (deftest slots-prefixed-test
   (doseq [{provider-id :id :keys [secrets env]} (providers/all)
@@ -109,8 +109,8 @@
 
 (deftest endpoint-test
   (mt/with-premium-features #{:data-apps}
-    (testing "an admin lists the providers, with their slots and templates, at a route that no action id takes"
-      (let [response (mt/user-http-request :crowberto :get 200 "action/template")]
+    (testing "an admin lists the providers, with their slots and templates, "
+      (let [response (mt/user-http-request :crowberto :get 200 "ee/http-action/template")]
         (is (= (map :id (providers/all))
                (map :id response)))
         (is (=? {:id        "github"

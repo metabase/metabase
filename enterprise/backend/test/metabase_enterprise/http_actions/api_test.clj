@@ -121,7 +121,7 @@
   handler itself refuses a request confined to the data-app scope, which the header check at the edge doesn't cover."
   []
   [[:post "ee/http-action/test" {:action (draft) :parameters params} true]
-   [:get "action/template" {} false]])
+   [:get "ee/http-action/template" {} true]])
 
 (deftest admin-only-routes-refused-test
   (actions-rest.tu/do-with-http-setup!
