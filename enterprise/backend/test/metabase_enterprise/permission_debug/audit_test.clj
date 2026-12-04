@@ -266,7 +266,7 @@
          (testing "neither log names the preview frame's embedding client"
            (is (= #{[nil nil]}
                   (into #{}
-                        (map (juxt :embedding_client :embedding_version))
+                        (map (juxt :embedding_client :embedding_sdk_version))
                         (concat (t2/select :model/ViewLog :id [:> view-log-from])
                                 (t2/select :model/QueryExecution :id [:> query-from]))))))
          (testing "the view log has each view and the refused open, all under the admin with Auth Method preview"
