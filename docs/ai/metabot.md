@@ -24,6 +24,7 @@ Here's a non-exhaustive list of things Metabot can help with:
 - [Create a chart using the query builder](#how-metabot-uses-the-query-builder) from a natural language query.
 - [Generate SQL in the native editor](../questions/native-editor/writing-sql.md) from natural language. (Currently, only SQL is supported.)
 - [Edit SQL directly in the native editor](#inline-sql-editing).
+- [Write a summary or grouping formula in the summarize sidebar](#generate-formulas-in-the-summarize-sidebar).
 - [Analyze a chart](#analyze-charts-with-metabot).
 - [Fix errors in SQL code](#have-metabot-fix-sql-queries).
 - [Generate charts in documents](../documents/introduction.md)
@@ -111,6 +112,16 @@ You can ask Metabot to generate or edit code in the SQL editor, without using th
 6. Accept or reject the change. Always review the code before running it (AI is not magic).
 
 You can also edit existing SQL. Place your cursor in the query, press **Cmd/Ctrl+Shift+I**, and describe the change you want to make (like "add a filter for orders from this year"). Metabase will suggest edits that you can accept or reject.
+
+## Generate formulas in the summarize sidebar
+
+When you summarize or group in the [summarize sidebar](../questions/query-builder/summarizing-and-grouping.md), you can describe the formula you want, and Metabot will write it:
+
+1. In the **Summarize by** or **Group by** box (**Values**, **Rows**, or **Columns** in a pivot table), type a description, like "revenue per customer."
+2. If no column or metric matches what you typed, select **Generate**, followed by your description.
+3. Check the result. In **Summarize by** and **Values**, Metabot adds an aggregation. In the other boxes, Metabot adds a custom column. If the formula Metabot wrote doesn't work, Metabase opens it for editing so you can fix it.
+
+To see the **Generate** option, [Metabot must be on](./settings.md#enable-metabot), and the [mini model](./settings.md#mini-model), which runs this feature, must have a connected AI provider. On Pro and Enterprise plans, your group also needs **AI features** and **Chat and NLQ** in [AI feature access](./usage-controls.md#ai-feature-access). Descriptions can be up to 500 characters. The option isn't available when the query has more than 200 columns, metrics, or measures.
 
 ## Navigating after Metabot creates a chart
 
