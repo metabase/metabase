@@ -18,7 +18,7 @@
    #?(:clj [metabase.util.performance :refer [for]])
    [clojure.string :as str])
   #?(:clj (:import
-           java.time.format.DateTimeFormatter)))
+           (java.time.format DateTimeFormatter))))
 
 (def format-strings
   "This is the complete set of keys the formats can contain, mapped to the platform-specific magic string expected
