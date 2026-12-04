@@ -45,6 +45,7 @@ export function getInitialValues(
     autoImport: settings["remote-sync-enabled"]
       ? Boolean(settings["remote-sync-auto-import"])
       : true,
+    protectMainBranch: Boolean(settings["remote-sync-branch-read-only"]),
     collections: Object.fromEntries(
       collections.map((collection) => [
         collection.id,
@@ -64,8 +65,10 @@ export function getSettingsRequest(
     "remote-sync-type": values.type,
     "remote-sync-branch": values.branch || null,
     "remote-sync-auto-import": values.autoImport,
+    "remote-sync-branch-read-only":
+      values.type === "read-write" && values.protectMainBranch,
     collections:
-      values.type === "read-write"
+      values.type === "read-write" && !values.protectMainBranch
         ? getCollectionChanges(values, collections, library)
         : null,
   };

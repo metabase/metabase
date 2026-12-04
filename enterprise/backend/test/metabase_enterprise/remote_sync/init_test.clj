@@ -102,6 +102,24 @@
               (is (= ["main"] @pulled-branches))
               (is (= 1 (t2/count :model/RemoteSyncTask :sync_task_type "import"))))))))))
 
+(deftest read-only-branch-pulls-at-startup-test
+  (with-no-tasks
+    (remote-sync.tu/with-repository [url]
+      (remote-sync.tu/with-remote-sync [url :read-write]
+        (mt/with-temporary-setting-values [remote-sync-branch-read-only true
+                                           remote-sync-auto-import      true]
+          (mt/with-dynamic-fn-redefs [sync/pull! pull-to-tip]
+            (testing "auto-import pulls only into read-only instance"
+              (reset! pulled-branches [])
+              (#'auto-import/auto-import!)
+              (is (= [] @pulled-branches)))
+            (testing "startup pulls read-only synced branch into main app"
+              (let [task (#'init/remote-sync-init!)]
+                (is (=? {:sync_task_type "import"
+                         :error_message  nil}
+                        (wait-for-end! (:id task))))
+                (is (= ["main"] @pulled-branches))))))))))
+
 (deftest table-cleanup-test
   (with-no-tasks
     (let [old-sync (tasks/run-now! {:type "import" :branch "main"} (fn [_report] {:status :success :version "v1"}))
