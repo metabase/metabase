@@ -60,11 +60,12 @@
   "The CTE names that shadow a table at `node`: those declared by a query `node` sits inside, each as [[resolved-name]]
   gives it. A CTE does not shadow the table its own body reads, unless it is recursive.
 
-  No CTE name shadows the table an INSERT, UPDATE, DELETE or MERGE writes, except in T-SQL: Postgres, MySQL and the
-  rest write the real table of that name, and T-SQL writes through the CTE to the table it reads.
+  No CTE name shadows the table an INSERT, UPDATE, DELETE or MERGE writes, except in T-SQL and MySQL: Postgres and the
+  rest write the real table of that name, T-SQL writes through the CTE to the table it reads, and MySQL refuses the
+  write, since a CTE cannot be written.
   Port of `shadowing_cte_names`."
   [node dialect]
-  (if (and (not= dialect "tsql") (write-target? node))
+  (if (and (not (#{"tsql" "mysql"} dialect)) (write-target? node))
     #{}
     (loop [current node, names #{}, own #{}]
       (if-not current

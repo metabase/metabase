@@ -127,9 +127,10 @@ def shadowing_cte_names(node, dialect=None):
     """The CTE names that shadow a table at `node`: those declared by a query `node` sits inside, each as
     `resolved_name` gives it.
 
-    No CTE name shadows the table an INSERT, UPDATE, DELETE or MERGE writes, except in T-SQL: Postgres, MySQL and the
-    rest write the real table of that name, and T-SQL writes through the CTE to the table it reads."""
-    if dialect != "tsql" and write_target(node):
+    No CTE name shadows the table an INSERT, UPDATE, DELETE or MERGE writes, except in T-SQL and MySQL: Postgres and
+    the rest write the real table of that name, T-SQL writes through the CTE to the table it reads, and MySQL refuses
+    the write, since a CTE cannot be written."""
+    if dialect not in ("tsql", "mysql") and write_target(node):
         return set()
     names = set()
     own = set()
@@ -878,13 +879,12 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         in the case the database folds it to: on Postgres, `FROM public.Order` becomes `FROM mb_tmp AS "order"`, and
         `public.order.id` becomes `"order".id`.
       - A replaced reference that has no alias and is not in FROM or a JOIN, such as the table an INSERT, UPDATE
-        or DELETE writes, is given no alias: not every dialect takes one there. Its table name becomes a renamed
-        one in its statement. No reference without an alias to a replaced table of that name takes an alias
-        there, and each column qualifier that names such a table,
-        `orders.id` or `public.orders.id`, becomes the replacement's name: `UPDATE orders SET n = 0 WHERE
-        orders.id = 1` becomes `UPDATE mb_tmp SET n = 0 WHERE mb_tmp.id = 1`. A renamed name is in no alias, so a
-        reserved one is not quoted: `UPDATE public.order SET n = 0 WHERE public.order.id = 1` becomes `UPDATE
-        mb_tmp SET n = 0 WHERE mb_tmp.id = 1`.
+        or DELETE writes, becomes the replacement's name with no alias, since not every dialect takes one there.
+        Its table name is then called renamed. In that statement, no other unaliased reference to a table of that
+        name takes an alias, and each column qualifier that names it, `orders.id` or `public.orders.id`, becomes
+        the replacement's name, unquoted even for a reserved word: `UPDATE orders SET n = 0 WHERE orders.id = 1`
+        and `UPDATE public.order SET n = 0 WHERE public.order.id = 1` both become
+        `UPDATE mb_tmp SET n = 0 WHERE mb_tmp.id = 1`.
 
     A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
     A renamed name there becomes the replacement's name, as a column qualifier does.
