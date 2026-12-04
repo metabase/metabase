@@ -1,4 +1,4 @@
-(ns metabase.http-request.test-util
+(ns metabase-enterprise.http-request.test-util
   (:require
    [ring.adapter.jetty :as jetty])
   (:import

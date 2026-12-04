@@ -1,17 +1,16 @@
-(ns metabase.actions.http
+(ns metabase-enterprise.http-actions.impl
   "Actions that send an HTTP request: of type `http_action`, whose request the action defines, and of type
-  `http_action_provider`, which configures a template that Metabase ships. Their types, the feature they need, the check
-  every write of one runs, the parameters computed from a definition, running one, and the secrets and env values they
-  use."
+  `http_action_provider`, which configures a template that Metabase ships. The check every write of one runs, the
+  parameters computed from a definition, running one, and the secrets and env values they use."
   (:require
    [clojure.string :as str]
    [malli.error :as me]
-   [metabase.actions.audit :as actions.audit]
-   [metabase.actions.db :as actions.db]
+   [metabase-enterprise.http-actions.db :as http-actions.db]
+   [metabase-enterprise.http-actions.schema :as http-actions.schema]
+   [metabase-enterprise.http-request.core :as http-request]
+   [metabase.actions.core :as actions :refer [check-enabled errors-summary]]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
-   [metabase.http-request.core :as http-request]
-   [metabase.premium-features.core :as premium-features]
    [metabase.util :as u]
    [metabase.util.humanization :as u.humanization]
    [metabase.util.i18n :refer [deferred-tru tru]]
@@ -25,18 +24,6 @@
    (java.util UUID)))
 
 (set! *warn-on-reflection* true)
-
-(defn http-type?
-  "Whether `action-or-type`, an Action or the type of one, is an HTTP action."
-  [action-or-type]
-  (contains? actions.schema/http-types
-             (some-> (if (map? action-or-type) (:type action-or-type) action-or-type) keyword)))
-
-(defn check-enabled
-  "Throws a 402 unless the instance has the data apps feature, which HTTP actions need: data apps and the admin test are
-  their only callers."
-  []
-  (premium-features/assert-has-feature :data-apps (tru "HTTP actions")))
 
 ;;; ------------------------------------------------- Parameters ---------------------------------------------------
 
@@ -149,12 +136,12 @@
   [action]
   (let [action-type        (keyword (:type action))
         [own-key own-schema] (if (= :http_action action-type)
-                               [:http_action ::actions.schema/http-action]
-                               [:http_action_provider ::actions.schema/http-action-provider])
+                               [:http_action ::http-actions.schema/http-action]
+                               [:http_action_provider ::http-actions.schema/http-action-provider])
         other-key          (if (= :http_action own-key) :http_action_provider :http_action)
         definition         (get action own-key)]
     (merge
-     (schema-errors ::actions.schema/http-action.identifier (:name action) [:name])
+     (schema-errors ::http-actions.schema/http-action.identifier (:name action) [:name])
      (empty-column-errors action)
      (when (some? (get action other-key))
        {other-key (tru "An action of type {0} has no {1}." (name action-type) (name other-key))})
@@ -163,16 +150,6 @@
        (or (schema-errors own-schema definition [own-key])
            (when (= :http_action own-key)
              (http-action-errors definition)))))))
-
-(def checked-columns
-  "The columns of an Action that [[validate!]] reads."
-  #{:name :type :http_action :http_action_provider
-    :model_id :public_uuid :parameters :parameter_mappings :visualization_settings})
-
-(defn- errors-summary
-  "`errors`, messages by key, as one line."
-  [errors]
-  (str/join "; " (for [[k message] (sort-by key errors)] (str (u/qualified-name k) ": " message))))
 
 (defn- invalid-action
   "A 400 with `errors`, the messages by the key of their path, and `message`."
@@ -189,7 +166,7 @@
   - an `http_action` declares the parameters, secrets and env values its placeholders name, each parameter slug once,
     a default for each hidden parameter, no `{{config.*}}` placeholder, and no query name that its URL's query string
     has too
-  - its request is one [[metabase.http-request.core/request-template-errors]] finds nothing wrong in
+  - its request is one [[metabase-enterprise.http-request.core/request-template-errors]] finds nothing wrong in
 
   The name being unique, and a template action's template existing and its parameters only narrowing the template's,
   need other rows or the templates, so it doesn't check them."
@@ -240,10 +217,16 @@
 
 (defn- definition
   "The `http_action` definition that `action` runs. Throws a 400 `not-configured` for a template action, whose template
-  is unknown."
+  is unknown, and for a definition that [[validate!]] would refuse, which an import without the data apps feature
+  stores unchecked."
   [action]
   (if (= :http_action (keyword (:type action)))
-    (:http_action action)
+    (let [http-action (:http_action action)]
+      (when-let [errors (not-empty (or (schema-errors ::http-actions.schema/http-action http-action [:http_action])
+                                       (http-action-errors http-action)))]
+        (throw (ex-info (tru "The definition of this HTTP action is invalid: {0}" (errors-summary errors))
+                        {:status-code 400 :error-code "not-configured"})))
+      http-action)
     (throw (ex-info (tru "The template {0} is unknown." (get-in action [:http_action_provider :template]))
                     {:status-code 400 :error-code "not-configured"}))))
 
@@ -330,7 +313,7 @@
      :email      email
      :first_name first_name
      :last_name  last_name
-     :groups     (actions.db/user-group-names id)}))
+     :groups     (http-actions.db/user-group-names id)}))
 
 (defn- send-request!
   "Render `request-template` from `ctx`, send it with the identity of `user` when it says so, and return the `result` of
@@ -395,7 +378,7 @@
                       :action  {"entity_id" (:entity_id action)}
                       :config  {}}
           supplied   (select-keys values (keys request-parameters))]
-      (actions.audit/with-audited-execution
+      (actions/with-audited-execution
         {:action       :http-action/execute
          :action-id    (:id action)
          :dashboard-id (:dashboard-id opts)
@@ -424,7 +407,7 @@
   Throws a 402 without the data apps feature, and otherwise an `ex-info` with `{:status-code :error-code}` and
   `:upstream-status` or `:errors` where they apply: a 403 `not-allowed` without a grant, a 400 `invalid-parameters`, a
   400 `not-configured` or `host-not-allowed`, whose message is generic for a user who isn't an admin, or an upstream
-  error of [[metabase.http-request.core/send!]] or [[metabase.http-request.core/map-response]]."
+  error of [[metabase-enterprise.http-request.core/send!]] or [[metabase-enterprise.http-request.core/map-response]]."
   [action request-parameters opts]
   (execute-traced! action request-parameters opts nil))
 
@@ -446,7 +429,7 @@
                                 :truncated (:truncated? response)}))
    mask-values))
 
-(mu/defn test-http-action! :- ::actions.schema/http-action.test-run
+(mu/defn test-http-action! :- ::http-actions.schema/http-action.test-run
   "Run the HTTP `action`, saved or a draft without an `:id`, with `request-parameters`, and show what happened on the
   wire: the request as sent, the raw response when one arrived, and the `result` fields, or the `error`, `{message,
   error-code}`, when the request failed once rendered. Every value of a secret it uses, and the identity it sends, is
@@ -460,7 +443,7 @@
   without that grant, or without a current user, it throws a 403 `not-allowed`. A draft is checked next, as
   [[validate!]] checks a write, but for its name. Throws what [[execute!]] throws when the request can't be rendered,
   and a 400 on a workspace instance, which runs no action."
-  [action             :- [:or ::actions.schema/action ::actions.schema/http-action.draft]
+  [action             :- [:or ::actions.schema/action ::http-actions.schema/http-action.draft]
    request-parameters :- [:maybe ::actions.schema/execute-parameter-values]
    ;; any keyword, so that another grant is refused here rather than by this schema, which production doesn't check
    opts               :- [:maybe [:map {:closed true}
@@ -500,4 +483,4 @@
                        usages
                        (used-names action)))
           {:secrets {} :env {}}
-          (actions.db/unarchived-http-actions)))
+          (actions/unarchived-http-actions)))

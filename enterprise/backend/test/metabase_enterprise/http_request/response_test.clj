@@ -1,8 +1,8 @@
-(ns metabase.http-request.response-test
+(ns metabase-enterprise.http-request.response-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase.http-request.response :as response]
+   [metabase-enterprise.http-request.response :as response]
    [metabase.util.json :as json])
   (:import
    (clojure.lang ExceptionInfo)))

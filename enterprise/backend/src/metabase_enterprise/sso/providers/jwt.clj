@@ -4,7 +4,7 @@
    [buddy.sign.jwt :as jwt]
    [buddy.sign.util :as buddy-util]
    [metabase-enterprise.sso.db :as sso.db]
-   [metabase-enterprise.sso.http-identity :as http-identity]
+   [metabase-enterprise.sso.identity-token :as identity-token]
    [metabase-enterprise.sso.integrations.sso-utils :as sso-utils]
    [metabase-enterprise.sso.settings :as sso-settings]
    [metabase.auth-identity.core :as auth-identity]
@@ -83,7 +83,7 @@
                      (throw (ex-info (ex-message e)
                                      {:status-code 401
                                       :error :invalid-jwt}))))]
-    (when (http-identity/identity-token? jwt-data)
+    (when (identity-token/identity-token? jwt-data)
       (throw (ex-info (tru "This JWT is a user''s identity for an HTTP action, not a login.")
                       {:status-code 401
                        :error :invalid-jwt})))

@@ -1,8 +1,8 @@
-(ns metabase.http-request.api-test
+(ns metabase-enterprise.http-request.api-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase.http-request.core :as http-request]
+   [metabase-enterprise.http-request.core :as http-request]
    [metabase.test :as mt]
    [toucan2.core :as t2])
   (:import
@@ -40,10 +40,10 @@
 
 (deftest secret-value-never-returned-test
   (mt/with-model-cleanup [:model/HttpRequestSecret]
-    (let [created   (mt/user-http-request :crowberto :post 200 "http-request/secret" secret-body)
-          path      (str "http-request/secret/" (:id created))
+    (let [created   (mt/user-http-request :crowberto :post 200 "ee/http-request/secret" secret-body)
+          path      (str "ee/http-request/secret/" (:id created))
           responses {"POST"     created
-                     "GET list" (mt/user-http-request :crowberto :get 200 "http-request/secret")
+                     "GET list" (mt/user-http-request :crowberto :get 200 "ee/http-request/secret")
                      "GET"      (mt/user-http-request :crowberto :get 200 path)
                      "PUT"      (mt/user-http-request :crowberto :put 200 path {:value "token-456"})}]
       (doseq [[route response] responses]
@@ -55,8 +55,8 @@
 
 (deftest secret-crud-test
   (mt/with-model-cleanup [:model/HttpRequestSecret]
-    (let [{:keys [id] :as created} (mt/user-http-request :crowberto :post 200 "http-request/secret" secret-body)
-          path                     (str "http-request/secret/" id)]
+    (let [{:keys [id] :as created} (mt/user-http-request :crowberto :post 200 "ee/http-request/secret" secret-body)
+          path                     (str "ee/http-request/secret/" id)]
       (testing "a created secret is set, with its creator and hosts"
         (is (=? {:name          "crm_api_token"
                  :allowed_hosts ["https://api.example.com"]
@@ -67,10 +67,10 @@
         (is (=? {:id id :name "crm_api_token" :set true} (mt/user-http-request :crowberto :get 200 path))))
       (testing "a second secret with the same name, in any case, is refused"
         (is (= "A secret named CRM_API_TOKEN already exists."
-               (mt/user-http-request :crowberto :post 400 "http-request/secret" (assoc secret-body :name "CRM_API_TOKEN")))))
+               (mt/user-http-request :crowberto :post 400 "ee/http-request/secret" (assoc secret-body :name "CRM_API_TOKEN")))))
       (testing "a secret needs a value and an allowed host"
-        (mt/user-http-request :crowberto :post 400 "http-request/secret" (assoc secret-body :name "other" :value ""))
-        (mt/user-http-request :crowberto :post 400 "http-request/secret" (assoc secret-body :name "other" :allowed_hosts [])))
+        (mt/user-http-request :crowberto :post 400 "ee/http-request/secret" (assoc secret-body :name "other" :value ""))
+        (mt/user-http-request :crowberto :post 400 "ee/http-request/secret" (assoc secret-body :name "other" :allowed_hosts [])))
       (testing "a rename without a value keeps it"
         (is (=? {:name "crm_token"} (mt/user-http-request :crowberto :put 200 path {:name "crm_token" :value ""})))
         (is (= "token-123" (stored-value "crm_token"))))
@@ -87,18 +87,18 @@
       (doseq [hosts [["api.github.com"] ["https://api.github.com/"] ["https://api.github.com/repos"]
                      ["ftp://api.github.com"] ["https://api.github.com\n"]]]
         (testing (pr-str hosts)
-          (mt/user-http-request :crowberto :post 400 "http-request/secret" (assoc secret-body :allowed_hosts hosts)))))
+          (mt/user-http-request :crowberto :post 400 "ee/http-request/secret" (assoc secret-body :allowed_hosts hosts)))))
     (testing "origins are kept lower-cased, each once, in order"
       (is (= ["https://api.github.com" "http://localhost:8080"]
-             (:allowed_hosts (mt/user-http-request :crowberto :post 200 "http-request/secret"
+             (:allowed_hosts (mt/user-http-request :crowberto :post 200 "ee/http-request/secret"
                                                    (assoc secret-body :allowed_hosts ["HTTPS://API.GitHub.com"
                                                                                       "https://api.github.com"
                                                                                       "http://localhost:8080"]))))))))
 
 (deftest changing-hosts-needs-value-test
   (mt/with-model-cleanup [:model/HttpRequestSecret]
-    (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 "http-request/secret" secret-body)
-          path         (str "http-request/secret/" id)
+    (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 "ee/http-request/secret" secret-body)
+          path         (str "ee/http-request/secret/" id)
           hosts        #(:allowed_hosts (mt/user-http-request :crowberto :get 200 path))]
       (testing "new hosts without the value are refused, naming the reason"
         (doseq [body [{:allowed_hosts ["https://evil.example.com"]}
@@ -118,8 +118,8 @@
 
 (deftest name-format-test
   (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestEnv]
-    (doseq [[path body] {"http-request/secret" secret-body
-                         "http-request/env"    {:name "crm_api_token" :value "https://crm.example.com"}}]
+    (doseq [[path body] {"ee/http-request/secret" secret-body
+                         "ee/http-request/env"    {:name "crm_api_token" :value "https://crm.example.com"}}]
       (testing path
         (doseq [bad ["1abc" "_abc" "crm-api-token" "crm.api" "abc\n" ""]]
           (testing (pr-str bad)
@@ -128,18 +128,18 @@
 
 (deftest env-crud-test
   (mt/with-model-cleanup [:model/HttpRequestEnv]
-    (let [{:keys [id] :as created} (mt/user-http-request :crowberto :post 200 "http-request/env"
+    (let [{:keys [id] :as created} (mt/user-http-request :crowberto :post 200 "ee/http-request/env"
                                                          {:name "crm_base_url" :value "https://crm.example.com"})
-          path                     (str "http-request/env/" id)]
+          path                     (str "ee/http-request/env/" id)]
       (testing "an env value is readable"
         (is (=? {:name "crm_base_url" :value "https://crm.example.com" :set true :used_by []
                  :creator {:id (mt/user->id :crowberto)}}
                 created))
-        (is (=? {:value "https://crm.example.com"} (listed :crowberto "http-request/env" "crm_base_url")))
+        (is (=? {:value "https://crm.example.com"} (listed :crowberto "ee/http-request/env" "crm_base_url")))
         (is (= {"crm_base_url" "https://crm.example.com"} (http-request/env-values ["crm_base_url"]))))
       (testing "a second value with the same name, in any case, is refused"
         (is (= "An env value named CRM_BASE_URL already exists."
-               (mt/user-http-request :crowberto :post 400 "http-request/env" {:name "CRM_BASE_URL" :value "x"}))))
+               (mt/user-http-request :crowberto :post 400 "ee/http-request/env" {:name "CRM_BASE_URL" :value "x"}))))
       (testing "an update replaces the value, also with an empty one"
         (is (=? {:value "https://staging.example.com"}
                 (mt/user-http-request :crowberto :put 200 path {:value "https://staging.example.com"})))
@@ -154,31 +154,31 @@
       (with-usages {:secrets {"crm_api_token" used-by} :env {"crm_base_url" used-by}}
         (testing "a used name that is not set is listed as not set"
           (is (= {:name "crm_api_token" :set false :used_by used-by}
-                 (listed :crowberto "http-request/secret" "crm_api_token")))
+                 (listed :crowberto "ee/http-request/secret" "crm_api_token")))
           (is (= {:name "crm_base_url" :set false :used_by used-by}
-                 (listed :crowberto "http-request/env" "crm_base_url"))))
+                 (listed :crowberto "ee/http-request/env" "crm_base_url"))))
         (testing "once set, it is listed once, with the items that use it"
-          (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 "http-request/secret" secret-body)]
-            (mt/user-http-request :crowberto :post 200 "http-request/env" {:name "crm_base_url" :value "https://crm.example.com"})
-            (is (=? {:id id :set true :used_by used-by} (listed :crowberto "http-request/secret" "crm_api_token")))
-            (is (=? {:set true :used_by used-by} (listed :crowberto "http-request/env" "crm_base_url")))
+          (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 "ee/http-request/secret" secret-body)]
+            (mt/user-http-request :crowberto :post 200 "ee/http-request/env" {:name "crm_base_url" :value "https://crm.example.com"})
+            (is (=? {:id id :set true :used_by used-by} (listed :crowberto "ee/http-request/secret" "crm_api_token")))
+            (is (=? {:set true :used_by used-by} (listed :crowberto "ee/http-request/env" "crm_base_url")))
             (is (= 1 (count (filter (comp #{"crm_api_token"} :name)
-                                    (mt/user-http-request :crowberto :get 200 "http-request/secret")))))
-            (is (=? {:used_by used-by} (mt/user-http-request :crowberto :get 200 (str "http-request/secret/" id))))))))))
+                                    (mt/user-http-request :crowberto :get 200 "ee/http-request/secret")))))
+            (is (=? {:used_by used-by} (mt/user-http-request :crowberto :get 200 (str "ee/http-request/secret/" id))))))))))
 
 (defn- routes
   "Each route of the secret and env endpoints, as `[method path body]`, for the stored secret and env value."
   [secret-id env-id]
-  [[:get    "http-request/secret"                     nil]
-   [:post   "http-request/secret"                     (assoc secret-body :name "other_token")]
-   [:get    (str "http-request/secret/" secret-id)    nil]
-   [:put    (str "http-request/secret/" secret-id)    {:value "token-456"}]
-   [:delete (str "http-request/secret/" secret-id)    nil]
-   [:get    "http-request/env"                        nil]
-   [:post   "http-request/env"                        {:name "other_url" :value "https://other.example.com"}]
-   [:get    (str "http-request/env/" env-id)          nil]
-   [:put    (str "http-request/env/" env-id)          {:value "https://other.example.com"}]
-   [:delete (str "http-request/env/" env-id)          nil]])
+  [[:get    "ee/http-request/secret"                     nil]
+   [:post   "ee/http-request/secret"                     (assoc secret-body :name "other_token")]
+   [:get    (str "ee/http-request/secret/" secret-id)    nil]
+   [:put    (str "ee/http-request/secret/" secret-id)    {:value "token-456"}]
+   [:delete (str "ee/http-request/secret/" secret-id)    nil]
+   [:get    "ee/http-request/env"                        nil]
+   [:post   "ee/http-request/env"                        {:name "other_url" :value "https://other.example.com"}]
+   [:get    (str "ee/http-request/env/" env-id)          nil]
+   [:put    (str "ee/http-request/env/" env-id)          {:value "https://other.example.com"}]
+   [:delete (str "ee/http-request/env/" env-id)          nil]])
 
 (deftest routes-refused-test
   (mt/with-temp [:model/HttpRequestSecret {secret-id :id} {:name          "crm_api_token"
@@ -207,12 +207,12 @@
       (mt/with-premium-features #{}
         (doseq [[method path body] (routes secret-id env-id)]
           (testing (str method " " path)
-            (testing "is refused to an admin without the data apps feature"
+            (testing "is refused to an admin without the data apps feature, named as the /api/ee/ routes name it"
               (mt/assert-has-premium-feature-error
-               "HTTP actions"
+               "Data Apps"
                (apply mt/user-http-request :crowberto method 402 path (some-> body vector))))
-            (testing "and to a non-admin as before"
-              (apply mt/user-http-request :rasta method 403 path (some-> body vector))))))
+            (testing "and to a non-admin, as every /api/ee/ route checks the feature first"
+              (apply mt/user-http-request :rasta method 402 path (some-> body vector))))))
       (testing "and nothing changes"
         (is (= before (stored)))
         (is (= "token-123" (stored-value "crm_api_token")))

@@ -2,7 +2,7 @@
   "The SerDes of Actions."
   (:require
    [metabase.actions.db :as actions.db]
-   [metabase.actions.http :as actions.http]
+   [metabase.actions.http-action :as actions.http-action]
    [metabase.collections.models.collection :as collection]
    [metabase.serialization.core :as serialization]))
 
@@ -13,7 +13,7 @@
   collection holds, else in the data actions folder when it has no model."
   [entities ctx]
   (mapv (fn [{:keys [model_id] :as action}]
-          (if (actions.http/http-type? action)
+          (if (actions.http-action/http-type? action)
             [{:label "actions"} {:label (:name action) :key (:entity_id action)}]
             (serialization/storage-default-collection-path
              action ctx (if (nil? model_id)
@@ -25,12 +25,12 @@
   "Whether the Action `row` nests the QueryAction and ImplicitAction keys: every type but the HTTP ones, whose definition
   is a column of their own, so their files have neither key."
   [row]
-  (not (actions.http/http-type? row)))
+  (not (actions.http-action/http-type? row)))
 
 (defn- without-http-values
   "`values`, those of a column of the Actions `actions`, with nil for each HTTP action."
   [actions values]
-  (mapv #(when-not (actions.http/http-type? %1) %2) actions values))
+  (mapv #(when-not (actions.http-action/http-type? %1) %2) actions values))
 
 (def creator-transform
   "The serialization transform of the creator of an Action, by email, but none for an HTTP action either way: git,

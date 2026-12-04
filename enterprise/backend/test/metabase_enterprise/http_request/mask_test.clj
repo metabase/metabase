@@ -1,7 +1,7 @@
-(ns metabase.http-request.mask-test
+(ns metabase-enterprise.http-request.mask-test
   (:require
    [clojure.test :refer :all]
-   [metabase.http-request.mask :as mask]))
+   [metabase-enterprise.http-request.mask :as mask]))
 
 (deftest ^:parallel mask-forms-test
   (doseq [form ["ab+c/d" "ab%2Bc%2Fd" "ab+c\\/d"]]
