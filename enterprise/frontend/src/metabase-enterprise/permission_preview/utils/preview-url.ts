@@ -29,11 +29,11 @@ export function setTargetLink(params: URLSearchParams, target: PreviewTarget) {
 
 const ATTRIBUTE_PREFIX = "attribute.";
 
-/** The attribute values picked for a group's stand-in: `?attribute.<name>=<value>`. */
+/** The attribute values picked for a group's stand-in: `?attribute.<name>=<value>`. An empty value is no value. */
 export function getAttributeValues(params: URLSearchParams) {
   return Object.fromEntries(
     Array.from(params)
-      .filter(([key]) => key.startsWith(ATTRIBUTE_PREFIX))
+      .filter(([key, value]) => key.startsWith(ATTRIBUTE_PREFIX) && value)
       .map(([key, value]) => [key.slice(ATTRIBUTE_PREFIX.length), value]),
   );
 }

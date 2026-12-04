@@ -1010,6 +1010,16 @@ describe("PreviewAccessPage", () => {
       ]);
     });
 
+    it("starts a group's preview with no value for an attribute it names empty", async () => {
+      setup({ initialRoute: `${PAGE_PATH}?group=4&attribute.region=` });
+
+      await getFrame("Sales");
+      expect(
+        await screen.findByRole("button", { name: "region: No value" }),
+      ).toBeInTheDocument();
+      expect(startedBodies()).toEqual([JSON.stringify({ group_id: 4 })]);
+    });
+
     it("guard: starts a user's preview as the user, without the attribute values it names", async () => {
       setup({ initialRoute: `${PAGE_PATH}?user=2&attribute.region=north` });
 
