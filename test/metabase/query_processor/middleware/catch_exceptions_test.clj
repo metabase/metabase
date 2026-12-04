@@ -471,4 +471,51 @@
             (is (= "An error occurred while running the query."
                    (catch-exceptions/user-visible-message driver-error (mt/id)))))
           (testing "a row-restricted user still gets a message written for them"
-            (is (= (ex-message written) (catch-exceptions/user-visible-message written (mt/id))))))))))
+            (is (= (ex-message written) (catch-exceptions/user-visible-message written (mt/id)))))
+          (testing "a row-restricted user gets a message written for them that wraps a hidden one"
+            (let [saturated (ex-info "Too many queries are running. Please try again in a moment."
+                                     {:type qp.error-type/connection-pool-checkout-timeout}
+                                     (SQLException. "An attempt by a client to checkout a Connection has timed out."))]
+              (is (= (ex-message saturated) (catch-exceptions/user-visible-message saturated (mt/id))))))
+          (testing "a row-restricted user gets the outermost of two messages written for them"
+            (let [outer (ex-info "You do not have permissions to run this query."
+                                 {:type qp.error-type/missing-required-permissions}
+                                 (ex-info "Field PASSWORD is not available for querying."
+                                          {:type qp.error-type/invalid-query, :status-code 400}
+                                          (SQLException. "Column PASSWORD not found")))]
+              (is (= (ex-message outer) (catch-exceptions/user-visible-message outer (mt/id)))))))))))
+
+(defn- run-non-userland
+  "Run a non-userland query whose execution calls `thunk`, and return what it throws."
+  [thunk]
+  (let [qp (catch-exceptions/catch-exceptions (fn [_query _rff] (thunk)))]
+    (try
+      (driver/with-driver :h2
+        (qp {:type :query, :database (mt/id)} qp.reducible/default-rff))
+      (catch Throwable e
+        e))))
+
+(deftest ^:synchronized row-restricted-non-userland-failure-test
+  (mt/with-test-user :rasta
+    (mt/with-dynamic-fn-redefs [perms/routing-token-for-db   (constantly nil)
+                                perms/sandboxed-user-for-db? (constantly true)]
+      (testing "a saturated connection pool is not logged, as for a userland query"
+        (mt/with-log-messages-for-level [messages [metabase.query-processor.middleware.catch-exceptions :error]]
+          (let [e (run-non-userland
+                   #(throw (ex-info "Too many queries are running. Please try again in a moment."
+                                    {:type qp.error-type/connection-pool-checkout-timeout}
+                                    (SQLException. "An attempt by a client to checkout a Connection has timed out."))))]
+            (is (= "Too many queries are running. Please try again in a moment." (ex-message e)))
+            (is (= [] (messages))))))
+      (testing "control: another hidden failure is logged"
+        (mt/with-log-messages-for-level [messages [metabase.query-processor.middleware.catch-exceptions :error]]
+          (run-non-userland throw-driver-error)
+          (is (= [:error] (mapv :level (messages))))))
+      (testing "an Error stays an Error, so that a caller that catches Exception does not handle it, without its message"
+        (let [e (run-non-userland #(throw (AssertionError. (str "Assert failed: " compiled-sql))))]
+          (is (instance? Error e))
+          (is (= "An error occurred while running the query." (ex-message e)))
+          (is (nil? (ex-cause e)))))
+      (testing "a JVM error is rethrown as it is"
+        (let [error (StackOverflowError.)]
+          (is (identical? error (run-non-userland #(throw error)))))))))

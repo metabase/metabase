@@ -106,7 +106,9 @@
 
 (defn do-with-audited-execution
   "Run `thunk` and record one QueryExecution row for it, whether it succeeded or failed. `base` is a [[Base]] map;
-  `result->row` turns the thunk's return value (nil when it threw) into extra columns, typically `:result_rows`.
+  `result->row` turns the thunk's return value (nil when it threw) into extra columns, typically `:result_rows`. When
+  it threw, the row's `:error` is the one `result->row` gives, else the message of the exception's cause or of the
+  exception itself. The query processor gives one for a user whose exception holds only a generic message.
 
   Recording errors are logged, never thrown: the warehouse transaction has already committed or rolled back, and a
   500 after a destructive write invites a retry of it. The thunk's own exception is rethrown unchanged."
@@ -129,7 +131,8 @@
       (u/prog1 (thunk)
         (record! #(result->row <>)))
       (catch Throwable e
-        (record! #(assoc (result->row nil) :error (or (some-> e ex-cause ex-message) (ex-message e))))
+        (record! #(update (result->row nil) :error (fn [error]
+                                                     (or error (some-> e ex-cause ex-message) (ex-message e)))))
         (throw e)))))
 
 (defmacro with-audited-execution

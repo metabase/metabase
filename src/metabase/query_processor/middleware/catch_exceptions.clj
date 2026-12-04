@@ -28,6 +28,7 @@
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.query-processor.middleware.permissions :as qp.perms]
+   [metabase.query-processor.middleware.process-userland-query :as qp.process-userland-query]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.schema :as qp.schema]
@@ -233,7 +234,7 @@
    [:native       {:optional true} [:maybe :metabase.query-processor.compile/compiled]]
    [:preprocessed {:optional true} [:maybe :metabase.lib.schema/query]]])
 
-(def ^:private Visibility
+(mr/def ::visibility
   "What the current user may see of a failed query's internals; see [[error-visibility]]."
   [:map {:closed true}
    [:restricted?   :boolean]
@@ -246,7 +247,7 @@
   [query        :- ::qp.schema/any-query
    ^Throwable e :- (lib.schema.common/instance-of-class Throwable)
    extra-info   :- [:maybe ExtraInfo]
-   visibility   :- Visibility]
+   visibility   :- ::visibility]
   (try
     ;; [[metabase.query-processor.middleware.process-userland-query/process-userland-query-middleware]] wraps exceptions
     ;; to add query execution info, unwrap them and format the wrapped one
@@ -276,31 +277,51 @@
      :sql?          sql?
      :preprocessed? (and sql? (not restricted?))}))
 
+(defn- restricted-message
+  "The message of a non-userland exception for a row-restricted user, given `maps`, its formatted chain innermost first,
+  and `restricted`, their [[restricted-response-maps]]: the outermost message left unchanged, else the generic one."
+  [maps restricted]
+  (or (some (fn [[m r]]
+              (when (= (:error m) (:error r))
+                (:error r)))
+            (reverse (map vector maps restricted)))
+      (generic-error-message)))
+
 (defn- restricted-exception
   "`e` as thrown to a row-restricted user by a non-userland query. When [[restricted-response-maps]] replaces any
-  message in its chain, an exception with the innermost message left, the `:type` and `:status-code` of the innermost
+  message in its chain, an exception with the [[restricted-message]], the `:type` and `:status-code` of the innermost
   exception that has them, and no cause. It is marked `:query/error-logged?`, since [[catch-exceptions]] logs the
-  original, so that a caller does not log it a second time. Interrupts and cancelations are rethrown as they are,
-  since callers look for them in the chain."
+  original, so that a caller does not log it a second time. A JVM `Error` becomes a plain `Error` with the restricted
+  message, so that a caller that catches `Exception` still does not handle it; a `VirtualMachineError` (out of memory,
+  stack overflow) carries no query detail and is rethrown as it is. Interrupts and cancelations are rethrown as they
+  are, since callers look for them in the chain."
   ^Throwable [^Throwable e]
   (let [chain      (reverse (u/full-exception-chain e))
         maps       (for [ex chain]
                      (format-exception ex))
         restricted (restricted-response-maps maps false)]
-    (if (or (some #(instance? InterruptedException %) chain)
-            (some (comp :query/query-canceled? ex-data) chain)
-            (= (map :error maps) (map :error restricted)))
+    (cond
+      (or (instance? VirtualMachineError e)
+          (some #(instance? InterruptedException %) chain)
+          (some (comp :query/query-canceled? ex-data) chain)
+          (= (map :error maps) (map :error restricted)))
       e
-      (ex-info (:error (first restricted))
+
+      (instance? Error e)
+      (Error. ^String (restricted-message maps restricted))
+
+      :else
+      (ex-info (restricted-message maps restricted)
                (merge (some #(not-empty (select-keys (ex-data %) [:type])) chain)
                       (some #(not-empty (select-keys (ex-data %) [:status-code])) chain)
                       {:query/error-logged? true})))))
 
-(defn user-visible-message
+(mu/defn user-visible-message :- [:maybe :string]
   "The message of `e`, thrown by a query against database `database-id`, that the current user may see. A
   row-restricted user gets the generic message in place of one not written for them; see [[restricted-exception]].
   For code that shows a query's exception to the user outside of a query response, such as Metabot's tools."
-  [^Throwable e database-id]
+  [e           :- (lib.schema.common/instance-of-class Throwable)
+   database-id :- [:maybe :int]]
   (ex-message (cond-> e
                 (row-restriction database-id) restricted-exception)))
 
@@ -316,6 +337,13 @@
                 :dashboard-id        (:dashboard-id info)
                 :context             (:context info)
                 :response-restricted restriction))
+
+(defn- saturated-pool-failure?
+  "Whether `e` failed because the connection pool is saturated: transient load shedding, which is not logged as an
+  error."
+  [e]
+  (some (comp qp.error-type/connection-pool-saturated? :type ex-data)
+        (u/full-exception-chain e)))
 
 (mu/defn catch-exceptions :- ::qp.schema/qp
   "Middleware for catching exceptions thrown by the query processor and returning them in a 'normal' format. Forwards
@@ -334,8 +362,11 @@
                 e'          (cond-> e
                               restriction restricted-exception)]
             (when-not (identical? e e')
-              (log/with-thread-context (merge (query-log-context query restriction) (log-error/log-data e))
-                (log/errorf "Error processing query: %s" (ex-message e))))
+              (when-not (saturated-pool-failure? e)
+                (log/with-thread-context (merge (query-log-context query restriction) (log-error/log-data e))
+                  (log/errorf "Error processing query: %s" (ex-message e))))
+              ;; an entry point that audits its own run, such as an action, records the message its user cannot see
+              (qp.process-userland-query/record-execution-error! (or (some-> e ex-cause ex-message) (ex-message e))))
             (throw e'))))
       (try
         (qp query rff)
