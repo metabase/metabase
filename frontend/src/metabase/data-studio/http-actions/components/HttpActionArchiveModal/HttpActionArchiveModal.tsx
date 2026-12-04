@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
@@ -6,11 +5,10 @@ import {
   useDeleteActionMutation,
   useUpdateHttpActionMutation,
 } from "metabase/api";
-import { getErrorMessage } from "metabase/api/utils";
-import { ConfirmModal } from "metabase/common/components/ConfirmModal";
-import { useMetadataToasts } from "metabase/common/hooks";
-import { List, Stack, Text } from "metabase/ui";
+import { Text } from "metabase/ui";
 import type { DataApp, HttpAction } from "metabase-types/api";
+
+import { ChangeConfirmModal } from "../ChangeConfirmModal";
 
 export type HttpActionArchiveChange = "archive" | "restore" | "delete";
 
@@ -36,8 +34,6 @@ export function HttpActionArchiveModal({
 }: HttpActionArchiveModalProps) {
   const [updateHttpAction] = useUpdateHttpActionMutation();
   const [deleteAction] = useDeleteActionMutation();
-  const { sendSuccessToast } = useMetadataToasts();
-  const [errorMessage, setErrorMessage] = useState<string>();
   const copy = getCopy(change, action.name);
 
   const applyChange = () =>
@@ -48,45 +44,21 @@ export function HttpActionArchiveModal({
           archived: change === "archive",
         }).unwrap();
 
-  const handleConfirm = async () => {
-    try {
-      await applyChange();
-      sendSuccessToast(copy.success);
-      onSuccess?.();
-      onClose();
-    } catch (error) {
-      setErrorMessage(getErrorMessage(error));
-    }
-  };
-
   return (
-    <ConfirmModal
-      opened
+    <ChangeConfirmModal
       title={copy.title}
+      affected={{ label: copy.appsMessage, items: apps }}
       content={
-        apps.length > 0 || hasUnsavedChanges ? (
-          <Stack gap="sm">
-            {apps.length > 0 && (
-              <>
-                <Text>{copy.appsMessage}</Text>
-                <List>
-                  {apps.map((app) => (
-                    <List.Item key={app.id}>{app.name}</List.Item>
-                  ))}
-                </List>
-              </>
-            )}
-            {hasUnsavedChanges && (
-              <Text>{t`Your unsaved changes will be lost.`}</Text>
-            )}
-          </Stack>
+        hasUnsavedChanges ? (
+          <Text>{t`Your unsaved changes will be lost.`}</Text>
         ) : undefined
       }
       message={copy.message}
       confirmButtonText={copy.confirm}
       confirmButtonProps={change === "restore" ? { color: "brand" } : undefined}
-      errorMessage={errorMessage}
-      onConfirm={handleConfirm}
+      successMessage={copy.success}
+      onConfirm={applyChange}
+      onSuccess={onSuccess}
       onClose={onClose}
     />
   );

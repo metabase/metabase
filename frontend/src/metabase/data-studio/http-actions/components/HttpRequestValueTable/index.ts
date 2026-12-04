@@ -1,4 +1,4 @@
 export { getActionsColumn, getNameColumn, getUsedByColumn } from "./columns";
-export { HttpRequestValueTable } from "./HttpRequestValueTable";
+export { HttpRequestValueStatusBadge } from "./HttpRequestValueStatusBadge";
 export type { HttpRequestValueModal, HttpRequestValueRow } from "./types";
-export { getHttpRequestValueRows } from "./utils";
+export { getHttpRequestValueRows, getSetNames } from "./utils";

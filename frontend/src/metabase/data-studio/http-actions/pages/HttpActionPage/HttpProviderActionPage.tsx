@@ -89,7 +89,7 @@ export function HttpProviderActionPage({
 }: HttpProviderActionPageProps) {
   usePageTitle(action?.name ?? t`New HTTP action`);
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
   );
   const isArchived = action?.archived ?? false;
   const canWrite = !isRemoteSyncReadOnly && action?.can_write !== false;

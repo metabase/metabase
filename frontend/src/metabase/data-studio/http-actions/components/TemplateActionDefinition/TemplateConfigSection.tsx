@@ -1,4 +1,5 @@
 import { t } from "ttag";
+import _ from "underscore";
 
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { Stack, Text } from "metabase/ui";
@@ -17,8 +18,6 @@ import {
 } from "../../hooks/use-http-provider-action-draft";
 import { HttpActionErrorList } from "../HttpActionErrorList";
 import { HttpParameterValueInput } from "../HttpParameterInputs";
-
-import { getErrorsBesides } from "./utils";
 
 type ConfigEntry = NonNullable<ActionProviderTemplate["config"]>[number];
 
@@ -40,9 +39,9 @@ export function TemplateConfigSection({
   readOnly,
   onChange,
 }: TemplateConfigSectionProps) {
-  const sectionErrors = getErrorsBesides(
-    errors,
-    entries.map(({ slug }) => getConfigKey(slug)),
+  const entryKeys = entries.map(({ slug }) => getConfigKey(slug));
+  const sectionErrors = _.omit(errors, (_message, key) =>
+    entryKeys.includes(key),
   );
   const placeholderOptions = envNames.map((name) => `env.${name}`);
 

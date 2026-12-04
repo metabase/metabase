@@ -15,11 +15,11 @@
   []
   (yaml/load-dir fixtures-dir #(mu/validate-throw ::actions.schema/provider %)))
 
-(defn do-with-fixture-providers [thunk]
+(defn do-with-fixture-providers! [thunk]
   (with-redefs [providers/extra-providers (fixture-providers)]
     (thunk)))
 
 (defmacro with-fixture-providers
   "Run `body` with the fixture providers, GitHub, next to the shipped ones, for every thread."
   [& body]
-  `(do-with-fixture-providers (fn [] ~@body)))
+  `(do-with-fixture-providers! (fn [] ~@body)))

@@ -1,13 +1,14 @@
 import type { ChangeEvent } from "react";
-import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import { Checkbox, Select, TextInput, Textarea } from "metabase/ui";
+import { Checkbox, TextInput, Textarea } from "metabase/ui";
 import { titleize } from "metabase/utils/formatting/strings";
 
-import { NUMBER_INPUT_WIDTH, SHORT_INPUT_WIDTH } from "../../utils";
-import { getBooleanOptions, parseBooleanOption } from "../HttpParameterInputs";
-import { OptionalNumberInput } from "../OptionalNumberInput";
+import { SHORT_INPUT_WIDTH } from "../../utils";
+import {
+  HttpParameterValueInput,
+  getTextOrUndefined,
+} from "../HttpParameterInputs";
 
 import type { HttpActionTestParameter, HttpActionTestValue } from "./types";
 import { isUnsettableBoolean } from "./utils";
@@ -33,82 +34,62 @@ export function HttpActionTestInput({
   const text = typeof value === "string" ? value : "";
   const handleTextChange = (
     event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
-  ) => onChange(event.target.value === "" ? undefined : event.target.value);
+  ) => onChange(getTextOrUndefined(event.target.value));
 
-  return match(parameter.type)
-    .with("integer", "number", (type) => (
-      <OptionalNumberInput
-        {...fieldProps}
-        maw={NUMBER_INPUT_WIDTH}
-        error={Number.isNaN(value) ? t`Enter a number.` : undefined}
-        min={parameter.min}
-        max={parameter.max}
-        allowDecimal={type === "number"}
-        value={typeof value === "number" ? value : undefined}
-        onChange={onChange}
+  if (parameter.type === "boolean" && !isUnsettableBoolean(parameter)) {
+    return (
+      <Checkbox
+        label={fieldProps.label}
+        description={fieldProps.description}
+        checked={value === true}
+        onChange={(event) => onChange(event.currentTarget.checked)}
       />
-    ))
-    .with("enum", () => (
-      <Select
-        {...fieldProps}
-        maw={SHORT_INPUT_WIDTH}
-        data={parameter.values ?? []}
-        value={typeof value === "string" ? value : null}
-        clearable
-        onChange={(selected: string | null) => onChange(selected ?? undefined)}
-      />
-    ))
-    .with("boolean", () =>
-      isUnsettableBoolean(parameter) ? (
-        <Select
-          {...fieldProps}
-          maw={SHORT_INPUT_WIDTH}
-          data={getBooleanOptions()}
-          value={typeof value === "boolean" ? String(value) : null}
-          placeholder={t`Not set`}
-          clearable
-          onChange={(selected: string | null) =>
-            onChange(parseBooleanOption(selected))
-          }
-        />
-      ) : (
-        <Checkbox
-          label={fieldProps.label}
-          description={fieldProps.description}
-          checked={value === true}
-          onChange={(event) => onChange(event.currentTarget.checked)}
-        />
-      ),
-    )
-    .with("date", "datetime", (type) => (
+    );
+  }
+
+  // a test picks dates natively, where a default is typed as ISO 8601 text
+  if (parameter.type === "date" || parameter.type === "datetime") {
+    return (
       <TextInput
         {...fieldProps}
         maw={SHORT_INPUT_WIDTH}
-        type={type === "date" ? "date" : "datetime-local"}
+        type={parameter.type === "date" ? "date" : "datetime-local"}
         value={text}
         onChange={handleTextChange}
       />
-    ))
-    .with("string", () =>
-      parameter.max_length !== undefined &&
-      parameter.max_length > MAX_SHORT_TEXT_LENGTH ? (
-        <Textarea
-          {...fieldProps}
-          autosize
-          minRows={3}
-          maxLength={parameter.max_length}
-          value={text}
-          onChange={handleTextChange}
-        />
-      ) : (
-        <TextInput
-          {...fieldProps}
-          maw={SHORT_INPUT_WIDTH}
-          maxLength={parameter.max_length}
-          value={text}
-          onChange={handleTextChange}
-        />
-      ),
-    )
-    .exhaustive();
+    );
+  }
+
+  const isLongText =
+    parameter.type === "string" &&
+    parameter.max_length !== undefined &&
+    parameter.max_length > MAX_SHORT_TEXT_LENGTH;
+  if (isLongText) {
+    return (
+      <Textarea
+        {...fieldProps}
+        autosize
+        minRows={3}
+        maxLength={parameter.max_length}
+        value={text}
+        onChange={handleTextChange}
+      />
+    );
+  }
+
+  return (
+    <HttpParameterValueInput
+      {...fieldProps}
+      type={parameter.type}
+      values={parameter.values}
+      value={value}
+      placeholder={parameter.type === "boolean" ? t`Not set` : undefined}
+      error={Number.isNaN(value) ? t`Enter a number.` : undefined}
+      disabled={false}
+      min={parameter.min}
+      max={parameter.max}
+      maxLength={parameter.max_length}
+      onChange={onChange}
+    />
+  );
 }

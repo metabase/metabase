@@ -1,4 +1,4 @@
-import type { QueryValues, Reply } from "./http.ts";
+import type { QueryValues } from "./http.ts";
 import type { IdentityResult } from "./identity.ts";
 
 const REQUEST_LOG_LIMIT = 500;
@@ -19,16 +19,12 @@ export type LoggedRequest = {
 
 export type State = {
   discountCount: number;
-  repliesByIdempotencyKey: Map<string, Reply>;
-  issueCountByRepo: Map<string, number>;
   requests: LoggedRequest[];
   requestCount: number;
 };
 
 export const createState = (): State => ({
   discountCount: 0,
-  repliesByIdempotencyKey: new Map(),
-  issueCountByRepo: new Map(),
   requests: [],
   requestCount: 0,
 });

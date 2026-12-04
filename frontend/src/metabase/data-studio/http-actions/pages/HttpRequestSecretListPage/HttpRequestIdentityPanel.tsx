@@ -3,6 +3,7 @@ import { t } from "ttag";
 
 import { getErrorMessage } from "metabase/api/utils";
 import { Link } from "metabase/common/components/Link";
+import { SetByEnvVar } from "metabase/common/components/SetByEnvVar";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { useHasTokenFeature, useMetadataToasts } from "metabase/common/hooks";
 import {
@@ -13,6 +14,7 @@ import {
   FormTextarea,
 } from "metabase/forms";
 import { useAdminSetting } from "metabase/settings";
+import { isSettingSetFromEnvVar } from "metabase/settings-components";
 import { Group, Stack, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
@@ -37,9 +39,12 @@ export function HttpRequestIdentityPanel() {
   const isSharedSecretSet =
     hasJwtFeature &&
     (Boolean(sharedSecret?.value) || (sharedSecret?.is_env_setting ?? false));
-  const { value: origins, updateSetting } = useAdminSetting(
-    "http-request-identity-allowed-origins",
-  );
+  const {
+    value: origins,
+    settingDetails: originsDetails,
+    updateSetting,
+  } = useAdminSetting("http-request-identity-allowed-origins");
+  const isOriginsSetFromEnv = isSettingSetFromEnvVar(originsDetails);
   const { sendSuccessToast } = useMetadataToasts();
   const initialValues = useMemo<IdentityValues>(
     () => ({ origins: (origins ?? []).join("\n") }),
@@ -96,11 +101,16 @@ export function HttpRequestIdentityPanel() {
               description={t`One per line, such as https://api.example.com.`}
               w={SHORT_INPUT_WIDTH}
               minRows={3}
+              readOnly={isOriginsSetFromEnv}
             />
-            <Group gap="md">
-              <FormSubmitButton label={t`Save`} variant="filled" />
-              <FormErrorMessage />
-            </Group>
+            {isOriginsSetFromEnv ? (
+              <SetByEnvVar varName={originsDetails.env_name} />
+            ) : (
+              <Group gap="md">
+                <FormSubmitButton label={t`Save`} variant="filled" />
+                <FormErrorMessage />
+              </Group>
+            )}
           </Stack>
         </Form>
       </FormProvider>

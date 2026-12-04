@@ -1,4 +1,4 @@
-(ns metabase-enterprise.data-apps.generate.schema-test
+(ns ^:synchronized metabase-enterprise.data-apps.generate.schema-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -6,7 +6,7 @@
    [metabase-enterprise.data-apps.generate.schema.http-action :as schemas.http-action]
    [metabase.actions.provider-test-util :as provider-tu]))
 
-(use-fixtures :once provider-tu/do-with-fixture-providers)
+(use-fixtures :once provider-tu/do-with-fixture-providers!)
 
 (defn- table
   [id table-key field-keys]

@@ -1,4 +1,5 @@
 import { t } from "ttag";
+import _ from "underscore";
 
 import {
   Alert,
@@ -78,8 +79,8 @@ export function HttpParameterDetails({
   const fieldErrorKeys = FIELDS_WITH_ERRORS.map(
     (field) => `${errorKey}.${field}`,
   );
-  const otherErrors: HttpActionErrors = Object.fromEntries(
-    Object.entries(errors).filter(([key]) => !fieldErrorKeys.includes(key)),
+  const otherErrors = _.omit(errors, (_message, key) =>
+    fieldErrorKeys.includes(key),
   );
 
   return (

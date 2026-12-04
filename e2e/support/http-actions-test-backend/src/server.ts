@@ -20,20 +20,11 @@ import {
 import { verifyIdentity } from "./identity.ts";
 import { crmRoutes } from "./routes/crm.ts";
 import { echoRoutes } from "./routes/echo.ts";
-import { githubRoutes } from "./routes/github.ts";
-import { identityRoutes } from "./routes/identity.ts";
-import { scenarioRoutes } from "./routes/scenarios.ts";
 import { type State, createState, logRequest } from "./state.ts";
 
 const MAX_REQUEST_BODY_BYTES = 5 * 1024 * 1024;
 
-const ROUTES: Route[] = [
-  ...crmRoutes,
-  ...identityRoutes,
-  ...githubRoutes,
-  ...scenarioRoutes,
-  ...echoRoutes,
-];
+const ROUTES: Route[] = [...crmRoutes, ...echoRoutes];
 
 export type RunningServer = {
   url: string;
@@ -62,9 +53,6 @@ function internalReply(
   url: URL,
   state: State,
 ): Reply | undefined {
-  if (url.pathname === "/__health") {
-    return json(200, { ok: true });
-  }
   if (url.pathname !== "/__requests") {
     return undefined;
   }
@@ -123,16 +111,9 @@ async function handleRequest(
     return;
   }
 
-  const aborted = new AbortController();
-  res.on("close", () => {
-    if (!res.writableFinished) {
-      aborted.abort();
-    }
-  });
-
   let rawBody: Buffer = Buffer.alloc(0);
   let reply: Reply;
-  const identity = verifyIdentity(req, config);
+  const identity = await verifyIdentity(req, config);
   try {
     rawBody = await readBody(req);
     reply = await routeReply({
@@ -143,12 +124,8 @@ async function handleRequest(
       identity,
       config,
       state,
-      signal: aborted.signal,
     });
   } catch (error) {
-    if (aborted.signal.aborted) {
-      return;
-    }
     reply =
       error instanceof BodyTooLargeError
         ? errorReply(

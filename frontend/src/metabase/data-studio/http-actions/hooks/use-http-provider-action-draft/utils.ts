@@ -25,11 +25,7 @@ function setEntry<Value>(
   value: Value | undefined,
 ): Record<string, Value> | undefined {
   const next: Record<string, Value> =
-    value === undefined
-      ? Object.fromEntries(
-          Object.entries(map ?? {}).filter(([other]) => other !== key),
-        )
-      : { ...map, [key]: value };
+    value === undefined ? _.omit(map ?? {}, key) : { ...map, [key]: value };
   return Object.keys(next).length > 0 ? next : undefined;
 }
 

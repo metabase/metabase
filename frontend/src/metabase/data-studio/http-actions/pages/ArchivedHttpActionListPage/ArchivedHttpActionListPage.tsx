@@ -33,7 +33,7 @@ export function ArchivedHttpActionListPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [rowChange, setRowChange] = useState<ArchivedRowChange>();
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
   );
   const { rows, isLoading, error } = useHttpActionRows({ archived: true });
 

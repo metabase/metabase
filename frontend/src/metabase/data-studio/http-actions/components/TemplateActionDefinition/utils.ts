@@ -2,10 +2,7 @@ import { t } from "ttag";
 
 import type { ActionProviderEnvSlot, HttpRequestEnv } from "metabase-types/api";
 
-import {
-  type HttpActionErrors,
-  isErrorKeyIn,
-} from "../../hooks/use-http-action-draft";
+import { isErrorKeyIn } from "../../hooks/use-http-action-draft";
 import {
   CONFIG_KEY,
   ENV_KEY,
@@ -26,16 +23,6 @@ const PLACED_KEYS = [
 /** Whether a section of the definition shows the error under `key`; the resolved request shows the others. */
 export function isPlacedErrorKey(key: string): boolean {
   return PLACED_KEYS.some((prefix) => isErrorKeyIn(key, prefix));
-}
-
-/** `errors` without the ones at `keys`, which their fields show, so that a section can list the rest. */
-export function getErrorsBesides(
-  errors: HttpActionErrors,
-  keys: string[],
-): HttpActionErrors {
-  return Object.fromEntries(
-    Object.entries(errors).filter(([key]) => !keys.includes(key)),
-  );
 }
 
 /**

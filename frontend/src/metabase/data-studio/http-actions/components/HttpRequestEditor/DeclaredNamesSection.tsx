@@ -16,6 +16,7 @@ import {
 
 import { SHORT_INPUT_WIDTH, isIdentifier } from "../../utils";
 import { HttpActionErrorList } from "../HttpActionErrorList";
+import { HttpRequestValueStatusBadge } from "../HttpRequestValueTable";
 
 type DeclaredNamesSectionProps = {
   label: string;
@@ -158,11 +159,7 @@ function DeclaredNameChip({
       bdrs="xl"
     >
       <Text fw="bold">{name}</Text>
-      {isSet !== undefined && (
-        <Badge variant="light" color={isSet ? "positive" : "warning"}>
-          {isSet ? t`Set` : t`Not set`}
-        </Badge>
-      )}
+      {isSet !== undefined && <HttpRequestValueStatusBadge isSet={isSet} />}
       {!isUsed && (
         <Badge variant="light" color="neutral">
           {t`Not used`}

@@ -79,31 +79,27 @@ const HTTP_ACTIONS = [REQUEST_DISCOUNT, POST_UPDATE, LOOKUP_DEAL, OLD_WEBHOOK];
 const isEntityIdList = (value: unknown): value is BaseEntityId[] =>
   Array.isArray(value) && value.every((id) => typeof id === "string");
 
-function readEntityIds(body: unknown): BaseEntityId[] {
+const isBoolean = (value: unknown): value is boolean =>
+  typeof value === "boolean";
+
+function readBodyField<Value>(
+  body: unknown,
+  key: string,
+  isValue: (value: unknown) => value is Value,
+): Value {
   const request: unknown = typeof body === "string" ? JSON.parse(body) : null;
-  if (
-    typeof request === "object" &&
-    request !== null &&
-    "entity_ids" in request &&
-    isEntityIdList(request.entity_ids)
-  ) {
-    return request.entity_ids;
+  const value: unknown =
+    typeof request === "object" && request !== null
+      ? Reflect.get(request, key)
+      : undefined;
+  if (isValue(value)) {
+    return value;
   }
-  throw new Error("expected a list of entity ids");
+  throw new Error(`expected a valid ${key}`);
 }
 
-function readArchived(body: unknown): boolean {
-  const request: unknown = typeof body === "string" ? JSON.parse(body) : null;
-  if (
-    typeof request === "object" &&
-    request !== null &&
-    "archived" in request &&
-    typeof request.archived === "boolean"
-  ) {
-    return request.archived;
-  }
-  throw new Error("expected an archived flag");
-}
+const readEntityIds = (body: unknown) =>
+  readBodyField(body, "entity_ids", isEntityIdList);
 
 // a test that fails while it holds a request must not leave it pending for the next one
 let releaseHeldRequests: (() => void)[] = [];
@@ -168,7 +164,7 @@ function setupDataAppActionsServer({
   });
   fetchMock.put("express:/api/action/:id", (call) => {
     const id = Number(call.expressParams?.id);
-    const archived = readArchived(call.options.body);
+    const archived = readBodyField(call.options.body, "archived", isBoolean);
     actions = actions.map((action) =>
       action.id === id ? { ...action, archived } : action,
     );
@@ -369,39 +365,32 @@ describe("DataAppActionsPage", () => {
     expect(await findRow("lookupDeal")).toBeInTheDocument();
   });
 
-  it("shows a missing id as a broken row, and removes it from the list", async () => {
-    setup({ allowedActions: [REQUEST_DISCOUNT.entity_id, MISSING_ID] });
+  it.each([
+    { appReport: "reports it", reportedMissingActions: undefined },
+    { appReport: "doesn't report it yet", reportedMissingActions: [] },
+  ])(
+    "shows a listed id that names no live HTTP action as a broken row when the app $appReport, and removes it from the list",
+    async ({ reportedMissingActions }) => {
+      setup({
+        allowedActions: [REQUEST_DISCOUNT.entity_id, MISSING_ID],
+        reportedMissingActions,
+      });
 
-    const missingName = `Missing action ${MISSING_ID}`;
-    const missingRow = await findRow(missingName);
-    expect(within(missingRow).getByText("-")).toBeInTheDocument();
+      const missingName = `Missing action ${MISSING_ID}`;
+      const missingRow = await findRow(missingName);
+      expect(within(missingRow).getByText("-")).toBeInTheDocument();
 
-    await removeRow(missingName);
+      await removeRow(missingName);
 
-    await waitFor(() =>
-      expect(screen.queryByText(missingName)).not.toBeInTheDocument(),
-    );
-    expect(getAllowedActionRequests()).toEqual([[REQUEST_DISCOUNT.entity_id]]);
-    expect(screen.getByText("requestDiscount")).toBeInTheDocument();
-  });
-
-  it("shows a listed id that names no live HTTP action as missing, with Remove, even when the app doesn't report it yet", async () => {
-    setup({
-      allowedActions: [REQUEST_DISCOUNT.entity_id, MISSING_ID],
-      reportedMissingActions: [],
-    });
-
-    const missingName = `Missing action ${MISSING_ID}`;
-    expect(await findRow(missingName)).toBeInTheDocument();
-
-    await removeRow(missingName);
-
-    await waitFor(() =>
+      await waitFor(() =>
+        expect(screen.queryByText(missingName)).not.toBeInTheDocument(),
+      );
       expect(getAllowedActionRequests()).toEqual([
         [REQUEST_DISCOUNT.entity_id],
-      ]),
-    );
-  });
+      ]);
+      expect(screen.getByText("requestDiscount")).toBeInTheDocument();
+    },
+  );
 
   it("offers no other change to the list while one is being saved", async () => {
     const { holdSaves } = setup();

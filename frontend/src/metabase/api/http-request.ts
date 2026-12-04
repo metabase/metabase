@@ -12,7 +12,13 @@ import type {
 } from "metabase-types/api";
 
 import { Api } from "./api";
-import { idTag, invalidateTags, listTag } from "./tags";
+import {
+  idTag,
+  invalidateTags,
+  listTag,
+  provideHttpRequestEnvListTags,
+  provideHttpRequestSecretListTags,
+} from "./tags";
 
 export const httpRequestApi = Api.injectEndpoints({
   endpoints: (builder) => ({
@@ -21,12 +27,7 @@ export const httpRequestApi = Api.injectEndpoints({
         method: "GET",
         url: "/api/http-request/secret",
       }),
-      providesTags: (secrets = []) => [
-        listTag("http-request-secret"),
-        ...secrets.flatMap((secret) =>
-          secret.set ? [idTag("http-request-secret", secret.id)] : [],
-        ),
-      ],
+      providesTags: (secrets = []) => provideHttpRequestSecretListTags(secrets),
     }),
     getHttpRequestSecret: builder.query<
       StoredHttpRequestSecret,
@@ -87,12 +88,7 @@ export const httpRequestApi = Api.injectEndpoints({
         method: "GET",
         url: "/api/http-request/env",
       }),
-      providesTags: (envs = []) => [
-        listTag("http-request-env"),
-        ...envs.flatMap((env) =>
-          env.set ? [idTag("http-request-env", env.id)] : [],
-        ),
-      ],
+      providesTags: (envs = []) => provideHttpRequestEnvListTags(envs),
     }),
     getHttpRequestEnv: builder.query<StoredHttpRequestEnv, HttpRequestEnvId>({
       query: (id) => ({

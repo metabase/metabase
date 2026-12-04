@@ -5,6 +5,7 @@ import {
   getMissingRequiredMessage,
   getVisibleServerErrors,
 } from "./errors";
+import type { HttpActionEditorDraft } from "./types";
 import {
   getHttpActionDefinition,
   getHttpActionEditorDraft,
@@ -332,6 +333,37 @@ describe("getHttpActionClientErrors", () => {
         "An enum parameter needs at least one value.",
     });
   });
+
+  it.each<[string, HttpActionEditorDraft, string]>([
+    [
+      "the timeout",
+      { ...draft, request: { ...draft.request, timeoutMs: NaN } },
+      "http_action.request.timeout_ms",
+    ],
+    [
+      "a parameter's default",
+      {
+        ...draft,
+        parameters: [{ slug: "deal_id", type: "integer", default: NaN }],
+      },
+      "http_action.parameters[0].default",
+    ],
+    [
+      "a parameter's minimum",
+      {
+        ...draft,
+        parameters: [{ slug: "discount_pct", type: "number", min: NaN }],
+      },
+      "http_action.parameters[0].min",
+    ],
+  ])(
+    "asks for a number in %s while its text isn't one",
+    (_field, nanDraft, key) => {
+      expect(getHttpActionClientErrors(nanDraft)).toEqual({
+        [key]: "Enter a number.",
+      });
+    },
+  );
 });
 
 describe("getHttpActionClientErrors on rows", () => {

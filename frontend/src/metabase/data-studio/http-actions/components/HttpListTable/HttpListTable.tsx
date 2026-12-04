@@ -1,28 +1,32 @@
-import type { OnChangeFn } from "@tanstack/react-table";
+import type { OnChangeFn, Row } from "@tanstack/react-table";
 
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import {
+  type TreeNodeData,
   TreeTable,
   type TreeTableColumnDef,
   TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
 
-import type { HttpRequestValueRow } from "./types";
-
-type HttpRequestValueTableProps<Stored> = {
-  rows: HttpRequestValueRow<Stored>[];
-  columns: TreeTableColumnDef<HttpRequestValueRow<Stored>>[];
+type HttpListTableProps<TData extends TreeNodeData> = {
+  rows: TData[];
+  columns: TreeTableColumnDef<TData>[];
   isLoading: boolean;
-  error: unknown;
+  /** Shown in place of the table. Leave it out where the page shows it. */
+  error?: unknown;
   searchQuery: string;
   emptyMessage: string;
   notFoundMessage: string;
+  /** The columns' widths while loading, as fractions of the table's; even by default. */
+  skeletonColumnWidths?: number[];
   onSearchQueryChange: OnChangeFn<string>;
+  onRowActivate?: (row: Row<TData>) => void;
 };
 
-export function HttpRequestValueTable<Stored>({
+/** A searchable list of HTTP actions, secrets or variables, with its loading, error and empty states. */
+export function HttpListTable<TData extends TreeNodeData>({
   rows,
   columns,
   isLoading,
@@ -30,14 +34,17 @@ export function HttpRequestValueTable<Stored>({
   searchQuery,
   emptyMessage,
   notFoundMessage,
+  skeletonColumnWidths = columns.map(() => 1 / columns.length),
   onSearchQueryChange,
-}: HttpRequestValueTableProps<Stored>) {
+  onRowActivate,
+}: HttpListTableProps<TData>) {
   const treeTableInstance = useTreeTableInstance({
     data: rows,
     columns,
-    getNodeId: (row) => row.id,
+    getNodeId: (row) => String(row.id),
     globalFilter: searchQuery,
     onGlobalFilterChange: onSearchQueryChange,
+    onRowActivate,
   });
 
   if (error) {
@@ -45,9 +52,7 @@ export function HttpRequestValueTable<Stored>({
   }
 
   if (isLoading) {
-    return (
-      <TreeTableSkeleton columnWidths={columns.map(() => 1 / columns.length)} />
-    );
+    return <TreeTableSkeleton columnWidths={skeletonColumnWidths} />;
   }
 
   return (
@@ -56,6 +61,7 @@ export function HttpRequestValueTable<Stored>({
       emptyState={
         <ListEmptyState label={searchQuery ? notFoundMessage : emptyMessage} />
       }
+      onRowClick={onRowActivate}
     />
   );
 }

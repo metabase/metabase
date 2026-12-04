@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import _ from "underscore";
 
 import { skipToken, useResolveHttpActionQuery } from "metabase/api";
@@ -11,9 +11,13 @@ import type {
 
 import {
   type HttpActionErrors,
+  type SubmittedErrors,
+  getFirstErrorMessage,
   getHttpActionSaveErrors,
   getMissingNameMessage,
+  getTestErrorMessage,
   isErrorKeyIn,
+  useEditorDraft,
 } from "../use-http-action-draft";
 
 import { getHttpProviderActionClientErrors } from "./errors";
@@ -28,11 +32,6 @@ import {
 } from "./utils";
 
 const RESOLVE_DELAY_MS = 300;
-
-type SubmittedErrors = {
-  draft: HttpProviderActionEditorDraft;
-  errors: HttpActionErrors;
-};
 
 type UseHttpProviderActionDraftOpts = {
   getInitialDraft: () => HttpProviderActionEditorDraft;
@@ -59,9 +58,10 @@ export function useHttpProviderActionDraft({
   stored,
   template,
 }: UseHttpProviderActionDraftOpts) {
-  const [savedDraft, setSavedDraft] = useState(getInitialDraft);
-  const [draft, setDraft] = useState(savedDraft);
-  const [submittedErrors, setSubmittedErrors] = useState<SubmittedErrors>();
+  const { draft, savedDraft, saveErrors, ...editorDraft } = useEditorDraft({
+    getInitialDraft,
+    getVisibleSaveErrors,
+  });
 
   const definition = useMemo(
     () => getHttpProviderActionDefinition(draft, stored),
@@ -74,14 +74,11 @@ export function useHttpProviderActionDraft({
   const testBlocker =
     (template !== undefined
       ? getMissingConfigMessage(draft.definition, template)
-      : undefined) ??
-    Object.entries(clientErrors).find(
-      ([key, message]) => message !== undefined && !isErrorKeyIn(key, "name"),
-    )?.[1];
+      : undefined) ?? getTestErrorMessage(clientErrors);
   const saveBlocker =
     getMissingNameMessage(draft.name) ??
     testBlocker ??
-    Object.values(clientErrors).find((message) => message !== undefined);
+    getFirstErrorMessage(clientErrors);
   const canResolve = template !== undefined && testBlocker === undefined;
 
   const resolveRequest = useMemo<ResolveHttpActionRequest | undefined>(
@@ -100,15 +97,13 @@ export function useHttpProviderActionDraft({
     resolveRequest,
     RESOLVE_DELAY_MS,
   );
+  // RTK keeps `data` as the last success through a refused resolve and while the next draft resolves
   const {
+    data: lastResolved,
     currentData: currentResolved,
     error: resolveError,
     isFetching: isResolving,
   } = useResolveHttpActionQuery(debouncedResolveRequest ?? skipToken);
-  const [lastResolved, setLastResolved] = useState(currentResolved);
-  if (currentResolved !== undefined && currentResolved !== lastResolved) {
-    setLastResolved(currentResolved);
-  }
   const isResolveRequestCurrent =
     resolveRequest !== undefined &&
     !isResolving &&
@@ -116,21 +111,13 @@ export function useHttpProviderActionDraft({
 
   const errors = useMemo<HttpActionErrors>(
     () => ({
-      ...(submittedErrors !== undefined
-        ? getVisibleSaveErrors(submittedErrors, draft)
-        : {}),
+      ...saveErrors,
       ...(debouncedResolveRequest !== undefined
         ? getHttpActionSaveErrors(resolveError)
         : {}),
       ...clientErrors,
     }),
-    [
-      submittedErrors,
-      draft,
-      debouncedResolveRequest,
-      resolveError,
-      clientErrors,
-    ],
+    [saveErrors, debouncedResolveRequest, resolveError, clientErrors],
   );
   const resolution: HttpProviderActionResolution = {
     resolved: lastResolved,
@@ -149,27 +136,16 @@ export function useHttpProviderActionDraft({
     testBlocker,
     isDirty,
     resolution,
-    setDraft,
-    /** Shows the `errors` a save of `submittedDraft` was refused with. */
-    setSaveErrors: (
-      submittedDraft: HttpProviderActionEditorDraft,
-      errors: HttpActionErrors,
-    ) => setSubmittedErrors({ draft: submittedDraft, errors }),
-    /** Marks `submittedDraft` as the saved state that the draft is compared with. */
-    setSaved: (submittedDraft: HttpProviderActionEditorDraft) => {
-      setSavedDraft(submittedDraft);
-      setSubmittedErrors(undefined);
-    },
-    discardChanges: () => {
-      setDraft(savedDraft);
-      setSubmittedErrors(undefined);
-    },
+    ...editorDraft,
   };
 }
 
 /** The errors a save gave for `submitted` whose part, the name or the definition, `draft` still has as submitted. */
 function getVisibleSaveErrors(
-  { draft: submittedDraft, errors }: SubmittedErrors,
+  {
+    draft: submittedDraft,
+    errors,
+  }: SubmittedErrors<HttpProviderActionEditorDraft>,
   draft: HttpProviderActionEditorDraft,
 ): HttpActionErrors {
   return Object.fromEntries(

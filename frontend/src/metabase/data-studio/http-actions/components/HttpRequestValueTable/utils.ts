@@ -37,3 +37,12 @@ export function getHttpRequestValueRows<Stored extends StoredHttpRequestValue>(
         )?.name,
   }));
 }
+
+/** The names of `items`, secrets or variables, that this instance has set; undefined while they load. */
+export function getSetNames(
+  items: readonly { name: string; set: boolean }[] | undefined,
+): ReadonlySet<string> | undefined {
+  return items === undefined
+    ? undefined
+    : new Set(items.filter((item) => item.set).map(({ name }) => name));
+}

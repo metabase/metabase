@@ -2,7 +2,6 @@ export type Config = {
   port: number;
   host: string;
   crmApiToken: string;
-  githubToken: string;
   jwtSharedSecret: string;
   jwtAttributeEmail: string;
   jwtAttributeFirstName: string;
@@ -15,7 +14,6 @@ export const DEFAULT_CONFIG: Config = {
   port: 4600,
   host: "127.0.0.1",
   crmApiToken: "crm-test-token",
-  githubToken: "github-test-token",
   jwtSharedSecret: "test-jwt-shared-secret",
   jwtAttributeEmail: "email",
   jwtAttributeFirstName: "first_name",
@@ -29,7 +27,6 @@ export function configFromEnv(env: NodeJS.ProcessEnv): Config {
     port: env.PORT === undefined ? DEFAULT_CONFIG.port : Number(env.PORT),
     host: env.HOST ?? DEFAULT_CONFIG.host,
     crmApiToken: env.CRM_API_TOKEN ?? DEFAULT_CONFIG.crmApiToken,
-    githubToken: env.GITHUB_TOKEN ?? DEFAULT_CONFIG.githubToken,
     jwtSharedSecret: env.JWT_SHARED_SECRET ?? DEFAULT_CONFIG.jwtSharedSecret,
     jwtAttributeEmail:
       env.JWT_ATTRIBUTE_EMAIL ?? DEFAULT_CONFIG.jwtAttributeEmail,

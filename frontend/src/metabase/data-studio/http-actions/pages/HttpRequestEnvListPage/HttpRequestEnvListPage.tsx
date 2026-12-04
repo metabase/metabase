@@ -23,12 +23,12 @@ import {
 import type { StoredHttpRequestEnv } from "metabase-types/api";
 
 import { HttpActionsTabs } from "../../components/HttpActionsTabs";
+import { HttpListTable } from "../../components/HttpListTable";
 import { HttpRequestDeleteModal } from "../../components/HttpRequestDeleteModal";
 import { HttpRequestEnvModal } from "../../components/HttpRequestEnvModal";
 import {
   type HttpRequestValueModal,
   type HttpRequestValueRow,
-  HttpRequestValueTable,
   getActionsColumn,
   getHttpRequestValueRows,
   getNameColumn,
@@ -86,7 +86,7 @@ export function HttpRequestEnvListPage() {
           </Button>
         </Flex>
         <Card withBorder p={0}>
-          <HttpRequestValueTable
+          <HttpListTable
             rows={rows}
             columns={columns}
             isLoading={isLoading}

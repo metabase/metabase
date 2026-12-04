@@ -6,14 +6,14 @@ import {
   useListHttpRequestEnvsQuery,
   useUpdateHttpActionMutation,
 } from "metabase/api";
-import { getErrorMessage } from "metabase/api/utils";
-import { ConfirmModal } from "metabase/common/components/ConfirmModal";
-import { useMetadataToasts } from "metabase/common/hooks";
 import { Checkbox, Code, Group, List, Stack, Text } from "metabase/ui";
 import type {
   HttpProviderAction,
   ResolvedHttpAction,
 } from "metabase-types/api";
+
+import { ChangeConfirmModal } from "../ChangeConfirmModal";
+import { getSetNames } from "../HttpRequestValueTable";
 
 type TemplateActionDetachModalProps = {
   action: HttpProviderAction;
@@ -34,41 +34,30 @@ export function TemplateActionDetachModal({
   const { data: envs } = useListHttpRequestEnvsQuery();
   const [createEnv] = useCreateHttpRequestEnvMutation();
   const [updateHttpAction] = useUpdateHttpActionMutation();
-  const { sendSuccessToast } = useMetadataToasts();
   const [shouldCreateEnvs, setShouldCreateEnvs] = useState(true);
-  const [errorMessage, setErrorMessage] = useState<string>();
-  const setEnvNames = new Set(
-    (envs ?? []).filter((env) => env.set).map(({ name }) => name),
-  );
+  const setEnvNames = getSetNames(envs);
   const unsetDefaults = Object.entries(resolved.env_defaults).filter(
-    ([name]) => !setEnvNames.has(name),
+    ([name]) => !setEnvNames?.has(name),
   );
 
-  const handleConfirm = async () => {
-    try {
-      if (shouldCreateEnvs) {
-        await Promise.all(
-          unsetDefaults.map(([name, value]) =>
-            createEnv({ name, value }).unwrap(),
-          ),
-        );
-      }
-      await updateHttpAction({
-        id: action.id,
-        type: "http_action",
-        http_action: resolved.http_action,
-        http_action_provider: null,
-      }).unwrap();
-      sendSuccessToast(t`${action.name} detached from its template`);
-      onClose();
-    } catch (error) {
-      setErrorMessage(getErrorMessage(error));
+  const detach = async () => {
+    if (shouldCreateEnvs) {
+      await Promise.all(
+        unsetDefaults.map(([name, value]) =>
+          createEnv({ name, value }).unwrap(),
+        ),
+      );
     }
+    await updateHttpAction({
+      id: action.id,
+      type: "http_action",
+      http_action: resolved.http_action,
+      http_action_provider: null,
+    }).unwrap();
   };
 
   return (
-    <ConfirmModal
-      opened
+    <ChangeConfirmModal
       title={t`Detach ${action.name} from its template?`}
       content={
         unsetDefaults.length > 0 ? (
@@ -97,8 +86,8 @@ export function TemplateActionDetachModal({
       message={t`It becomes an HTTP request with the resolved request, which you can edit in full. It no longer gets fixes to the template.`}
       confirmButtonText={t`Detach`}
       confirmButtonProps={{ disabled: envs === undefined }}
-      errorMessage={errorMessage}
-      onConfirm={handleConfirm}
+      successMessage={t`${action.name} detached from its template`}
+      onConfirm={detach}
       onClose={onClose}
     />
   );
