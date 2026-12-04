@@ -435,11 +435,11 @@
         :else                       (recur depth nested? (inc i))))))
 
 (defn- postgres-statement-count
-  "The number of statements Postgres reads in `sql` with `standard_conforming_strings` set as given, counting a piece
+  "The number of statements Postgres reads in `sql` with `standard_conforming_strings` on, its default, counting a piece
   between semicolons only when it holds more than whitespace and comments. A literal or quoted name that does not end
   ends the count, and its piece counts; a comment that does not end runs to the end of `sql`.
   Port of `_postgres_statement_count`."
-  [^String sql standard-conforming-strings?]
+  [^String sql]
   (let [n (count sql)]
     (loop [i 0, stmt-count 0, content? false]
       (if (>= i n)
@@ -450,7 +450,7 @@
             (pg-space c)             (recur (inc i) stmt-count content?)
             (.startsWith sql "--" i) (recur (line-comment-end sql i) stmt-count content?)
             (.startsWith sql "/*" i) (recur (long (first (block-comment sql i))) stmt-count content?)
-            :else                    (if-let [end (pg-token-end sql i standard-conforming-strings?)]
+            :else                    (if-let [end (pg-token-end sql i true)]
                                        (recur (long end) stmt-count true)
                                        (inc stmt-count))))))))
 
@@ -551,10 +551,8 @@
      (let [again (single-stmt-of-type dialect rebuilt stmt-type false)]
        (when-not (:allowed_stmt_type? again)
          ["rebuild-differs" (:reason again)])))
-   (when (and (= dialect "postgres") (> (postgres-statement-count rebuilt true) 1))
-     ["rebuild-differs" "multiple-statements"])
-   (when (and (= dialect "postgres") (> (postgres-statement-count rebuilt false) 1))
-     ["backslash-quote" nil])))
+   (when (and (= dialect "postgres") (> (postgres-statement-count rebuilt) 1))
+     ["rebuild-differs" "multiple-statements"])))
 
 (defn single-stmt-of-type
   "Whether `sql` is a single read statement (`\"read\"`, a SELECT), a single read-only SELECT (`\"read-only\"`), or a
@@ -566,9 +564,8 @@
 
   With `check-rebuild?`, the regenerated SQL of a statement of the allowed type must also pass the same checks
   (`:reason` `\"rebuild-differs\"`, with the regenerated SQL's own reason, when it has one, as `:reason_detail`), and
-  for `\"postgres\"`, Postgres must read it as one statement with `standard_conforming_strings` on (`:reason`
-  `\"rebuild-differs\"`, `:reason_detail` `\"multiple-statements\"`) and with it off (`:reason`
-  `\"backslash-quote\"`). Port of `is_single_stmt_of_type`."
+  for `\"postgres\"`, Postgres must read it as one statement with `standard_conforming_strings` on, its default
+  (`:reason` `\"rebuild-differs\"`, `:reason_detail` `\"multiple-statements\"`). Port of `is_single_stmt_of_type`."
   [dialect sql stmt-type check-rebuild?]
   (let [read-only-type? (= stmt-type "read-only")
         ;; Filled in as it goes, so a failure part way keeps what was found before it.

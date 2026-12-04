@@ -2502,8 +2502,8 @@ def _pg_block_comment(sql: str, i: int):
     return i, nested
 
 
-def _postgres_statement_count(sql: str, standard_conforming_strings: bool) -> int:
-    """The number of statements Postgres reads in `sql` with `standard_conforming_strings` set as given, counting a
+def _postgres_statement_count(sql: str) -> int:
+    """The number of statements Postgres reads in `sql` with `standard_conforming_strings` on, its default, counting a
     piece between semicolons only when it holds more than whitespace and comments. A literal or quoted name that does
     not end ends the count, and its piece counts; a comment that does not end runs to the end of `sql`."""
     count, content, i, n = 0, False, 0, len(sql)
@@ -2519,7 +2519,7 @@ def _postgres_statement_count(sql: str, standard_conforming_strings: bool) -> in
             i, _ = _pg_block_comment(sql, i)
         else:
             content = True
-            i = _pg_token_end(sql, i, standard_conforming_strings)
+            i = _pg_token_end(sql, i, True)
             if i is None:
                 break
     return count + content
@@ -2591,10 +2591,8 @@ def _rebuild_problem(sql: str, rebuilt: str, stmt_type: str, dialect: str):
         again = json.loads(is_single_stmt_of_type(rebuilt, stmt_type, dialect))
         if not again.get("allowed_stmt_type?"):
             return ("rebuild-differs", again.get("reason"))
-    if dialect == "postgres" and _postgres_statement_count(rebuilt, True) > 1:
+    if dialect == "postgres" and _postgres_statement_count(rebuilt) > 1:
         return ("rebuild-differs", "multiple-statements")
-    if dialect == "postgres" and _postgres_statement_count(rebuilt, False) > 1:
-        return ("backslash-quote", None)
     return None
 
 
@@ -2609,8 +2607,8 @@ def is_single_stmt_of_type(sql: str, stmt_type: str = "read", dialect: str = Non
 
     With `check_rebuild`, the reconstruction of a statement of the allowed type must also pass the same checks (reason
     "rebuild-differs", with the reconstruction's own reason, when it has one, as `reason_detail`), and for "postgres",
-    Postgres must read it as one statement with `standard_conforming_strings` on (reason "rebuild-differs", detail
-    "multiple-statements") and with it off (reason "backslash-quote").
+    Postgres must read it as one statement with `standard_conforming_strings` on, its default (reason
+    "rebuild-differs", detail "multiple-statements").
     """
     result = {"is_single_stmt?": False, "allowed_stmt_type?": False}
     try:

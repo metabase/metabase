@@ -45,7 +45,7 @@
     "Whether the SQL is a single statement of `stmt-type`, as a keywordized map that includes the SQL
     reconstructed from the parsed AST. With `check-rebuild?`, a boolean, the reconstruction of a statement of the
     allowed type must also pass the same checks, and for Postgres read as one statement with
-    `standard_conforming_strings` on and with it off.")
+    `standard_conforming_strings` on, its default.")
   (transpile-sql [parser sql from-dialect to-dialect]
     "Transpile the SQL from one dialect to another, as a keywordized result map."))
 

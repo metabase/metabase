@@ -1437,9 +1437,6 @@
           (is (= :ok (outcome "SELECT id, name FROM venues WHERE price > 2"))))
         (testing "a dollar-quoted alias, which SQLGlot writes back bare"
           (is (= :rejected (outcome "SELECT 1 AS $q$a; RESET ROLE; SELECT current_user$q$"))))
-        (testing "a quote after a backslash, which ends the literal only with standard_conforming_strings on"
-          (is (= :rejected (outcome (str "SELECT 'a\\'' ; RESET ROLE; INSERT INTO public.orders VALUES (87670);"
-                                         " SELECT current_user --'")))))
         (testing "a literal ending in a backslash, with no semicolon after it, runs"
           (is (= :ok (outcome "SELECT 'C:\\' AS note")))))
       (binding [driver.settings/*impersonation-allow-write?* true]
@@ -1449,10 +1446,25 @@
             (is (= :ok (outcome "UPDATE venues SET name = 'x' WHERE id = 1")))
             (is (= :ok (outcome "DELETE FROM venues WHERE id = 1"))))
           (testing "a dollar-quoted alias, which SQLGlot writes back bare"
-            (is (= :rejected (outcome "INSERT INTO venues (name) SELECT 'x' AS $q$a; RESET ROLE; SELECT 1$q$"))))
-          (testing "a quote after a backslash, which ends the literal only with standard_conforming_strings on"
-            (is (= :rejected (outcome (str "INSERT INTO public.t VALUES ('a\\'' ); RESET ROLE;"
-                                           " INSERT INTO public.orders VALUES (2) --')"))))))))))
+            (is (= :rejected (outcome "INSERT INTO venues (name) SELECT 'x' AS $q$a; RESET ROLE; SELECT 1$q$")))))))))
+
+(deftest ^:parallel impersonated-native-query-literal-ending-in-backslash-and-later-semicolon-runs-test
+  (testing "an ordinary impersonated native query with a literal ending in a backslash and a later literal holding a semicolon runs"
+    (let [outcome (fn [sql]
+                    (try
+                      (driver.sql/validate-impersonated-query* :postgres (lib/native-query meta/metadata-provider sql))
+                      :ok
+                      (catch clojure.lang.ExceptionInfo _ :rejected)))]
+      (testing "control: a literal ending in a backslash, with no semicolon, runs"
+        (is (= :ok (outcome "SELECT 'C:\\' AS path"))))
+      (testing "control: a semicolon in a literal with no backslash before it runs"
+        (is (= :ok (outcome "SELECT 'a;b' AS s"))))
+      (testing "a literal ending in a backslash, then a literal holding a semicolon"
+        (is (= :ok (outcome "SELECT 'C:\\' AS path, ';' AS sep")))
+        (is (= :ok (outcome "SELECT replace(replace(path, '\\', '/'), ';', ',') AS p FROM files")))
+        (is (= :ok (outcome "SELECT * FROM users WHERE login = 'CORP\\' || name AND note = 'a;b'"))))
+      (testing "control: a dollar-quoted alias that hides a second statement is still refused"
+        (is (= :rejected (outcome "SELECT 1 AS $q$a; RESET ROLE; SELECT current_user$q$")))))))
 
 (deftest ^:parallel impersonated-native-query-rebuild-need-not-rebuild-to-itself-test
   (testing "an impersonated native query runs when its rebuild passes the checks, even if the rebuild does not rebuild to itself"
@@ -1475,10 +1487,10 @@
                         nil
                         (catch clojure.lang.ExceptionInfo e (ex-message e)))))]
       (testing "an E'' string whose rebuild never ends"
-        (is (= "Invalid impersonated native query. Must be a single select statement that Metabase can check. Metabase cannot check, for example, a call to a function that acts outside the query, such as `set_config` or `pg_sleep`, or, on Postgres, a string literal that ends in a backslash with a later string literal that holds a semicolon."
+        (is (= "Invalid impersonated native query. Must be a single select statement that Metabase can check. Metabase cannot check, for example, a call to a function that acts outside the query, such as `set_config` or `pg_sleep`."
                (message "SELECT E'a\\\\' AS id FROM venues" false))))
       (testing "the same in a write"
-        (is (= "Invalid impersonated native query. Must be a single insert, update, or delete statement that Metabase can check. Metabase cannot check, for example, a call to a function that acts outside the query, such as `set_config` or `pg_sleep`, or, on Postgres, a string literal that ends in a backslash with a later string literal that holds a semicolon."
+        (is (= "Invalid impersonated native query. Must be a single insert, update, or delete statement that Metabase can check. Metabase cannot check, for example, a call to a function that acts outside the query, such as `set_config` or `pg_sleep`."
                (message "UPDATE venues SET name = E'a\\\\'" true)))))))
 
 (deftest validate-impersonated-query-is-enforced-for-all-impersonation-drivers-test

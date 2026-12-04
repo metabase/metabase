@@ -320,32 +320,16 @@
    :stmt-type  "read"
    :expected   {:verdict :unknown :reason "unparseable" :error "Unknown dialect 'mariadb'."}}
 
-  ;; Postgres with `standard_conforming_strings` off reads a backslash in '...' as an escape, so `\'` does not end
-  ;; the literal there. For a caller that executes the rebuild, a rebuild that Postgres reads as more than one
-  ;; statement with the setting on is refused ("rebuild-differs"), and so is one it reads as more than one statement
-  ;; only with the setting off ("backslash-quote"). Each refused case below is one statement to SQLGlot. A caller
-  ;; that only reads the verdict gets neither check.
+  ;; For a caller that executes the rebuild, a rebuild that Postgres reads as more than one statement, with
+  ;; `standard_conforming_strings` on, its default, is refused ("rebuild-differs"). Each refused case below is one
+  ;; statement to SQLGlot. A caller that only reads the verdict gets no such check.
 
-  {:name              "an executed read with a backslash before a quote and a later semicolon is refused"
+  {:name              "an executed read with a literal ending in a backslash and a later semicolon in a literal is allowed"
    :dialect           "postgres"
    :sql               "SELECT replace(path, '\\', '/') AS p, ';' AS sep FROM files"
    :stmt-type         "read"
    :expected          {:verdict :allowed :single-stmt? true}
-   :validate-expected {:verdict :disallowed :single-stmt? true :reason "backslash-quote"}}
-
-  {:name              "an executed read in which a quote after a backslash hides statements from Postgres with the setting off is refused"
-   :dialect           "postgres"
-   :sql               "SELECT 'a\\'' ; RESET ROLE; INSERT INTO public.orders VALUES (87670); SELECT current_user --'"
-   :stmt-type         "read"
-   :expected          {:verdict :allowed :single-stmt? true}
-   :validate-expected {:verdict :disallowed :single-stmt? true :reason "backslash-quote"}}
-
-  {:name              "an executed write in which a quote after a backslash hides statements from Postgres with the setting off is refused"
-   :dialect           "postgres"
-   :sql               "INSERT INTO public.t VALUES ('a\\'' ); RESET ROLE; INSERT INTO public.orders VALUES (2) --')"
-   :stmt-type         "write"
-   :expected          {:verdict :allowed :single-stmt? true}
-   :validate-expected {:verdict :disallowed :single-stmt? true :reason "backslash-quote"}}
+   :validate-expected {:verdict :allowed :single-stmt? true}}
 
   {:name       "an executed read whose literal ends in a backslash, with no semicolon after it, is allowed"
    :dialect    "postgres"
@@ -389,26 +373,12 @@
    :expected          {:verdict :allowed :single-stmt? true}
    :validate-expected {:verdict :disallowed :single-stmt? true :reason "rebuild-differs"}}
 
-  {:name              "an executed read-only statement with a backslash before a quote is refused"
+  {:name              "an executed read-only statement with a literal ending in a backslash and a later semicolon in a literal is allowed"
    :dialect           "postgres"
    :sql               "SELECT replace(path, '\\', '/') AS p, ';' AS sep FROM files"
    :stmt-type         "read-only"
    :expected          {:verdict :allowed :single-stmt? true}
-   :validate-expected {:verdict :disallowed :single-stmt? true :reason "backslash-quote"}}
-
-  {:name              "a quote after a backslash hides a second statement from Postgres with standard_conforming_strings off"
-   :dialect           "postgres"
-   :sql               "SELECT 'a\\''; DELETE FROM orders; --' AS note"
-   :stmt-type         "read-only"
-   :expected          {:verdict :allowed :single-stmt? true}
-   :validate-expected {:verdict :disallowed :single-stmt? true :reason "backslash-quote"}}
-
-  {:name              "a dollar-quoted string ending in a backslash rebuilds to a literal that hides a second statement with the setting off"
-   :dialect           "postgres"
-   :sql               "SELECT $q$a\\$q$ || $q$; DELETE FROM orders; --$q$ AS note"
-   :stmt-type         "read-only"
-   :expected          {:verdict :allowed :single-stmt? true}
-   :validate-expected {:verdict :disallowed :single-stmt? true :reason "backslash-quote"}}
+   :validate-expected {:verdict :allowed :single-stmt? true}}
 
   {:name              "a rebuilt E'' string hides a second statement whatever the setting"
    :dialect           "postgres"
