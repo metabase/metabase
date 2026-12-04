@@ -1,9 +1,11 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   findRequests,
+  setupDatabaseHealthEndpoint,
+  setupDatabaseSettingsAvailableEndpoint,
+  setupDatabaseStoreEndpoints,
   setupDatabaseUsageInfoEndpoint,
   setupEnginesEndpoint,
 } from "__support__/server-mocks";
@@ -94,15 +96,16 @@ function getUser(details: WriteDataDetails): unknown {
 }
 
 function setup({ writeDataDetails }: SetupOpts) {
-  const server = { writeDataDetails };
-  const getDatabase = (): Database =>
+  const { getDatabase } = setupDatabaseStoreEndpoints(
     createMockDatabase({
       id: DATABASE_ID,
       name: "Writable Database",
       engine: "mysql",
       details: MAIN_DETAILS,
-      write_data_details: server.writeDataDetails,
-    });
+      write_data_details: writeDataDetails,
+    }),
+    { updateDatabase: updateWriteDataDetails },
+  );
 
   // The plugin reads the token features from the global settings when it registers
   const storeInitialState = createMockState({
@@ -124,36 +127,10 @@ function setup({ writeDataDetails }: SetupOpts) {
     segment: 0,
     transform: 0,
   });
-  fetchMock.get(`path:/api/database/${DATABASE_ID}`, () => getDatabase());
-  fetchMock.get(`path:/api/database/${DATABASE_ID}/settings-available`, {
-    settings: {},
-  });
-  fetchMock.get(`path:/api/database/${DATABASE_ID}/healthcheck`, ({ url }) =>
-    getHealth(
-      new URL(url).searchParams.get("connection-type"),
-      server.writeDataDetails,
-    ),
+  setupDatabaseSettingsAvailableEndpoint(DATABASE_ID);
+  setupDatabaseHealthEndpoint(DATABASE_ID, (connectionType) =>
+    getHealth(connectionType, getDatabase().write_data_details),
   );
-  fetchMock.put(`path:/api/database/${DATABASE_ID}`, async ({ options }) => {
-    const body: unknown = JSON.parse(String(options.body));
-    if (!isObject(body) || !("write_data_details" in body)) {
-      return { status: 400, body: { message: "Unexpected request" } };
-    }
-    const details = isObject(body.write_data_details)
-      ? body.write_data_details
-      : null;
-    if (details != null && details["write-data-connection"] !== true) {
-      return {
-        status: 400,
-        body: { message: "write-data-connection must be set" },
-      };
-    }
-    if (getUser(details) === INVALID_USER.username) {
-      return { status: 400, body: { message: CONNECTION_ERROR } };
-    }
-    server.writeDataDetails = details;
-    return getDatabase();
-  });
 
   const IsAdmin = () => <Outlet />;
 
@@ -180,23 +157,38 @@ function setup({ writeDataDetails }: SetupOpts) {
   return { reload };
 }
 
-// Responses go in `body`: fetch-mock reads a top-level `status` as the HTTP status
 function getHealth(
   connectionType: string | null,
   writeDataDetails: WriteDataDetails,
 ) {
   if (connectionType === "default") {
-    return { body: HEALTH_OK };
+    return HEALTH_OK;
   }
   if (connectionType !== "write-data" || writeDataDetails == null) {
-    return { status: 400, body: { message: "Invalid connection type" } };
+    return { status: 400, message: "Invalid connection type" };
   }
-  return {
-    body:
-      getUser(writeDataDetails) === DEFAULT_USER.username
-        ? HEALTH_OK
-        : WRITE_HEALTH_ERROR_RESPONSE,
-  };
+  return getUser(writeDataDetails) === DEFAULT_USER.username
+    ? HEALTH_OK
+    : WRITE_HEALTH_ERROR_RESPONSE;
+}
+
+// Like the backend, a PUT stores valid write connection details. It rejects
+// details without the write connection marker or with a user that cannot
+// connect.
+function updateWriteDataDetails(storedDatabase: Database, body: object) {
+  const fields = new Map(Object.entries(body));
+  if (!fields.has("write_data_details")) {
+    return { status: 400, message: "Unexpected request" };
+  }
+  const value: unknown = fields.get("write_data_details");
+  const details = isObject(value) ? value : null;
+  if (details != null && details["write-data-connection"] !== true) {
+    return { status: 400, message: "write-data-connection must be set" };
+  }
+  if (getUser(details) === INVALID_USER.username) {
+    return { status: 400, message: CONNECTION_ERROR };
+  }
+  return { ...storedDatabase, write_data_details: details };
 }
 
 const getMainSection = () =>

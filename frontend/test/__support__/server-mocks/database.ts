@@ -10,8 +10,11 @@ import type {
   DatabaseId,
   DatabaseUsageInfo,
   Engine,
+  GetDatabaseHealthResponse,
+  GetDatabaseSettingsAvailableResponse,
   SchemaName,
 } from "metabase-types/api";
+import { isObject } from "metabase-types/guards";
 
 import { PERMISSION_ERROR } from "./constants";
 import { setupTableEndpoints } from "./table";
@@ -79,6 +82,79 @@ export function setupUpdateDatabaseEndpoint(db: Database) {
     const body = await call?.request?.json();
     return { ...db, ...body };
   });
+}
+
+/** A request error with the message that the backend sends. */
+type DatabaseRequestError = { status: number; message: string };
+
+const isRequestError = (
+  value: Database | DatabaseRequestError,
+): value is DatabaseRequestError => "message" in value;
+
+/**
+ * Serves the database from a store that only the PUT handler changes: PUT
+ * stores the database that `updateDatabase` builds from the stored database
+ * and the request body, or answers with the error that it returns.
+ */
+export function setupDatabaseStoreEndpoints(
+  database: Database,
+  {
+    updateDatabase,
+  }: {
+    updateDatabase: (
+      storedDatabase: Database,
+      body: object,
+    ) => Database | DatabaseRequestError;
+  },
+) {
+  let storedDatabase = database;
+  fetchMock.get(`path:/api/database/${database.id}`, () => storedDatabase);
+  fetchMock.put(`path:/api/database/${database.id}`, (call) => {
+    const body: unknown = JSON.parse(String(call.options.body));
+    const result = updateDatabase(storedDatabase, isObject(body) ? body : {});
+    if (isRequestError(result)) {
+      return { status: result.status, body: { message: result.message } };
+    }
+    storedDatabase = result;
+    return storedDatabase;
+  });
+
+  return {
+    /** The database as the store keeps it now. */
+    getDatabase: () => storedDatabase,
+  };
+}
+
+/**
+ * Answers `GET /api/database/:id/healthcheck` with the health or the error
+ * that `getResponse` returns for the `connection-type` of the request.
+ */
+export function setupDatabaseHealthEndpoint(
+  databaseId: DatabaseId,
+  getResponse: (
+    connectionType: string | null,
+  ) => GetDatabaseHealthResponse | DatabaseRequestError,
+) {
+  fetchMock.get(`path:/api/database/${databaseId}/healthcheck`, ({ url }) => {
+    const response = getResponse(
+      new URL(url).searchParams.get("connection-type"),
+    );
+    // A top-level `status` is the HTTP status for fetch-mock, so the health
+    // goes in `body`
+    return typeof response.status === "number"
+      ? { status: response.status, body: { message: response.message } }
+      : { body: response };
+  });
+}
+
+export function setupDatabaseSettingsAvailableEndpoint(
+  databaseId: DatabaseId,
+  response: GetDatabaseSettingsAvailableResponse = { settings: {} },
+) {
+  fetchMock.get(
+    `path:/api/database/${databaseId}/settings-available`,
+    response,
+  );
 }
 
 export function setupUpdateDatabaseEndpointError(databaseId: Database["id"]) {
