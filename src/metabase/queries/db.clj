@@ -385,8 +385,8 @@
   (mdb/select-batched #(t2/select :model/DashboardCard :card_id [:in %]) card-ids))
 
 (mu/defn cardless-dashcards-with-series-cards
-  "The DashboardCards without a Card that have one of the Cards with `card-ids` as a series, once for each such Card,
-  with its id as `:series_card_id`."
+  "The DashboardCards without a Card that have one of the Cards with `card-ids` as a series, one row for each such
+  series Card, with its id as `:series_card_id`."
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched #(t2/select :model/DashboardCard
                                   {:select [:dashcard.* [:series.card_id :series_card_id]]

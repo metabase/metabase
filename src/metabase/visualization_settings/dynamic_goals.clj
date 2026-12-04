@@ -206,10 +206,9 @@
   20)
 
 (defn shown-goal-references
-  "The `[type id column]` of each entity column that the goals `card` draws reference, on `dashcard`, or on its own
-  when `dashcard` is nil, among the first [[max-sources]] entities they read: the goals [[goal-scope]] and
-  [[shown-goal-values]] select, that a chart runs. Empty for a nil `card` and for a series card of a dashcard with a
-  card."
+  "The `[type id column]` of each entity column that the goals a chart runs reference, for `card` on `dashcard`, or on
+  its own when `dashcard` is nil. Like the chart, it selects them with [[goal-scope]] and [[shown-goal-values]], and
+  keeps the first [[max-sources]] entities. Empty for a nil `card` and for a series card of a dashcard with a card."
   [card dashcard]
   (or (when-let [{:keys [display effective-settings]} (and card (goal-scope card dashcard))]
         (let [sources (into []

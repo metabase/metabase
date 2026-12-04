@@ -1218,10 +1218,13 @@
   dashcards did not. `existing-dashcards` are the current dashcards the caller holds; the others that `new-dashcards`
   name are read. `placed-cards-by-id` holds the Cards already read.
 
-  A goal counts as shown before when a dashcard showed it for a card that isn't archived, or the same dashcard showed
-  it for the same card, or, unless the Dashboard is `shared?`, when the card shows it on its own, which its save
-  checked. A sent dashcard keeps the stored columns it leaves out, as the write does, except on `deleted-tab-ids`,
-  whose dashcards the save creates anew."
+  A goal counts as shown before when:
+  - a dashcard showed it for a card that isn't archived;
+  - the same dashcard showed it for the same card;
+  - the Dashboard isn't `shared?` and the card shows it on its own, which the card's save checked.
+
+  A sent dashcard keeps the stored columns it leaves out, as the write does, except on `deleted-tab-ids`, whose
+  dashcards the save creates anew."
   [dashboard-id shared? existing-dashcards new-dashcards deleted-tab-ids placed-cards-by-id]
   (let [id->existing (u/index-by :id (filter :id existing-dashcards))
         unheld-ids   (into [] (comp (keep :id) (filter pos-int?) (remove id->existing) (distinct)) new-dashcards)
