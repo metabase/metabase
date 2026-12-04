@@ -522,7 +522,7 @@
 (deftest port-logs-no-sql-test
   (testing "the port's warning that quotes SQL it falls back on does not reach the log, as sql_tools.py ensures"
     (let [records (atom [])
-          logger  (java.util.logging.Logger/getLogger "com.metabase.sqlglot.reference.Parser")
+          logger  (java.util.logging.Logger/getLogger "sqlglot")
           handler (proxy [java.util.logging.Handler] []
                     (publish [^java.util.logging.LogRecord record] (swap! records conj (.getMessage record)))
                     (flush [])

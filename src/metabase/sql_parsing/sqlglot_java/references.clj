@@ -4,11 +4,11 @@
   (:require
    [metabase.sql-parsing.sqlglot-java.ast :as ast])
   (:import
-   (com.metabase.sqlglot.ast Expressions$Column Expressions$CTE Expressions$Delete Expressions$Identifier
-                             Expressions$Insert Expressions$Lock Expressions$Merge Expressions$Schema
-                             Expressions$Select Expressions$Star Expressions$Table Expressions$Update
-                             Expressions$With)
-   (com.metabase.sqlglot.reference Scope)))
+   (com.metabase.sqlglot.expressions Expressions$Column Expressions$CTE Expressions$Delete Expressions$Identifier
+                                     Expressions$Insert Expressions$Lock Expressions$Merge Expressions$Schema
+                                     Expressions$Select Expressions$Star Expressions$Table Expressions$Update
+                                     Expressions$With)
+   (com.metabase.sqlglot.optimizer Scope)))
 
 (set! *warn-on-reflection* true)
 
