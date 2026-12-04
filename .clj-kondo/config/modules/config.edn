@@ -4518,11 +4518,16 @@
   enterprise/http-request
   {:team       "Data Apps"
    :codeowners true
-   :api #{metabase-enterprise.http-request.api metabase-enterprise.http-request.init}
+   :api #{metabase-enterprise.http-request.api
+          metabase-enterprise.http-request.core
+          metabase-enterprise.http-request.init
+          metabase-enterprise.http-request.schema}
    :uses #{api
            app-db
+           lib
            lib.schema
            models
+           premium-features
            settings
            startup
            users.schema
@@ -5048,6 +5053,7 @@
            app-db
            appearance
            embedding
+           http-request
            premium-features
            request
            server
@@ -5057,6 +5063,7 @@
            sso.auth-identity
            system
            task
+           users.tenants
            util
            enterprise/sso.scim}
    :model-imports #{:model/PermissionsGroup :model/Session :model/User}}

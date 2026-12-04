@@ -21,8 +21,10 @@
   (t2/select-one-fn :value (t2/table-name :model/HttpRequestSecret) :id id))
 
 (deftest secret-encrypted-test
-  (encryption-test/with-secret-key "secret-key-for-http-request-secrets"
-    (mt/with-model-cleanup [:model/HttpRequestSecret]
+  ;; Isolated app DB, set up under the key: the shared test DB holds values that the key cannot decrypt.
+  (mt/with-temp-empty-app-db [_conn :h2]
+    (encryption-test/with-secret-key "secret-key-for-http-request-secrets"
+      (mdb/setup-db! :create-sample-content? false)
       (let [[{:keys [id]}] (secret/create-http-request-secrets! [(secret-row "crm_api_token")])]
         (testing "the stored value is not the plaintext"
           (is (not= "token-123" (raw-value id)))
