@@ -204,12 +204,12 @@
   "Internal error while rendering a message.")
 
 (mu/defn render :- :string
-  "The text of `x`. A well-formed message renders as its lines joined with newlines, with each argument interpolated:
-   raw arguments and nested messages as they are, [[data]] inside its boundary, everything else [[clean]]ed. Data
-   alone renders inside its boundary. Anything else, or a message that fails to format, renders with every part
-   cleaned.
-   Something that can't be printed at all renders as a fixed server sentence, logged. Never throws an `Exception`.
-   `options` may set `:pretty-json?` to format JSON data with whitespace."
+  "Render `x` as text.
+   A well-formed message joins lines with newlines and interpolates its arguments.
+   Raw arguments and nested messages render unchanged; data renders inside its boundary.
+   Other values and malformed messages render with every part cleaned.
+   If printing fails, log the failure and return a fixed server sentence without throwing an `Exception`.
+   Set `:pretty-json?` in `options` to format JSON data with whitespace."
   ([x :- ::value]
    (render x nil))
   ([x :- ::value options :- [:maybe :map]]
