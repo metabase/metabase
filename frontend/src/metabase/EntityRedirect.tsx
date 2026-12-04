@@ -22,13 +22,13 @@ export type SearchAndHash = {
 
 type EntityRedirectProps<Entity> = {
   /**
-   * Loads the entity with a request of its own, and returns the entity or the error once that request is answered.
+   * Requests the entity, or joins a request for it already on its way, and returns the entity or the error once that request is answered.
    * It must not return a copy or an error that the cache kept from an earlier visit.
    */
   useEntityQuery: (entityId: BaseEntityId) => EntityQueryResult<Entity>;
   /**
    * Returns the entity's regular path, without a query string or a hash.
-   * Returns undefined when the entity lacks what its path needs, which shows the not found page.
+   * Returns undefined when the entity lacks what its path needs; the redirect then shows the not found page.
    */
   getUrl: (entity: Entity) => string | undefined;
   /**
@@ -37,8 +37,8 @@ type EntityRedirectProps<Entity> = {
    */
   keepsSubPath?: (entity: Entity) => boolean;
   /**
-   * Returns the query string and the hash to open the entity's URL with.
-   * Returns undefined when they name something the entity does not have, which shows the not found page.
+   * Returns the query string and the hash to open the entity's URL with, given the ones in the address.
+   * Returning undefined shows the not found page.
    * The ones in the address are kept when this is omitted.
    */
   getSearchAndHash?: (
@@ -147,8 +147,8 @@ function EntityRedirect<Entity>(props: EntityRedirectProps<Entity>) {
 
 /**
  * Route element that loads an entity by the entity ID in the URL, then replaces the address with the entity's regular URL.
- * A sub-path after the entity ID, the query string and the hash are kept.
- * It shows the not found page when the value is not an entity ID.
+ * A sub-path after the entity ID, the query string and the hash carry over, unless `keepsSubPath` or `getSearchAndHash` changes them.
+ * It shows the not found page when the `:entityId` part of the address is not an entity ID.
  */
 export function createEntityRedirect<Entity>(
   config: EntityRedirectProps<Entity>,

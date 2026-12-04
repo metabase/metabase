@@ -836,9 +836,8 @@ export const fetchDashboard = createAsyncThunk(
 
       const dashboardType = getDashboardType(dashId);
       const loadedDashboard = getDashboardById(getState(), dashId);
-      // A dashboard definition already holds the card layout, so it is published
-      // for the loading skeleton before the query metadata arrives. Only on a
-      // fresh open: a dashboard that is already on screen never shows the skeleton.
+      // A dashboard definition already holds the card layout, so it is published for the loading skeleton before the query metadata arrives.
+      // Only on a fresh open: a dashboard that is already on screen never shows the skeleton.
       const isOpeningDashboard = getDashboardId(getState()) === null;
       const publishLayout = (dashboard: Dashboard) =>
         dispatch(

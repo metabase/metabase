@@ -30,8 +30,7 @@ export async function handleQueryFulfilled<T>(
 }
 
 /**
- * Calls `handleEntity` with the result of a query that was made by entity ID.
- * An endpoint uses it to cache the entity under its numeric ID as well, so that a page asking by numeric ID finds it.
+ * Calls `handleEntity` with the query's data when `id` is an entity ID and the query returns an object, and does nothing otherwise.
  */
 export function handleLoadedByEntityId<T>(
   id: unknown,

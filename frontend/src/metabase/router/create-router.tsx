@@ -35,6 +35,7 @@ export type MemoryTestRouterHolder = { current: MemoryTestRouter | null };
  * app passes it in.
  *
  * `notFoundFallback` is what shows for an address that no route matches.
+ * When it is given, a pathless route before the layout route shows it.
  * A catch-all route does not match a path with a line break in it, so such an address matches nothing even in a tree that has one.
  */
 function withAppShell(
@@ -59,7 +60,7 @@ function withAppShell(
     return [shellRoute];
   }
   // The router reports an unmatched address as an error of the first pathless route.
-  // A route of its own, which no address matches, takes that error and leaves every other error where it is handled today.
+  // A route of its own, which no address matches, takes that error and no other.
   const noMatchRoute: RouteObject = { errorElement: notFoundFallback };
   return [noMatchRoute, shellRoute];
 }

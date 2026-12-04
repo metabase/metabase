@@ -153,7 +153,7 @@ export const prefetchedDashboard = createReducer<
         : null,
     )
     // It is for one load only, so a later visit requests the dashboard again.
-    // The load of another dashboard can end late, and that end leaves it for the page that is about to open.
+    // A late end of another dashboard's load keeps it for the page that is about to open.
     .addMatcher(
       isAnyOf(fetchDashboard.fulfilled, fetchDashboard.rejected),
       (state, { meta }) =>

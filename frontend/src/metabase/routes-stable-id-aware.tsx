@@ -30,9 +30,10 @@ import {
 } from "./EntityRedirect";
 
 /**
- * Swaps the tab and dashcard entity IDs in a dashboard address for their numeric IDs.
- * Returns undefined when the address names a tab the dashboard does not have.
- * A dashcard the dashboard does not have is dropped from the hash, since it only says where to scroll.
+ * Swaps a tab entity ID in `?tab=` and a dashcard entity ID in `#scrollTo=` for their numeric IDs.
+ * Returns undefined when the tab entity ID names no tab of the dashboard.
+ * Drops a dashcard entity ID that names no dashcard, since `scrollTo` only says where to scroll.
+ * Numeric IDs are kept, whether or not the dashboard has them.
  */
 function getDashboardSearchAndHash(
   dashboard: Dashboard,
@@ -74,7 +75,7 @@ type EntityRequest = {
   abort: () => void;
 };
 
-/** What a lazy query hook returns: a function that requests the entity, and the state of that request. */
+// What a lazy query hook returns: a function that requests the entity, and the state of that request.
 type LazyEntityQuery<Arg, Entity> = readonly [
   (arg: Arg) => EntityRequest,
   EntityQueryResult<Entity> & { isFetching: boolean },
@@ -82,18 +83,17 @@ type LazyEntityQuery<Arg, Entity> = readonly [
 ];
 
 /**
- * Loads an entity by its entity ID with a request of its own, and returns nothing until that request is answered.
- * The redirect builds an address from the entity, and the dashboard page starts from the dashboard that the redirect hands over, so a copy that the cache kept from an earlier visit could be out of date.
- * The request is aborted when the redirect leaves, so that a late answer does not replace a newer copy in the cache.
+ * Requests an entity by its entity ID, or joins a request for it already on its way, and returns nothing until that request is answered, never a copy that the cache kept from an earlier visit.
+ * Aborts the request on unmount, so that a late answer does not replace a newer copy in the cache.
  */
 function useRequestedEntity<Arg, Entity>(
   [requestEntity, { data, error, isFetching }]: LazyEntityQuery<Arg, Entity>,
   arg: NoInfer<Arg>,
 ): EntityQueryResult<Entity> {
-  // Each address has a redirect of its own, so the argument is the same for the whole life of this one.
+  // Callers pass a new object at each render, and each address gets a redirect of its own, so the first argument serves the redirect's whole life.
   const [requestArg] = useState(arg);
   const [requestNumber, setRequestNumber] = useState(1);
-  // A request can join one that another redirect for the same entity started, and that redirect aborts it when it leaves.
+  // Another redirect for the same entity can abort the request that this one joined; the hook then requests again.
   const isAborted = !isFetching && isAbortError(error);
 
   useEffect(() => {
@@ -117,7 +117,7 @@ function useRequestedEntity<Arg, Entity>(
 
 /** The app's `/<type>/entity/<entityId>` routes, one per kind of entity. */
 export function getEntityIdRoutes(): RouteObject[] {
-  // A card opens on the page for its own type, whichever of the two routes was used.
+  // A card opens on the page for its own type, whether the model or the metric route was used.
   // The sub-path belongs to the page for the route's type, so only a card of that type keeps it.
   const createCardEntityRedirect = (routeCardType: CardType) =>
     createEntityRedirect({
