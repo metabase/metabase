@@ -59435,7 +59435,7 @@
       "post" : {
         "operationId" : "post-api-notification-unsubscribe-undo",
         "summary" : "POST /api/notification/unsubscribe/undo",
-        "description" : "Allow non-users to undo an unsubscribe from notifications, with the hash given through email.",
+        "description" : "Restore a notification recipient using the token returned by a successful unsubscribe.",
         "parameters" : [ ],
         "responses" : {
           "2XX" : {
@@ -59454,19 +59454,11 @@
               "schema" : {
                 "type" : "object",
                 "properties" : {
-                  "email" : {
+                  "undo_token" : {
                     "type" : "string"
-                  },
-                  "hash" : {
-                    "type" : "string"
-                  },
-                  "notification-handler-id" : {
-                    "description" : "value must be an integer greater than zero.",
-                    "type" : "integer",
-                    "minimum" : 1
                   }
                 },
-                "required" : [ "notification-handler-id", "email", "hash" ],
+                "required" : [ "undo_token" ],
                 "additionalProperties" : false
               }
             }
@@ -64096,7 +64088,7 @@
       "post" : {
         "operationId" : "post-api-pulse-unsubscribe-undo",
         "summary" : "POST /api/pulse/unsubscribe/undo",
-        "description" : "Allow non-users to undo an unsubscribe from pulses/subscriptions, with the hash given through email.",
+        "description" : "Restore a pulse recipient using the token returned by a successful unsubscribe.",
         "parameters" : [ ],
         "responses" : {
           "2XX" : {
@@ -64115,19 +64107,11 @@
               "schema" : {
                 "type" : "object",
                 "properties" : {
-                  "email" : {
+                  "undo_token" : {
                     "type" : "string"
-                  },
-                  "hash" : {
-                    "type" : "string"
-                  },
-                  "pulse-id" : {
-                    "description" : "value must be an integer greater than zero.",
-                    "type" : "integer",
-                    "minimum" : 1
                   }
                 },
-                "required" : [ "pulse-id", "email", "hash" ],
+                "required" : [ "undo_token" ],
                 "additionalProperties" : false
               }
             }
