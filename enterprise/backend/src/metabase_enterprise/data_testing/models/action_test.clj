@@ -211,7 +211,7 @@
 (defmethod serialization/spec :model/ActionTest [_]
   {:schema              ::data-testing.schema/external-action-test
    :insert!             create-action-tests!
-   :update!             #(update-action-tests! % {:writer :import})
+   :update!             #(do (update-action-tests! % {:writer :import}) %)
    :delete!             delete-action-tests!
    :copy                [:entity_id :name :description :parameters :inputs :expectations]
    :transform           {:action_id  (serialization/fk-transform :model/Action)
