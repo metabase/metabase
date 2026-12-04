@@ -522,11 +522,24 @@
                                                                                            (mi/derive-archived-directly updates id->updated)
                                                                                            opts))))})))
 
-(mu/defn delete-documents! :- :nil
-  "Delete the Documents with `ids` in one transaction, publishing their delete event right before the first statement."
+(mu/defn cards-of-documents
+  "The `:id` and `:name` of the Cards saved in the Documents with `ids`."
   [ids :- [:sequential ms/PositiveInt]]
-  (app-db/delete-batched! :model/Document ids
-                          {:before-delete #(events/publish-event! :event/document-delete (events/delete-event %))}))
+  (documents.db/cards-of-documents ids))
+
+(defn- publish-and-delete-document-cards!
+  "Publish the delete event of the Documents `documents`, then delete the Cards saved in them through
+  [[queries.card/delete-cards!]], which a cascade of the foreign key would skip, so that their revisions, parameter
+  cards and alerts are deleted too."
+  [documents]
+  (events/publish-event! :event/document-delete (events/delete-event documents))
+  (queries.card/delete-cards! (mapv :id (documents.db/cards-of-documents (mapv :id documents))) {:writer :cascade}))
+
+(mu/defn delete-documents! :- :nil
+  "Delete the Documents with `ids` along with their Cards in one transaction, publishing their delete event right
+  before the first statement."
+  [ids :- [:sequential ms/PositiveInt]]
+  (app-db/delete-batched! :model/Document ids {:before-delete publish-and-delete-document-cards!}))
 
 (def CardCreateSchema
   "Schema for a card created inline with a document (the `cards` map on create/update). The

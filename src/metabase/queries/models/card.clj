@@ -499,6 +499,14 @@
   [_card]
   true)
 
+(defenterprise sandbox-protected-cards
+  "The Cards of `cards`, rows of `:id` and `:name`, that the current user may not delete because a sandbox is built
+  out of them, which only an admin may: a bulk [[sandboxes-allow-card-delete?]] that reads the sandbox dependency set
+  once. OSS has none."
+  metabase-enterprise.sandbox.models.sandbox
+  [_cards]
+  [])
+
 (defn can-delete?
   "Whether the current user may hard delete `card`: they write it and sandboxing lets them."
   [card]
