@@ -50,7 +50,8 @@ export function getGroupAttributes({
   policies
     .filter((policy) => groupIds.has(policy.group_id))
     .forEach((policy) =>
-      Object.keys(policy.attribute_remappings).forEach((attributeName) =>
+      // a policy that filters by a saved question can have no remappings: the API sends null
+      Object.keys(policy.attribute_remappings || {}).forEach((attributeName) =>
         addUse(attributeName, "sandbox"),
       ),
     );

@@ -58,4 +58,26 @@ describe("getGroupAttributes", () => {
       ["db_role", ["Used by connection impersonation"]],
     ]);
   });
+
+  it("skips a policy that filters by a saved question with no attribute remappings", () => {
+    // the API sends null here, which GroupTableAccessPolicy's type doesn't allow
+    const savedQuestionPolicy = {
+      ...createPolicy(SALES_GROUP_ID, 12),
+      card_id: 139,
+      attribute_remappings: null,
+    } as unknown as GroupTableAccessPolicy;
+
+    const attributes = getGroupAttributes({
+      groupIds: new Set([SALES_GROUP_ID]),
+      policies: [
+        savedQuestionPolicy,
+        createPolicy(SALES_GROUP_ID, 10, "region"),
+      ],
+      impersonations: [],
+      databases: [],
+      viewableDatabaseIds: new Set(),
+    });
+
+    expect(attributes.map(({ name }) => name)).toEqual(["region"]);
+  });
 });
