@@ -15,17 +15,14 @@ export type HttpActionBody =
   | { type: "graphql"; query: string; variables?: Record<string, unknown> }
   | { type: "none" };
 
-type HttpActionRunSettings = {
-  timeout_ms?: number;
-  sign_identity?: boolean;
-};
-
-export type HttpActionRequestTemplate = HttpActionRunSettings & {
+export type HttpActionRequestTemplate = {
   method: HttpRequestMethod;
   url: string;
   headers?: Record<string, string>;
   query?: Record<string, string>;
   body?: HttpActionBody;
+  timeout_ms?: number;
+  sign_identity?: boolean;
 };
 
 type HttpActionParameterBase = {
@@ -78,12 +75,18 @@ export type HttpActionFailureCondition =
   | { path: string; equals: unknown }
   | { path: string; absent: true };
 
+/** How long the `result` of a success may be reused, from 1 to 3600 seconds. */
+export type HttpActionCache = {
+  ttl_seconds: number;
+};
+
 export type HttpActionResponse = {
   success_status?: number[];
   error_message?: string;
   /** With a `graphql` body, `[{path: "errors"}]` when absent; a list of the action's own, empty included, replaces it. */
   failure_when?: HttpActionFailureCondition[];
   result?: Record<string, HttpActionResultField>;
+  cache?: HttpActionCache;
 };
 
 export type HttpActionDefinition = {
@@ -94,10 +97,11 @@ export type HttpActionDefinition = {
   response?: HttpActionResponse;
 };
 
-export type HttpActionProviderParameter = Omit<
-  HttpActionParameterBase,
-  "slug"
-> & {
+export type HttpActionProviderParameter = {
+  name?: string;
+  description?: string | null;
+  required?: boolean;
+  hidden?: boolean;
   default?: string | number | boolean;
   min?: number;
   max?: number;
@@ -107,13 +111,17 @@ export type HttpActionProviderParameter = Omit<
 
 export type HttpActionProviderConfigValue = string | number | boolean;
 
-export type HttpActionProviderDefinition = HttpActionRunSettings & {
+export type HttpActionProviderDefinition = {
   /** `provider/template` */
   template: string;
   config?: Record<string, HttpActionProviderConfigValue>;
   secrets?: Record<string, string>;
   env?: Record<string, string>;
   parameters?: Record<string, HttpActionProviderParameter>;
+  timeout_ms?: number;
+  sign_identity?: boolean;
+  /** How the action narrows its template's cache: `false` keeps no result, and a TTL lowers the template's. */
+  cache?: false | HttpActionCache;
 };
 
 export type HttpActionStatusValue = "ok" | "needs-setup" | "broken";
@@ -138,6 +146,8 @@ type HttpActionBase = {
   updated_at: string;
   entity_id: BaseEntityId;
   can_write?: boolean;
+  /** When an admin last cleared its result cache: a result stored before it isn't served again. */
+  cache_invalidated_at?: string | null;
 };
 
 export type HttpActionDraft =
@@ -170,6 +180,10 @@ export type UpdateHttpActionRequest = {
   type?: HttpActionType;
   http_action?: HttpActionDefinition | null;
   http_action_provider?: HttpActionProviderDefinition | null;
+};
+
+export type InvalidateHttpActionCacheResponse = {
+  cache_invalidated_at: string;
 };
 
 export type ResolveHttpActionRequest = {
@@ -297,14 +311,16 @@ export type ActionProviderEnvSlot = {
   default?: string;
 };
 
-export type ActionProviderTemplate = HttpActionRunSettings & {
+export type ActionProviderTemplate = {
   id: string;
   name: string;
   description: string;
   config?: (HttpActionScalarParameter & { name: string })[];
   parameters?: HttpActionParameter[];
-  request: Omit<HttpActionRequestTemplate, keyof HttpActionRunSettings>;
+  request: Omit<HttpActionRequestTemplate, "timeout_ms" | "sign_identity">;
   response: HttpActionResponse;
+  timeout_ms?: number;
+  sign_identity?: boolean;
 };
 
 export type ActionProvider = {

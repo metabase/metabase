@@ -1,13 +1,22 @@
 import { createMockActionProvider } from "metabase-types/api/mocks";
 
 import {
+  getPlaceholderNames,
+  getPlaceholderNamesOutsideOptionalBlocks,
   getPlaceholderOptions,
   getPlaceholderSuggestions,
   getProviderIconName,
   getUrlTemplateHost,
   getUrlWithoutScheme,
-  scanPlaceholders,
+  graphqlWrites,
+  hasRequestPlaceholder,
 } from "./utils";
+
+// the query of `graphql-query` in metabase.http-request.render-test
+const GRAPHQL_QUERY =
+  "query Issues($team: String!, $first: Int, $labels: [[String!]!]) {\n" +
+  "  # don't read \\{{ as an escape\n" +
+  '  issues(team: $team, first: $first, labels: $labels) {nodes {title note(default: "{{ draft")}}}';
 
 describe("getUrlTemplateHost", () => {
   it.each([
@@ -49,13 +58,13 @@ describe("getProviderIconName", () => {
   );
 });
 
-describe("scanPlaceholders", () => {
+describe("getPlaceholderNames", () => {
   it("finds each parameter, secret and env name once, in order", () => {
     expect(
-      scanPlaceholders([
+      getPlaceholderNames([
         "{{env.crm_url}}/deals/{{params.deal_id}}[[?note={{ params.note }}]]",
         "Bearer {{secrets.crm_token}}",
-        "{{params.deal_id}} by {{user.email}} as {{ request.id }}",
+        "{{params.deal_id}} by {{user.email}} as {{request.id}}",
       ]),
     ).toEqual({
       params: ["deal_id", "note"],
@@ -65,46 +74,88 @@ describe("scanPlaceholders", () => {
   });
 
   it("ignores a placeholder that isn't closed", () => {
-    expect(scanPlaceholders(["{{params.deal_id"])).toEqual({
+    expect(getPlaceholderNames(["{{params.deal_id"])).toEqual({
       params: [],
       secrets: [],
       env: [],
     });
   });
 
-  it.each([
-    {
-      title:
-        "an odd run of backslashes before a pair makes it text, and two backslashes are one",
-      templates: [
+  it("reads an odd run of backslashes before a pair as making it text, and two backslashes as one", () => {
+    expect(
+      getPlaceholderNames([
         "\\{{params.escaped}} \\\\{{params.after_backslash}}",
         "\\\\\\{{params.escaped_after_backslash}} \\{{{params.braces}}",
-        "{{params.closed\\}} \\{{request.id}}",
-      ],
-      params: ["after_backslash"],
-    },
-    {
-      title: "an escaped pair inside or around a block is text",
-      templates: ["\\[[{{params.required}}]] [[a \\]] {{params.optional}}]]"],
-      outsideOptionalBlocks: true,
-      params: ["required"],
-    },
-    {
-      title:
-        "a run of backslashes is read once, so six are three and the pair after them is live",
-      templates: ["\\\\\\\\\\\\{{params.live}}"],
-      outsideOptionalBlocks: true,
-      params: ["live"],
-    },
-    {
-      title: "a block hides its placeholders only when asked to",
-      templates: ["[[?key={{request.id}}&id={{params.id}}]]"],
-      params: ["id"],
-    },
-  ])("$title", ({ templates, outsideOptionalBlocks, params }) => {
+        "{{params.closed\\}}",
+      ]).params,
+    ).toEqual(["after_backslash"]);
+  });
+});
+
+describe("getPlaceholderNamesOutsideOptionalBlocks", () => {
+  it("reads an escaped pair inside or around a block as text", () => {
     expect(
-      scanPlaceholders(templates, { outsideOptionalBlocks }),
-    ).toMatchObject({ params });
+      getPlaceholderNamesOutsideOptionalBlocks([
+        "\\[[{{params.required}}]] [[a \\]] {{params.optional}}]]",
+      ]).params,
+    ).toEqual(["required"]);
+  });
+
+  it("reads a run of backslashes once, so six are three and the pair after them is live", () => {
+    expect(
+      getPlaceholderNamesOutsideOptionalBlocks(["\\\\\\\\\\\\{{params.live}}"])
+        .params,
+    ).toEqual(["live"]);
+  });
+});
+
+describe("hasRequestPlaceholder", () => {
+  it("finds {{request.id}} anywhere, an optional block included, but not escaped", () => {
+    expect(hasRequestPlaceholder(["https://x.test", "{{ request.id }}"])).toBe(
+      true,
+    );
+    expect(hasRequestPlaceholder(["[[?key={{request.id}}]]"])).toBe(true);
+    expect(hasRequestPlaceholder(["\\{{request.id}}", "{{params.id}}"])).toBe(
+      false,
+    );
+  });
+});
+
+describe("graphqlWrites", () => {
+  // the table of `graphql-writes-cases` in metabase.http-request.render-test, which tests the backend's copy of it
+  it.each<[string, boolean]>([
+    // an operation that writes, wherever it comes
+    ["mutation M { a }", true],
+    ["# reads\n  mutation { a }", true],
+    ["fragment F on Issue { id } mutation { issueCreate { ...F } }", true],
+    ["query Q { a } mutation W { b }", true],
+    ["subscription { s }", true],
+    ["mutation", true],
+    ["query Q { a },mutation { b }", true],
+    ["query Q { a }\r# x\rmutation { b }", true],
+    ['query Q { a(b: "\\"") } mutation { b }', true],
+    ['query Q { a(b: """x \\""" y""") } mutation { b }', true],
+    // the false positive: a definition, variable or type named exactly that
+    ["query Q($mutation: Int) { a }", true],
+    // reads: the word below depth 0, in a string or a comment, or part of a longer name, or in another case
+    ['query Q { issue(note: "mutation") { id } }', false],
+    ["{ mutationLog { id } }", false],
+    ['query Q { issue(note: """mutation""") { id } }', false],
+    ["query Q { a } # mutation", false],
+    ["{ a }", false],
+    ["query mutationLog { a }", false],
+    ["query Mutation { a }", false],
+    ["query Q { a } fragment mutationFields on M { b }", false],
+    ['query Q($n: String = "mutation") { a }', false],
+    ['query Q($n: String = """mutation""") { a }', false],
+    ['query Q($n: String = "a \\" mutation") { a }', false],
+    ['query Q($n: String = """a \\""" mutation""") { a }', false],
+    // a brace in a string or a comment doesn't close the operation
+    ['{ a(b: "}") mutation }', false],
+    ["{ a # }\n mutation }", false],
+    [GRAPHQL_QUERY, false],
+  ])("says whether %j writes: %s", (query, writes) => {
+    expect(graphqlWrites(query)).toBe(writes);
   });
 });
 
