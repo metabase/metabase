@@ -2,15 +2,15 @@ import type { Editor } from "@tiptap/core";
 import { useState } from "react";
 
 import {
-  type FilterEditorRequest,
+  type ExternalEditorRequest,
   getPillRectAt,
   placePillAt,
 } from "../../editor";
 import { pillToken } from "../../model";
 import type { FilterBarAdapter } from "../../types";
 
-export const useFilterEditor = <F>(adapter: FilterBarAdapter<F>) => {
-  const [request, setRequest] = useState<FilterEditorRequest<F> | null>(null);
+export const useExternalEditor = <F>(adapter: FilterBarAdapter<F>) => {
+  const [request, setRequest] = useState<ExternalEditorRequest<F> | null>(null);
 
   const close = (editor: Editor | null) => {
     setRequest(null);
@@ -28,7 +28,7 @@ export const useFilterEditor = <F>(adapter: FilterBarAdapter<F>) => {
 
   const render = (editor: Editor | null) =>
     request &&
-    adapter.stage(request.targetStage).renderFilterEditor?.({
+    adapter.stage(request.targetStage).renderExternalEditor?.({
       ...request,
       onChange: (filter) => {
         if (editor) {

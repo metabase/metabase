@@ -1,61 +1,31 @@
-import { Extension, InputRule } from "@tiptap/core";
+import { Extension, InputRule, type JSONContent } from "@tiptap/core";
 import type { Node as PmNode } from "@tiptap/pm/model";
 
 import { closeToken, openToken } from "../../model";
-import type { InsertProps } from "../commands";
 import { findDraftAt } from "../draft/read";
 import { connectorContent } from "../nodes/nodes";
 import { isCloseNode, isOpenNode, isPillNode } from "../nodes/types";
 
-const isOperandStart = (node: PmNode | null | undefined) =>
-  isPillNode(node) || isOpenNode(node);
+const PAREN_OPEN = connectorContent(openToken());
+const PAREN_CLOSE = connectorContent(closeToken());
 
-const insertOpenParen = ({
-  chain,
-  state,
-  range: { from, to },
-}: InsertProps) => {
-  const next = state.doc.resolve(to).nodeAfter;
-  const close = isOperandStart(next) ? [] : [connectorContent(closeToken())];
-  return chain()
-    .deleteRange({ from, to })
-    .insertContentAt(from, [connectorContent(openToken()), ...close])
-    .setTextSelection(from + 1)
-    .run();
-};
-
-const insertCloseParen = ({
-  chain,
-  state,
-  range: { from, to },
-}: InsertProps) => {
-  const hasClose = isCloseNode(state.doc.resolve(to).nodeAfter);
-  const removed = chain().deleteRange({ from, to });
-  const inserted = hasClose
-    ? removed
-    : removed.insertContentAt(from, connectorContent(closeToken()));
-  return inserted.setTextSelection(from + 1).run();
-};
-
-const createOpenParenRule = () =>
+const createParenRule = (
+  find: RegExp,
+  getContent: (next: PmNode | null) => JSONContent[],
+) =>
   new InputRule({
-    find: /\($/,
-    handler: ({ state, range, chain }) => {
+    find,
+    handler: ({ state, range, range: { from, to }, chain: getChain }) => {
       if (findDraftAt(state.selection.$from)) {
         return null;
       }
-      insertOpenParen({ chain, state, range });
-    },
-  });
+      const content = getContent(state.doc.resolve(to).nodeAfter);
 
-const createCloseParenRule = () =>
-  new InputRule({
-    find: /\)$/,
-    handler: ({ state, range, chain }) => {
-      if (findDraftAt(state.selection.$from)) {
-        return null;
+      const chain = getChain().deleteRange(range);
+      if (content.length) {
+        chain.insertContentAt(from, content);
       }
-      insertCloseParen({ chain, state, range });
+      chain.setTextSelection(from + 1).run();
     },
   });
 
@@ -63,5 +33,14 @@ export const createParens = () =>
   Extension.create({
     name: "parens",
     priority: 1000,
-    addInputRules: () => [createOpenParenRule(), createCloseParenRule()],
+    addInputRules: () => [
+      createParenRule(/\($/, (next) =>
+        isPillNode(next) || isOpenNode(next)
+          ? [PAREN_OPEN]
+          : [PAREN_OPEN, PAREN_CLOSE],
+      ),
+      createParenRule(/\)$/, (next) =>
+        isCloseNode(next) ? [] : [PAREN_CLOSE],
+      ),
+    ],
   });

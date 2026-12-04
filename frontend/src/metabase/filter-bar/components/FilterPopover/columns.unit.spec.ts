@@ -2,13 +2,9 @@ import type { IconName } from "metabase-types/api";
 
 import type { DraftPick } from "../../editor";
 import type { ColumnGroup, ColumnItem } from "../../types";
-import type { SuggestionGroup } from "../SuggestionList/utils";
 
-import {
-  findExactColumn,
-  getColumnSuggestions,
-  getItemDisplay,
-} from "./columns";
+import type { SuggestionGroup } from "./SuggestionList/utils";
+import { getColumnSuggestions, getItemDisplay } from "./columns";
 
 const ICON: IconName = "string";
 
@@ -43,7 +39,7 @@ const describeGroups = (groups: SuggestionGroup<DraftPick<string>>[]) =>
 describe("getColumnSuggestions", () => {
   it("lists groups, section labels and columns", () => {
     expect(
-      describeGroups(getColumnSuggestions([ORDERS, PEOPLE], "", null)),
+      describeGroups(getColumnSuggestions([ORDERS, PEOPLE], "").groups),
     ).toEqual([
       "group Orders",
       "ID",
@@ -59,7 +55,7 @@ describe("getColumnSuggestions", () => {
 
   it("keeps only the matches in their order", () => {
     expect(
-      describeGroups(getColumnSuggestions([ORDERS, PEOPLE], "a", null)),
+      describeGroups(getColumnSuggestions([ORDERS, PEOPLE], "a").groups),
     ).toEqual([
       "group Orders",
       "Total",
@@ -79,13 +75,15 @@ describe("getColumnSuggestions", () => {
     "drops groups and section labels without matches for %j",
     (query, rows) => {
       expect(
-        describeGroups(getColumnSuggestions([ORDERS, PEOPLE], query, null)),
+        describeGroups(getColumnSuggestions([ORDERS, PEOPLE], query).groups),
       ).toEqual(rows);
     },
   );
 
   it("puts a typed bool op first, in a group without a header", () => {
-    const [boolOp] = getColumnSuggestions([ORDERS], "or", "or");
+    const { groups, exact } = getColumnSuggestions([ORDERS], "or");
+    const [boolOp] = groups;
+    expect(exact).toBeNull();
     expect(boolOp.header).toBeUndefined();
     expect(boolOp.rows).toEqual([
       expect.objectContaining({
@@ -94,11 +92,9 @@ describe("getColumnSuggestions", () => {
       }),
     ]);
   });
-});
 
-describe("findExactColumn", () => {
-  it("finds a column in a later group", () => {
-    const found = findExactColumn([ORDERS, PEOPLE], "email");
+  it("finds an exact column match in a later group", () => {
+    const { exact: found } = getColumnSuggestions([ORDERS, PEOPLE], "email");
     expect(found && getItemDisplay(found).label).toBe("Email");
   });
 });

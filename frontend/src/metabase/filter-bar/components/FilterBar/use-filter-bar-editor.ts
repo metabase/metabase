@@ -11,10 +11,10 @@ import { useLatest } from "react-use";
 import { type DraftSuggestion, readTokens } from "../../editor";
 import { isPillToken } from "../../model";
 import type { FilterBarProps, FilterParts } from "../../types";
-import type { ListKeys } from "../SuggestionList/SuggestionList";
+import type { ListKeys } from "../FilterPopover/types";
 
 import { createExtensions } from "./extensions";
-import { useFilterEditor } from "./use-filter-editor";
+import { useExternalEditor } from "./use-external-editor";
 import { useFilterErrors } from "./use-filter-errors";
 import { useHostSync } from "./use-host-sync";
 
@@ -35,7 +35,7 @@ export const useFilterBarEditor = <F>({
     onChange,
     onReplace: resetErrors,
   });
-  const filterEditor = useFilterEditor(adapter);
+  const externalEditor = useExternalEditor(adapter);
 
   const getAdapter = useCallback(() => adapterRef.current, [adapterRef]);
   const handleSuggestionKeyDown = useCallback(
@@ -46,11 +46,11 @@ export const useFilterBarEditor = <F>({
     () =>
       createExtensions({
         getAdapter,
-        openFilterEditor: filterEditor.open,
+        openExternalEditor: externalEditor.open,
         onSuggestionChange: setSuggestion,
         onSuggestionKeyDown: handleSuggestionKeyDown,
       }),
-    [getAdapter, filterEditor.open, handleSuggestionKeyDown],
+    [getAdapter, externalEditor.open, handleSuggestionKeyDown],
   );
 
   const editor = useEditor({
@@ -103,9 +103,9 @@ export const useFilterBarEditor = <F>({
     },
     suggestion,
     listKeysRef,
-    getFilterEditorRect: () => filterEditor.getRect(editor),
-    dismissPopover: () => filterEditor.dismiss(editor),
-    filterEditor: filterEditor.render(editor),
+    getExternalEditorRect: () => externalEditor.getRect(editor),
+    dismissExternalEditor: () => externalEditor.dismiss(editor),
+    externalEditor: externalEditor.render(editor),
     context,
   };
 };

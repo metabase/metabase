@@ -2,14 +2,9 @@ import type { ReactNode, Ref } from "react";
 
 import type { IconName } from "metabase-types/api";
 
-type LeafTree<F> = { type: "leaf"; filter: F };
+import type { FilterStages, FilterTree } from "./model/tree";
 
-export type FilterTree<F> =
-  | LeafTree<F>
-  | { type: "and"; children: readonly FilterTree<F>[] }
-  | { type: "or"; children: readonly FilterTree<F>[] };
-
-export type FilterStages<F> = readonly FilterTree<F>[];
+export type { FilterStages, FilterTree };
 
 export type FilterColumn = {
   value: unknown;
@@ -62,7 +57,7 @@ export type ColumnGroup<F> = {
   sections: readonly ColumnSection<F>[];
 };
 
-export type FilterEditorProps<F> = (
+export type ExternalEditorProps<F> = (
   | { type: "edit"; filter: F }
   | { type: "new"; column: FilterColumn | null }
 ) & {
@@ -76,7 +71,7 @@ export type FilterBarStageAdapter<F> = {
   toFilter: (parts: FilterParts) => F | null;
   toPill: (filter: F) => PillContent;
   formatValues: (parts: FilterParts) => string;
-  renderFilterEditor?: (props: FilterEditorProps<F>) => ReactNode;
+  renderExternalEditor?: (props: ExternalEditorProps<F>) => ReactNode;
 };
 
 export type FilterBarAdapter<F> = {
@@ -94,9 +89,6 @@ export type FilterBarProps<F> = {
   autoFocus?: boolean;
   ref?: Ref<FilterBarHandle<F>>;
 };
-
-export const isLeafTree = <F>(tree: FilterTree<F>): tree is LeafTree<F> =>
-  tree.type === "leaf";
 
 export const isPartsPillContent = (
   content: PillContent,

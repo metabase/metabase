@@ -1,10 +1,6 @@
 import type { FilterOperator } from "../../types";
 
-import {
-  findExactOperator,
-  findOperators,
-  getOperatorSuggestions,
-} from "./operators";
+import { findOperators, getOperatorSuggestions } from "./operators";
 
 const IS: FilterOperator = {
   operator: "=",
@@ -37,7 +33,7 @@ describe("getOperatorSuggestions", () => {
   const groups = [[IS, IS_NOT], [GREATER, AT_LEAST], [IS_EMPTY]];
 
   it("keeps the matches in their groups and drops the empty groups", () => {
-    const labels = getOperatorSuggestions(groups, "is").map(({ rows }) =>
+    const labels = getOperatorSuggestions(groups, "is").groups.map(({ rows }) =>
       rows.map(({ label }) => label),
     );
     expect(labels).toEqual([["is", "is not"], ["is empty"]]);
@@ -45,7 +41,7 @@ describe("getOperatorSuggestions", () => {
 
   it("shows a symbol key next to the label and no word key", () => {
     const hints = getOperatorSuggestions(groups, "")
-      .flatMap(({ rows }) => rows)
+      .groups.flatMap(({ rows }) => rows)
       .map((row) => (row.type === "item" ? row.hint : undefined));
     expect(hints).toEqual(["=", "!=", ">", ">=", undefined]);
   });
@@ -65,7 +61,10 @@ describe("findOperators", () => {
   });
 });
 
-describe("findExactOperator", () => {
+describe("getOperatorSuggestions exact match", () => {
+  const findExactOperator = (query: string) =>
+    getOperatorSuggestions([OPERATORS], query).exact?.operator ?? null;
+
   it.each<[string, FilterOperator]>([
     [">", GREATER],
     [" > ", GREATER],
@@ -74,19 +73,19 @@ describe("findExactOperator", () => {
   ])(
     "picks the symbol %j even when it starts another one",
     (query, operator) => {
-      expect(findExactOperator(OPERATORS, query)).toBe(operator);
+      expect(findExactOperator(query)).toBe(operator);
     },
   );
 
   it("does not pick a word key", () => {
-    expect(findExactOperator(OPERATORS, "is-empty")).toBeNull();
+    expect(findExactOperator("is-empty")).toBeNull();
   });
 
   it("picks a label that starts no other label", () => {
-    expect(findExactOperator(OPERATORS, "is not")).toBe(IS_NOT);
+    expect(findExactOperator("is not")).toBe(IS_NOT);
   });
 
   it("does not pick a label that starts another one", () => {
-    expect(findExactOperator(OPERATORS, "is")).toBeNull();
+    expect(findExactOperator("is")).toBeNull();
   });
 });

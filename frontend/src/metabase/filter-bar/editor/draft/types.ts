@@ -1,16 +1,27 @@
 import type { JSONContent } from "@tiptap/core";
 
-import type { FilterColumn, FilterOperator, FilterParts } from "../../types";
+import type { BoolOpToken } from "../../model";
+import type {
+  ColumnItem,
+  FilterColumn,
+  FilterOperator,
+  FilterParts,
+} from "../../types";
 import type { DraftNode } from "../nodes/types";
 
-export type Draft = { node: DraftNode; pos: number };
+export type DraftPos = { node: DraftNode; pos: number };
 
-export type FilterEditorRequest<F> = (
+export type ExternalEditorRequest<F> = (
   | { type: "edit"; filter: F; pos: number }
   | { type: "new"; column: FilterColumn | null; pos: number }
 ) & { targetStage: number };
 
 export type DraftStep = "column" | "operator" | "value";
+
+const DRAFT_STEPS: readonly DraftStep[] = ["column", "operator", "value"];
+
+export const isDraftStep = (value: unknown): value is DraftStep =>
+  DRAFT_STEPS.some((step) => step === value);
 
 export type ColumnPart = {
   type: "column";
@@ -31,6 +42,7 @@ export type DraftState = {
   column: ColumnPart | null;
   operator: OperatorPart | null;
   valuesPart: ValuesPart | null;
+  values: readonly unknown[];
   texts: string[];
   text: string;
 };
@@ -41,3 +53,8 @@ export type DraftParts = Pick<DraftState, "column" | "operator"> & {
 };
 
 export type DraftLayout = { content: JSONContent[]; caretIndex: number };
+
+export type DraftPick<F> =
+  | ColumnItem<F>
+  | { type: "operator"; operator: FilterOperator }
+  | { type: "boolOp"; boolOp: BoolOpToken["type"] };

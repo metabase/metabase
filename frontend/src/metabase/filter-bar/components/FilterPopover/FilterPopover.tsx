@@ -13,17 +13,14 @@ import {
   getStageAt,
   readDraft,
 } from "../../editor";
-import { BOOL_OP_TEXT, type BoolOpToken, PAREN_TEXT } from "../../model";
+import { BOOL_OP_TEXT, PAREN_TEXT } from "../../model";
 import type { FilterBarAdapter } from "../../types";
-import { AnchorTarget, type GetAnchorRect } from "../AnchorTarget/AnchorTarget";
-import {
-  type ListKeys,
-  SuggestionList,
-} from "../SuggestionList/SuggestionList";
-import type { SuggestionGroup } from "../SuggestionList/utils";
 
-import { findExactColumn, getColumnSuggestions } from "./columns";
-import { findExactOperator, getOperatorSuggestions } from "./operators";
+import { AnchorTarget, type GetAnchorRect } from "./AnchorTarget";
+import { type ListKeys, SuggestionList } from "./SuggestionList/SuggestionList";
+import type { SuggestionGroup } from "./SuggestionList/utils";
+import { getColumnSuggestions } from "./columns";
+import { getOperatorSuggestions } from "./operators";
 
 const LOGIC_OPERATORS = [
   ...Object.values(BOOL_OP_TEXT),
@@ -41,13 +38,6 @@ const NEW_DRAFT: Pick<DraftState, "step" | "column"> = {
   column: null,
 };
 
-const getTypedBoolOp = (query: string) =>
-  match(query.trim().toLowerCase())
-    .returnType<BoolOpToken["type"] | null>()
-    .with(BOOL_OP_TEXT.and, () => "and")
-    .with(BOOL_OP_TEXT.or, () => "or")
-    .otherwise(() => null);
-
 const getDraftListView = <F,>(
   adapter: FilterBarAdapter<F>,
   { editor, range, query }: DraftSuggestion<F>,
@@ -55,26 +45,21 @@ const getDraftListView = <F,>(
   const { doc } = editor.state;
   const draft = findDraftStartingAt(doc, range.from);
   const view = match(draft ? readDraft(draft) : NEW_DRAFT)
-    .with({ step: "column" }, (): DraftListView<F> => {
-      const columns = adapter.stage(getStageAt(doc, range.from)).columnGroups();
-      const boolOp = getTypedBoolOp(query);
-      return {
-        step: "column",
-        groups: getColumnSuggestions(columns, query, boolOp),
-        exact: boolOp ? null : findExactColumn(columns, query),
-      };
-    })
+    .with(
+      { step: "column" },
+      (): DraftListView<F> =>
+        getColumnSuggestions(
+          adapter.stage(getStageAt(doc, range.from)).columnGroups(),
+          query,
+        ),
+    )
     .with(
       { step: "operator", column: P.nonNullable },
-      ({ column: { column, targetStage } }): DraftListView<F> => {
-        const operators = adapter.stage(targetStage).operators(column) ?? [];
-        const exact = findExactOperator(operators.flat(), query);
-        return {
-          step: "operator",
-          groups: getOperatorSuggestions(operators, query),
-          exact: exact ? { type: "operator", operator: exact } : null,
-        };
-      },
+      ({ column: { column, targetStage } }): DraftListView<F> =>
+        getOperatorSuggestions(
+          adapter.stage(targetStage).operators(column) ?? [],
+          query,
+        ),
     )
     .otherwise(() => null);
   return view && view.groups.length > 0 ? view : null;
@@ -83,8 +68,8 @@ const getDraftListView = <F,>(
 type FilterPopoverProps<F> = {
   adapter: FilterBarAdapter<F>;
   suggestion: DraftSuggestion<F> | null;
-  filterEditor: ReactNode;
-  getFilterEditorRect: GetAnchorRect;
+  externalEditor: ReactNode;
+  getExternalEditorRect: GetAnchorRect;
   listKeys: Ref<ListKeys>;
   onDismiss: () => void;
 };
@@ -92,20 +77,20 @@ type FilterPopoverProps<F> = {
 export const FilterPopover = <F,>({
   adapter,
   suggestion,
-  filterEditor,
-  getFilterEditorRect,
+  externalEditor,
+  getExternalEditorRect,
   listKeys,
   onDismiss,
 }: FilterPopoverProps<F>) => {
-  const hasFilterEditor = Boolean(filterEditor);
+  const hasExternalEditor = Boolean(externalEditor);
   const listView =
-    suggestion && !hasFilterEditor
+    suggestion && !hasExternalEditor
       ? getDraftListView(adapter, suggestion)
       : null;
 
   return (
     <Popover
-      opened={hasFilterEditor || listView !== null}
+      opened={hasExternalEditor || listView !== null}
       position="bottom-start"
       offset={{ mainAxis: 8, crossAxis: -8 }}
       trapFocus={false}
@@ -115,13 +100,13 @@ export const FilterPopover = <F,>({
       <Popover.Target>
         <AnchorTarget
           getRect={
-            hasFilterEditor ? getFilterEditorRect : suggestion?.getCaretRect
+            hasExternalEditor ? getExternalEditorRect : suggestion?.getCaretRect
           }
         />
       </Popover.Target>
       <Popover.Dropdown p={0}>
-        {hasFilterEditor
-          ? filterEditor
+        {hasExternalEditor
+          ? externalEditor
           : listView &&
             suggestion && (
               <SuggestionList

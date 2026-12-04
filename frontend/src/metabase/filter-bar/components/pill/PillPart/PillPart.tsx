@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 import { Ellipsified, type TextProps } from "metabase/ui";
 
-import type { DraftStep } from "../../editor";
+import type { DraftStep } from "../../../editor";
 
 import S from "./PillPart.module.css";
 
