@@ -414,6 +414,8 @@ If a dashboard's filters don't fit on one row, a **chevron** icon appears next t
 
 To see the hidden filters again, click the **chevron** icon. The tooltip says how many filters are hidden, like **Show 2 more filters**. If any hidden filters have a value, the tooltip also says how many, like **Show 2 more filters (1 active)**.
 
+![A dashboard with its filters collapsed to one row. The tooltip of the chevron icon says "Show 4 more filters"](./images/collapse-filters.png)
+
 While you're editing a dashboard, Metabase shows all the filters.
 
 You can also collapse filters on [public links](../embedding/public-links.md) and in [embedded dashboards](../embedding/introduction.md).
