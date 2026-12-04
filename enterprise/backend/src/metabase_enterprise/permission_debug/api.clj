@@ -26,6 +26,8 @@
   - `segment`: A set of segmentation types applied (e.g., \"sandboxed\", \"impersonated\", \"routed\")
   - `message`: A sequence of strings explaining the decision
   - `data`: A map containing details about permissions (table or collection names to group names)
+  - `reasons`: What each group the person is in gives, per Collection or Table, with the row and column security,
+    connection impersonation and database routing that apply (empty for an admin and for an item that doesn't exist)
   - `suggestions`: A map of group IDs to group names that could provide access
 
   Example requests:
