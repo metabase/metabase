@@ -368,13 +368,19 @@
 (deftest saved-parameters-cannot-be-must-apply-test
   (testing "a saved Dashboard's :parameters cannot carry :lib/must-apply?, which only the server sets at run time"
     (let [param {:id "p1", :type :number/=, :lib/must-apply? true}]
+      ;; the write functions' schemas hold the rule: a plain Toucan write runs no parameter schema
       (testing "creating"
-        (is (thrown? clojure.lang.ExceptionInfo
-                     (mt/with-temp [:model/Dashboard _ {:parameters [param]}]))))
+        (mt/with-model-cleanup [:model/Dashboard]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                #"disallowed key"
+                                (dashboard/create-dashboards! [{:creator_id (mt/user->id :rasta)
+                                                                :name       (mt/random-name)
+                                                                :parameters [param]}])))))
       (testing "updating"
         (mt/with-temp [:model/Dashboard {:keys [id]} {:parameters []}]
-          (is (thrown? clojure.lang.ExceptionInfo
-                       (t2/update! :model/Dashboard :id id {:parameters [param]})))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                #"disallowed key"
+                                (dashboard/update-dashboards! [{:id id, :parameters [param]}])))
           (is (= [] (t2/select-one-fn :parameters :model/Dashboard :id id))))))))
 
 (deftest normalize-parameters-test
