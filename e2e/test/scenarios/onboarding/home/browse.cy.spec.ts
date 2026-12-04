@@ -8,10 +8,10 @@ import {
 
 const { PRODUCTS_ID, ORDERS_ID } = SAMPLE_DATABASE;
 
-const verifiedFilterToggleButton = () =>
+const curatedFilterToggleButton = () =>
   cy
     .findByTestId("browse-models-header")
-    .findByRole("switch", { name: /show.*verified.*models/i });
+    .findByRole("switch", { name: /show.*curated.*models/i });
 
 describe("browse > models", () => {
   beforeEach(() => {
@@ -173,7 +173,7 @@ describe("scenarios > browse", () => {
     cy.visit("/");
     H.navigationSidebar().findByLabelText("Browse models").click();
     cy.findByRole("heading", { name: "Orders Model" }).should("be.visible");
-    verifiedFilterToggleButton().should("not.exist");
+    curatedFilterToggleButton().should("not.exist");
   });
 });
 
@@ -212,8 +212,8 @@ describe("scenarios > browse (EE)", () => {
     cy.wait("@updateVerification");
   };
 
-  const toggleVerificationFilter = () => {
-    verifiedFilterToggleButton().click();
+  const toggleCuratedFilter = () => {
+    curatedFilterToggleButton().click();
     cy.wait("@updateFilter");
   };
 
@@ -257,8 +257,8 @@ describe("scenarios > browse (EE)", () => {
       cy.icon("model_with_badge").should("not.exist");
     });
 
-    cy.log("There are no verified models, so the filter toggle is not visible");
-    verifiedFilterToggleButton().should("not.exist");
+    cy.log("There are no curated models, so the filter toggle is not visible");
+    curatedFilterToggleButton().should("not.exist");
 
     cy.log("Verify Model 2");
     cy.findByRole("heading", { name: "Model 2" }).click();
@@ -266,9 +266,9 @@ describe("scenarios > browse (EE)", () => {
 
     browseModels();
 
-    cy.log("Filter on verified models is enabled by default");
+    cy.log("Filter on curated models is enabled by default");
     cy.findByTestId("browse-models-header").findByRole("switch", {
-      name: /Show unverified models, too/i,
+      name: /Show uncurated models, too/i,
     });
 
     cy.log("Model 1 does not appear in the table, since it's not verified");
@@ -282,7 +282,7 @@ describe("scenarios > browse (EE)", () => {
     });
 
     cy.log("The filter toggle is now visible");
-    verifiedFilterToggleButton().should("be.visible");
+    curatedFilterToggleButton().should("be.visible");
 
     cy.log("Unverify Model 2");
     cy.findByRole("heading", { name: "Model 2" }).click();
@@ -299,10 +299,10 @@ describe("scenarios > browse (EE)", () => {
     browseModels();
 
     cy.log("The filter toggle is not visible");
-    verifiedFilterToggleButton().should("not.exist");
+    curatedFilterToggleButton().should("not.exist");
 
     cy.log(
-      "The verified filter, though still active, is not applied if there are no verified models",
+      "The curated filter, though still active, is not applied if there are no curated models",
     );
     cy.log("Both models are in the table - no filter is applied here");
     model2().should("exist");
@@ -321,7 +321,7 @@ describe("scenarios > browse (EE)", () => {
     modelsTable().icon("model").should("not.exist");
 
     cy.log("Show all models");
-    toggleVerificationFilter();
+    toggleCuratedFilter();
 
     cy.log("Both models now both exist in the table");
     model1().should("exist");
