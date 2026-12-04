@@ -423,7 +423,10 @@ describe("scenarios > dashboard > tabs", () => {
       })
       // UI requires time to update, causes flakiness without the delay
       .wait(100)
-      .trigger("mouseup");
+      .trigger("mouseup")
+      // After a drop, dnd-kit stops propagation of every document click for
+      // 50ms. A "Save" click in that window never reaches React.
+      .wait(100);
 
     // After the long tab is dragged, it is now in the first position. We need
     // to assert this before saving, to make sure the dragging animation
