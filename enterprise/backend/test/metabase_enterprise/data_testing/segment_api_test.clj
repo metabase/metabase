@@ -376,7 +376,7 @@
   [segment-id]
   (assoc (body segment-id) :inputs (data-testing.test-util/google-segment-inputs-of-driver)))
 
-;; The tests that save or run a valid segment test run on Postgres only: #87670 refuses every data test on H2.
+;; The tests that save or run a valid segment test run on Postgres only: H2 does not run data tests.
 
 (deftest now-test
   (mt/test-driver :postgres
