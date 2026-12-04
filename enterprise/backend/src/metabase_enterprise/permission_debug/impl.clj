@@ -288,7 +288,7 @@
 
 (defn- decidable?
   "Whether what's set can say if the query of `card-tables` runs. Only a question outside the audit database that could
-  be prepared as the person, uses no other saved question, model or metric anywhere, runs no SQL, not even from a
+  be prepared as the person, uses no other saved question, model or metric of its own, runs no SQL, not even from a
   security rule, and reads no inactive Table gets a yes or no."
   [{{query :dataset_query} :card, :keys [as-person? native? database-id table-ids]}]
   (boolean
