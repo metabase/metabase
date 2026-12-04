@@ -182,6 +182,26 @@ describe("PermissionPreviewEmbed", () => {
     expect(await screen.findByText(READ_ONLY_TEXT)).toBeVisible();
   });
 
+  it("tells the person a typed SQL run was refused because the preview is read-only", async () => {
+    const { parent } = setup();
+    receiveToken(parent);
+    fetchMock.post("path:/api/dataset", {
+      status: 403,
+      body: {
+        error:
+          "This preview is read-only, so only saved SQL questions can run.",
+        error_type: "missing-required-permissions",
+        "ex-data": { "error-code": "preview-read-only" },
+      },
+    });
+
+    await act(async () => {
+      await window.fetch("/api/dataset", { method: "POST" });
+    });
+
+    expect(await screen.findByText(READ_ONLY_TEXT)).toBeVisible();
+  });
+
   it("takes the read-only message away after 4 seconds", async () => {
     jest.useFakeTimers();
     const { parent } = setup();

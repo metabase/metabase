@@ -106,6 +106,14 @@ function getRequestPath(input: RequestInfo | URL) {
   return new URL(url, window.location.origin).pathname;
 }
 
+// A refused query sends its code under `ex-data`.
 function isReadOnlyRefusal(body: unknown) {
-  return isObject(body) && body["error-code"] === READ_ONLY_ERROR_CODE;
+  return (
+    isReadOnlyError(body) ||
+    (isObject(body) && isReadOnlyError(body["ex-data"]))
+  );
+}
+
+function isReadOnlyError(error: unknown) {
+  return isObject(error) && error["error-code"] === READ_ONLY_ERROR_CODE;
 }

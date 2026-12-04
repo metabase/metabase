@@ -121,8 +121,9 @@
           over-the-card   {:database (mt/id), :type :query, :query {:source-table (str "card__" card-id)}}]
       (testing "guard: signed in, the person may run the typed SQL"
         (mt/user-http-request :rasta :post 202 "dataset" typed))
-      (testing "typed SQL is refused in a preview"
-        (session.tu/as-preview token :post 403 "dataset" typed))
+      (testing "typed SQL is refused in a preview, with the code the preview frame reads as read-only"
+        (is (= "preview-read-only"
+               (-> (session.tu/as-preview token :post 403 "dataset" typed) :ex-data :error-code))))
       (testing "guard: the saved SQL question runs, as does a query built on it"
         (session.tu/as-preview token :post 202 (str "card/" card-id "/query"))
         (session.tu/as-preview token :post 202 "dataset" over-the-card)))))

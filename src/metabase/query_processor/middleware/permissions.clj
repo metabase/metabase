@@ -135,7 +135,8 @@
     (throw (ex-info (tru "This preview is read-only, so only saved SQL questions can run.")
                     {:type               qp.error-type/missing-required-permissions
                      :permissions-error? true
-                     :status-code        403}))))
+                     :status-code        403
+                     :error-code         "preview-read-only"}))))
 
 (defn check-query-permissions
   "Middleware that check that the current user has permissions to run the current query. This only applies if
