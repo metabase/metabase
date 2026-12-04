@@ -239,15 +239,10 @@ export async function isCommitThrottled({
   );
 
   const hasRealRun = runTestsRuns.some(
-    (run: {
-      run_attempt?: number;
-      status?: string | null;
-      conclusion?: string | null;
-    }) =>
-      (run.run_attempt ?? 1) >= 2 ||
-      (run.status === "completed" &&
-        run.conclusion !== "cancelled" &&
-        run.conclusion !== "skipped"),
+    (run: { status?: string | null; conclusion?: string | null }) =>
+      run.status === "completed" &&
+      run.conclusion !== "cancelled" &&
+      run.conclusion !== "skipped",
   );
 
   if (hasThrottledCheck && !hasRealRun) {

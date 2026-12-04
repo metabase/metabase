@@ -179,6 +179,48 @@ describe("isCommitThrottled", () => {
     expect(result.throttled).toBe(true);
   });
 
+  it("returns throttled=true when a manual rerun (attempt 2) is still in progress", async () => {
+    const github = build({
+      checks: [{ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }],
+      runs: [
+        {
+          name: "Run tests",
+          run_attempt: 2,
+          status: "in_progress",
+          conclusion: null,
+        },
+      ],
+    });
+    const result = await isCommitThrottled({
+      github: github as any,
+      owner: "metabase",
+      repo: "metabase",
+      ref: NEWER_1,
+    });
+    expect(result.throttled).toBe(true);
+  });
+
+  it("returns throttled=true when a manual rerun (attempt 2) was cancelled", async () => {
+    const github = build({
+      checks: [{ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }],
+      runs: [
+        {
+          name: "Run tests",
+          run_attempt: 2,
+          status: "completed",
+          conclusion: "cancelled",
+        },
+      ],
+    });
+    const result = await isCommitThrottled({
+      github: github as any,
+      owner: "metabase",
+      repo: "metabase",
+      ref: NEWER_1,
+    });
+    expect(result.throttled).toBe(true);
+  });
+
   it("returns throttled=false after a manual rerun completes (even with a flaky failure)", async () => {
     const github = build({
       checks: [{ name: CI_THROTTLED_CHECK_NAME, conclusion: "skipped" }],

@@ -166,9 +166,14 @@ jobs:
               ...context.repo,
               run_id: context.runId,
             });
-            // Wait briefly so GitHub's async cancellation terminates this job as
-            // `cancelled` rather than completing as `success`.
-            await new Promise((resolve) => setTimeout(resolve, 15_000));
+            // Wait up to 90s for GitHub's async cancellation to terminate this job
+            // as `cancelled`. If it still hasn't landed, fail the step so `Run tests`
+            // can never falsely conclude as `success` with all suites skipped.
+            const deadline = Date.now() + 90_000;
+            while (Date.now() < deadline) {
+              await new Promise((resolve) => setTimeout(resolve, 5_000));
+            }
+            core.setFailed('Timed out waiting for GitHub to cancel throttled workflow run.');
       # A stacked PR that defers is the bottom or the top, and only the top has a base ref other
       # than the stack's. Callers diff the checkout, which is the PR's merge commit, so the base is
       # the newest commit of the stack's base branch that the merge commit contains. Where the stack
