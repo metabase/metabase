@@ -407,10 +407,13 @@
      (mt/user-http-request-full-response user :post status (execute-path action) {:parameters params}))))
 
 (deftest throttle-tiers-test
-  (doseq [[tier handle threshold refused] [["per call: every call counts, one with invalid parameters too"
-                                            (http-actions.api/http-action-throttle-handle) 3 :other]
-                                           ["upstream budget: only a call that reaches the upstream counts"
-                                            (http-actions.impl/upstream-budget-handle) 2 :action]]]
+  (doseq [[tier handle threshold refused message]
+          [["per call: every call counts, one with invalid parameters too"
+            (http-actions.api/http-action-throttle-handle) 3 :other
+            "You made more than 120 calls of HTTP actions in a minute."]
+           ["upstream budget: only a call that reaches the upstream counts"
+            (http-actions.impl/upstream-budget-handle) 2 :action
+            "You made more than 60 calls in a minute that reach the services HTTP actions call."]]]
     (testing tier
       (do-with-http-action!
        (request-discount) approved
@@ -429,6 +432,9 @@
                    (is (=? {:error-code "too-many-requests" :message string?} body))
                    (is (not (contains? body :upstream-status)))
                    (is (re-matches #"\d+" (get headers "Retry-After")))
+                   (testing "its message names the limit, and says to wait as long as Retry-After does"
+                     (is (= (str message " Try again in " (get headers "Retry-After") " seconds.")
+                            (:message body))))
                    (is (empty? (mt/action-executions since)))))
                (is (= 2 (count @requests)))
                (testing "per user: another user isn't refused"

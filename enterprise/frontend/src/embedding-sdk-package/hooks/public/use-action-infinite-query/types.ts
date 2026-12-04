@@ -24,6 +24,11 @@ export type UseActionInfiniteQueryOptions<
     lastPage: HttpActionResult<TDefinition["result"]>,
     pages: HttpActionResult<TDefinition["result"]>[],
   ) => HttpActionParameters<TDefinition["parameters"]> | null | undefined;
+  /**
+   * `false` holds every read back, e.g. until the app knows the first page's
+   * parameters from another read. Defaults to `true`.
+   */
+  enabled?: boolean;
 };
 
 /**
@@ -44,7 +49,7 @@ export type UseActionInfiniteQueryResult<
    * while `refetch` reads the pages again.
    */
   fetchNextPage: () => Promise<void>;
-  /** `true` while neither the first page nor an error has arrived. */
+  /** `true` while enabled and neither the first page nor an error has arrived. */
   isLoading: boolean;
   /** `true` while a page is read, by this reader or another, or while `refetch` runs. */
   isFetching: boolean;

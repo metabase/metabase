@@ -86,6 +86,7 @@ function ResolvedRequestEditor({ resolved }: ResolvedRequestEditorProps) {
         value={value}
         parameterSlugs={(definition.parameters ?? []).map(({ slug }) => slug)}
         errors={{}}
+        envDefaults={resolved.env_defaults}
         readOnly
         onChange={_.noop}
       />

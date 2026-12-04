@@ -158,6 +158,15 @@
     (is (= {:result {}}
            (response/map-response {:failure_when [{:path "n" :equals 1}]} (resp 200 "{\"n\":\"1\"}") [])))))
 
+(deftest ^:parallel failure-when-equals-out-of-range-number-test
+  (testing "a number beyond the range of a double decodes as an infinite double"
+    (is (= [##Inf ##-Inf] (get (json/decode "{\"n\":[1e400,-1e400]}") "n"))))
+  (testing "which equals no finite number, so the call succeeds"
+    (doseq [body ["{\"n\":1e400}" "{\"n\":-1e400}" "{\"n\":[1e400]}"]]
+      (testing body
+        (is (= {:result {}}
+               (response/map-response {:failure_when [{:path "n" :equals 1}]} (resp 200 body) [])))))))
+
 (deftest ^:parallel failure-when-absent-test
   (let [spec {:failure_when [{:path "data" :absent true}]}]
     (doseq [body [{} {:data nil}]]

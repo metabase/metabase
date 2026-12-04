@@ -9,6 +9,7 @@ import { OptionalNumberInput } from "../OptionalNumberInput";
 import {
   type HttpParameterType,
   type HttpParameterValue,
+  INLINE_INPUT_WRAPPER_ORDER,
   getBooleanOptions,
   getDateFormatHint,
   getTextOrUndefined,
@@ -54,14 +55,16 @@ export function HttpParameterValueInput({
   ...fieldProps
 }: HttpParameterValueInputProps) {
   const text = getText(value);
-  const getWidthProps = (width: string) =>
-    isInline ? { w: width } : { maw: width };
+  const getLayoutProps = (width: string) =>
+    isInline
+      ? { w: width, inputWrapperOrder: INLINE_INPUT_WRAPPER_ORDER }
+      : { maw: width };
 
   return match(type)
     .with("integer", "number", (numericType) => (
       <OptionalNumberInput
         {...fieldProps}
-        {...getWidthProps(NUMBER_INPUT_WIDTH)}
+        {...getLayoutProps(NUMBER_INPUT_WIDTH)}
         description={description}
         value={typeof value === "number" ? value : undefined}
         min={min}
@@ -73,7 +76,7 @@ export function HttpParameterValueInput({
     .with("boolean", () => (
       <Select
         {...fieldProps}
-        {...getWidthProps(SHORT_INPUT_WIDTH)}
+        {...getLayoutProps(SHORT_INPUT_WIDTH)}
         description={description}
         data={getBooleanOptions()}
         value={typeof value === "boolean" ? String(value) : null}
@@ -86,7 +89,7 @@ export function HttpParameterValueInput({
     .with("enum", () => (
       <Select
         {...fieldProps}
-        {...getWidthProps(SHORT_INPUT_WIDTH)}
+        {...getLayoutProps(SHORT_INPUT_WIDTH)}
         description={description}
         data={values}
         value={typeof value === "string" ? value : null}
@@ -98,7 +101,7 @@ export function HttpParameterValueInput({
       placeholderOptions !== undefined ? (
         <PlaceholderInput
           {...fieldProps}
-          {...getWidthProps(SHORT_INPUT_WIDTH)}
+          {...getLayoutProps(SHORT_INPUT_WIDTH)}
           description={description}
           value={text}
           placeholderOptions={placeholderOptions}
@@ -107,7 +110,7 @@ export function HttpParameterValueInput({
       ) : (
         <TextInput
           {...fieldProps}
-          {...getWidthProps(SHORT_INPUT_WIDTH)}
+          {...getLayoutProps(SHORT_INPUT_WIDTH)}
           description={description}
           maxLength={maxLength}
           value={text}
@@ -118,7 +121,7 @@ export function HttpParameterValueInput({
     .with("date", "datetime", (dateType) => (
       <TextInput
         {...fieldProps}
-        {...getWidthProps(SHORT_INPUT_WIDTH)}
+        {...getLayoutProps(SHORT_INPUT_WIDTH)}
         description={[description, getDateFormatHint(dateType)]
           .filter((part) => part !== undefined)
           .join(" ")}

@@ -621,6 +621,20 @@
       (is (not-any? #{{:id id :name (t2/select-one-fn :name :model/Action :id id)}}
                     (get-in (http-request/usages :actions) [:secrets "crm_api_token"]))))))
 
+(deftest read-archived-test
+  (mt/with-premium-features #{:data-apps}
+    (mt/with-model-cleanup [:model/Action]
+      (let [{:keys [id]} (create! (named request-discount))
+            path         (str "action/" id)]
+        (mt/user-http-request :crowberto :put 200 path {:archived true})
+        (testing "an admin reads an archived HTTP action, whose page offers to restore or delete it"
+          (is (=? {:id id :archived true :can_write true :status {:status string?}}
+                  (mt/user-http-request :crowberto :get 200 path))))
+        (testing "a data app still can't read it"
+          (mt/user-http-request :crowberto :get 403 path as-data-app))
+        (testing "nor can a user who isn't an admin"
+          (mt/user-http-request :rasta :get 403 path))))))
+
 (deftest public-uuid-refused-test
   (mt/with-temporary-setting-values [enable-public-sharing true]
     (let [{:keys [id]} (create! (request-discount))]

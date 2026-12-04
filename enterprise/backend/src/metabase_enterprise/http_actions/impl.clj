@@ -230,8 +230,8 @@
 
 (defn- loosening-messages
   "What `override` does to the template's typed `parameter` besides narrowing it: a limit for another type, a limit it
-  loosens or values it adds, a required parameter made optional, a hidden one shown, or a parameter hidden without a
-  default."
+  loosens or values it adds, a required parameter made optional, a hidden one shown or given a default, or a parameter
+  hidden without a default."
   [{param-type :type :as parameter}
    {override-min :min override-max :max override-length :max_length override-values :values :as override}]
   (let [param-type (u/qualified-name param-type)
@@ -255,7 +255,7 @@
                 (tru "values can only keep some of the template''s: {0}." (str/join ", " (:values parameter))))
               (when (and (:required parameter) (false? (:required override)))
                 (tru "The template requires this parameter."))
-              (when (and (:hidden parameter) (false? (:hidden override)))
+              (when (and (:hidden parameter) (or (false? (:hidden override)) (contains? override :default)))
                 (tru "The template hides this parameter, which fixes its value."))
               (when (and (:hidden merged) (not (contains? merged :default)))
                 (tru "A hidden parameter needs a default."))]))))
@@ -493,7 +493,8 @@
   - a response with a cache has a request that sends no `{{request.id}}` and doesn't write: not a PUT, PATCH or
     DELETE, and no `graphql` query that [[metabase-enterprise.http-request.core/graphql-writes?]] says writes
   - a template action whose template is known only narrows the template's parameters (limits only tighten, enum
-    values only shrink, a required parameter stays required, a hidden one has a default), gives a value to each
+    values only shrink, a required parameter stays required, a hidden one has a default, and one the template hides
+    keeps the template's), gives a value to each
     required config entry and only literals and `{{env.*}}` placeholders in config values, binds only the provider's
     slots, only lowers the template's cache or turns it off, and resolves to a definition an `http_action` may have
 
@@ -607,7 +608,11 @@
     (try
       (u.throttle/check-per-key @upstream-budget api/*current-user-id*)
       (catch ExceptionInfo e
-        (throw (too-many-requests (ex-message e) (u.throttle/retry-after-seconds e)))))))
+        (let [seconds (u.throttle/retry-after-seconds e)]
+          (throw (too-many-requests
+                  (tru "You made more than 60 calls in a minute that reach the services HTTP actions call. Try again in {0} seconds."
+                       seconds)
+                  seconds)))))))
 
 (defn- hold-upstream!
   "Hold the HTTP `action` back for `seconds`, as its upstream asked. Never under the admin test, `opts` being

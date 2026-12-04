@@ -118,13 +118,13 @@ function NewHttpActionMenu() {
             to={Urls.newDataStudioHttpAction()}
             leftSection={<FixedSizeIcon name="globe" />}
           >
-            {t`HTTP request`}
+            {t`From scratch`}
           </Menu.Item>
           <Menu.Item
             leftSection={<FixedSizeIcon name="copy" />}
             onClick={() => setIsPickingTemplate(true)}
           >
-            {t`From a template…`}
+            {t`From template`}
           </Menu.Item>
         </Menu.Dropdown>
       </Menu>

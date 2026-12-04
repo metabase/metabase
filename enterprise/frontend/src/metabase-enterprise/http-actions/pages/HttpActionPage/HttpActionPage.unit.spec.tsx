@@ -2060,6 +2060,33 @@ describe("HttpActionPage", () => {
       expect(getLastSaveBody("PUT")).toEqual({ archived: true });
     });
 
+    it("shows an archived action with a banner that restores it", async () => {
+      setup({
+        action: createMockHttpRequestAction({
+          ...REQUEST_DISCOUNT,
+          archived: true,
+          can_write: true,
+        }),
+      });
+
+      expect(
+        await screen.findByText("This HTTP action is archived"),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Delete permanently" }),
+      ).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Restore" }));
+      const dialog = await screen.findByRole("dialog");
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Restore" }),
+      );
+
+      await waitFor(() =>
+        expect(getLastSaveBody("PUT")).toEqual({ archived: false }),
+      );
+    });
+
     it("offers no restore or delete on an archived action the user can't change", async () => {
       setup({
         action: createMockHttpRequestAction({
@@ -2067,6 +2094,7 @@ describe("HttpActionPage", () => {
           archived: true,
           can_write: false,
         }),
+        isRemoteSyncReadOnly: true,
       });
 
       expect(

@@ -583,6 +583,38 @@ describe("useActionInfiniteQuery", () => {
     expect(getReadEntries(store)).toHaveLength(0);
   });
 
+  it("reads nothing while enabled is false, and the first page once it is true", async () => {
+    const { rerender, store } = setup(<ProjectsPager enabled={false} />, {
+      upstream: byCursor(THREE_PAGES),
+    });
+
+    expect(getPager().getByTestId("status")).toHaveTextContent("idle");
+    await clickPager("next");
+    await clickPager("refetch");
+    expect(getPages()).toHaveTextContent("[]");
+    expect(getPager().getByTestId("status")).toHaveTextContent("idle");
+    expect(getReadEntries(store)).toHaveLength(0);
+    expect(getRequestCount()).toBe(0);
+
+    rerender(<ProjectsPager enabled />);
+
+    expect(getPager().getByTestId("status")).toHaveTextContent("loading");
+    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
+    expect(getRequestBodies()).toEqual([
+      { parameters: { first: 50 }, read: true },
+    ]);
+  });
+
+  it("reads when enabled is left out", async () => {
+    setup(<ProjectsPager enabled={undefined} />, {
+      upstream: byCursor(THREE_PAGES),
+    });
+
+    expect(getPager().getByTestId("status")).toHaveTextContent("loading");
+    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
+    expect(getRequestCount()).toBe(1);
+  });
+
   it("takes only a definition with a cache", () => {
     jest.spyOn(console, "error").mockImplementation(() => undefined);
     const { cache: _cache, ...uncachedProjects } = LINEAR_PROJECTS;
@@ -624,6 +656,7 @@ type ProjectsPagerProps = {
     lastPage: ProjectsPage,
     pages: ProjectsPage[],
   ) => ProjectsParams | null | undefined;
+  enabled?: boolean;
 };
 
 function ProjectsPager({
@@ -631,6 +664,7 @@ function ProjectsPager({
   definition = LINEAR_PROJECTS,
   params = { first: 50 },
   getNextParams = getNextCursor,
+  enabled,
 }: ProjectsPagerProps) {
   const {
     pages,
@@ -641,7 +675,7 @@ function ProjectsPager({
     error,
     refetch,
     fetchedAt,
-  } = useActionInfiniteQuery(definition, { params, getNextParams });
+  } = useActionInfiniteQuery(definition, { params, getNextParams, enabled });
 
   function fetchNextPageTwice() {
     fetchNextPage();

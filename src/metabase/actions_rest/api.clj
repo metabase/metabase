@@ -56,15 +56,18 @@
   (actions-rest.db/public-actions))
 
 (api.macros/defendpoint :get "/:action-id" :- ::actions.schema/action
-  "Fetch an Action. An HTTP action, which only superusers read, comes with its `status`. A data app never reads one,
-  whose definition names the hosts, secrets and env values it uses."
+  "Fetch an Action, which is not found when archived unless it is an HTTP action. An HTTP action, which only superusers
+  read, comes with its `status`. A data app never reads one, whose definition names the hosts, secrets and env values
+  it uses."
   {:scope api-scope/data-app}
   [{:keys [action-id]} :- [:map {:closed true}
                            [:action-id ms/PositiveInt]]
    _query-params
    _body
    request]
-  (let [action (-> (actions/select-action :id action-id :archived false)
+  (let [action (actions/select-action :id action-id)
+        action (-> (when (or (actions/http-type? action) (not (:archived action)))
+                     action)
                    (t2/hydrate :creator :can_write)
                    api/read-check)]
     (when (actions/http-type? action)

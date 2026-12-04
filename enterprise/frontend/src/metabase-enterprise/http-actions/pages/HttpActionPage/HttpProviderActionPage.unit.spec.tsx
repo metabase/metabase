@@ -143,6 +143,7 @@ const TRACKER_PROVIDER = createMockActionProvider({
         { slug: "priority", type: "integer", min: 0, max: 4 },
         { slug: "kind", type: "enum", values: ["bug", "task", "story"] },
         { slug: "note", type: "string" },
+        { slug: "urgent", type: "boolean", default: false },
       ],
       request: {
         method: "POST",
@@ -335,7 +336,7 @@ describe("HttpProviderActionPage", () => {
 
       await userEvent.click(await screen.findByRole("button", { name: /New/ }));
       await userEvent.click(
-        screen.getByRole("menuitem", { name: /From a template…/ }),
+        screen.getByRole("menuitem", { name: /From template/ }),
       );
       const dialog = await screen.findByRole("dialog");
       expect(
@@ -634,6 +635,21 @@ describe("HttpProviderActionPage", () => {
       });
     });
 
+    it("shows the template's default for a variable of the resolved request that isn't set", async () => {
+      setup({ action: FILE_TICKET });
+
+      const resolved = await screen.findByRole("region", {
+        name: "Resolved request",
+      });
+      const variable = await within(resolved).findByRole("listitem", {
+        name: "tracker_api_url",
+      });
+      expect(
+        await within(variable).findByText("Default: api.tracker.test/v1"),
+      ).toBeInTheDocument();
+      expect(within(variable).queryByText("Not set")).not.toBeInTheDocument();
+    });
+
     it("shows the template's failure conditions, read-only", async () => {
       setup();
 
@@ -743,6 +759,74 @@ describe("HttpProviderActionPage", () => {
               title: { max_length: 120 },
               priority: { required: true, max: 3 },
               note: { hidden: true, default: "Filed from the app" },
+            },
+          },
+        }),
+      );
+    });
+
+    it("shows the template's value of each setting the action changed, and resets a parameter to the template", async () => {
+      setup({
+        action: createMockHttpProviderAction({
+          id: 2,
+          name: "fileTicket",
+          http_action_provider: {
+            template: "tracker/create_ticket",
+            config: { project: "web" },
+            parameters: {
+              priority: { required: true, max: 3, default: 2 },
+              kind: { values: ["bug"] },
+              note: { max_length: 500 },
+              urgent: { hidden: true, default: true },
+            },
+          },
+        }),
+      });
+
+      const priority = await screen.findByRole("region", { name: "Priority" });
+      expect(
+        within(priority).getByText("Template: not required"),
+      ).toBeInTheDocument();
+      expect(within(priority).getByText("Template: 4")).toBeInTheDocument();
+      expect(within(priority).getByText("Template: none")).toBeInTheDocument();
+      expect(
+        within(getRegion("Kind")).getByText("Template: bug, task, story"),
+      ).toBeInTheDocument();
+      const urgent = getRegion("Urgent");
+      expect(
+        within(urgent).getByText("Template: not hidden"),
+      ).toBeInTheDocument();
+      expect(within(urgent).getByText("Template: False")).toBeInTheDocument();
+      expect(
+        within(getRegion("Note")).getByText("Template: 65536"),
+      ).toBeInTheDocument();
+      const title = getRegion("Title");
+      expect(within(title).queryByText(/^Template:/)).not.toBeInTheDocument();
+      expect(
+        within(title).queryByRole("button", { name: "Reset to template" }),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(
+        within(priority).getByRole("button", { name: "Reset to template" }),
+      );
+      expect(
+        within(priority).queryByText(/^Template:/),
+      ).not.toBeInTheDocument();
+      expect(
+        within(priority).getByRole("switch", { name: "Required" }),
+      ).not.toBeChecked();
+      await save();
+
+      await waitFor(() =>
+        expect(getLastSaveBody()).toEqual({
+          name: "fileTicket",
+          http_action_provider: {
+            template: "tracker/create_ticket",
+            config: { project: "web" },
+            parameters: {
+              kind: { values: ["bug"] },
+              note: { max_length: 500 },
+              urgent: { hidden: true, default: true },
             },
           },
         }),
@@ -903,14 +987,16 @@ describe("HttpProviderActionPage", () => {
 
       const note = await screen.findByRole("region", { name: "Note" });
       expect(within(note).getByText("String")).toBeInTheDocument();
-      expect(
-        within(note).getByRole("textbox", { name: "Maximum length" }),
-      ).toHaveAccessibleDescription("Without one, at most 65,536 characters.");
-      expect(
-        within(getRegion("Title")).getByRole("textbox", {
-          name: "Maximum length",
-        }),
-      ).toHaveAccessibleDescription("Without one, the template's 256.");
+      const noteMaxLength = within(note).getByRole("textbox", {
+        name: "Maximum length",
+      });
+      expect(noteMaxLength).toHaveAttribute("placeholder", "65536");
+      expect(noteMaxLength).not.toHaveAccessibleDescription();
+      const titleMaxLength = within(getRegion("Title")).getByRole("textbox", {
+        name: "Maximum length",
+      });
+      expect(titleMaxLength).toHaveAttribute("placeholder", "256");
+      expect(titleMaxLength).not.toHaveAccessibleDescription();
       expect(within(getRegion("Kind")).getByText("Enum")).toBeInTheDocument();
     });
 

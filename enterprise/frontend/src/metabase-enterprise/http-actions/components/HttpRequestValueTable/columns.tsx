@@ -1,14 +1,19 @@
+import { useId } from "react";
 import { match } from "ts-pattern";
 import { msgid, ngettext, t } from "ttag";
 
+import { Link } from "metabase/common/components/Link";
 import {
   Ellipsified,
   FixedSizeIcon,
   Group,
+  HoverCard,
   Stack,
   Text,
   type TreeTableColumnDef,
 } from "metabase/ui";
+import * as Urls from "metabase/urls";
+import type { HttpRequestUsage } from "metabase-types/api";
 
 import { HttpRequestValueRowActions } from "./HttpRequestValueRowActions";
 import type {
@@ -78,11 +83,48 @@ export function getUsedByColumn<Stored>(): TreeTableColumnDef<
     accessorFn: (row) => row.usedBy.length,
     header: t`Used by`,
     minWidth: 100,
-    cell: ({ row }) => {
-      const count = row.original.usedBy.length;
-      return ngettext(msgid`${count} action`, `${count} actions`, count);
-    },
+    cell: ({ row }) => <UsedByActions usedBy={row.original.usedBy} />,
   };
+}
+
+type UsedByActionsProps = {
+  usedBy: HttpRequestUsage[];
+};
+
+function UsedByActions({ usedBy }: UsedByActionsProps) {
+  const titleId = useId();
+  const count = usedBy.length;
+  const label = ngettext(msgid`${count} action`, `${count} actions`, count);
+
+  if (count === 0) {
+    return label;
+  }
+
+  return (
+    <HoverCard position="bottom-start">
+      <HoverCard.Target>
+        <Text component="span" td="underline">
+          {label}
+        </Text>
+      </HoverCard.Target>
+      <HoverCard.Dropdown>
+        <Stack gap="sm" p="md">
+          <Text id={titleId} fw="bold">
+            {t`Used by`}
+          </Text>
+          <Stack component="ul" gap="sm" aria-labelledby={titleId}>
+            {usedBy.map((action) => (
+              <li key={action.id}>
+                <Link to={Urls.dataStudioHttpAction(action.id)} variant="brand">
+                  {action.name}
+                </Link>
+              </li>
+            ))}
+          </Stack>
+        </Stack>
+      </HoverCard.Dropdown>
+    </HoverCard>
+  );
 }
 
 type GetActionsColumnOpts<Stored> = {

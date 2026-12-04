@@ -2,7 +2,12 @@ import type { ReactNode } from "react";
 import { match } from "ts-pattern";
 import { c, msgid, ngettext, t } from "ttag";
 
-import { Ellipsified, type TreeTableColumnDef } from "metabase/ui";
+import {
+  Badge,
+  Ellipsified,
+  Group,
+  type TreeTableColumnDef,
+} from "metabase/ui";
 import type { ActionProvider, HttpAction } from "metabase-types/api";
 
 import type { HttpActionUsages } from "../../hooks/use-http-action-usages";
@@ -74,7 +79,14 @@ export function getColumns({
       accessorKey: "typeLabel",
       header: t`Type`,
       minWidth: 160,
-      cell: ({ row }) => <Ellipsified>{row.original.typeLabel}</Ellipsified>,
+      cell: ({ row }) => (
+        <Group gap="sm" wrap="nowrap">
+          {row.original.action.type === "http_action_provider" && (
+            <Badge variant="outline" flex="none">{t`Template`}</Badge>
+          )}
+          <Ellipsified>{row.original.typeLabel}</Ellipsified>
+        </Group>
+      ),
     },
     {
       id: "request",

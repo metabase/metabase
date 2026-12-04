@@ -95,7 +95,11 @@
                     (catch ExceptionInfo e
                       e))]
     (if throttled
-      (u.throttle/throttle-response throttled {:message (ex-message throttled) :error-code "too-many-requests"})
+      (u.throttle/throttle-response
+       throttled
+       {:message    (tru "You made more than 120 calls of HTTP actions in a minute. Try again in {0} seconds."
+                         (u.throttle/retry-after-seconds throttled))
+        :error-code "too-many-requests"})
       (let [client-request-id (get-in request [:headers "x-metabase-request-id"])]
         (track-http-action-executed! action (:http-grant grant))
         (try

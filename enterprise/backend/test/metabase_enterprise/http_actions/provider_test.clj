@@ -397,24 +397,35 @@
                            (update :type keyword))]
                       {:writer :import}))))))
 
-(deftest unhide-refused-test
-  (testing "a parameter the template hides, which fixes its value, can't be shown"
-    (let [hidden-body (update (providers/template "github/create_issue") :parameters
-                              (fn [parameters]
-                                (mapv #(cond-> % (= "body" (:slug %)) (assoc :hidden true :default "From Metabase"))
-                                      parameters)))
-          errors      (fn [overrides]
-                        (mt/with-dynamic-fn-redefs [providers/template (constantly hidden-body)]
-                          (:errors (thrown #(http-actions.impl/validate!
-                                             {:name                 "fileBugReport"
-                                              :type                 :http_action_provider
-                                              :http_action_provider {:template   "github/create_issue"
-                                                                     :config     github-config
-                                                                     :parameters overrides}}
-                                             false)))))]
-      (is (nil? (errors {:body {:default "From the Ops app"}})))
-      (is (=? {:http_action_provider.parameters.body #".*fixes.*"}
-              (errors {:body {:hidden false}}))))))
+(def ^:private stamped
+  "A provider whose template hides a parameter, which fixes its value."
+  {:id        "stamped"
+   :name      "Stamped"
+   :icon      "document"
+   :templates [{:id          "add_entry"
+                :name        "Add an entry"
+                :description "An entry stamped with where it comes from"
+                :parameters  [{:slug "text" :type "string" :required true}
+                              {:slug "source" :type "string" :hidden true :default "metabase"}]
+                :request     {:method "POST"
+                              :url    "https://entries.example.com/entries"
+                              :body   {:type    "json"
+                                       :content {:text "{{params.text}}" :source "{{params.source}}"}}}
+                :response    {}}]})
+
+(deftest hidden-parameter-fixed-test
+  (testing "a parameter the template hides, which fixes its value, can't be shown or given another default"
+    (is (nil? (http-actions.impl/provider-errors stamped)))
+    (with-redefs [providers/extra-providers [stamped]]
+      (mt/with-premium-features #{:data-apps}
+        (mt/with-model-cleanup [:model/Action]
+          (doseq [override [{:default "ops"} {:default "metabase"} {:hidden false} {:hidden false :default "ops"}]
+                  :let     [action (template-action "stamped/add_entry" {:parameters {:source override}})]]
+            (testing (pr-str override)
+              (is (= "The template hides this parameter, which fixes its value."
+                     (get-in (create! action 400) [:errors :http_action_provider.parameters.source])))))
+          (testing "while it can still be named, as any parameter can"
+            (create! (template-action "stamped/add_entry" {:parameters {:source {:name "Source"}}}))))))))
 
 (def ^:private catalog
   "A provider whose template reads an item and caches its result for 300 seconds."

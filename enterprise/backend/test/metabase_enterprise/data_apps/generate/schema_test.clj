@@ -301,6 +301,43 @@
         (is (= {:ttlSeconds 60} (:cache (schemas.http-action/http-action-schema lowered))))
         (is (str/includes? (ts lowered) (cache-tail 60)))))))
 
+(def ^:private status-type
+  "The schema of a filter of the Linear templates by the type of a project status, one of Linear's."
+  {:type   "enum"
+   :jsType "string"
+   :values ["backlog" "planned" "started" "paused" "completed" "canceled"]})
+
+(deftest linear-templates-schema-test
+  (testing "a Linear template types a page: its nodes as any JSON, whether a next page follows, and the cursor to it;
+            and its filters"
+    (doseq [[id template-ref parameters]
+            [[51 "linear/list_projects" {"first"            {:type "integer" :jsType "number"}
+                                         "after"            {:type "string" :jsType "string"}
+                                         "include_archived" {:type "boolean" :jsType "boolean"}
+                                         "status_type"      status-type}]
+             [52 "linear/list_project_updates" {"first"               {:type "integer" :jsType "number"}
+                                                "after"               {:type "string" :jsType "string"}
+                                                "project_id"          {:type "string" :jsType "string"}
+                                                "project_status_type" status-type}]
+             [53 "linear/list_issues" {"first"               {:type "integer" :jsType "number"}
+                                       "after"               {:type "string" :jsType "string"}
+                                       "include_archived"    {:type "boolean" :jsType "boolean"}
+                                       "project_id"          {:type "string" :jsType "string"}
+                                       "project_status_type" status-type}]]]
+      (testing template-ref
+        (let [schema (schemas.http-action/http-action-schema
+                      {:id                   id
+                       :entity_id            (format "httpAction%011d" id)
+                       :name                 "linearPage"
+                       :type                 :http_action_provider
+                       :http_action_provider {:template template-ref}})]
+          (is (= parameters (into {} (:parameters schema))))
+          (is (= {"nodes"         {:type "json" :jsType "unknown"}
+                  "has_next_page" {:type "boolean" :jsType "boolean"}
+                  "end_cursor"    {:type "string" :jsType "string"}}
+                 (into {} (:result schema))))
+          (is (= {:ttlSeconds 300} (:cache schema))))))))
+
 (deftest template-action-resolved-test
   (let [action {:id                   21
                 :entity_id            "httpAction00000000021"

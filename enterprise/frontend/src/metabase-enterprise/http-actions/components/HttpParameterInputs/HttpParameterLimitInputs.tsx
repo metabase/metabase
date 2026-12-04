@@ -6,19 +6,20 @@ import { Group } from "metabase/ui";
 import { NUMBER_INPUT_WIDTH } from "../../utils";
 import { OptionalNumberInput } from "../OptionalNumberInput";
 
-import type {
-  HttpParameterLimitField,
-  HttpParameterLimits,
-  HttpParameterType,
+import {
+  DEFAULT_MAX_STRING_LENGTH,
+  type HttpParameterLimitField,
+  type HttpParameterLimits,
+  type HttpParameterType,
+  INLINE_INPUT_WRAPPER_ORDER,
 } from "./utils";
 
 type HttpParameterLimitInputsProps = {
   type: HttpParameterType;
   limits: HttpParameterLimits;
-  /** What an empty input means, by limit; none by default. */
-  placeholders?: HttpParameterLimitPlaceholders;
-  /** What an empty maximum length means; the backend's cap by default. */
-  maxLengthDescription?: string;
+  /** What an empty input means, by limit: none by default, and for the maximum length the server's cap. */
+  placeholders?: HttpParameterLimitTexts;
+  descriptions?: HttpParameterLimitTexts;
   getFieldError: (field: HttpParameterLimitField) => string | undefined;
   disabled: boolean;
   /** Whether they sit in a row with other inputs, so they take their width instead of only being capped by it. */
@@ -27,27 +28,29 @@ type HttpParameterLimitInputsProps = {
   onChange: (changes: HttpParameterLimits) => void;
 };
 
-type HttpParameterLimitPlaceholders = Partial<
-  Record<HttpParameterLimitField, string>
->;
+type HttpParameterLimitTexts = Partial<Record<HttpParameterLimitField, string>>;
 
 /** The limits a parameter of `type` can have: a minimum and a maximum for a number, a maximum length for a string. */
 export function HttpParameterLimitInputs({
   type,
   limits,
   placeholders = {},
-  maxLengthDescription = t`Without one, at most 65,536 characters.`,
+  descriptions = {},
   getFieldError,
   disabled,
   isInline = false,
   onChange,
 }: HttpParameterLimitInputsProps) {
+  const inputWrapperOrder = isInline ? INLINE_INPUT_WRAPPER_ORDER : undefined;
+
   return match(type)
     .with("integer", "number", (numericType) => (
       <Group align="flex-start">
         <OptionalNumberInput
           w={NUMBER_INPUT_WIDTH}
+          inputWrapperOrder={inputWrapperOrder}
           label={t`Minimum`}
+          description={descriptions.min}
           error={getFieldError("min")}
           placeholder={placeholders.min ?? t`No minimum`}
           value={limits.min}
@@ -57,7 +60,9 @@ export function HttpParameterLimitInputs({
         />
         <OptionalNumberInput
           w={NUMBER_INPUT_WIDTH}
+          inputWrapperOrder={inputWrapperOrder}
           label={t`Maximum`}
+          description={descriptions.max}
           error={getFieldError("max")}
           placeholder={placeholders.max ?? t`No maximum`}
           value={limits.max}
@@ -72,10 +77,13 @@ export function HttpParameterLimitInputs({
         {...(isInline
           ? { w: NUMBER_INPUT_WIDTH }
           : { maw: NUMBER_INPUT_WIDTH })}
+        inputWrapperOrder={inputWrapperOrder}
         label={t`Maximum length`}
         error={getFieldError("max_length")}
-        description={maxLengthDescription}
-        placeholder={placeholders.max_length ?? t`No maximum`}
+        description={descriptions.max_length}
+        placeholder={
+          placeholders.max_length ?? String(DEFAULT_MAX_STRING_LENGTH)
+        }
         value={limits.max_length}
         min={1}
         allowDecimal={false}

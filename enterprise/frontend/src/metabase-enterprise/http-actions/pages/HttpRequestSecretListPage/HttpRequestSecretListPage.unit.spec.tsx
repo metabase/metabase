@@ -218,6 +218,21 @@ describe("HttpRequestSecretListPage", () => {
     expect(within(row).getByText("Ann Admin")).toBeInTheDocument();
   });
 
+  it("links to each action that uses a secret on hovering its action count", async () => {
+    setup();
+
+    const row = await findRow("crm_api_token");
+    await userEvent.hover(within(row).getByText("2 actions"));
+
+    const list = await screen.findByRole("list", { name: "Used by" });
+    expect(
+      within(list).getByRole("link", { name: "requestDiscount" }),
+    ).toHaveAttribute("href", "/data-studio/http-actions/1");
+    expect(
+      within(list).getByRole("link", { name: "lookupDeal" }),
+    ).toHaveAttribute("href", "/data-studio/http-actions/3");
+  });
+
   it("lists a name that actions use and this instance hasn't set as Not set, with Set value", async () => {
     setupCreateHttpRequestSecretEndpoint(
       createMockHttpRequestSecret({ id: 2, name: "slack_bot_token" }),

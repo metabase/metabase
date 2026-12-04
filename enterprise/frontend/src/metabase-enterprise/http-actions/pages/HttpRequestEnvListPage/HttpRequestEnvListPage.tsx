@@ -6,6 +6,7 @@ import { PageContainer } from "metabase/common/data-studio/components/PageContai
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import {
+  Badge,
   Button,
   Card,
   Ellipsified,
@@ -134,9 +135,47 @@ function getColumns(
         />
       ),
     },
+    {
+      id: "status",
+      header: t`Status`,
+      minWidth: 100,
+      cell: ({ row }) => (
+        <EnvStatus
+          isSet={row.original.stored !== undefined}
+          hasDefault={envDefaults.has(row.original.name)}
+        />
+      ),
+    },
     getUsedByColumn(),
     getActionsColumn({ onOpenModal }),
   ];
+}
+
+type EnvStatusProps = {
+  isSet: boolean;
+  hasDefault: boolean;
+};
+
+function EnvStatus({ isSet, hasDefault }: EnvStatusProps) {
+  if (isSet) {
+    return (
+      <Badge variant="light" color="positive">
+        {t`Set`}
+      </Badge>
+    );
+  }
+  if (hasDefault) {
+    return (
+      <Badge variant="light" color="neutral">
+        {t`Default in use`}
+      </Badge>
+    );
+  }
+  return (
+    <Badge variant="light" color="warning">
+      {t`Not set`}
+    </Badge>
+  );
 }
 
 type EnvValueProps = {
@@ -150,7 +189,7 @@ function EnvValue({ row, defaults }: EnvValueProps) {
     return <Ellipsified>{row.stored.value}</Ellipsified>;
   }
   if (defaults === undefined) {
-    return <Text c="text-secondary">{t`Not set`}</Text>;
+    return null;
   }
   const defaultLabels = defaults.map(getUrlWithoutScheme).join(", ");
   return <Text c="text-secondary">{t`Default: ${defaultLabels}`}</Text>;
