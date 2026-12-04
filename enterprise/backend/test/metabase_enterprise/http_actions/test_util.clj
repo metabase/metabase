@@ -1,43 +1,30 @@
 (ns metabase-enterprise.http-actions.test-util
   (:require
    [clojure.java.io :as io]
-   [metabase-enterprise.http-actions.limits :as limits]
+   [metabase-enterprise.http-actions.api :as http-actions.api]
+   [metabase-enterprise.http-actions.impl :as http-actions.impl]
    [metabase-enterprise.http-request.test-util :as http-request.tu]
    [metabase.actions.core :as actions]
+   [metabase.actions.http-cache :as http-cache]
    [metabase.global-system.mutable-component :as mc]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.util.yaml :as yaml]
-   [throttle.core :as throttle])
+   [metabase.util.yaml :as yaml])
   (:import
    (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
 
-(defn- user-throttle
-  "A throttle of `threshold` calls a minute per user, as each tier of the calls of HTTP actions is."
-  [threshold]
-  (throttle/make-throttler :user-id :attempts-threshold threshold :attempt-ttl-ms 60000))
-
-(defn do-with-limits
-  "Call `thunk` with new limits on calls of HTTP actions, whose throttles take the thresholds `tier->threshold` gives
-  the tiers, `:calls`, a minute per user."
-  [tier->threshold thunk]
-  (mc/with-bindings* {(limits/limits-handle) (into (limits/new-limits) (update-vals tier->threshold user-throttle))}
-    thunk))
-
-(defmacro with-limits
-  "Run `body` with the limits of [[do-with-limits]]."
-  {:style/indent 1}
-  [tier->threshold & body]
-  `(do-with-limits ~tier->threshold (fn [] ~@body)))
-
 (defn do-with-fresh-http-action-throttle!
-  "Call `thunk` with new limits on calls of HTTP actions, so the calls of earlier tests in the JVM don't count."
+  "Call `thunk` with new throttles on calls of HTTP actions, per call and of the upstream budget, no action held back
+  and no result stored, so the calls of earlier tests in the JVM don't count."
   [thunk]
-  (do-with-limits {} thunk))
+  (with-redefs [http-actions.impl/upstream-budget (#'http-actions.impl/new-upstream-budget)
+                http-actions.impl/upstream-holds  (#'http-actions.impl/new-upstream-holds)
+                http-cache/store                  (#'http-cache/new-store {:max-bytes @#'http-cache/budget-bytes})]
+    (mc/with-bindings* {(http-actions.api/http-action-throttle-handle) (http-actions.api/new-http-action-throttle)} thunk)))
 
 (defn request-discount
   "An HTTP action modelled on the test backend's `actions/request_discount.yaml`, with a hidden parameter, and a name no
@@ -67,59 +54,11 @@
                               :result         {:request_id {:path "id" :type "string"}
                                                :status     "string"}}}})
 
-(def github-config
-  "The config of the GitHub templates the tests use."
-  {:owner "metabase" :repo "support"})
-
-(defn template-action
-  "An action that uses the template `template-ref` with `definition`, the rest of its `http_action_provider` map, as the
-  API takes it, with a name no other action has."
-  [template-ref definition]
-  {:name                 (str "a" (mt/random-name))
-   :type                 "http_action_provider"
-   :http_action_provider (assoc definition :template template-ref)})
-
-(def file-bug-report
-  "The test backend's `actions/file_bug_report.yaml`, a template action, as the API takes it, binding its token slot to
-  another secret."
-  {:name                 "fileBugReport"
-   :type                 "http_action_provider"
-   :http_action_provider {:template   "github/create_issue"
-                          :config     github-config
-                          :secrets    {:github_token "github_token_support"}
-                          :parameters {:title {:max_length 120}}}})
-
-(def graphql-query
-  "A GraphQL query that reads."
-  "query Issues($team: String!, $first: Int) {\n  issues(team: $team, first: $first) {nodes {title}}}")
-
-(defn graphql-action
-  "An HTTP action, with a name no other action has, that sends [[graphql-query]] to the CRM test server and reads its
-  answer with `response`, or has no `response` when it is nil."
-  [response]
-  {:name        (str "a" (mt/random-name))
-   :type        "http_action"
-   :http_action (cond-> {:parameters [{:slug "team" :type "string" :required true}
-                                      {:slug "first" :type "integer"}]
-                         :secrets    ["crm_api_token"]
-                         :env        ["crm_base_url"]
-                         :request    {:method  "POST"
-                                      :url     "{{env.crm_base_url}}/graphql"
-                                      :headers {:Authorization "Bearer {{secrets.crm_api_token}}"}
-                                      :body    {:type      "graphql"
-                                                :query     graphql-query
-                                                :variables {:team "{{params.team}}" :first "{{params.first}}"}}}}
-                  response (assoc :response response))})
-
-(def request-discount-yaml
-  "The text of the test backend's `actions/request_discount.yaml`, an HTTP action as git holds it, on which
-  [[request-discount]] is modelled."
-  (delay (slurp (io/resource "http_actions/request_discount.yaml"))))
-
 (defn request-discount-entity
-  "The HTTP action of [[request-discount-yaml]]."
+  "The HTTP action of the test backend's `actions/request_discount.yaml`, as git holds it, on which [[request-discount]]
+  is modelled."
   []
-  (yaml/parse-string @request-discount-yaml))
+  (yaml/parse-string (slurp (io/resource "http_actions/request_discount.yaml"))))
 
 (defn load-request-discount!
   "Load the HTTP action of [[request-discount-entity]] as an import does, returning its row."
@@ -128,7 +67,7 @@
 
 (defn import-unchecked!
   "Import, without the data apps feature that checks them, an HTTP action modelled on [[request-discount]] whose URL
-  host is a parameter, which [[metabase-enterprise.http-actions.resolve/validate!]] refuses, and return its row."
+  host is a parameter, which [[metabase-enterprise.http-actions.impl/validate!]] refuses, and return its row."
   []
   (let [entity (-> (request-discount)
                    (assoc-in [:http_action :request :url]

@@ -10,6 +10,7 @@
    [metabase.actions.execution]
    [metabase.actions.hierarchy]
    [metabase.actions.http-action]
+   [metabase.actions.http-cache]
    [metabase.actions.models]
    [metabase.actions.row-actions]
    [metabase.actions.scope]
@@ -58,7 +59,10 @@
   violate-unique-constraint]
  [metabase.actions.hierarchy
   derive!]
-$1  check-enabled
+ [metabase.actions.http-cache
+  cache-headers]
+ [metabase.actions.http-action
+  check-enabled
   errors-summary
   http-type?
   with-statuses]
