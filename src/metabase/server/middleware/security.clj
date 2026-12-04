@@ -245,7 +245,8 @@
 
 (defn- content-security-policy-header
   "`Content-Security-Policy` header. See https://content-security-policy.com for more details."
-  [nonce script-nonce? data-app-iframe? data-app-connect-hosts allow-blob-img? allow-eval? permission-preview?]
+  [{:keys [nonce script-nonce? data-app-iframe? data-app-connect-hosts allow-blob-img? allow-eval?
+           permission-preview?]}]
   {"Content-Security-Policy"
    (str/join
     (for [[k vs] {:default-src  ["'none'"]
@@ -416,8 +417,13 @@
 (defn- content-security-policy-header-with-frame-ancestors
   [frame-ancestors-mode nonce script-nonce? data-app-iframe? data-app-connect-hosts allow-blob-img? allow-eval?
    permission-preview?]
-  (update (content-security-policy-header nonce script-nonce? data-app-iframe? data-app-connect-hosts
-                                          allow-blob-img? allow-eval? permission-preview?)
+  (update (content-security-policy-header {:nonce                  nonce
+                                           :script-nonce?          script-nonce?
+                                           :data-app-iframe?       data-app-iframe?
+                                           :data-app-connect-hosts data-app-connect-hosts
+                                           :allow-blob-img?        allow-blob-img?
+                                           :allow-eval?            allow-eval?
+                                           :permission-preview?    permission-preview?})
           "Content-Security-Policy"
           #(format "%s frame-ancestors %s;" % (frame-ancestors-value frame-ancestors-mode))))
 
@@ -651,11 +657,12 @@
   "CSP for embedded data apps to be installed inside the data app iframe."
   [allowed-hosts]
   (get (content-security-policy-header
-        nil false true (drop-instance-origin allowed-hosts) true
-        ;; The isolated-origin document installs this policy too, and its `about:blank` realm needs `eval`. A
-        ;; same-origin document's own header keeps `eval` out whatever this policy allows.
-        (some? (server.settings/isolated-origin))
-        false)
+        {:data-app-iframe?       true
+         :data-app-connect-hosts (drop-instance-origin allowed-hosts)
+         :allow-blob-img?        true
+         ;; The isolated-origin document installs this policy too, and its `about:blank` realm needs `eval`. A
+         ;; same-origin document's own header keeps `eval` out whatever this policy allows.
+         :allow-eval?            (some? (server.settings/isolated-origin))})
        "Content-Security-Policy"))
 
 (defn- cacheable-status?
