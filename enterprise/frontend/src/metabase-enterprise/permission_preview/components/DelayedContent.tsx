@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useState } from "react";
 
-export const LOADER_DELAY_MS = 300;
+export const LOADER_DELAY_MS = 100;
 
 /** Shows its children only once it has been mounted for `LOADER_DELAY_MS`, so a quick load shows no loader. */
 export function DelayedContent({ children }: { children: ReactNode }) {
