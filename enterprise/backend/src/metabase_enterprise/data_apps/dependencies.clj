@@ -2,6 +2,7 @@
   "The functions of the dependencies spec of a DataApp."
   (:require
    [metabase-enterprise.data-apps.db :as data-apps.db]
+   [metabase.actions.core :as actions]
    [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
@@ -17,8 +18,10 @@
         app-ids        (into [] (map :id) data-apps)
         allowed        (when (seq app-ids) (data-apps.db/allowed-actions-by-data-app-ids app-ids))
         http-ids       (when (seq allowed)
-                         (data-apps.db/http-action-ids-by-entity-id
-                          (into [] (comp (map :action_entity_id) (distinct)) allowed)))
+                         (into {}
+                               (map (juxt :entity_id :id))
+                               (actions/unarchived-http-actions
+                                (into [] (comp (map :action_entity_id) (distinct)) allowed))))
         allowed-ids    (u/group-by :data_app_id #(get http-ids (:action_entity_id %)) conj #{} allowed)]
     (mapv (fn [{collection-id :resource_collection_id, app-id :id :as data-app}]
             (assoc data-app

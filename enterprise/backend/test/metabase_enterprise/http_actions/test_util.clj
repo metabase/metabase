@@ -1,11 +1,14 @@
 (ns metabase-enterprise.http-actions.test-util
   (:require
+   [clojure.java.io :as io]
    [metabase-enterprise.http-actions.api :as http-actions.api]
    [metabase-enterprise.http-request.test-util :as http-request.tu]
    [metabase.actions.core :as actions]
    [metabase.global-system.mutable-component :as mc]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
-   [metabase.util.json :as json])
+   [metabase.util.json :as json]
+   [metabase.util.yaml :as yaml])
   (:import
    (clojure.lang ExceptionInfo)))
 
@@ -43,6 +46,17 @@
                               :error_message  "error.message"
                               :result         {:request_id {:path "id" :type "string"}
                                                :status     "string"}}}})
+
+(defn request-discount-entity
+  "The HTTP action of the test backend's `actions/request_discount.yaml`, as git holds it, on which [[request-discount]]
+  is modelled."
+  []
+  (yaml/parse-string (slurp (io/resource "http_actions/request_discount.yaml"))))
+
+(defn load-request-discount!
+  "Load the HTTP action of [[request-discount-entity]] as an import does, returning its row."
+  []
+  (first (serialization/load :model/Action [(request-discount-entity)])))
 
 (defn json-response
   "A Ring response with the JSON of `body`."

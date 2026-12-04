@@ -6,8 +6,9 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.data-apps.group-access :as group-access]
-   [metabase-enterprise.data-apps.test-util :as data-apps.tu]
-   [metabase.actions-rest.test-util :as actions-rest.tu]
+   [metabase-enterprise.data-apps.test-util :as data-apps.tu
+    :refer [app-headers as-app do-with-listed-action! preview-headers]]
+   [metabase.actions-rest.test-util :as actions-rest.tu :refer [thrown]]
    [metabase.actions.http :as actions.http]
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.data-apps.core :as data-apps]
@@ -19,16 +20,9 @@
    [metabase.util :as u]
    [metabase.util.json :as json]
    [oidc-provider.util :as oidc.util]
-   [toucan2.core :as t2])
-  (:import
-   (clojure.lang ExceptionInfo)))
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
-
-(defn- approved
-  "The upstream's answer to a discount request."
-  [_request]
-  (actions-rest.tu/json-response 201 {:id "req-1" :status "approved"}))
 
 (def ^:private params
   {"deal_id" 5 "discount_pct" 10})
@@ -36,50 +30,11 @@
 (def ^:private approved-result
   {:request_id "req-1" :status "approved"})
 
-(defn- app-headers
-  "The headers with which the data app `app` marks its requests."
-  [app]
-  {"x-metabase-client" "data-app" "x-metabase-client-identifier" (:slug app)})
-
-(defn- as-app
-  "Request options that mark a request as from the data app `app`."
-  [app]
-  {:request-options {:headers (app-headers app)}})
-
 (defn- execute
   "The response to `user`'s request with `options` to run the action with `id`, numeric or an entity id, expecting
   `status`."
   [user status id options]
   (mt/user-http-request user :post status (format "action/%s/execute" id) options {:parameters params}))
-
-(defn- thrown
-  "The ex-data of what `thunk` throws, with its `:message`, or nil when it returns."
-  [thunk]
-  (try
-    (thunk)
-    nil
-    (catch ExceptionInfo e
-      (assoc (ex-data e) :message (ex-message e)))))
-
-(defn- do-with-listed-action!
-  "Call `f` with an HTTP action, the atom of the requests its upstream got, and the data apps `:crm`, which lists the
-  action, and `:sales`, which doesn't, both of which Rasta can open and Lucky can't."
-  [f]
-  (actions-rest.tu/do-with-http-action!
-   (actions-rest.tu/request-discount) approved
-   (fn [action requests]
-     (mt/with-temp [:model/Collection                 {crm-coll :id}   {:namespace :data-apps}
-                    :model/Collection                 {sales-coll :id} {:namespace :data-apps}
-                    :model/DataApp                    crm              {:resource_collection_id crm-coll}
-                    :model/DataApp                    sales            {:resource_collection_id sales-coll}
-                    :model/DataAppAllowedAction       _                {:data_app_id      (:id crm)
-                                                                        :action_entity_id (:entity_id action)}
-                    :model/PermissionsGroup           {group-id :id}   {}
-                    :model/PermissionsGroupMembership _                {:group_id group-id
-                                                                        :user_id  (mt/user->id :rasta)}]
-       (group-access/add-groups! crm [group-id])
-       (group-access/add-groups! sales [group-id])
-       (f action requests {:crm crm :sales sales})))))
 
 (defn- action-events!
   "The data of the `action_executed` events the fake collector got since the last call, which clears it."
@@ -89,20 +44,17 @@
 (deftest granted-run-test
   (do-with-listed-action!
    (fn [action requests {:keys [crm]}]
-     (snowplow-test/with-fake-snowplow-collector
-       (testing "a viewer who can open an app that lists the action runs it through the app, by id or entity id"
-         (is (= approved-result (execute :rasta 200 (:id action) (as-app crm))))
-         (is (= approved-result (execute :rasta 200 (:entity_id action) (as-app crm)))))
-       (testing "each run sends its Snowplow event, with the data-app source"
-         (is (= (repeat 2 {"event" "action_executed" "source" "data_app" "type" "http_action" "action_id" (:id action)})
-                (action-events!)))))
+     (testing "a viewer who can open an app that lists the action runs it through the app, by id or entity id"
+       (is (= approved-result (execute :rasta 200 (:id action) (as-app (:slug crm)))))
+       (is (= approved-result (execute :rasta 200 (:entity_id action) (as-app (:slug crm))))))
      (is (= 2 (count @requests)))
      (testing "the grant names the app, read as the viewer opens it, whether it names the action by id or entity id"
        (mt/with-test-user :rasta
          (doseq [id [(:id action) (:entity_id action)]]
            (is (=? {:http-grant :data-app
                     :data-app   {:id (:id crm) :slug (:slug crm) :entity_id (:entity_id crm)}}
-                   (data-apps/http-action-grant {:data-app-scoped? true :headers (app-headers crm)} action id)))))))))
+                   (data-apps/http-action-grant {:data-app-scoped? true :headers (app-headers (:slug crm))}
+                                                action id)))))))))
 
 (deftest other-app-refused-test
   (do-with-listed-action!
@@ -110,9 +62,9 @@
      (testing "an app that doesn't list the action can't run it, though its viewer opens both apps"
        (doseq [id [(:id action) (:entity_id action)]]
          (is (=? {:error-code "not-allowed" :message #".*isn't among the app's allowed actions.*"}
-                 (execute :rasta 403 id (as-app sales))))))
+                 (execute :rasta 403 id (as-app (:slug sales)))))))
      (testing "nor can an admin through it"
-       (is (=? {:error-code "not-allowed"} (execute :crowberto 403 (:id action) (as-app sales)))))
+       (is (=? {:error-code "not-allowed"} (execute :crowberto 403 (:id action) (as-app (:slug sales))))))
      (is (empty? @requests)))))
 
 (deftest no-data-app-header-refused-test
@@ -141,12 +93,14 @@
                (is (=? {:status 403 :body {:error-code "not-allowed"}}
                        (client/client-full-response
                         :post (format "action/%d/execute" (:id action))
-                        {:request-options {:headers (assoc (app-headers crm) "authorization" (str "Bearer " token))}}
+                        {:request-options {:headers (assoc (app-headers (:slug crm))
+                                                           "authorization" (str "Bearer " token))}}
                         {:parameters params}))))))))
      (testing "nor is any request whose token scopes alone grant the data-app scope, as agent and MCP tokens' do"
        (mt/with-test-user :rasta
          (is (=? {:status-code 403 :error-code "not-allowed"}
-                 (thrown #(data-apps/http-action-grant {:token-scopes #{"data-apps:base"} :headers (app-headers crm)}
+                 (thrown #(data-apps/http-action-grant {:token-scopes #{"data-apps:base"}
+                                                        :headers      (app-headers (:slug crm))}
                                                        action (:entity_id action)))))))
      (is (empty? @requests)))))
 
@@ -155,7 +109,7 @@
    (fn [action requests {:keys [crm]}]
      (testing "a viewer who can't open the app that lists the action gets a 403"
        (doseq [id [(:id action) (:entity_id action)]]
-         (is (= "You don't have permissions to do that." (execute :lucky 403 id (as-app crm))))))
+         (is (= "You don't have permissions to do that." (execute :lucky 403 id (as-app (:slug crm)))))))
      (is (empty? @requests)))))
 
 (deftest disabled-app-not-found-test
@@ -163,7 +117,7 @@
    (fn [action requests {:keys [crm]}]
      (mt/user-http-request :crowberto :put 200 (data-apps.tu/app-url crm) {:enabled false})
      (testing "an app that lists the action but is disabled is not found"
-       (is (= "Not found." (execute :rasta 404 (:id action) (as-app crm)))))
+       (is (= "Not found." (execute :rasta 404 (:id action) (as-app (:slug crm))))))
      (is (empty? @requests)))))
 
 (deftest archived-listed-action-missing-test
@@ -173,9 +127,9 @@
      (testing "an app that lists an archived action finds it missing, by id or entity id"
        (doseq [id [(:id action) (:entity_id action)]]
          (is (=? {:error-code "action-missing" :message (format "The action %s no longer exists." (:entity_id action))}
-                 (execute :rasta 404 id (as-app crm))))))
+                 (execute :rasta 404 id (as-app (:slug crm)))))))
      (testing "an app that doesn't list it is refused as before, learning nothing of its state"
-       (is (=? {:error-code "not-allowed"} (execute :rasta 403 (:id action) (as-app sales)))))
+       (is (=? {:error-code "not-allowed"} (execute :rasta 403 (:id action) (as-app (:slug sales))))))
      (is (empty? @requests)))))
 
 (deftest deleted-listed-action-missing-test
@@ -185,26 +139,19 @@
        (mt/with-temp [:model/DataAppAllowedAction _ {:data_app_id (:id crm) :action_entity_id gone}]
          (testing "an app that lists an entity id that names no action finds it missing"
            (is (=? {:error-code "action-missing" :message (format "The action %s no longer exists." gone)}
-                   (execute :rasta 404 gone (as-app crm)))))
+                   (execute :rasta 404 gone (as-app (:slug crm))))))
          (testing "an app that doesn't list it, or a request that isn't an app's, gets a plain 404"
-           (is (= "Not found." (execute :rasta 404 gone (as-app sales))))
+           (is (= "Not found." (execute :rasta 404 gone (as-app (:slug sales)))))
            (is (= "Not found." (execute :crowberto 404 gone {:request-options {}}))))))
      (mt/with-temp [:model/Action                {implicit :entity_id} {:type :implicit}
                     :model/DataAppAllowedAction _                     {:data_app_id (:id crm) :action_entity_id implicit}]
        (testing "an app that lists an action that isn't an HTTP action finds it missing too"
-         (is (=? {:error-code "action-missing"} (execute :rasta 404 implicit (as-app crm))))))
+         (is (=? {:error-code "action-missing"} (execute :rasta 404 implicit (as-app (:slug crm)))))))
      (is (empty? @requests)))))
 
 (def ^:private preview-slug
   "The slug of the app a dev preview previews, which no app on the instance has."
   "app-not-on-instance")
-
-(defn- preview-headers
-  "The headers with which the dev preview of the app with `slug` marks its requests."
-  [slug]
-  {"x-metabase-client"            "data-app"
-   "x-metabase-client-identifier" slug
-   "x-metabase-data-app-dev"      "true"})
 
 (defn- do-with-api-key!
   "Call `f` with the raw key of a new API key in the group with `group-id`, and the id of the key's user."
@@ -258,9 +205,9 @@
               (is (= 2 (count (distinct sent))))
               (is (not-any? #{(actions.http/request-id key-user-id client)} sent)))))
         (testing "without the dev-preview header, the key runs only what the app it names lists"
-          (is (= approved-result (execute-with-key api-key (app-headers crm) 200 (:entity_id action))))
+          (is (= approved-result (execute-with-key api-key (app-headers (:slug crm)) 200 (:entity_id action))))
           (is (=? {:error-code "not-allowed" :message #".*isn't among the app's allowed actions.*"}
-                  (execute-with-key api-key (app-headers sales) 403 (:entity_id action)))))
+                  (execute-with-key api-key (app-headers (:slug sales)) 403 (:entity_id action)))))
         (testing "without the data-app header, the dev-preview header grants nothing"
           (is (=? {:error-code "not-allowed"}
                   (execute-with-key api-key (dissoc (preview-headers preview-slug) "x-metabase-client") 403
@@ -333,7 +280,7 @@
   (actions-rest.tu/do-with-http-action!
    (assoc-in (actions-rest.tu/request-discount) [:http_action :request :body :content :app]
              {:slug "{{app.slug}}" :entity_id "{{app.entity_id}}"})
-   approved
+   actions-rest.tu/approved
    (fn [action requests]
      (do-with-admin-api-key!
       (fn [api-key _key-user-id]

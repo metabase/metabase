@@ -2,8 +2,8 @@
   "`:model/DataAppAllowedAction`, an HTTP action a data app may call, a child of its DataApp. It names the action by
   entity id, with no foreign key: the reference outlives the action, and an import keeps ids the instance lacks."
   (:require
-   [metabase-enterprise.data-apps.db :as data-apps.db]
    [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.app-db.core :as app-db]
    [metabase.data-apps.schema :as data-apps.schema]
    [metabase.serialization.core :as serialization]
    [metabase.util.malli :as mu]
@@ -22,15 +22,14 @@
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 
 (mu/defn create-data-app-allowed-actions! :- [:sequential ::data-apps.schema/data-app-allowed-action]
-  "Insert the DataAppAllowedAction `rows` in a plain write that publishes nothing, and return the inserted rows."
+  "Insert the DataAppAllowedAction `rows` in one transaction, publishing nothing, and return the inserted rows."
   [rows :- [:sequential ::data-apps.schema/data-app-allowed-action.create]]
-  (data-apps.db/insert-allowed-actions! rows))
+  (app-db/create-batched! :model/DataAppAllowedAction rows {}))
 
 (mu/defn delete-data-app-allowed-actions! :- :nil
-  "Delete the DataAppAllowedActions with `ids` in a plain write that publishes nothing."
+  "Delete the DataAppAllowedActions with `ids` in one transaction, publishing nothing."
   [ids :- [:sequential ms/PositiveInt]]
-  (data-apps.db/delete-allowed-actions! ids)
-  nil)
+  (app-db/delete-batched! :model/DataAppAllowedAction ids {}))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

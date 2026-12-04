@@ -7,6 +7,7 @@
    [clojure.set :as set]
    [clojure.string :as str]
    [metabase-enterprise.data-apps.db :as data-apps.db]
+   [metabase.actions.core :as actions]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.data-apps.core :as data-apps]
@@ -208,7 +209,7 @@
       (when-not (and action-entity-id (data-apps.db/allows-action? (:id app) action-entity-id))
         (throw (not-allowed (tru "The data app {0} can''t run the action {1}: it isn''t among the app''s allowed actions."
                                  (:slug app) (str action-entity-id))))))
-    (when (or (:archived action) (not (contains? actions.schema/http-types (keyword (:type action)))))
+    (when (or (:archived action) (not (actions/http-type? action)))
       (throw (action-missing action-entity-id)))
     {:http-grant (if (preview? app) :dev-preview :data-app) :data-app app}))
 

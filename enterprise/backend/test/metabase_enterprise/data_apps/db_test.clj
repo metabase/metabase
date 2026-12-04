@@ -2,6 +2,8 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.data-apps.db :as data-apps.db]
+   [metabase-enterprise.data-apps.models.data-app-allowed-action :as allowed-action]
+   [metabase.actions.core :as actions]
    [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -31,11 +33,12 @@
                  :model/Action  {provider :entity_id} {:type :http_action_provider :name "partitionedB"}
                  :model/Action  {implicit :entity_id} {:type :implicit}
                  :model/Action  {archived :entity_id} {:type :http_action :name "partitionedC" :archived true}]
-    (data-apps.db/insert-allowed-actions! (for [app-id [app-1 app-2 app-3], id [http provider]]
-                                            {:data_app_id app-id :action_entity_id id}))
+    (allowed-action/create-data-app-allowed-actions! (for [app-id [app-1 app-2 app-3], id [http provider]]
+                                                       {:data_app_id app-id :action_entity_id id}))
     (let [reads {:rows #(set (map (juxt :data_app_id :action_entity_id)
                                   (data-apps.db/allowed-actions-by-data-app-ids [app-1 app-2 app-3])))
-                 :live #(data-apps.db/live-http-action-entity-ids [http implicit provider archived "unknownAction00000001"])}]
+                 :live #(into #{} (map :entity_id)
+                              (actions/unarchived-http-actions [http implicit provider archived "unknownAction00000001"]))}]
       (is (= #{http provider} ((:live reads))))
       (doseq [[k read] reads]
         (testing k

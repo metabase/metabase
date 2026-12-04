@@ -5,6 +5,7 @@
    [metabase-enterprise.data-apps.db :as data-apps.db]
    [metabase-enterprise.data-apps.dependencies :as data-apps.dependencies]
    [metabase-enterprise.data-apps.models.data-app-allowed-action :as data-app-allowed-action]
+   [metabase.actions.core :as actions]
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
@@ -98,23 +99,26 @@
   (cond-> app
     (contains? app :allowed_hosts) (update :allowed_hosts #(or % []))))
 
+(defn- hydrate-action-entity-ids
+  "`apps`, each with the `:action_entity_id`s, in byte order, of the rows of `read-rows` that hold its id as
+  `:data_app_id`, under `k`; `read-rows` is called once with the ids of all of them."
+  [k apps read-rows]
+  (let [app-id->rows (group-by :data_app_id (read-rows (into [] (keep :id) apps)))]
+    (for [app apps]
+      (when app
+        (assoc app k (vec (sort (map :action_entity_id (app-id->rows (:id app))))))))))
+
 (methodical/defmethod t2/batched-hydrate [:model/DataApp :allowed_actions]
   "The entity ids of the HTTP actions each of `apps` may call, in byte order as the export writes them, read once for
   all of them."
   [_model k apps]
-  (let [app-id->rows (group-by :data_app_id (data-apps.db/allowed-actions-by-data-app-ids (into [] (keep :id) apps)))]
-    (for [app apps]
-      (when app
-        (assoc app k (vec (sort (map :action_entity_id (app-id->rows (:id app))))))))))
+  (hydrate-action-entity-ids k apps data-apps.db/allowed-actions-by-data-app-ids))
 
 (methodical/defmethod t2/batched-hydrate [:model/DataApp :missing_actions]
   "The entity ids each of `apps` lists that name no live HTTP action: no action, an archived one, or one of another
   type. They are in byte order, and read once for all of the apps."
   [_model k apps]
-  (let [app-id->rows (group-by :data_app_id (data-apps.db/missing-allowed-actions (into [] (keep :id) apps)))]
-    (for [app apps]
-      (when app
-        (assoc app k (vec (sort (map :action_entity_id (app-id->rows (:id app))))))))))
+  (hydrate-action-entity-ids k apps data-apps.db/missing-allowed-actions))
 
 (methodical/defmethod t2/batched-hydrate [:model/DataApp :can_read]
   "Whether the current user can read each of `apps`, the apps a non-superuser reads loaded once."
@@ -367,8 +371,8 @@
   - that action is not archived"
   [entity-ids]
   (when (seq entity-ids)
-    (let [live    (data-apps.db/live-http-action-entity-ids entity-ids)
-          refused (remove (or live #{}) entity-ids)]
+    (let [live    (into #{} (map :entity_id) (actions/unarchived-http-actions entity-ids))
+          refused (remove live entity-ids)]
       (when (seq refused)
         (throw (ex-info (tru "These entity ids name no HTTP action that isn''t archived: {0}" (str/join ", " refused))
                         {:status-code 400}))))))
