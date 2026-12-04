@@ -21,7 +21,7 @@ jobs:
     uses: ./.github/workflows/test.bundle-load-stats.yml
     with:
       commit: ${{ github.event.pull_request.head.sha }}
-      runner: blacksmith-4vcpu-ubuntu-2404
+      runner: blacksmith-4vcpu-ubuntu-2604
       upload: false
 
   gate:
