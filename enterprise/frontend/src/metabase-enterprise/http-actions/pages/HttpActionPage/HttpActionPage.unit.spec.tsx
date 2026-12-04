@@ -7,7 +7,9 @@ import {
   setupTestActionEndpoint,
 } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
+import { delay } from "__support__/utils";
 import { reinitialize } from "metabase/plugins";
+import { defer } from "metabase/utils/promise";
 import type { HttpRequestAction } from "metabase-types/api";
 import {
   createMockActionProvider,
@@ -187,6 +189,10 @@ function getLastSaveBody(method: "POST" | "PUT"): unknown {
       ? "http-action-post"
       : `http-action-${REQUEST_DISCOUNT.id}-put`,
   );
+}
+
+function getResolveCount() {
+  return fetchMock.callHistory.calls("action-resolve").length;
 }
 
 function getTextInputs() {
@@ -462,6 +468,82 @@ describe("HttpActionPage", () => {
           .getAllByRole("listitem")
           .map((item) => item.getAttribute("aria-label")),
       ).toEqual(["team_id"]);
+    });
+
+    it("sends an edited definition to the server once, and not the one the action opens with", async () => {
+      const query = "query Team($id: String!) {\n  team(id: $id) { key }\n}";
+      setup({ action: TEAM_NAME });
+
+      const queryEditor = await screen.findByLabelText("GraphQL query");
+      expect(getResolveCount()).toBe(0);
+      await replaceText(queryEditor, query);
+
+      await waitFor(() =>
+        expect(getLastRequestBody("action-resolve")).toMatchObject({
+          action: {
+            type: "http_action",
+            http_action: { request: { body: { type: "graphql", query } } },
+          },
+        }),
+      );
+      expect(getResolveCount()).toBe(1);
+    });
+
+    it("doesn't send the definition to the server again when only the name changes", async () => {
+      setup({ action: TEAM_NAME });
+
+      await replaceText(
+        await screen.findByPlaceholderText("Name"),
+        "teamTitle",
+      );
+      expect(await screen.findByRole("button", { name: "Save" })).toBeEnabled();
+      // longer than the pause in edits the editor waits for before it resolves a draft
+      await delay(500);
+
+      expect(getResolveCount()).toBe(0);
+    });
+
+    it("keeps showing what the server refused while it checks the next edit, until a check passes", async () => {
+      const message =
+        "The query is sent as written, so it can't hold {{params.issue_id}}. Pass values as $name through variables.";
+      const refusal = {
+        status: 400,
+        body: { errors: { "http_action.request.body.query": message } },
+      };
+      setup({ action: TEAM_NAME, resolution: () => refusal });
+
+      await replaceText(
+        await screen.findByLabelText("GraphQL query"),
+        'query { issue(id: "{{params.issue_id}}") { title } }',
+      );
+      const body = screen.getByRole("region", { name: "Body" });
+      expect(await within(body).findByText(message)).toBeInTheDocument();
+
+      const answer = defer<typeof refusal>();
+      fetchMock.modifyRoute("action-resolve", {
+        response: () => answer.promise,
+      });
+      await replaceText(
+        screen.getByLabelText("URL"),
+        "https://api.linear.app/v2/graphql",
+      );
+      await waitFor(() => expect(getResolveCount()).toBe(2));
+      expect(within(body).getByText(message)).toBeInTheDocument();
+
+      answer.resolve(refusal);
+      expect(await within(body).findByText(message)).toBeInTheDocument();
+
+      fetchMock.modifyRoute("action-resolve", {
+        response: () => ({
+          http_action: TEAM_NAME.http_action,
+          env_defaults: {},
+        }),
+      });
+      await replaceText(screen.getByLabelText("GraphQL query"), TEAM_QUERY);
+      await waitFor(() =>
+        expect(within(body).queryByText(message)).not.toBeInTheDocument(),
+      );
+      expect(getResolveCount()).toBe(3);
     });
 
     it("asks for a name on a row that has a value", async () => {
