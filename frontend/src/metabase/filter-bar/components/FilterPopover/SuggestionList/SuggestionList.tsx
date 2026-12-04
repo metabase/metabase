@@ -11,6 +11,8 @@ import { match } from "ts-pattern";
 import { Box, Combobox, Flex, Icon, Text, useCombobox } from "metabase/ui";
 import type { IconName } from "metabase-types/api";
 
+import type { KeyHandler } from "../../../types";
+
 import S from "./SuggestionList.module.css";
 import {
   type SuggestionGroup,
@@ -18,8 +20,6 @@ import {
   getOptions,
   getVisibleGroups,
 } from "./utils";
-
-export type ListKeys = (event: KeyboardEvent) => boolean;
 
 type GroupHeaderProps = {
   value: string;
@@ -81,7 +81,7 @@ type SuggestionListProps<T> = {
   groups: readonly SuggestionGroup<T>[];
   query: string;
   exact: T | null;
-  keys: Ref<ListKeys>;
+  keys: Ref<KeyHandler>;
   footer?: ReactNode;
   onPick: (value: T) => void;
 };

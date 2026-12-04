@@ -4,17 +4,18 @@ import { useLatest } from "react-use";
 
 import {
   type DraftSuggestion,
+  type ExtensionContext,
   normalizeDocument,
   readTokens,
 } from "../../editor";
 import { isPillToken } from "../../model";
-import type { FilterBarProps, FilterParts } from "../../types";
-import type { ListKeys } from "../FilterPopover/types";
+import type { FilterBarProps, FilterParts, KeyHandler } from "../../types";
 
 import { createExtensions } from "./extensions";
 import { useExternalEditor } from "./use-external-editor";
 import { useFilterErrors } from "./use-filter-errors";
 import { useHostSync } from "./use-host-sync";
+import { useValuePicker } from "./use-value-picker";
 
 export const useFilterBarEditor = <F>({
   defaultValue = [],
@@ -31,19 +32,33 @@ export const useFilterBarEditor = <F>({
     onChange,
     onReplace: resetErrors,
   });
+
   const externalEditor = useExternalEditor(adapter);
+  const valuePicker = useValuePicker(adapter);
 
   const adapterRef = useLatest(adapter);
-  const listKeysRef = useRef<ListKeys | null>(null);
+  const listKeysRef = useRef<KeyHandler | null>(null);
+  const extensionContext = useMemo(
+    (): ExtensionContext<F> => ({
+      getAdapter: () => adapterRef.current,
+      openExternalEditor: externalEditor.open,
+      onSuggestionChange: setSuggestion,
+      onSuggestionKeyDown: (event) => listKeysRef.current?.(event) ?? false,
+      onValuePickerChange: valuePicker.update,
+      onValuePickerKeyDown: (event) =>
+        valuePicker.keysRef.current?.(event) ?? false,
+    }),
+    [
+      adapterRef,
+      externalEditor.open,
+      listKeysRef,
+      valuePicker.update,
+      valuePicker.keysRef,
+    ],
+  );
   const extensions = useMemo(
-    () =>
-      createExtensions({
-        getAdapter: () => adapterRef.current,
-        openExternalEditor: externalEditor.open,
-        onSuggestionChange: setSuggestion,
-        onSuggestionKeyDown: (event) => listKeysRef.current?.(event) ?? false,
-      }),
-    [adapterRef, externalEditor.open, listKeysRef],
+    () => createExtensions(extensionContext),
+    [extensionContext],
   );
 
   const editor = useEditor({
@@ -98,6 +113,7 @@ export const useFilterBarEditor = <F>({
     listKeysRef,
     dismissExternalEditor: () => externalEditor.dismiss(editor),
     externalEditor: externalEditor.render(editor),
+    valuePicker: valuePicker.render(editor, extensionContext),
     context,
   };
 };

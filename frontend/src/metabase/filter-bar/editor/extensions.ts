@@ -2,7 +2,7 @@ import type { AnyExtension, Node, NodeViewRenderer } from "@tiptap/core";
 import Text from "@tiptap/extension-text";
 import { UndoRedo } from "@tiptap/extensions";
 
-import type { FilterBarAdapter } from "../types";
+import type { FilterBarAdapter, KeyHandler } from "../types";
 
 import { createDraftClick } from "./draft/plugins/click";
 import { createDraftKeys } from "./draft/plugins/keys";
@@ -13,6 +13,10 @@ import {
   type DraftSuggestion,
   createDraftSuggestion,
 } from "./draft/plugins/suggestion";
+import {
+  type ValuePickerInfo,
+  createDraftValuePicker,
+} from "./draft/plugins/value-picker";
 import type { ExternalEditorRequest } from "./draft/types";
 import {
   createColumnNode,
@@ -52,7 +56,9 @@ export type ExtensionContext<F> = {
   getAdapter: () => FilterBarAdapter<F>;
   openExternalEditor: (request: ExternalEditorRequest<F>) => void;
   onSuggestionChange: (suggestion: DraftSuggestion<F> | null) => void;
-  onSuggestionKeyDown: (event: KeyboardEvent) => boolean;
+  onSuggestionKeyDown: KeyHandler;
+  onValuePickerChange: (info: ValuePickerInfo | null) => void;
+  onValuePickerKeyDown: KeyHandler;
 };
 
 type EditorExtensionsOptions<F> = {
@@ -97,6 +103,7 @@ export const createEditorExtensions = <F>({
     createDraftKeys(),
     createDraftSuggestion(context),
     createDraftKeysBeforeSuggestion(context),
+    createDraftValuePicker(context),
     createDraftClick(context),
   ];
 };

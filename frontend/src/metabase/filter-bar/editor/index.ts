@@ -11,6 +11,10 @@ export {
 export { getClickedField } from "./draft/plugins/click";
 export { editClickedPart, placeCaretInField } from "./draft/layout";
 export { findDraftStartingAt, readDraft } from "./draft/read";
+export {
+  type ValuePickerInfo,
+  updateDraftValues,
+} from "./draft/plugins/value-picker";
 export type {
   DraftPart,
   DraftState,

@@ -3,7 +3,7 @@ import type { ReactNode, Ref } from "react";
 import { P, match } from "ts-pattern";
 import { t } from "ttag";
 
-import { Flex, Icon, Kbd, Popover, Text } from "metabase/ui";
+import { Box, Flex, Icon, Kbd, Popover, Text } from "metabase/ui";
 
 import {
   type DraftPick,
@@ -15,10 +15,10 @@ import {
   readDraft,
 } from "../../editor";
 import { BOOL_OP_TEXT, PAREN_TEXT } from "../../model";
-import type { FilterBarAdapter } from "../../types";
+import type { FilterBarAdapter, KeyHandler } from "../../types";
 
 import { AnchorTarget } from "./AnchorTarget";
-import { type ListKeys, SuggestionList } from "./SuggestionList/SuggestionList";
+import { SuggestionList } from "./SuggestionList/SuggestionList";
 import type { SuggestionGroup } from "./SuggestionList/utils";
 import { getCaretAnchorRect, getPillRectAt } from "./anchoring";
 import { getColumnSuggestions } from "./columns";
@@ -65,6 +65,7 @@ const getDraftListView = <F,>(
 
 type PopoverView<F> =
   | { type: "externalEditor"; pos: number; content: ReactNode }
+  | { type: "valuePicker"; content: ReactNode }
   | {
       type: "suggestionList";
       suggestion: DraftSuggestion<F>;
@@ -75,9 +76,13 @@ const getPopoverView = <F,>({
   adapter,
   suggestion,
   externalEditor,
+  valuePicker,
 }: FilterPopoverProps<F>): PopoverView<F> | null => {
   if (externalEditor?.content) {
     return { type: "externalEditor", ...externalEditor };
+  }
+  if (valuePicker) {
+    return { type: "valuePicker", content: valuePicker };
   }
   const listView = suggestion ? getDraftListView(adapter, suggestion) : null;
   if (suggestion && listView) {
@@ -91,7 +96,8 @@ type FilterPopoverProps<F> = {
   adapter: FilterBarAdapter<F>;
   suggestion: DraftSuggestion<F> | null;
   externalEditor: ExternalEditorView | null;
-  listKeys: Ref<ListKeys>;
+  valuePicker: ReactNode;
+  listKeys: Ref<KeyHandler>;
   onDismiss: () => void;
 };
 
@@ -115,7 +121,7 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
               .with({ type: "externalEditor" }, ({ pos }) =>
                 getPillRectAt(editor, pos),
               )
-              .with({ type: "suggestionList" }, () =>
+              .with({ type: "valuePicker" }, { type: "suggestionList" }, () =>
                 getCaretAnchorRect(editor),
               )
               .with(null, () => null)
@@ -126,6 +132,9 @@ export const FilterPopover = <F,>(props: FilterPopoverProps<F>) => {
       <Popover.Dropdown p={0}>
         {match(view)
           .with({ type: "externalEditor" }, ({ content }) => content)
+          .with({ type: "valuePicker" }, ({ content }) => (
+            <Box onMouseDown={(event) => event.preventDefault()}>{content}</Box>
+          ))
           .with({ type: "suggestionList" }, ({ suggestion, listView }) => (
             <SuggestionList
               key={listView.step}

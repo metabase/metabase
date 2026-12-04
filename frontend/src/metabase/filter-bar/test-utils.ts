@@ -55,6 +55,8 @@ export const createTestContext = <F = string>(
   openExternalEditor: () => {},
   onSuggestionChange: () => {},
   onSuggestionKeyDown: () => false,
+  onValuePickerChange: () => {},
+  onValuePickerKeyDown: () => false,
   ...context,
 });
 
