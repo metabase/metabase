@@ -328,7 +328,7 @@ Columns:
 
 ### Group Members
 
-Metabase group membership. Leaves out the stand-in members that Metabase creates to preview a group's access.
+Metabase group membership
 
 Columns:
 
@@ -382,7 +382,7 @@ Columns:
 
 ### People
 
-Everyone who's ever had an account in your Metabase, including both active and deactivated accounts. Leaves out the stand-in members that Metabase creates to preview a group's access.
+Everyone who's ever had an account in your Metabase, including both active and deactivated accounts.
 
 Columns:
 
