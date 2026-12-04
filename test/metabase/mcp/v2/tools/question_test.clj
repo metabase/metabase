@@ -69,7 +69,7 @@
   (testing "GHY-4544: a normalizer exception with no message contributes no text, rather than `null`"
     (mt/with-current-user (mt/user->id :rasta)
       (mt/with-dynamic-fn-redefs [lib-be/normalize-query (fn [& _] (throw (ex-info nil {})))]
-        (is (= "Invalid inline query — see learn(\"query-dialect\")."
+        (is (= "Invalid inline query."
                (try
                  (#'v2.question/resolve-query-source {:query {:database (mt/id) :stages [{}]}} nil v2.tu/all-scopes)
                  nil
@@ -333,20 +333,25 @@
           (is (= (lib/prepare-for-serialization before)
                  (lib/prepare-for-serialization after))))))))
 
-(deftest create-inline-query-rejects-schema-invalid-normalized-query-test
+(deftest create-inline-query-rejects-invalid-query-test
   (mt/with-model-cleanup [:model/Card]
     (mt/with-current-user (mt/user->id :crowberto)
       (mu/disable-enforcement
-        (let [card-name "Negative order limit"
-              result    (call-tool #{"agent:content:write"} (str (random-uuid)) "question_write"
-                                   {:method "create"
-                                    :name   card-name
-                                    :query  {:database (mt/id)
-                                             :stages   [{:source-table (mt/id :orders), :limit -1}]}})
-              text      (-> result :content first :text)]
-          (is (:isError result))
-          (is (str/includes? text "limit"))
-          (is (not (str/includes? text "learn")))
+        (let [card-name "Invalid orders query"
+              stage     {:source-table (mt/id :orders)}]
+          (doseq [[query cause]
+                  ;; Errors from normalization and schema validation name the invalid input.
+                  [[{:stages [stage]}                                      "database"]
+                   [{:database (mt/id), :stages [(assoc stage :limit -1)]} "limit"]]]
+            (testing cause
+              (let [result (call-tool #{"agent:content:write"} (str (random-uuid)) "question_write"
+                                      {:method "create"
+                                       :name   card-name
+                                       :query  query})
+                    text   (-> result :content first :text)]
+                (is (:isError result))
+                (is (str/includes? text cause))
+                (is (not (str/includes? text "learn"))))))
           (is (not (t2/exists? :model/Card :name card-name))))))))
 
 (deftest write-result-is-text-only-test

@@ -188,8 +188,8 @@
                      (catch clojure.lang.ExceptionInfo e
                        (common/throw-teaching-error
                         (if-let [text (common/exception-message e)]
-                          (message/msg ["Invalid inline query — see learn(\"query-dialect\"). %s"] text)
-                          (message/msg ["Invalid inline query — see learn(\"query-dialect\")."]))))))]
+                          (message/msg ["Invalid inline query. %s"] text)
+                          (message/msg ["Invalid inline query."]))))))]
     (when-let [error (mr/explain :metabase.lib.schema/query resolved)]
       (common/throw-teaching-error
        (message/msg ["Invalid inline query. %s"]
