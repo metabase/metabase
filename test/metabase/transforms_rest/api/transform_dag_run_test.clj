@@ -289,7 +289,7 @@
                                                                  :start_time          (parse-instant "2025-09-01T10:00:00")}]
                (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/transforms :no}
                  (mt/with-data-analyst-role! (mt/user->id :lucky)
-                   (mt/with-dynamic-fn-redefs [remote-sync/read-only? (constantly read-only?)]
+                   (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly read-only?)]
                      (mt/with-current-user (mt/user->id :lucky)
                        (testing "premise: lucky reads the transform and cannot write it"
                          (is (true? (mi/can-read? (t2/hydrate (t2/select-one :model/Transform :id tid) :can_read))))

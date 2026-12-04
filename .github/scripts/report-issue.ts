@@ -20,7 +20,7 @@ export type ReportIssueOptions = {
   closedComment: string;
 };
 
-async function linear<T>(
+export async function linear<T>(
   query: string,
   variables: Record<string, unknown> = {},
 ): Promise<T> {

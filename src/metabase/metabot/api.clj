@@ -321,6 +321,7 @@
                  :context-block         (some-> @memory-atom memory/context-block)
                  :full-context?         (some-> @memory-atom memory/context-block-full?)
                  :preload-parts         (some-> @memory-atom memory/dialect-preload)
+                 :prompt-fingerprint    (some-> @memory-atom memory/prompt-fingerprint)
                  :context-window-tokens window
                  :created-at            assistant-created-at
                  ;; The number the `finish` event sent. A turn that sent none ends now.

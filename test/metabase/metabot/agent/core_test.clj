@@ -20,6 +20,7 @@
    [metabase.metabot.agent.memory :as memory]
    [metabase.metabot.agent.messages :as messages]
    [metabase.metabot.agent.profiles :as profiles]
+   [metabase.metabot.agent.prompt-fingerprint :as prompt-fingerprint]
    [metabase.metabot.agent.streaming :as streaming]
    [metabase.metabot.agent.user-context :as user-context]
    [metabase.metabot.api :as metabot.api]
@@ -572,9 +573,11 @@
                 "one call, not the profile's 20 iterations")
             (is (= :terminal-error (:finish-reason (last parts))))
             (is (some #(and (= :text (:type %))
+                            (= :agent-loop (:origin %))
                             (str/includes? (:text %) "do not have permission"))
                       parts)
-                "the refusal is emitted as assistant text — a tool result is not rendered to the user")
+                (str "the refusal is emitted as assistant text that the agent loop wrote — a tool result is not "
+                     "rendered to the user"))
             (is (some #(= :data (:type %)) parts)
                 "state data part still closes the turn")))
         (testing (str ":internal has the notebook builder, so the agent is told to build the question "
@@ -1190,6 +1193,8 @@
             (is (=? {:tool_choice "none" :tools seq} last-request))
             (is (=? {:role :user :content #(str/includes? % "step limit")} (last (:input last-request))))
             (is (= reply (str/join (keep #(when (= :text (:type %)) (:text %)) parts))))
+            (is (not-any? #(contains? % :origin) (filter #(= :text (:type %)) parts))
+                "the reply from the LLM has no `:origin`")
             (is (=? [{:type :text}
                      {:type :data :data-type "state"}
                      {:type :finish :finish-reason :max-iterations}]
@@ -1237,7 +1242,7 @@
           (let [{:keys [parts requests]} (mt/with-log-level [metabase.metabot.agent.core :fatal]
                                            (step-limit-turn! :document-generate-content last-response))]
             (is (= 3 (count requests)))
-            (is (=? [{:type :text :text step-limit-text}
+            (is (=? [{:type :text :text step-limit-text :origin :agent-loop}
                      {:type :data :data-type "state"}
                      {:type :finish :finish-reason :max-iterations}]
                     (take-last 3 parts)))
@@ -1250,7 +1255,7 @@
                                                          #(mut/mock-llm-response [{:type :text :text "Unexpected"}])
                                                          :request-canceled-chan canceled)]
           (is (= 2 (count requests)))
-          (is (=? {:type :text :text step-limit-text}
+          (is (=? {:type :text :text step-limit-text :origin :agent-loop}
                   (last (filter #(= :text (:type %)) parts)))))))))
 
 (deftest step-limit-reply-usage-test
@@ -2593,7 +2598,7 @@
             (is (= [{"finish_reason" "error" "steps" 1}]
                    (->> (snowplow-test/pop-event-data-and-user-id!)
                         (filter #(= "agent_turn_finished" (get-in % [:data "event"])))
-                        (map #(get-in % [:data "event_details"])))))))))
+                        (map #(select-keys (get-in % [:data "event_details"]) ["finish_reason" "steps"])))))))))
     (testing "a turn that dies on an exception reports the step it died on"
       (let [call-count (atom 0)]
         (mt/with-dynamic-fn-redefs [openrouter/openrouter
@@ -2620,7 +2625,7 @@
               (is (= [{"finish_reason" "error" "steps" 2}]
                      (->> (snowplow-test/pop-event-data-and-user-id!)
                           (filter #(= "agent_turn_finished" (get-in % [:data "event"])))
-                          (map #(get-in % [:data "event_details"]))))))))))
+                          (map #(select-keys (get-in % [:data "event_details"]) ["finish_reason" "steps"]))))))))))
     (testing "a turn that dies before the loop starts, in init-agent, finishes with reason error and no steps"
       (mt/with-dynamic-fn-redefs [profiles/get-profile (fn [_] (throw (ex-info "profile store down" {})))]
         (mt/with-log-level [metabase.metabot.agent.core :fatal]
@@ -2650,8 +2655,62 @@
                        "duration_ms" nat-int?
                        "result"      "error"}
                       (:data (first turn-events))))
-              (is (= {"finish_reason" "error" "steps" 1}
-                     (get-in (first turn-events) [:data "event_details"]))))))))))
+              (is (=? {"finish_reason" "error" "steps" 1}
+                      (get-in (first turn-events) [:data "event_details"]))))))))))
+
+(deftest agent-turn-finished-prompt-fingerprint-test
+  (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                     llm-metabot-provider test-provider]
+    (mt/with-dynamic-fn-redefs [openrouter/openrouter (fn [_] (mut/mock-llm-response [{:type :start :id "msg-1"}
+                                                                                      {:type :text :text "Done"}]))]
+      (mt/with-log-level [metabase.metabot.agent.core :fatal]
+        (let [turn-event! (fn [opts]
+                            (snowplow-test/with-fake-snowplow-collector
+                              (run-agent-loop! (merge {:messages      [{:role :user :content "test"}]
+                                                       :state         {}
+                                                       :context       {}
+                                                       :profile-id    :internal
+                                                       :tracking-opts {:session-id (str (random-uuid))}}
+                                                      opts))
+                              (->> (snowplow-test/pop-event-data-and-user-id!)
+                                   (filter #(= "agent_turn_finished" (get-in % [:data "event"])))
+                                   first)))
+              hex-64      #"[0-9a-f]{64}"]
+          (testing "the event of a finished turn names the template and the tools the turn offered"
+            (let [details (get-in (turn-event! {}) [:data "event_details"])]
+              (is (=? {"finish_reason"           "stop"
+                       "steps"                   1
+                       "prompt_template"         "internal.selmer"
+                       "prompt_template_hash"    hex-64
+                       "tools_hash"              hex-64
+                       "tool_names"              #(and (seq %) (= % (sort %)) (some #{"search"} %))
+                       "has_custom_instructions" false}
+                      details))
+              (is (= #{"finish_reason" "steps" "prompt_template" "prompt_template_hash" "tools_hash" "tool_names"
+                       "has_custom_instructions"}
+                     (set (keys details))))))
+          (testing "with custom instructions, the event tells that the prompt held some, and neither their text nor their hash"
+            (mt/with-premium-features #{:ai-controls}
+              (mt/with-temporary-setting-values [metabot-chat-system-prompt "Answer in French, s'il vous plait."]
+                (let [event (turn-event! {})]
+                  (is (true? (get-in event [:data "event_details" "has_custom_instructions"])))
+                  (is (not (str/includes? (json/encode event) "Answer in French")))
+                  (is (not (str/includes? (json/encode event)
+                                          (prompt-fingerprint/sha256-hex "Answer in French, s'il vous plait."))))
+                  (is (not (contains? (get-in event [:data "event_details"]) "custom_instructions_hash")))))))
+          (testing "a turn that dies after the agent is initialized still names them"
+            (mt/with-dynamic-fn-redefs [openrouter/openrouter (fn [_] (throw (ex-info "boom" {})))]
+              (is (=? {"finish_reason"           "error"
+                       "steps"                   1
+                       "prompt_template"         "internal.selmer"
+                       "prompt_template_hash"    hex-64
+                       "tools_hash"              hex-64
+                       "has_custom_instructions" false}
+                      (get-in (turn-event! {}) [:data "event_details"])))))
+          (testing "a turn that dies before the agent is initialized sends the event without them"
+            (mt/with-dynamic-fn-redefs [profiles/get-profile (fn [_] (throw (ex-info "profile store down" {})))]
+              (is (= {"finish_reason" "error"}
+                     (get-in (turn-event! {}) [:data "event_details"]))))))))))
 
 (deftest agent-turn-finished-report-never-throws-test
   (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections

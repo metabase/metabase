@@ -53,6 +53,7 @@
   transaction-state
   with-unshared-connection]
  [mdb.connection-pool-setup
+  application-db-max-pool-size
   recent-activity?]
  [mdb.data-source
   broken-out-details->DataSource]

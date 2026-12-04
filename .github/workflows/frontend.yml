@@ -89,9 +89,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2] # 2 shards for parallel execution
+        shard: [1, 2, 3] # 3 shards for parallel execution
     env:
-      SHARDS: 2 # should match matrix above
+      SHARDS: 3 # should match matrix above
       JEST_JUNIT_OUTPUT_DIR: ./target/junit
       JEST_JUNIT_OUTPUT_NAME: test-report-frontend-unit.xml
       UNIT_TEST_RESULTS_FILE: unit-test-results.json
@@ -161,9 +161,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2] # 2 shards for parallel execution
+        shard: [1, 2, 3] # 3 shards for parallel execution
     env:
-      SHARDS: 2 # should match matrix above
+      SHARDS: 3 # should match matrix above
       JEST_JUNIT_OUTPUT_DIR: ./target/junit
       JEST_JUNIT_OUTPUT_NAME: test-report-frontend-unit.xml
       UNIT_TEST_RESULTS_FILE: unit-test-results.json

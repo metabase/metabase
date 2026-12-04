@@ -4,7 +4,8 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.sql-parsing.protocol :as protocol]
    [metabase.sql-parsing.shadow :as shadow]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.util :as u]))
 
 (set! *warn-on-reflection* true)
 
@@ -38,8 +39,8 @@
 (defn- wait-until
   "Wait until `(done?)` is true, for at most ten seconds."
   [done?]
-  (let [deadline (+ (System/currentTimeMillis) 10000)]
-    (while (and (not (done?)) (< (System/currentTimeMillis) deadline))
+  (let [deadline (u/deadline-in 10000)]
+    (while (and (not (done?)) (not (u/deadline-passed? deadline)))
       (Thread/sleep 10))))
 
 (defn- wait-for-comparisons
@@ -321,3 +322,14 @@
       (wait-for-comparisons system "referenced-tables" 5)
       (Thread/sleep 50)
       (is (zero? (mt/metric-value system :metabase-sql-parsing/shadow-in-flight {:parser "sqlglot-java"}))))))
+
+(deftest ^:parallel log-due?-test
+  (let [next-logged (atom {})
+        due?        #(#'shadow/log-due? next-logged %)]
+    (testing "the first difference for a method logs, and a second inside the interval does not"
+      (is (= [true false] [(due? :referenced-tables) (due? :referenced-tables)])))
+    (testing "each method has its own interval"
+      (is (true? (due? :referenced-fields))))
+    (testing "once the interval has passed, the method logs again"
+      (swap! next-logged assoc :referenced-tables (u/deadline-in 0))
+      (is (true? (due? :referenced-tables))))))
