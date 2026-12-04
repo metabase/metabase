@@ -6,6 +6,8 @@
    [metabase.search.appdb.query :as query]
    [metabase.search.appdb.scoring :as scoring]
    [metabase.search.appdb.specialization.api :as specialization]
+   [metabase.search.config :as config]
+   [metabase.search.db :as db]
    [metabase.search.impl :as impl]
    [metabase.search.ingestion :as ingestion]
    [metabase.search.test-util :as search.tu]
@@ -49,3 +51,27 @@
                    (mapv (juxt :entity_model :entity_id)
                          (mdb/query (cond-> qry sql-limit? (assoc :limit 50)) :max-rows 50)))
                 (str "Tied entities keep their identity order; SQL limit=" sql-limit?))))))))
+
+(deftest postgres-textless-search-bounds-the-sql-sort-test
+  (search.tu/with-temp-index-table
+    (insert-entities! (for [entity-id (range 1 101)]
+                        {:model "card", :id entity-id, :name "candidate cap"}))
+    (let [original-query (mt/original-fn #'mdb/query)]
+      (doseq [text [nil "candidate"]]
+        (let [ctx (impl/search-context {:current-user-id       (mt/user->id :crowberto)
+                                        :is-superuser?         true
+                                        :is-impersonated-user? false
+                                        :is-sandboxed-user?    false
+                                        :is-routed-user?       false
+                                        :models               #{"card"}
+                                        :search-string        text
+                                        :search-engine        "appdb"
+                                        :limit                20})
+              observed (atom [])]
+          (binding [config/*db-max-results* 37]
+            (mt/with-dynamic-fn-redefs [mdb/query
+                                        (fn [qry & options]
+                                          (swap! observed conj qry)
+                                          (apply original-query qry options))]
+              (is (= 37 (count (db/scored-search-rows (index/active-table) ctx text {:model [:inline 1]})))))
+            (is (= [(when (and (nil? text) (= :postgres (mdb/db-type))) 37)] (mapv :limit @observed)))))))))
