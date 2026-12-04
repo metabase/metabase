@@ -53,7 +53,8 @@ info:
     for a body that is not valid JSON.
     Version 3 is what a server with #88664 implements: the items of this contract tagged `master`, and none tagged
     `proposed`. The items tagged `hardening` (addWorkspaceDatabase and removeWorkspaceDatabase, #88563) do not
-    change the version: a client that needs them calls the route, and a 404 means the server does not have it.
+    change the version: a client that needs them calls the route. A 404 without the header means the server does
+    not have the route; a 404 with it means the workspace or the database was not found.
     Version 2 is the same without changeWorkspaceSchemas (#88664). Version 3 has no
     `input_schemas` on create (a 400), no `config_revision` and no dry run. #86790 sets the header.
     Any other response without the header comes from a server that predates the header. Read that as version 1.
