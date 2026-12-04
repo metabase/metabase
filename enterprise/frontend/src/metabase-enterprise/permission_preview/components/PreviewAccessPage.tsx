@@ -11,7 +11,7 @@ import {
   NOT_FOUND_ITEM,
   getLinkText,
 } from "metabase/embedding/permission-preview/item";
-import { Box, Flex, Loader, Text } from "metabase/ui";
+import { Box, Flex, Loader, Text, useColorScheme } from "metabase/ui";
 import { getBasename } from "metabase/utils/basename";
 import {
   getPermissionPreviewSessionUrl,
@@ -123,6 +123,7 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
   const [shownFrameKey, setShownFrameKey] = useState<string | null>(null);
   const [isExplainOpen, setIsExplainOpen] = useState(false);
   const isWide = useMediaQuery("(min-width: 80rem)");
+  const { resolvedColorScheme } = useColorScheme();
   const targetKind = target.kind;
   const targetId = getTargetId(target);
 
@@ -212,7 +213,10 @@ function Preview({ target, attributes, onApplyAttribute }: PreviewProps) {
 
   const name =
     target.kind === "user" ? target.user.common_name : target.group.name;
-  const frameKey = session ? `${session.id}:${openCount}` : null;
+  // The frame takes the color scheme only when it loads
+  const frameKey = session
+    ? `${session.id}:${openCount}:${resolvedColorScheme}`
+    : null;
   const isFrameShown = frameKey != null && shownFrameKey === frameKey;
   const isLoading = !refusal && !isEnded && !isFrameShown;
 

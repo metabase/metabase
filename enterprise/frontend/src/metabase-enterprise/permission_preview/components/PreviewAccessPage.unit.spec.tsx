@@ -247,6 +247,38 @@ function mockDarkMode() {
   });
 }
 
+/** Light mode, until the system switches to dark */
+function mockSystemColorScheme() {
+  let isDark = false;
+  const listeners = new Set<() => void>();
+  window.matchMedia = (media: string) => ({
+    media,
+    get matches() {
+      return isDark && media === "(prefers-color-scheme: dark)";
+    },
+    onchange: null,
+    dispatchEvent: () => true,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: (
+      _type: string,
+      listener: EventListenerOrEventListenerObject,
+    ) => {
+      if (typeof listener === "function") {
+        listeners.add(() => listener(new Event("change")));
+      }
+    },
+    removeEventListener: () => {},
+  });
+
+  function switchToDark() {
+    isDark = true;
+    act(() => listeners.forEach((listener) => listener()));
+  }
+
+  return { switchToDark };
+}
+
 /** The text color of the eye icon, the person's name and the Read-only badge */
 function getToolbarTextColors(toolbar: HTMLElement) {
   return [
@@ -751,6 +783,12 @@ describe("PreviewAccessPage", () => {
   });
 
   describe("the person's token", () => {
+    const lightModeMatchMedia = window.matchMedia;
+
+    afterEach(() => {
+      window.matchMedia = lightModeMatchMedia;
+    });
+
     it("goes to the frame that asks for it, at this origin, and not to another window or origin", async () => {
       setup();
       await userEvent.click(await screen.findByText("Sandy Sales"));
@@ -774,6 +812,35 @@ describe("PreviewAccessPage", () => {
         createTokenMessage("mbpv_token-1", "light"),
         OWN_ORIGIN,
       );
+    });
+
+    it("goes again, with the dark theme, to a new frame on the same item when the admin switches to dark mode", async () => {
+      const { switchToDark } = mockSystemColorScheme();
+      setup();
+      await userEvent.click(await screen.findByText("Sandy Sales"));
+      const lightFrame = await getFrame("Sandy Sales");
+      sendMessage(
+        createLocationMessage("dashboard/3"),
+        lightFrame.contentWindow,
+      );
+
+      switchToDark();
+
+      const darkFrame = await getFrame("Sandy Sales");
+      expect(darkFrame).not.toBe(lightFrame);
+      expect(darkFrame).toHaveAttribute(
+        "src",
+        "/embed/permission-preview-content/dashboard/3",
+      );
+      const postMessage = jest.fn<void, [unknown, unknown?]>();
+      // An iframe that is in the document has a window.
+      darkFrame.contentWindow!.postMessage = postMessage;
+      sendMessage(createReadyMessage(), darkFrame.contentWindow);
+      expect(postMessage).toHaveBeenCalledWith(
+        createTokenMessage("mbpv_token-1", "dark"),
+        OWN_ORIGIN,
+      );
+      expect(startedBodies()).toHaveLength(1);
     });
   });
 
