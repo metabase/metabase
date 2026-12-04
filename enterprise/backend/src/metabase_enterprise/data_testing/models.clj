@@ -106,14 +106,11 @@
   "A predicate on one of `subjects`, which the caller has hydrated with `:can_query`: whether the current user may run
   a test of it. They must be able to run the subject and to run native SQL against its Database, whose id
   `subject->db-id` gives. No one may run a test of it, admins included, when that id is nil or is the audit Database's.
-  `permitted-db-ids` gives those of the Databases with given ids that they may run native SQL against,
-  [[query-perms/native-query-database-ids]] by default."
-  ([subjects subject->db-id]
-   (run-check subjects subject->db-id query-perms/native-query-database-ids))
-  ([subjects subject->db-id permitted-db-ids]
-   (let [permitted (permitted-db-ids (into [] (keep subject->db-id) subjects))]
-     #(and (mi/can-query? %)
-           (contains? permitted (subject->db-id %))))))
+  `permitted-db-ids` gives those of the Databases with given ids that they may run native SQL against."
+  [subjects subject->db-id permitted-db-ids]
+  (let [permitted (permitted-db-ids (into [] (keep subject->db-id) subjects))]
+    #(and (mi/can-query? %)
+          (contains? permitted (subject->db-id %)))))
 
 (defn- subject-writable?
   "Whether the current user may edit `subject`, false when there is none."
@@ -133,7 +130,8 @@
   is nil or is the audit Database's); and they may edit it on a read-only instance."
   [subject subject->db-id]
   (boolean (and subject
-                ((run-check [subject] subject->db-id) (t2/hydrate subject :can_query))
+                ((run-check [subject] subject->db-id query-perms/native-query-database-ids)
+                 (t2/hydrate subject :can_query))
                 (subject-writable-where-read-only? subject))))
 
 (defn- can-update-test?
