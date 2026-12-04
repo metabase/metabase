@@ -5367,6 +5367,38 @@
           (testing "control: rollback keeps the revisions of other models"
             (is (t2/exists? :revision :id measure-revision))))))))
 
+(deftest segment-test-revisions-rollback-test
+  (testing "udzfnb: the upgrade changes no revision, and the rollback deletes the revisions of segment tests only"
+    (impl/test-migrations ["udzfnb"] [migrate!]
+      (let [user-id  (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                          :last_name     "Owner"
+                                                          :email         "segment-test-revisions@test.com"
+                                                          :entity_id     (u/generate-nano-id)
+                                                          :date_joined   [:now]
+                                                          :password      "password"
+                                                          :password_salt "salt"})
+            revision (fn [model] (t2/insert-returning-pk! :revision {:model     model
+                                                                     :model_id  1
+                                                                     :user_id   user-id
+                                                                     :object    "{}"
+                                                                     :timestamp [:now]}))
+            segment-test-revision (revision "SegmentTest")
+            segment-revision      (revision "Segment")
+            boundary              (with-open [conn (.getConnection (mdb/data-source))]
+                                    (liquibase/with-liquibase [liquibase conn]
+                                      (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))]
+        (migrate!)
+        (testing "the upgrade keeps every revision"
+          (is (t2/exists? :revision :id segment-test-revision))
+          (is (t2/exists? :revision :id segment-revision)))
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (testing "the rollback deletes the revisions of segment tests"
+          (is (not (t2/exists? :revision :id segment-test-revision))))
+        (testing "control: the rollback keeps the revisions of other models"
+          (is (t2/exists? :revision :id segment-revision)))))))
+
 (deftest backfill-collection-permission-columns-test
   (impl/test-migrations ["fonded" "fonder"] [migrate!]
     (let [group-id      (t2/select-one-fn :id :permissions_group {:order-by [[:id :asc]]})
