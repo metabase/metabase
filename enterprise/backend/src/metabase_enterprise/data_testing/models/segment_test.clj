@@ -131,7 +131,8 @@
    :run-topics {:start   :event/segment-test-run-start
                 :timeout :event/segment-test-run-timeout}
    ;; A suite records a typed refusal of the subject as the member's refusal.
-   :subject    #(testable-segment (:segment_id %))})
+   :subject    #(testable-segment (:segment_id %))
+   :untested   data-testing.db/untested-segments})
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 

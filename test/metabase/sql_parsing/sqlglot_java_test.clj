@@ -15,7 +15,8 @@
    [metabase.sql-tools.core :as sql-tools]
    [metabase.sql-tools.interface :as interface]
    [metabase.sql-tools.settings :as settings]
-   [metabase.test :as mt])
+   [metabase.test :as mt]
+   [metabase.util :as u])
   (:import
    (com.metabase.sqlglot SqlglotInterruptedException)
    (java.util.concurrent TimeoutException)))
@@ -249,9 +250,9 @@
             (is (= :allowed (:verdict (sql-tools/validate-executable-stmt :postgres "SELECT 1" "read-only")))))))
       (let [matches  #(mt/metric-value system :metabase-sql-parsing/shadow-comparisons
                                        {:method % :dialect "postgres" :outcome "match"})
-            deadline (+ (System/currentTimeMillis) 30000)]
+            deadline (u/deadline-in 30000)]
         (while (and (not= [2.0 2.0] [(matches "referenced-tables") (matches "single-stmt-of-type")])
-                    (< (System/currentTimeMillis) deadline))
+                    (not (u/deadline-passed? deadline)))
           (Thread/sleep 50))
         (is (= 2.0 (matches "referenced-tables")))
         (is (= 2.0 (matches "single-stmt-of-type")))))))

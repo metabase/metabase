@@ -143,15 +143,14 @@
       (.allowCoreThreadTimeOut true))))
 
 (defn- log-due?
-  "True for at most one caller for each method in each [[difference-log-interval-ms]]: the one whose swap records the
-  time."
-  [last-logged method]
-  (let [now            (System/currentTimeMillis)
-        [before after] (swap-vals! last-logged
+  "True for at most one caller for each method in each [[difference-log-interval-ms]]: the one whose swap sets the
+  method's next deadline."
+  [next-logged method]
+  (let [[before after] (swap-vals! next-logged
                                    (fn [logged]
                                      (cond-> logged
-                                       (<= difference-log-interval-ms (- now (get logged method 0)))
-                                       (assoc method now))))]
+                                       (u/deadline-passed? (get logged method))
+                                       (assoc method (u/deadline-in difference-log-interval-ms)))))]
     (not= before after)))
 
 (defn- sampled?
@@ -165,11 +164,11 @@
 
 (defn- report-difference!
   "Log the difference `result` at most once a minute for each method, and record it."
-  [{:keys [primary-backend shadow-backend last-logged log-difference! record-difference!]}
+  [{:keys [primary-backend shadow-backend next-logged log-difference! record-difference!]}
    {:keys [method dialect sql args caller-thread primary-outcome]}
    result
    shadow-outcome]
-  (when (log-due? last-logged method)
+  (when (log-due? next-logged method)
     (quietly #(log-difference! (difference-message result method dialect primary-backend shadow-backend
                                                    caller-thread))))
   (quietly #(record-difference! {:method          method
@@ -249,7 +248,7 @@
                    opts
                    {:executor    (executor)
                     :in-flight   (AtomicLong.)
-                    :last-logged (atom {})})]
+                    :next-logged (atom {})})]
     (reify protocol/SqlParser
       (referenced-tables [_ dialect sql]
         (run ctx :referenced-tables dialect sql [] #(protocol/referenced-tables % dialect sql)))

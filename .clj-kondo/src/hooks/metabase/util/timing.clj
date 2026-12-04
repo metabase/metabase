@@ -11,6 +11,8 @@
         (when (= first-arg (list 'System/currentTimeMillis))
           (api/reg-finding!
            (assoc (meta node)
-                  :message "Avoid System/currentTimeMillis for calculating durations. Use u/start-timer and u/since-ms for more reliability."
+                  :message (str "Avoid System/currentTimeMillis for calculating durations."
+                                " Use u/start-timer and u/since-ms to measure them,"
+                                " and u/deadline-in and u/deadline-passed? for timeouts and cooldowns.")
                   :type :metabase/discourage-millis-duration
                   :level :warning)))))))
