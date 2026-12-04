@@ -101,10 +101,9 @@ export function setupDeleteDatabaseEndpointError({
 }
 
 export function setupDatabaseNotFoundEndpoint(databaseId: DatabaseId) {
-  fetchMock.get(`path:/api/database/${databaseId}`, {
-    status: 404,
-    body: "Not found.",
-  });
+  const notFound = { status: 404, body: "Not found." };
+  fetchMock.get(`path:/api/database/${databaseId}`, notFound);
+  fetchMock.get(`path:/api/database/${databaseId}/schemas`, notFound);
 }
 
 export function setupCreateDatabaseEndpointError({

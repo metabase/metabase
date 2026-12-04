@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 import type { ForeignKey, Table, TableId } from "metabase-types/api";
 
 import { setupFieldEndpoints } from "./field";
+import { getRouteRequestBodies, parseRequestBody } from "./util";
 
 function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -55,6 +56,68 @@ export function setupTableQueryMetadataEndpointError(
     status: 500,
     body: message,
   });
+}
+
+export function setupTableQueryMetadataNotFoundEndpoint(tableId: TableId) {
+  fetchMock.get(`path:/api/table/${tableId}/query_metadata`, {
+    status: 404,
+    body: "Not found.",
+  });
+}
+
+/**
+ * Serves the metadata of each table from a store that only the PUT handler
+ * changes, the way the backend stores an update: PUT merges the request body
+ * into the stored table.
+ *
+ * Register it before `setupTableEndpoints` and the helpers that call it:
+ * fetch-mock answers with the first route that matches.
+ */
+export function setupTableStoreEndpoints(tables: Table[]) {
+  const tablesById = new Map(
+    tables.map((table): [TableId, Table] => [table.id, structuredClone(table)]),
+  );
+  const getStoredTable = (tableId: TableId) => {
+    const table = tablesById.get(tableId);
+    if (table == null) {
+      throw new Error(`Table ${tableId} is not in the store`);
+    }
+    return table;
+  };
+  const getUpdateRouteName = (tableId: TableId) => `table-store-${tableId}-put`;
+
+  tablesById.forEach((table) => {
+    fetchMock.get(
+      `path:/api/table/${table.id}/query_metadata`,
+      () => structuredClone(getStoredTable(table.id)),
+      { name: `table-store-${table.id}-query-metadata` },
+    );
+    fetchMock.put(
+      `path:/api/table/${table.id}`,
+      (call) => {
+        const storedTable = getStoredTable(table.id);
+        const body = parseRequestBody(call);
+        if (typeof body === "object" && body != null) {
+          Object.assign(storedTable, body);
+        }
+        return structuredClone(storedTable);
+      },
+      { name: getUpdateRouteName(table.id) },
+    );
+  });
+
+  return {
+    /** A copy of the stored table. */
+    getTable: (tableId: TableId) => structuredClone(getStoredTable(tableId)),
+    /**
+     * The stored tables themselves, for other handlers of the same fake
+     * backend to read and change.
+     */
+    getStoredTables: () => [...tablesById.values()],
+    /** The PUT bodies for the table, in the order they arrived. */
+    getUpdateRequests: (tableId: TableId) =>
+      getRouteRequestBodies(getUpdateRouteName(tableId)),
+  };
 }
 
 export function setupTablesEndpoints(tables: Table[]) {

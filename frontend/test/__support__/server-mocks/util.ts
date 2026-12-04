@@ -1,4 +1,4 @@
-import fetchMock from "fetch-mock";
+import fetchMock, { type CallLog } from "fetch-mock";
 
 export function setupPasswordCheckEndpoint() {
   fetchMock.post("path:/api/session/password-check", 204);
@@ -19,6 +19,19 @@ export function countRequests(
     .filter(
       (call) => call.request?.method === method && call.url.includes(urlPart),
     ).length;
+}
+
+/** The JSON body of a request that fetch-mock answered. */
+export function parseRequestBody(call: CallLog): unknown {
+  return JSON.parse(String(call.options.body));
+}
+
+/**
+ * The JSON bodies of the requests that the route named `routeName` answered,
+ * in the order they arrived.
+ */
+export function getRouteRequestBodies(routeName: string): unknown[] {
+  return fetchMock.callHistory.calls(routeName).map(parseRequestBody);
 }
 
 type ResponseInfo = {
