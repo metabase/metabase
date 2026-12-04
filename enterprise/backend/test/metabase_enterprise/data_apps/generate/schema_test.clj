@@ -183,79 +183,46 @@
                                                           :approved   "boolean"
                                                           :payload    {:path "data" :type "json"}
                                                           :status     {:type "enum" :values ["approved" "pending"]}}}})
-        ts     (typescript {:tables       []
-                            :metrics      []
-                            :http-actions [(schemas.http-action/http-action-schema action)]})]
-    (testing (str "each parameter and result field has the TypeScript type of its value: integers and numbers are "
-                  "numbers, dates are ISO strings, an enum is a union of its values and `json` is unknown; a required "
-                  "parameter is the only one marked required, and a hidden one, which the caller can't set, isn't there")
-      (is (str/includes? ts (str "export const everyType = {\n"
-                                 "  type: \"http-action\",\n"
-                                 "  entityId: \"httpAction00000000012\",\n"
-                                 "  name: \"everyType\",\n"
-                                 "  parameters: {\n"
-                                 "    title: {\n"
-                                 "      type: \"string\",\n"
-                                 "      jsType: \"string\"\n"
-                                 "    },\n"
-                                 "    deal_id: {\n"
-                                 "      type: \"integer\",\n"
-                                 "      jsType: \"number\",\n"
-                                 "      required: true\n"
-                                 "    },\n"
-                                 "    discount_pct: {\n"
-                                 "      type: \"number\",\n"
-                                 "      jsType: \"number\"\n"
-                                 "    },\n"
-                                 "    urgent: {\n"
-                                 "      type: \"boolean\",\n"
-                                 "      jsType: \"boolean\"\n"
-                                 "    },\n"
-                                 "    due_on: {\n"
-                                 "      type: \"date\",\n"
-                                 "      jsType: \"string\"\n"
-                                 "    },\n"
-                                 "    due_at: {\n"
-                                 "      type: \"datetime\",\n"
-                                 "      jsType: \"string\"\n"
-                                 "    },\n"
-                                 "    priority: {\n"
-                                 "      type: \"enum\",\n"
-                                 "      jsType: \"string\",\n"
-                                 "      required: true,\n"
-                                 "      values: [ \"low\", \"normal\", \"high\" ]\n"
-                                 "    }\n"
-                                 "  },\n"
-                                 "  result: {\n"
-                                 "    request_id: {\n"
-                                 "      type: \"string\",\n"
-                                 "      jsType: \"string\"\n"
-                                 "    },\n"
-                                 "    count: {\n"
-                                 "      type: \"integer\",\n"
-                                 "      jsType: \"number\"\n"
-                                 "    },\n"
-                                 "    ratio: {\n"
-                                 "      type: \"number\",\n"
-                                 "      jsType: \"number\"\n"
-                                 "    },\n"
-                                 "    approved: {\n"
-                                 "      type: \"boolean\",\n"
-                                 "      jsType: \"boolean\"\n"
-                                 "    },\n"
-                                 "    payload: {\n"
-                                 "      type: \"json\",\n"
-                                 "      jsType: \"unknown\"\n"
-                                 "    },\n"
-                                 "    status: {\n"
-                                 "      type: \"enum\",\n"
-                                 "      jsType: \"string\",\n"
-                                 "      values: [ \"approved\", \"pending\" ]\n"
-                                 "    }\n"
-                                 "  }\n"
-                                 "} as const;\n"))))
-    (testing "`schema` holds the action under `httpActions`, after the tables and metrics"
-      (is (str/includes? ts "  metrics: { },\n  httpActions: {\n    everyType\n  }\n} as const;\n")))))
+        schema (schemas.http-action/http-action-schema action)]
+    (testing (str "each parameter and result field has the type of its value: integers and numbers are numbers, dates "
+                  "are ISO strings, an enum keeps its values and `json` is unknown; a required parameter is the only one "
+                  "marked required, and a hidden one, which the caller can't set, isn't there")
+      (is (= {:parameters [["title"        {:type "string"   :jsType "string"}]
+                           ["deal_id"      {:type "integer"  :jsType "number" :required true}]
+                           ["discount_pct" {:type "number"   :jsType "number"}]
+                           ["urgent"       {:type "boolean"  :jsType "boolean"}]
+                           ["due_on"       {:type "date"     :jsType "string"}]
+                           ["due_at"       {:type "datetime" :jsType "string"}]
+                           ["priority"     {:type "enum"     :jsType "string" :required true
+                                            :values ["low" "normal" "high"]}]]
+              :result     [["request_id" {:type "string"  :jsType "string"}]
+                           ["count"      {:type "integer" :jsType "number"}]
+                           ["ratio"      {:type "number"  :jsType "number"}]
+                           ["approved"   {:type "boolean" :jsType "boolean"}]
+                           ["payload"    {:type "json"    :jsType "unknown"}]
+                           ["status"     {:type "enum"    :jsType "string" :values ["approved" "pending"]}]]}
+             (update-vals (select-keys schema [:parameters :result]) vec))))
+    (let [ts (typescript {:tables [] :metrics [] :http-actions [schema]})]
+      (testing "the TypeScript of the action is a constant of that schema"
+        (is (str/includes? ts (str "export const everyType = {\n"
+                                   "  type: \"http-action\",\n"
+                                   "  entityId: \"httpAction00000000012\",\n"
+                                   "  name: \"everyType\",\n"
+                                   "  parameters: {\n")))
+        (is (str/includes? ts (str "    priority: {\n"
+                                   "      type: \"enum\",\n"
+                                   "      jsType: \"string\",\n"
+                                   "      required: true,\n"
+                                   "      values: [ \"low\", \"normal\", \"high\" ]\n"
+                                   "    }\n"
+                                   "  },\n"
+                                   "  result: {\n"
+                                   "    request_id: {\n"
+                                   "      type: \"string\",\n"
+                                   "      jsType: \"string\"\n"
+                                   "    },\n"))))
+      (testing "`schema` holds the action under `httpActions`, after the tables and metrics"
+        (is (str/includes? ts "  metrics: { },\n  httpActions: {\n    everyType\n  }\n} as const;\n"))))))
 
 (deftest http-action-export-names-test
   (let [ts (typescript {:tables       [(table 1 "orders" ["total"])]

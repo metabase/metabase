@@ -1,9 +1,13 @@
 (ns metabase-enterprise.data-apps.test-util
   (:require
+   [clojure.java.io :as io]
    [clojure.set :as set]
    [clojure.string :as str]
    [metabase-enterprise.data-apps.db :as data-apps.db]
+   [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-studio.db :as data-studio.db]
+   [metabase-enterprise.serialization.core :as ee.serialization]
+   [metabase.actions-rest.test-util :as actions-rest.tu]
    [metabase.actions.models :as actions.models]
    [metabase.collections.core :as collections]
    [metabase.collections.models.collection :as collection]
@@ -27,6 +31,44 @@
   "The API URL of the data `app`, followed by `parts`."
   [{slug :slug} & parts]
   (str/join "/" (list* "ee/apps" slug parts)))
+
+(defn app-headers
+  "The headers with which the data app with `slug` marks its requests, or an unnamed data app when `slug` is nil."
+  [slug]
+  (cond-> {"x-metabase-client" "data-app"}
+    slug (assoc "x-metabase-client-identifier" slug)))
+
+(defn preview-headers
+  "The headers with which the dev preview of the app with `slug` marks its requests."
+  [slug]
+  (assoc (app-headers slug) "x-metabase-data-app-dev" "true"))
+
+(defn as-app
+  "Request options that mark a request as from the data app with `slug`, or from an unnamed data app when `slug` is
+  nil."
+  [slug]
+  {:request-options {:headers (app-headers slug)}})
+
+(defn do-with-listed-action!
+  "Call `f` with an HTTP action whose upstream answers [[actions-rest.tu/approved]], the atom of the requests the upstream
+  got, and the data apps `:crm`, which lists the action, and `:sales`, which doesn't, both of which Rasta can open and
+  Lucky can't."
+  [f]
+  (actions-rest.tu/do-with-http-action!
+   (actions-rest.tu/request-discount) actions-rest.tu/approved
+   (fn [action requests]
+     (mt/with-temp [:model/Collection                 {crm-coll :id}   {:namespace :data-apps}
+                    :model/Collection                 {sales-coll :id} {:namespace :data-apps}
+                    :model/DataApp                    crm              {:resource_collection_id crm-coll}
+                    :model/DataApp                    sales            {:resource_collection_id sales-coll}
+                    :model/DataAppAllowedAction       _                {:data_app_id      (:id crm)
+                                                                        :action_entity_id (:entity_id action)}
+                    :model/PermissionsGroup           {group-id :id}   {}
+                    :model/PermissionsGroupMembership _                {:group_id group-id
+                                                                        :user_id  (mt/user->id :rasta)}]
+       (group-access/add-groups! crm [group-id])
+       (group-access/add-groups! sales [group-id])
+       (f action requests {:crm crm :sales sales})))))
 
 (defn collection-entity-id
   "A stable resource collection entity ID for the app in `data_apps/<slug>`."
@@ -86,6 +128,58 @@
          true                (assoc :allowed_hosts (or allowed_hosts []))))
       (format "data_apps/%s/%s" dir path) bundle}
      resources)))
+
+(defn export!
+  "Export the data apps with `ids`, or every data app without, to `dir`, with the collection each owns (what its export
+  contains) when `with-collections?`."
+  [dir & {:keys [ids with-collections?]}]
+  (ee.serialization/store! (if with-collections?
+                             (ee.serialization/extract {:targets       (ee.serialization/make-targets-of-type
+                                                                        :model/DataApp
+                                                                        (or ids (t2/select-pks-vec :model/DataApp)))
+                                                        :no-settings   true
+                                                        :no-data-model true})
+                             (serialization/export :model/DataApp
+                                                   (ee.serialization/select-rows :model/DataApp
+                                                                                 (cond-> {} ids (assoc :ids ids)))))
+                           (ee.serialization/file-writer dir)))
+
+(defn import!
+  "Import the dump in `dir` without the search reindex an import starts by default, which runs in the background beside
+  this test's open transaction and on Postgres aborts or blocks it."
+  [dir]
+  (ee.serialization/load-metabase! (ee.serialization/ingest-yaml dir) :reindex? false))
+
+(defn write-app-files!
+  "Write a serialized data app with `yaml` fields and the `files` next to it under `data_apps/<dir>/`."
+  [dump-dir dir yaml-fields files]
+  (let [app-dir (io/file dump-dir "data_apps" dir)]
+    (.mkdirs app-dir)
+    (spit (io/file app-dir "data_app.yaml") (yaml/generate-string yaml-fields))
+    (doseq [[path content] files
+            :let [f (io/file app-dir ^String path)]]
+      (io/make-parents f)
+      (spit f content))))
+
+(defn resource-collection-entity-id
+  "The entity id of the resource collection of `app`, which an import never changes."
+  [app]
+  (t2/select-one-fn :entity_id :model/Collection :id (:resource_collection_id app)))
+
+(defn app-yaml
+  "The fields of the `data_app.yaml` of an app named Sales with `entity-id` and `slug`, and the `extra` fields."
+  [entity-id slug & {:as extra}]
+  (merge {:serdes/meta [{:model "DataApp"}]
+          :entity_id   entity-id
+          :slug        slug
+          :name        "Sales"
+          :path        "dist/index.js"}
+         extra))
+
+(defn exported-app
+  "The `data_app.yaml` of the app with `slug` that an export wrote to `dir`."
+  [dir slug]
+  (yaml/from-file (io/file dir "data_apps" slug "data_app.yaml")))
 
 (defn copy-entity-id
   "A stable entity ID for the copy of the `kind` entity `source-entity-id` in the app whose collection is

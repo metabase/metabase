@@ -625,31 +625,36 @@
   [type->ids :- ::dependencies.schema/type->ids]
   (mark-stale! :model/DependencyStatus type->ids))
 
-(mu/defn mark-data-app-dependency-statuses-stale!
-  "Mark the DependencyStatuses of the DataApps whose resource collection is one of the Collections with
-  `collection-ids` stale, in one UPDATE for each `mdb/update-partition-size` of them."
-  [collection-ids :- [:sequential ::lib.schema.id/collection]]
-  (doseq [batch (partition-all mdb/update-partition-size (distinct collection-ids))]
+(defn- mark-data-apps-stale!
+  "Mark the DependencyStatuses of the DataApps that the query `data-app-ids` of a batch of `ids` selects stale, in one
+  UPDATE for each `mdb/update-partition-size` of the distinct `ids`."
+  [ids data-app-ids]
+  (doseq [batch (partition-all mdb/update-partition-size (distinct ids))]
     (t2/query {:update (t2/table-name :model/DependencyStatus)
                :set    (assoc fresh-attempts :stale one-more-write)
                :where  [:and
                         [:= :entity_type (name :data-app)]
-                        [:in :entity_id ^:allow-subquery {:select [:id]
-                                                          :from   [(t2/table-name :model/DataApp)]
-                                                          :where  [:in :resource_collection_id (vec batch)]}]]})))
+                        [:in :entity_id (data-app-ids (vec batch))]]})))
+
+(mu/defn mark-data-app-dependency-statuses-stale!
+  "Mark the DependencyStatuses of the DataApps whose resource collection is one of the Collections with
+  `collection-ids` stale, in one UPDATE for each `mdb/update-partition-size` of them."
+  [collection-ids :- [:sequential ::lib.schema.id/collection]]
+  (mark-data-apps-stale! collection-ids
+                         (fn [batch]
+                           ^:allow-subquery {:select [:id]
+                                             :from   [(t2/table-name :model/DataApp)]
+                                             :where  [:in :resource_collection_id batch]})))
 
 (mu/defn mark-data-app-action-dependency-statuses-stale!
   "Mark the DependencyStatuses of the DataApps whose allowed list holds one of the entity ids `action-entity-ids` stale,
   in one UPDATE for each `mdb/update-partition-size` of them."
   [action-entity-ids :- [:sequential ms/NanoIdString]]
-  (doseq [batch (partition-all mdb/update-partition-size (distinct action-entity-ids))]
-    (t2/query {:update (t2/table-name :model/DependencyStatus)
-               :set    (assoc fresh-attempts :stale one-more-write)
-               :where  [:and
-                        [:= :entity_type (name :data-app)]
-                        [:in :entity_id ^:allow-subquery {:select [:data_app_id]
-                                                          :from   [(t2/table-name :model/DataAppAllowedAction)]
-                                                          :where  [:in :action_entity_id (vec batch)]}]]})))
+  (mark-data-apps-stale! action-entity-ids
+                         (fn [batch]
+                           ^:allow-subquery {:select [:data_app_id]
+                                             :from   [(t2/table-name :model/DataAppAllowedAction)]
+                                             :where  [:in :action_entity_id batch]})))
 
 (mu/defn mark-result-metadata-statuses-stale!
   "Mark the ResultMetadataStatuses of the entities `type->ids` stale, so the result metadata job re-derives them."

@@ -421,14 +421,18 @@ export interface UseAction {
  * action from the app's schema.
  */
 export interface UseDataAppAction {
+  <TDefinition extends HttpActionDefinition>(
+    action: TDefinition | null,
+  ): UseHttpActionResult<TDefinition>;
+
+  // Last, because TypeScript reports the last overload's error for an argument
+  // that matches none: an inline definition object is then refused, at the
+  // argument, for lacking the `defineAction` mark, not at a key that an HTTP
+  // action doesn't have.
   <TDefinition extends DefinedAction & ActionDefinition>(
     action: TDefinition | null,
   ): UseActionResult<
     ActionParametersFromDefinition<TDefinition>,
     ActionKindFromDefinition<TDefinition>
   >;
-
-  <TDefinition extends HttpActionDefinition>(
-    action: TDefinition | null,
-  ): UseHttpActionResult<TDefinition>;
 }

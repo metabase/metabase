@@ -3,7 +3,6 @@
   request it sends, which stays on the server."
   (:require
    [flatland.ordered.map :as ordered-map]
-   [metabase-enterprise.data-apps.db :as data-apps.db]
    [metabase.actions.core :as actions]
    [metabase.util :as u]
    [metabase.util.log :as log])
@@ -76,4 +75,4 @@
   "The schemas of the unarchived HTTP actions with `entity-ids`. An id that names none is skipped, and an action whose
   definition can't be resolved is left out with a warning."
   [entity-ids]
-  (keep resolved-http-action-schema (data-apps.db/live-http-actions (vec entity-ids))))
+  (keep resolved-http-action-schema (actions/unarchived-http-actions (vec entity-ids))))

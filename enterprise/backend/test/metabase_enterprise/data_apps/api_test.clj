@@ -1,6 +1,5 @@
 (ns metabase-enterprise.data-apps.api-test
   (:require
-   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.data-apps.apps :as data-apps.apps]
@@ -10,6 +9,7 @@
    [metabase-enterprise.data-apps.generate.schema.table :as schemas.table]
    [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
+   [metabase.actions-rest.test-util :as actions-rest.tu]
    [metabase.events.test-util :as events.tu]
    [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
@@ -22,7 +22,6 @@
    [metabase.test.http-client :as client]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.util.yaml :as yaml]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -513,10 +512,6 @@
                    (is (= (t2/with-call-count [call-count] (generate small) (call-count))
                           (t2/with-call-count [call-count] (generate large) (call-count))))))))))))))
 
-(def ^:private request-discount
-  "The HTTP action of the test backend's `actions/request_discount.yaml`."
-  (delay (yaml/parse-string (slurp (io/resource "http_actions/request_discount.yaml")))))
-
 (def ^:private plain-http-action
   "The `http_action` definition of an HTTP action that takes and returns nothing."
   {:request {:method "GET" :url "https://example.com"}})
@@ -535,7 +530,7 @@
 
 (deftest http-actions-entry-test
   (mt/with-premium-features #{:data-apps}
-    (let [{:keys [description http_action]} @request-discount]
+    (let [{:keys [description http_action]} (actions-rest.tu/request-discount-entity)]
       (mt/with-temp [:model/Action {:keys [entity_id]} {:type        :http_action
                                                         :name        "requestDiscount"
                                                         :description description
@@ -543,48 +538,9 @@
         (let [contents (schema-with-actions entity_id)]
           (testing "the schema is of version 4"
             (is (str/includes? contents "\n  schemaVersion: 4,\n")))
-          (testing "the action is typed by its entity id, name, parameters and result"
-            (is (str/includes? contents (str "export const requestDiscount = {\n"
-                                             "  type: \"http-action\",\n"
-                                             "  entityId: \"" entity_id "\",\n"
-                                             "  name: \"requestDiscount\",\n"
-                                             "  parameters: {\n"
-                                             "    deal_id: {\n"
-                                             "      type: \"integer\",\n"
-                                             "      jsType: \"number\",\n"
-                                             "      required: true\n"
-                                             "    },\n"
-                                             "    discount_pct: {\n"
-                                             "      type: \"number\",\n"
-                                             "      jsType: \"number\",\n"
-                                             "      required: true\n"
-                                             "    },\n"
-                                             "    reason: {\n"
-                                             "      type: \"string\",\n"
-                                             "      jsType: \"string\"\n"
-                                             "    },\n"
-                                             "    priority: {\n"
-                                             "      type: \"enum\",\n"
-                                             "      jsType: \"string\",\n"
-                                             "      values: [ \"low\", \"normal\", \"high\" ]\n"
-                                             "    }\n"
-                                             "  },\n"
-                                             "  result: {\n"
-                                             "    request_id: {\n"
-                                             "      type: \"string\",\n"
-                                             "      jsType: \"string\"\n"
-                                             "    },\n"
-                                             "    status: {\n"
-                                             "      type: \"enum\",\n"
-                                             "      jsType: \"string\",\n"
-                                             "      values: [ \"approved\", \"pending_approval\" ]\n"
-                                             "    },\n"
-                                             "    approved_by: {\n"
-                                             "      type: \"string\",\n"
-                                             "      jsType: \"string\"\n"
-                                             "    }\n"
-                                             "  }\n"
-                                             "} as const;\n"))))
+          (testing "the action is typed under its name, with its entity id"
+            (is (= ["requestDiscount"] (typed-action-names contents)))
+            (is (str/includes? contents (str "\n  entityId: \"" entity_id "\",\n"))))
           (testing "`schema` holds it under `httpActions`"
             (is (str/includes? contents "\n  httpActions: {\n    requestDiscount\n  }\n} as const;\n")))
           (testing "nothing of the request it sends reaches the app's bundle"
