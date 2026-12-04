@@ -94,7 +94,7 @@
   "The columns of `transform` computed from its source and target, whatever values it came with: `source_database_id`
   only when the source names a Database, else it is the caller's."
   [{:keys [source] :as transform}]
-  (let [transform (dissoc transform :target_db_id)]
+  (let [transform (dissoc transform :target_db_id :tags :indexes)]
     (cond-> {:source_type  (transforms-base.u/transform-source-type source)
              :target_db_id (transforms-base.i/target-db-id transform)}
       (source-database-id transform) (assoc :source_database_id (source-database-id transform)))))
