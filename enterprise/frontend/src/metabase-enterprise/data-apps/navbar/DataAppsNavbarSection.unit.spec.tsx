@@ -12,9 +12,19 @@ import { Route } from "metabase/router";
 import type { DataApp, Settings } from "metabase-types/api";
 import { createMockDataApp, createMockUser } from "metabase-types/api/mocks";
 
-import { DataAppsNavbarSection } from "./DataAppsNavbarSection";
+import {
+  DataAppsNavbarSection,
+  useIsDataAppsNavbarSectionVisible,
+} from "./DataAppsNavbarSection";
 
-const GUIDE_TITLE = "How to build a data app";
+function DataAppsNavbarTab({ onItemSelect }: { onItemSelect: () => void }) {
+  const isVisible = useIsDataAppsNavbarSectionVisible();
+  return isVisible ? (
+    <div data-testid="data-apps-tab">
+      <DataAppsNavbarSection onItemSelect={onItemSelect} />
+    </div>
+  ) : null;
+}
 
 type SetupOpts = {
   apps?: DataApp[];
@@ -44,7 +54,7 @@ function setup({
   const { router } = renderWithProviders(
     <Route
       path="*"
-      element={<DataAppsNavbarSection onItemSelect={onItemSelect} />}
+      element={<DataAppsNavbarTab onItemSelect={onItemSelect} />}
     />,
     {
       withRouter: true,
@@ -64,9 +74,7 @@ describe("DataAppsNavbarSection", () => {
 
     await waitForRequestsToSettle();
 
-    expect(
-      screen.queryByRole("heading", { name: "Data apps" }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByTestId("data-apps-tab")).not.toBeInTheDocument();
   });
 
   it("shows every enabled, current data app as a link", async () => {
@@ -86,10 +94,6 @@ describe("DataAppsNavbarSection", () => {
         }),
       ],
     });
-
-    expect(
-      await screen.findByRole("heading", { name: "Data apps" }),
-    ).toBeInTheDocument();
 
     const gizmoLink = await screen.findByRole("link", { name: /Gizmo/ });
     expect(gizmoLink).toHaveAttribute("href", "/apps/gizmo");
@@ -117,7 +121,7 @@ describe("DataAppsNavbarSection", () => {
       screen.queryByRole("link", { name: /Disabled|Outdated/ }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("link", { name: GUIDE_TITLE }),
+      screen.queryByRole("link", { name: /Guide/ }),
     ).not.toBeInTheDocument();
   });
 
@@ -151,9 +155,6 @@ describe("DataAppsNavbarSection", () => {
 
     const guideLink = await screen.findByRole("link", { name: /Guide/ });
     expect(guideLink).toHaveAttribute("href", "/data-apps");
-    expect(
-      screen.queryByRole("link", { name: GUIDE_TITLE }),
-    ).not.toBeInTheDocument();
 
     await userEvent.click(guideLink);
 
@@ -166,22 +167,17 @@ describe("DataAppsNavbarSection", () => {
     });
   });
 
-  it("shows a guide link beside the heading to an admin when there are data apps", async () => {
+  it("shows the Guide item after the data apps to an admin", async () => {
     const { onItemSelect, router, trackSimpleEvent } = setup({
       apps: [createMockDataApp({ slug: "gizmo", name: "Gizmo" })],
       isAdmin: true,
     });
 
-    const guideLink = await screen.findByRole("link", { name: GUIDE_TITLE });
+    const guideLink = await screen.findByRole("link", { name: /Guide/ });
     expect(guideLink).toHaveAttribute("href", "/data-apps");
-    expect(
-      screen.queryByRole("link", { name: /Guide/ }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(screen.getByRole("button", { name: /Data apps/ })).queryByRole(
-        "link",
-      ),
-    ).not.toBeInTheDocument();
+    expect(screen.getAllByRole("link").map((link) => link.textContent)).toEqual(
+      ["Gizmo", "Guide"],
+    );
 
     act(() => guideLink.focus());
     await userEvent.keyboard("{Enter}");
@@ -192,7 +188,7 @@ describe("DataAppsNavbarSection", () => {
     expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
     expect(trackSimpleEvent).toHaveBeenCalledWith({
       event: "data_app_guide_opened",
-      triggered_from: "nav-heading",
+      triggered_from: "nav-item",
     });
   });
 

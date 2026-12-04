@@ -8,16 +8,12 @@ import { buildCollectionTree } from "metabase/common/collections/utils";
 import { Tree } from "metabase/common/components/tree";
 import { getIsTenantUser, getUserIsAdmin } from "metabase/current-user";
 import {
-  SidebarHeading,
-  SidebarSection,
-} from "metabase/nav/containers/MainNavbar/Sidebar";
-import {
   SidebarCollectionLink,
   SidebarLink,
-} from "metabase/nav/containers/MainNavbar/SidebarItems";
+} from "metabase/nav/components/SidebarItems";
 import { useSelector } from "metabase/redux";
 import { useSetting } from "metabase/settings";
-import { ActionIcon, Flex, Icon, Modal, Tooltip } from "metabase/ui";
+import { Modal } from "metabase/ui";
 import {
   tenantSpecificCollections,
   tenantUsersPersonalCollections,
@@ -78,26 +74,12 @@ export const MainNavSharedCollections = ({
   return (
     <>
       {shouldShowSharedCollectionsSection && (
-        <SidebarSection>
-          <Flex
-            align="center"
-            justify="space-between"
-            // add spacing in place of the add button if it is hidden
-            mb={canCreateSharedCollection ? 0 : "sm"}
-          >
-            <SidebarHeading>{t`External collections`}</SidebarHeading>
-            {canCreateSharedCollection && (
-              <Tooltip label={t`Create a shared collection`}>
-                <ActionIcon
-                  variant="subtle"
-                  c="text-secondary"
-                  onClick={() => setModalOpen(true)}
-                >
-                  <Icon name="add" />
-                </ActionIcon>
-              </Tooltip>
-            )}
-          </Flex>
+        <>
+          {canCreateSharedCollection && (
+            <SidebarLink icon="add" onClick={() => setModalOpen(true)}>
+              {t`New collection`}
+            </SidebarLink>
+          )}
           <Tree
             data={sharedTenantCollectionTree}
             TreeNode={SidebarCollectionLink}
@@ -114,7 +96,7 @@ export const MainNavSharedCollections = ({
               {t`Tenant users' personal collections`}
             </SidebarLink>
           )}
-        </SidebarSection>
+        </>
       )}
       <Modal
         density="relaxed"

@@ -1,0 +1,13 @@
+.tab {
+  color: var(--mb-color-text-primary);
+
+  &:hover {
+    color: var(--mb-color-core-brand);
+    background-color: var(--mb-color-background_surface-brand-subtle-hover);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--mb-color-input-focus);
+    outline-offset: -2px;
+  }
+}

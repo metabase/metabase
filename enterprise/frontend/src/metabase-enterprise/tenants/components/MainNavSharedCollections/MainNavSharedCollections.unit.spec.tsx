@@ -67,17 +67,19 @@ const setup = ({
 describe("MainNavSharedCollections > create shared tenant collection button", () => {
   it("shows the create button if the user can write to root collection", async () => {
     setup({ canWriteToSharedCollectionRoot: true });
-    await screen.findByText("External collections");
+    await screen.findByRole("tree", { name: "tenant-collection-tree" });
 
-    expect(screen.getByRole("button", { name: /add/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /New collection/ }),
+    ).toBeInTheDocument();
   });
 
   it("hides the create button for non-admin users", async () => {
     setup({ isAdmin: false });
-    await screen.findByText("External collections");
+    await screen.findByRole("tree", { name: "tenant-collection-tree" });
 
     expect(
-      screen.queryByRole("button", { name: /add/i }),
+      screen.queryByRole("button", { name: /New collection/ }),
     ).not.toBeInTheDocument();
   });
 });
@@ -85,12 +87,12 @@ describe("MainNavSharedCollections > create shared tenant collection button", ()
 describe("MainNavSharedCollections > new shared collection modal", () => {
   it("hides the authority level picker when creating a shared tenant collection", async () => {
     setup({ isAdmin: true, canWriteToSharedCollectionRoot: true });
-    await screen.findByText("External collections");
+    await screen.findByRole("tree", { name: "tenant-collection-tree" });
 
     // Mock the initial collection fetch that CreateCollectionForm makes
     fetchMock.get("path:/api/collection/1", MOCK_TENANT_COLLECTIONS[0]);
 
-    const addButton = screen.getByRole("button", { name: /add/i });
+    const addButton = screen.getByRole("button", { name: /New collection/ });
     await userEvent.click(addButton);
 
     expect(
@@ -108,13 +110,17 @@ describe("MainNavSharedCollections > section visibility", () => {
   it("shows the section if they can write to root collection", async () => {
     setup({ canWriteToSharedCollectionRoot: true, tenantCollections: [] });
 
-    expect(await screen.findByText("External collections")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: /New collection/ }),
+    ).toBeInTheDocument();
   });
 
   it("shows the section for non-admins when some collections exist", async () => {
     setup({ isAdmin: false, tenantCollections: MOCK_TENANT_COLLECTIONS });
 
-    expect(await screen.findByText("External collections")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("tree", { name: "tenant-collection-tree" }),
+    ).toBeInTheDocument();
   });
 
   it("hides the section for non-admins when there are no collections", () => {
@@ -124,7 +130,10 @@ describe("MainNavSharedCollections > section visibility", () => {
       canWriteToSharedCollectionRoot: false,
     });
 
-    expect(screen.queryByText("External collections")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /New collection/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("hides the section for non-admins when collections exist but are filtered out by permissions", () => {
@@ -164,6 +173,9 @@ describe("MainNavSharedCollections > section visibility", () => {
       },
     );
 
-    expect(screen.queryByText("External collections")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /New collection/ }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 });
