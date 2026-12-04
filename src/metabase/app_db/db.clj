@@ -24,12 +24,32 @@
 
 ;;; ---------------------------------------------------- Queries -----------------------------------------------------
 
-(defn query
+(def ^:private SqlArgsOrHoneySql
+  "What [[mdb.query/compile]] compiles: a SQL string, a `[sql & args]` vector, or a Honey SQL map."
+  [:or
+   :string
+   [:fn {:error/message "a [sql & args] vector"} vector?]
+   [:fn {:error/message "a Honey SQL map"} map?]])
+
+(def ^:private JdbcOptions
+  "next.jdbc options merged into Toucan's JDBC options for one query."
+  [:maybe [:map-of :keyword [:or :boolean :int :string ifn?]]])
+
+(def ^:private Seqable
+  "Anything `partition-all` and `sequence` take: a collection, an eduction, or nil."
+  [:fn {:error/message "a seqable collection or nil"} seqable?])
+
+(def ^:private Rows
+  "Rows of a model to write, each a map of columns."
+  [:maybe [:sequential :map]])
+
+(mu/defn query
   "Replacement for [[toucan.db/query]] -- uses Honey SQL 2 instead of Honey SQL 1, to ease the transition to the
   former (and to Toucan 2).
 
   Query the application database and return all results at once."
-  [sql-args-or-honey-sql-map & {:as jdbc-options}]
+  [sql-args-or-honey-sql-map :- SqlArgsOrHoneySql
+   & {:as jdbc-options} :- JdbcOptions]
   (let [sql-args (mdb.query/compile sql-args-or-honey-sql-map)]
     ;; catch errors running the query and rethrow with the failing generated SQL and the failing Honey SQL form -- this
     ;; will help with debugging stuff. This should mostly be dev-facing because we should hopefully not be committing
@@ -48,7 +68,7 @@
                            :uncompiled sql-args-or-honey-sql-map}
                           e)))))))
 
-(defn streaming-reducible
+(mu/defn streaming-reducible
   "Returns a reducible that, when reduced, opens a transaction (autoCommit=false) with a
   fetch-size set to enable server-side cursor streaming on PostgreSQL app databases.
 
@@ -63,9 +83,10 @@
      (fn [conn]
        (eduction (map t2.realize/realize)
                  (t2/reducible-select :conn conn :model/Table :active true))))"
-  ([make-reducible-fn]
+  ([make-reducible-fn :- ifn?]
    (streaming-reducible make-reducible-fn 500))
-  ([make-reducible-fn fetch-size]
+  ([make-reducible-fn :- ifn?
+    fetch-size        :- ms/PositiveInt]
    (reify clojure.lang.IReduceInit
      (reduce [_ f init]
        (t2/with-transaction [conn]
@@ -73,61 +94,70 @@
                                                     {:fetch-size fetch-size})]
            (reduce f init (make-reducible-fn conn))))))))
 
-(defn streaming-reducible-query
+(mu/defn streaming-reducible-query
   "Like `t2/reducible-query` but uses a transaction (autoCommit=false) and a fetch-size
   to enable server-side cursor streaming on PostgreSQL. Returns a reducible of raw maps."
-  ([sql-args-or-honey-sql-map]
+  ([sql-args-or-honey-sql-map :- SqlArgsOrHoneySql]
    (streaming-reducible-query sql-args-or-honey-sql-map 500))
-  ([sql-args-or-honey-sql-map fetch-size]
+  ([sql-args-or-honey-sql-map :- SqlArgsOrHoneySql
+    fetch-size                :- ms/PositiveInt]
    (let [compiled (mdb.query/compile sql-args-or-honey-sql-map)]
      (streaming-reducible (fn [conn] (t2/reducible-query conn compiled)) fetch-size))))
 
 ;;; ------------------------------------------------- Batched reads --------------------------------------------------
 
-(defn select-partitions
+(mu/defn select-partitions
   "The partitions of `xs` of at most [[mdb.query/select-partition-size]], each a vector, for a read that takes them one
   by one."
-  [xs]
+  [xs :- Seqable]
   (map vec (partition-all mdb.query/select-partition-size xs)))
 
-(defn select-batched
+(mu/defn select-batched
   "The rows `select-fn` returns for each partition of the distinct `ids` of at most
   [[mdb.query/select-partition-size]], in one vector."
-  [select-fn ids]
+  [select-fn :- ifn?
+   ids       :- Seqable]
   (into [] (mapcat (comp select-fn vec)) (partition-all mdb.query/select-partition-size (sequence (distinct) ids))))
 
-(defn select-batched-by-keys
+(mu/defn select-batched-by-keys
   "The rows `select-fn` returns for the map `m`, with the collection under each of its keys `ks` bound in partitions of
   at most [[mdb.query/select-partition-size]], in one vector."
-  [select-fn m ks]
+  [select-fn :- ifn?
+   m         :- :map
+   ks        :- [:maybe [:sequential :keyword]]]
   (if-let [[k & more] (seq ks)]
     (if-let [values (seq (get m k))]
       (select-batched #(select-batched-by-keys select-fn (assoc m k (set %)) more) values)
       (recur select-fn m more))
     (select-fn m)))
 
-(defn select-batched-map
+(mu/defn select-batched-map
   "The entries of the maps `select-fn` returns for each partition of `ids`, as [[select-batched]] reads them, in one
   map."
-  [select-fn ids]
+  [select-fn :- ifn?
+   ids       :- Seqable]
   (into {} (select-batched select-fn ids)))
 
-(defn select-batched-set
+(mu/defn select-batched-set
   "The elements `select-fn` returns for each partition of `ids`, as [[select-batched]] reads them, in one set, nil when
   there are none, as Toucan's set selects answer."
-  [select-fn ids]
+  [select-fn :- ifn?
+   ids       :- Seqable]
   (not-empty (into #{} (select-batched select-fn ids))))
 
-(defn select-batched-reducible
+(mu/defn select-batched-reducible
   "A reducible over the rows of the reducible `select-fn` returns for each partition of the distinct `ids`."
-  [select-fn ids]
+  [select-fn :- ifn?
+   ids       :- Seqable]
   (eduction (mapcat (comp select-fn vec)) (partition-all mdb.query/select-partition-size (sequence (distinct) ids))))
 
 ;;; ------------------------------------------------- Batched writes -------------------------------------------------
 
-(defn sum-batched
+(mu/defn sum-batched
   "The sum of the row counts `write-fn` returns for each partition of the distinct `ids` of at most `partition-size`."
-  [partition-size write-fn ids]
+  [partition-size :- ms/PositiveInt
+   write-fn       :- ifn?
+   ids            :- Seqable]
   (transduce (map (comp write-fn vec)) + 0 (partition-all partition-size (sequence (distinct) ids))))
 
 (defn- grouped-updates
@@ -141,13 +171,14 @@
         changes->pks (group-by pk->changes pks)]
     (into [] (comp (map pk->changes) (distinct) (map (juxt identity changes->pks))) pks)))
 
-(defn update-grouped!
+(mu/defn update-grouped!
   "Apply each of `updates`, the primary key of a row of `model` and the columns to change.
   The rows of one key merge first, so the last value of a column wins.
   The updates run through the model in the order their changes first appear.
   With a one-column primary key, keys that end with the same changes share one update per
   [[mdb.query/update-partition-size]] of them; others update one by one."
-  [model updates]
+  [model   :- :keyword
+   updates :- Rows]
   (let [pk-columns (t2/primary-keys model)]
     (if (= (count pk-columns) 1)
       (let [pk (first pk-columns)]
@@ -158,11 +189,12 @@
               pk            pks]
         (t2/update! model :toucan/pk pk changes)))))
 
-(defn insert-returning-instances!
+(mu/defn insert-returning-instances!
   "Insert the `rows` of `model` with one statement for each set of columns they have, and return the new instances in
   the order of `rows`, read back through [[select-batched]]; Toucan's function of this name returns them in any
   order."
-  [model rows]
+  [model :- :keyword
+   rows  :- Rows]
   (if (empty? rows)
     []
     (let [pks     (u/map-by-key-set #(t2/insert-returning-pks! model %) rows)
@@ -178,11 +210,15 @@
     (throw (ex-info (format "Unknown options of a batched write: %s" (pr-str (vec unknown)))
                     {:unknown (vec unknown), :known known}))))
 
-(defn create-batched!
+(mu/defn create-batched!
   "Insert `rows` of `model` in batches in one transaction and return the inserted rows: `before-create` gets each batch
   before its insert, throws when it cannot be inserted and returns the rows to insert, or nil for the batch as given,
   and `after-create` gets every inserted row once."
-  [model rows {:keys [before-create after-create] :as opts}]
+  [model                                      :- :keyword
+   rows                                       :- Rows
+   {:keys [before-create after-create] :as opts} :- [:map
+                                                     [:before-create {:optional true} [:maybe ifn?]]
+                                                     [:after-create  {:optional true} [:maybe ifn?]]]]
   (check-batched-opts opts #{:before-create :after-create})
   (t2/with-transaction [_conn]
     (let [created (into []
@@ -209,12 +245,17 @@
      :id->updated (when reread?
                     (t2/select-pk->fn identity model pk [:in pks]))}))
 
-(defn update-batched!
+(mu/defn update-batched!
   "Apply `updates`, each the primary key of a row of `model` and the columns to change, in batches in one transaction:
   `before-update` gets each batch with its rows by primary key as stored, throws when it cannot be applied and returns
   the updates to write, or nil for the batch as given, and `after-update` gets every update written and the rows by
   primary key as stored before and, with `reread?`, after, once, when any of the rows exists."
-  [model updates {:keys [after-update reread?] :as opts}]
+  [model                                :- :keyword
+   updates                              :- Rows
+   {:keys [after-update reread?] :as opts} :- [:map
+                                               [:before-update {:optional true} [:maybe ifn?]]
+                                               [:after-update  {:optional true} [:maybe ifn?]]
+                                               [:reread?       {:optional true} [:maybe :boolean]]]]
   (check-batched-opts opts #{:before-update :after-update :reread?})
   (let [pk (first (t2/primary-keys model))]
     (t2/with-transaction [_conn]
@@ -227,11 +268,15 @@
                           (into {} (map :id->updated) batches))))))
     nil))
 
-(defn delete-batched!
+(mu/defn delete-batched!
   "Delete the rows of `model` with `pks` in batches in one transaction: `before-delete` gets every row once before the
   first statement and throws when they cannot be deleted, and `after-delete` gets them once after the last, the rows
   being read only when one of the two is given."
-  [model pks {:keys [before-delete after-delete] :as opts}]
+  [model                                      :- :keyword
+   pks                                        :- Seqable
+   {:keys [before-delete after-delete] :as opts} :- [:map
+                                                     [:before-delete {:optional true} [:maybe ifn?]]
+                                                     [:after-delete  {:optional true} [:maybe ifn?]]]]
   (check-batched-opts opts #{:before-delete :after-delete})
   (let [pk (first (t2/primary-keys model))]
     (t2/with-transaction [_conn]
@@ -248,7 +293,7 @@
 
 ;;; ------------------------------------------------ Insert or update ------------------------------------------------
 
-(defn select-or-insert!
+(mu/defn select-or-insert!
   "Return a database record if it exists, otherwise create it.
 
    The `select-map` is used to query the `model`, and if a result is found it is immediately returned.
@@ -266,7 +311,9 @@
 
    In the case where there is no underlying db constraint, concurrent calls may still result in duplicates.
    To prevent this in a database agnostic way, during an existing non-serializable transaction, would be non-trivial."
-  [model select-map insert-fn]
+  [model      :- :keyword
+   select-map :- :map
+   insert-fn  :- ifn?]
   (let [select-kvs (mapcat identity select-map)
         insert-fn  #(let [instance (insert-fn)]
                       ;; the inserted values must be consistent with the select query
@@ -280,7 +327,7 @@
           (t2/with-transaction [_conn]
             (t2/insert-returning-instance! model (insert-fn)))))))
 
-(defn update-or-insert!
+(mu/defn update-or-insert!
   "Update a database record, if it exists, otherwise create it.
 
    The `select-map` is used to query the `model`, and if a result is found then we will update that entity, otherwise
@@ -303,7 +350,9 @@
 
    In the case where there is no underlying db constraint, concurrent calls may still result in duplicates.
    To prevent this in a database agnostic way, during an existing non-serializable transaction, would be non-trivial."
-  [model select-map & [update-fn]]
+  [model      :- :keyword
+   select-map :- :map
+   & [update-fn] :- [:? [:maybe ifn?]]]
   (let [update-fn  (or update-fn (constantly select-map))
         select-kvs (mapcat identity select-map)
         pks        (mapv keyword (t2/primary-keys model))

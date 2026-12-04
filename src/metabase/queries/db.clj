@@ -249,10 +249,10 @@
   "Contexts of runs of a Card made to feed another entity, not to show the Card's own results."
   ["dynamic-goal"])
 
-(defn not-referenced-run
+(mu/defn not-referenced-run
   "Where-clause that leaves out runs of a Card made to feed another entity. `context-column` is the
   `query_execution.context` column, qualified as the query needs."
-  [context-column]
+  [context-column :- :keyword]
   [:or [:= context-column nil] [:not-in context-column referenced-run-contexts]])
 
 (defn- own-uncached-runs
