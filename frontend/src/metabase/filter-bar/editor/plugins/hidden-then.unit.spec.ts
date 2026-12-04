@@ -1,10 +1,9 @@
 import { Editor } from "@tiptap/core";
 
 import type { Token } from "../../model";
-import { editPillAt, pill } from "../../test-utils";
+import { createTestExtensions, editPillAt, pill } from "../../test-utils";
 import { tokensToContent } from "../document";
-import { draftContent, insertDraft } from "../draft/layout";
-import { createEditorExtensions } from "../extensions";
+import { insertDraftWithText } from "../draft/layout";
 
 const A = pill("A");
 const B = pill("B");
@@ -15,7 +14,7 @@ type SetupOpts = {
 
 const setup = ({ stages }: SetupOpts) => {
   const editor = new Editor({
-    extensions: createEditorExtensions({ caretClassName: "caret" }),
+    extensions: createTestExtensions(),
     content: tokensToContent(stages),
   });
   return { editor };
@@ -58,7 +57,7 @@ describe("hidden then", () => {
 
   it("shows the then of a stage with only a draft in it", () => {
     const { editor } = setup({ stages: [[A], []] });
-    insertDraft(editor, { from: 2, to: 2 }, draftContent("co"), 1);
+    insertDraftWithText(editor, { from: 2, to: 2 }, "co");
     expect(countHidden(editor)).toBe(0);
   });
 });

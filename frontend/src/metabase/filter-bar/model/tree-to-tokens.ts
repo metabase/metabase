@@ -1,10 +1,4 @@
-import {
-  type FilterBarAdapter,
-  type FilterBarStageAdapter,
-  type FilterStages,
-  type FilterTree,
-  isLeafTree,
-} from "../types";
+import type { FilterBarAdapter, FilterBarStageAdapter } from "../types";
 
 import {
   type Token,
@@ -15,7 +9,14 @@ import {
   openToken,
   pillToken,
 } from "./tokens";
-import { type BoolOp, PRECEDENCE, isEmptyTree } from "./tree";
+import {
+  type BoolOp,
+  type FilterStages,
+  type FilterTree,
+  PRECEDENCE,
+  isEmptyTree,
+  isLeafTree,
+} from "./tree";
 
 export const join = <T>(
   parts: readonly (readonly T[])[],

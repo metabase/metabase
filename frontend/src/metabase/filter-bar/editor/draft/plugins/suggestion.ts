@@ -2,17 +2,12 @@ import { type Editor, Extension, type Range } from "@tiptap/core";
 import Suggestion, { type SuggestionProps } from "@tiptap/suggestion";
 import { match } from "ts-pattern";
 
-import type { BoolOpToken } from "../../../model";
-import type { ColumnItem, FilterOperator } from "../../../types";
 import { insertBoolOp } from "../../commands";
 import { getStageAt } from "../../document";
-import { DRAFT_SUGGESTION_KEY, type DraftActions } from "../actions";
+import type { ExtensionContext } from "../../extensions";
+import { commitFilter, pickColumn, pickOperator } from "../actions";
 import { findPartStep } from "../read";
-
-export type DraftPick<F> =
-  | ColumnItem<F>
-  | { type: "operator"; operator: FilterOperator }
-  | { type: "boolOp"; boolOp: BoolOpToken["type"] };
+import type { DraftPick } from "../types";
 
 export type DraftSuggestion<F> = {
   editor: Editor;
@@ -22,28 +17,19 @@ export type DraftSuggestion<F> = {
   pick: (item: DraftPick<F>) => void;
 };
 
-export type DraftSuggestionOptions<F> = {
-  actions: DraftActions<F>;
-  onChange: (suggestion: DraftSuggestion<F> | null) => void;
-  onKeyDown: (event: KeyboardEvent) => boolean;
-};
-
-export const createDraftSuggestion = <F>({
-  actions,
-  onChange,
-  onKeyDown,
-}: DraftSuggestionOptions<F>) => {
+export const createDraftSuggestion = <F>(context: ExtensionContext<F>) => {
   const pick = (editor: Editor, range: Range, item: DraftPick<F>) => {
-    const stage = getStageAt(editor.state.doc, range.from);
+    const { doc } = editor.state;
+    const stage = getStageAt(doc, range.from);
     match(item)
       .with({ type: "column" }, ({ column, targetStage }) =>
-        actions.pickColumn(editor, range, column, targetStage ?? stage),
+        pickColumn(context, editor, range, column, targetStage ?? stage),
       )
       .with({ type: "filter" }, ({ filter }) =>
-        actions.commitFilter(editor, range, filter, stage),
+        commitFilter(context, editor, range, filter, stage),
       )
       .with({ type: "operator" }, ({ operator }) =>
-        actions.pickOperator(editor, range, operator),
+        pickOperator(context, editor, range, operator),
       )
       .with({ type: "boolOp" }, ({ boolOp }) =>
         insertBoolOp(
@@ -61,7 +47,7 @@ export const createDraftSuggestion = <F>({
     clientRect,
     command,
   }: SuggestionProps<DraftPick<F>, DraftPick<F>>) =>
-    onChange({
+    context.onSuggestionChange({
       editor,
       range,
       query,
@@ -80,17 +66,15 @@ export const createDraftSuggestion = <F>({
       return [
         Suggestion<DraftPick<F>, DraftPick<F>>({
           editor: this.editor,
-          pluginKey: DRAFT_SUGGESTION_KEY,
           findSuggestionMatch: ({ $position }) => findPartStep($position),
-          shouldShow: ({ editor, transaction }) =>
-            editor.isFocused && !transaction.getMeta("focus"),
+          shouldShow: ({ editor }) => editor.isFocused,
           shouldResetDismissed: ({ transaction }) => transaction.docChanged,
           command: ({ editor, range, props }) => pick(editor, range, props),
           render: () => ({
             onStart: report,
             onUpdate: report,
-            onKeyDown: ({ event }) => onKeyDown(event),
-            onExit: () => onChange(null),
+            onKeyDown: ({ event }) => context.onSuggestionKeyDown(event),
+            onExit: () => context.onSuggestionChange(null),
           }),
         }),
       ];

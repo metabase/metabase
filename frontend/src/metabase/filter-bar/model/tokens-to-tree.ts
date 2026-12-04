@@ -1,13 +1,8 @@
 import { P, match } from "ts-pattern";
 
-import type { FilterTree } from "../types";
-
 import {
   type BoolOpToken,
   type OpenToken,
-  type ParseError,
-  type ParseErrorCode,
-  type ParseResult,
   type Token,
   type TokenStages,
   applyImplicitAnds,
@@ -21,7 +16,30 @@ import {
   isPillToken,
   openToken,
 } from "./tokens";
-import { type BoolOp, PRECEDENCE, emptyTree } from "./tree";
+import {
+  type BoolOp,
+  type FilterStages,
+  type FilterTree,
+  PRECEDENCE,
+  emptyTree,
+} from "./tree";
+
+export type ParseErrorCode =
+  | "missing-operand"
+  | "empty-parentheses"
+  | "missing-closing-parenthesis"
+  | "unexpected-closing-parenthesis";
+
+export type ParseError = {
+  type: "error";
+  code: ParseErrorCode;
+  stageIndex: number;
+  indexes: readonly number[];
+};
+
+export type ParseResult<F> =
+  | { type: "ok"; stages: FilterStages<F> }
+  | ParseError;
 
 type StackItem = (OpenToken | BoolOpToken) & { index: number };
 

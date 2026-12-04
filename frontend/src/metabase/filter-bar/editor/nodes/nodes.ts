@@ -1,6 +1,6 @@
 import { type JSONContent, Node, type NodeConfig } from "@tiptap/core";
 import Document from "@tiptap/extension-document";
-import type { Node as PmNode } from "@tiptap/pm/model";
+import type { Node as PmNode, Schema } from "@tiptap/pm/model";
 
 import type { ConnectorToken, PillToken } from "../../model";
 import type {
@@ -10,7 +10,7 @@ import type {
   ValuesPart,
 } from "../draft/types";
 
-import type { NodeName } from "./types";
+import type { DraftNode, NodeName } from "./types";
 
 const ATOM: Partial<NodeConfig> = {
   group: "inline",
@@ -119,6 +119,32 @@ export const connectorContent = (token: ConnectorToken): JSONContent => ({
 });
 
 export const thenContent = (): JSONContent => ({ type: "then" });
+
+const draftContent = <F>(
+  content: JSONContent[],
+  editedPill: PillToken<F> | null = null,
+): JSONContent => ({
+  type: "draft",
+  attrs: { pill: editedPill },
+  content,
+});
+
+export const inputContent = (
+  part: DraftPart | null = null,
+  text = "",
+): JSONContent => ({
+  type: "draftInput",
+  attrs: { part },
+  content: text !== "" ? [{ type: "text", text }] : [],
+});
+
+export const draftNode = <F>(
+  schema: Schema<any, any>,
+  content: JSONContent[],
+  editedPill: PillToken<F> | null = null,
+): DraftNode =>
+  // We know draftContent produces a DraftNode
+  schema.nodeFromJSON(draftContent(content, editedPill)) as DraftNode;
 
 const DRAFT_PART_TYPES = ["column", "operator", "values"];
 

@@ -2,9 +2,15 @@ import { Editor } from "@tiptap/core";
 import { DecorationSet } from "@tiptap/pm/view";
 
 import type { Token } from "../../model";
-import { AND, CLOSE, OPEN, OR, pill } from "../../test-utils";
+import {
+  AND,
+  CLOSE,
+  OPEN,
+  OR,
+  createTestExtensions,
+  pill,
+} from "../../test-utils";
 import { tokensToContent } from "../document";
-import { createEditorExtensions } from "../extensions";
 import { pillContent } from "../nodes/nodes";
 
 import {
@@ -22,7 +28,7 @@ type SetupOpts = {
 
 const setup = ({ stages }: SetupOpts) => {
   const editor = new Editor({
-    extensions: createEditorExtensions({ caretClassName: "caret" }),
+    extensions: createTestExtensions(),
     content: tokensToContent(stages),
   });
   return { editor };

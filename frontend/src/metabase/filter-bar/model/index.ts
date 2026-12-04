@@ -1,11 +1,14 @@
 export { join, treesToTokens } from "./tree-to-tokens";
-export { normalizeTokens, tokensToTrees } from "./tokens-to-tree";
-export { isEmptyTree } from "./tree";
+export {
+  normalizeTokens,
+  tokensToTrees,
+  type ParseError,
+} from "./tokens-to-tree";
+export { type FilterTree, type FilterStages, isEmptyTree } from "./tree";
 export {
   type BoolOpToken,
   type ConnectorToken,
   type ParenToken,
-  type ParseError,
   type PillToken,
   type Token,
   type TokenStages,

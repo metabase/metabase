@@ -1,33 +1,33 @@
 import { Extension } from "@tiptap/core";
 import { Plugin } from "@tiptap/pm/state";
 
+import type { ExtensionContext } from "../../extensions";
 import { getPillToken } from "../../nodes/nodes";
 import { isPillNode } from "../../nodes/types";
-import type { DraftActions } from "../actions";
-import { getClickedField, getClickedPart } from "../clicked-field";
+import { editPill } from "../actions";
 import { placeCaretInField } from "../layout";
-import { findDraftAt, readDraft } from "../read";
+import { isDraftStep } from "../types";
 
-import { finishPartEditAtCaret } from "./keys";
+export const getClickedField = ({ target }: MouseEvent) => {
+  const value =
+    target instanceof Element ? target.closest("[data-part=value]") : null;
+  const root = value?.closest("[data-node-view-wrapper]");
+  if (!value || !root) {
+    return null;
+  }
+  return [...root.querySelectorAll("[data-part=value]")].indexOf(value);
+};
 
-export const createDraftActionKeys = <F>(actions: DraftActions<F>) =>
+const getClickedPart = ({ target }: MouseEvent) => {
+  const element = target instanceof Element ? target : null;
+  const part = element?.closest("[data-part]")?.getAttribute("data-part");
+  return isDraftStep(part) ? part : null;
+};
+
+export const createDraftClick = <F>(context: ExtensionContext<F>) =>
   Extension.create({
-    name: "draftActionKeys",
+    name: "draftClick",
     priority: 1160,
-    addKeyboardShortcuts: () => ({
-      Enter: ({ editor }) => {
-        const draft = findDraftAt(editor.state.selection.$from);
-        const isValueStep = draft && readDraft(draft).step === "value";
-        return isValueStep
-          ? actions.commitDraft(editor, draft)
-          : actions.editSelectedPill(editor);
-      },
-      ArrowDown: ({ editor }) => actions.editSelectedPill(editor),
-      Escape: ({ editor }) => finishPartEditAtCaret(editor),
-      Backspace: ({ editor }) => actions.removeLastValue(editor),
-      ",": ({ editor }) => actions.addTypedValues(editor),
-      Tab: ({ editor }) => actions.tabInValues(editor),
-    }),
     addProseMirrorPlugins() {
       const { editor } = this;
       return [
@@ -42,7 +42,7 @@ export const createDraftActionKeys = <F>(actions: DraftActions<F>) =>
                 return false;
               }
               const field = getClickedField(event);
-              actions.editPill(editor, nodePos, part ?? "value");
+              editPill(context, editor, nodePos, part ?? "value");
               if (field !== null) {
                 placeCaretInField(editor, field);
               }
