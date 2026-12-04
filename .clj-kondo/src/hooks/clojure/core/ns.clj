@@ -117,14 +117,34 @@
                                      :message "Metabase namespaces should have the form metabase[-enterprise].<module>.* [:metabase/namespace-name]"
                                      :type    :metabase/namespace-name)))))))
 
+(defn- ns-form-node->import-nodes [ns-form-node]
+  (filter (fn [node]
+            (and (hooks/list-node? node)
+                 (let [first-child (first (:children node))]
+                   (and (hooks/keyword-node? first-child)
+                        (= (hooks/sexpr first-child) :import)))))
+          (:children ns-form-node)))
+
 (defn- ns-form-node->import-node [ns-form-node]
-  (some (fn [node]
-          (when (and (hooks/list-node? node)
-                     (let [first-child (first (:children node))]
-                       (and (hooks/keyword-node? first-child)
-                            (= (hooks/sexpr first-child) :import))))
-            node))
-        (:children ns-form-node)))
+  (first (ns-form-node->import-nodes ns-form-node)))
+
+(defn- lint-single-import-clause
+  "Report every `:import` clause of an `ns` form after the first."
+  [ns-form-node]
+  (doseq [node (rest (ns-form-node->import-nodes ns-form-node))]
+    (hooks/reg-finding! (assoc (meta node)
+                               :message "Merge this into the ns form's first :import clause [:metabase/single-import-clause]"
+                               :type    :metabase/single-import-clause))))
+
+(defn- lint-import-shapes
+  "Report `:import` entries that aren't lists."
+  [ns-form-node]
+  (when-let [import-node (ns-form-node->import-node ns-form-node)]
+    (doseq [node (rest (:children import-node))
+            :when (not (hooks/list-node? node))]
+      (hooks/reg-finding! (assoc (meta node)
+                                 :message "Write :import entries as lists, e.g. (java.util UUID) [:metabase/import-shape-checker]"
+                                 :type    :metabase/import-shape-checker)))))
 
 (defn- jsqlparser-import?
   "Check if a symbol or string represents a jsqlparser import."
@@ -174,6 +194,8 @@
     (lint-modules (modules/config x))
     lint-namespace-name
     lint-test-parallel-metadata
+    lint-single-import-clause
+    lint-import-shapes
     lint-jsqlparser-imports
     lint-basic-thread-factory-imports)
   x)

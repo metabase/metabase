@@ -20,16 +20,16 @@
    [metabase.util.match :as match]
    [metabase.util.performance :refer [some]])
   (:import
-   [java.net Inet4Address Inet6Address]
-   [java.sql ResultSet ResultSetMetaData Types]
-   [java.time
+   (java.net Inet4Address Inet6Address)
+   (java.sql ResultSet ResultSetMetaData Types)
+   (java.time
     LocalDate
     LocalDateTime
     LocalTime
     OffsetDateTime
     OffsetTime
-    ZonedDateTime]
-   [java.util Arrays UUID]))
+    ZonedDateTime)
+   (java.util Arrays UUID)))
 ;; (set! *warn-on-reflection* true) ;; isn't enabled because of Arrays/toString call
 
 (sql/register-dialect!

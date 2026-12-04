@@ -26,20 +26,20 @@
    [metabase.util.performance :refer [not-empty]]
    [ring.util.codec :as codec])
   (:import
-   [java.sql
+   (java.sql
     Connection
     PreparedStatement
     ResultSet
     ResultSetMetaData
     Statement
-    Types]
-   [java.time
+    Types)
+   (java.time
     LocalDate
     LocalDateTime
     LocalTime
     OffsetDateTime
     OffsetTime
-    ZonedDateTime]))
+    ZonedDateTime)))
 
 (set! *warn-on-reflection* true)
 

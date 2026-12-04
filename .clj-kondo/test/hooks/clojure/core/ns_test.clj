@@ -108,3 +108,30 @@
     (is (=? [{:message "Put your requires on a newline from the :require keyword [:metabase/require-shape-checker]",
               :type    :metabase/require-shape-checker}]
             @(:findings clj-kondo.impl.utils/*ctx*)))))
+
+(deftest ^:parallel import-shape-checker-vector-test
+  (is (=? [{:type    :metabase/import-shape-checker
+            :message "Write :import entries as lists, e.g. (java.util UUID) [:metabase/import-shape-checker]"}]
+          (lint-ns '(ns example (:import [java.util UUID]))
+                   {:linters {:metabase/import-shape-checker {:level :warning}}}))))
+
+(deftest ^:parallel import-shape-checker-symbol-test
+  (is (=? [{:type :metabase/import-shape-checker}]
+          (lint-ns '(ns example (:import java.util.UUID))
+                   {:linters {:metabase/import-shape-checker {:level :warning}}}))))
+
+(deftest ^:parallel import-shape-checker-list-test
+  (is (= []
+         (lint-ns '(ns example (:import (java.util UUID) (java.io File)))
+                  {:linters {:metabase/import-shape-checker {:level :warning}}}))))
+
+(deftest ^:parallel single-import-clause-test
+  (is (=? [{:type    :metabase/single-import-clause
+            :message "Merge this into the ns form's first :import clause [:metabase/single-import-clause]"}]
+          (lint-ns '(ns example (:import (java.util UUID)) (:import (java.io File)))
+                   {:linters {:metabase/single-import-clause {:level :warning}}}))))
+
+(deftest ^:parallel single-import-clause-one-clause-test
+  (is (= []
+         (lint-ns '(ns example (:require [clojure.string :as str]) (:import (java.util UUID) (java.io File)))
+                  {:linters {:metabase/single-import-clause {:level :warning}}}))))

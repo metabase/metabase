@@ -16,7 +16,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json])
-  (:import [java.time Instant]))
+  (:import (java.time Instant)))
 
 ;; Initialize before any tests run. The app DB index tests below write search-index bookkeeping before anything
 ;; else accesses the app DB; a later lazy initialization, triggered by `mt/user->id` in `search-results`, would
