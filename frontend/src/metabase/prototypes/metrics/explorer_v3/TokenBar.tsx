@@ -182,6 +182,14 @@ export function TokenBar<T extends { key: string }>({
     setPartSel(null);
   };
 
+  // After an insert, `tokens` is still the pre-insert list, so don't clamp to
+  // its length here; rendering clamps via `clampedCaret`.
+  const placeCaretAfterInsert = (next: number) => {
+    setCaret(Math.max(0, next));
+    setSelected(null);
+    setPartSel(null);
+  };
+
   const focusAt = (next: number) => {
     moveCaret(next);
     inputRef.current?.focus();
@@ -194,7 +202,7 @@ export function TokenBar<T extends { key: string }>({
     }
     const next = onPick(item, clampedCaret);
     setQuery("");
-    moveCaret(next);
+    placeCaretAfterInsert(next);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -327,7 +335,7 @@ export function TokenBar<T extends { key: string }>({
       const next = onKeyChar(event.key, clampedCaret);
       if (next != null) {
         event.preventDefault();
-        moveCaret(next);
+        placeCaretAfterInsert(next);
       }
     }
   };
