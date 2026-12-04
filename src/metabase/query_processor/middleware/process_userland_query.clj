@@ -110,7 +110,7 @@
                             add-running-time
                             (cond->
                              json-query                (assoc :json_query json-query)
-                             ;; an admin is never a tenant user
+                             ;; an admin should have no tenant, so a preview's row carries none
                              api/*previewing-admin-id* (assoc :executor_id api/*previewing-admin-id*
                                                               :tenant_id   nil)))]
     (if qp.util/*execute-async?*
