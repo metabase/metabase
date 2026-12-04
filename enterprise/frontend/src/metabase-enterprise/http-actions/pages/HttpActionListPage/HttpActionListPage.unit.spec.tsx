@@ -1,22 +1,44 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupHttpActionsEndpoints } from "__support__/server-mocks";
-import { screen, waitFor, within } from "__support__/ui";
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
+import {
+  setupActionProvidersEndpoint,
+  setupHttpActionsEndpoints,
+  setupListDataAppsEndpoint,
+} from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
+import {
+  mockGetBoundingClientRect,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
+import { Route } from "metabase/router";
 import {
   createMockActionProvider,
   createMockDataApp,
   createMockHttpProviderAction,
   createMockHttpRequestAction,
+  createMockTokenFeatures,
+  createMockUser,
 } from "metabase-types/api/mocks";
 
 import {
-  clickButton,
-  setupHttpActionPage,
-} from "../HttpActionPage/tests/setup";
+  ArchivedHttpActionListPage,
+  HttpActionListPage,
+} from "./HttpActionListPage";
 
-const REQUEST_DISCOUNT = createMockHttpRequestAction();
+const REQUEST_DISCOUNT = createMockHttpRequestAction({
+  id: 1,
+  name: "requestDiscount",
+  http_action: {
+    request: { method: "POST", url: "https://crm.acme.com/discounts" },
+  },
+});
 
 const FILE_BUG_REPORT = createMockHttpProviderAction({
   id: 2,
@@ -73,20 +95,43 @@ function setup({
     LOOKUP_DEAL,
     OLD_WEBHOOK,
   ]);
-  return setupHttpActionPage({
-    initialRoute: archived
-      ? "/data-studio/http-actions/archived"
-      : "/data-studio/http-actions",
-    providers: [createMockActionProvider()],
-    apps: [SALES_APP, SUPPORT_APP],
-    isRemoteSyncReadOnly,
+  setupActionProvidersEndpoint([createMockActionProvider()]);
+  setupListDataAppsEndpoint([SALES_APP, SUPPORT_APP]);
+  const state = createMockState({
+    currentUser: createMockUser({ is_superuser: true }),
+    settings: mockSettings({
+      "remote-sync-enabled": isRemoteSyncReadOnly,
+      "remote-sync-type": isRemoteSyncReadOnly ? "read-only" : undefined,
+      "token-features": createMockTokenFeatures({
+        remote_sync: isRemoteSyncReadOnly,
+      }),
+    }),
   });
+  if (isRemoteSyncReadOnly) {
+    setupEnterpriseOnlyPlugin("remote_sync");
+  }
+
+  const { router } = renderWithProviders(
+    <Route
+      path="/"
+      element={
+        archived ? <ArchivedHttpActionListPage /> : <HttpActionListPage />
+      }
+    />,
+    { withRouter: true, storeInitialState: state },
+  );
+
+  return { router };
 }
 
 const findRow = (name: string) =>
   screen.findByRole("row", { name: new RegExp(name) });
 
 describe("HttpActionListPage", () => {
+  beforeEach(() => {
+    mockGetBoundingClientRect({ width: 1000, height: 1000 });
+  });
+
   afterEach(() => {
     reinitialize();
   });
@@ -120,6 +165,17 @@ describe("HttpActionListPage", () => {
     expect(within(envRow).getByText("0 apps")).toBeInTheDocument();
   });
 
+  it("marks an action that uses a template", async () => {
+    setup();
+
+    expect(
+      within(await findRow("fileBugReport")).getByText("Template"),
+    ).toBeInTheDocument();
+    expect(
+      within(await findRow("requestDiscount")).queryByText("Template"),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the status from the action, with its reasons on hover", async () => {
     setup();
 
@@ -129,6 +185,45 @@ describe("HttpActionListPage", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "The secret slack_bot_token isn't set.",
     );
+  });
+
+  it("links the tabs to actions, secrets and variables", async () => {
+    setup();
+
+    expect(await screen.findByRole("tab", { name: "Actions" })).toHaveAttribute(
+      "href",
+      "/data-studio/http-actions",
+    );
+    expect(screen.getByRole("tab", { name: "Secrets" })).toHaveAttribute(
+      "href",
+      "/data-studio/http-actions/secrets",
+    );
+    expect(screen.getByRole("tab", { name: "Variables" })).toHaveAttribute(
+      "href",
+      "/data-studio/http-actions/variables",
+    );
+  });
+
+  it("offers a blank HTTP request and a template from the New menu", async () => {
+    setup();
+
+    await userEvent.click(await screen.findByRole("button", { name: /New/ }));
+
+    expect(
+      screen.getAllByRole("menuitem").map((item) => item.textContent),
+    ).toEqual(["From scratch", "From template"]);
+    expect(
+      screen.getByRole("menuitem", { name: /From scratch/ }),
+    ).toHaveAttribute("href", "/data-studio/http-actions/new");
+
+    await userEvent.click(
+      screen.getByRole("menuitem", { name: /From template/ }),
+    );
+    expect(
+      await screen.findByRole("dialog", {
+        name: "New HTTP action from a template",
+      }),
+    ).toBeInTheDocument();
   });
 
   it("links to the archived actions from the section menu", async () => {
@@ -202,7 +297,10 @@ describe("HttpActionListPage", () => {
     async ({ archived, name, id, label, appsMessage, apps, method, body }) => {
       setup({ archived });
 
-      await clickButton(await findRow(name), `${name} options`);
+      const row = await findRow(name);
+      await userEvent.click(
+        within(row).getByRole("button", { name: `${name} options` }),
+      );
       await userEvent.click(
         screen.getByRole("menuitem", { name: new RegExp(label) }),
       );
@@ -215,7 +313,9 @@ describe("HttpActionListPage", () => {
           .map((item) => item.textContent),
       ).toEqual(apps);
 
-      await clickButton(dialog, label);
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: label }),
+      );
 
       await waitFor(() =>
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -237,13 +337,15 @@ describe("HttpActionListPage", () => {
       response: { status: 400, body: { message: "The action is locked." } },
     });
 
-    await clickButton(
-      await findRow("requestDiscount"),
-      "requestDiscount options",
+    const row = await findRow("requestDiscount");
+    await userEvent.click(
+      within(row).getByRole("button", { name: "requestDiscount options" }),
     );
     await userEvent.click(screen.getByRole("menuitem", { name: /Archive/ }));
     const dialog = await screen.findByRole("dialog");
-    await clickButton(dialog, "Archive");
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Archive" }),
+    );
 
     expect(
       await within(dialog).findByText("The action is locked."),
