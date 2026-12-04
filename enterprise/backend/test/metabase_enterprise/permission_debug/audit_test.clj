@@ -152,6 +152,28 @@
       (is (= person-venues
              (count-of (mt/user-http-request :rasta :post 202 "dataset" query)))))))
 
+(deftest a-preview-runs-a-query-builder-question-over-a-sql-sandbox-test
+  (let [preview-count  (fn []
+                         (let [{:keys [token]} (start-preview! (admin-session-key!) {:user_id (mt/user->id :rasta)})]
+                           (session.tu/as-preview token :post 202 "dataset" (venues-count-request))))
+        ;; called inside `with-gtaps!`, which runs on a copy of the test database with its own ids
+        category-field (fn [] [:field (mt/id :venues :category_id) nil])
+        sql-sandbox    (fn []
+                         (mt/native-query
+                          {:query         "SELECT * FROM venues WHERE category_id = {{cat}}"
+                           :template-tags {"cat" {:name "cat" :display-name "cat" :type :number :required true}}}))
+        mbql-sandboxed (met/with-gtaps! {:gtaps      {:venues {:remappings {:category [:dimension (category-field)]}}}
+                                         :attributes {"category" "50"}}
+                         (preview-count))
+        sql-sandboxed  (met/with-gtaps! {:gtaps      {:venues {:query      (sql-sandbox)
+                                                               :remappings {:cat [:variable [:template-tag "cat"]]}}}
+                                         :attributes {"cat" "50"}}
+                         (preview-count))]
+    (testing "guard: over a query-builder sandbox, the question completes with the person's rows"
+      (is (=? {:status "completed" :data {:rows [[pos-int?]]}} mbql-sandboxed)))
+    (testing "over a SQL sandbox of the same rows, the question completes with the same rows"
+      (is (=? {:status "completed" :data {:rows (-> mbql-sandboxed :data :rows)}} sql-sandboxed)))))
+
 (deftest a-previews-query-never-reads-the-admins-cached-result-test
   (met/with-gtaps! {:gtaps      {:venues {:remappings {:category [:dimension
                                                                   [:field (mt/id :venues :category_id) nil]]}}}
