@@ -56,7 +56,8 @@
    under the name of its event. Hardcoded because the event name is not derivable from the model
    name. [[default-spec-topics]] throws when an entry is missing or names an event that is not
    in the code. [[audit-log-topics]] throws when an entry is unused."
-  {:model/CardTest         "card-test"
+  {:model/ActionTest       "action-test"
+   :model/CardTest         "card-test"
    :model/CustomVizPlugin  "custom-viz-plugin"
    :model/Database         "database"
    :model/Glossary         "glossary"
