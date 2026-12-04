@@ -9,6 +9,7 @@ import {
   findDraft,
   getCaretDraft,
   getStages,
+  mockExpression,
   mockFilter,
   mockSegment,
   press,
@@ -22,7 +23,7 @@ import type {
 import { tokensToContent } from "../document";
 
 import { addListValues, editPill, pickColumn, pickOperator } from "./actions";
-import { getDraftRange, getInputRange, readDraft } from "./read";
+import { getInputRange, readDraft } from "./read";
 import type { DraftStep } from "./types";
 
 describe("addListValues", () => {
@@ -49,11 +50,6 @@ const STATUS: FilterColumn = {
   value: "status",
   label: "Status",
   icon: "string",
-};
-const CREATED_AT: FilterColumn = {
-  value: "created-at",
-  label: "Created At",
-  icon: "calendar",
 };
 
 const IS: FilterOperator = {
@@ -282,25 +278,6 @@ describe("draft actions", () => {
   });
 
   describe("pick column", () => {
-    it("opens the external editor for a column with no operators", () => {
-      const { editor, context, openExternalEditor } = setupEditor();
-      type(editor, "cr");
-      pickColumn(
-        context,
-        editor,
-        getDraftRange(getCaretDraft(editor)),
-        CREATED_AT,
-        0,
-      );
-      expect(findDraft(editor)).toBeNull();
-      expect(openExternalEditor).toHaveBeenCalledWith({
-        type: "new",
-        column: CREATED_AT,
-        pos: 0,
-        targetStage: 0,
-      });
-    });
-
     it("keeps an operator the new column has, with its values", () => {
       const { editor, context, read } = setupPill(
         mockFilter("subtotal", "=", "1", "2"),
@@ -353,13 +330,22 @@ describe("draft actions", () => {
   });
 
   describe("editPill", () => {
-    it("opens the external editor for a pill with no parts", () => {
-      const filter = mockSegment("Active users");
+    it("does not edit a pill with no parts and no editor", () => {
+      const { editor, context, openExternalEditor } = setupPill(
+        mockSegment("Active users"),
+      );
+      expect(editPill(context, editor, 0)).toBe(false);
+      expect(findDraft(editor)).toBeNull();
+      expect(openExternalEditor).not.toHaveBeenCalled();
+    });
+
+    it("opens the editor of a pill with no parts", () => {
+      const filter = mockExpression("[Total] > 10");
       const { editor, context, openExternalEditor } = setupPill(filter);
       expect(editPill(context, editor, 0)).toBe(true);
       expect(findDraft(editor)).toBeNull();
       expect(openExternalEditor).toHaveBeenCalledWith({
-        type: "edit",
+        editor: "custom-expression",
         filter,
         pos: 0,
         targetStage: 0,

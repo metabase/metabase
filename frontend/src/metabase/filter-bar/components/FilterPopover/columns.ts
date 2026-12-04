@@ -23,9 +23,10 @@ const toItemRow = <F>(
 
 const toColumnGroup = <F>(
   group: ColumnGroup<F>,
+  groupIndex: number,
   query: string,
 ): SuggestionGroup<DraftPick<F>> | null => {
-  const key = `group:${group.label}`;
+  const key = `group:${group.header?.label ?? groupIndex}`;
   const rows = group.sections.flatMap(
     (section, sectionIndex): SuggestionRow<DraftPick<F>>[] => {
       const sectionKey = `${key}:${sectionIndex}`;
@@ -40,8 +41,7 @@ const toColumnGroup = <F>(
       return items.length > 0 ? [...labels, ...items] : [];
     },
   );
-  const header = { label: group.label, icon: group.icon };
-  return rows.length > 0 ? { key, header, rows } : null;
+  return rows.length > 0 ? { key, header: group.header, rows } : null;
 };
 
 const toBoolOpGroup = <F>(
@@ -82,7 +82,7 @@ export const getColumnSuggestions = <F>(
     groups: [
       ...(boolOp ? [toBoolOpGroup<F>(boolOp)] : []),
       ...groups
-        .map((group) => toColumnGroup(group, query))
+        .map((group, groupIndex) => toColumnGroup(group, groupIndex, query))
         .filter((group) => group !== null),
     ],
     exact: boolOp ? null : findExactColumn(groups, query),

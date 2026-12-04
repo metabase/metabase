@@ -34,8 +34,13 @@ type OpaquePillContent = {
   type: "opaque";
   displayName: string;
   icon: IconName;
+  editor?: string;
 };
-type ExpressionPillContent = { type: "expression"; expression: string };
+type ExpressionPillContent = {
+  type: "expression";
+  expression: string;
+  editor?: string;
+};
 
 export type PillContent =
   | PartsPillContent
@@ -44,7 +49,14 @@ export type PillContent =
 
 export type ColumnItem<F> =
   | { type: "column"; column: FilterColumn; targetStage?: number }
-  | { type: "filter"; filter: F; label: string; icon: IconName };
+  | { type: "filter"; filter: F; label: string; icon: IconName }
+  | {
+      type: "externalEditor";
+      editor: string;
+      label: string;
+      icon: IconName;
+      targetStage?: number;
+    };
 
 export type ColumnSection<F> = {
   label?: string;
@@ -52,22 +64,20 @@ export type ColumnSection<F> = {
 };
 
 export type ColumnGroup<F> = {
-  label: string;
-  icon: IconName;
+  header?: { label: string; icon: IconName };
   sections: readonly ColumnSection<F>[];
 };
 
-export type ExternalEditorProps<F> = (
-  | { type: "edit"; filter: F }
-  | { type: "new"; column: FilterColumn | null }
-) & {
+export type ExternalEditorProps<F> = {
+  editor: string;
+  filter?: F;
   onChange: (filter: F) => void;
   onClose: () => void;
 };
 
 export type FilterBarStageAdapter<F> = {
   columnGroups: () => readonly ColumnGroup<F>[];
-  operators: (column: FilterColumn) => readonly FilterOperatorGroup[] | null;
+  operators: (column: FilterColumn) => readonly FilterOperatorGroup[];
   toFilter: (parts: FilterParts) => F | null;
   toPill: (filter: F) => PillContent;
   formatValues: (parts: FilterParts) => string;

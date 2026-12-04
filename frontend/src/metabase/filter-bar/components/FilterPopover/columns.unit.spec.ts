@@ -14,8 +14,7 @@ const item = (label: string): ColumnItem<string> => ({
 });
 
 const ORDERS: ColumnGroup<string> = {
-  label: "Orders",
-  icon: "table",
+  header: { label: "Orders", icon: "table" },
   sections: [
     { items: [item("ID"), item("Total")] },
     { label: "Dates", items: [item("Created At"), item("Created")] },
@@ -23,8 +22,7 @@ const ORDERS: ColumnGroup<string> = {
 };
 
 const PEOPLE: ColumnGroup<string> = {
-  label: "People",
-  icon: "table",
+  header: { label: "People", icon: "table" },
   sections: [{ items: [item("Name"), item("Email")] }],
 };
 
@@ -91,6 +89,30 @@ describe("getColumnSuggestions", () => {
         value: { type: "boolOp", boolOp: "or" },
       }),
     ]);
+  });
+
+  it("lists a group without a header", () => {
+    const custom: ColumnGroup<string> = {
+      sections: [
+        {
+          items: [
+            {
+              type: "externalEditor",
+              editor: "custom-expression",
+              label: "Custom expression",
+              icon: "function",
+            },
+          ],
+        },
+      ],
+    };
+
+    const {
+      groups: [, group],
+    } = getColumnSuggestions([PEOPLE, custom], "");
+
+    expect(group.header).toBeUndefined();
+    expect(group.rows.map((row) => row.label)).toEqual(["Custom expression"]);
   });
 
   it("finds an exact column match in a later group", () => {

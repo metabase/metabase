@@ -36,10 +36,12 @@ import type {
 import { FilterBar } from "./FilterBar";
 
 const renderMockExternalEditor = ({
+  editor,
   onChange,
   onClose,
 }: ExternalEditorProps<MockFilter>) => (
   <>
+    <span>{`Editor for ${editor}`}</span>
     <button
       type="button"
       onClick={() => onChange({ type: "segment", name: "Big orders" })}
@@ -53,10 +55,30 @@ const renderMockExternalEditor = ({
 );
 
 const ADAPTER: FilterBarAdapter<MockFilter> = {
-  stage: (stage) => ({
-    ...MOCK_ADAPTER.stage(stage),
-    renderExternalEditor: renderMockExternalEditor,
-  }),
+  stage: (stage) => {
+    const mockStage = MOCK_ADAPTER.stage(stage);
+    return {
+      ...mockStage,
+      columnGroups: () => [
+        ...mockStage.columnGroups(),
+        {
+          sections: [
+            {
+              items: [
+                {
+                  type: "externalEditor",
+                  editor: "custom-expression",
+                  label: "Custom expression",
+                  icon: "function",
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      renderExternalEditor: renderMockExternalEditor,
+    };
+  },
 };
 
 type Stages = FilterStages<MockFilter>;
@@ -343,15 +365,17 @@ describe("FilterBar", () => {
   describe("external editor", () => {
     const openExternalEditor = async () => {
       await focusBar();
-      await click(screen.getByText("Created At"));
+      await click(screen.getByText("Custom expression"));
     };
 
-    it("opens in place of the column list for a column without operators", async () => {
+    it("opens the editor of its item in place of the column list", async () => {
       await setup();
 
       await openExternalEditor();
 
-      expect(screen.getByRole("button", { name: "Apply" })).toBeInTheDocument();
+      expect(
+        screen.getByText("Editor for custom-expression"),
+      ).toBeInTheDocument();
       expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     });
 

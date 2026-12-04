@@ -9,10 +9,18 @@ import type {
 } from "metabase/filter-bar";
 import * as Lib from "metabase-lib";
 
-import { FilterPicker } from "../FilterPicker";
+import {
+  ExpressionWidget,
+  ExpressionWidgetHeader,
+} from "../../../components/expressions";
 import { FilterPickerBody } from "../FilterPicker/FilterPickerBody";
 
-import { getColumnGroups, toFilterColumn } from "./columns";
+import {
+  CUSTOM_EXPRESSION_EDITOR_KEY,
+  FILTER_PICKER_EDITOR_KEY,
+  getColumnGroups,
+  toFilterColumn,
+} from "./columns";
 import { buildFilterClause, findOperator, getOperators } from "./operators";
 import { toFilterClause } from "./query-to-stages";
 
@@ -79,38 +87,58 @@ const toPill = (
     return { type: "opaque", displayName, icon: "segment" };
   }
   const parts = toParts(query, stageIndex, filter);
-  return parts
-    ? { type: "parts", parts }
-    : { type: "opaque", displayName, icon: "filter" };
+  if (parts) {
+    return { type: "parts", parts };
+  }
+  return Lib.isStandardFilter(query, stageIndex, filter)
+    ? {
+        type: "opaque",
+        displayName,
+        icon: "filter",
+        editor: FILTER_PICKER_EDITOR_KEY,
+      }
+    : {
+        type: "opaque",
+        displayName,
+        icon: "function",
+        editor: CUSTOM_EXPRESSION_EDITOR_KEY,
+      };
 };
 
 const renderExternalEditor = (
   query: Lib.Query,
   stageIndex: number,
-  { onChange, onClose, ...props }: ExternalEditorProps<Lib.FilterClause>,
+  { editor, filter, onChange, onClose }: ExternalEditorProps<Lib.FilterClause>,
 ) => {
   const handleChange = (filter: Lib.Filterable) =>
     onChange(toFilterClause(query, stageIndex, filter));
-  if (props.type === "new" && props.column) {
-    const { value: column } = props.column;
-    return Lib.isColumnMetadata(column) ? (
-      <FilterPickerBody
+  return match(editor)
+    .with(CUSTOM_EXPRESSION_EDITOR_KEY, () => (
+      <ExpressionWidget
         query={query}
         stageIndex={stageIndex}
-        column={column}
-        onChange={handleChange}
+        availableColumns={Lib.expressionableColumns(query, stageIndex)}
+        clause={filter}
+        expressionMode="filter"
+        header={<ExpressionWidgetHeader onBack={onClose} />}
+        onChangeClause={(_name, clause) => handleChange(clause)}
+        onClose={onClose}
       />
-    ) : null;
-  }
-  return (
-    <FilterPicker
-      query={query}
-      stageIndex={stageIndex}
-      filter={props.type === "edit" ? props.filter : undefined}
-      onSelect={handleChange}
-      onClose={onClose}
-    />
-  );
+    ))
+    .with(FILTER_PICKER_EDITOR_KEY, () => {
+      const column =
+        filter && Lib.filterParts(query, stageIndex, filter)?.column;
+      return column ? (
+        <FilterPickerBody
+          query={query}
+          stageIndex={stageIndex}
+          column={column}
+          filter={filter}
+          onChange={handleChange}
+        />
+      ) : null;
+    })
+    .otherwise(() => null);
 };
 
 export const createQueryAdapter = (
@@ -121,7 +149,7 @@ export const createQueryAdapter = (
     stage: (stageIndex) => ({
       columnGroups: () => getColumnGroups(query, stageIndex),
       operators: ({ value: column }) =>
-        Lib.isColumnMetadata(column) ? getOperators(column) : null,
+        Lib.isColumnMetadata(column) ? getOperators(column) : [],
       toFilter: (parts) => toFilter(query, stageIndex, parts),
       toPill: (filter) => toPill(query, stageIndex, filter),
       formatValues: ({ values }) => values.map(String).join(", "),

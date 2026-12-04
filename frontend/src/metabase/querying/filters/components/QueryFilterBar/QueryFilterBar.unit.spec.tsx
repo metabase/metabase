@@ -10,7 +10,13 @@ import {
   typeText,
 } from "__support__/filter-bar";
 import { setupDatabaseEndpoints } from "__support__/server-mocks";
-import { act, renderWithProviders, screen, within } from "__support__/ui";
+import {
+  act,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
@@ -147,6 +153,25 @@ describe("QueryFilterBar", () => {
 
     expect(screen.getByText("Gi")).toBeInTheDocument();
     expect(screen.queryByText("Ba")).not.toBeInTheDocument();
+  });
+
+  it("adds a filter from the custom expression editor", async () => {
+    const { getNewQuery } = await setup();
+    await focusBar();
+
+    await userEvent.click(screen.getByText("Custom expression"));
+    const input = await screen.findByTestId("custom-expression-query-editor");
+    await waitFor(() => expect(input).toHaveProperty("readOnly", false));
+    await userEvent.type(input, "[[Total] > [[Discount]");
+    await userEvent.tab();
+    const button = screen.getByRole("button", { name: "Done" });
+    await waitFor(() => expect(button).toBeEnabled());
+    await userEvent.click(button);
+
+    const [filter] = Lib.filters(getNewQuery(), 0);
+    expect(Lib.displayInfo(getNewQuery(), 0, filter).displayName).toBe(
+      "Total is greater than Discount",
+    );
   });
 
   it("shows the filters of a query changed outside the bar", async () => {

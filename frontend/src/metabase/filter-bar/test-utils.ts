@@ -137,7 +137,7 @@ const TEXT_OPERATORS: FilterOperatorGroup[] = [
 
 type MockColumn = {
   column: FilterColumn;
-  operators: FilterOperatorGroup[] | null;
+  operators: FilterOperatorGroup[];
   stage: number;
 };
 
@@ -164,7 +164,7 @@ const MOCK_COLUMNS: MockColumn[] = [
   },
   {
     column: { value: "created-at", label: "Created At", icon: "calendar" },
-    operators: null,
+    operators: [],
     stage: 0,
   },
   {
@@ -184,7 +184,11 @@ const toMockPill = (filter: MockFilter): PillContent => {
     return { type: "opaque", displayName: filter.name, icon: "segment" };
   }
   if (filter.type === "expression") {
-    return { type: "expression", expression: filter.expression };
+    return {
+      type: "expression",
+      expression: filter.expression,
+      editor: "custom-expression",
+    };
   }
   const mockColumn = findColumn(filter.column);
   const operator = mockColumn?.operators
@@ -204,8 +208,7 @@ const formatMockValues = ({ values }: FilterParts): string =>
 
 const getMockColumnGroups = (stage: number): ColumnGroup<MockFilter>[] => [
   {
-    label: "Orders",
-    icon: "table",
+    header: { label: "Orders", icon: "table" },
     sections: [
       {
         items:
@@ -226,8 +229,7 @@ const getMockColumnGroups = (stage: number): ColumnGroup<MockFilter>[] => [
     ],
   },
   {
-    label: "Summaries",
-    icon: "sum",
+    header: { label: "Summaries", icon: "sum" },
     sections: [
       {
         items: MOCK_COLUMNS.filter(
@@ -245,7 +247,7 @@ const getMockColumnGroups = (stage: number): ColumnGroup<MockFilter>[] => [
 export const MOCK_ADAPTER: FilterBarAdapter<MockFilter> = {
   stage: (stage) => ({
     columnGroups: () => getMockColumnGroups(stage),
-    operators: (column) => findColumn(column.value)?.operators ?? null,
+    operators: (column) => findColumn(column.value)?.operators ?? [],
     toFilter: ({ column, operator, values }) => ({
       type: "column",
       column: String(column.value),

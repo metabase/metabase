@@ -90,18 +90,13 @@ export const commitDraft = <F>(
 };
 
 export const pickColumn = <F>(
-  { getAdapter, openExternalEditor }: ExtensionContext<F>,
+  { getAdapter }: ExtensionContext<F>,
   editor: Editor,
   range: Range,
   column: FilterColumn,
   targetStage: number,
 ) => {
   const operators = getAdapter().stage(targetStage).operators(column);
-  if (operators === null) {
-    editor.commands.deleteRange(range);
-    openExternalEditor({ type: "new", column, pos: range.from, targetStage });
-    return;
-  }
   const columnPart: ColumnPart = { type: "column", column, targetStage };
   const draft = findDraftStartingAt(editor.state.doc, range.from);
   const parts = draft ? readDraft(draft) : null;
@@ -123,6 +118,21 @@ export const pickColumn = <F>(
     },
     keepsOperator ? "value" : "operator",
   );
+};
+
+export const pickExternalEditor = <F>(
+  { openExternalEditor }: ExtensionContext<F>,
+  editor: Editor,
+  range: Range,
+  externalEditor: string,
+  targetStage: number,
+) => {
+  editor.commands.deleteRange(range);
+  openExternalEditor({
+    editor: externalEditor,
+    pos: range.from,
+    targetStage,
+  });
 };
 
 export const pickOperator = <F>(
@@ -170,8 +180,12 @@ export const editPill = <F>(
   }
   const targetStage = getStageAt(editor.state.doc, pos);
   if (token.content.type !== "parts") {
+    const externalEditor = token.content.editor;
+    if (!externalEditor) {
+      return false;
+    }
     openExternalEditor({
-      type: "edit",
+      editor: externalEditor,
       filter: token.filter,
       pos,
       targetStage,

@@ -5,7 +5,12 @@ import { match } from "ts-pattern";
 import { insertBoolOp } from "../../commands";
 import { getStageAt } from "../../document";
 import type { ExtensionContext } from "../../extensions";
-import { commitFilter, pickColumn, pickOperator } from "../actions";
+import {
+  commitFilter,
+  pickColumn,
+  pickExternalEditor,
+  pickOperator,
+} from "../actions";
 import { findPartStep } from "../read";
 import type { DraftPick } from "../types";
 
@@ -27,6 +32,17 @@ export const createDraftSuggestion = <F>(context: ExtensionContext<F>) => {
       )
       .with({ type: "filter" }, ({ filter }) =>
         commitFilter(context, editor, range, filter, stage),
+      )
+      .with(
+        { type: "externalEditor" },
+        ({ editor: externalEditor, targetStage }) =>
+          pickExternalEditor(
+            context,
+            editor,
+            range,
+            externalEditor,
+            targetStage ?? stage,
+          ),
       )
       .with({ type: "operator" }, ({ operator }) =>
         pickOperator(context, editor, range, operator),

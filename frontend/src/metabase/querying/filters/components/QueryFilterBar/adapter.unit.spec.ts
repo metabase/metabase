@@ -2,6 +2,7 @@ import * as Lib from "metabase-lib";
 import { columnFinder } from "metabase-lib/test-helpers";
 
 import {
+  createQuery,
   createQueryWithNumberFilter,
   createQueryWithStringFilter,
   createSummarizedQuery,
@@ -63,6 +64,26 @@ describe("QueryFilterBar adapter", () => {
       expect(createQueryAdapter(query).stage(0).toPill(filter).type).toBe(type);
     },
   );
+
+  it("shows a custom expression filter as opaque with the function icon", () => {
+    const query = createQuery();
+    const findColumn = columnFinder(query, Lib.filterableColumns(query, 0));
+    const filter = toFilterClause(
+      query,
+      0,
+      Lib.expressionClause(">", [
+        findColumn("ORDERS", "TOTAL"),
+        findColumn("ORDERS", "DISCOUNT"),
+      ]),
+    );
+
+    expect(createQueryAdapter(query).stage(0).toPill(filter)).toEqual({
+      type: "opaque",
+      displayName: "Total is greater than Discount",
+      icon: "function",
+      editor: "custom-expression",
+    });
+  });
 
   it("puts summary filters into a new stage and drops it when empty", () => {
     const query = createSummarizedQuery();

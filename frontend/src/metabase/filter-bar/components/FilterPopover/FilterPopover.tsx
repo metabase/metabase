@@ -57,7 +57,7 @@ const getDraftListView = <F,>(
       { step: "operator", column: P.nonNullable },
       ({ column: { column, targetStage } }): DraftListView<F> =>
         getOperatorSuggestions(
-          adapter.stage(targetStage).operators(column) ?? [],
+          adapter.stage(targetStage).operators(column),
           query,
         ),
     )
