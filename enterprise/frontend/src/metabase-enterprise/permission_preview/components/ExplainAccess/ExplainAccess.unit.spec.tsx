@@ -699,7 +699,7 @@ describe("ExplainAccess", () => {
     expect(screen.getByText("Orders by month")).toBeInTheDocument();
   });
 
-  it("expands dashboard downloads into each question and the tables it reads, marking access as undetermined", async () => {
+  it("shows Can't tell on a dashboard's downloads when Run can't tell, and expands them into each question and the tables it reads", async () => {
     const people = createTable({
       "table-id": 2,
       name: "People",
@@ -740,7 +740,13 @@ describe("ExplainAccess", () => {
     const results = await screen.findByRole("button", {
       name: /Query builder results · 2$/,
     });
-    expect(screen.getByText("Varies by question")).toBeInTheDocument();
+    expect(screen.getByText("Can't tell")).toBeInTheDocument();
+    expect(screen.queryByText("Varies by question")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Download access depends on whether they can see the results.",
+      ),
+    ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /SQL results/ }),
     ).not.toBeInTheDocument();
@@ -760,6 +766,42 @@ describe("ExplainAccess", () => {
     ).toBeInTheDocument();
     expect(
       screen.queryByText("They can't download these results."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("guard: shows No downloads, not Can't tell, when Run can't tell but every question's level is No", async () => {
+    setup({
+      item: "dashboard/3",
+      answers: {
+        "dashboard/query": withTables(
+          {
+            tables: [createTable()],
+            downloads: {
+              cards: [
+                {
+                  "card-id": 12,
+                  name: "Orders over time",
+                  value: "no",
+                  "table-ids": [1],
+                },
+              ],
+              databases: [],
+            },
+          },
+          { decision: "undecided" },
+        ),
+      },
+    });
+
+    expect(
+      await screen.findByRole("button", { name: /Query builder results · 1$/ }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("No downloads")).toBeInTheDocument();
+    expect(screen.queryByText("Can't tell")).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        "Download access depends on whether they can see the results.",
+      ),
     ).not.toBeInTheDocument();
   });
 
