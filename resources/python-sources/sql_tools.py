@@ -449,16 +449,6 @@ def add_into_clause(sql: str, table_name: str, dialect: str = None) -> str:
     return ast.sql(dialect=dialect)
 
 
-def _parse_one_nonempty(sql, dialect):
-    """`sqlglot.parse_one` of `sql` with its empty statements dropped (stray semicolons, and the comments the parser
-    attaches to a semicolon): the one statement, or a Block of the statements when several are left. Raises
-    `ParseError` when none is left."""
-    stmts = _nonempty_statements(sqlglot.parse(sql, read=dialect))
-    if not stmts:
-        raise ParseError(f"No expression was parsed from '{sql}'")
-    return exp.Block(expressions=stmts) if len(stmts) > 1 else stmts[0]
-
-
 def add_insert_clause(sql: str, table_name: str, dialect: str = None) -> str:
     """
     Make an INSERT INTO statement that inserts the result of a SELECT statement into a table.
