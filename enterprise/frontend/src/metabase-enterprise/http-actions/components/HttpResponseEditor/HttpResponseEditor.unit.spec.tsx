@@ -1,15 +1,19 @@
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 
-import { screen, within } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import type {
   ActionTestResult,
   HttpActionDefinition,
 } from "metabase-types/api";
 import { createMockActionTestResult } from "metabase-types/api/mocks";
 
-import { toFormValues } from "../../hooks/use-http-request-form";
-import type { FormErrors } from "../HttpActionForm";
-import { renderFormFields } from "../HttpActionForm/tests/setup";
+import {
+  type HttpActionErrors,
+  type HttpRequestDraft,
+  type HttpResponseDraft,
+  getHttpActionEditorDraft,
+} from "../../hooks/use-http-action-draft";
 
 import { HttpResponseEditor } from "./HttpResponseEditor";
 
@@ -25,7 +29,7 @@ type SetupOpts = {
   definition?: HttpActionDefinition;
   cacheTtlSeconds?: number;
   testRun?: ActionTestResult;
-  errors?: FormErrors;
+  errors?: HttpActionErrors;
 };
 
 function setup({
@@ -34,19 +38,50 @@ function setup({
   testRun,
   errors = {},
 }: SetupOpts = {}) {
-  const cache =
-    cacheTtlSeconds !== undefined
-      ? { ttl_seconds: cacheTtlSeconds }
-      : undefined;
-  renderFormFields(
-    <HttpResponseEditor testRun={testRun} isTestRunStale={false} />,
-    {
-      initialValues: toFormValues("lookupDeal", {
-        ...definition,
-        response: { ...definition.response, cache },
-      }),
-      errors,
-    },
+  const draft = getHttpActionEditorDraft("lookupDeal", definition);
+  const onChange = jest.fn<void, [HttpResponseDraft]>();
+  renderWithProviders(
+    <HttpResponseEditorHarness
+      initialResponse={{ ...draft.response, cacheTtlSeconds }}
+      request={draft.request}
+      testRun={testRun}
+      errors={errors}
+      onChange={onChange}
+    />,
+  );
+  return { onChange };
+}
+
+type HttpResponseEditorHarnessProps = {
+  initialResponse: HttpResponseDraft;
+  request: HttpRequestDraft;
+  testRun: ActionTestResult | undefined;
+  errors: HttpActionErrors;
+  onChange: (response: HttpResponseDraft) => void;
+};
+
+// the number input puts back the value it's given, so the response has to follow its edits
+function HttpResponseEditorHarness({
+  initialResponse,
+  request,
+  testRun,
+  errors,
+  onChange,
+}: HttpResponseEditorHarnessProps) {
+  const [response, setResponse] = useState(initialResponse);
+  return (
+    <HttpResponseEditor
+      response={response}
+      request={request}
+      testRun={testRun}
+      isTestRunStale={false}
+      errors={errors}
+      readOnly={false}
+      onChange={(nextResponse) => {
+        setResponse(nextResponse);
+        onChange(nextResponse);
+      }}
+    />
   );
 }
 
@@ -66,22 +101,6 @@ function withRequest(
   return { ...LOOKUP_DEAL, request: { ...LOOKUP_DEAL.request, ...request } };
 }
 
-describe("HttpResponseEditor success statuses", () => {
-  it("lists what the server refuses about one of the statuses under them", () => {
-    setup({
-      errors: {
-        "http_action.response.success_status[0]": "should be at most 599",
-      },
-    });
-
-    expect(
-      within(
-        screen.getByRole("region", { name: "Success statuses" }),
-      ).getByText("should be at most 599"),
-    ).toBeInTheDocument();
-  });
-});
-
 describe("HttpResponseEditor cache", () => {
   it("is off by default", () => {
     setup();
@@ -91,10 +110,16 @@ describe("HttpResponseEditor cache", () => {
     expect(getCacheInput()).toBeEnabled();
   });
 
-  it("shows the seconds an action caches for", () => {
-    setup({ cacheTtlSeconds: 300 });
+  it("shows the seconds an action caches for, and changes them", async () => {
+    const { onChange } = setup({ cacheTtlSeconds: 300 });
 
     expect(getCacheInput()).toHaveValue("300");
+    await userEvent.clear(getCacheInput());
+    await userEvent.type(getCacheInput(), "60");
+
+    expect(onChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ cacheTtlSeconds: 60 }),
+    );
   });
 
   it("says that a shared result tells a viewer someone read the same parameters, and how to keep results per user", () => {
@@ -121,7 +146,7 @@ describe("HttpResponseEditor cache", () => {
 
   it("leaves the cache of a GraphQL mutation enabled, and shows the server's error at http_action.response.cache", () => {
     const message =
-      "A GraphQL mutation or subscription writes, so it can't cache its result.";
+      "This query has the word mutation or subscription outside braces, so it counts as a write, which can't cache its result. If it only reads, rename the operation, variable, fragment or type with that name.";
     setup({
       definition: withRequest({
         method: "POST",

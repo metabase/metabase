@@ -50,7 +50,7 @@
                                    (when-not (mr/validate ::lib.schema.parameter/parameter.value value)
                                      [id (tru "This value must be a string, a number, a boolean, null or a list of them.")])))
                            request-parameters))]
-    (let [message (tru "The parameters are invalid: {0}" (actions.http-action/errors-summary errors))]
+    (let [message (tru "The parameters are invalid: {0}" (actions.http/errors-summary errors))]
       ;; the message in the data too, since the API's error handling sends only the `:errors` of an error that has them
       (throw (ex-info message {:status-code 400 :error-code "invalid-parameters" :message message :errors errors})))))
 
@@ -58,7 +58,8 @@
   [:map {:closed true}
    [:context             {:optional true} [:maybe :keyword]]
    [:dashboard-id        {:optional true} [:maybe ms/PositiveInt]]
-   ;; any keyword: the HTTP branch refuses a grant no endpoint gives, as production doesn't check this schema
+   ;; any keyword, so that a grant no endpoint gives is refused by the HTTP branch rather than by this schema, which
+   ;; production doesn't check
    [:http-grant          {:optional true} [:maybe :keyword]]
    [:data-app            {:optional true} [:maybe [:map
                                                    [:id        {:optional true} ms/PositiveInt]
