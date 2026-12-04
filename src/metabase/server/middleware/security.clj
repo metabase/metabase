@@ -672,7 +672,8 @@
   data-app iframe: `'self'` when same-origin, the site URL when served from the isolated origin."
   [request]
   (cond
-    ;; Before the broader `embed?`, which `/embed/...` also matches: only the Preview access page frames it.
+    ;; Before the broader `embed?`, which `/embed/...` also matches: only pages of this origin may frame it (the
+    ;; Preview access page does).
     (request/permission-preview-content? request)
     :self
 
