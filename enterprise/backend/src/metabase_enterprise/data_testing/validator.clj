@@ -18,11 +18,11 @@
   The parser reports the table an INSERT, UPDATE or DELETE writes among the tables a query reads, so both guards cover
   the tables a subject modifies.
 
-  Both guards and the swap find tables by the SQL parser's reading, so SQL of the query under test or of an
-  expectation is refused before them for text that the parser does not read as the database does. First, a comment
-  form the database reads differently ([[check-comments]]). Then, once the SQL has parsed, a statement the parser
-  keeps as text and reports no table for, such as `CALL` or MySQL's `REPLACE INTO` ([[check-statements]]). A table
-  named in such text would be neither replaced nor seen by a guard.
+  Both guards and the swap find tables by the SQL parser's reading. SQL of the query under test or of an expectation
+  is refused before them when it holds one of two kinds of text that the parser reads differently from some
+  database: a comment form ([[check-comments]]), and, once the SQL has parsed, a statement the parser keeps as text
+  and reports no table for, such as `CALL` or MySQL's `REPLACE INTO` ([[check-statements]]). A table named in such
+  text would be neither replaced nor seen by a guard.
 
   An input's SQL reads real tables, so no guard covers it and nothing in it is replaced. It is checked in one order:
   it must parse, and then it must hold no statement the parser keeps as text ([[check-statements]]). Its comments

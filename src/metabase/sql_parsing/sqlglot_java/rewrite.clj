@@ -585,10 +585,9 @@
   - An unquoted table name that the dialect reserves is quoted where it becomes an alias or loses its schema, in the
     case the database folds it to.
   - A replaced reference that has no alias and is not in FROM or a JOIN, such as the table an INSERT, UPDATE or
-    DELETE writes, is given no alias: not every dialect takes one there. Its table name becomes a renamed one in its
-    statement: no reference without an alias to a replaced table of that name takes an alias there, and each column
-    qualifier that names such a table becomes the replacement's name. A renamed name is in no alias, so a reserved
-    one is not quoted.
+    DELETE writes, becomes the replacement's name with no alias, since not every dialect takes one there. Its table
+    name is then called renamed. In that statement, no other unaliased reference to a table of that name takes an
+    alias, and each column qualifier that names it becomes the replacement's name, unquoted even for a reserved word.
 
   A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
   A renamed name there becomes the replacement's name, as a column qualifier does.

@@ -289,7 +289,7 @@
   wrote it."
   [labels :- ::labels
    thunk  :- ifn?]
-  ;; The query names only the inputs' temp tables, which hold the test's fixture data.
+  ;; The query names only the inputs' temp tables, as the parser read it.
   (try
     (thunk)
     (catch Exception e

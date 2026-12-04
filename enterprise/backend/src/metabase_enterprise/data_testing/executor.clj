@@ -1,12 +1,11 @@
 (ns metabase-enterprise.data-testing.executor
   "The one place warehouse I/O lives. Given a single test-run connection (from
   `driver/do-with-test-connection`), it creates temp tables from compiled queries, drops them, runs
-  the statement of a subject that writes, and runs read-back queries. It knows nothing about tests, expectations, or judgment — it takes
-  compiled queries and table names and talks to the connection.
+  the statement of a subject that writes, and runs read-back queries. It knows nothing about tests, expectations,
+  or judgment — it takes compiled queries and table names and talks to the connection.
 
   Kept separate from the runner (orchestration) and the compiler (pure SQL) so the module's I/O is
-  in one auditable namespace. No plan object is marshaled between stages — callers pass ordinary
-  arguments (driver, conn, compiled-query, table name)."
+  in one auditable namespace."
   (:require
    [metabase-enterprise.data-testing.compile :as data-testing.compile]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
@@ -34,8 +33,8 @@
       (log/warnf "Failed to drop data test temp table %s: %s" table (ex-message e)))))
 
 (mu/defn execute!
-  "Run the compiled statement `query` on `conn`, discarding any rows it returns. A JDBC driver may refuse a statement
-  that returns rows, as Postgres's does."
+  "Run the compiled statement `query` on `conn`. Returns nil. On Postgres a statement that returns rows throws; a
+  driver that accepts one discards its rows."
   [driver :- :keyword
    conn   :- ::data-testing.schema/connection
    query  :- ::data-testing.compile/compiled-query]
