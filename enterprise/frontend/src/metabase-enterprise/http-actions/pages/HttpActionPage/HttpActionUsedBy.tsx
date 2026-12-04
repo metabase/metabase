@@ -16,7 +16,7 @@ export function HttpActionUsedBy({ apps }: HttpActionUsedByProps) {
       <Stack gap="xs">
         <Title order={4}>{t`Used by`}</Title>
         <Text c="text-secondary">
-          {t`The data apps that list the action in their allowed actions, which are the only ones that can run it.`}
+          {t`The data apps that list the action in their allowed actions can run it. Any app's dev preview can run it too, with an admin's API key.`}
         </Text>
       </Stack>
       {apps.length > 0 ? (
