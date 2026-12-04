@@ -9,6 +9,14 @@ import type {
 } from "../use-action/types";
 
 /**
+ * Whether `useActionInfiniteQuery` reads every page by itself, and how many
+ * pages at most.
+ *
+ * @category useActionInfiniteQuery
+ */
+export type FetchAllPagesOption = boolean | { pageLimit: number };
+
+/**
  * @category useActionInfiniteQuery
  */
 export type UseActionInfiniteQueryOptions<
@@ -29,6 +37,19 @@ export type UseActionInfiniteQueryOptions<
    * parameters from another read. Defaults to `true`.
    */
   enabled?: boolean;
+  /**
+   * Reads each next page as soon as the one before it arrives, until there is
+   * no next page, for a list the app shows whole. Reading stops at a page that
+   * fails, which it doesn't read again by itself, and once `pages` holds
+   * `pageLimit` pages (20 for `true`), with `hasNextPage` still `true`.
+   * `fetchNextPage` goes on from there: it reads a failed page again, and
+   * reading goes on once that page arrives, while past the limit it reads one
+   * page per call. It waits while `refetch` runs; once `refetch` has read the
+   * pages it held again, reading goes on past them. When `params` change, it
+   * starts again from the first page. A `pageLimit` that isn't a whole number
+   * of at least 1 throws. Defaults to `false`.
+   */
+  fetchAllPages?: FetchAllPagesOption;
 };
 
 /**
@@ -41,12 +62,19 @@ export type UseActionInfiniteQueryResult<
 > = {
   /** Each page's result, in order, up to the first page that hasn't arrived. */
   pages: HttpActionResult<TDefinition["result"]>[];
-  /** `true` when `getNextParams` gives parameters for a page after `pages`. */
+  /**
+   * `true` when `fetchNextPage` has a page to read: a page that failed after
+   * the first page arrived, or the page after `pages`, for which
+   * `getNextParams` gives parameters other than those of a page in `pages`.
+   * The same parameters give the same page, so a list ends at a page that
+   * repeats.
+   */
   hasNextPage: boolean;
   /**
-   * Reads the next page. While it loads, another call joins it, and after it
-   * failed, a call reads it again. It does nothing without a next page, or
-   * while `refetch` reads the pages again.
+   * Reads the next page, or reads a page that failed again, even one that
+   * still shows an earlier result. While a page loads, another call joins it.
+   * It does nothing without a next page, or while `refetch` reads the pages
+   * again.
    */
   fetchNextPage: () => Promise<void>;
   /** `true` while enabled and neither the first page nor an error has arrived. */
@@ -55,7 +83,8 @@ export type UseActionInfiniteQueryResult<
   isFetching: boolean;
   /**
    * The error of the first page whose last read failed, or `null`. The pages
-   * before it stay in `pages`.
+   * before it stay in `pages`, and so does its own earlier result, if it had
+   * one.
    */
   error: ActionExecuteError | null;
   /**
@@ -68,9 +97,9 @@ export type UseActionInfiniteQueryResult<
   /**
    * Reads every page again, in order and without the results kept in this
    * app session, each with the parameters `getNextParams` gives for the page
-   * read before it. It stops at a page that fails, or that has no next page.
-   * The server may still answer with the results it stored, unless `fresh` is
-   * set.
+   * read before it. It stops at a page that fails, that has no next page, or
+   * whose next page repeats one it read. The server may still answer with the
+   * results it stored, unless `fresh` is set.
    */
   refetch: (options?: RefetchActionQueryOptions) => Promise<void>;
 };

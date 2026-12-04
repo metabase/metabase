@@ -125,6 +125,31 @@ export function useEnabledOption(enabled: boolean) {
   });
 }
 
+export function useFetchAllPagesOption() {
+  useActionInfiniteQuery(LINEAR_PROJECTS, {
+    params: { first: 50 },
+    getNextParams: () => null,
+    fetchAllPages: true,
+  });
+  useActionInfiniteQuery(LINEAR_PROJECTS, {
+    params: { first: 50 },
+    getNextParams: () => null,
+    fetchAllPages: { pageLimit: 5 },
+  });
+  useActionInfiniteQuery(LINEAR_PROJECTS, {
+    params: { first: 50 },
+    getNextParams: () => null,
+    // @ts-expect-error `fetchAllPages` is a boolean or `{ pageLimit }`
+    fetchAllPages: 3,
+  });
+  useActionInfiniteQuery(LINEAR_PROJECTS, {
+    params: { first: 50 },
+    getNextParams: () => null,
+    // @ts-expect-error the page limit is `pageLimit`
+    fetchAllPages: { maxPages: 5 },
+  });
+}
+
 export function useUncachedPages() {
   // @ts-expect-error a read takes only a schema entry with a cache; `useAction` runs the others
   return useActionInfiniteQuery(REQUEST_DISCOUNT, {
