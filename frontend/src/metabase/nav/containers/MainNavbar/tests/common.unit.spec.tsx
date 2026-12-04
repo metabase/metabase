@@ -16,6 +16,7 @@ import {
   createMockCollection,
   createMockDashboard,
   createMockModelResult,
+  createMockProductAnalysis,
   createMockUser,
 } from "metabase-types/api/mocks";
 
@@ -320,6 +321,26 @@ describe("nav > containers > MainNavbar", () => {
         "aria-selected",
         "false",
       );
+    });
+
+    it("should highlight the collection of a product analysis", async () => {
+      const card = createMockCard({
+        id: 7,
+        name: "Weekly habit",
+        type: "product-analysis",
+        product_analysis: createMockProductAnalysis(),
+        collection_id: TEST_COLLECTION.id,
+      });
+
+      await setup({
+        openQuestionCard: card,
+        route: "/product-analysis/:cardId",
+        pathname: "/product-analysis/7-weekly-habit",
+      });
+
+      expect(
+        await screen.findByRole("treeitem", { name: /Test collection/i }),
+      ).toHaveAttribute("aria-selected", "true");
     });
 
     it("should highlight root if selected", async () => {

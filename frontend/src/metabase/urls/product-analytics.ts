@@ -1,5 +1,7 @@
 import type { CardId, ProductAnalyticsKind, TableId } from "metabase-types/api";
 
+export const PRODUCT_ANALYSIS_ROOT_URL = "/product-analysis";
+
 export function newProductAnalysis(
   kind: ProductAnalyticsKind,
   tableId?: TableId,
@@ -8,9 +10,9 @@ export function newProductAnalysis(
   if (tableId !== undefined) {
     params.set("table", String(tableId));
   }
-  return `/product-analysis/new?${params.toString()}`;
+  return `${PRODUCT_ANALYSIS_ROOT_URL}/new?${params.toString()}`;
 }
 
 export function productAnalysis(cardId: CardId): string {
-  return `/product-analysis/${cardId}`;
+  return `${PRODUCT_ANALYSIS_ROOT_URL}/${cardId}`;
 }

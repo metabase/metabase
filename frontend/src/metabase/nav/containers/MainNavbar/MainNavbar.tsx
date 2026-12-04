@@ -24,6 +24,7 @@ import {
   isCollectionPath,
   isMetricPath,
   isModelPath,
+  isProductAnalysisPath,
   isQuestionPath,
 } from "./getSelectedItems";
 import type {
@@ -146,9 +147,11 @@ function maybeGetQuestionId(
   { location, params }: MainNavbarOwnProps,
 ) {
   const { pathname } = location;
+  const usesCardIdParam =
+    isMetricPath(pathname) || isProductAnalysisPath(pathname);
   const canFetchCard =
-    isQuestionPath(pathname) || isModelPath(pathname) || isMetricPath(pathname);
-  const cardId = isMetricPath(pathname) ? params.cardId : params.slug;
+    isQuestionPath(pathname) || isModelPath(pathname) || usesCardIdParam;
+  const cardId = usesCardIdParam ? params.cardId : params.slug;
   return canFetchCard ? Urls.extractEntityId(cardId) : null;
 }
 
