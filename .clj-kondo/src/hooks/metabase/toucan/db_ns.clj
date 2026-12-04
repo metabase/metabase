@@ -294,7 +294,7 @@
     (lint-foreign-model-write! (modules/config input) ns node))
   input)
 
-(defn lint-public-defn!
+(defn lint-public-defn
   "Register a `:metabase/db-public-fn-uses-mu-defn` finding for a public `defn` in a `<module>.db` namespace. Public
   functions there use `mu/defn`, so their arguments have schemas to check."
   [{:keys [node ns filename] :as input}]

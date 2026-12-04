@@ -233,10 +233,10 @@
                                         :ignores    (atom nil)
                                         :findings   (atom [])
                                         :namespaces (atom {})}]
-    (toucan.db-ns/lint-public-defn! {:node     (hooks/parse-string (pr-str form))
-                                     :ns       ns-sym
-                                     :filename (or filename "src/metabase/foo/db.clj")
-                                     :config   {:metabase/modules nil}})
+    (toucan.db-ns/lint-public-defn {:node     (hooks/parse-string (pr-str form))
+                                    :ns       ns-sym
+                                    :filename (or filename "src/metabase/foo/db.clj")
+                                    :config   {:metabase/modules nil}})
     @(:findings clj-kondo.impl.utils/*ctx*)))
 
 (deftest ^:parallel db-public-fn-uses-mu-defn-test

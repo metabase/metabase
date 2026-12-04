@@ -55,7 +55,7 @@
 (defn lint-defn [x]
   (non-thread-safe-form-should-end-with-exclamation x)
   (hooks.clojure.core.def/lint-def* x)
-  (hooks.metabase.toucan.db-ns/lint-public-defn! x)
+  (hooks.metabase.toucan.db-ns/lint-public-defn x)
   x)
 
 (comment
