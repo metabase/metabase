@@ -5,7 +5,7 @@
    [metabase.formatter.core :as formatter]
    [metabase.test :as mt])
   (:import
-   [java.math BigDecimal BigInteger]))
+   (java.math BigDecimal BigInteger)))
 
 (set! *warn-on-reflection* true)
 

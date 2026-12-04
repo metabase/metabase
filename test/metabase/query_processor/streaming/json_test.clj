@@ -8,7 +8,7 @@
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr])
   (:import
-   [java.io ByteArrayOutputStream OutputStream]))
+   (java.io ByteArrayOutputStream OutputStream)))
 
 (set! *warn-on-reflection* true)
 
