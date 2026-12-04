@@ -132,9 +132,10 @@
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,
   including one that could not be evaluated, which comes back as that expectation's own `:error`.
 
-  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the
-  `:error-code` naming which refusal it was, including the 403 for a user whose connection to the database is
-  impersonated; a missing test (404), missing read or run permission (403) or missing feature (402) carries none."
+  A 422 whose `:error-code` ends in `setup-failed` or `query-failed` means the run started and failed: it is recorded
+  in the run history with the status `error`. Any other 4xx status means the run was refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was,
+  including the 403 for a user whose connection to the database is impersonated; a missing test (404), missing read
+  or run permission (403) or missing feature (402) carries none."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [action-test (api/read-check :model/ActionTest id)

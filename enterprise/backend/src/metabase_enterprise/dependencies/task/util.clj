@@ -139,13 +139,14 @@
   [:enum :worked :idle :disabled])
 
 (mu/defn run-batch-in-place! :- ::batch-outcome
-  "Run a batch of `job` now on [[deps.settings/dependency-job-threads]] threads, under the lock its scheduled runs
-  take."
-  [job :- Job]
+  "Run a batch of `job` with `opts` now on [[deps.settings/dependency-job-threads]] threads, under the lock its
+  scheduled runs take."
+  [job  :- Job
+   opts :- ::dependencies.schema/job-opts]
   (if (enabled? job)
     ;; a caller's metadata provider cache would still hold entities as they were before an earlier batch rewrote them
     (if (some? (lib-be/with-existing-metadata-provider-cache nil
-                 (run-batch-locked! job {:threads (deps.settings/dependency-job-threads)})))
+                 (run-batch-locked! job (merge {:threads (deps.settings/dependency-job-threads)} opts))))
       :worked
       :idle)
     :disabled))

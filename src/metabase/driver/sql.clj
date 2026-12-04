@@ -335,8 +335,8 @@
              :unparseable   (tru "Unable to parse native query. There might be something wrong with your query.")
              :unvalidatable (tru "Unable to validate this native query on an impersonated database. Reduce the size of any large VALUES, IN, or ARRAY lists.")
              :invalid       (if write?
-                              (tru "Invalid impersonated native query. Must be a single insert, update, or delete statement that Metabase can check.")
-                              (tru "Invalid impersonated native query. Must be a single select statement that Metabase can check.")))
+                              (tru "Invalid impersonated native query. Must be a single insert, update, or delete statement that Metabase can check. Metabase cannot check, for example, a call to a function that acts outside the query, such as `set_config` or `pg_sleep`.")
+                              (tru "Invalid impersonated native query. Must be a single select statement that Metabase can check. Metabase cannot check, for example, a call to a function that acts outside the query, such as `set_config` or `pg_sleep`.")))
            (cond-> {:type                 qp.error-type/invalid-query
                     :impersonation/result result
                     :sql                  sql}
@@ -385,8 +385,8 @@
 
    Queries that cannot be parsed are always rejected. Admins are allowed to run parseable queries that
    aren't a single select/write statement (e.g. `SHOW TIMEZONE`); non-admins are restricted to a single
-   statement of the required type whose rebuild, which is what runs, passes the same checks and, on Postgres, reads
-   as one statement whether `standard_conforming_strings` is on or off.
+   statement of the required type whose reconstruction from the parse, which is what runs, passes the same checks
+   and, on Postgres, reads as one statement with `standard_conforming_strings` on, its default.
 
    Throws a [[metabase.query-processor.error-type/invalid-query]] `ex-info` when the query is rejected —
    including when the validator refused without checking the SQL at all (a large VALUES/IN/ARRAY list it

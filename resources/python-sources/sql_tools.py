@@ -127,9 +127,10 @@ def shadowing_cte_names(node, dialect=None):
     """The CTE names that shadow a table at `node`: those declared by a query `node` sits inside, each as
     `resolved_name` gives it.
 
-    No CTE name shadows the table an INSERT, UPDATE, DELETE or MERGE writes, except in T-SQL: Postgres, MySQL and the
-    rest write the real table of that name, and T-SQL writes through the CTE to the table it reads."""
-    if dialect != "tsql" and write_target(node):
+    No CTE name shadows the table an INSERT, UPDATE, DELETE or MERGE writes, except in T-SQL and MySQL: Postgres and
+    the rest write the real table of that name, T-SQL writes through the CTE to the table it reads, and MySQL refuses
+    the write, since a CTE cannot be written."""
+    if dialect not in ("tsql", "mysql") and write_target(node):
         return set()
     names = set()
     own = set()
@@ -878,13 +879,12 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         in the case the database folds it to: on Postgres, `FROM public.Order` becomes `FROM mb_tmp AS "order"`, and
         `public.order.id` becomes `"order".id`.
       - A replaced reference that has no alias and is not in FROM or a JOIN, such as the table an INSERT, UPDATE
-        or DELETE writes, is given no alias: not every dialect takes one there. Its table name becomes a renamed
-        one in its statement. No reference without an alias to a replaced table of that name takes an alias
-        there, and each column qualifier that names such a table,
-        `orders.id` or `public.orders.id`, becomes the replacement's name: `UPDATE orders SET n = 0 WHERE
-        orders.id = 1` becomes `UPDATE mb_tmp SET n = 0 WHERE mb_tmp.id = 1`. A renamed name is in no alias, so a
-        reserved one is not quoted: `UPDATE public.order SET n = 0 WHERE public.order.id = 1` becomes `UPDATE
-        mb_tmp SET n = 0 WHERE mb_tmp.id = 1`.
+        or DELETE writes, becomes the replacement's name with no alias, since not every dialect takes one there.
+        Its table name is then called renamed. In that statement, no other unaliased reference to a table of that
+        name takes an alias, and each column qualifier that names it, `orders.id` or `public.orders.id`, becomes
+        the replacement's name, unquoted even for a reserved word: `UPDATE orders SET n = 0 WHERE orders.id = 1`
+        and `UPDATE public.order SET n = 0 WHERE public.order.id = 1` both become
+        `UPDATE mb_tmp SET n = 0 WHERE mb_tmp.id = 1`.
 
     A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
     A renamed name there becomes the replacement's name, as a column qualifier does.
@@ -2613,8 +2613,8 @@ def _pg_block_comment(sql: str, i: int):
     return i, nested
 
 
-def _postgres_statement_count(sql: str, standard_conforming_strings: bool) -> int:
-    """The number of statements Postgres reads in `sql` with `standard_conforming_strings` set as given, counting a
+def _postgres_statement_count(sql: str) -> int:
+    """The number of statements Postgres reads in `sql` with `standard_conforming_strings` on, its default, counting a
     piece between semicolons only when it holds more than whitespace and comments. A literal or quoted name that does
     not end ends the count, and its piece counts; a comment that does not end runs to the end of `sql`."""
     count, content, i, n = 0, False, 0, len(sql)
@@ -2630,7 +2630,7 @@ def _postgres_statement_count(sql: str, standard_conforming_strings: bool) -> in
             i, _ = _pg_block_comment(sql, i)
         else:
             content = True
-            i = _pg_token_end(sql, i, standard_conforming_strings)
+            i = _pg_token_end(sql, i, True)
             if i is None:
                 break
     return count + content
@@ -2702,10 +2702,8 @@ def _rebuild_problem(sql: str, rebuilt: str, stmt_type: str, dialect: str):
         again = json.loads(is_single_stmt_of_type(rebuilt, stmt_type, dialect))
         if not again.get("allowed_stmt_type?"):
             return ("rebuild-differs", again.get("reason"))
-    if dialect == "postgres" and _postgres_statement_count(rebuilt, True) > 1:
+    if dialect == "postgres" and _postgres_statement_count(rebuilt) > 1:
         return ("rebuild-differs", "multiple-statements")
-    if dialect == "postgres" and _postgres_statement_count(rebuilt, False) > 1:
-        return ("backslash-quote", None)
     return None
 
 
@@ -2720,8 +2718,8 @@ def is_single_stmt_of_type(sql: str, stmt_type: str = "read", dialect: str = Non
 
     With `check_rebuild`, the reconstruction of a statement of the allowed type must also pass the same checks (reason
     "rebuild-differs", with the reconstruction's own reason, when it has one, as `reason_detail`), and for "postgres",
-    Postgres must read it as one statement with `standard_conforming_strings` on (reason "rebuild-differs", detail
-    "multiple-statements") and with it off (reason "backslash-quote").
+    Postgres must read it as one statement with `standard_conforming_strings` on, its default (reason
+    "rebuild-differs", detail "multiple-statements").
     """
     result = {"is_single_stmt?": False, "allowed_stmt_type?": False}
     try:

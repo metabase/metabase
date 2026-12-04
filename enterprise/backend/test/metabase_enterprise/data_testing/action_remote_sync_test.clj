@@ -3,10 +3,12 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.models.action-test :as data-testing.models.action-test]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
+   [metabase.app-db.query :as mdb.query]
    [metabase.events.core :as events]
    [metabase.models.interface :as mi]
    [metabase.test :as mt]
@@ -42,6 +44,29 @@
                 (is (not (contains? synced-ids (:id t-unsynced)))))
               (testing "a test of an archived action is not synced"
                 (is (not (contains? synced-ids (:id t-archived))))))))))))
+
+(deftest synced-action-test-items-binds-one-partition-of-ids-per-statement-test
+  (testing "the listing of action tests binds at most one partition of ids per statement, as the card-test listing does"
+    (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                      {:keys [action-id]} {}]
+      (mt/with-temp [:model/ActionTest test-a {:action_id action-id}
+                     :model/ActionTest test-b {:action_id action-id}
+                     :model/ActionTest test-c {:action_id action-id}]
+        (let [ids    (mapv :id [test-a test-b test-c])
+              bound  (atom [])
+              select t2/select]
+          (with-redefs [mdb.query/select-partition-size 2
+                        t2/select (fn [model & args]
+                                    (when (and (vector? model) (= :model/ActionTest (first model)))
+                                      (let [[_in in-ids] (second args)]
+                                        (swap! bound conj (count in-ids))))
+                                    (apply select model args))]
+            (let [items (data-testing.db/synced-action-test-items ids)]
+              (testing "every test is listed, with its action"
+                (is (= (set ids) (set (map :id items))))
+                (is (every? #(= action-id (get-in % [:action :id])) items)))
+              (testing "each statement binds at most two ids"
+                (is (= [2 1] @bound))))))))))
 
 (deftest push-writes-action-tests-next-to-their-actions-test
   (remote-sync.tu/with-repository [url]

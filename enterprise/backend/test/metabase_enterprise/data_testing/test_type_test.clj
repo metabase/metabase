@@ -17,7 +17,7 @@
 
 (deftest every-test-type-has-a-spec-test
   (doseq [test-type (mc/children (mr/resolve-schema ::data-testing.schema/test-type))
-          :let [{:keys [model run-topics subject]} (data-testing.test-type/spec test-type)]]
+          :let [{:keys [model run-topics subject untested]} (data-testing.test-type/spec test-type)]]
     (testing test-type
       (testing "names a model whose table exists"
         (is (keyword? model))
@@ -31,7 +31,9 @@
         ;; one the saved-test models share.
         (is (not= [:default :can_query]
                   (:dispatch-value (meta (methodical/effective-primary-method t2/batched-hydrate
-                                                                              [model :can_query])))))))))
+                                                                              [model :can_query]))))))
+      (testing "names how to find the subjects with no saved test"
+        (is (ifn? untested))))))
 
 (deftest unknown-test-type-has-no-spec-test
   (is (nil? (data-testing.test-type/spec :no-such-test-type))))

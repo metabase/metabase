@@ -218,6 +218,18 @@
                            [{:table "people"} {:db nil :schema nil :table "mb_people"}]]}
    :expected     "WITH orders AS (SELECT 1 AS id) SELECT orders.id FROM orders JOIN mb_people AS people ON orders.id = people.id"}
 
+  {:name         "in MySQL the target of an UPDATE that has the name of a CTE of its statement is the CTE, and is not replaced"
+   :dialect      "mysql"
+   :sql          "WITH orders AS (SELECT 1 AS id) UPDATE orders SET id = 2"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "WITH orders AS (SELECT 1 AS id) UPDATE orders SET id = 2"}
+
+  {:name         "in MySQL the target of a DELETE that has the name of a CTE of its statement is the CTE, and is not replaced"
+   :dialect      "mysql"
+   :sql          "WITH orders AS (SELECT 1 AS id) DELETE FROM orders"
+   :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]]}
+   :expected     "WITH orders AS (SELECT 1 AS id) DELETE FROM orders"}
+
   {:name         "the body of a CTE named after the table it reads is replaced, and the reference to the CTE is not"
    :dialects     ["postgres" "mysql" "redshift" "clickhouse" "tsql"]
    :sql          "WITH orders AS (SELECT * FROM orders) SELECT * FROM orders"
@@ -500,7 +512,7 @@
    :expected     "UPDATE mb_tmp SET total = (SELECT max(total) FROM mb_staging AS orders)"}
 
   {:name         "a CTE does not shadow the table an INSERT writes, and does shadow the table it reads"
-   :dialects     ["postgres" "mysql" "redshift"]
+   :dialects     ["postgres" "redshift"]
    :sql          "WITH orders AS (SELECT id FROM staging) INSERT INTO orders SELECT id FROM orders"
    :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]
                            [{:table "staging"} {:db nil :schema nil :table "mb_staging"}]]}
@@ -520,7 +532,7 @@
    :refused      {:reason "unaliased-name-reused" :detail "orders"}}
 
   {:name         "a qualifier of the written table is refused when a CTE has the table's name"
-   :dialects     ["postgres" "mysql" "redshift"]
+   :dialects     ["postgres" "redshift"]
    :sql          "WITH orders AS (SELECT id FROM staging) UPDATE orders SET total = 0 WHERE orders.id IN (SELECT id FROM orders)"
    :replacements {:tables [[{:table "orders"} {:db nil :schema nil :table "mb_tmp"}]
                            [{:table "staging"} {:db nil :schema nil :table "mb_staging"}]]}

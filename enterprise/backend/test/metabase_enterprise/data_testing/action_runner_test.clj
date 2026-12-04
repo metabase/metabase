@@ -8,7 +8,8 @@
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.driver :as driver]
    [metabase.sql-tools.core :as sql-tools]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -200,3 +201,26 @@
                                                                       :inputs       [(categories-input-with present)]
                                                                       :expectations [(data-testing.test-util/categories-named "Toy" "Food")]}]
                           (data-testing.test-util/run-as-admin! :action action action-test))))))))))))
+
+(deftest action-tests-on-h2-databases-are-refused-test
+  (testing "an action test on an H2 database with actions enabled and a writable connection is refused, when saved and when run"
+    (mt/test-driver :h2
+      (mt/with-premium-features #{:transforms-testing}
+        (data-testing.test-util/with-actions-test-data-and-a-writable-connection
+          (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                            {:keys [action-id]} {}]
+            (let [definition {:parameters   {"id" 1 "name" "Wood"}
+                              :inputs       [(data-testing.test-util/categories-input)]
+                              :expectations [(data-testing.test-util/categories-named "Wood Shop" "Food")]}
+                  refusal    (fn [thunk] (data-testing.test-util/refusal (fn [] (mt/with-test-user :crowberto (thunk)))))
+                  expected   {:error-type ::data-testing.errors/unsupported-driver
+                              :message    "Data tests do not support H2 databases yet."}]
+              (mt/with-temp [:model/ActionTest action-test (assoc definition :action_id action-id)]
+                (testing "saving an action test"
+                  (is (= expected (refusal #(data-testing.runner/validate-test
+                                             :action (data-testing.db/action action-id)
+                                             (select-keys (t2/select-one :model/ActionTest :id (:id action-test))
+                                                          [:parameters :inputs :expectations]))))))
+                (testing "running an action test"
+                  (is (= expected (refusal #(data-testing.runner/run-test! :action (data-testing.db/action action-id)
+                                                                           action-test)))))))))))))

@@ -372,7 +372,8 @@
   {:model      :model/TransformTest
    :run-topics {:start   :event/transform-test-run-start
                 :timeout :event/transform-test-run-timeout}
-   :subject    #(data-testing.db/transform (:transform_id %))})
+   :subject    #(data-testing.db/transform (:transform_id %))
+   :untested   data-testing.db/untested-transforms})
 
 ;;; -------------------------------------------------- Revisions ---------------------------------------------------
 

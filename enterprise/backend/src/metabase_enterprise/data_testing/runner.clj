@@ -1,7 +1,7 @@
 (ns metabase-enterprise.data-testing.runner
   "Orchestrates a test run over the module's separated concerns. Callers hand the runner the saved subject, and the
   saved test to run or the test definition to validate; the runner owns the connection lifecycle, hands
-  ordinary arguments to each concern (no marshaled plan object), and owns the HTTP decisions.
+  ordinary arguments to each concern, and owns the HTTP decisions.
 
     subject      — app-db: the subject's database and its query compiled to SQL, one method per subject type
     compile      — pure: referenced tables (once), then rewrites to temp tables
@@ -14,9 +14,11 @@
 
     subject-plan (app-db)     : the database, the subject's SQL, the names of its output
       → user (app-db)           : refuse a user whose connection to the database is impersonated
+      → write login (app-db)    : refuse a subject that modifies tables on a database with no writable connection
       → comments (pure)         : refuse SQL with a comment form that the database reads differently
       → referenced tables (pure): the tables the SQL reads or writes
       → statements (pure)       : refuse SQL that holds a statement the parser keeps as text
+      → catalogs (pure)         : refuse SQL that names one table under two catalogs
       → name + rewrite (pure)   : a temp table per input, and the source reading them
       → validate (pure)         : reject a test that is incomplete, or whose queries would still
                                   read a real table
@@ -293,7 +295,7 @@
   wrote it."
   [labels :- ::labels
    thunk  :- ifn?]
-  ;; The query names only the inputs' temp tables, which hold the test's fixture data.
+  ;; The query names only the inputs' temp tables, as the parser read it.
   (try
     (thunk)
     (catch Exception e
@@ -338,8 +340,9 @@
           expectations)))
 
 (defn runnable-database-ids
-  "Those of `db-ids` where the current user may run native SQL and their connection is not impersonated: a run sends a
-  test's SQL on a connection of its own, which no impersonation role confines."
+  "Those of `db-ids` where the current user may run native SQL and their connection is not impersonated. A run sends
+  a test's SQL outside the query processor, which is what refuses an impersonated user's SQL that could leave the
+  impersonation role."
   [db-ids]
   (let [native (query-perms/native-query-database-ids db-ids)]
     ;; `impersonated-user?` reads the user's policies once, so a user with none costs no statement per Database.
@@ -375,9 +378,9 @@
 (mu/defn- check-own-write-connection
   "Refuse a test of a subject that modifies tables unless `database` has a writable connection.
 
-  A data test runs on the database's default connection. What modifies tables for real runs on the writable
-  connection, and falls back to the default one when none is configured: the login the test runs on is then one that
-  can write to the real tables. A workspace instance is not refused: it modifies no table outside a data test."
+  A data test runs on the database's default connection. An action runs on the writable connection, and falls back
+  to the default one when none is configured: the login the test runs on is then one that can write to the real
+  tables. A workspace instance is not refused: it runs no action."
   [database :- ::lib.schema.metadata/database]
   (when-not (or (workspaces/workspace-mode?)
                 (seq (driver.conn/details-for-exact-type database :write-data)))
@@ -390,7 +393,8 @@
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
   against, a temp table per input and one for its output unless it modifies tables, the subject's query rewritten to
   read them, and the labels a message renders them as. `check-user` is called with the id of the database, or nil,
-  before anything is read of the subject's SQL, and throws when the current user may not go on.
+  after the subject's query is compiled and before its SQL is parsed or checked, and throws when the current user may
+  not go on.
 
   Throws the run's typed refusals — an archived subject, an input that names a fixture the current user may not read
   or this instance lacks, parameter values that the subject does not take, a `now` on SQL written by hand, a current

@@ -153,7 +153,9 @@
   {:model      :model/ActionTest
    :run-topics {:start   :event/action-test-run-start
                 :timeout :event/action-test-run-timeout}
-   :subject    #(data-testing.db/action (:action_id %))})
+   :subject    #(data-testing.db/action (:action_id %))
+   ;; The lint does not report actions with no test.
+   :untested   (constantly [])})
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 
