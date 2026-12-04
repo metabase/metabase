@@ -906,7 +906,7 @@
            rff   (or rff qp.reducible/default-rff)
            ;; Everything between here and the first `qp/process-query`
            ;; runs outside the QP's own middleware, so wrap it in the same exception-catching middleware
-           ;; `qp/process-query` applies to userland queries.
-           ;; No-op for non-userland queries.
+           ;; `qp/process-query` applies. A non-userland query's exception is rethrown, with its messages hidden from a
+           ;; row-restricted user.
            qp    (qp.catch-exceptions/catch-exceptions run-pivot-query*)]
        (qp query rff)))))

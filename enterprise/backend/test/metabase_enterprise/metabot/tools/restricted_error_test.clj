@@ -64,7 +64,7 @@
         :viz_settings {:chart_type "bar"}}))))
 
 (defn- venues-sql []
-  (mt/native-query {:query "SELECT COUNT(*) AS N FROM VENUES"}))
+  (lib/native-query (mt/metadata-provider) "SELECT COUNT(*) AS N FROM VENUES"))
 
 (defmacro ^:private with-impersonated-rasta!
   [& body]

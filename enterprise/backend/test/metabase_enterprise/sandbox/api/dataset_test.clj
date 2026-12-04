@@ -5,6 +5,8 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.test :as met]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [metabase.util.malli :as mu]))
@@ -134,6 +136,12 @@
                  (mt/rows (mt/user-http-request :rasta :post 202 "dataset"
                                                 (mt/native-query {:query "SELECT COUNT(*) FROM VENUES"}))))))))))
 
+(defn- venues-query
+  "A query for one row of VENUES."
+  []
+  (let [mp (mt/metadata-provider)]
+    (lib/limit (lib/query mp (lib.metadata/table mp (mt/id :venues))) 1)))
+
 (def ^:private sandbox-secret-markers
   "Text that appears only in the sandbox definitions and attribute values of the tests below."
   ["SANDBOX-SQL-MARKER" "SECRET-ATTRIBUTE-VALUE"])
@@ -182,10 +190,12 @@
         (fn []
           (testing "control: a valid query runs under the sandbox"
             (is (=? {:status "completed", :row_count 1}
-                    (mt/user-http-request :rasta :post 202 "dataset" (mt/mbql-query venues {:limit 1})))))
+                    (mt/user-http-request :rasta :post 202 "dataset" (venues-query)))))
           (testing "a query that the database rejects"
             ;; H2 can't convert a venue's name to an integer, and quotes the SQL statement in its message
-            (let [query    (mt/mbql-query venues {:filter [:= [:integer $name] 1]})
+            (let [mp       (mt/metadata-provider)
+                  query    (lib/filter (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                       (lib/= (lib/integer (lib.metadata/field mp (mt/id :venues :name))) 1))
                   response (mt/user-http-request :rasta :post "dataset" query)]
               (is (=? {:status "failed", :error string?} response))
               (is (every? (comp string? :error) (:via response)))
@@ -204,7 +214,7 @@
       (with-and-without-schema-checks
         (fn []
           (testing "POST /api/dataset"
-            (let [response (mt/user-http-request :rasta :post "dataset" (mt/mbql-query venues {:limit 1}))]
+            (let [response (mt/user-http-request :rasta :post "dataset" (venues-query))]
               (is (=? {:status "failed", :error string?} response))
               (is (= [] (internal-detail response)))))
           (testing "GET /api/field/:id/summary"
@@ -213,20 +223,26 @@
               (is (= [] (internal-detail response)))))
           (testing "control: an admin is not sandboxed"
             (is (=? {:status "completed"}
-                    (mt/user-http-request :crowberto :post 202 "dataset" (mt/mbql-query venues {:limit 1}))))))))))
+                    (mt/user-http-request :crowberto :post 202 "dataset" (venues-query))))))))))
 
 (deftest sandboxed-query-schema-error-hides-fingerprints-test
   (testing "A query over a saved question with a bad join alias does not echo the question's column fingerprints"
     (met/with-gtaps-for-user! :rasta
       {:gtaps      {:venues {:remappings {"price" ["variable" [:field (mt/id :venues :price) nil]]}}}
        :attributes {"price" "1"}}
-      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query venues)}]
-        (with-and-without-schema-checks
-          (fn []
-            (let [query    {:database (mt/id)
-                            :type     :query
-                            :query    {:source-table (str "card__" card-id)
-                                       :fields       [[:field (mt/id :venues :name) {:join-alias "Nope"}]]}}
-                  response (mt/user-http-request :rasta :post "dataset" query)]
-              (is (#{"completed" "failed"} (:status response)))
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (let [mp (mt/metadata-provider)]
+                                                                 (lib/query mp (lib.metadata/table mp (mt/id :venues))))}]
+        ;; a legacy query, since it holds a reference that Lib would not build
+        (let [query {:database (mt/id)
+                     :type     :query
+                     :query    {:source-table (str "card__" card-id)
+                                :fields       [[:field (mt/id :venues :name) {:join-alias "Nope"}]]}}
+              run   #(mt/user-http-request :rasta :post "dataset" query)]
+          (testing "with schema checks, the query fails on the bad reference"
+            (let [response (run)]
+              (is (=? {:status "failed", :error string?} response))
+              (is (= [] (internal-detail response)))))
+          (testing "without schema checks (production), the query runs and ignores the bad reference"
+            (let [response (mu/disable-enforcement (run))]
+              (is (=? {:status "completed"} response))
               (is (= [] (internal-detail (dissoc response :data)))))))))))

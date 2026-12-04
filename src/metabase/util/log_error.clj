@@ -22,8 +22,6 @@
   (:require
    [metabase.util :as u]))
 
-(set! *warn-on-reflection* true)
-
 (defn log-data
   "The ex-data entries that each exception in `e`'s chain lists under `:log/keys`, for the error log line. An inner
   exception's entries win over an outer one's. Empty when a `:log/keys` is malformed, so that it can't mask `e`."
