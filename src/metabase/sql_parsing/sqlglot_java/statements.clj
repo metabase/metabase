@@ -6,9 +6,10 @@
    [metabase.sql-parsing.sqlglot-java.ast :as ast]
    [metabase.util :as u])
   (:import
-   (com.metabase.sqlglot.ast Expressions$Anonymous Expressions$Column Expressions$Delete Expressions$Dot
-                             Expressions$DynamicIdentifier Expressions$Func
-                             Expressions$Insert Expressions$Parameter Expressions$PropertyEQ Expressions$Query
+   (com.metabase.sqlglot.ast Expressions$Anonymous Expressions$Column Expressions$Command Expressions$Delete
+                             Expressions$Dot Expressions$DynamicIdentifier Expressions$Func
+                             Expressions$Insert Expressions$Literal Expressions$Parameter Expressions$PropertyEQ
+                             Expressions$Query Expressions$Refresh
                              Expressions$Select Expressions$SetOperation Expressions$Subquery
                              Expressions$Table Expressions$TableAlias Expressions$Update
                              Expressions$WithTableHint)
@@ -313,6 +314,29 @@
                 (when (outside? pattern sql spans)
                   form))
               forms)))))
+
+(defn- command-word
+  "The command word of `node` when it is an unparsed command, else nil."
+  [node]
+  (cond
+    (instance? Expressions$Command node)
+    (str (ast/this node))
+
+    ;; Where a dialect has no REFRESH statement, as Postgres has none, Python keeps `REFRESH ...` as a `Command`. The
+    ;; port gives a `Refresh` node whose `this` is the rest of the statement as a string literal.
+    (and (instance? Expressions$Refresh node) (instance? Expressions$Literal (ast/this node)))
+    "REFRESH"))
+
+(defn unparsed-commands
+  "The command word of each unparsed command in `sql`, in order; empty when `sql` holds none. An unparsed command is a
+  statement, or a part of one, that sqlglot keeps as text (`Command`) and lists no table for. Port of
+  `unparsed_commands`."
+  [dialect sql]
+  (into []
+        (comp (remove nil?)
+              (mapcat ast/walk)
+              (keep command-word))
+        (ast/parse sql dialect)))
 
 (defn- hidden-sql
   "`[reason detail]` when `sql` holds text its database would run and sqlglot would not parse as a statement of its

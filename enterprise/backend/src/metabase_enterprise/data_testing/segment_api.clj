@@ -76,6 +76,9 @@
   retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a
   declared name that differs from the table's only in case does not match it.
 
+  A test is refused when the SQL of an input or of an expectation is or holds a statement that the SQL parser keeps
+  as text and lists no table for, such as `CALL`: the test cannot find the tables that such a statement names.
+
   A test of an archived segment is refused.
 
   A test of a segment whose definition is empty or cannot be read returns 403 for every user, admins included: such a
