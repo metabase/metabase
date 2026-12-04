@@ -161,7 +161,7 @@
          [(_tag :guard #{:field "field"})
           (opts :guard (and (map? opts)
                             (not (contains? (lib.schema.common/normalize-map opts) :base-type))))
-          (field-name :guard string?)] true)))
+          (_field-name :guard string?)] true)))
 
 (defn- repair-inline-query
   "Return the repaired query in the input database.
@@ -197,8 +197,9 @@
                           (message/msg ["Invalid inline query."]))))))]
     (when-let [error (mr/explain :metabase.lib.schema/query resolved)]
       (common/throw-teaching-error
-       (message/msg ["Invalid inline query. %s"]
-                    (common/ellipsize (pr-str (mu.humanize/humanize error)) 500))))
+       (common/ellipsize
+        (message/msg ["Invalid inline query. %s"] (pr-str (mu.humanize/humanize error)))
+        500)))
     resolved))
 
 (defn- resolve-query-source
