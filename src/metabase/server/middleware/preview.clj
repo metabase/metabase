@@ -14,10 +14,9 @@
 
 (def reading-post-routes
   "The POST routes a preview allows, written as `clout` reads them, with `:name` for a parameter: the ones that only
-  read (run a query or a saved card, download a result, load filter values). Every POST route of the API was sorted
-  once into this list or `refused-post-routes` in `preview_test.clj`, and every other POST is refused. The list is
-  complete because `every-post-route-is-decided-test` compares both lists with the POST routes of the OpenAPI spec and
-  fails for a route on neither, so a new POST route has to be decided when it is added."
+  read (run a query or a saved card, download a result, load filter values). Every other POST is refused, so a new
+  POST route is refused until it is added here. `every-post-route-that-passes-is-listed-test` fails when a POST route
+  of the OpenAPI spec that isn't listed passes through a wildcard of this list."
   ["/api/card/pivot/:card-id/query"
    "/api/card/:card-id/query"
    "/api/card/:card-id/query/:export-format"
