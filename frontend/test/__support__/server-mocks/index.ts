@@ -29,6 +29,7 @@ export * from "./dynamic-goal";
 export * from "./email";
 export * from "./embed";
 export * from "./embedding-theme";
+export * from "./exploration";
 export * from "./field";
 export * from "./gdrive";
 export * from "./geojson";
