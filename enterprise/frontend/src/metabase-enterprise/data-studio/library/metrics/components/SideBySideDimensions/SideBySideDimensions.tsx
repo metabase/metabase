@@ -1,3 +1,4 @@
+import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import type { DimensionVariant } from "metabase/common/metrics/definition-prototype";
 import type { MetricPageParams } from "metabase/common/metrics/types";
 import { MetricPageCard } from "metabase/metrics/components/MetricPageCard";
@@ -8,7 +9,7 @@ import { V4AlienSpaceship } from "metabase/prototypes/metrics/dimension_side_by_
 import { V4SideBySide } from "metabase/prototypes/metrics/dimension_side_by_side/V4SideBySide";
 import { sideBySideExample } from "metabase/prototypes/metrics/dimension_side_by_side/data";
 import { useParams } from "metabase/router";
-import { Stack } from "metabase/ui";
+import { Flex, Paper } from "metabase/ui";
 
 import { dataStudioMetricUrls } from "../../urls";
 import { DataStudioMetricBreadcrumbs } from "../DataStudioMetricBreadcrumbs";
@@ -33,7 +34,7 @@ export function SideBySideDimensions({
   return (
     <MetricPageCard cardId={cardId}>
       {(card) => (
-        <Stack h="100%" gap={0}>
+        <PageContainer>
           <MetricPageShell
             card={card}
             urls={dataStudioMetricUrls}
@@ -43,8 +44,20 @@ export function SideBySideDimensions({
             showAppSwitcher
             showDataStudioLink={false}
           />
-          <Body key={example.id} example={example} />
-        </Stack>
+          {/* Carded like the real Dimensions page; the body scrolls inside. */}
+          <Paper
+            withBorder
+            shadow="none"
+            flex={1}
+            mih={0}
+            display="flex"
+            style={{ overflow: "hidden" }}
+          >
+            <Flex direction="column" flex={1} miw={0}>
+              <Body key={example.id} example={example} />
+            </Flex>
+          </Paper>
+        </PageContainer>
       )}
     </MetricPageCard>
   );
