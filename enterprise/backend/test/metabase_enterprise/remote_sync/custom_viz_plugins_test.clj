@@ -8,7 +8,7 @@
    [metabase-enterprise.custom-viz-plugin.settings :as custom-viz.settings]
    [metabase-enterprise.custom-viz-plugin.test-util :as cv.tu]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
-   [metabase-enterprise.serialization.core :as ee.serialization]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
@@ -34,9 +34,9 @@
   (let [dir   (str "custom_viz_plugins/" identifier "/")
         files (plugin-files identifier js)]
     (into {(str dir "custom_viz_plugin.yaml")
-           (ee.serialization/entity-yaml {:serdes/meta [{:model "CustomVizPlugin"}]
-                                          :identifier  identifier
-                                          :files       (vec (sort (keys files)))})}
+           (serialization/entity-yaml {:serdes/meta [{:model "CustomVizPlugin"}]
+                                       :identifier  identifier
+                                       :files       (vec (sort (keys files)))})}
           (map (fn [[path content]] [(str dir path) content]))
           files)))
 

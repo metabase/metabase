@@ -48,7 +48,7 @@
   [plugin-ids :- [:sequential {:min 1} ms/PositiveInt]]
   (into {}
         (map (juxt :id :bundle_hash))
-        (app-db/select-batched #(t2/select [:model/CustomVizPlugin :id :bundle_hash] :id [:in [:auto/param %]]) plugin-ids)))
+        (app-db/select-batched #(t2/select [:model/CustomVizPlugin :id :bundle_hash] :id [:in %]) plugin-ids)))
 
 (mu/defn plugin-dev-bundle-url
   "The dev bundle URL of the CustomVizPlugin with `plugin-id`."
@@ -60,7 +60,7 @@
   [plugin-ids :- [:sequential {:min 1} ms/PositiveInt]]
   (into {}
         (map (juxt :id identity))
-        (app-db/select-batched #(t2/select non-blob-columns :id [:in [:auto/param %]]) plugin-ids)))
+        (app-db/select-batched #(t2/select non-blob-columns :id [:in %]) plugin-ids)))
 
 (mu/defn update-plugins! :- :nil
   "Apply each of `updates`, the `:id` of a CustomVizPlugin and the columns to change, with one statement for each set of
@@ -72,17 +72,17 @@
 (mu/defn delete-plugins!
   "Delete the CustomVizPlugins with `plugin-ids`, returning the number deleted."
   [plugin-ids :- [:sequential {:min 1} ms/PositiveInt]]
-  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/CustomVizPlugin :id [:in [:auto/param %]]) plugin-ids))
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/CustomVizPlugin :id [:in %]) plugin-ids))
 
 (mu/defn plugins-by-lower-case-identifiers :- [:sequential :map]
   "The plugins whose identifier in lower case is one of `identifiers`, with only `columns` unless nil."
   [identifiers :- [:sequential {:min 1} :string]
    columns     :- [:maybe [:sequential :keyword]]]
   (app-db/select-batched #(t2/select (if columns (into [:model/CustomVizPlugin] columns) :model/CustomVizPlugin)
-                                     {:where [:in [:lower :identifier] [:auto/param %]]})
+                                     {:where [:in [:lower :identifier] %]})
                          identifiers))
 
 (mu/defn synced-custom-viz-plugin-items :- [:sequential ::custom-viz-plugin.schema/custom-viz-plugin]
   "The CustomVizPlugins with `ids`, as remote sync lists them."
   [ids :- [:sequential pos-int?]]
-  (app-db/select-batched #(t2/select [:model/CustomVizPlugin :id :identifier :display_name] :id [:in [:auto/param %]]) ids))
+  (app-db/select-batched #(t2/select [:model/CustomVizPlugin :id :identifier :display_name] :id [:in %]) ids))

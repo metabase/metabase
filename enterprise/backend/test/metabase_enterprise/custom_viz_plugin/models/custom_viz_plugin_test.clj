@@ -6,7 +6,6 @@
    [metabase-enterprise.custom-viz-plugin.models.custom-viz-plugin :as custom-viz-plugin]
    [metabase-enterprise.custom-viz-plugin.schema :as custom-viz-plugin.schema]
    [metabase-enterprise.custom-viz-plugin.test-util :as cv.tu]
-   [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase.api.common :as api]
    [metabase.events.test-util :as events.tu]
    [metabase.models.interface :as mi]
@@ -56,7 +55,7 @@
                                                  :display_name identifier
                                                  :status       :active
                                                  :bundle       bundle}]
-          (let [ingested (ee.serialization/read-resources
+          (let [ingested (serialization/read-resources
                           {:serdes/meta [{:model "CustomVizPlugin"}]
                            :identifier  identifier
                            :files       (vec (keys exported))}
@@ -153,15 +152,15 @@
     (let [entity (fn [identifier]
                    {:identifier  identifier
                     :serdes/meta [{:model "CustomVizPlugin"}]})
-          namer  (ee.serialization/file-namer)]
+          namer  (serialization/file-namer)]
       (is (= "custom_viz_plugins/my_viz/custom_viz_plugin.yaml"
-             (ee.serialization/entity-file-path namer (entity "My-Viz"))))
+             (first (serialization/entity-file-paths namer [(entity "My-Viz")]))))
       (testing "identifiers that slugify alike, such as `My-Viz` and `my_viz`, get distinct directories"
         (is (= "custom_viz_plugins/my_viz_2/custom_viz_plugin.yaml"
-               (ee.serialization/entity-file-path namer (entity "my_viz")))))
+               (first (serialization/entity-file-paths namer [(entity "my_viz")])))))
       (testing "an identifier with spaces is slugified"
         (is (= "custom_viz_plugins/my_heatmap/custom_viz_plugin.yaml"
-               (ee.serialization/entity-file-path namer (entity "My Heatmap"))))))))
+               (first (serialization/entity-file-paths namer [(entity "My Heatmap")]))))))))
 
 (deftest local-rows-test
   (testing "the local row is found by its identifier"

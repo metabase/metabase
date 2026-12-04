@@ -51,9 +51,12 @@
           (database-routing.models/update-database-routers! [{:id (t2/select-one-pk :model/DatabaseRouter :database_id db-id) :user_attribute "other"}])
           (is (= {:model_id db-id
                   :user_id  (mt/user->id :crowberto)
-                  :details  {:db_routing "enabled"
-                             :previous   {:routing_attribute "tenant"}
-                             :new        {:routing_attribute "other"}}
+                  :details  {:db_routing               "enabled"
+                             :routing_attribute        "other"
+                             :anonymous_access_granted false
+                             :previous                 {:routing_attribute "tenant"}
+                             :new                      {:routing_attribute "other"}
+                             :redacted                 ["user_attribute"]}
                   :topic    :database-update
                   :model    "Database"}
                  (mt/latest-audit-log-entry :database-update db-id))))
@@ -61,9 +64,11 @@
           (database-routing.models/update-database-routers! [{:id (t2/select-one-pk :model/DatabaseRouter :database_id db-id) :anonymous_access_granted true}])
           (is (= {:model_id db-id
                   :user_id  (mt/user->id :crowberto)
-                  :details  {:db_routing "enabled"
-                             :previous   {:anonymous_access_granted false}
-                             :new        {:anonymous_access_granted true}}
+                  :details  {:db_routing               "enabled"
+                             :routing_attribute        "other"
+                             :anonymous_access_granted true
+                             :previous                 {:anonymous_access_granted false}
+                             :new                      {:anonymous_access_granted true}}
                   :topic    :database-update
                   :model    "Database"}
                  (mt/latest-audit-log-entry :database-update db-id))))

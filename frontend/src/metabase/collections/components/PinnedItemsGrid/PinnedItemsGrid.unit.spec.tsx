@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 
 import { setupCollectionItemsEndpoint } from "__support__/server-mocks";
 import { fireEvent, renderWithProviders, screen, within } from "__support__/ui";
@@ -54,6 +55,32 @@ const defaultItems = [dashboardItem, metricItem, questionItem, modelItem];
 
 const isSameItem = (a: CollectionItem, b: CollectionItem) =>
   a.id === b.id && a.model === b.model;
+
+function CollectionSwitcher({
+  collections,
+}: {
+  collections: [Collection, Collection];
+}) {
+  const [collection, setCollection] = useState(collections[0]);
+  return (
+    <>
+      <button onClick={() => setCollection(collections[1])}>
+        Switch collection
+      </button>
+      <PinnedItemsGrid
+        collectionId={collection.id}
+        collection={collection}
+        onCopy={mockOnCopy}
+        onMove={mockOnMove}
+        createBookmark={jest.fn()}
+        deleteBookmark={jest.fn()}
+        selected={[]}
+        getIsSelected={() => false}
+        onToggleSelected={jest.fn()}
+      />
+    </>
+  );
+}
 
 function setup({
   items = defaultItems,
@@ -224,6 +251,38 @@ describe("PinnedItemsGrid", () => {
     await screen.findByTestId("pinned-items");
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.getAllByRole("link")).toHaveLength(defaultItems.length);
+  });
+
+  it("hides previous collection's items while next collection's items load", async () => {
+    const nextCollection = createMockCollection({
+      ...defaultCollection,
+      id: 2,
+      name: "Collection Bar",
+    });
+    const nextItem = createMockCollectionItem({
+      id: 5,
+      model: "dashboard",
+      collection_position: 1,
+      name: "Dashboard Bar",
+    });
+    setupCollectionItemsEndpoint({
+      collection: defaultCollection,
+      collectionItems: defaultItems,
+    });
+    setupCollectionItemsEndpoint({
+      collection: nextCollection,
+      collectionItems: [nextItem],
+    });
+    renderWithProviders(
+      <CollectionSwitcher collections={[defaultCollection, nextCollection]} />,
+      { withDND: true },
+    );
+    expect(await screen.findByText(metricItem.name)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Switch collection" }));
+
+    expect(screen.queryByText(metricItem.name)).not.toBeInTheDocument();
+    expect(await screen.findByText(nextItem.name)).toBeInTheDocument();
   });
 
   it("should preview selection while Shift is held", async () => {

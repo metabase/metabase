@@ -87,13 +87,15 @@ Whether AI features are enabled.
 - [Exported as](../installation-and-operation/serialization.md): `ai-usage-max-retention-days`.
 - Environment variable only: you can't set this in the Admin settings or in a [configuration file](./config-file.md).
 
-Number of days to retain rows in the ai_usage_log, metabot_conversation, metabot_message, agent_api_call_log, and api_key_usage_log tables. Minimum value is 30; set to 0 to retain data indefinitely.
+Number of days to retain rows in the ai_usage_log, metabot_conversation, metabot_message, metabot_llm_call, metabot_tool_call, agent_api_call_log, and api_key_usage_log tables. Minimum value is 30; set to 0 to retain data indefinitely.
 
 Sets the maximum number of days Metabase preserves rows for the following application database tables:
 
 - `ai_usage_log`
 - `metabot_conversation`
 - `metabot_message`
+- `metabot_llm_call`
+- `metabot_tool_call` (with the inputs and outputs of the tool calls)
 - `agent_api_call_log`
 - `api_key_usage_log`
 
@@ -2334,7 +2336,7 @@ The branch of the repository to sync with, such as `main`.
 - Default: `60`
 - [Configuration file name](./config-file.md): `remote-sync-git-timeout-seconds`
 
-How long, in seconds, remote sync waits for the git repository to respond.
+How long, in seconds, git integration waits for the git repository to respond.
 
 ### `MB_REMOTE_SYNC_TASK_TIME_LIMIT_MS`
 
@@ -2344,7 +2346,7 @@ How long, in seconds, remote sync waits for the git repository to respond.
 - Default: `300000`
 - [Configuration file name](./config-file.md): `remote-sync-task-time-limit-ms`
 
-How long, in milliseconds, a remote sync task can go without a sign that it is still running before Metabase ends it.
+How long, in milliseconds, a git integration task can go without a sign that it is still running before Metabase ends it.
 
 ### `MB_REMOTE_SYNC_TOKEN`
 

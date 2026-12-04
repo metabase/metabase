@@ -85,9 +85,8 @@
   ["metabase-plugin.json" "dist/index.js" "dist/assets/icon.svg"])
 
 (deftest shared-top-level-paths-test
-  (is (not (contains? ingest/replaced-top-level-paths "custom_viz_plugins")))
-  (is (true? (ingest/entity-file-path? "custom_viz_plugins/thumbs/custom_viz_plugin.yaml")))
-  (is (false? (ingest/entity-file-path? "custom_viz_plugins/thumbs/deploy/config.yaml"))))
+  (is (true? (serialization/entity-file-path? "custom_viz_plugins/thumbs/custom_viz_plugin.yaml")))
+  (is (false? (serialization/entity-file-path? "custom_viz_plugins/thumbs/deploy/config.yaml"))))
 
 (deftest read-resources-test
   (let [app-entity    {:serdes/meta [{:model "DataApp" :id "x"}] :path "dist/index.js"}
@@ -96,32 +95,32 @@
         files         {"metabase-plugin.json" "{\"name\": \"x\", \"icon\": \"icon.svg\"}"
                        "dist/index.js"        "{}"
                        "dist/assets/icon.svg" "<svg/>"}
-        app-result    (ingest/read-resources app-entity files)
-        plugin-result (ingest/read-resources plugin-entity files)]
+        app-result    (serialization/read-resources app-entity files)
+        plugin-result (serialization/read-resources plugin-entity files)]
     (is (= {"dist/index.js" "{}"} (:serdes/resources app-result)))
     (is (= files (:serdes/resources plugin-result)))
     (testing "entities without resources are unchanged"
       (let [entity {:serdes/meta [{:model "Card" :id "x"}]}]
-        (is (identical? entity (ingest/read-resources entity files)))))))
+        (is (identical? entity (serialization/read-resources entity files)))))))
 
 (deftest declared-resource-paths-test
   (let [files  {"dist/assets/extra.svg" "<svg/>"}
         entity {:serdes/meta [{:model "CustomVizPlugin" :id "x"}]
                 :files ["dist/assets/extra.svg"]}]
     (testing "only YAML-declared files are read, without reading a manifest"
-      (is (= files (:serdes/resources (ingest/read-resources entity files)))))
+      (is (= files (:serdes/resources (serialization/read-resources entity files)))))
     (testing "files must be a list, rather than a scalar or map"
       (doseq [value ["dist/index.js" 42 false {"path" "dist/index.js"}]]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"CustomVizPlugin files must be a list of paths"
-                              (ingest/read-resources (assoc entity :files value) files)))))
+                              (serialization/read-resources (assoc entity :files value) files)))))
     (testing "invalid entries are named in the error"
       (doseq [value [42 nil {}]]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid resource file path:"
-                              (ingest/read-resources (assoc entity :files [value]) files)))))
+                              (serialization/read-resources (assoc entity :files [value]) files)))))
     (testing "declared paths cannot escape the entity directory"
       (doseq [path ["../outside" "/absolute" "dist/../outside"]]
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid resource file path"
-                              (ingest/read-resources (assoc entity :files [path]) files)))))))
+                              (serialization/read-resources (assoc entity :files [path]) files)))))))
 
 (deftest ingest-one-reads-resources-test
   (ts/with-random-dump-dir [dump-dir "serdesv2-"]

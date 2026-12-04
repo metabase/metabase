@@ -389,9 +389,9 @@
               #(is (= "Bird Sightings" (:display_name (table %))))]
              ["a position that a 32-bit column cannot hold is left out" #(in-field % :position 99999999999)
               #(is (= 0 (:position (species %))))]
-             ["a data layer it does not know is left out with the visibility type, which goes with it"
-              #(-> % (in-table :visibility_type "hidden") (in-table :data_layer "nonsense"))
-              #(is (=? {:visibility_type nil :data_layer :internal} (table %)))]]]
+             ["a data layer it does not know is left out"
+              #(in-table % :data_layer "nonsense")
+              #(is (=? {:data_layer :internal} (table %)))]]]
       (testing what
         (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
           (testing "the Table is inserted with the rest of its values, and the answer counts what it left out"
@@ -592,7 +592,7 @@
             plain     (t2/select-one-pk :model/Table :db_id receiver-id :name "plain")
             species   (field-id sightings "species")]
         (testing "a new Table has a settings row with the flags of the columns the sender's user set"
-          (is (=? {:description_set true :visibility_type_set false :data_layer_set false :data_source_set false}
+          (is (=? {:description_set true :data_layer_set false :data_source_set false}
                   (t2/select-one :model/TableUserSettings :table_id sightings))))
         (testing "a new Field does too"
           (is (=? {:description_set true :semantic_type_set true :fk_target_field_id_set false}
@@ -875,10 +875,10 @@
 (defn- change-log-entries
   "The change log entries written while `thunk` runs, as `[table-name action]` and their count."
   [thunk]
-  (let [top (or (:id (t2/query-one ["SELECT MAX(id) AS id FROM change_log"])) 0)]
+  (let [top (or (:id (t2/query-one {:select [[[:max :id] :id]] :from [(t2/table-name :model/ChangeLog)]})) 0)]
     (thunk)
     (frequencies (map (juxt :table_name :action)
-                      (t2/query ["SELECT table_name, action FROM change_log WHERE id > ?" top])))))
+                      (t2/query {:select [:table_name :action] :from [(t2/table-name :model/ChangeLog)] :where [:> :id top]})))))
 
 (deftest a-seed-writes-the-change-log-test
   ;; An OSS build writes no change log, even with the feature on, as in `metabase.change-log.events-test`.
@@ -892,11 +892,11 @@
 
 (deftest a-seed-queues-the-new-tables-for-the-search-index-test
   (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
-    (let [queued (atom [])
-          update (mt/original-fn #'search/bulk-update!)]
+    (let [queued   (atom [])
+          original (mt/original-fn #'search/bulk-update!)]
       (mt/with-dynamic-fn-redefs [search/bulk-update! (fn [instances]
                                                         (swap! queued into instances)
-                                                        (update instances))]
+                                                        (original instances))]
         (receive/apply-response! receiver-id (one-table-answer receiver-id)))
       (is (= [[:model/Table (t2/select-one-pk :model/Table :db_id receiver-id)]]
              (map (juxt t2/model :id) @queued))))))

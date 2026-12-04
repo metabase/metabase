@@ -34,6 +34,7 @@
       {:schema "mb_iso_stub" :database_details {:user "stub_user" :password "stub_pass"}})
     (init! [_ _ _ _] nil)
     (grant! [_ _ _ _ _] nil)
+    (revoke! [_ _ _ _ _] nil)
     (destroy! [_ _ _ _] nil)))
 
 ;;; ----------------------------------------------- CRUD -------------------------------------------------------
@@ -99,6 +100,7 @@
                                       (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                                       (init!    [_ _ _ _]   (throw (ex-info "boom" {})))
                                       (grant!   [_ _ _ _ _] nil)
+                                      (revoke! [_ _ _ _ _] nil)
                                       (destroy! [_ _ _ _]   nil))]
             (with-redefs [provisioning/dispatching-provisioner failing-provisioner]
               (is (thrown-with-msg? ExceptionInfo #"boom"
@@ -116,6 +118,7 @@
                             (init!    [_ _ _ _]   (throw (ex-info "user exists" {:status-code        409
                                                                                  :workspace/cleanup? false})))
                             (grant!   [_ _ _ _ _] nil)
+                            (revoke! [_ _ _ _ _] nil)
                             (destroy! [_ _ _ _]   (swap! destroyed inc)))]
             (with-redefs [provisioning/dispatching-provisioner refusing]
               (let [e (is (thrown-with-msg? ExceptionInfo #"user exists"
@@ -135,6 +138,7 @@
                             (init!    [_ _ _ _]   (throw (ex-info "user exists" {:status-code        409
                                                                                  :workspace/cleanup? false})))
                             (grant!   [_ _ _ _ _] nil)
+                            (revoke! [_ _ _ _ _] nil)
                             (destroy! [_ _ _ _]   (swap! destroyed inc)))
                 ws        (ws/create-workspace! {:name "Refused later" :creator_id (mt/user->id :crowberto)})]
             (t2/insert! :model/WorkspaceDatabase {:workspace_id     (:id ws)
@@ -154,6 +158,7 @@
                             (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                             (init!    [_ _ _ _]   nil)
                             (grant!   [_ _ _ _ _] (throw (ex-info "grant failed" {:workspace/cleanup? false})))
+                            (revoke! [_ _ _ _ _] nil)
                             (destroy! [_ _ _ _]   (swap! destroyed inc)))
                 ws        (ws/create-workspace! {:name "Grant failed" :creator_id (mt/user->id :crowberto)})
                 wsd-id    (t2/insert-returning-pk! :model/WorkspaceDatabase {:workspace_id     (:id ws)
@@ -191,6 +196,7 @@
                          (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                          (init!    [_ _ _ _]   (throw (ex-info "boom" {:status-code 409})))
                          (grant!   [_ _ _ _ _] nil)
+                         (revoke! [_ _ _ _ _] nil)
                          (destroy! [_ _ _ _]   (throw (ex-info "warehouse down" {}))))]
             (with-redefs [provisioning/dispatching-provisioner wedged]
               (let [e (is (thrown? ExceptionInfo
@@ -234,6 +240,7 @@
     (init!    [_ _ db _]  (when (= failing-db-id (:id db))
                             (throw (ex-info "boom" {:status-code 409}))))
     (grant!   [_ _ _ _ _] nil)
+    (revoke! [_ _ _ _ _] nil)
     (destroy! [_ _ db _]
       (when (contains? undestroyable (:id db))
         (throw (ex-info "warehouse down" {})))
@@ -465,6 +472,7 @@
                               {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                             (init!    [_ _ _ _]   nil)
                             (grant!   [_ _ _ _ _] nil)
+                            (revoke! [_ _ _ _ _] nil)
                             (destroy! [_ _ db _]  (swap! destroyed conj (:id db))))]
           (is (=? {:status-code 500 :cleanup_required true} (ex-data e)))
           (is (= {db2-id :teardown_failed, db3-id :never_started}
@@ -521,6 +529,7 @@
                             (init!    [_ _ _ _]   (throw (ex-info "user exists" {:status-code        409
                                                                                  :workspace/cleanup? false})))
                             (grant!   [_ _ _ _ _] nil)
+                            (revoke! [_ _ _ _ _] nil)
                             (destroy! [_ _ _ _]   (swap! destroyed inc)))
               lock!       provisioning/do-with-workspace-database-lock
               injected?   (atom false)
@@ -567,6 +576,7 @@
                     (when (= refused-db-id (:id db))
                       (throw (ex-info "user exists" {:status-code 409 :workspace/cleanup? false}))))
                   (grant!   [_ _ _ _ _] nil)
+                  (revoke! [_ _ _ _ _] nil)
                   (destroy! [_ _ db _]  (swap! destroyed conj (:id db)))))
               (create! [ws-name provisioner]
                 (with-redefs [provisioning/dispatching-provisioner provisioner]
@@ -648,6 +658,7 @@
                                (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                                (init!    [_ _ _ _]   nil)
                                (grant!   [_ _ _ _ _] nil)
+                               (revoke! [_ _ _ _ _] nil)
                                (destroy! [_ _ _ _]   (reset! destroyed? true) nil))]
               (with-redefs [provisioning/dispatching-provisioner recording]
                 (is (nil? (ws/delete-workspace! (:id ws)))))
@@ -672,6 +683,7 @@
                              (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                              (init!    [_ _ _ _]   nil)
                              (grant!   [_ _ _ _ _] nil)
+                             (revoke! [_ _ _ _ _] nil)
                              (destroy! [_ _ _ _]   (reset! destroyed? true) nil))
                 e          (with-redefs [provisioning/dispatching-provisioner recording]
                              (try
@@ -698,6 +710,7 @@
     (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
     (init!    [_ _ _ _]   nil)
     (grant!   [_ _ _ _ _] nil)
+    (revoke! [_ _ _ _ _] nil)
     (destroy! [_ _ _ _]   (swap! destroys inc))))
 
 (deftest delete-workspace-marks-its-databases-deprovisioning-test
@@ -801,6 +814,49 @@
           (with-redefs [provisioning/dispatching-provisioner (stub-provisioner)]
             (is (nil? (ws/delete-workspace! (:id ws))))))))))
 
+(deftest delete-workspace-loses-a-row-and-cannot-set-one-back-test
+  (testing "when one marked row cannot be set back, the others still are, and the DELETE answers 409"
+    (mt/with-temp [:model/Database {db2-id :id} {:engine   :postgres
+                                                 :details  {}
+                                                 :settings {:database-enable-workspaces true}}
+                   :model/Database {db3-id :id} {:engine   :postgres
+                                                 :details  {}
+                                                 :settings {:database-enable-workspaces true}}]
+      (mt/with-model-cleanup [:model/Workspace]
+        (let [ws          (ws/create-workspace! {:name "Lost the race" :creator_id (mt/user->id :crowberto)})
+              _           (with-redefs [provisioning/dispatching-provisioner (stub-provisioner)]
+                            (add-database! (:id ws) (mt/id) ["PUBLIC"])
+                            (add-database! (:id ws) db2-id ["public"])
+                            (add-database! (:id ws) db3-id ["public"]))
+              rows        #(t2/select-fn->fn :id (juxt :status :updated_at) :model/WorkspaceDatabase
+                                             :workspace_id (:id ws))
+              before      (rows)
+              transition! ws.db/transition-workspace-database-at!
+              marked      (atom [])
+              ;; marks two rows, finds the third changed by another request, and cannot set the first one back
+              transition  (fn [id from to updated-at]
+                            (cond
+                              (and (= :deprovisioning to) (= 2 (count @marked))) 0
+                              (= :deprovisioning to)                             (do (swap! marked conj id)
+                                                                                     (transition! id from to updated-at))
+                              (= id (first @marked))                             (throw (ex-info "app db down" {}))
+                              :else                                              (transition! id from to updated-at)))
+              e           (with-redefs [provisioning/dispatching-provisioner    (stub-provisioner)
+                                        ws.db/transition-workspace-database-at! transition]
+                            (try
+                              (ws/delete-workspace! (:id ws))
+                              nil
+                              (catch ExceptionInfo e e)))
+              after       (rows)
+              [failed restored] @marked]
+          (is (=? {:status-code 409 :error-code "workspace_busy"} (ex-data e)))
+          (is (re-find #"could not be set back" (ex-message e)))
+          (is (= ["app db down"] (map ex-message (.getSuppressed ^Throwable e))))
+          (is (= :deprovisioning (first (after failed))))
+          (is (= (before restored) (after restored)))
+          (is (= (dissoc before failed restored) (dissoc after failed restored))
+              "the row lost to the other request is untouched"))))))
+
 ;;; ------------------------------------- Delete during a running create ----------------------------------------
 
 (defn- do-with-committed-databases!
@@ -831,6 +887,7 @@
     (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
     (init!    [_ _ db _]  (swap! inited conj (:id db)) (when init! (init! db)))
     (grant!   [_ _ _ _ _] nil)
+    (revoke! [_ _ _ _ _] nil)
     (destroy! [_ _ db _]  (swap! destroyed conj (:id db)))))
 
 (defn- gated-provision-workspace-database!
@@ -954,6 +1011,7 @@
                      (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                      (init!    [_ _ _ _]   nil)
                      (grant!   [_ _ _ _ _] nil)
+                     (revoke! [_ _ _ _ _] nil)
                      (destroy! [_ _ _ _]   (throw (ex-info "Connection refused" {}))))]
         (with-redefs [provisioning/dispatching-provisioner boom]
           (is (thrown-with-msg? ExceptionInfo #"Connection refused"
@@ -988,6 +1046,7 @@
                      (details  [_ _ _ _]   {:schema "mb_iso_stub" :database_details {:user "stub_user"}})
                      (init!    [_ _ _ _]   nil)
                      (grant!   [_ _ _ _ _] nil)
+                     (revoke! [_ _ _ _ _] nil)
                      (destroy! [_ _ db _]  (throw (ex-info (str "down: " (:id db)) {}))))
               e    (with-redefs [provisioning/dispatching-provisioner boom]
                      (try

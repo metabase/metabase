@@ -146,17 +146,6 @@
                                              :from   [[:venues]]
                                              :where  [:= :venues/name "a\\' OR 1 = 1 --"]}))))))
 
-(deftest ^:parallel like-pattern-escape-char-not-driver-inlined-test
-  (testing "LIKE's ESCAPE character compiles to a plain `'!'` even with a driver bound — a `_utf8mb4 X'21'` hex
-            literal carries utf8mb4's default collation and makes MySQL app DBs on another collation fail with
-            `Illegal mix of collations` (#81161 follow-up)"
-    (binding [driver/*driver* :mysql]
-      (is (= ["SELECT * FROM `t` WHERE LOWER(`name`) LIKE ? ESCAPE '!'" "%a!%b%"]
-             (sql/format {:select [:*]
-                          :from   [:t]
-                          :where  [:like [:lower :name] (h2x/like-substring "a%b")]}
-                         {:dialect :mysql}))))))
-
 (deftest all-zero-dates-test
   (mt/test-driver :mysql
     (testing (str "MySQL allows 0000-00-00 dates, but JDBC does not; make sure that MySQL is converting them to NULL "
@@ -738,6 +727,21 @@
                               #"Invalid database type for MySQL CONVERT"
                               (sql.qp/json-query :mysql boop-identifier evil-field)))))))
 
+(deftest ^:parallel json-query-timestamp-version-test
+  (testing "JSON datetimes are parsed with REGEXP_REPLACE only on MySQL versions that have it"
+    (let [identifier (h2x/identifier :field "boop" "bleh -> meh")
+          field      {:nfc-path [:bleh :meh] :database-type "timestamp"}
+          sql-for    (fn [semantic-version]
+                       (qp.store/with-metadata-provider (lib.tu/mock-metadata-provider
+                                                         {:database {:id           1
+                                                                     :engine       :mysql
+                                                                     :dbms-version {:flavor           "MySQL"
+                                                                                    :semantic-version semantic-version}}})
+                         (first (sql.qp/format-honeysql :mysql (sql.qp/json-query :mysql identifier field)))))]
+      (is (str/includes? (sql-for [5 7 44]) "STR_TO_DATE("))
+      (is (not (str/includes? (sql-for [5 7 44]) "REGEXP_REPLACE(")))
+      (is (str/includes? (sql-for [8 4 0]) "REGEXP_REPLACE(")))))
+
 (tx/defdataset json-unquote-test
   [["json_test"
     [{:field-name "data", :base-type :type/JSON}]
@@ -759,6 +763,47 @@
                        (lib/with-fields [int-field str-field])
                        (qp/process-query)
                        (mt/rows))))))))))
+
+(tx/defdataset json-datetime-test
+  [["json_datetime_test"
+    [{:field-name "data", :base-type :type/JSON}]
+    [["{\"created_at\": \"2025-05-19T10:00:00.250Z\"}"]
+     ["{\"created_at\": \"2025-05-19T12:00:00.250+02:00\"}"]
+     ["{\"created_at\": \"2025-05-19T12:00+02:00\"}"]
+     ["{\"created_at\": \"2025-05-19T10:00Z\"}"]
+     ["{\"created_at\": \"2025-05-19T10:00:00-00:00\"}"]
+     ["{\"created_at\": \"2025-05-19T12:00:00+02:00:00\"}"]
+     ["{\"created_at\": \"2025-05-20 11:30:00\"}"]]]])
+
+(deftest json-unfolding-returns-datetime-values-test
+  (testing "JSON unfolding parses nested UTC, offset and local datetime strings (#58869)"
+    (mt/test-driver :mysql
+      (when-not (mysql/mariadb? (mt/db))
+        (mt/dataset json-datetime-test
+          (let [mp         (mt/metadata-provider)
+                table      (lib.metadata/table mp (mt/id :json_datetime_test))
+                created-at (lib.metadata/field mp (mt/id :json_datetime_test "data → created_at"))
+                query      (-> (lib/query mp table)
+                               (lib/with-fields [created-at])
+                               (lib/order-by created-at))]
+            (is (= [["2025-05-19T10:00:00Z"]
+                    ["2025-05-19T10:00:00Z"]
+                    ["2025-05-19T10:00:00Z"]
+                    ["2025-05-19T10:00:00Z"]
+                    ["2025-05-19T10:00:00.25Z"]
+                    ["2025-05-19T10:00:00.25Z"]
+                    ["2025-05-20T11:30:00Z"]]
+                   (mt/rows (qp/process-query query))))
+            (testing "in report timezone other than UTC"
+              (mt/with-temporary-setting-values [report-timezone "America/New_York"]
+                (is (= [["2025-05-19T06:00:00-04:00"]
+                        ["2025-05-19T06:00:00-04:00"]
+                        ["2025-05-19T06:00:00-04:00"]
+                        ["2025-05-19T06:00:00-04:00"]
+                        ["2025-05-19T06:00:00.25-04:00"]
+                        ["2025-05-19T06:00:00.25-04:00"]
+                        ["2025-05-20T11:30:00-04:00"]]
+                       (mt/rows (qp/process-query query))))))))))))
 
 ;; MariaDB doesn't have support for explicit JSON columns, it does it in a more SQL Server-ish way
 ;; where LONGTEXT columns are the actual JSON columns and there's JSON functions that just work on them,
@@ -973,8 +1018,7 @@
                          :model.row/create (mt/$ids {:create-row {"email" "invalid-email"
                                                                   "age"   25}
                                                      :database   (:id database)
-                                                     :query      {:source-table $$test_users}
-                                                     :type       :query}))))))))))))
+                                                     :table-id   $$test_users}))))))))))))
 
 ;; this contains specical test cases for mysql
 ;; for generic tests, check [[metabase.driver.sql-jdbc.actions-test/action-error-handling-test]]
@@ -1006,8 +1050,7 @@
                                                                   "column1" "A"
                                                                   "column2" "A"}
                                                      :database   (:id database)
-                                                     :query      {:source-table $$mytable}
-                                                     :type       :query})))))
+                                                     :table-id   $$mytable})))))
               (testing "when updating"
                 (is (=? {:errors      {"column1" "This Column1 value already exists."
                                        "column2" "This Column2 value already exists."}
@@ -1018,9 +1061,8 @@
                          :model.row/update (mt/$ids {:update-row {"column1" "A"
                                                                   "column2" "A"}
                                                      :database   (:id database)
-                                                     :query      {:source-table $$mytable
-                                                                  :filter       [:= $mytable.id 2]}
-                                                     :type       :query}))))))))))))
+                                                     :table-id   $$mytable
+                                                     :pk         {"id" 2}}))))))))))))
 
 (deftest ^:parallel parse-grant-test
   (testing "`parse-grant` should work correctly"
@@ -1079,6 +1121,18 @@
                                               :object          "`test-data`.`foo`"}]
                                             "test-data"
                                             ["foo" "bar"])))))
+
+(deftest ^:parallel table-names->privileges-wildcard-database-grants-test
+  (testing "database grants match database names with MySQL wildcards and escapes (#38701)"
+    (let [privileges (fn [grants database-name]
+                       (#'mysql/table-names->privileges (map #'mysql/parse-grant grants) database-name ["foo"]))]
+      (is (= {"foo" #{:select}} (privileges ["GRANT SELECT ON `%`.* TO 'u'@'%'"] "testdb")))
+      (is (= {"foo" #{:select}} (privileges ["GRANT SELECT ON `test%`.* TO 'u'@'%'"] "testdb")))
+      (is (= {"foo" #{:select}} (privileges ["GRANT SELECT ON `my\\_db`.* TO 'u'@'%'"] "my_db")))
+      (is (= {"foo" #{:select}} (privileges ["GRANT SELECT ON `my_db`.* TO 'u'@'%'"] "myxdb")))
+      (is (= {} (privileges ["GRANT SELECT ON `my\\_db`.* TO 'u'@'%'"] "myxdb")))
+      (is (= {} (privileges ["GRANT SELECT ON `prod%`.* TO 'u'@'%'"] "testdb")))
+      (is (= {} (privileges ["GRANT SELECT ON `test.b`.* TO 'u'@'%'"] "testdb"))))))
 
 (deftest table-privileges-test
   (mt/test-driver :mysql

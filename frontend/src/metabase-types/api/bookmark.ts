@@ -1,5 +1,5 @@
 import type { CardId, CardType } from "./card";
-import type { CollectionId } from "./collection";
+import type { CollectionId, CollectionType } from "./collection";
 import type { DashboardId } from "./dashboard";
 import type { DocumentId } from "./document";
 import type { CardDisplayType } from "./visualization";
@@ -35,6 +35,7 @@ export interface Bookmark {
    * Defined only when bookmark.type is "collection"
    */
   is_remote_synced?: boolean;
+  collection_type?: CollectionType;
 }
 
 export interface BookmarkOrdering {

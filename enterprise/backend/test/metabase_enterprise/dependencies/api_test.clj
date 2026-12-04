@@ -12,7 +12,7 @@
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase.actions.models :as action]
    [metabase.collections.models.collection :as collection]
-   [metabase.collections.test-utils :refer [personal-collection-id]]
+   [metabase.collections.test-utils :as collections.tu :refer [personal-collection-id]]
    [metabase.config.core :as config]
    [metabase.core.core :as mbc]
    [metabase.events.core :as events]
@@ -178,6 +178,27 @@
                         (update :edges set)
                         (update :nodes #(sort-by (juxt :type :id) %)))))))))))
 
+(deftest graph-collection-type-test
+  (testing "GET /api/ee/dependencies/graph returns type of node collection"
+    (mt/with-premium-features #{:dependencies :library}
+      (mt/with-model-cleanup [:model/Card :model/Dependency :model/DependencyStatus]
+        (collections.tu/with-library [{:keys [metrics]}]
+          (let [mp        (mt/metadata-provider)
+                query     (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :orders))) (lib/count))
+                {card-id :id} (first (card/create-cards! [{:name                   "Library metric"
+                                                           :type                   :metric
+                                                           :display                :scalar
+                                                           :database_id            (mt/id)
+                                                           :query_type             :query
+                                                           :dataset_query          query
+                                                           :visualization_settings {}
+                                                           :collection_id          (:id metrics)
+                                                           :creator_id             (mt/user->id :crowberto)}]))
+                response  (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph" :id card-id :type "card")
+                node      (m/find-first #(and (= "card" (:type %)) (= card-id (:id %))) (:nodes response))]
+            (is (=? {:id (:id metrics) :type "library-metrics"}
+                    (get-in node [:data :collection])))))))))
+
 (deftest graph-transform-hydrates-creator-test
   (testing "GET /api/ee/dependencies/graph hydrates creator for transforms"
     (mt/with-premium-features #{:dependencies :transforms-basic :hosting}
@@ -287,6 +308,30 @@
                       :id card-id-2
                       :type "card"}]
                     response))))))))
+
+(deftest dynamic-goal-dependents-test
+  (testing "GET /api/ee/dependencies/graph/dependents lists cards and dashboards whose dynamic goal reads the card"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-model-cleanup [:model/Card :model/Dependency :model/DependencyStatus]
+        (mt/with-temp [:model/User user {:email "me@wherever.com"}]
+          (let [{goal-card-id :id}  (first (card/create-cards! [(assoc (basic-card "Goal card") :creator_id (:id user))]))
+                goal                {:id goal-card-id :type "card" :column "count"}
+                {holder-id :id}     (first (card/create-cards!
+                                            [(assoc (basic-card "Goal holder" :products)
+                                                    :visualization_settings {:graph.goal_value goal}
+                                                    :creator_id (:id user))]))
+                {shown-card-id :id} (first (card/create-cards! [(assoc (basic-card "Shown card" :products) :creator_id (:id user))]))]
+            (mt/with-temp [:model/Dashboard {dashboard-id :id} {}
+                           :model/DashboardCard _ {:dashboard_id           dashboard-id
+                                                   :card_id                shown-card-id
+                                                   :visualization_settings {:progress.goal goal}}]
+              (deps.test/synchronously-run-dependency-job!)
+              (is (= #{["card" holder-id] ["dashboard" dashboard-id]}
+                     (into #{}
+                           (map (juxt :type :id))
+                           (mt/user-http-request :rasta :get 200 "ee/dependencies/graph/dependents"
+                                                 :id goal-card-id
+                                                 :type "card")))))))))))
 
 (deftest ^:synchronized dependents-multiple-types-test
   (testing "GET /api/ee/dependencies/graph/dependents with multiple dependent-types"
@@ -1524,7 +1569,7 @@
                                                          :display_name "Hidden Unreferenced Table - archivedtest"
                                                          :db_id (mt/id)
                                                          :active true
-                                                         :visibility_type "hidden"}]
+                                                         :data_layer :hidden}]
         (deps.test/synchronously-run-dependency-job!)
         (let [response (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph/unreferenced?types=table&query=archivedtest")
               table-ids (set (map :id (:data response)))]
