@@ -1,0 +1,36 @@
+## HTTP actions: the definition of an HTTP action and of an HTTP action provider, as JSON, on the action row
+
+databaseChangeLog:
+  - changeSet:
+      id: tors79
+      author: Timofei
+      comment: Add action.http_action
+      changes:
+        - addColumn:
+            tableName: action
+            columns:
+              - column:
+                  name: http_action
+                  type: ${text.type}
+                  remarks: JSON definition of an action of type http_action
+      rollback:
+        - dropColumn:
+            tableName: action
+            columnName: http_action
+
+  - changeSet:
+      id: m4bq7e
+      author: Timofei
+      comment: Add action.http_action_provider
+      changes:
+        - addColumn:
+            tableName: action
+            columns:
+              - column:
+                  name: http_action_provider
+                  type: ${text.type}
+                  remarks: JSON definition of an action of type http_action_provider
+      rollback:
+        - dropColumn:
+            tableName: action
+            columnName: http_action_provider
