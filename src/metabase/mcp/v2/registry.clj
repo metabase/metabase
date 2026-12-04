@@ -37,12 +37,9 @@
   "What a tool's `:default-access` may be: whether a group without an entry for the tool may use it."
   #{:allowed :denied})
 
-(defn- json-object-schema?
-  "Whether a schema accepts opaque objects, alone or alongside other JSON types."
+(defn- object-schema?
   [schema]
-  (and (some #{"object"} (u/one-or-many (:type schema)))
-       (empty? (:properties schema))
-       (not (false? (:additionalProperties schema)))))
+  (some #{"object"} (u/one-or-many (:type schema))))
 
 (defn- literal-string-schema?
   "Whether a non-union schema permits literal strings."
@@ -53,56 +50,37 @@
     (contains? schema :enum)  (some string? (:enum schema))
     :else                    true))
 
-(defn- json-object-keys
-  [input-schema]
-  (into #{}
-        (keep (fn [[k schema]]
-                (let [branches (tree-seq :anyOf :anyOf schema)]
-                  ;; An existing string alternative must keep its literal meaning, even when it contains JSON.
-                  (when (and (some json-object-schema? branches)
-                             (not-any? literal-string-schema? (remove :anyOf branches)))
-                    k))))
-        (:properties input-schema)))
-
-(defn- json-string-object-property
-  "Replace opaque object alternatives with strings, preserving other union alternatives."
-  [schema]
-  (cond
-    (json-object-schema? schema)
-    (-> schema
-        (update :type (fn [type-names]
-                        (if (string? type-names)
-                          "string"
-                          (mapv #(if (= "object" %) "string" %) type-names))))
-        (dissoc :properties :additionalProperties :required :minProperties :maxProperties))
-
-    (:anyOf schema)
-    (update schema :anyOf #(mapv json-string-object-property %))
-
-    :else schema))
-
 (defn- json-string-object-schema
   [input-schema object-keys]
-  ;; Classic Copilot Studio cannot serialize nested arrays inside object arguments (MBQL clauses).
-  ;; JSON text preserves these values through its Power Fx binding; typed records keep their existing schemas.
   (reduce (fn [schema k]
             (update-in schema [:properties k]
                        (fn [property]
-                         (assoc (json-string-object-property property)
-                                :description (str (:description property)
-                                                  " Encode object values as JSON strings."
-                                                  " Preserve nested arrays and objects.")))))
+                         {:type        "string"
+                          :description (str (:description property)
+                                            " For this client, encode the full query object as a JSON string."
+                                            " Do not pass bare clause arrays.")})))
           input-schema
           object-keys))
 
 (defn- argument-schemas
-  "Derive the input schemas and JSON object keys for a tool's Malli argument schema."
-  [args]
+  "Derive input schemas for args, encoding the declared object-keys as JSON text for classic Copilot."
+  [args object-keys]
   (let [input-schema    (tools-manifest/malli->json-schema args)
-        standard-schema (tools-manifest/standard-tool-input-schema input-schema)]
+        standard-schema (tools-manifest/standard-tool-input-schema input-schema)
+        object-keys     (or object-keys #{})]
+    (when-not (and (set? object-keys) (every? keyword? object-keys))
+      (throw (ex-info ":json-string-object-args must be a set of argument keywords."
+                      {:json-string-object-args object-keys})))
+    (doseq [k object-keys]
+      (let [property (get-in standard-schema [:properties k])
+            branches (when property (tree-seq :anyOf :anyOf property))]
+        (when-not (and (some object-schema? branches)
+                       (not-any? literal-string-schema? (remove :anyOf branches)))
+          (throw (ex-info ":json-string-object-args must name arguments accepting objects but no literal strings."
+                          {:argument k})))))
     {:input-schema    input-schema
      :standard-schema standard-schema
-     :object-keys     (json-object-keys standard-schema)}))
+     :object-keys     object-keys}))
 
 (defn register-tool!
   "Register a v2 tool definition.
@@ -125,7 +103,7 @@
   ;; :requires-extension) would silently disable the gate — reject unknown keys loudly instead.
   (when-let [unknown (seq (remove #{:name :scope :description :args :handler :annotations
                                     :output-schema :required-extensions :title :_meta
-                                    :default-access :renamed-from}
+                                    :default-access :renamed-from :json-string-object-args}
                                   (keys tool)))]
     (throw (ex-info (format "v2 MCP tool %s registered with unknown option(s) %s" tool-name (vec unknown))
                     {:tool-name tool-name :unknown-keys (vec unknown)})))
@@ -161,7 +139,8 @@
                         {:tool-name tool-name})))))
   ;; Metadata keeps derived schemas out of the validated option keys when a tool is registered again.
   (swap! tools* assoc tool-name
-         (with-meta tool (assoc (meta tool) ::argument-schemas (argument-schemas args))))
+         (with-meta tool (assoc (meta tool) ::argument-schemas
+                                (argument-schemas args (:json-string-object-args tool)))))
   ;; flush cache to allow for repl/test redefinition.
   (reset! manifest-cache nil)
   tool-name)
@@ -200,6 +179,8 @@
      without it a rename silently discards every admin's choice for the tool
    - `:annotations` - _optional_ - overrides for the default annotations
    - `:args` - malli schema for the arguments, published as `inputSchema`
+   - `:json-string-object-args` - _optional_ - set of query argument keys published as JSON text for classic Copilot.
+     These accept full query objects and must not accept literal strings.
    - `:output-schema` - _optional_ - malli schema for the structured output, published as `outputSchema`
    - `:required-extensions` - _optional_ - set of client extensions (e.g. `:mcp-app-ui`) the tool
      needs to render. Clients that don't advertise one don't see the tool listed and get a
@@ -344,7 +325,7 @@
    The zero-argument form assumes MCP Apps support.
    Input schemas use OpenAI's strict form by default.
    Set `:standard-input-schemas?` for optional arguments that clients can omit.
-   Set `:json-string-objects?` to encode opaque object alternatives as JSON strings for classic Copilot."
+   Set `:json-string-objects?` to publish declared query arguments as JSON strings for classic Copilot."
   ([]
    ;; Full support because [[tools-hash]] has no session, so the hash must not depend on per-session capabilities.
    (list-tools {:supports-mcp-ui? true}))
@@ -544,7 +525,7 @@
          (let [dispatched (lib-be/with-metadata-provider-cache
                             (dispatch-tool-call token-scopes session-id tool-name arguments options))
                {:keys [error result] :as outcome}
-               ;; Copilot treats compact single-number arrays like [18760] as citations and removes them.
+               ;; Classic Copilot omits compact single-number arrays like [18760] from model-visible text.
                ;; JSON whitespace preserves the value without changing the result's types or shape.
                (cond-> dispatched
                  (and (:classic-copilot-studio? options) (:result dispatched))
