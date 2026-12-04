@@ -496,12 +496,7 @@
   (testing "a placeholder in the host is refused at save and at render, as Data Studio names the values it may hold"
     (let [message "The scheme and host of the URL must be literal or come from variables."]
       (is (= {[:url] message} (render/request-template-errors {:method "POST" :url "https://{{params.h}}/x"})))
-      (is (= message (try
-                       (render/render-request {:method "GET" :url "https://{{params.h}}/x"}
-                                              (assoc base-ctx :params {"h" "h"}))
-                       nil
-                       (catch ExceptionInfo e
-                         (ex-message e))))))))
+      (is (= message (ex-message (render-error {:method "GET" :url "https://{{params.h}}/x"} {"h" "h"})))))))
 
 (defn- text-body
   "The text body that the template `content` renders to with `params`."
