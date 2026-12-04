@@ -305,33 +305,37 @@ jobs:
 
       - name: "Test Java ${{ matrix.java-version }} ${{ matrix.job.name }}"
         id: run-java-tests
-        # On a rerun with a non-empty failed-tests file, target only those vars
-        # via hawk `:only`, dropping the tag/partition args — the listed vars are
-        # exactly this job's failures, already filtered and partitioned on the
-        # first attempt. Otherwise run exactly as before. Quote the file so the
-        # whole `[ns/var ...]` vector reaches clojure -X as a single argument.
+        # The stored failures already reflect this job's tags and partition.
+        # Hawk writes its summary after all results. A failed run without it may have partial JUnit.
         run: |
-          BASE="clojure -X:dev:ci:test:${{ matrix.job.edition }}:${{ matrix.job.edition }}-dev"
+          rc=0
+          aliases="dev:ci:test:${{ matrix.job.edition }}:${{ matrix.job.edition }}-dev"
           # `:profile-tests` overrides `:test`'s exec-fn, so it has to come last. See dev.profile-tests.
           # The `profiled` output is what the collection steps below key off, so that the decision is
           # recorded by the step that acts on it rather than re-derived from the environment.
           if [ "$PROFILE_TESTS" = "true" ]; then
             echo "Profiling this run; a flamegraph will be attached to the job."
             echo "profiled=true" >> "$GITHUB_OUTPUT"
-            BASE="$BASE:profile-tests"
+            aliases="$aliases:profile-tests"
           fi
+          test_args=(:exclude-tags '[:mb/driver-tests ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]' ${{ matrix.job.test-args }})
           # An explicit selection wins over the rerun narrowing below: it was asked for by hand, on this
           # attempt. Names may be separated by commas or spaces; hawk wants them as one vector argument.
           if [ -n "$ONLY_TESTS" ]; then
             ONLY="[$(echo "$ONLY_TESTS" | tr ',' ' ')]"
             echo "Running only: $ONLY"
-            $BASE :only "$ONLY"
+            test_args=(:only "$ONLY")
           elif [ "${{ github.run_attempt }}" != "1" ] && [ -s target/failed-tests ]; then
-            echo "Granular rerun of previously-failed tests: $(cat target/failed-tests)"
-            $BASE :only "$(cat target/failed-tests)"
-          else
-            $BASE :exclude-tags '[:mb/driver-tests ${{ env.__ADDITIONAL_EXCLUDED_TAG__ }}]' ${{ matrix.job.test-args }}
+            failed_tests=$(cat target/failed-tests)
+            echo "Granular rerun of previously-failed tests: $failed_tests"
+            test_args=(:only "$failed_tests")
           fi
+          clojure "-X:$aliases" "${test_args[@]}" || rc=$?
+          if [ "$rc" -ne 0 ] && [ ! -f target/junit/mb_hawk_summary.json ]; then
+            echo "::error::The tests exited with code $rc before finishing. Re-run this job to run the full suite again."
+            echo "incomplete=true" >> "$GITHUB_OUTPUT"
+          fi
+          exit "$rc"
         env:
           # Both come from test.profile-backend.yml, the only workflow that dispatches this suite, so a
           # dispatch is a profiling run. On a normal CI run these render `false` and empty and the
@@ -361,22 +365,20 @@ jobs:
           test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}
           adapter: backend
 
-      # Granular rerun: record which tests failed so a re-run of this job targets
-      # only those (restored above). Reuses the backend JUnit adapter from the
-      # ci-conductor sources the report step just prepared. Best-effort: writes
-      # nothing unless every failure is attributable to a var, so an
-      # unattributable failure falls back to a full partition rerun.
+      # Rerun the full partition after an incomplete run so tests that never started run too.
       - name: Collect failed tests for rerun
+        id: collect-rerun
         if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' }}
         continue-on-error: true
-        # Clear the restored set first, so a collector that dies before deciding
-        # can't leave the previous attempt's file to be uploaded as this one's.
+        # An incomplete run must discard the restored failure list.
         run: |
           rm -f target/failed-tests
-          bun release/ci-conductor/src/collect-failed-backend.ts
+          if [ "${{ steps.run-java-tests.outputs.incomplete }}" != "true" ]; then
+            bun release/ci-conductor/src/collect-failed-backend.ts
+          fi
 
       - name: Upload failed tests for rerun
-        if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' }}
+        if: ${{ !cancelled() && steps.collect-rerun.outcome == 'success' }}
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
@@ -386,13 +388,14 @@ jobs:
 
       - name: Quarantine gate
         if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' }}
-        continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' }}
+        continue-on-error: ${{ vars.QUARANTINE_ENGINE != 'ci-conductor' && steps.run-java-tests.outputs.incomplete != 'true' }}
         timeout-minutes: 3
         uses: ./.github/actions/quarantine-gate
         with:
           adapter: backend
           test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
+          incomplete-run: ${{ steps.run-java-tests.outputs.incomplete }}
 
       - name: Publish Test Report (JUnit)
         uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2 # v3.0.0
