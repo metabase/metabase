@@ -669,6 +669,26 @@
       (is (str/includes? xml "data_layer=\"final\""))
       (is (not (str/includes? xml "data_authority"))))))
 
+(deftest ^:parallel search-result-xml-renders-library-membership-test
+  (let [result {:model      "metric"
+                :id         9
+                :name       "Completed deliveries"
+                :curated    true
+                :collection {:id 3, :name "Official", :authority_level "official"}}
+        xml-for (fn [scores]
+                  (llm-shape/search-result->xml
+                   (#'search/postprocess-search-result (assoc result :scores scores))))]
+    (testing "Library membership comes from the raw score, even at zero weight"
+      (is (str/includes? (xml-for [{:name :library, :score 1, :weight 0, :contribution 0}])
+                         "is_in_library=\"true\"")))
+    (testing "Official curation does not imply Library membership"
+      (let [xml (xml-for [{:name :library, :score 0, :weight 80, :contribution 0}])]
+        (is (str/includes? xml "is_in_library=\"false\""))
+        (is (str/includes? xml "is_curated=\"true\""))
+        (is (str/includes? xml "is_official=\"true\""))))
+    (testing "Results from an engine without the scorer have no Library attribute"
+      (is (not (str/includes? (xml-for [{:name :text, :score 1}]) "is_in_library="))))))
+
 (deftest ^:parallel postprocess-search-result-test-2
   (testing "model (dataset) result postprocessing"
     (let [result {:model "dataset"
