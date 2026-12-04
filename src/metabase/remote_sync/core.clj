@@ -4,6 +4,7 @@
    [metabase.remote-sync.db :as remote-sync.db]
    [metabase.remote-sync.spec :as remote-sync.spec]
    [metabase.remote-sync.synced :as remote-sync.synced]
+   [metabase.remote-sync.worktrees :as remote-sync.worktrees]
    [metabase.util.namespaces :as shared.ns]))
 
 (shared.ns/import-fns
@@ -15,7 +16,15 @@
  [remote-sync.spec
   spec]
  [remote-sync.synced
-  read-only?
+  current-worktree-read-only?
+  exported-models
   synced-changes?
   synced-models
-  synced-name])
+  synced-name]
+ [remote-sync.worktrees
+  delete-checkouts!
+  ensure-built-ins!
+  user-worktree-id
+  worktree
+  worktrees
+  worktrees-enabled?])

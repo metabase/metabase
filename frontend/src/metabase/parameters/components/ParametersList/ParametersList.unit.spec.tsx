@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
-import { renderWithProviders, screen } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import { createMockParameter } from "metabase-types/api/mocks";
 
 import { ParametersList } from "./ParametersList";
@@ -29,6 +29,14 @@ describe("ParametersList", () => {
     setup();
     expect(screen.getByText("Parameter 1")).toBeInTheDocument();
     expect(screen.getByText("Parameter 2")).toBeInTheDocument();
+  });
+
+  it("should render drag and drop status message outside of parameter list", () => {
+    setup();
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("list")).queryByRole("status"),
+    ).not.toBeInTheDocument();
   });
 
   it("should close the first parameter widget when the second parameter widget is clicked metabase #67672", async () => {

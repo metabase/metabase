@@ -18,14 +18,12 @@ export const getUserCanWriteSegments = (
   state: State,
   isTablePublished: boolean,
 ) => {
-  const isAdmin = getUserIsAdmin(state);
-
-  if (!isAdmin) {
+  if (!getUserIsAdmin(state) && !getUserIsEntitledAnalyst(state)) {
     return false;
   }
 
   const isRemoteSyncReadOnly =
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly(state);
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly(state);
 
   return !isRemoteSyncReadOnly || !isTablePublished;
 };
@@ -34,14 +32,12 @@ export const getUserCanWriteMeasures = (
   state: State,
   isTablePublished: boolean,
 ) => {
-  const isAdmin = getUserIsAdmin(state);
-
-  if (!isAdmin) {
+  if (!getUserIsAdmin(state) && !getUserIsEntitledAnalyst(state)) {
     return false;
   }
 
   const isRemoteSyncReadOnly =
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly(state);
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly(state);
 
   return !isRemoteSyncReadOnly || !isTablePublished;
 };

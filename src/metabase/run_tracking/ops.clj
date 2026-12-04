@@ -36,17 +36,15 @@
 
 (defn heartbeat-and-reconcile!
   "Per-node tick for the runs this process owns: call `(heartbeat! ids)`, then `(on-gone id)` for
-  each id whose row no longer matches `active` (an `[column value]` pair, e.g. `[:is_active true]`).
+  each id whose row in the current worktree no longer matches `active` (an `[column value]` pair, e.g.
+  `[:is_active true]`), so the runs of other worktrees are left alone.
 
   `on-gone` runs on the shared heartbeat thread and must not block: a slow callback delays
   heartbeats for every run on this node, leaving them to be reaped as stale."
   [{:keys [model active ids heartbeat! on-gone]}]
   (when-let [ids (seq ids)]
     (heartbeat! ids)
-    (let [active-ids (run-tracking.db/active-ids model active ids)]
-      (doseq [id ids
-              :when (not (contains? active-ids id))]
-        (on-gone id)))))
+    (run! on-gone (filter (set (run-tracking.db/inactive-ids model active ids)) ids))))
 
 (defn reap-rows!
   "Atomically move the `active` rows of `model` matching any of the `stale` cutoffs into their terminal state with

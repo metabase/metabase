@@ -17,11 +17,11 @@
         (is (= "Visualizer Title"
                (render-util/dashcard-title card {:visualization_settings {:card.title    "Dashboard Title"
                                                                           :visualization {:settings {:card.title "Visualizer Title"}}}}))))
-      (testing "a blank override is ignored (falls through)"
-        (is (= "Dashboard Title"
+      (testing "a blank override hides the title (#82069)"
+        (is (= ""
                (render-util/dashcard-title card {:visualization_settings {:card.title    "Dashboard Title"
                                                                           :visualization {:settings {:card.title ""}}}})))
-        (is (= "Card Name"
+        (is (= ""
                (render-util/dashcard-title card {:visualization_settings {:card.title ""}}))))
       (testing "with no override, falls back to the card's own name"
         (is (= "Card Name" (render-util/dashcard-title card {:visualization_settings {}})))
@@ -55,7 +55,7 @@
       :name "COLUMN_1"}]}})
 
 (def standard-mapping-series-data
-  [{:card {:id "123" :entity_id "123" :name "Test Card"} ;; Note: using string IDs for consistency
+  [{:card {:id 123 :entity_id "Tq7m2YkVnB8xWcLpR4sZd" :name "Test Card"}
     :data {:cols [{:name "count"
                    :display_name "Count"
                    :base_type :type/Integer
@@ -78,7 +78,7 @@
       :name "COLUMN_1"}]}})
 
 (def string-mapping-series-data
-  [{:card {:id "456" :entity_id "456" :name "Another Test Card"} ;; Note: using string IDs for consistency
+  [{:card {:id 456 :entity_id "Hc3nVb9QwE5rTy1uIo7pA" :name "Another Test Card"}
     :data {:cols [{:name "sum"
                    :display_name "Sum"
                    :base_type :type/Float
@@ -100,10 +100,19 @@
       :name "COLUMN_1"}]}})
 
 (def missing-column-series-data
-  [{:card {:id "789" :entity_id "789" :name "Test Card"} ;; Note: using string IDs for consistency
+  [{:card {:id 789 :entity_id "Lk8jHg2FdS6aZx4cVb0nM" :name "Test Card"}
     :data {:cols [{:name "different_column"
                    :display_name "Different Column"}]
            :rows [[0]]}}])
+
+(deftest ^:parallel visualizer-display-type-test
+  (testing "a visualizer dashcard renders as its nested display"
+    (is (= :line (render-util/visualizer-display-type {:visualization_settings {:visualization {:display "line"}}}))))
+  (testing "a visualizer dashcard without a display renders as a bar chart, as in the app"
+    (is (= :bar (render-util/visualizer-display-type {:visualization_settings {:visualization {:display nil}}}))))
+  (testing "a regular dashcard has no visualizer display"
+    (is (nil? (render-util/visualizer-display-type {:visualization_settings {:card.title "x"}})))
+    (is (nil? (render-util/visualizer-display-type nil)))))
 
 (deftest ^:parallel test-scalar-funnel-visualization
   (testing "scalar funnel visualization"
@@ -125,29 +134,23 @@
     (let [result (render-util/get-visualization-columns missing-column-definition missing-column-series-data)]
       (is (empty? result) "Should return empty list when original column not found"))))
 
-(def entity-id-string-mapping-definition
-  {:columnValuesMapping
-   {:DIMENSION
-    ["$_card:UfzksyybSdOZv1wM7jYnn_name"]}})
-
-(def entity-id-series-data
-  [{:card {:id "123" :entity_id "UfzksyybSdOZv1wM7jYnn" :name "Entity ID Card"}
+(def card-id-series-data
+  [{:card {:id 123 :entity_id "UfzksyybSdOZv1wM7jYnn" :name "Scalar Card"}
     :data {:cols [{:name "count"
                    :display_name "Count"
                    :base_type :type/Integer
                    :semantic_type :type/Quantity}]
            :rows [[42]]}}])
 
-;; Combined test for both value and name sources in merge-visualizer-data
-(def combined-entity-id-definition
+(def combined-card-id-definition
   {:display "funnel"
    :columnValuesMapping
    {:METRIC
-    [{:sourceId "card:UfzksyybSdOZv1wM7jYnn"
+    [{:sourceId "card:123"
       :originalName "count"
       :name "COLUMN_1"}]
     :DIMENSION
-    ["$_card:UfzksyybSdOZv1wM7jYnn_name"]}
+    ["$_card:123_name"]}
    :settings {:funnel.metric "METRIC", :funnel.dimension "DIMENSION"}})
 
 (def expected-merged-data
@@ -160,13 +163,13 @@
            :display_name "DIMENSION"
            :base_type :type/Text
            :semantic_type :type/Category}]
-   :rows [[42 "Entity ID Card"]]})
+   :rows [[42 "Scalar Card"]]})
 
-(deftest test-merge-visualizer-data-with-entity-ids
-  (testing "merge-visualizer-data handles entity IDs correctly"
+(deftest test-merge-visualizer-data-with-card-ids
+  (testing "merge-visualizer-data finds source cards by their ids (#76922)"
     (let [result (render-util/merge-visualizer-data
-                  entity-id-series-data
-                  combined-entity-id-definition)]
+                  card-id-series-data
+                  combined-card-id-definition)]
       (is (= (:viz-settings expected-merged-data) (:viz-settings result)))
       (is (= (map #(select-keys % [:name :display_name]) (:cols expected-merged-data))
              (map #(select-keys % [:name :display_name]) (:cols result))))

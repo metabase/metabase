@@ -6,6 +6,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.search.semantic.env :as semantic.env]
    [metabase-enterprise.search.semantic.index :as semantic.index]
+   [metabase-enterprise.search.semantic.settings :as semantic.settings]
    [metabase-enterprise.search.semantic.test-util :as semantic.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -21,11 +22,11 @@
       (semantic.tu/with-test-db! {:mode :mock-indexed}
         (let [card-id (t2/select-one-pk :model/Card :name "Dog Training Guide")
               all     {:models ["card" "dashboard" "table"] :archived? false}]
-          (testing "a matching query is a candidate"
-            (is (=? {:type :candidate}
+          (testing "a matching query is a candidate, with its rank among the rows the filters leave"
+            (is (=? {:type :candidate :details {:distance number? :vector-rank pos-int? :within-cutoff pos-int?}}
                     (diagnose-row! (assoc all :search-string "puppy") "card" card-id))))
           (testing "a query whose embedding is beyond the cosine cutoff is not-matching"
-            (is (=? {:type :not-matching :details {:max-cosine-distance 0.7 :distance number?}}
+            (is (=? {:type :not-matching :details {:max-cosine-distance 0.7 :distance number? :vector-rank pos-int? :vector-arm-rank nil}}
                     (diagnose-row! (assoc all :search-string "zzzznomatchzzz") "card" card-id))))
           (testing "excluded by a structural filter, attributed to the specific filter"
             (is (=? {:type :filtered :details {:excluded-by :models}}
@@ -46,3 +47,23 @@
               ;; :models ["dashboard"] would also exclude this card structurally; permission denial must win.
               (is (=? {:type :filtered :details {:excluded-by :permissions}}
                       (diagnose-row! {:models ["dashboard"] :search-string "puppy"} "card" card-id))))))))))
+
+(deftest ^:synchronized semantic-diagnose-vector-limit-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/as-admin
+      (semantic.tu/with-mock-embeddings {"Dog Training Guide"  [1.0 0.0 0.0 0.0]
+                                         "Bird Watching Tips" [1.0 0.0 0.0 0.0]
+                                         "puppy"              [1.0 0.0 0.0 0.0]}
+        (semantic.tu/with-test-db! {:mode :mock-indexed}
+          (mt/with-temporary-setting-values [semantic.settings/semantic-search-results-limit 1]
+            (let [dog-id  (t2/select-one-pk :model/Card :name "Dog Training Guide")
+                  bird-id (t2/select-one-pk :model/Card :name "Bird Watching Tips")
+                  context {:models                 ["card"]
+                           :archived?              false
+                           :search-string          "puppy"
+                           :vector-search-strategy :brute-force}
+                  [first-id second-id] (sort-by str [dog-id bird-id])]
+              (is (=? {:vector-rank 1, :vector-arm-rank 1, :vector-results-limit 1}
+                      (:details (diagnose-row! context "card" first-id))))
+              (is (=? {:vector-rank 2, :vector-arm-rank nil, :vector-results-limit 1}
+                      (:details (diagnose-row! context "card" second-id)))))))))))

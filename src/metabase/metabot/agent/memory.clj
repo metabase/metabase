@@ -146,8 +146,8 @@
 (defn set-context-block
   "Keep `block`, the `<context>` block rendered for this turn's user message, or nil when the message gets none.
   The turn sends it with the message. The web chat also stores it, so that later turns send the same bytes. `full?`
-  tells whether the block holds all of the context, so that later web chat turns can send less. Slack Metabot does
-  not store the block."
+  tells whether the block holds all of the context, so that later web chat turns can send less. Slack Metabot
+  stores the block as a record of what the model read, and does not replay it."
   [memory {:keys [block full?]}]
   (assoc memory
          :context-block       block
@@ -167,3 +167,30 @@
   "Whether [[set-context-block]] has kept this turn's block, even a nil one."
   [memory]
   (contains? memory :context-block))
+
+(defn set-dialect-preload
+  "Keep `parts`, the SQL dialect preload this turn sends after its user message, or [] when it sends none.
+  The web chat stores them with the turn, so that later turns replay the same bytes."
+  [memory parts]
+  (assoc memory :dialect-preload (vec parts)))
+
+(defn dialect-preload
+  "The parts kept with [[set-dialect-preload]], or nil."
+  [memory]
+  (:dialect-preload memory))
+
+(defn dialect-preload-rendered?
+  "Whether [[set-dialect-preload]] has kept this turn's preload, even an empty one."
+  [memory]
+  (contains? memory :dialect-preload))
+
+(defn set-prompt-fingerprint
+  "Keep `fingerprint`, the prompt fingerprint of this turn (see [[metabase.metabot.agent.prompt-fingerprint]]), or nil
+  when the turn has none. The caller that stores the turn reads it back."
+  [memory fingerprint]
+  (assoc memory :prompt-fingerprint fingerprint))
+
+(defn prompt-fingerprint
+  "The fingerprint kept with [[set-prompt-fingerprint]], or nil."
+  [memory]
+  (:prompt-fingerprint memory))
