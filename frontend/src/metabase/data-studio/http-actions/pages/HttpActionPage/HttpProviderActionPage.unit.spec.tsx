@@ -325,12 +325,12 @@ async function save() {
 }
 
 async function detach() {
-  const button = await screen.findByRole("button", {
-    name: "Detach to HTTP request",
-  });
-  // it's enabled once the action is resolved
-  await waitFor(() => expect(button).toBeEnabled());
-  await userEvent.click(button);
+  const findButton = () =>
+    screen.getByRole("button", { name: "Detach to HTTP request" });
+  // it's enabled once the action is resolved; it's queried on each try, since a node held from an earlier render can
+  // be replaced and would never turn enabled
+  await waitFor(() => expect(findButton()).toBeEnabled());
+  await userEvent.click(findButton());
 }
 
 function getRegion(name: string) {

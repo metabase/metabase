@@ -27,7 +27,7 @@ export function getRows(
   }));
 }
 
-function getTypeAndRequestLabels(
+export function getTypeAndRequestLabels(
   action: HttpAction,
   providers: ActionProvider[],
 ): Pick<HttpActionRow, "typeLabel" | "requestLabel"> {

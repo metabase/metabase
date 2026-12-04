@@ -23,14 +23,18 @@ const httpActionPage = () =>
   ]).then(([{ HttpActionPage }]) => ({ Component: HttpActionPage }));
 
 const secretListPage = () =>
-  import(/* webpackChunkName: "http-actions" */ "./pages/SecretListPage").then(
-    ({ SecretListPage }) => ({ Component: SecretListPage }),
-  );
-
-const variableListPage = () =>
   import(
-    /* webpackChunkName: "http-actions" */ "./pages/VariableListPage"
-  ).then(({ VariableListPage }) => ({ Component: VariableListPage }));
+    /* webpackChunkName: "http-actions" */ "./pages/HttpRequestSecretListPage"
+  ).then(({ HttpRequestSecretListPage }) => ({
+    Component: HttpRequestSecretListPage,
+  }));
+
+const envListPage = () =>
+  import(
+    /* webpackChunkName: "http-actions" */ "./pages/HttpRequestEnvListPage"
+  ).then(({ HttpRequestEnvListPage }) => ({
+    Component: HttpRequestEnvListPage,
+  }));
 
 export function getDataStudioHttpActionRoutes(IsAdmin: ComponentType) {
   return (
@@ -44,7 +48,7 @@ export function getDataStudioHttpActionRoutes(IsAdmin: ComponentType) {
         lazy={httpActionPage}
       />
       <Route path="secrets" lazy={secretListPage} />
-      <Route path="variables" lazy={variableListPage} />
+      <Route path="variables" lazy={envListPage} />
       <Route path=":actionId/:tab?" lazy={httpActionPage} />
     </Route>
   );

@@ -83,11 +83,13 @@
 
 (deftest allowed-hosts-are-origins-test
   (mt/with-model-cleanup [:model/HttpRequestSecret]
-    (testing "a host without a scheme, or an origin with a path, is refused"
+    (testing "a host without a scheme, or an origin with a path, is refused, naming the field"
       (doseq [hosts [["api.github.com"] ["https://api.github.com/"] ["https://api.github.com/repos"]
                      ["ftp://api.github.com"] ["https://api.github.com\n"]]]
         (testing (pr-str hosts)
-          (mt/user-http-request :crowberto :post 400 "ee/http-request/secret" (assoc secret-body :allowed_hosts hosts)))))
+          (is (=? {:errors {:allowed_hosts string?}}
+                  (mt/user-http-request :crowberto :post 400 "ee/http-request/secret"
+                                        (assoc secret-body :allowed_hosts hosts)))))))
     (testing "origins are kept lower-cased, each once, in order"
       (is (= ["https://api.github.com" "http://localhost:8080"]
              (:allowed_hosts (mt/user-http-request :crowberto :post 200 "ee/http-request/secret"
@@ -165,6 +167,14 @@
             (is (= 1 (count (filter (comp #{"crm_api_token"} :name)
                                     (mt/user-http-request :crowberto :get 200 "ee/http-request/secret")))))
             (is (=? {:used_by used-by} (mt/user-http-request :crowberto :get 200 (str "ee/http-request/secret/" id))))))))))
+
+(deftest env-usage-default-test
+  (testing "an item that falls back to a default while an env value isn't set says so in the list"
+    (let [used-by [{:id 1 :name "Post a message" :default "https://slack.com/api"}
+                   {:id 2 :name "Look up a deal"}]]
+      (with-usages {:env {"slack_api_url" used-by}}
+        (is (= {:name "slack_api_url" :set false :used_by used-by}
+               (listed :crowberto "ee/http-request/env" "slack_api_url")))))))
 
 (defn- routes
   "Each route of the secret and env endpoints, as `[method path body]`, for the stored secret and env value."

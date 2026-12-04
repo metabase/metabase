@@ -3,7 +3,7 @@ import * as ReactDOM from "react-dom";
 import * as ReactDOMClient from "react-dom/client";
 import * as ReactDOMServer from "react-dom/server";
 import * as ReactJsxRuntime from "react/jsx-runtime";
-import { match } from "ts-pattern";
+import { P, isMatching, match } from "ts-pattern";
 import { t } from "ttag";
 import { pick } from "underscore";
 
@@ -15,6 +15,7 @@ import {
   getSubpathSafeUrl,
 } from "metabase/urls";
 import { isDataAppBrokerMode } from "metabase-enterprise/data-apps/broker/iframe-broker";
+import { DATA_APP_ACTION_MISSING_ERROR_CODE } from "metabase-enterprise/data-apps/constants";
 import { createDataAppSandbox } from "metabase-enterprise/data-apps/sandbox/sandbox";
 import {
   DATA_APP_PROVIDER_PROP_KEYS,
@@ -63,6 +64,30 @@ const parseAllowedHostsHeader = (res: Response): string[] => {
   }
 };
 
+const ACTION_MISSING_ERROR_BODY_PATTERN = {
+  "error-code": DATA_APP_ACTION_MISSING_ERROR_CODE,
+  message: P.string,
+};
+
+/** The server's message of a 409 for an app whose allowed actions name one it can't run. */
+const readActionMissingMessage = async (
+  res: Response,
+): Promise<string | undefined> => {
+  if (res.status !== 409) {
+    return undefined;
+  }
+
+  try {
+    const body: unknown = await res.json();
+
+    return isMatching(ACTION_MISSING_ERROR_BODY_PATTERN, body)
+      ? body.message
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 /**
  * Error thrown when a data-app bundle can't be fetched. `status` carries the
  * HTTP status (when the request reached the server) so the UI can tell a
@@ -107,6 +132,7 @@ export const fetchDataAppBundleCode = async (
   }
 
   if (!res.ok) {
+    const actionMissingMessage = await readActionMissingMessage(res);
     const message = match({ embedded, status: res.status })
       .with(
         { embedded: true, status: 403 },
@@ -121,7 +147,7 @@ export const fetchDataAppBundleCode = async (
         ({ status }) => t`Failed to fetch data app bundle: HTTP ${status}`,
       );
 
-    throw new DataAppBundleError(message, res.status);
+    throw new DataAppBundleError(actionMissingMessage ?? message, res.status);
   }
 
   return {
