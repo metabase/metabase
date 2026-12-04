@@ -415,15 +415,8 @@
     (or (interactive-embedding-origins) "'none'")))
 
 (defn- content-security-policy-header-with-frame-ancestors
-  [frame-ancestors-mode nonce script-nonce? data-app-iframe? data-app-connect-hosts allow-blob-img? allow-eval?
-   permission-preview?]
-  (update (content-security-policy-header {:nonce                  nonce
-                                           :script-nonce?          script-nonce?
-                                           :data-app-iframe?       data-app-iframe?
-                                           :data-app-connect-hosts data-app-connect-hosts
-                                           :allow-blob-img?        allow-blob-img?
-                                           :allow-eval?            allow-eval?
-                                           :permission-preview?    permission-preview?})
+  [{:keys [frame-ancestors-mode] :as options}]
+  (update (content-security-policy-header (dissoc options :frame-ancestors-mode))
           "Content-Security-Policy"
           #(format "%s frame-ancestors %s;" % (frame-ancestors-value frame-ancestors-mode))))
 
@@ -548,9 +541,14 @@
   (merge
    (if allow-cache? cache-far-future-headers (cache-prevention-headers))
    strict-transport-security-header
-   (content-security-policy-header-with-frame-ancestors frame-ancestors nonce script-nonce? data-app-iframe?
-                                                        data-app-connect-hosts allow-blob-img? allow-eval?
-                                                        permission-preview?)
+   (content-security-policy-header-with-frame-ancestors {:frame-ancestors-mode   frame-ancestors
+                                                         :nonce                  nonce
+                                                         :script-nonce?          script-nonce?
+                                                         :data-app-iframe?       data-app-iframe?
+                                                         :data-app-connect-hosts data-app-connect-hosts
+                                                         :allow-blob-img?        allow-blob-img?
+                                                         :allow-eval?            allow-eval?
+                                                         :permission-preview?    permission-preview?})
    (access-control-headers origin (embedding.settings/embedding-app-origins-sdk) cors)
    ;; Tell browsers not to render our site as an iframe (prevent clickjacking)
    (x-frame-options-header frame-ancestors)
