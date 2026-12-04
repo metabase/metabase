@@ -7,7 +7,6 @@
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.permissions.core :as perms]
-   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.timeline.models.timeline :as timeline]
    [metabase.timeline.models.timeline-event :as timeline-event]
@@ -260,47 +259,3 @@
       (collections.tu/check-bulk-can-update-collection-move!
        :model/Timeline
        #(t2/insert-returning-pk! :model/Timeline (merge (mt/with-temp-defaults :model/Timeline) {:collection_id %}))))))
-
-(defn- lifecycle-topics!
-  "The topics of the events `thunk` publishes that carry changes, in order, without delivering them."
-  [thunk]
-  (into [] (keep (fn [[topic event]] (when (seq (:changes event)) topic))) (events.tu/published-events! thunk)))
-
-(deftest event-writes-publish-update-of-their-timelines-test
-  (mt/with-temp [:model/Timeline {id :id}    {:name "Event writes"}
-                 :model/Timeline {other :id} {:name "Other"}]
-    (let [row      {:timeline_id id :name "Event" :timestamp (java.time.Instant/parse "2027-01-01T00:00:00Z")
-                    :timezone "UTC" :time_matters false :creator_id (mt/user->id :crowberto)}
-          [event]  (timeline/add-events! [row])]
-      (testing "adding an event publishes one update of its Timeline"
-        (is (= [:event/timeline-update] (lifecycle-topics! #(timeline/add-events! [row])))))
-      (testing "moving an event publishes one update of both Timelines"
-        (let [published (events.tu/published-events! #(timeline/update-events! [{:id (:id event) :timeline_id other}]))]
-          (is (= [:event/timeline-update] (mapv first published)))
-          (is (= #{id other} (into #{} (map (comp :id :object)) (:changes (second (first published))))))))
-      (testing "removing an event publishes one update of its Timeline"
-        (is (= [:event/timeline-update] (lifecycle-topics! #(timeline/remove-events! [(:id event)]))))))))
-
-(deftest import-of-timeline-records-one-update-test
-  (mt/with-temp [:model/Collection {coll :id} {:name "Timeline import"}]
-    (mt/with-model-cleanup [:model/Timeline]
-      (let [crowberto   (mt/user->id :crowberto)
-            event-row   (fn [timeline-id event-name]
-                          {:timeline_id timeline-id :name event-name
-                           :timestamp   (java.time.Instant/parse "2027-01-01T00:00:00Z")
-                           :timezone    "UTC" :time_matters false :creator_id crowberto})
-            id          (:id (first (timeline/create-timelines! [{:name "Imported" :collection_id coll
-                                                                  :creator_id crowberto}])))
-            [kept gone] (timeline/add-events! [(event-row id "Kept") (event-row id "Gone")])
-            entity      (first (serialization/export-batch :model/Timeline [(t2/select-one :model/Timeline :id id)]))]
-        (timeline/update-timelines! [{:id id :name "Changed"}])
-        (timeline/update-events! [{:id (:id kept) :name "Kept changed"}])
-        (timeline/remove-events! [(:id gone)])
-        (timeline/add-events! [(event-row id "Added")])
-        (let [topics (lifecycle-topics! #(serialization/load :model/Timeline [entity]))]
-          (testing "the import restores the name and the events, keeping the stored event it matches"
-            (is (= "Imported" (t2/select-one-fn :name :model/Timeline :id id)))
-            (is (= #{"Kept" "Gone"} (t2/select-fn-set :name :model/TimelineEvent :timeline_id id)))
-            (is (= "Kept" (t2/select-one-fn :name :model/TimelineEvent :id (:id kept)))))
-          (testing "the import publishes one update event of the Timeline and none of its events"
-            (is (= [:event/timeline-update] topics))))))))

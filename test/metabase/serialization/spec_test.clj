@@ -73,30 +73,17 @@
     (is (some? (mr/explain ::serialization.spec/spec {:schema :string :before-load :items})))))
 
 (deftest specs-name-write-functions-test
-  (testing "each top-level spec names the write functions of its model, and each child spec none"
-    (doseq [[model-name model spec] (model-specs)]
+  (testing "each spec names the write functions of its model"
+    (doseq [[model-name _model spec] (model-specs)]
       (testing model-name
-        (if (serialization.spec/top-level? model)
-          (is (every? (comp fn? spec) [:insert! :update! :delete!]))
-          (is (not-any? #(contains? spec %) [:insert! :update! :delete!]))))))
-  (testing "top-level spec without a write function fails the spec schema"
-    (is (some? (mr/explain ::serialization.spec/spec {:schema :string :insert! identity :update! identity}))))
-  (testing "child spec with a write function fails the spec schema"
-    (is (some? (mr/explain ::serialization.spec/spec {:schema  :string
-                                                      :parent  {:model :model/Dashboard :key :dashboard_id}
-                                                      :insert! identity}))))
-  (testing "import-only child spec names the write functions"
-    (is (nil? (mr/explain ::serialization.spec/spec {:schema  :string
-                                                     :parent  {:model :model/Field :key :field_id :import-only? true}
-                                                     :insert! identity
-                                                     :update! identity
-                                                     :delete! identity})))))
+        (is (every? (comp fn? spec) [:insert! :update! :delete!])))))
+  (testing "spec without a write function fails the spec schema"
+    (is (some? (mr/explain ::serialization.spec/spec {:schema :string :insert! identity :update! identity})))))
 
 (deftest specs-update-returns-rows-test
-  (testing "the :update! of each top-level spec returns the row it was given, so that an import loads the row"
+  (testing "the :update! of each spec returns the row it was given, so that an import loads the row and its children"
     (mt/with-premium-features #{:serialization :transforms-basic :transforms-python :transforms-testing}
       (doseq [[model-name model spec] (model-specs)
-              :when (serialization.spec/top-level? model)
               :let [pk  (serialization.spec/primary-key model)
                     row {pk (if (= :model/Setting model) "no-such-setting" Integer/MAX_VALUE)}]]
         (testing model-name

@@ -68,4 +68,7 @@
    :copy      [:entity_id :position]
    :parent    {:model :model/TransformJob :key :job_id :order (juxt :position :entity_id)}
    :transform {:job_id serialization/import-only-transform
-               :tag_id (serialization/fk-transform :model/TransformTag)}})
+               :tag_id (serialization/fk-transform :model/TransformTag)}
+   :insert!   create-transform-job-transform-tags!
+   :update!   #(do (update-transform-job-transform-tags! %) %)
+   :delete!   delete-transform-job-transform-tags!})

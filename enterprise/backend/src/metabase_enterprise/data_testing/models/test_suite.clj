@@ -137,7 +137,7 @@
 
 (def ^:private UpdateTestSuite
   [:merge
-   ::data-testing.schema/test-suite.update
+   (mut/dissoc ::data-testing.schema/test-suite.update :id)
    [:map {:closed true}
     [:members {:optional true} [:sequential SuiteMember]]]])
 
@@ -146,76 +146,98 @@
   after it, and the touch event of the suites of `touched-ids` that the rows leave unchanged, whose members the write
   changed, so that their records are made once; `stored` holds the suites as read before."
   [stored fresh rows touched-ids opts]
-  (let [event (events/parts-update-event stored rows touched-ids (assoc opts :objects (select-keys fresh (map :id rows))))]
+  (let [event   (events/update-event stored rows (assoc opts :objects (select-keys fresh (map :id rows))))
+        updated (into #{} (map (comp :id :object)) (:changes event))
+        touched (into [] (comp (remove updated) (distinct) (keep stored)) touched-ids)
+        event   (update event :changes into (:changes (events/touch-event touched)))]
     (when (seq (:changes event))
       (events/publish-event! :event/test-suite-update event))))
 
-(defn- member-tests
-  "The tests of `members`, in order, by type and entity id."
-  [members]
-  (mapv (juxt (comp keyword :test_type) :test_entity_id) members))
-
-(defn- suites-with-changed-members
-  "The ids of the suites of `rows` that hold `:members` whose tests, in order, differ from those of their stored
-  members."
-  [rows]
-  (let [rows   (filterv #(contains? % :members) rows)
-        stored (when (seq rows) (group-by :suite_id (data-testing.db/suite-members (mapv :id rows))))]
-    (into #{}
-          (comp (remove #(= (member-tests (:members %)) (member-tests (get stored (:id %)))))
-                (map :id))
-          rows)))
+(defn- publish-suite-updates!
+  "Publish the update event of the suites of `id->stored` as `id->updated` holds them after the write, and for an import
+  the touch of those it leaves unchanged."
+  [opts id->stored id->updated]
+  (when (seq id->stored)
+    (let [ids (vec (keys id->stored))]
+      (publish-update! id->stored id->updated (mapv #(hash-map :id %) ids) (if (= :import (:writer opts)) ids []) opts))))
 
 (defn- update-suite-batch!
-  "Lock the suites of `rows`, one batch of a call, each a suite id, the columns to change and the `:members` it has
-  afterwards when it holds them, apply the columns, replace the members that changed, and return the suites by id as
-  read and as they are after, and the ids of those whose members changed."
+  "Lock the suites of `rows`, one batch of a call, each a suite id and the columns to change, apply the changes, and
+  return the suites by id as read and as they are after."
   [rows]
-  (let [id->stored (u/index-by :id (data-testing.db/test-suites-for-update (mapv :id rows)))
-        rows       (filterv (comp id->stored :id) rows)
-        changed    (suites-with-changed-members rows)]
-    (data-testing.db/update-test-suites! (mapv #(dissoc % :members) rows))
-    (when (seq changed)
-      (data-testing.db/touch-test-suites! (vec changed))
-      (replace-suite-members! (filterv (comp changed :id) rows)))
+  (let [id->stored (u/index-by :id (data-testing.db/test-suites-for-update (mapv :id rows)))]
+    (data-testing.db/update-test-suites! (filterv (comp id->stored :id) rows))
     {:id->stored  id->stored
-     :id->updated (when (seq id->stored) (u/index-by :id (data-testing.db/test-suites-by-ids (vec (keys id->stored)))))
-     :rows        (mapv #(dissoc % :members) rows)
-     :touched     changed}))
+     :id->updated (when (seq id->stored) (u/index-by :id (data-testing.db/test-suites-by-ids (vec (keys id->stored)))))}))
 
 (mu/defn update-test-suites! :- :nil
-  "Apply the changes in each of `rows`, the id of a TestSuite, the columns to change and the `:members` it has
-  afterwards when it holds them, replacing members whose tests or order change, in one transaction after locking the
-  suite rows, publishing their update event last, one for the columns and the members of each suite."
-  ([rows :- [:sequential UpdateTestSuite]]
+  "Apply the changes in each of `rows`, the id of a TestSuite and the columns to change, without its members, in one
+  transaction after locking the suite rows, publishing their update event last, and for an import a touch of the
+  suites that it leaves unchanged."
+  ([rows :- [:sequential ::data-testing.schema/test-suite.update]]
    (update-test-suites! rows nil))
-  ([rows :- [:sequential UpdateTestSuite]
+  ([rows :- [:sequential ::data-testing.schema/test-suite.update]
     opts :- :metabase.events.schema/write-opts]
    (t2/with-transaction [_conn]
      (let [batches (mapv (comp update-suite-batch! vec) (partition-all mdb/update-partition-size rows))]
-       (publish-update! (into {} (map :id->stored) batches)
-                        (into {} (map :id->updated) batches)
-                        (into [] (mapcat :rows) batches)
-                        (into [] (mapcat :touched) batches)
-                        opts)))
+       (publish-suite-updates! opts (into {} (map :id->stored) batches) (into {} (map :id->updated) batches))))
    nil))
 
 (mu/defn update-test-suite! :- :nil
-  "Apply the `changes`, columns of the TestSuite with `id`, and the `:members` it has afterwards, as
-  [[update-test-suites!]] does."
+  "Apply the `changes`, columns of the TestSuite with `id`, and the `:members` it has afterwards, replacing its
+  members when `changes` has `:members`, in one transaction after locking the suite row, publishing, last, one update
+  event of its columns or members, and for an import a touch when nothing changes."
   ([id      :- ms/PositiveInt
-    changes :- (mut/dissoc UpdateTestSuite :id)]
+    changes :- UpdateTestSuite]
    (update-test-suite! id changes nil))
   ([id      :- ms/PositiveInt
-    changes :- (mut/dissoc UpdateTestSuite :id)
+    changes :- UpdateTestSuite
     opts    :- :metabase.events.schema/write-opts]
-   (update-test-suites! [(assoc changes :id id)] opts)))
+   (t2/with-transaction [_conn]
+     (let [stored  (u/index-by :id (data-testing.db/test-suites-for-update [id]))
+           columns (dissoc changes :members)
+           members? (contains? changes :members)]
+       (when (seq stored)
+         (when (seq columns)
+           (data-testing.db/update-test-suites! [(assoc columns :id id)]))
+         (when members?
+           (data-testing.db/touch-test-suites! [id])
+           (replace-suite-members! [{:id id :members (:members changes)}]))
+         (publish-update! stored
+                          (u/index-by :id (data-testing.db/test-suites-by-ids [id]))
+                          (if (seq columns) [{:id id}] [])
+                          (if (or members? (= :import (:writer opts))) [id] [])
+                          opts))))
+   nil))
 
 (mu/defn delete-test-suites!
   "Delete the TestSuites with `ids`, and their members, in one transaction, publishing their delete event."
   [ids :- [:sequential ms/PositiveInt]]
   (mdb/delete-batched! :model/TestSuite ids
                        {:before-delete #(events/publish-event! :event/test-suite-delete (events/delete-event %))}))
+
+(mu/defn- create-test-suite-members! :- [:sequential ::data-testing.schema/test-suite.member]
+  "Insert the TestSuiteMember `rows` in a plain write that publishes nothing, and return the inserted members."
+  [rows :- [:sequential ::data-testing.schema/test-suite-member.create]]
+  (if (seq rows)
+    (data-testing.db/insert-suite-members! rows)
+    []))
+
+(mu/defn- update-test-suite-members! :- [:sequential ::data-testing.schema/test-suite-member.update]
+  "Apply the changes in each of `rows`, the id of a TestSuiteMember and the columns to change, with one statement per
+  distinct change set, in a plain write that publishes nothing, and return `rows`."
+  [rows :- [:sequential ::data-testing.schema/test-suite-member.update]]
+  (doseq [[changes group] (group-by #(dissoc % :id) rows)
+          :when           (seq changes)]
+    (data-testing.db/update-suite-members! (mapv :id group) changes))
+  (vec rows))
+
+(mu/defn- delete-test-suite-members!
+  "Delete the TestSuiteMembers with `ids` in a plain write that publishes nothing."
+  [ids :- [:sequential ms/PositiveInt]]
+  (when (seq ids)
+    (data-testing.db/delete-suite-members! (vec ids)))
+  nil)
 
 (mu/defn delete-test-suite-members-for-tests! :- :nil
   "Delete the members of every TestSuite that name the `test-type` tests with `entity-ids`, publishing the update event
@@ -254,8 +276,8 @@
    :copy          [:entity_id :name :description]
    :transform     {:creator_id serialization/user-transform}
    :children      {:members :model/TestSuiteMember}
-   :insert!       #(create-test-suites! (mapv data-testing.serialization/suite-with-members %) {:writer :import})
-   :update!       #(do (update-test-suites! (mapv data-testing.serialization/suite-with-members %) {:writer :import}) %)
+   :insert!       #(create-test-suites! % {:writer :import})
+   :update!       #(do (update-test-suites! % {:writer :import}) %)
    :delete!       delete-test-suites!
    :storage-paths data-testing.serialization/test-suite-storage-paths})
 
@@ -266,6 +288,9 @@
    :identity  [:suite_id :test_type :test_entity_id]
    :copy      [:test_entity_id :position]
    :parent    {:model :model/TestSuite :key :suite_id :order :position}
+   :insert!   create-test-suite-members!
+   :update!   update-test-suite-members!
+   :delete!   delete-test-suite-members!
    ;; The model reads `test_type` as a keyword, so the import makes it one too: an imported member then matches its row
    ;; on the identity.
    :transform {:suite_id  serialization/import-only-transform

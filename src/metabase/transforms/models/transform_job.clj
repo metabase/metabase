@@ -189,34 +189,11 @@
       (transforms.schedule/delete-trigger! id)))
   nil)
 
-(def ^:private JobTagLink
-  "A tag link of a TransformJob as its write functions take it: a stored link by its `:id`, or a new one."
-  [:merge
-   (mut/dissoc ::transforms.schema/transform-job-transform-tag.update :job_id)
-   [:map {:closed true}
-    [:id {:optional true} ms/PositiveInt]]])
-
-(def ^:private JobParts
-  "The parts of a TransformJob that its write functions take: its tag links."
-  [:map {:closed true}
-   [:job_tags {:optional true} [:sequential JobTagLink]]])
-
-(defn- replace-job-tags!
-  "Make the tag links of the TransformJobs of `rows`, each the `:id` of a job with the `:job_tags` it has afterwards
-  when it holds them, that list, and return the ids of the jobs whose links changed."
-  [rows]
-  (mdb/replace-children! :model/TransformJobTransformTag :job_id
-                         (into {} (keep #(when (contains? % :job_tags) [(:id %) (:job_tags %)])) rows)
-                         {:create! transform-job-transform-tag/create-transform-job-transform-tags!
-                          :update! transform-job-transform-tag/update-transform-job-transform-tags!
-                          :delete! transform-job-transform-tag/delete-transform-job-transform-tags!}))
-
 (defn- create-batch!
-  "Insert the TransformJob `rows`, link the `:tag_ids` of each, insert the `:job_tags` of each, schedule the Quartz
-  trigger of each active one, and return the inserted jobs."
+  "Insert the TransformJob `rows`, link the `:tag_ids` of each, schedule the Quartz trigger of each active one, and
+  return the inserted jobs."
   [rows]
-  (let [jobs (transforms.db/insert-jobs! (mapv #(dissoc % :tag_ids :job_tags) rows))]
-    (replace-job-tags! (mapv (fn [job row] (assoc (select-keys row [:job_tags]) :id (:id job))) jobs rows))
+  (let [jobs (transforms.db/insert-jobs! (mapv #(dissoc % :tag_ids) rows))]
     (when-let [links (not-empty (into []
                                       (mapcat (fn [[job {:keys [tag_ids]}]]
                                                 (map-indexed (fn [position tag-id]
@@ -228,10 +205,9 @@
     jobs))
 
 (mu/defn create-transform-jobs! :- [:sequential ::transforms.schema/transform-job]
-  "Insert the TransformJob `rows` in batches in one transaction, link the `:tag_ids` of each, insert the `:job_tags`
-  of each, schedule the Quartz trigger of each active one, publish one create event for all, and return the inserted
-  jobs."
-  [rows :- [:sequential [:merge ::transforms.schema/transform-job.create JobParts]]]
+  "Insert the TransformJob `rows` in batches in one transaction, link the `:tag_ids` of each, schedule the Quartz
+  trigger of each active one, publish one create event for all, and return the inserted jobs."
+  [rows :- [:sequential ::transforms.schema/transform-job.create]]
   (t2/with-transaction [_conn]
     (let [jobs (into [] (mapcat (comp create-batch! vec)) (partition-all mdb/create-partition-size rows))]
       (when (seq jobs)
@@ -270,29 +246,24 @@
 
 (defn- publish-job-updates!
   "Make the Quartz trigger of each of the jobs `id->updated` match its row, then publish the update event of the jobs of
-  `id->stored` that `updates` change, and a touch of those of `touched-ids` whose tag links alone changed."
-  [opts touched-ids updates id->stored id->updated]
+  `id->stored` that `updates` change."
+  [opts updates id->stored id->updated]
   (sync-triggers! (vec (vals id->updated)))
-  (let [event (events/parts-update-event id->stored updates (vec touched-ids) (assoc opts :objects id->updated))]
-    (when (seq (:changes event))
-      (events/publish-event! :event/transform-job-update event))))
+  (events/publish-event! :event/transform-job-update
+                         (events/update-event id->stored updates (assoc opts :objects id->updated))))
 
 (mu/defn update-transform-jobs! :- :nil
-  "Apply the changes in each of `rows`, the id of a TransformJob, the columns to change and the `:job_tags` it has
-  afterwards when it holds them, in one transaction, then make the Quartz trigger of each job match its row and
-  publish their update event, one for the columns and the links of each, an import leaving the name and description
-  of a built-in job alone."
-  ([rows :- [:sequential [:merge ::transforms.schema/transform-job.update JobParts]]]
+  "Apply the changes in each of `rows`, the id of a TransformJob and the columns to change, in one transaction, then
+  make the Quartz trigger of each job match its row and publish their update event, an import leaving the name and
+  description of a built-in job alone."
+  ([rows :- [:sequential ::transforms.schema/transform-job.update]]
    (update-transform-jobs! rows nil))
-  ([rows :- [:sequential [:merge ::transforms.schema/transform-job.update JobParts]]
+  ([rows :- [:sequential ::transforms.schema/transform-job.update]
     opts :- :metabase.events.schema/write-opts]
-   (t2/with-transaction [_conn]
-     (let [touched (replace-job-tags! rows)]
-       (mdb/update-batched! :model/TransformJob (mapv #(dissoc % :job_tags) rows)
-                            {:before-update #(prepare-job-updates opts %1 %2)
-                             :reread?       true
-                             :after-update  #(publish-job-updates! opts touched %1 %2 %3)})))
-   nil))
+   (mdb/update-batched! :model/TransformJob rows
+                        {:before-update #(prepare-job-updates opts %1 %2)
+                         :reread?    true
+                         :after-update  #(publish-job-updates! opts %1 %2 %3)})))
 
 (mu/defn- replace-tags! :- :boolean
   "Make the TransformTags linked to the TransformJob with `job-id` those of `tag-ids`, in that order, deleting removed

@@ -93,11 +93,6 @@
   [id :- ms/PositiveInt]
   (t2/select-one :model/TimelineEvent :id id))
 
-(mu/defn timeline-events-by-ids
-  "A map of id to TimelineEvent for the TimelineEvents with `ids`."
-  [ids :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched-map #(t2/select-pk->fn identity :model/TimelineEvent :id [:in %]) ids))
-
 (mu/defn timeline-events-for-timelines
   "The TimelineEvents of the Timelines with `timeline-ids`, unarchived only unless `all?`, and (when `start` and/or
   `end` are given) within that time range (respecting each event's `:time_matters` flag)."

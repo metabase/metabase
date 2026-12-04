@@ -107,7 +107,6 @@
   increment-counts!
   insert-returning-instances!
   query
-  replace-children!
   select-batched
   select-batched-by-keys
   select-batched-map

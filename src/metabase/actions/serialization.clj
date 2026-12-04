@@ -46,10 +46,3 @@
   "The Action `entities` an import loads, all but the HTTP actions it no longer loads."
   [entities]
   (filterv #(not= "http" (some-> % :type name)) entities))
-
-(defn action-with-details
-  "`row`, an imported Action row that holds the rows of its `:query` or `:implicit` details (see
-  [[metabase.serialization.spec]]), with the columns of its details instead, as the Action write functions take them."
-  [row]
-  (merge (dissoc row :query :implicit)
-         (dissoc (first (concat (:query row) (:implicit row))) :action_id)))

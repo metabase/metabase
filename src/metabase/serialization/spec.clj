@@ -19,7 +19,9 @@
   - `:identity`, the columns whose values make the ref of a row, which finds the row an imported row updates,
     `[:entity_id]` by default (see [[metabase.serialization.protocol/select-by-refs]]).
   - `:children`, the map from a key to a child model whose rows the rows of this model own, which they export nested
-    under that key and load with, through the write functions of this model (see below).
+    under that key and load with, deleting the children a loaded entity no longer holds. After an import writes the
+    children of a batch, it calls the `:update!` of the model once with the rows `{pk id}` of the parents whose
+    children, at any depth, it inserted, updated or deleted, so that the parent learns of the change.
   - `:parent`, for a child model, `{:model parent-model :key column :order key-fn :import-only? bool}`: `column` holds
     the primary key of the parent, `key-fn` sorts the children nested in its entity, and with `:import-only?` the
     children export as entities of their own and load nested only from older exports.
@@ -42,23 +44,14 @@
   - `:rows-by-parent-pks`, `(fn [parent-pks columns])`, the rows of the app DB, with `columns`, whose parent has its
     primary key in `parent-pks`, a batch of them, by default those whose `:parent` `:key` column holds one of them.
 
-  And the write functions of a top-level model, one that is no child of another or whose `:parent` has
-  `:import-only?`, which are required for it and absent for every other model, so an import writes a model the way the
-  product does:
+  And, required, the write functions of the model, so an import writes a model the way the product does:
 
   - `:insert!`, `(fn [rows])`, inserts `rows` and returns the inserted instances, in any order; a row it leaves out
-    is not loaded.
+    is not loaded, and neither are its children.
   - `:update!`, `(fn [rows])`, updates rows, each of `rows` holding a primary key and the columns to change, and
     returns the rows it updated, in any order, each with its primary key; a row it leaves out counts as not loaded.
-  - `:delete!`, `(fn [pks])`, deletes the rows with the primary keys `pks`, which remote sync does for the rows its
-    repository no longer holds.
-
-  A row given to `:insert!` or `:update!` holds, under each key of `:children` that its entity holds, the whole list of
-  its children of that key, each holding the columns of the child's spec but its `:parent` `:key`, and its own children
-  the same way: a child with the primary key of a stored child of the row updates it, holding its stored value in each
-  column the import leaves unchanged, a child without one is inserted, and a stored child left out is deleted. The
-  functions write a row with its children and publish one event of the row for both. The children of an
-  `:import-only?` child model load as rows of their own, through their own write functions.
+  - `:delete!`, `(fn [pks])`, deletes the rows with the primary keys `pks`. An import deletes only child rows; remote
+    sync deletes the rows its repository no longer holds.
 
   A method of [[spec]] returns a literal map whose fns are references to fns defined elsewhere, which keeps reading a
   spec cheap."
@@ -98,8 +91,8 @@
    [:order        {:optional true} ifn?]
    [:import-only? {:optional true} :boolean]])
 
-(def ^:private spec-map
-  "The keys of a serialization spec."
+(mr/def ::spec
+  "The serialization spec of a model."
   [:map {:closed true}
    [:schema              some?]
    [:copy                {:optional true} [:sequential :keyword]]
@@ -116,31 +109,12 @@
    [:loaded-entities     {:optional true} fn?]
    [:before-load         {:optional true} fn?]
    [:after-load          {:optional true} fn?]
-   [:insert!             {:optional true} fn?]
-   [:update!             {:optional true} fn?]
-   [:delete!             {:optional true} fn?]
+   [:insert!             fn?]
+   [:update!             fn?]
+   [:delete!             fn?]
    [:entity-ref          {:optional true} fn?]
    [:rows-by-refs        {:optional true} fn?]
    [:rows-by-parent-pks  {:optional true} fn?]])
-
-(defn- top-level-spec?
-  "Whether a model of `spec` loads as rows of its own: it is no child of another, or only older exports nest it."
-  [spec]
-  (or (nil? (:parent spec)) (boolean (:import-only? (:parent spec)))))
-
-(def ^:private write-keys
-  "The keys of the write functions of a top-level spec."
-  [:insert! :update! :delete!])
-
-(mr/def ::spec
-  "The serialization spec of a model: a top-level model names its three write functions, a child none."
-  [:and
-   spec-map
-   [:fn {:error/message "a top-level spec names :insert!, :update! and :delete!, and a child spec none of them"}
-    (fn [spec]
-      (if (top-level-spec? spec)
-        (every? #(contains? spec %) write-keys)
-        (not-any? #(contains? spec %) write-keys)))]])
 
 (defn spec-of
   "The serialization spec of `model`, throwing when it has none."
@@ -166,12 +140,6 @@
   "The `:parent` of the spec of `model`, `{:model parent-model :key column :order key-fn}`, or nil."
   [model]
   (:parent (spec model)))
-
-(defn top-level?
-  "Whether `model` loads as rows of its own, through its own write functions: it is no child of another model, or only
-  older exports nest it."
-  [model]
-  (top-level-spec? (spec-of model)))
 
 (defn children
   "The `:children` of the spec of `model`, the map from the key its entity nests them under to each child model."

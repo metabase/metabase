@@ -19,7 +19,7 @@
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
-   [metabase.timeline.models.timeline :as timeline]
+   [metabase.timeline.models.timeline-event :as timeline-event]
    [metabase.users.models.user :as user]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouses.models.database :as database]
@@ -46,12 +46,12 @@
         (card/update-cards! [{:id (:id question) :name "Renamed question"}])
         (is (str/includes? (stored-yaml! :model/Card (:id question)) "name: Renamed question")))
       (testing "child row marks its parent"
-        (timeline/add-events! [{:timeline_id  (:id timeline)
-                                :name         "Launch"
-                                :timestamp    #t "2026-12-01T00:00Z"
-                                :timezone     "UTC"
-                                :time_matters false
-                                :creator_id   (:id creator)}])
+        (timeline-event/create-timeline-events! [{:timeline_id  (:id timeline)
+                                                  :name         "Launch"
+                                                  :timestamp    #t "2026-12-01T00:00Z"
+                                                  :timezone     "UTC"
+                                                  :time_matters false
+                                                  :creator_id   (:id creator)}])
         (is (str/includes? (stored-yaml! :model/Timeline (:id timeline)) "name: Launch")))
       (testing "email of user that exports refer to reaches YAML with daily refresh"
         (user/update-users! [{:id (:id creator) :email "renamed@example.com"}])

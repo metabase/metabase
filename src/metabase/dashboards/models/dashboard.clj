@@ -336,32 +336,12 @@
     [:dashboard_tab_id           {:optional true} [:maybe ms/Int]]
     [:card                       {:optional true} [:maybe [:ref ::queries.schema/card]]]
     [:collection_authority_level {:optional true} [:maybe [:or :keyword :string]]]
-    [:series                     {:optional true} [:maybe [:sequential ms/PositiveInt]]]
-    [:pending_link               {:optional true} [:map {:closed true}
-                                                   [:tabId    {:optional true} ms/Int]
-                                                   [:targetId {:optional true} :string]]]]])
-
-(defn- assign-new-ids
-  "`dashcard`, a dashcard of `dashboard` about to be written, with the tab it names in its `dashboard_tab_id` passed
-  through `tab-id`, which maps the temporary id of a new tab to its id, and its `:pending_link` written to the link of
-  its click behavior: its tab through `tab-id`, and its Dashboard, the entity id of `dashboard`, as the id of
-  `dashboard`."
-  [dashcard dashboard tab-id]
-  (let [{:keys [tabId targetId]} (:pending_link dashcard)]
-    (cond-> (-> (dissoc dashcard :pending_link)
-                (m/update-existing :dashboard_tab_id #(some-> % tab-id)))
-      tabId    (assoc-in [:visualization_settings :click_behavior :tabId] (tab-id tabId))
-      targetId (assoc-in [:visualization_settings :click_behavior :targetId]
-                         (if (= targetId (:entity_id dashboard))
-                           (:id dashboard)
-                           (throw (ex-info (format "The dashcard links to the Dashboard %s, which this write does not create"
-                                                   targetId)
-                                           {:entity_id targetId})))))))
+    [:series                     {:optional true} [:maybe [:sequential ms/PositiveInt]]]]])
 
 (defn- create-parts!
   "Insert the tabs and the dashcards that the `rows` give to the `dashboards` they created, in the same order, with the
-  ids of the tabs that the dashcards name replaced by those of the tabs created, for `writer`."
-  [dashboards rows writer]
+  ids of the tabs that the dashcards name replaced by those of the tabs created."
+  [dashboards rows]
   (let [tabs      (vec (for [[dashboard row] (map vector dashboards rows)
                              tab             (:tabs row)]
                          [(:id dashboard) tab]))
@@ -373,10 +353,10 @@
         tab-ids   (zipmap (map (fn [[dashboard-id tab]] [dashboard-id (:id tab)]) tabs) (map :id created))
         dashcards (vec (for [[dashboard row] (map vector dashboards rows)
                              dashcard        (:dashcards row)]
-                         (assign-new-ids (assoc dashcard :dashboard_id (:id dashboard))
-                                         dashboard
-                                         #(get tab-ids [(:id dashboard) %] %))))]
-    (dashboard-card/create-dashboard-cards! dashcards (when writer {:writer writer}))))
+                         (cond-> (assoc dashcard :dashboard_id (:id dashboard))
+                           (:dashboard_tab_id dashcard)
+                           (update :dashboard_tab_id #(get tab-ids [(:id dashboard) %] %)))))]
+    (dashboard-card/create-dashboard-cards! dashcards)))
 
 (def ^:private NewDashboard
   [:merge
@@ -386,34 +366,33 @@
     [:dashcards {:optional true} [:maybe [:sequential DashcardPart]]]]])
 
 (defn- insert-dashboards!
-  "Insert `rows`, the checked new Dashboards of one batch, with their ParameterCards, tabs and dashcards, for `writer`,
-  and return the new Dashboards."
-  [rows writer]
+  "Insert `rows`, the checked new Dashboards of one batch, with their ParameterCards, tabs and dashcards, and return the
+  new Dashboards."
+  [rows]
   (let [dashboards (dashboards.db/insert-dashboards! (mapv #(dissoc % :tabs :dashcards) rows))]
     (parameter-card/sync-parameter-cards!
      "dashboard"
      (mapv (fn [dashboard] [(:id dashboard) (or (:parameters dashboard) [])]) dashboards))
-    (create-parts! dashboards rows writer)
+    (create-parts! dashboards rows)
     dashboards))
 
 (defn- create-dashboard-batch!
-  "Check and insert `rows`, one batch of a call, for `writer`, and return the new Dashboards."
-  [rows writer]
+  "Check and insert `rows`, one batch of a call, and return the new Dashboards."
+  [rows]
   (check-dashboards (mapv #(update % :archived boolean) rows))
-  (insert-dashboards! rows writer))
+  (insert-dashboards! rows))
 
 (mu/defn create-dashboards! :- [:sequential :map]
   "Insert the Dashboard `rows` and return the inserted instances in the order of the rows, in one transaction,
   publishing their create event, each Collection having to hold a Dashboard, the ParameterCards of the parameters
   that draw values from a Card being created, and the `:tabs` and `:dashcards` of a row being inserted with it and
-  held by the Revision of the creation, a dashcard naming a new tab by its temporary id, and in its `:pending_link`
-  the tab and its own Dashboard, by its entity id, that the link of its click behavior names."
+  held by the Revision of the creation."
   ([rows :- [:sequential NewDashboard]]
    (create-dashboards! rows nil))
   ([rows :- [:sequential NewDashboard]
     opts :- :metabase.events.schema/write-opts]
    (t2/with-transaction [_conn]
-     (let [created (into [] (mapcat #(create-dashboard-batch! (vec %) (:writer opts)))
+     (let [created (into [] (mapcat #(create-dashboard-batch! (vec %)))
                          (partition-all app-db/create-partition-size rows))]
        (when (seq created)
          (events/publish-event! :event/dashboard-create (events/create-event created opts)))
@@ -507,9 +486,9 @@
 (defn- replace-parts!
   "Replace the tabs, for each Dashboard of `parts`, a map from its id to the part lists it gives, when it holds
   `:tabs`, and the dashcards, when it holds `:dashcards`, by those of `parts`, deleting the ones the new lists lack,
-  updating the others and creating the new ones for `writer`, with one statement for each of them, and return, by
-  Dashboard id, the dashcards `:added` and `:removed` and whether the write `:changed?` anything."
-  [parts writer]
+  updating the others and creating the new ones, with one statement for each of them, and return, by Dashboard id,
+  the dashcards `:added` and `:removed` and whether the write `:changed?` anything."
+  [parts]
   (let [tabbed        (filterv #(contains? (get parts %) :tabs) (keys parts))
         carded        (filterv #(contains? (get parts %) :dashcards) (keys parts))
         current-cards (when (seq carded)
@@ -531,8 +510,8 @@
                                          current      (remove (comp deleted-tabs :dashboard_tab_id) (get current-cards id))
                                          current-ids  (into #{} (map :id) current)
                                          new-ids      (into #{} (keep :id) (:dashcards (get parts id)))
-                                         dashcards    (mapv #(assign-new-ids % {:id id}
-                                                                             (fn [tab-id] (get (:old->new-tab-id tabs) tab-id tab-id)))
+                                         dashcards    (mapv #(cond-> % (:dashboard_tab_id %)
+                                                                     (update :dashboard_tab_id (fn [tab-id] (get (:old->new-tab-id tabs) tab-id tab-id))))
                                                             (:dashcards (get parts id)))]
                                      [id {:to-update (filterv #(contains? current-ids (:id %)) dashcards)
                                           :to-create (filterv #(not (contains? current-ids (:id %))) dashcards)
@@ -547,7 +526,7 @@
                                                       (into []
                                                             (mapcat (fn [[id plan]] (map #(assoc % :dashboard_id id) (:to-create plan))))
                                                             plans))]
-                                  (dashboard-card/create-dashboard-cards! to-create (when writer {:writer writer}))))]
+                                  (dashboard-card/create-dashboard-cards! to-create)))]
     (into {}
           (map (fn [id]
                  (let [tabs (get tab-results id)
@@ -582,11 +561,11 @@
       :archived      (boolean (if (contains? row :archived) (:archived row) (:archived (get id->stored (:id row)))))})))
 
 (defn- write-dashboard-updates!
-  "Writes `rows`, updates of the `id->stored` Dashboards, with the parts each holds in `parts`, for `writer`, and returns
-  what the events need: the Dashboards `:id->stored` and as they are `:after`, the `:rows` with their
-  `archived_directly`, and what the parts `:replaced`."
-  [id->stored rows parts writer]
-  (let [replaced (replace-parts! (select-keys parts (map :id rows)) writer)
+  "Writes `rows`, updates of the `id->stored` Dashboards, with the parts each holds in `parts`, and returns what the events
+  need: the Dashboards `:id->stored` and as they are `:after`, the `:rows` with their `archived_directly`, and what the
+  parts `:replaced`."
+  [id->stored rows parts]
+  (let [replaced (replace-parts! (select-keys parts (map :id rows)))
         rows     (mapv (fn [row]
                          (let [cleaned (parameters-without-orphans
                                         (if (contains? row :parameters)
@@ -602,9 +581,8 @@
      :replaced replaced}))
 
 (defn- update-dashboard-batch!
-  "Checks and writes the Dashboards of `batch`, up to one partition of the call, for `writer`, and returns what the
-  events need."
-  [batch writer]
+  "Checks and writes the Dashboards of `batch`, up to one partition of the call, and returns what the events need."
+  [batch]
   (let [parts  (into {} (keep (fn [row]
                                 (when (or (contains? row :tabs) (contains? row :dashcards))
                                   [(:id row) (select-keys row [:tabs :dashcards])])))
@@ -613,11 +591,11 @@
         id->stored (dashboards.db/dashboards-by-ids (mapv :id rows))
         rows   (filterv #(contains? id->stored (:id %)) rows)]
     (check-dashboard-updates id->stored rows)
-    (write-dashboard-updates! id->stored rows parts writer)))
+    (write-dashboard-updates! id->stored rows parts)))
 
 (defn- publish-dashboard-updates!
   "Publishes the events of the Dashboards that `batches`, what [[update-dashboard-batch!]] returned, wrote: the audit
-  events of their dashcards and one update event, with a touch of each Dashboard whose parts alone changed."
+  events of their dashcards and one update event, with a touch of each Dashboard an import leaves unchanged."
   [batches opts]
   (let [replaced (into {} (map :replaced) batches)
         rows     (into [] (mapcat :rows) batches)]
@@ -627,17 +605,19 @@
     (when (seq rows)
       (publish-update! (into {} (map :id->stored) batches)
                        rows
-                       (into [] (comp (filter (comp :changed? val)) (map key)) replaced)
+                       (into (if (= :import (:writer opts)) (mapv :id rows) [])
+                             (comp (filter (comp :changed? val)) (map key))
+                             replaced)
                        opts))))
 
 (mu/defn- write-updates! :- :nil
   "Apply the columns of each of `rows` to the Dashboard with its `:id` and replace the parts a row holds, publishing
-  last one update event for all the Dashboards whose columns or parts it changes, with the columns as
-  [[write-columns!]] applies them."
+  last one update event for all the Dashboards whose columns or parts it changes, and for an import a touch of each
+  one it leaves unchanged, with the columns as [[write-columns!]] applies them."
   [rows :- [:sequential UpdateDashboard]
    opts :- :metabase.events.schema/write-opts]
   (t2/with-transaction [_conn]
-    (let [batches (mapv #(update-dashboard-batch! % (:writer opts)) (partition-all app-db/update-partition-size rows))]
+    (let [batches (mapv update-dashboard-batch! (partition-all app-db/update-partition-size rows))]
       (publish-dashboard-updates! batches opts)))
   nil)
 
@@ -645,12 +625,11 @@
   (mut/dissoc UpdateDashboard :id))
 
 (mu/defn update-dashboards! :- :nil
-  "Apply `updates`, each the `:id` of a Dashboard with the columns to give it, which may differ from one to the next,
-  and the new lists of its `:tabs` and `:dashcards` when it holds them (see [[update-dashboard!]]), and publish one
-  update event for all of them, after what the columns do, see [[write-columns!]]."
-  ([updates :- [:sequential UpdateDashboard]]
+  "Apply `updates`, each the `:id` of a Dashboard with the columns to give it, which may differ from one to the next, and
+  publish one update event for all of them, after what the columns do, see [[write-columns!]]."
+  ([updates :- [:sequential ::dashboards.schema/dashboard.update]]
    (update-dashboards! updates nil))
-  ([updates :- [:sequential UpdateDashboard]
+  ([updates :- [:sequential ::dashboards.schema/dashboard.update]
     opts    :- :metabase.events.schema/write-opts]
    (write-updates! updates opts)
    nil))
@@ -658,9 +637,9 @@
 (mu/defn update-dashboard! :- :nil
   "Apply `changes` to the Dashboard with `id`, its columns and the new lists of its `:tabs` and `:dashcards`, which
   replace the stored ones, deleting those the lists lack, updating the others and creating those with another id, the
-  `:dashboard_tab_id` of a dashcard, and the tab in its `:pending_link` that the link of its click behavior names,
-  naming a tab created by its temporary id, and publish one update event for the whole write and the audit events of
-  the dashcards a replacement adds and removes."
+  `:dashboard_tab_id` of a dashcard naming a tab created by its temporary id, and publish one update event for the
+  whole write, the audit events of the dashcards a replacement adds and removes, and for an import a touch when no
+  column changes."
   ([id :- ::lib.schema.id/dashboard
     changes :- DashboardChangesWithParts]
    (update-dashboard! id changes nil))
@@ -921,8 +900,8 @@
    :import-dependencies dashboards.serialization/import-dependencies
    :export-dependencies dashboards.serialization/export-dependencies
    :before-load         dashboards.serialization/before-load
-   :insert!             #(create-dashboards! (mapv dashboards.serialization/dashboard-parts %) {:writer :import})
-   :update!             #(do (update-dashboards! (mapv dashboards.serialization/dashboard-parts %) {:writer :import}) %)
+   :insert!             #(create-dashboards! % {:writer :import})
+   :update!             #(do (update-dashboards! % {:writer :import}) %)
    :delete!             #(delete-dashboards! % {:writer :import})})
 
 (defmethod remote-sync/spec :model/Dashboard

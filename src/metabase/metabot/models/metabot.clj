@@ -1,10 +1,8 @@
 (ns metabase.metabot.models.metabot
   (:require
-   [malli.util :as mut]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.metabot.db :as metabot.db]
-   [metabase.metabot.models.metabot-prompt :as metabot-prompt]
    [metabase.metabot.schema :as metabot.schema]
    [metabase.models.interface :as mi]
    [metabase.serialization.core :as serialization]
@@ -54,44 +52,15 @@
     (when-not (metabot.db/default-worktree-collections-exist? collection-ids)
       (throw (ex-info (tru "A Metabot can only use a Collection of the default worktree.") {:status-code 400})))))
 
-(def ^:private PromptPart
-  "A MetabotPrompt of a Metabot as its write functions take it: a stored prompt by its `:id`, or a new one."
-  (mut/optional-keys (mut/dissoc ::metabot.schema/metabot-prompt.update :metabot_id) [:id]))
-
-(def ^:private MetabotParts
-  "The parts of a Metabot that its write functions take: its prompts."
-  [:map {:closed true}
-   [:prompts {:optional true} [:sequential PromptPart]]])
-
-(defn- replace-prompts!
-  "Make the MetabotPrompts of the Metabots of `rows`, each the `:id` of a Metabot with the `:prompts` it has afterwards
-  when it holds them, that list."
-  [rows]
-  (mdb/replace-children! :model/MetabotPrompt :metabot_id
-                         (into {} (keep #(when (contains? % :prompts) [(:id %) (:prompts %)])) rows)
-                         {:create! metabot-prompt/create-metabot-prompts!
-                          :update! metabot-prompt/update-metabot-prompts!
-                          :delete! metabot-prompt/delete-metabot-prompts!})
-  nil)
-
 (mu/defn create-metabots! :- [:sequential :map]
-  "Insert the Metabot `rows` with the `:prompts` each holds in one transaction and return the inserted instances, in
-  the order of `rows`."
-  [rows :- [:sequential [:merge ::metabot.schema/metabot.create MetabotParts]]]
-  (t2/with-transaction [_conn]
-    (let [created (mdb/create-batched! :model/Metabot (mapv #(dissoc % :prompts) rows)
-                                       {:before-create check-metabot-collections})]
-      (replace-prompts! (mapv (fn [metabot row] (assoc (select-keys row [:prompts]) :id (:id metabot))) created rows))
-      created)))
+  "Insert the Metabot `rows` in one transaction and return the inserted instances, in the order of `rows`."
+  [rows :- [:sequential ::metabot.schema/metabot.create]]
+  (mdb/create-batched! :model/Metabot rows {:before-create check-metabot-collections}))
 
 (mu/defn update-metabots! :- :nil
-  "Apply the changes in each of `rows`, the id of a Metabot, the columns to change and the `:prompts` it has afterwards
-  when it holds them, in one transaction."
-  [rows :- [:sequential [:merge ::metabot.schema/metabot.update MetabotParts]]]
-  (t2/with-transaction [_conn]
-    (replace-prompts! rows)
-    (mdb/update-batched! :model/Metabot (mapv #(dissoc % :prompts) rows)
-                         {:before-update (fn [rows _id->stored] (check-metabot-collections rows))})))
+  "Apply the changes in each of `rows`, the id of a Metabot and the columns to change, in one transaction."
+  [rows :- [:sequential ::metabot.schema/metabot.update]]
+  (mdb/update-batched! :model/Metabot rows {:before-update (fn [rows _id->stored] (check-metabot-collections rows))}))
 
 (mu/defn delete-metabots! :- :nil
   "Delete the Metabots with `ids` in one transaction."

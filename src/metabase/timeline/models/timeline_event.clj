@@ -3,6 +3,7 @@
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
+   [metabase.events.core :as events]
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
@@ -158,21 +159,37 @@
 ;;; ------------------------------------------------------ Writes ------------------------------------------------------
 
 (mu/defn create-timeline-events! :- [:sequential (ms/InstanceOf :model/TimelineEvent)]
-  "Insert the TimelineEvent `rows` in a plain write that publishes nothing, and return the inserted instances, an event
-  without an icon getting the icon of its Timeline."
+  "Insert the TimelineEvent `rows` and return the inserted instances, an event without an icon getting the icon of its
+  Timeline, in one transaction, publishing their create event."
   [rows :- [:sequential ::timeline.schema/timeline-event.create]]
-  (app-db/create-batched! :model/TimelineEvent rows {}))
+  (app-db/create-batched! :model/TimelineEvent rows
+                          {:after-create #(events/publish-event! :event/timeline-event-create (events/create-event %))}))
+
+(defn- without-empty-updates
+  "The `updates` that give a column."
+  [updates _id->stored]
+  (filterv #(seq (dissoc % :id)) updates))
 
 (mu/defn update-timeline-events! :- :nil
-  "Apply `updates`, each the `:id` of a TimelineEvent with the changes it gets, in a plain write that publishes
-  nothing."
-  [updates :- [:sequential ::timeline.schema/timeline-event.update]]
-  (app-db/update-batched! :model/TimelineEvent (filterv #(seq (dissoc % :id)) updates) {}))
+  "Applies `updates`, each the `:id` of a TimelineEvent with the changes it gets, in one transaction, publishing their
+  update event with the `:context` of `opts`."
+  ([updates :- [:sequential ::timeline.schema/timeline-event.update]]
+   (update-timeline-events! updates nil))
+  ([updates :- [:sequential ::timeline.schema/timeline-event.update]
+    opts    :- :metabase.events.schema/write-opts]
+   (app-db/update-batched! :model/TimelineEvent updates
+                           {:before-update without-empty-updates
+                            :after-update  (fn [updates id->stored _id->updated]
+                                             (when (seq updates)
+                                               (events/publish-event! :event/timeline-event-update
+                                                                      (events/update-event id->stored updates opts))))})))
 
 (mu/defn delete-timeline-events! :- :nil
-  "Delete the TimelineEvents with `ids` in a plain write that publishes nothing."
+  "Delete the TimelineEvents with `ids` in one transaction, publishing their delete event right before the first
+  statement."
   [ids :- [:sequential ms/PositiveInt]]
-  (app-db/delete-batched! :model/TimelineEvent ids {}))
+  (app-db/delete-batched! :model/TimelineEvent ids
+                          {:before-delete #(events/publish-event! :event/timeline-event-delete (events/delete-event %))}))
 
 ;;; ------------------------------------------------------ Specs -------------------------------------------------------
 
@@ -186,7 +203,10 @@
    :transform {:timeline_id serialization/import-only-transform
                :creator_id serialization/user-transform
                :timestamp  serialization/date-transform}
-   :defaults  {:archived false}})
+   :defaults  {:archived false}
+   :insert!   create-timeline-events!
+   :update!   #(do (update-timeline-events! % {:writer :import}) %)
+   :delete!   delete-timeline-events!})
 
 (defmethod remote-sync/spec :model/TimelineEvent
   [_model]

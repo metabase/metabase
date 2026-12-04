@@ -91,16 +91,42 @@
   [row local]
   (into {} (remove (fn [[k v]] (same? v (get local k)))) row))
 
-(defn- kept-row
-  "`row`, an imported row that updates `local`, with the value of `local` in each column whose imported value it
-  matches."
-  [row local]
-  (into {} (map (fn [[k v]] [k (let [stored (get local k)] (if (same? v stored) stored v))])) row))
+(defn- write!
+  "Inserts the `items` with no row of the app DB, without their nil columns, and updates the others with the columns
+  of their `:row` that changed, but those their entity loads without to break a cycle, by the write functions of
+  `model` (see [[metabase.serialization.writes]]). Returns the items that were loaded, each with its `:instance` and
+  whether it was `:written?`, inserted or updated: an item its write function left out is not among them."
+  [model items]
+  (let [pk       (serialization.spec/primary-key model)
+        new-idxs (into [] (keep-indexed (fn [i {:keys [local]}] (when-not local i))) items)
+        inserted (when (seq new-idxs)
+                   (zipmap new-idxs
+                           (serialization.writes/insert-matched!
+                            model (mapv #(into {} (filter (comp some? val)) (:row (items %))) new-idxs))))
+        updates  (into {}
+                       (keep (fn [{:keys [row local entity]}]
+                               (when local
+                                 (let [changed (changes (apply dissoc row (:serdes/stripped entity)) local)]
+                                   (when (seq changed)
+                                     [(get local pk) changed])))))
+                       items)
+        updated  (into #{}
+                       (map #(get % pk))
+                       (when (seq updates)
+                         (serialization.writes/update! model (mapv (fn [[id changed]] (assoc changed pk id)) updates))))]
+    (into []
+          (comp (map-indexed (fn [i {:keys [row local entity] :as item}]
+                               (cond
+                                 (not local)
+                                 (assoc item :instance (get inserted i) :written? true)
 
-(defn- without-nils
-  "`row` without its nil columns."
-  [row]
-  (into {} (filter (comp some? val)) row))
+                                 (contains? updated (get local pk))
+                                 (assoc item :instance (merge local (apply dissoc row (:serdes/stripped entity))) :written? true)
+
+                                 (not (contains? updates (get local pk)))
+                                 (assoc item :instance (merge local (apply dissoc row (:serdes/stripped entity)))))))
+                (filter :instance))
+          items)))
 
 (defn- prepare-items
   "The load items of `entities` of `model` (see [[before-load]]): deserialized in `store` with `opts`, each with the
@@ -110,190 +136,36 @@
     (vec (before-load model (mapv (fn [entity row local] {:entity entity :row row :local local})
                                   entities rows (locals rows))))))
 
-(declare ^:private prepare-children)
+(declare ^:private load-children!)
 
-(defn- tree-entity-ids
-  "The map from each model of the trees of `entities` of `model`, the model and its child models whose rows load with
-  their parent, to the set of the entity ids of its entities in them, for the models whose identity is the entity id."
-  [model entities]
-  (let [own (when (= [:entity_id] (serialization.spec/identity-columns model))
-              {model (into #{} (keep :entity_id) entities)})]
-    (reduce (fn [acc [k child-model]]
-              (if (serialization.spec/top-level? child-model)
-                acc
-                (merge-with into acc (tree-entity-ids child-model (into [] (mapcat k) entities)))))
-            own
-            (serialization.spec/children model))))
-
-(defn- pending-store
-  "`store` that resolves a ref of `pending`, a map from model to the refs of the rows of a write, to the ref itself when
-  it holds no row for it, so that a child row can name its new parent or a new sibling that the parent's write
-  functions create, which resolve it."
-  [store pending]
-  (reify protocol/Store
-    (select-by-pks [_ model pks columns]
-      (protocol/select-by-pks store model pks columns))
-    (select-by-refs [_ model refs columns]
-      (let [found (protocol/select-by-refs store model refs columns)
-            pk    (serialization.spec/primary-key model)]
-        (into found
-              (keep #(when (and (not (contains? found %)) (contains? (get pending model) %)) [% {pk %}]))
-              refs)))
-    (select-by-parent-pks [_ model parent-pks columns]
-      (protocol/select-by-parent-pks store model parent-pks columns))
-    (transact [_ opts f]
-      (protocol/transact store opts f))))
-
-(defn- child-locals
-  "The stored row each of `rows`, child rows of `model` whose parent is at the same index of `owners`, matches on the
-  identity of `model` among the stored children of its own parent in `by-owner`, or nil."
-  [model rows owners by-owner]
-  (let [matched (into {}
-                      (mapcat (fn [[owner idxs]]
-                                (map vector idxs (rows-by-identity model (get by-owner owner) (mapv rows idxs)))))
-                      (group-by owners (range (count rows))))]
-    (mapv matched (range (count rows)))))
-
-(defn- prepare-child-items
-  "`items`, load items of `parent-model`, with the load items of the children of `model` their entities hold under `k`
-  at `[::children k]` of each item that holds `k`, each matched on the identity of `model` to a stored child of its
-  parent, with their own children prepared the same way, and `::removed?` on an item a stored child of which none
-  matches."
-  [parent-model model k store items opts]
-  (let [parent-pk  (serialization.spec/primary-key parent-model)
-        pk         (serialization.spec/primary-key model)
-        parent-key (:key (serialization.spec/parent model))
-        local-pk   (fn [i] (some-> (:local (nth items i)) (get parent-pk)))
-        holders    (into [] (keep-indexed (fn [i item] (when (contains? (:entity item) k) i))) items)
-        local-pks  (into #{} (keep local-pk) holders)
-        existing   (if (seq local-pks) (protocol/select-by-parent-pks store model local-pks nil) [])
-        by-parent  (group-by #(get % parent-key) existing)
-        pairs      (vec (for [i holders, x (get-in items [i :entity k])]
-                          [i (cond-> x (local-pk i) (assoc parent-key (local-pk i)))]))
-        owners     (mapv first pairs)
-        entities   (mapv second pairs)
-        rows       (vec (serialization.entity/deserialize-entities model (::store opts store) entities
-                                                                   (assoc opts :nested? true)))
-        locals     (child-locals model rows owners (into {} (map (fn [i] [i (get by-parent (local-pk i))])) holders))
-        prepared   (prepare-children model store
-                                     (vec (before-load model (mapv (fn [owner entity row local]
-                                                                     {:entity entity :row row :local local ::owner owner})
-                                                                   owners entities rows locals)))
-                                     opts)
-        kept       (into #{} (keep #(some-> (:local %) (get pk))) prepared)
-        removed    (into #{} (comp (remove #(contains? kept (get % pk))) (map #(get % parent-key))) existing)
-        by-owner   (group-by ::owner prepared)]
-    (reduce (fn [items i]
-              (cond-> (assoc-in items [i ::children k] (vec (get by-owner i)))
-                (contains? removed (local-pk i)) (assoc-in [i ::removed?] true)))
-            items
-            holders)))
-
-(defn- prepare-children
-  "`items`, load items of `model`, with the children their entities hold prepared (see [[prepare-child-items]]), but
-  those of a child model that is top-level, which load as rows of their own."
+(defn- load-items!
+  "Writes the load `items` of `model`, loads their child entities (see [[metabase.serialization.spec]]), calls the
+  `:update!` of `model` with the rows `{pk id}` of the items whose children it inserted, updated or deleted, and
+  passes the items to [[after-load]], in `store` with `opts`. Returns the loaded items, each with whether it or a
+  child of it was `:written?`."
   [model store items opts]
-  (reduce (fn [items [k child-model]]
-            (if (serialization.spec/top-level? child-model)
-              items
-              (prepare-child-items model child-model k store items opts)))
-          items
-          (serialization.spec/children model)))
+  (let [pk      (serialization.spec/primary-key model)
+        items   (write! model items)
+        changed (into #{}
+                      (mapcat (fn [[k child-model]] (load-children! child-model store items k opts)))
+                      (serialization.spec/children model))]
+    (when (seq changed)
+      (serialization.writes/update! model (mapv (fn [id] {pk id}) changed)))
+    (after-load model items)
+    (mapv #(cond-> % (contains? changed (get-in % [:instance pk])) (assoc :written? true)) items)))
 
-(defn- prepare-trees
-  "`items`, load items of the top-level `model`, with their children prepared (see [[prepare-children]]), whose
-  references to a parent or sibling that the write of their trees creates resolve to its entity id."
-  [model store items opts]
-  (let [pending (tree-entity-ids model (mapv :entity items))]
-    (prepare-children model store items (assoc opts ::store (pending-store store pending)))))
-
-(defn- tree-changed?
-  "Whether the children of `item`, a load item of `model` with its children prepared, changed: one of them is new, is
-  gone, or changed a column, at any depth."
-  [model item]
-  (boolean
-   (or (::removed? item)
-       (some (fn [[k child-model]]
-               (some #(or (nil? (:local %))
-                          (seq (changes (:row %) (:local %)))
-                          (tree-changed? child-model %))
-                     (get-in item [::children k])))
-             (serialization.spec/children model)))))
-
-(declare ^:private part-rows)
-
-(defn- part-row
-  "The row that the load item `item` of `model`, a child model, is written as by its parent (see
-  [[metabase.serialization.spec]]): the columns of its row but its parent's key, with its primary key and its stored
-  values for the columns the import leaves unchanged when it updates a stored child, without its nil columns when it
-  is new, and its own children."
-  [model {:keys [row local] :as item}]
-  (let [row (dissoc row (:key (serialization.spec/parent model)))]
-    (merge (if local
-             (assoc (kept-row row local) (serialization.spec/primary-key model) (get local (serialization.spec/primary-key model)))
-             (without-nils row))
-           (part-rows model item))))
-
-(defn- part-rows
-  "The map from each key of children that the entity of `item`, a load item of `model`, holds to the rows of its
-  children of that key (see [[part-row]])."
-  [model item]
-  (into {}
-        (keep (fn [[k child-model]]
-                (when-let [children (get-in item [::children k])]
-                  [k (mapv #(part-row child-model %) children)])))
-        (serialization.spec/children model)))
-
-(defn- write!
-  "Updates the `items` with a row of the app DB whose columns or children changed, with the columns of their `:row`
-  that changed, but those their entity loads without to break a cycle, and their children, then inserts the others,
-  without their nil columns, with their children, by the write functions of `model` (see
-  [[metabase.serialization.writes]]). Returns the items that were loaded, each with its `:instance`: an item its
-  write function left out is not among them."
-  [model items]
-  (let [pk       (serialization.spec/primary-key model)
-        updates  (into {}
-                       (keep (fn [{:keys [row local entity] :as item}]
-                               (when local
-                                 (let [changed (changes (apply dissoc row (:serdes/stripped entity)) local)]
-                                   (when (or (seq changed) (tree-changed? model item))
-                                     [(get local pk) (merge changed (part-rows model item))])))))
-                       items)
-        updated  (into #{}
-                       (map #(get % pk))
-                       (when (seq updates)
-                         (serialization.writes/update! model (mapv (fn [[id changed]] (assoc changed pk id)) updates))))
-        new-idxs (into [] (keep-indexed (fn [i {:keys [local]}] (when-not local i))) items)
-        inserted (when (seq new-idxs)
-                   (zipmap new-idxs
-                           (serialization.writes/insert-matched!
-                            model (mapv #(merge (without-nils (:row (items %))) (part-rows model (items %))) new-idxs))))]
-    (into []
-          (comp (map-indexed (fn [i {:keys [row local entity] :as item}]
-                               (cond
-                                 (not local)
-                                 (assoc item :instance (get inserted i))
-
-                                 (or (contains? updated (get local pk)) (not (contains? updates (get local pk))))
-                                 (assoc item :instance (merge local (apply dissoc row (:serdes/stripped entity)))))))
-                (filter :instance))
-          items)))
-
-(declare ^:private load-items!)
-
-(defn- load-nested-rows!
-  "Loads the entities under `k` in the entities of the loaded `items` of `parent-model` as rows of `model`, a top-level
-  child model whose rows only older exports nest, holding their parent's primary key, through the write functions of
-  `model`, deleting first the rows of these parents that none matches on the identity of `model`. A parent whose entity
-  lacks `k` keeps its rows."
-  [parent-model model store items k opts]
-  (let [parent-pk  (serialization.spec/primary-key parent-model)
-        parent-key (:key (serialization.spec/parent model))
+(defn- load-children!
+  "Loads the entities under `k` in the entities of the loaded parent `items` as rows of `model` that hold their parent's
+  primary key, deleting first the children of these parents that none matches on the identity of `model`. A parent
+  whose entity lacks `k`, like one loading without the keys that close a dependency cycle, keeps its children. Returns
+  the primary keys of the parents whose children it inserted, updated or deleted, at any depth."
+  [model store items k opts]
+  (let [parent-key (:key (serialization.spec/parent model))
         items      (filter #(contains? (:entity %) k) items)
-        parent-pks (into #{} (map (comp #(get % parent-pk) :instance)) items)
+        parent-pks (into #{} (map (comp :id :instance)) items)
         entities   (vec (for [{:keys [instance entity]} items
                               x                         (get entity k)]
-                          (assoc x parent-key (get instance parent-pk))))]
+                          (assoc x parent-key (:id instance))))]
     (when (seq parent-pks)
       (let [pk       (serialization.spec/primary-key model)
             existing (protocol/select-by-parent-pks store model parent-pks nil)
@@ -302,19 +174,9 @@
             kept     (into #{} (keep #(some-> (:local %) (get pk))) prepared)
             stale    (into [] (remove #(contains? kept (get % pk))) existing)]
         (serialization.writes/delete! model (into #{} (map #(get % pk)) stale))
-        (load-items! model store prepared opts)))))
-
-(defn- load-items!
-  "Writes the load `items` of `model`, a top-level model, with the children their entities hold, by the write functions
-  of `model`, loads the rows of the top-level child models that older exports nest in them, and passes the items to
-  [[after-load]], in `store` with `opts`. Returns the loaded items."
-  [model store items opts]
-  (let [items (write! model (prepare-trees model store items opts))]
-    (doseq [[k child-model] (serialization.spec/children model)
-            :when (serialization.spec/top-level? child-model)]
-      (load-nested-rows! model child-model store items k opts))
-    (after-load model items)
-    items))
+        (into (into #{} (map #(get % parent-key)) stale)
+              (keep #(when (:written? %) (get-in % [:row parent-key])))
+              (load-items! model store prepared opts))))))
 
 (defn load
   "Loads `entities` of `model` into `store`, the app DB by default, with `opts`, creating the rows they refer to by

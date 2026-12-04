@@ -452,10 +452,10 @@
 
 (defn- insert-row
   "The row to insert for `dashboard-card`: the columns of a new DashboardCard with their defaults, or those of an
-  imported one as they are, with its entity id."
+  imported one as they are."
   [dashboard-card writer]
   (if (= :import writer)
-    (dissoc dashboard-card :id :created_at :updated_at :series :card :collection_authority_level)
+    dashboard-card
     (merge {:parameter_mappings     []
             :visualization_settings {}
             :inline_parameters      []}
@@ -531,12 +531,15 @@
                :key   :dashboard_id
                :order (juxt :dashboard_tab_id :row :col :entity_id)}
    :children  {:series :model/DashboardCardSeries}
+   :insert!   #(create-dashboard-cards! % {:writer :import})
+   :update!   #(do (update-dashboard-cards! %) %)
+   :delete!   delete-dashboard-cards!
    :transform {:dashboard_id           serialization/import-only-transform
                :card_id                (serialization/fk-transform :model/Card)
                :action_id              (serialization/fk-transform :model/Action)
                :dashboard_tab_id       dashboards.serialization/dashboard-tab-id-transform
                :parameter_mappings     serialization/parameter-mappings-transform
-               :visualization_settings dashboards.serialization/dashcard-visualization-settings-transform}})
+               :visualization_settings serialization/visualization-settings-transform}})
 
 (defmethod remote-sync/spec :model/DashboardCard
   [_model]

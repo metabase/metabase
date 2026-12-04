@@ -246,40 +246,6 @@
             (after-delete rows)))))
     nil))
 
-(defn- child-changes
-  "The columns of `row`, a listed child, whose values differ from those of `stored`, with its primary key `pk`."
-  [pk row stored]
-  (into {pk (get row pk)} (remove (fn [[k v]] (= v (get stored k)))) (dissoc row pk)))
-
-(defn replace-children!
-  "Make the rows of `model` whose `parent-key` holds a key of `parent-id->children` those it maps to: a listed row with
-  the primary key of a stored child of that parent gets the columns it holds, one without is inserted, and a stored
-  child left out is deleted, through the fns `create!`, `update!` and `delete!` of the child's own plain writes, once
-  each. Returns the set of the parent ids whose children changed."
-  [model parent-key parent-id->children {:keys [create! update! delete!]}]
-  (if (empty? parent-id->children)
-    #{}
-    (let [pk        (first (t2/primary-keys model))
-          stored    (group-by parent-key (select-batched #(t2/select model parent-key [:in %])
-                                                         (vec (keys parent-id->children))))
-          plans     (for [[parent-id children] parent-id->children
-                          :let [id->stored (into {} (map (juxt pk identity)) (get stored parent-id))
-                                listed     (into #{} (keep #(get % pk)) children)
-                                kept       (filterv #(contains? id->stored (get % pk)) children)]]
-                      {:parent-id parent-id
-                       :create    (into [] (comp (remove #(contains? id->stored (get % pk)))
-                                                 (map #(assoc (dissoc % pk) parent-key parent-id)))
-                                        children)
-                       :update    (into [] (comp (map #(child-changes pk % (id->stored (get % pk))))
-                                                 (filter #(seq (dissoc % pk))))
-                                        kept)
-                       :delete    (into [] (remove listed) (keys id->stored))})
-          collect   (fn [k] (into [] (mapcat k) plans))]
-      (when-let [ids (not-empty (collect :delete))] (delete! ids))
-      (when-let [rows (not-empty (collect :update))] (update! rows))
-      (when-let [rows (not-empty (collect :create))] (create! rows))
-      (into #{} (comp (filter #(some seq ((juxt :create :update :delete) %))) (map :parent-id)) plans))))
-
 ;;; ------------------------------------------------ Insert or update ------------------------------------------------
 
 (defn select-or-insert!

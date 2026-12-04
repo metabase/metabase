@@ -800,16 +800,15 @@
     (check-data-app-action row (collection-namespace collection))))
 
 (defn- insert-actions!
-  "Inserts `rows`, the checked new Actions of one batch, with their details, but those of an imported row that holds
-  none, and returns the new Actions."
+  "Inserts `rows`, the checked new Actions of one batch, and, unless `writer` imports, their details, and returns the new
+  Actions."
   [rows writer]
   (let [actions (actions.db/insert-actions! (mapv #(select-keys % actions.db/action-columns) rows))]
-    (create-details! (into []
-                           (keep (fn [[action row]]
-                                   (when-not (and (= :import writer) (empty? (select-keys row detail-columns)))
-                                     {:type (:type action)
-                                      :row  (details-row row (:id action) (:type action))})))
-                           (map vector actions rows)))
+    (when-not (= :import writer)
+      (create-details! (mapv (fn [[action row]]
+                               {:type (:type action)
+                                :row  (details-row row (:id action) (:type action))})
+                             (map vector actions rows))))
     actions))
 
 (defn- create-action-batch!
@@ -823,7 +822,8 @@
 
 (mu/defn create-actions! :- [:sequential (ms/InstanceOf :model/Action)]
   "Insert the Action `rows`, each with the QueryAction or ImplicitAction columns of its details, in one transaction,
-  publishing their create event last, and return the inserted instances."
+  publishing their create event last, and return the inserted instances, the rows of `:writer :import` holding no
+  details, which the SerDes import writes on their own."
   ([rows :- [:sequential ::actions.schema/action.create]]
    (create-actions! rows nil))
   ([rows :- [:sequential ::actions.schema/action.create]
@@ -879,9 +879,8 @@
 
 (defn- detail-updates
   "The writes of the details that `rows`, updates of the stored Actions `stored`, change as
-  `{:replaced [...] :created [...] :kept [...]}`, `details` mapping an Action id to its stored details, `:replaced` holding for an Action whose type changes
-  `{:id action-id, :old old-type, :new new-type, :row details-row}`, `:created` holding for one of the same type without stored details
-  `{:id action-id, :type action-type, :row details-row}` and `:kept` holding for one whose stored details columns
+  `{:replaced [...] :kept [...]}`, `details` mapping an Action id to its stored details, `:replaced` holding for an Action whose type changes
+  `{:id action-id, :old old-type, :new new-type, :row details-row}` and `:kept` holding for one whose details columns
   change `{:id action-id, :type action-type, :row details-row}`."
   [stored details rows]
   (let [updates (for [row   rows
@@ -894,28 +893,24 @@
                                      (seq (changes-of (get details id) (assoc detail :id id)))))]
                   {:id id :old old-type :new new-type :row detail})]
     {:replaced (filterv #(not= (:old %) (:new %)) updates)
-     :created  (into [] (comp (filter #(and (= (:old %) (:new %)) (nil? (get details (:id %)))))
-                              (map (fn [{:keys [id new row]}] {:id id :type new :row row})))
-                     updates)
-     :kept     (into [] (comp (filter #(and (= (:old %) (:new %)) (some? (get details (:id %)))))
-                              (map (fn [{:keys [id new row]}] {:id id :type new :row row})))
-                     updates)}))
+     :kept     (into [] (comp (filter #(= (:old %) (:new %))) (map (fn [{:keys [id new row]}] {:id id :type new :row row}))) updates)}))
 
 (defn- write-details!
-  "Write the `:replaced`, `:created` and `:kept` writes of `updates`, as [[detail-updates]] gives them."
-  [{:keys [replaced created kept]}]
+  "Write the `:replaced` and `:kept` writes of `updates`, as [[detail-updates]] gives them."
+  [{:keys [replaced kept]}]
   (delete-details! (mapv (fn [{:keys [id old]}] {:type old :id id}) replaced))
-  (create-details! (into (mapv (fn [{:keys [new row]}] {:type new :row row}) replaced)
-                         (map (fn [{:keys [type row]}] {:type type :row row}))
-                         created))
+  (create-details! (mapv (fn [{:keys [new row]}] {:type new :row row}) replaced))
   (update-details! kept))
 
 (defn- publish-update!
-  "Publish, as the last step of a write, the update event of the Actions that the `rows` change, a change of their
-  details alone counting as a change of their update time, and nothing when there is none; `stored` holds the Actions
-  as read before and `objects` as they are after."
-  [stored objects rows opts]
-  (let [event (events/update-event stored rows (assoc opts :objects objects))]
+  "Publish, as the last step of a write, the update event of the Actions that the `rows` change, and the touch event of
+  those of `touched-ids` that they leave unchanged, whose details an import wrote, so that their records are made once,
+  and nothing when there is none; `stored` holds the Actions as read before and `objects` as they are after."
+  [stored objects rows touched-ids opts]
+  (let [event   (events/update-event stored rows (assoc opts :objects objects))
+        updated (into #{} (map (comp :id :object)) (:changes event))
+        touched (into [] (comp (remove updated) (distinct) (keep stored)) touched-ids)
+        event   (update event :changes into (:changes (events/touch-event touched)))]
     (when (seq (:changes event))
       (events/publish-event! :event/action-update event))))
 
@@ -935,7 +930,7 @@
   details by Action id."
   [stored details rows]
   (let [updates     (when details (detail-updates stored details rows))
-        edited      (into #{} (map :id) (concat (:replaced updates) (:created updates) (:kept updates)))
+        edited      (into #{} (map :id) (concat (:replaced updates) (:kept updates)))
         now         (OffsetDateTime/now)
         action-rows (mapv #(cond-> (select-keys % (conj actions.db/action-columns :id))
                              (contains? edited (:id %)) (assoc :updated_at now))
@@ -998,7 +993,8 @@
 
 (mu/defn update-actions! :- :nil
   "Apply the changes in each of `rows`, the id of an Action, the Action columns to change and the columns of its
-  details, in one transaction, publishing their update event last with the `:context` of `opts`."
+  details, in one transaction, publishing their update event last with the `:context` of `opts`, and with
+  `:writer :import` a touch of an Action that the rows leave unchanged."
   ([rows :- [:sequential ::actions.schema/action.update]]
    (update-actions! rows nil))
   ([rows :- [:sequential ::actions.schema/action.update]
@@ -1008,6 +1004,7 @@
        (publish-update! (into {} (map :stored) batches)
                         (into {} (map :updated) batches)
                         (into [] (mapcat :rows) batches)
+                        (if (= :import (:writer opts)) (mapv :id rows) [])
                         opts)))
    nil))
 
@@ -1093,8 +1090,8 @@
    :import-dependencies actions.serialization/import-dependencies
    :export-dependencies actions.serialization/export-dependencies
    :loaded-entities     actions.serialization/loaded-entities
-   :insert!             #(create-actions! (mapv actions.serialization/action-with-details %) {:writer :import})
-   :update!             #(do (update-actions! (mapv actions.serialization/action-with-details %) {:writer :import}) %)
+   :insert!             #(create-actions! % {:writer :import})
+   :update!             #(do (update-actions! % {:writer :import}) %)
    :delete!             delete-actions!})
 
 (defmethod remote-sync/spec :model/Action
@@ -1150,7 +1147,10 @@
    :parent    {:model :model/Action :key :action_id}
    :transform {:action_id     serialization/import-only-transform
                :database_id   serialization/database-transform
-               :dataset_query serialization/mbql-transform}})
+               :dataset_query serialization/mbql-transform}
+   :insert!   create-query-actions!
+   :update!   update-query-actions!
+   :delete!   delete-query-actions!})
 
 (defmethod remote-sync/spec :model/QueryAction
   [_model]
@@ -1166,7 +1166,10 @@
    :copy      [:kind]
    :parent    {:model :model/Action :key :action_id}
    :transform {:action_id serialization/import-only-transform
-               :table_id serialization/table-transform}})
+               :table_id serialization/table-transform}
+   :insert!   create-implicit-actions!
+   :update!   update-implicit-actions!
+   :delete!   delete-implicit-actions!})
 
 (defmethod remote-sync/spec :model/ImplicitAction
   [_model]

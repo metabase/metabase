@@ -100,11 +100,3 @@
   (mapv (fn [suite]
           [{:label "test_suites"} {:label (:name suite) :key (:entity_id suite)}])
         entities))
-
-(defn suite-with-members
-  "`row`, an imported TestSuite row that holds the rows of its `:members` (see [[metabase.serialization.spec]]), with
-  its members as the TestSuite write functions take them: their tests in order of position."
-  [row]
-  (cond-> row
-    (contains? row :members)
-    (update :members #(mapv (fn [member] (select-keys member [:test_type :test_entity_id])) (sort-by :position %)))))
