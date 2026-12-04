@@ -69,12 +69,12 @@
                  (protocol/single-stmt-of-type java "postgres" sql "read-only" false)))))
       (is (= "multiple_statements" (:reason (protocol/transpile-sql java "SELECT 1; SELECT 2" "postgres" "mysql")))))))
 
-(deftest add-insert-clause-matches-graalpy-test
+(deftest ^:parallel add-insert-clause-matches-graalpy-test
   (testing "both parsers rewrite each add_insert_clause case to the same INSERT INTO, or fail with the same error"
     (let [graal (sql-parsing/parser :sqlglot)
           java  (sql-parsing/parser :sqlglot-java)]
-      (doseq [{:keys [name sql dialect table-name expected error]} (case-files/cases "add_insert_clause")]
-        (testing name
+      (doseq [{case-name :name :keys [sql dialect table-name expected error]} (case-files/cases "add_insert_clause")]
+        (testing case-name
           (if error
             (let [message (str "sqlglot call failed: " error)
                   failure #(try
