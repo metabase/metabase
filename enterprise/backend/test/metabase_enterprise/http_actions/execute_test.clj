@@ -360,17 +360,6 @@
              (is (= {:message generic :error-code error-code} (:body (call! :rasta 400 action))))))
          (is (empty? @requests)))))))
 
-(deftest template-action-not-configured-test
-  (testing "a template action's template isn't resolved yet, so it is not configured"
-    (mt/with-premium-features #{:data-apps}
-      (mt/with-model-cleanup [:model/Action]
-        (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 "action"
-                                                 {:name                 (str "a" (mt/random-name))
-                                                  :type                 "http_action_provider"
-                                                  :http_action_provider {:template "github/create_issue"}})]
-          (is (=? {:status-code 400 :error-code "not-configured" :message #".*github/create_issue.*"}
-                  (thrown #(execute! :crowberto (actions/select-action :id id) {} app-grant)))))))))
-
 (deftest unchecked-import-not-configured-test
   (testing "an HTTP action that an import without the data apps feature stored unchecked is not configured"
     (do-with-http-action!
