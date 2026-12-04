@@ -25,9 +25,9 @@
 (set! *warn-on-reflection* true)
 
 (defn- drivers-that-write
-  "The test drivers that run tests and actions. Data tests refuse H2."
+  "The test drivers that run tests and actions."
   []
-  (disj (mt/normal-drivers-with-feature :transforms/testing :actions) :h2))
+  (mt/normal-drivers-with-feature :transforms/testing :actions))
 
 (defn- people-rows
   "An input standing in for the people table with two people, 1 and 2, each named `paid`."

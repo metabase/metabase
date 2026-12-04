@@ -64,10 +64,9 @@
      {:name "name" :cast_type text-type}]))
 
 (defn data-test-drivers
-  "The test drivers that run data tests: every driver with `:transforms/testing` but H2, which data tests refuse until
-  VER-182."
+  "The test drivers that run data tests."
   []
-  (disj (mt/normal-drivers-with-feature :transforms/testing) :h2))
+  (mt/normal-drivers-with-feature :transforms/testing))
 
 (def data-analyst-features
   "The premium features with which a data analyst can open transform tests."

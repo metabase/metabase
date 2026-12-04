@@ -499,11 +499,23 @@
 (defn- metric-query []
   (lib/aggregate (deps.test/table-query :orders) (lib/count)))
 
+(defn- do-with-testable-test-database
+  "Calls `thunk` with `:transforms/testing` among the features of the test database, which H2 lacks."
+  [thunk]
+  (let [features (mt/original-fn #'driver.u/features)
+        test-id  (mt/id)]
+    (mt/with-dynamic-fn-redefs [driver.u/features (fn [driver database]
+                                                    (cond-> (features driver database)
+                                                      (= test-id (:id database)) (conj :transforms/testing)))]
+      (thunk))))
+
 (defmacro ^:private with-testing-features
   [& body]
   `(mt/with-premium-features #{:dependencies :transforms-testing}
-     (mt/with-model-cleanup cleanup-models
-       ~@body)))
+     (do-with-testable-test-database
+      (fn []
+        (mt/with-model-cleanup cleanup-models
+          ~@body)))))
 
 (deftest ^:synchronized untested-content-warned-test
   (testing "POST /api/ee/lint warns on each testable entity with no saved test"
@@ -590,6 +602,9 @@
               untestable-id (mt/id)]
           (mt/with-dynamic-fn-redefs [driver.u/features (fn [driver database]
                                                           (cond-> (features driver database)
+                                                            (= (:id testable) (:id database))
+                                                            (conj :transforms/testing)
+
                                                             (= untestable-id (:id database))
                                                             (disj :transforms/testing)))]
             (testing "while another database's driver can"

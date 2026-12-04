@@ -414,10 +414,11 @@
   [model       :- :keyword
    edited      :- :map
    edited-keys :- [:sequential :keyword]]
-  (let [{:keys [test-type subject-key subject validate-test check-testable refuses-archived?]} (saved-test-spec model)]
+  (let [{:keys [test-type subject-key subject check-testable refuses-archived?]
+         validate-subject-test :validate-test} (saved-test-spec model)]
     (cond
       (validates-edit? subject-key edited-keys)
-      (validate-test (subject-key edited) (data-testing.runner/test-definition edited))
+      (validate-subject-test (subject-key edited) (data-testing.runner/test-definition edited))
 
       refuses-archived?
       (let [kept (subject (subject-key edited))]

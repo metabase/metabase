@@ -1,5 +1,5 @@
 (ns ^:mb/driver-tests metabase-enterprise.data-testing.action-api-test
-  "`/api/ee/action-test`. A run modifies tables, and data tests are refused on H2, so these run on Postgres."
+  "`/api/ee/action-test`."
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]

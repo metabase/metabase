@@ -827,7 +827,7 @@
             (check-revert-requires-the-feature :model/SegmentTest "segment-test" segment-test-id #{} #{:transforms-testing})))))))
 
 (deftest segment-test-revision-revert-restores-now-test
-  ;; Not on H2: #87670 refuses every data test there, and a revert that changes `now` is checked as the same edit
+  ;; Not on H2, which does not run data tests: a revert that changes `now` is checked as the same edit
   ;; would be.
   (mt/test-drivers #{:postgres :mysql}
     (mt/with-premium-features #{:transforms-testing}
