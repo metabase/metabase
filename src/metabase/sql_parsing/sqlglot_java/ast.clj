@@ -10,11 +10,9 @@
    [clojure.string :as str]
    [metabase.util :as u])
   (:import
-   (com.metabase.sqlglot SqlGlot)
-   (com.metabase.sqlglot.ast Ast AstNode Expr Expressions$Identifier Expressions$Semicolon Expressions$Table)
-   (com.metabase.sqlglot.reference Generator ParseError Tokenizer)
-   (com.metabase.sqlglot.reference.dialects Dialect)
-   (com.metabase.sqlglot.tokens Token)
+   (com.metabase.sqlglot Generator ParseError SourceToken SqlGlot Tokenizer)
+   (com.metabase.sqlglot.dialects Dialect)
+   (com.metabase.sqlglot.expressions Ast AstNode Expr Expressions$Identifier Expressions$Semicolon Expressions$Table)
    (java.util List Map)
    (java.util.stream Stream)))
 
@@ -53,7 +51,7 @@
 (defn tokenize
   "`sql` as `[token-type text start end]` tuples (`sqlglot.tokenize`), `end` exclusive."
   [^String sql ^String dialect]
-  (mapv (fn [^Token token] [(str (.type token)) (.text token) (.start token) (.end token)])
+  (mapv (fn [^SourceToken token] [(str (.tokenType token)) (.text token) (.start token) (inc (.end token))])
         (.tokenize (Tokenizer. dialect) sql)))
 
 (defn token-spans
@@ -61,7 +59,7 @@
   character."
   [^String sql ^String dialect]
   (into {}
-        (map (fn [^Token token] [(.start token) [(.text token) (dec (.end token))]]))
+        (map (fn [^SourceToken token] [(.start token) [(.text token) (.end token)]]))
         (.tokenize (Tokenizer. dialect) sql)))
 
 ;;; ------------------------------------------------------- nodes -------------------------------------------------------
@@ -237,7 +235,7 @@
 (defn ast-class
   "The port's class for the expression type `type-name`, e.g. `\"Select\"`."
   ^Class [^String type-name]
-  (Class/forName (str "com.metabase.sqlglot.ast.Expressions$" type-name)))
+  (Class/forName (str "com.metabase.sqlglot.expressions.Expressions$" type-name)))
 
 (defn ast-node?
   "Whether `x` is one of the port's AST nodes, which must never leave the shim."
