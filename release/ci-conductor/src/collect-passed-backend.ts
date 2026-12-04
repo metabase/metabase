@@ -1,28 +1,9 @@
 #!/usr/bin/env bun
 
-// Backend resume collector. Runs as a post-test CI step after a backend/driver
-// run that stopped before the end, at its deadline or killed, and writes every
-// test var known to have passed, one `ns/var` per line. A rerun passes the file to the test runner as
-// `:skip-tests-file`, which makes hawk ignore those vars, so the rerun runs the
-// job's own selection minus what already passed.
-//
-// This is what lets a run that stopped early resume. The failed-test selector
-// (`collect-failed-backend.ts`) can't describe such a run: the tests that never
-// started have no JUnit entry at all. hawk writes one JUnit file per namespace
-// when the namespace finishes, so after a stop the files cover every namespace
-// that finished, and the rest run again.
-//
-// The file accumulates across attempts. On a rerun the caller restores the
-// previous attempt's file first; its names are kept, because the rerun skipped
-// those tests and its own JUnit doesn't mention them.
-//
-// A failure that can't be tied to a var (a fixture error, in hawk's
-// `mb_hawk_fixture_errors.<namespace>.xml`) removes the file, so the rerun runs
-// the full suite. Hawk writes a namespace's fixture errors before its results,
-// so a namespace that finished before the stop has them on disk too. Keeping the passes would skip that namespace's tests, and with them
-// the fixture that failed.
-//
-// Run directly with bun (no build step):  bun src/collect-passed-backend.ts
+// Record confirmed passes so an interrupted run can resume its original test selection.
+// Tests skipped on this attempt have no JUnit entry, so keep their earlier passes.
+// Hawk writes fixture errors before the namespace results. An error without a test var
+// requires a full rerun so the next attempt runs the failed fixture again.
 
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
@@ -34,11 +15,8 @@ import { log } from "./util.ts";
 const OUTPUT_FILE = process.env.PASSED_TESTS_FILE || "target/passed-tests";
 
 /**
- * Merge the names that passed in this attempt into those `previous` attempts
- * recorded, or null to signal "rerun the full suite" when a failure can't be
- * tied to a var. A name that failed in this attempt is dropped even if an
- * earlier attempt recorded it, so it runs again. Pure, so it's the unit-tested
- * core.
+ * Return the sorted test names that passed across attempts and did not fail this time.
+ * Return null if a failure has no test var and the next attempt must run the full suite.
  */
 export function mergePassedTests(
   previous: string[],

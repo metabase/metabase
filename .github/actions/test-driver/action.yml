@@ -152,27 +152,11 @@ runs:
         path: target
 
     - name: Test database driver
-      # The branches, in order:
-      # - An explicit selection from test.profile-backend.yml runs as given.
-      # - On a rerun with a non-empty failed-tests file, target only those vars via
-      #   hawk `:only` (a var-level selector bypasses `:only-tags`, which is fine —
-      #   every listed var already passed that filter on the first attempt). Quote the
-      #   file so the whole `[ns/var ...]` vector reaches clojure -X as a single argument.
-      # - A multi-JVM run goes through run-backend-test-jvms.sh.
-      # - On a rerun with a passed-tests file (the previous attempt stopped before the
-      #   end), run the job's own selection minus those tests.
-      # - Otherwise run the job's own selection.
+      # When a deadline is configured, stop the tests early so later steps can upload results.
+      # GNU timeout signals the process group, including the JVM.
       #
-      # With a deadline set (see "Set the test deadline"), `timeout` stops the tests at
-      # it. The step then fails instead of GitHub cancelling the job, so the steps below
-      # still record results. GNU timeout signals the whole process group, so the JVM
-      # gets the TERM too.
-      #
-      # Hawk writes `mb_hawk_summary.json` once a run has finished and every other JUnit file
-      # is written, one per JVM. A failed run without one stopped before the end: at the
-      # deadline (124, or 137 for the KILL that follows it), killed by a signal, or crashed,
-      # perhaps with exit 1. Only the namespaces that finished have JUnit then, so
-      # `incomplete` tells the steps below not to read the failures as the whole result.
+      # Hawk writes one summary per JVM after it finishes writing JUnit.
+      # A failed run with fewer summaries than expected can have partial results.
       run: |
         run_tests() {
           local rc=0
@@ -271,25 +255,14 @@ runs:
         test-suite: ${{ inputs.junit-name }}
         adapter: backend
 
-    # Granular rerun: record which tests failed so a re-run of this
-    # job targets only those (restored above). Reuses the backend JUnit adapter
-    # from the ci-conductor sources the report step just prepared. Best-effort:
-    # writes nothing unless every failure is attributable to a var, so an
-    # unattributable failure falls back to a full rerun.
-    #
-    # A run that stopped before the end can't be rerun from its failures: the tests
-    # it never started have no JUnit entry, and a failed-only rerun would skip them.
-    # With a deadline set, it records every test known to have passed instead,
-    # merged with the restored set from earlier attempts, and the rerun resumes.
-    # Without one, it records nothing and the rerun runs the full suite. A run that
-    # finished drops the restored passed set and records its failures.
+    # A failed-only rerun skips tests that never started.
+    # After a deadline-enabled run stops early, keep its passes for the next attempt.
     - name: Collect tests for rerun
       id: collect-rerun
       if: ${{ inputs.granular-rerun == 'true' && !cancelled() && steps.run-test.outcome == 'failure' }}
       continue-on-error: true
       shell: bash
-      # Clear the restored set first, so a collector that dies before deciding
-      # can't leave the previous attempt's file to be uploaded as this one's.
+      # Remove the restored failure list so a full rerun cannot reuse it.
       run: |
         rm -f target/failed-tests
         if [ "${{ steps.run-test.outputs.incomplete }}" = "true" ] && [ -n "$TEST_DEADLINE_EPOCH" ]; then

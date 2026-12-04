@@ -281,16 +281,8 @@ jobs:
 
       - name: "Test Java ${{ matrix.java-version }} ${{ matrix.job.name }}"
         id: run-java-tests
-        # On a rerun with a non-empty failed-tests file, target only those vars
-        # via hawk `:only`, dropping the tag/partition args — the listed vars are
-        # exactly this job's failures, already filtered and partitioned on the
-        # first attempt. Otherwise run exactly as before. Quote the file so the
-        # whole `[ns/var ...]` vector reaches clojure -X as a single argument.
-        #
-        # Hawk writes `target/junit/mb_hawk_summary.json` once a run has finished and every other
-        # JUnit file is written. A failed run without it stopped before the end (killed by a
-        # signal, or crashed), and only the namespaces that finished have JUnit, so `incomplete`
-        # tells the steps below not to read the failures as the whole result.
+        # The stored failures already reflect this job's tags and partition.
+        # Hawk writes its summary after all results. A failed run without it may have partial JUnit.
         run: |
           rc=0
           aliases="dev:ci:test:${{ matrix.job.edition }}:${{ matrix.job.edition }}-dev"
@@ -349,19 +341,12 @@ jobs:
           test-suite: be-tests-java-${{ matrix.java-version }}-${{ matrix.job.test-group-name }}
           adapter: backend
 
-      # Granular rerun: record which tests failed so a re-run of this job targets
-      # only those (restored above). Reuses the backend JUnit adapter from the
-      # ci-conductor sources the report step just prepared. Best-effort: writes
-      # nothing unless every failure is attributable to a var, so an
-      # unattributable failure falls back to a full partition rerun. So does a
-      # run that stopped before the end: a failed-only rerun would skip the tests
-      # it never started.
+      # Rerun the full partition after an incomplete run so tests that never started run too.
       - name: Collect failed tests for rerun
         id: collect-rerun
         if: ${{ !cancelled() && steps.run-java-tests.outcome == 'failure' }}
         continue-on-error: true
-        # Clear the restored set first, so a collector that dies before deciding
-        # can't leave the previous attempt's file to be uploaded as this one's.
+        # An incomplete run must discard the restored failure list.
         run: |
           rm -f target/failed-tests
           if [ "${{ steps.run-java-tests.outputs.incomplete }}" != "true" ]; then
