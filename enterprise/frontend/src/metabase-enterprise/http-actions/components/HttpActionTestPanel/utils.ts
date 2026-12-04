@@ -3,14 +3,21 @@ import { t } from "ttag";
 import _ from "underscore";
 
 import { getErrorMessage } from "metabase/api/utils";
-import type { HttpActionTestParameters } from "metabase-types/api";
+import type {
+  ActionProviderTemplate,
+  ActionTestResult,
+  HttpActionFailureCondition,
+  HttpActionProviderDefinition,
+  HttpActionTestParameters,
+} from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
-import type { ParameterValue } from "../HttpParameterInputs";
+import { getFailureConditionLabel } from "../../utils";
 
 import type {
   HttpActionTestParameter,
   HttpActionTestTarget,
+  HttpActionTestValue,
   HttpActionTestValues,
 } from "./types";
 
@@ -36,37 +43,29 @@ export function isUnsettableBoolean(
 export function getTestValue(
   parameter: HttpActionTestParameter,
   values: HttpActionTestValues,
-): ParameterValue | undefined {
+): HttpActionTestValue | undefined {
   const value = _.has(values, parameter.slug)
     ? values[parameter.slug]
     : parameter.default;
-  return match(parameter)
-    .with({ type: "integer" }, { type: "number" }, () =>
+  return match(parameter.type)
+    .with("integer", "number", () =>
       typeof value === "number" ? value : undefined,
     )
-    .with({ type: "boolean" }, () => {
+    .with("boolean", () => {
       if (typeof value === "boolean") {
         return value;
       }
       return isUnsettableBoolean(parameter) ? undefined : false;
     })
-    .with({ type: "enum" }, ({ values: enumValues }) =>
-      typeof value === "string" && enumValues?.includes(value)
+    .with("enum", () =>
+      typeof value === "string" && parameter.values?.includes(value)
         ? value
         : undefined,
     )
-    .with({ type: "string" }, { type: "date" }, { type: "datetime" }, () =>
+    .with("string", "date", "datetime", () =>
       typeof value === "string" ? value : undefined,
     )
     .exhaustive();
-}
-
-/** Why `value` of `parameter` can't be sent: a number field's text that isn't a number. */
-export function getTestValueError(
-  parameter: HttpActionTestParameter,
-  value: ParameterValue | undefined,
-): string | undefined {
-  return Number.isNaN(value) ? t`Enter a number.` : undefined;
 }
 
 export function getTestRequestParameters(
@@ -74,13 +73,24 @@ export function getTestRequestParameters(
   values: HttpActionTestValues,
 ): HttpActionTestParameters {
   return Object.fromEntries(
-    parameters.flatMap((parameter): [string, ParameterValue][] => {
+    parameters.flatMap((parameter): [string, HttpActionTestValue][] => {
       const value = getTestValue(parameter, values);
       return value === undefined || value === ""
         ? []
         : [[parameter.slug, value]];
     }),
   );
+}
+
+/** The typed parameters of `template`, as the template action with `definition` narrows them. */
+export function getProviderActionTestParameters(
+  template: ActionProviderTemplate | undefined,
+  definition: HttpActionProviderDefinition,
+): HttpActionTestParameter[] {
+  return (template?.parameters ?? []).map((parameter) => ({
+    ...parameter,
+    ...definition.parameters?.[parameter.slug],
+  }));
 }
 
 /** The body of the error a test was refused with: its message, error code and errors by parameter. */
@@ -105,6 +115,27 @@ export function isTestRequestChanged(
     current === undefined ||
     !_.isEqual(getRequestPart(sent), getRequestPart(current))
   );
+}
+
+type FailedCondition = NonNullable<
+  NonNullable<ActionTestResult["error"]>["failure-condition"]
+>;
+
+/**
+ * The condition a test failed on, by its position and in words, `conditions` being those the test was sent with; by its
+ * path alone when `conditions` has another condition at its index.
+ */
+export function getFailedConditionMessage(
+  { index, path }: FailedCondition,
+  conditions: readonly HttpActionFailureCondition[],
+): string {
+  const position = index + 1;
+  const condition = conditions[index];
+  const label =
+    condition !== undefined && condition.path === path
+      ? getFailureConditionLabel(condition)
+      : path;
+  return t`Failed: condition ${position}, ${label}`;
 }
 
 export const getStaleTestResponseMessage = () =>

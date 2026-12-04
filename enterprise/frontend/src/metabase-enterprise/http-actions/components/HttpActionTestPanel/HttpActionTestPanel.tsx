@@ -5,6 +5,7 @@ import _ from "underscore";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { Alert, Button, Group, Icon, Stack, Text } from "metabase/ui";
 import { useTestActionMutation } from "metabase-enterprise/api";
+import type { HttpActionFailureCondition } from "metabase-types/api";
 
 import { HttpActionTestInput } from "./HttpActionTestInput";
 import { HttpActionTestOutcomeView } from "./HttpActionTestOutcomeView";
@@ -25,6 +26,8 @@ type HttpActionTestPanelProps = {
   parameters: readonly HttpActionTestParameter[];
   /** Undefined while the action can't be tested. */
   target: HttpActionTestTarget | undefined;
+  /** The conditions that fail a success status of the action as it is, defaults included. */
+  failureWhen: readonly HttpActionFailureCondition[];
   /** Why the action can't be tested yet, shown next to Send. */
   blocker?: string;
   state: HttpActionTestState;
@@ -34,6 +37,7 @@ type HttpActionTestPanelProps = {
 export function HttpActionTestPanel({
   parameters,
   target,
+  failureWhen,
   blocker,
   state,
   onStateChange,
@@ -58,7 +62,12 @@ export function HttpActionTestPanel({
         ...target,
         parameters: getTestRequestParameters(formParameters, state.values),
       }).unwrap();
-      const outcome: HttpActionTestRunOutcome = { type: "run", target, run };
+      const outcome: HttpActionTestRunOutcome = {
+        type: "run",
+        target,
+        run,
+        failureWhen,
+      };
       onStateChange((current) => ({ ...current, outcome, lastRun: outcome }));
     } catch (error) {
       onStateChange((current) => ({
