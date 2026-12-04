@@ -89,8 +89,9 @@ export type AnyActionResult =
  * `error.data.message` is the actionable diagnostic for end users.
  * `error.data.errors` is a per-field map (`{ <slug>: <message> }`) when the
  * backend reports parameter-level validation failures; it is `{}` for
- * whole-request failures (e.g. a foreign-key constraint:
- * `{ message: "Other rows refer to this row…", errors: {} }`).
+ * a data action's whole-request failures (e.g. a foreign-key constraint:
+ * `{ message: "Other rows refer to this row…", errors: {} }`), and absent for
+ * an HTTP action's error other than `invalid-parameters`.
  * `status` is absent for transport-layer failures (offline, aborted) where
  * no HTTP response was received.
  * `error.data.errorCode` names the failure when the backend reports one, e.g.
@@ -376,7 +377,9 @@ export type HttpActionResult<
 export type ExecuteHttpActionOptions = {
   /**
    * The request id to send in place of the one the hook keeps, e.g. one the
-   * app stored to resubmit after a reload.
+   * app stored to resubmit after a reload. It must be a UUID, such as one from
+   * `crypto.randomUUID()`: the server ignores any other value and makes a new
+   * id for the call.
    */
   requestId?: string;
 };
@@ -395,7 +398,8 @@ export type UseHttpActionResult<TDefinition extends HttpActionDefinition> = {
    * tell a resubmission from a new submission. A call reuses the id of the
    * previous call while that call runs, or after it failed, as long as the
    * parameters are equal: a double click or a retry is the same submission.
-   * A success, other parameters or `reset()` start a new one.
+   * A success, other parameters or `reset()` start a new one. In the dev
+   * preview every call gets a new id.
    */
   execute: (
     parameters: HttpActionParameters<TDefinition["parameters"]>,
