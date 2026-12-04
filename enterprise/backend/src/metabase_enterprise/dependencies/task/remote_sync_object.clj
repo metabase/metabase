@@ -7,6 +7,7 @@
    [clojurewerkz.quartzite.triggers :as triggers]
    [metabase-enterprise.dependencies.models.remote-sync-object :as models.remote-sync-object]
    [metabase-enterprise.dependencies.remote-sync-object :as deps.remote-sync-object]
+   [metabase-enterprise.dependencies.schema :as dependencies.schema]
    [metabase-enterprise.dependencies.settings :as deps.settings]
    [metabase-enterprise.dependencies.task.result-metadata :as task.result-metadata]
    [metabase-enterprise.dependencies.task.util :as task.util]
@@ -24,7 +25,7 @@
 
 (mu/defn- run-batch! :- [:maybe ms/PositiveInt]
   "Export a batch of stale rows, returning when to run again: a second from now when it took any, or nil."
-  []
+  [_opts :- ::dependencies.schema/job-opts]
   (when (premium-features/has-feature? :remote-sync)
     (let [taken (deps.remote-sync-object/export-remote-sync-objects! (deps.settings/dependency-remote-sync-object-batch-size))]
       (when (pos? taken)
@@ -53,7 +54,7 @@
 (mu/defn run-batch-in-place! :- ::task.util/batch-outcome
   "Run a batch of the UpdateRemoteSyncObjects job now rather than on its schedule."
   []
-  (task.util/run-batch-in-place! job))
+  (task.util/run-batch-in-place! job {}))
 
 (mu/defn trigger-remote-sync-object-job! :- :nil
   "Trigger the UpdateRemoteSyncObjects job, unless a MB_DEPENDENCY_REMOTE_SYNC_OBJECT_BATCH_SIZE that isn't positive disables it."
@@ -68,7 +69,7 @@
   where their writes can't run."
   []
   (when-not (cloud-migration/read-only-mode)
-    (task.util/drain! [task.result-metadata/run-batch-in-place! run-batch-in-place!]))
+    (task.util/drain! [#(task.result-metadata/run-batch-in-place! {}) run-batch-in-place!]))
   nil)
 
 (defmethod task/init! ::UpdateRemoteSyncObjects [_]

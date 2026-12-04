@@ -183,3 +183,14 @@
   "Whether [[set-dialect-preload]] has kept this turn's preload, even an empty one."
   [memory]
   (contains? memory :dialect-preload))
+
+(defn set-prompt-fingerprint
+  "Keep `fingerprint`, the prompt fingerprint of this turn (see [[metabase.metabot.agent.prompt-fingerprint]]), or nil
+  when the turn has none. The caller that stores the turn reads it back."
+  [memory fingerprint]
+  (assoc memory :prompt-fingerprint fingerprint))
+
+(defn prompt-fingerprint
+  "The fingerprint kept with [[set-prompt-fingerprint]], or nil."
+  [memory]
+  (:prompt-fingerprint memory))

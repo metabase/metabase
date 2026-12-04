@@ -1036,6 +1036,20 @@
             (is (= [[(* 100 75)]]
                    (mt/rows (qp/process-query query))))))))))
 
+(deftest funnel-rows-with-numeric-keys-survive-save-test
+  (testing "funnel rows keyed by numbers keep their keys and names on insert, select and update"
+    (let [rows [{:key 2 :name 2 :enabled true}
+                {:key 1 :name 1 :enabled false}]]
+      (mt/with-temp [:model/Card {card-id :id} {:display                :funnel
+                                                :visualization_settings {:funnel.dimension "STEP"
+                                                                         :funnel.metric    "count"
+                                                                         :funnel.rows      rows}}]
+        (is (= rows
+               (:funnel.rows (t2/select-one-fn :visualization_settings :model/Card :id card-id))))
+        (t2/update! :model/Card :id card-id {:name "Funnel Steps"})
+        (is (= rows
+               (:funnel.rows (t2/select-one-fn :visualization_settings :model/Card :id card-id))))))))
+
 (deftest ^:parallel pie-percent-visibility-normalized-on-select-test
   (testing "the deprecated pie legend settings are normalized to the percent visibility on select"
     (mt/with-temp [:model/Card {card-id :id} {:visualization_settings {:pie.show_legend true}}]

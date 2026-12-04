@@ -23,7 +23,8 @@
    [throttle.core :as throttle])
   (:import
    (java.io File)
-   (javax.activation MimeType)))
+   (javax.activation MimeType)
+   (javax.mail.internet MimeMessage)))
 
 (set! *warn-on-reflection* true)
 
@@ -619,7 +620,7 @@
                                        :recipients   ["test@test.com"]
                                        :message-type :attachments
                                        :message      message})))
-    (doto (message/make-jmessage @sent)
+    (doto ^MimeMessage (message/make-jmessage @sent)
       (.saveChanges))))
 
 (defn- content-base-type

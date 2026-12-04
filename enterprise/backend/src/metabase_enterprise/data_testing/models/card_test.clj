@@ -67,17 +67,20 @@
         card-tests k
         {:subject-key   :card_id
          :subjects      (data-testing.db/cards-by-ids
-                         (into [] (comp (remove nil?) (keep :card_id) (distinct)) card-tests))
+                         (into [] (comp (keep :card_id) (distinct)) card-tests))
          :subject-k     :can_write
          :subject-check mi/can-write?})))
 
 (methodical/defmethod t2/batched-hydrate [:model/CardTest :can_query]
-  "Add whether the current user may run each card test: they read it and may run its card, as its `:can_query`
-  says, loading the cards at once."
+  "Add whether the current user may run each card test, as [[data-testing.models/assoc-can-query]] answers it for the
+  Database of its card's query, loading the cards at once."
   [_model k card-tests]
   (vec (data-testing.models/assoc-can-query
-        card-tests k :card_id
-        (data-testing.db/cards-by-ids (into [] (comp (remove nil?) (keep :card_id) (distinct)) card-tests)))))
+        card-tests k
+        {:subject-key    :card_id
+         :subjects       (data-testing.db/cards-by-ids
+                          (into [] (comp (keep :card_id) (distinct)) card-tests))
+         :subject->db-id card-database-id})))
 
 (defmethod mi/can-create? :model/CardTest
   [_model instance]
@@ -86,10 +89,10 @@
 (defmethod mi/can-update? :model/CardTest
   [instance changes]
   (data-testing.models/can-update-test? instance changes
-                                        {:subject-key  :card_id
-                                         :load-subject data-testing.db/card
-                                         :db-id        card-database-id
-                                         :writable?    (mi/can-write? instance)}))
+                                        {:subject-key    :card_id
+                                         :load-subject   data-testing.db/card
+                                         :subject->db-id card-database-id
+                                         :writable?      (mi/can-write? instance)}))
 
 ;;; -------------------------------------------------- Validation --------------------------------------------------
 
@@ -125,7 +128,8 @@
    :run-topics {:start   :event/card-test-run-start
                 :timeout :event/card-test-run-timeout}
    ;; A suite records a typed refusal of the subject as the member's refusal.
-   :subject    #(testable-card (:card_id %))})
+   :subject    #(testable-card (:card_id %))
+   :untested   data-testing.db/untested-cards})
 
 ;;; ---------------------------------------------------- Writes ----------------------------------------------------
 

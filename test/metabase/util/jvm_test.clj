@@ -163,7 +163,6 @@
                              (.setPriority current before)))))]
         (is (= Thread/NORM_PRIORITY (.getPriority ^Thread t)))))))
 
-;; not ^:parallel: changes the JVM's default format locale
 (deftest thread-factory-locale-test
   (let [locale (java.util.Locale/getDefault java.util.Locale$Category/FORMAT)]
     (try
@@ -171,3 +170,20 @@
       (is (= "pool-1" (.getName (.newThread (u/thread-factory "pool-%d") (fn [])))))
       (finally
         (java.util.Locale/setDefault java.util.Locale$Category/FORMAT locale)))))
+
+(deftest ^:parallel poll-test
+  (testing "returns the first result that is done"
+    (let [calls (atom 0)]
+      (is (= 3
+             (u/poll {:thunk       #(swap! calls inc)
+                      :done?       #(= 3 %)
+                      :timeout-ms  10000
+                      :interval-ms 1})))))
+  (testing "returns nil once the timeout has passed"
+    (let [timer (u/start-timer)]
+      (is (= {:result nil, :waited? true}
+             {:result  (u/poll {:thunk       (constantly :not-yet)
+                                :done?       #{:done}
+                                :timeout-ms  50
+                                :interval-ms 5})
+              :waited? (>= (u/since-ms timer) 50)})))))

@@ -113,7 +113,8 @@
                (keep (fn [part]
                        (case (:type part)
                          :start {:type "step-start"}
-                         :text {:type "text" :text (:text part) :state "done"}
+                         :text (cond-> {:type "text" :text (:text part) :state "done"}
+                                 (:origin part) (assoc :origin (name (:origin part))))
                          :tool-input
                          (let [output (get outputs (:id part))
                                ;; From the result, not the part: a failed call carries its `:error`
@@ -258,20 +259,20 @@
 
 (defn- insert-assistant-placeholder!
   "Insert a turn's in-flight assistant row (`:finished` nil until
-  [[finalize-assistant-turn!]] resolves it); returns its pk."
+  [[finalize-assistant-turn!]] resolves it); returns the row."
   [conversation-id profile-id external-id ai-proxy? & {:keys [user-id channel-id]}]
-  (:id (first (metabot-message/create-metabot-messages!
-               [(cond-> {:conversation_id conversation-id
-                         :data            []
-                         :data_version    schema.v2/current-data-version
-                         :role            :assistant
-                         :profile_id      profile-id
-                         :external_id     external-id
-                         :total_tokens    0
-                         :ai_proxied      (boolean ai-proxy?)
-                         :finished        nil}
-                  user-id    (assoc :user_id user-id)
-                  channel-id (assoc :channel_id channel-id))]))))
+  (first (metabot-message/create-metabot-messages!
+          [(cond-> {:conversation_id conversation-id
+                    :data            []
+                    :data_version    schema.v2/current-data-version
+                    :role            :assistant
+                    :profile_id      profile-id
+                    :external_id     external-id
+                    :total_tokens    0
+                    :ai_proxied      (boolean ai-proxy?)
+                    :finished        nil}
+             user-id    (assoc :user_id user-id)
+             channel-id (assoc :channel_id channel-id))])))
 
 (defn start-turn!
   "Atomically begin a turn: upsert the conversation row, insert the user-message row,
@@ -305,7 +306,8 @@
      for the turn's rows; minted server-side when omitted. An already-taken id
      surfaces as the unique-constraint violation from the insert.
 
-  Returns `{:assistant-msg-id <pk> :assistant-external-id <uuid-str> :user-external-id <uuid-str>}`."
+  Returns `{:assistant-msg-id <pk> :assistant-external-id <uuid-str> :user-external-id <uuid-str>
+  :assistant-created-at <the placeholder's created_at>}`."
   [conversation-id profile-id user-message
    & {:keys [hostname pii-info
              channel-id slack-msg-id slack-team-id slack-thread-ts
@@ -360,12 +362,13 @@
           originator-id (assoc :user_id originator-id)
           channel-id    (assoc :channel_id channel-id)
           slack-msg-id  (assoc :slack_msg_id slack-msg-id))])
-      (let [pk (insert-assistant-placeholder! conversation-id profile-id assistant-external-id ai-proxy?
-                                              :user-id user-id
-                                              :channel-id channel-id)]
-        {:assistant-msg-id      pk
+      (let [row (insert-assistant-placeholder! conversation-id profile-id assistant-external-id ai-proxy?
+                                               :user-id user-id
+                                               :channel-id channel-id)]
+        {:assistant-msg-id      (:id row)
          :assistant-external-id assistant-external-id
-         :user-external-id      user-external-id}))))
+         :user-external-id      user-external-id
+         :assistant-created-at  (:created_at row)}))))
 
 (defn retry-turn!
   "Regenerate the response for `retry-message-external-id`, the conversation's last live
@@ -377,7 +380,8 @@
   `:assistant-external-id` is the client-minted `external_id` for the fresh
   placeholder; minted server-side when omitted.
 
-  Returns `{:assistant-msg-id <pk> :assistant-external-id <uuid-str> :user-external-id <uuid-str>}`."
+  Returns `{:assistant-msg-id <pk> :assistant-external-id <uuid-str> :user-external-id <uuid-str>
+  :assistant-created-at <the placeholder's created_at>}`."
   [conversation-id profile-id retry-message-external-id & {:keys [assistant-external-id delete-message-ids]}]
   (let [ai-proxy?             (llm.provider/managed-model-ref? (metabot.settings/llm-metabot-provider))
         assistant-external-id (or assistant-external-id (str (random-uuid)))]
@@ -386,10 +390,11 @@
     (t2/with-transaction [_conn]
       (when (seq delete-message-ids)
         (soft-delete-messages! {:id delete-message-ids} api/*current-user-id*))
-      (let [pk (insert-assistant-placeholder! conversation-id profile-id assistant-external-id ai-proxy?)]
-        {:assistant-msg-id      pk
+      (let [row (insert-assistant-placeholder! conversation-id profile-id assistant-external-id ai-proxy?)]
+        {:assistant-msg-id      (:id row)
          :assistant-external-id assistant-external-id
-         :user-external-id      retry-message-external-id}))))
+         :user-external-id      retry-message-external-id
+         :assistant-created-at  (:created_at row)}))))
 
 ;;; ---------------------------------------- Conversation state ----------------------------------------
 
@@ -419,6 +424,14 @@
        (pos-int? window)
        (>= context-tokens window)))
 
+(defn- prompt-fingerprint-columns
+  "The `metabot_message` columns for the prompt fingerprint `fingerprint`."
+  [{:keys [prompt-template prompt-template-hash custom-instructions-hash tools-hash]}]
+  {:prompt_template          prompt-template
+   :prompt_template_hash     prompt-template-hash
+   :custom_instructions_hash custom-instructions-hash
+   :tools_hash               tools-hash})
+
 (defn finalize-assistant-turn!
   "UPDATE the placeholder assistant row created by [[start-turn!]] with the final
   streamed parts.
@@ -426,14 +439,15 @@
   `parts` should be the post-[[streaming/combine-text-parts-xf]] parts vector. Stream metadata
   (`:usage`/`:finish`/`:error`) is filtered out and the rest is converted to
   the v2 at-rest format (see [[parts->storable-content]]) before storage, where each
-  `:start` becomes a `step-start` part that history replay splits steps at; usage is
+  `:start` becomes a `step-start` part that history replay splits steps at. A
+  text part that the agent loop added records `:origin \"agent-loop\"`. Usage is
   accumulated separately into the `usage` column; the error part body, if any,
   is captured into the `error` column via the `:error` kwarg; why the turn
   stopped early, if it did, is derived from those same parts into the
   `finish_reason` column, and whether a `length` stop filled the context window
-  into `context_window_full`. `finished_at` gets the time of this call, which is when the agent
-  loop ended, and the turn's LLM call and tool call records that are still open are set to
-  `aborted` (see [[metabase.metabot.call-records]]).
+  into `context_window_full`. `finished_at` gets `:finished-at`, or else the time of this call, which
+  is when the agent loop ended, and the turn's LLM call and tool call records that are still open are
+  set to `aborted` (see [[metabase.metabot.call-records]]).
 
   Keyword args:
   - `:profile-id` — same value passed to [[start-turn!]]; tags the
@@ -458,16 +472,24 @@
   - `:preload-parts` — the internal parts of the SQL dialect preload the agent sent after
      the user's message. They are stored before the first `step-start`, after the
      `<context>` part, so that [[history]] replays them at the same position (see
-     [[replayed-skill-preloads]])."
+     [[replayed-skill-preloads]]).
+  - `:finished-at` — when the agent loop ended. A caller that told the client how long the turn took
+     passes the time it measured to, so [[elapsed-ms]] of the stored row gives the client the same
+     number again.
+  - `:prompt-fingerprint` — the turn's prompt fingerprint (see
+     [[metabase.metabot.agent.prompt-fingerprint/fingerprint]]), or nil for a turn that
+     failed before the agent built its prompt. Its template name and hashes are stored in
+     the `prompt_template`, `prompt_template_hash`, `custom_instructions_hash` and
+     `tools_hash` columns."
   [assistant-msg-id parts
    & {:keys [profile-id finished? error slack-msg-id channel-id turn-state context-window-tokens context-block
-             full-context? preload-parts]
+             full-context? preload-parts finished-at prompt-fingerprint]
       :or   {finished? true}}]
   (let [turn-state     (not-empty turn-state)
         usage          (extract-usage parts)
         context-tokens (extract-context-tokens parts)
         finish-reason  (self.core/parts->incomplete-finish-reason parts)
-        finished-at    (OffsetDateTime/now)
+        finished-at    (or finished-at (OffsetDateTime/now))
         ;; used-table extraction needs the raw internal parts before conversion trims
         ;; tool outputs, so it can see keys the stored format discards, e.g. `:transform`
         kept-parts     (->> parts
@@ -500,6 +522,8 @@
                                                         :finish_reason  finish-reason
                                                         :error          (safe-encode-error error)}
                                                  turn-state   (assoc :state turn-state)
+                                                 prompt-fingerprint
+                                                 (merge (prompt-fingerprint-columns prompt-fingerprint))
                                                  slack-msg-id (assoc :slack_msg_id slack-msg-id)
                                                  channel-id   (assoc :channel_id channel-id)
                                                  ;; Set only on a full turn, so every other row keeps NULL.
@@ -639,36 +663,23 @@
     (concat (remove result? messages)
             (filter result? messages))))
 
-(defn- agent-text-after-results?
-  "Whether the assistant `row` can hold text that the agent added after the results of its last step, `last-step`.
-
-  [[metabase.metabot.agent.core/ended-loop-state]] adds such text in two cases. For a terminal error it adds the error
-  message, and `last-step` holds a failed call. At the step limit, a profile that requires a tool call can add a
-  notice, and the row stores the finish reason `tool-calls`, unless the last call was cut short.
-
-  The test is true for more rows than these two cases. A failed call can also be a recoverable one, in a step that a
-  successful terminal tool ended. Every profile stores `tool-calls` at the step limit, and a profile that does not
-  require a tool call adds no notice there. In these rows, the text after the results can be the model's own."
-  [row last-step]
-  (boolean (or (= "tool-calls" (:finish_reason row))
-               (some #(= "output-error" (:state %)) last-step))))
-
 (defn- last-step->llm-messages
-  "The LLM history messages for `parts`, the last step of the assistant `row`.
+  "The LLM history messages for `parts`, the last step of an assistant row.
 
-  The step replays as [[step->llm-messages]] replays it. When [[agent-text-after-results?]] is true, the last text part
-  that follows the last tool part replays after the results instead. Usually this part is the text that the agent
-  added. No request of the turn sent that text, so the move keeps the prefix that the turn sent.
+  The step replays as [[step->llm-messages]] replays it, with one exception. When the last text part follows the last
+  tool part and has the origin `\"agent-loop\"`, it replays after the results. That is the text that
+  [[metabase.metabot.agent.core/ended-loop-state]] adds after the results when the loop ends, such as a terminal
+  error or the step-limit notice. No request of the turn sent that text, so the move keeps the prefix that the turn
+  sent.
 
-  The part can also be text that the model wrote after a call, before it saw the results (see
-  [[agent-text-after-results?]]). No request of the turn sent that step, so the prefix still holds. Only the order that
-  the model reads in the next turn changes: its own text comes after results that it had not seen. The stored row has
-  no mark that tells the two kinds of text apart. A later change adds that mark; it is tracked in Linear."
-  [row parts]
+  Text with no origin keeps step order: the text of an LLM response, and all text of a row stored before the origin
+  existed."
+  [parts]
   (let [index-of   (fn [pred] (last (keep-indexed #(when (pred %2) %1) parts)))
         text-index (index-of schema.v2/text-part?)
         tool-index (index-of schema.v2/tool-part?)]
-    (if (and text-index tool-index (< tool-index text-index) (agent-text-after-results? row parts))
+    (if (and text-index tool-index (< tool-index text-index)
+             (= "agent-loop" (:origin (nth parts text-index))))
       (concat (step->llm-messages (concat (take text-index parts) (drop (inc text-index) parts)))
               (part->llm-messages (nth parts text-index)))
       (step->llm-messages parts))))
@@ -678,12 +689,12 @@
 
   Each step before the last replays as [[step->llm-messages]] replays it, and the last as [[last-step->llm-messages]]
   replays it."
-  [{:keys [data] :as row}]
+  [{:keys [data]}]
   (let [steps (row-steps data)]
     (into []
           cat
           [(mapcat step->llm-messages (butlast steps))
-           (last-step->llm-messages row (vec (last steps)))])))
+           (last-step->llm-messages (vec (last steps)))])))
 
 (defn- rows->turns
   [rows]
@@ -903,9 +914,22 @@
     (instance? Instant v)        v
     (instance? OffsetDateTime v) (.toInstant ^OffsetDateTime v)
     (instance? LocalDateTime v)  (.toInstant ^LocalDateTime v ZoneOffset/UTC)
-    :else                        (do (log/warnf "Unhandled created_at type %s; cannot apply placeholder grace window"
+    :else                        (do (log/warnf "Unhandled datetime type %s of a metabot_message; cannot compare it"
                                                 (some-> v class .getName))
                                      nil)))
+
+(defn elapsed-ms
+  "How long the server worked on a reply, in milliseconds: from `created-at`, the `created_at` of its
+  MetabotMessage, which [[start-turn!]] stamps, to `finished-at`, its `finished_at`. Nil when either is
+  missing. Never negative: `created_at` is the app database's time and `finished_at` is this server's.
+
+  The live stream sends this number as `finish.messageMetadata.elapsedMs`, and a reply read back from the
+  app database gets it as `elapsedMs`."
+  [created-at finished-at]
+  (when (and created-at finished-at)
+    (when-let [start (->instant created-at)]
+      (when-let [end (->instant finished-at)]
+        (max 0 (.toMillis (java.time.Duration/between start end)))))))
 
 (defn- placeholder-still-active?
   [{:keys [role finished created_at deleted_at]}]
@@ -973,7 +997,8 @@
   the optional `external_id` and status the row itself carries. Rows with no
   renderable parts are still fully represented."
   [row]
-  (let [status (row->status row)]
+  (let [status  (row->status row)
+        elapsed (elapsed-ms (:created_at row) (:finished_at row))]
     (cond-> {:id     (or (:external_id row) (str (:id row)))
              :role   (if (= :user (:role row)) "user" "agent")
              :parts  (if (= "in_progress" (:type status))
@@ -981,7 +1006,8 @@
                        (message->parts row))
              :status status}
       (:external_id row)    (assoc :externalId (:external_id row))
-      (:context_tokens row) (assoc :contextTokens (:context_tokens row)))))
+      (:context_tokens row) (assoc :contextTokens (:context_tokens row))
+      elapsed               (assoc :elapsedMs elapsed))))
 
 (defn messages->client-messages
   "Convert a seq of `MetabotMessage` model instances into their client shape, one
@@ -1058,9 +1084,11 @@
   default. Token usage is zeroed (`total_tokens` 0, `usage` nil) so a fork never
   double-counts tokens in the analytics views. `forked_from_message_id` records
   the source row so the copied prefix can be told apart from messages added after
-  the fork."
+  the fork. The prompt fingerprint columns are copied, so a copied turn still tells
+  which prompt and tools produced it."
   [new-conversation-id user-id {:keys [id data data_version role profile_id ai_proxied finished error state
-                                       context_tokens finish_reason context_window_full]}]
+                                       context_tokens finish_reason context_window_full prompt_template
+                                       prompt_template_hash custom_instructions_hash tools_hash]}]
   (cond-> {:conversation_id        new-conversation-id
            :data                   data
            :data_version           data_version
@@ -1077,7 +1105,11 @@
     (some? error)               (assoc :error error)
     (some? state)               (assoc :state state)
     (some? finish_reason)       (assoc :finish_reason finish_reason)
-    (some? context_window_full) (assoc :context_window_full context_window_full)))
+    (some? context_window_full) (assoc :context_window_full context_window_full)
+    (some? prompt_template)          (assoc :prompt_template prompt_template)
+    (some? prompt_template_hash)     (assoc :prompt_template_hash prompt_template_hash)
+    (some? custom_instructions_hash) (assoc :custom_instructions_hash custom_instructions_hash)
+    (some? tools_hash)               (assoc :tools_hash tools_hash)))
 
 (mu/defn fork-conversation!
   "Fork `conversation-id` at the assistant message identified by `fork-external-id`,

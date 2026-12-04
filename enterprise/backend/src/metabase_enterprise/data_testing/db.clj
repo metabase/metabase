@@ -8,11 +8,13 @@
    [metabase.app-db.core :as app-db]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.run-tracking.core :as rt]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
@@ -33,6 +35,93 @@
   [alias :- :keyword
    opts  :- ::remote-sync.schema/synced-filter-opts]
   (remote-sync/synced-fk-clause alias :segment_id :model/Segment opts))
+
+(mr/def ::untested-subject
+  [:map {:closed true}
+   [:id            ms/PositiveInt]
+   [:entity_id     :string]
+   [:name          :string]
+   [:kind          :string]
+   [:collection_id [:maybe ::lib.schema.id/collection]]])
+
+(mr/def ::untested-opts
+  [:map {:closed true}
+   [:database-ids [:sequential {:min 1} ::lib.schema.id/database]]
+   [:synced-only? :boolean]])
+
+(mu/defn- untested :- [:sequential ::untested-subject]
+  "The rows of `subject-model`, aliased `subject`, that `testable` selects and no row of `test-model` names in
+  `subject-key`, by id, each with the `kind` of entity it is for people: `kind` itself, or the value of the column
+  `kind` names. `collection?` says whether the table has a `collection_id`; without one it reads as nil."
+  [subject-model :- :keyword
+   kind          :- [:or :string :keyword]
+   collection?   :- :boolean
+   test-model    :- :keyword
+   subject-key   :- :keyword
+   testable      :- [:fn vector?]
+   synced-only?  :- :boolean]
+  (mapv #(merge {:collection_id nil :kind kind} %)
+        (t2/query {:select   (cond-> [:subject.id :subject.entity_id :subject.name]
+                               (keyword? kind) (conj [kind :kind])
+                               collection?     (conj :subject.collection_id))
+                   :from     [[(t2/table-name subject-model) :subject]]
+                   :where    (cond-> [:and
+                                      testable
+                                      [:not [:exists ^:allow-subquery
+                                             {:select [1]
+                                              :from   [[(t2/table-name test-model) :saved_test]]
+                                              :where  [:= (u/qualified-key :saved_test subject-key) :subject.id]}]]]
+                               synced-only? (conj (remote-sync/synced-filter-clause subject-model :subject nil)))
+                   :order-by [[:subject.id :asc]]})))
+
+(mu/defn untested-transforms :- [:sequential ::untested-subject]
+  "The query transforms on the Databases with `database-ids` that have no TransformTest; with `synced-only?`, only the
+  ones remote sync syncs."
+  [{:keys [database-ids synced-only?]} :- ::untested-opts]
+  (untested :model/Transform "transform" true :model/TransformTest :transform_id
+            [:and
+             [:in :subject.source_type ["native" "mbql"]]
+             [:in :subject.source_database_id database-ids]]
+            synced-only?))
+
+(mu/defn untested-cards :- [:sequential ::untested-subject]
+  "The models and metrics with a query on the Databases with `database-ids` that have no CardTest, leaving out archived
+  and internal ones; with `synced-only?`, only the ones remote sync syncs."
+  [{:keys [database-ids synced-only?]} :- ::untested-opts]
+  (untested :model/Card :subject.type true :model/CardTest :card_id
+            [:and
+             [:in :subject.type ["model" "metric"]]
+             [:= :subject.archived false]
+             (mi/non-internal-filter-clause :model/Card :subject)
+             [:not= :subject.dataset_query nil]
+             [:not= :subject.dataset_query "{}"]
+             [:in :subject.database_id database-ids]]
+            synced-only?))
+
+(mu/defn untested-segments :- [:sequential ::untested-subject]
+  "The segments of the active Tables of the Databases with `database-ids` that have no SegmentTest, leaving out archived
+  ones; with `synced-only?`, only the ones remote sync syncs."
+  [{:keys [database-ids synced-only?]} :- ::untested-opts]
+  (untested :model/Segment "segment" false :model/SegmentTest :segment_id
+            [:and
+             [:= :subject.archived false]
+             [:not= :subject.definition "{}"]
+             [:exists ^:allow-subquery {:select [1]
+                                        :from   [[(t2/table-name :model/Table) :segment_table]]
+                                        :where  [:and
+                                                 [:= :segment_table.id :subject.table_id]
+                                                 [:= :segment_table.active true]
+                                                 [:in :segment_table.db_id database-ids]]}]]
+            synced-only?))
+
+(mu/defn databases :- [:sequential [:map
+                                    [:id       ::lib.schema.id/database]
+                                    [:engine   :keyword]
+                                    [:features {:optional true} [:set :keyword]]]]
+  "The id and engine of every Database, with the features its driver supports when that driver is loaded: the model
+  adds them to a row read with its id and engine."
+  []
+  (t2/select [:model/Database :id :engine]))
 
 (mu/defn transform-tests :- [:sequential ::data-testing.schema/transform-test]
   "The TransformTests in name order, only those of the Transform with `:transform-id` when it is given."

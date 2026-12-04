@@ -1747,6 +1747,7 @@
               embedding
               events
               explorations
+              global-system
               interestingness
               lib
               lib.agent-lib
@@ -2508,6 +2509,7 @@
    :api  #{metabase.query-permissions.core metabase.query-permissions.schema}
    :uses #{api
            app-db
+           audit-app
            lib
            lib.be
            lib.metadata
@@ -4315,6 +4317,7 @@
   {:team "Verification"
    :api #{metabase-enterprise.data-testing.api
           metabase-enterprise.data-testing.card-api
+          metabase-enterprise.data-testing.core
           metabase-enterprise.data-testing.init
           metabase-enterprise.data-testing.run-api
           metabase-enterprise.data-testing.schema
@@ -4513,7 +4516,9 @@
    :api  #{metabase-enterprise.lint.api}
    :uses #{api
            lib.schema
+           settings
            util
+           enterprise/data-testing
            enterprise/dependencies}}
 
   enterprise/mcp
