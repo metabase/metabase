@@ -781,13 +781,30 @@
                 update)))
           updates)))
 
+(defn- changing-values
+  "The entries of `update`, an `:id` and columns, that change `card`, with the values the Card stores them as, a
+  column `card` does not have, such as `:verified-result-metadata?`, never counting."
+  [card update]
+  (let [transforms (t2/transforms :model/Card)]
+    (into {}
+          (keep (fn [[k v]]
+                  (when (and (not= k :id) (not= v :updated_at) (contains? card k))
+                    (let [stored (get card k)
+                          v'     (let [tvi (get-in transforms [k :in] identity)
+                                       tvo (get-in transforms [k :out] identity)]
+                                   (tvo (tvi v)))]
+                      (when (not= stored v')
+                        [k v'])))))
+          update)))
+
 (defn- assoc-inferred-result-metadata
   "`row`, a new Card or an update of the Card `stored`, with the result metadata inferred from its query when it gives
-  a query and no metadata."
+  a query and no metadata, an update only when its query differs from the stored one."
   [row stored]
   (if (and (seq (:dataset_query row))
            (if stored
-             (not (contains? row :result_metadata))
+             (and (not (contains? row :result_metadata))
+                  (contains? (changing-values stored (select-keys row [:dataset_query])) :dataset_query))
              (nil? (:result_metadata row))))
     (let [row' (update row :dataset_query lib-be/normalize-query)]
       (assoc row :result_metadata (:result_metadata (card.metadata/populate-result-metadata (merge stored row')
@@ -1977,22 +1994,6 @@
        (log/info "Metadata not available soon enough. Saving new cards and asynchronously updating metadata")
        (save-metadata-async! (mapv (fn [[i metadata-future]] {:future metadata-future :card (nth cards i)}) futures)))
      cards)))
-
-(defn- changing-values
-  "The entries of `update`, an `:id` and columns, that change `card`, with the values the Card stores them as, a
-  column `card` does not have, such as `:verified-result-metadata?`, never counting."
-  [card update]
-  (let [transforms (t2/transforms :model/Card)]
-    (into {}
-          (keep (fn [[k v]]
-                  (when (and (not= k :id) (not= v :updated_at) (contains? card k))
-                    (let [stored (get card k)
-                          v'     (let [tvi (get-in transforms [k :in] identity)
-                                       tvo (get-in transforms [k :out] identity)]
-                                   (tvo (tvi v)))]
-                      (when (not= stored v')
-                        [k v'])))))
-          update)))
 
 (defn- columns-to-write
   "The `:id` and columns of the update of `entry` that its Card needs written: the ones that change it, the ones kept in
