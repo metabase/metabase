@@ -454,7 +454,7 @@ interface FactProps {
 function Fact({ label, children }: FactProps) {
   return (
     <Box py="sm">
-      <SmallText>{label}</SmallText>
+      <SmallText mb="sm">{label}</SmallText>
       {children}
     </Box>
   );

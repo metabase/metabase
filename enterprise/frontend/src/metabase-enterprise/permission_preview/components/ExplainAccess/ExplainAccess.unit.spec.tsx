@@ -254,6 +254,24 @@ describe("ExplainAccess", () => {
     expect(screen.getByText("Rules set by Sales")).toBeInTheDocument();
   });
 
+  it("leaves 8px between a table rule's label and its value, as core's read-only labels do", async () => {
+    setup({
+      answers: {
+        "card/query": withTables({ tables: [SANDBOXED] }),
+      },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Orders: Row and column security",
+      }),
+    );
+
+    expect(await screen.findByText("Set by")).toHaveStyle({
+      marginBottom: "var(--mantine-spacing-sm)",
+    });
+  });
+
   it.each<{ rule: string; reasons: PermissionDebugReasons; text: string }>([
     {
       rule: "the role a connection impersonation uses",
@@ -532,7 +550,7 @@ describe("ExplainAccess", () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText("Check the preview to see what they get."),
-    ).toBeInTheDocument();
+    ).toHaveStyle({ marginTop: "var(--mantine-spacing-sm)" });
 
     await userEvent.hover(
       screen.getByRole("button", { name: "About results we can't tell" }),

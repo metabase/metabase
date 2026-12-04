@@ -45,7 +45,7 @@ export function SheetCard({ title, info, children }: SheetCardProps) {
     <SidesheetCard
       title={
         title && (
-          <Flex component="span" align="center" gap="xs">
+          <Flex component="span" align="center" gap="sm">
             {title}
             {info && (
               <Tooltip multiline w="20rem" label={info.text}>
@@ -151,7 +151,7 @@ function RowName({ name, database }: RowNameProps) {
 
 export function Status({ status }: { status: ValueStatus }) {
   return (
-    <Flex align="center" gap="xs" wrap="nowrap" flex="none">
+    <Flex align="center" gap="sm" wrap="nowrap" flex="none">
       {status.icon && <Icon name={status.icon} c={status.color} />}
       <BodyText
         c={status.icon ? "text-primary" : "text-secondary"}
@@ -180,7 +180,7 @@ export function StatusButton({ status, rowName, onClick }: StatusButtonProps) {
       aria-label={`${rowName}: ${status.label}`}
       onClick={onClick}
     >
-      <Flex align="center" gap="xs" wrap="nowrap">
+      <Flex align="center" gap="sm" wrap="nowrap">
         <Status status={status} />
         <Icon name="chevronright" c="text-secondary" />
       </Flex>
@@ -260,7 +260,7 @@ export function VerdictView({ verdict }: { verdict: Verdict }) {
           )}
         </BodyText>
         {verdict.kind === "unknown" && (
-          <BodyText c="text-secondary" mt="xs">
+          <BodyText c="text-secondary" mt="sm">
             {t`Check the preview to see what they get.`}
           </BodyText>
         )}
