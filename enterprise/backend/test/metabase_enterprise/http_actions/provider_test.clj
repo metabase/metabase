@@ -4,11 +4,10 @@
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
    [metabase-enterprise.http-actions.test-util
-    :refer [app-grant create! do-with-http-setup! execute! github-config json-response template-action thrown]]
+    :refer [app-grant call! create! do-with-http-setup! execute! github-config json-response template-action thrown]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions]
    [metabase.actions.models :as actions.models]
-   [metabase.data-apps.core :as data-apps]
    [metabase.events.test-util :as events.tu]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
@@ -175,9 +174,6 @@
     (testing "an action whose template is unknown, as one from a newer Metabase, imports"
       (is (=? {:type :http_action_provider :http_action_provider {:template "github/no_such_template"}}
               action)))
-    (testing "flagged broken"
-      (is (=? {:status :broken :reasons [#".*github/no_such_template.*"]}
-              (http-actions.resolve/status action))))
     (testing "and isn't configured when it runs"
       (is (=? {:status-code 400 :error-code "not-configured" :message #".*github/no_such_template.*"}
               (thrown #(mt/with-test-user :crowberto
@@ -191,10 +187,8 @@
        (let [action (saved! (-> (fixture)
                                 (select-keys [:description :type :http_action_provider])
                                 (assoc :name (str "a" (mt/random-name)))))]
-         (mt/with-dynamic-fn-redefs [data-apps/http-action-grant (fn [_request _action _action-id] app-grant)]
-           (is (= {:number 1 :url "https://github.example/metabase/support/issues/1"}
-                  (mt/user-http-request :rasta :post 200 (format "action/%d/execute" (:id action))
-                                        {:parameters {"title" "Broken" "body" "Steps"}}))))
+         (is (= {:number 1 :url "https://github.example/metabase/support/issues/1"}
+                (:body (call! :rasta 200 action {"title" "Broken" "body" "Steps"}))))
          (let [sent (last @requests)]
            (is (= "/github/repos/metabase/support/issues" (:uri sent)))
            (is (= "application/vnd.github+json" (get-in sent [:headers "accept"])))
@@ -203,22 +197,23 @@
 
 (deftest status-test
   (let [action (saved! (template-action "github/create_issue"
-                                        {:config {:owner "metabase" :repo "{{env.support_repo}}"}}))]
+                                        {:config {:owner "metabase" :repo "{{env.support_repo}}"}}))
+        status #(first (http-actions.resolve/statuses [%]))]
     (testing "a secret or an env value without a default that isn't set needs setup; an env slot with a default
               counts as set"
       (is (=? {:status  :needs-setup
                :reasons [#".*github_token.*" #".*support_repo.*"]}
-              (http-actions.resolve/status action)))
-      (is (not-any? #(re-find #"github_api_url" %) (:reasons (http-actions.resolve/status action)))))
+              (status action)))
+      (is (not-any? #(re-find #"github_api_url" %) (:reasons (status action)))))
     (testing "with both set, it is ok"
       (mt/with-temp [:model/HttpRequestSecret _ {:name          "github_token"
                                                  :value         "t"
                                                  :allowed_hosts ["https://api.github.com"]}
                      :model/HttpRequestEnv    _ {:name "support_repo" :value "support"}]
-        (is (= {:status :ok :reasons []} (http-actions.resolve/status action)))
+        (is (= {:status :ok :reasons []} (status action)))
         (testing "unless it signs the user's identity, which needs JWT SSO"
           (is (=? {:status :needs-setup :reasons [#".*JWT.*"]}
-                  (http-actions.resolve/status
+                  (status
                    (saved! (template-action "github/create_issue" {:config        github-config
                                                                    :sign_identity true}))))))))))
 

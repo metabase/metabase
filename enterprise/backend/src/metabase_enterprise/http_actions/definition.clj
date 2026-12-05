@@ -45,11 +45,6 @@
   (for [error (:errors (mr/explain schema value))]
     [(into path (:in error)) (me/error-message error)]))
 
-(defn stringify-keys
-  "`m` with its keys, keywords as JSON decodes them, as strings."
-  [m]
-  (update-keys m u/qualified-name))
-
 (defn definition-key
   "The column that holds the definition of the HTTP `action`."
   [action]
@@ -203,19 +198,17 @@
   template's parameters, its config values and its slot bindings."
   [{:keys [parameters config secrets env]} provider template]
   (concat
-   (override-problems (:parameters template) (stringify-keys parameters))
-   (config-problems (:config template) (stringify-keys config))
-   (binding-problems :secrets (:secrets provider) (stringify-keys secrets)
+   (override-problems (:parameters template) (update-keys parameters u/qualified-name))
+   (config-problems (:config template) (update-keys config u/qualified-name))
+   (binding-problems :secrets (:secrets provider) (update-keys secrets u/qualified-name)
                      #(tru "The provider has no secret slot {0}." %))
-   (binding-problems :env (:env provider) (stringify-keys env)
+   (binding-problems :env (:env provider) (update-keys env u/qualified-name)
                      #(tru "The provider has no variable slot {0}." %))))
 
 (defn provider-errors
-  "The errors of `provider`, a provider of templates, by the key of their path, or nil: what its schema refuses, a slot
-  name or template id it repeats, and in each template what [[http-action-problems]] finds in an `http_action` with the
-  template's parameters and request that declares the provider's slots, `{{config.*}}` placeholders naming the
-  template's config entries instead of being refused. An undeclared `{{secrets.*}}` or `{{env.*}}` placeholder is keyed
-  by the template, as `templates[0].secrets`."
+  "The errors of `provider`, a provider of templates, by the key of their path, or nil: what its schema refuses, a
+  repeated slot name or template id, and what [[http-action-problems]] finds in each template, which declares the
+  provider's slots and whose `{{config.*}}` placeholders name its config entries."
   [{:keys [secrets env templates] :as provider}]
   (or (not-empty (errors (schema-problems ::http-actions.schema/provider provider [])))
       (let [secret-slots (map :slot secrets)

@@ -25,9 +25,6 @@
 
 (def ^:private ttl-seconds 60)
 
-(defn- not-configured [message]
-  (ex-info message {:status-code 400 :error-code "not-configured"}))
-
 (defn- no-jwt-message []
   (tru "Sending the user''s identity requires JWT SSO, which isn''t available on your plan."))
 
@@ -39,7 +36,8 @@
   "Throws a 400 `not-configured` unless `request-origin` is among `http-request-identity-allowed-origins`."
   [request-origin]
   (when-not (send/allowed-origin? request-origin (http-request.settings/http-request-identity-allowed-origins))
-    (throw (not-configured
+    (throw (send/error
+            400 "not-configured"
             (if request-origin
               (tru "The user''s identity can''t be sent to {0}, which isn''t among the origins allowed to receive it."
                    (send/origin-string request-origin))
@@ -82,18 +80,15 @@
 (mu/defn sign-identity :- [:map {:closed true}
                            [:token  :string]
                            [:claims [:map-of :string :any]]]
-  "The JWT for the `X-Metabase-Identity` header of a request, as `:token`: who `user` is, bound to the request's method,
-  URL and origin, app, action and id, valid for 60 seconds, signed with the JWT SSO shared secret and marked so JWT
-  login refuses it. `:claims` are its claims but `jti`, `iat` and `exp`, which are new on each call.
-
-  Throws a 400 `not-configured` without JWT SSO, without its shared secret, or for an origin not among
-  `http-request-identity-allowed-origins`."
+  "The JWT for the `X-Metabase-Identity` header of a request, as `:token`: who `user` is, bound to the request, valid
+  for 60 seconds, signed with the JWT SSO shared secret and marked so JWT login refuses it. `:claims` leave out `jti`,
+  `iat` and `exp`, which are new on each call. Throws a 400 `not-configured` when it can't sign for the origin."
   [{:keys [user url] :as identity-request} :- ::http-request.schema/identity-request]
   (when-not (premium-features/has-feature? :sso-jwt)
-    (throw (not-configured (no-jwt-message))))
+    (throw (send/error 400 "not-configured" (no-jwt-message))))
   (let [request-origin (send/origin url)]
     (when-let [error (shared-secret-error)]
-      (throw (not-configured error)))
+      (throw (send/error 400 "not-configured" error)))
     (check-origin request-origin)
     ;; string keys throughout, and the request's claims last, so an attribute setting named like one of them (`aud`)
     ;; is replaced rather than sent twice

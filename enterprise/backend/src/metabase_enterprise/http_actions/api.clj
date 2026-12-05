@@ -21,20 +21,11 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- check-http-action-admin-request
-  "Throws a 403 unless the current user is a superuser and `request` isn't a data app's, whose code would see what an
-  admin-only HTTP action endpoint answers, and a 402 without the feature HTTP actions need."
-  [request]
-  (api/check-superuser)
-  (when (data-apps/data-app-request? request)
-    (api/throw-403))
-  (actions/check-enabled))
-
 (api.macros/defendpoint :get "/template" :- [:sequential ::http-actions.schema/provider]
   "The providers of the templates that HTTP actions of type `http_action_provider` use, each with its secret and env
   slots and its templates. Superusers only, with the data apps feature that HTTP actions need."
-  [_route-params _query-params _body request]
-  (check-http-action-admin-request request)
+  []
+  (api/check-superuser)
   (providers/all))
 
 (defn- track-http-action-executed!
@@ -57,16 +48,13 @@
      :body    (merge {:message (ex-message e)} (api-error/response-data data))}))
 
 (defenterprise execute-http-action!
-  "Run the HTTP `action`, which `request` names by `action-id`, its id or entity id, with `parameters` under the grant
-  a data app's `request` gives, in place of the read check, since only admins read HTTP actions. The grant is checked
-  first, so a caller without one gets a 403 for an archived action too; an archived action is a 404. An error that says
-  when to retry, `:retry-after`, gets a 429 with a `Retry-After` header: a user who calls more often than
-  [[limits/check-call!]] allows."
+  "Run the HTTP `action`, which `request` names by `action-id` (its id or entity id), with `parameters` under the grant
+  a data app's `request` gives, in place of the read check, which only admins pass. The grant is checked before the
+  archived 404. A call over [[limits/check-call!]] gets a 429 with a `Retry-After` header."
   :feature :data-apps
   [request action action-id parameters]
-  (actions/check-enabled)
   (let [grant             (data-apps/http-action-grant request action action-id)
-        _                 (api/check-404 (not (:archived action)))
+        _                (api/check-404 (not (:archived action)))
         client-request-id (get-in request [:headers "x-metabase-request-id"])]
     (try
       (limits/check-call!)
@@ -93,9 +81,8 @@
    :- [:map {:closed true}
        [:action_id  {:optional true} [:maybe ::actions.schema/id]]
        [:action     {:optional true} [:maybe ::http-actions.schema/http-action.draft]]
-       [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]
-   request]
-  (check-http-action-admin-request request)
+       [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]]
+  (api/check-superuser)
   (api/check-400 (= 1 (count (keep identity [action_id action]))) (tru "Give either action_id or action."))
   (let [action (if action_id
                  (api/check-404 (actions/select-action :id action_id :archived false))

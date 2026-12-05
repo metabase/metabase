@@ -5,7 +5,6 @@
    [clojure.string :as str]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase.actions.core :refer [errors-summary]]
-   [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util :as u]
    [metabase.util.humanization :as u.humanization]
    [metabase.util.i18n :refer [tru]])
@@ -56,10 +55,9 @@
    (when-let [message (and (some? default) (value-error parameter default))]
      [[(conj path :default) message]])))
 
-(defenterprise computed-parameters
+(defn computed-parameters
   "The `:parameters` of an Action with the `http_action` definition `http-action-map`: one for each typed parameter that
   isn't hidden, its id the slug, its name the slug humanized by default, an enum taking its values from a static list."
-  :feature :data-apps
   [{:keys [parameters]}]
   (into []
         (comp (remove :hidden)

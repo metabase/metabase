@@ -77,18 +77,21 @@
    [:request    ::http-request.schema/request-template]
    [:response   {:optional true} ::http-request.schema/response]])
 
+(def ^:private limit-overrides
+  "The map entries of the limits of every type, optional. A number's `min` and `max` come after an integer's in
+  [[parameter-types]], so they take either."
+  (for [[k schema] (into {} (mapcat :limits) (vals parameter-types))]
+    [k {:optional true} schema]))
+
 (mr/def ::http-action-provider.parameter
   "How an action of type `http_action_provider` narrows a parameter of its template."
-  [:map {:closed true}
-   [:name        {:optional true} :string]
-   [:description {:optional true} [:maybe :string]]
-   [:required    {:optional true} :boolean]
-   [:hidden      {:optional true} :boolean]
-   [:default     {:optional true} [:or :string number? :boolean]]
-   [:min         {:optional true} number?]
-   [:max         {:optional true} number?]
-   [:max_length  {:optional true} pos-int?]
-   [:values      {:optional true} [:sequential {:min 1} :string]]])
+  (into [:map {:closed true}
+         [:name        {:optional true} :string]
+         [:description {:optional true} [:maybe :string]]
+         [:required    {:optional true} :boolean]
+         [:hidden      {:optional true} :boolean]
+         [:default     {:optional true} [:or :string number? :boolean]]]
+        limit-overrides))
 
 (mr/def ::http-action-provider
   "The definition of an action of type `http_action_provider`: the template it uses, as `provider/template`, the values
