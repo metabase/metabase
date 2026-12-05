@@ -35,10 +35,6 @@ import {
   removeDataAppPaths,
   writeDataAppFiles,
 } from "./helpers/e2e-data-app-tasks";
-import {
-  startHttpActionsTestBackend,
-  stopHttpActionsTestBackend,
-} from "./helpers/e2e-http-actions-test-backend-tasks";
 import { signJwt } from "./helpers/e2e-jwt-tasks";
 import {
   startMockLlmServer,
@@ -48,6 +44,10 @@ import {
   startMockOidcServer,
   stopMockOidcServer,
 } from "./helpers/e2e-mock-oidc-tasks";
+import {
+  startHttpActionsTestBackend,
+  stopHttpActionsTestBackend,
+} from "./http-actions-test-backend/server";
 
 const createBundler = require("@bahmutov/cypress-esbuild-preprocessor"); // This function is called when a project is opened or re-opened (e.g. due to the project's config changing)
 const coverageTask = require("@cypress/code-coverage/task");

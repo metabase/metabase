@@ -142,16 +142,19 @@ describe("HttpActionTestPanel", () => {
     ).not.toBeInTheDocument();
     expect(within(form).getByLabelText("Urgent")).toHaveValue("");
     expect(within(form).getByLabelText("Due")).toHaveAttribute("type", "date");
-    expect(within(form).getByLabelText("Send at")).toHaveAttribute(
-      "type",
-      "datetime-local",
+    expect(within(form).getByLabelText("Send at")).toHaveAccessibleDescription(
+      "As an ISO 8601 date and time: 2026-01-31T09:00:00.",
     );
     expect(within(form).queryByLabelText("Source")).not.toBeInTheDocument();
   });
 
-  it("sends a boolean and a date, and leaves out an optional boolean that isn't set", async () => {
+  it("sends an enum value, a boolean and a date, and leaves out an optional boolean that isn't set", async () => {
     setup({ parameters: EVERY_PARAMETER_TYPE });
 
+    await userEvent.click(within(getForm()).getByLabelText("Tier"));
+    await userEvent.click(
+      await screen.findByRole("option", { name: "silver" }),
+    );
     await userEvent.click(
       within(getForm()).getByRole("checkbox", { name: "Notify" }),
     );
@@ -160,6 +163,7 @@ describe("HttpActionTestPanel", () => {
     await waitFor(() =>
       expect(getSentParameters()).toEqual({
         deal_id: 5,
+        tier: "silver",
         notify: true,
         due: "2026-01-31",
       }),
@@ -171,6 +175,7 @@ describe("HttpActionTestPanel", () => {
     await waitFor(() =>
       expect(getSentParameters()).toEqual({
         deal_id: 5,
+        tier: "silver",
         urgent: false,
         notify: true,
         due: "2026-01-31",

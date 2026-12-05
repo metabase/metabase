@@ -12,14 +12,15 @@ import {
 export type HttpActionPageTab = "definition" | Urls.DataStudioHttpActionTab;
 
 /** The tab that the optional `:tab` segment of the URL names among `tabs`; undefined for one it doesn't have. */
-export function getHttpActionPageTab(
+export function getHttpActionPageTab<T extends HttpActionPageTab>(
   segment: string | undefined,
-  tabs: readonly HttpActionPageTab[],
-): HttpActionPageTab | undefined {
-  if (segment === undefined) {
-    return "definition";
-  }
-  return tabs.find((tab) => tab !== "definition" && tab === segment);
+  tabs: readonly T[],
+): T | undefined {
+  return tabs.find((tab) =>
+    segment === undefined
+      ? tab === "definition"
+      : tab !== "definition" && tab === segment,
+  );
 }
 
 /**

@@ -13,13 +13,7 @@ import type {
 } from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
-import {
-  idTag,
-  invalidateTags,
-  listTag,
-  provideHttpActionListTags,
-  provideHttpActionTags,
-} from "./tags";
+import { idTag, invalidateTags, listTag } from "./tags";
 
 const HTTP_ACTION_TYPES = ["http_action", "http_action_provider"] as const;
 
@@ -54,7 +48,10 @@ export const httpActionApi = EnterpriseApi.injectEndpoints({
           // fetchWithBQ does not type its data
           return { data: results.flatMap(({ data }) => data as HttpAction[]) };
         },
-        providesTags: (actions = []) => provideHttpActionListTags(actions),
+        providesTags: (actions = []) => [
+          listTag("action"),
+          ...actions.map((action) => idTag("action", action.id)),
+        ],
       },
     ),
     getHttpAction: builder.query<HttpAction, GetActionRequest>({
@@ -65,7 +62,7 @@ export const httpActionApi = EnterpriseApi.injectEndpoints({
       // a secret or env write changes the status of an action, and invalidates the list
       providesTags: (action) => [
         listTag("action"),
-        ...(action ? provideHttpActionTags(action) : []),
+        ...(action ? [idTag("action", action.id)] : []),
       ],
     }),
     createHttpAction: builder.mutation<HttpAction, CreateHttpActionRequest>({

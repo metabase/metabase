@@ -2,9 +2,10 @@ import type { Dispatch, SetStateAction } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { Alert, Button, Group, Icon, Stack, Text } from "metabase/ui";
 import { useTestActionMutation } from "metabase-enterprise/api";
+
+import { FormSection } from "../HttpActionForm";
 
 import { HttpActionTestInput } from "./HttpActionTestInput";
 import { HttpActionTestOutcomeView } from "./HttpActionTestOutcomeView";
@@ -70,9 +71,7 @@ export function HttpActionTestPanel({
 
   return (
     <Stack gap="2.5rem" data-testid="http-action-test-panel">
-      <TitleSection
-        withCard={false}
-        asRegion
+      <FormSection
         label={t`Parameters`}
         description={t`The values to send. The test runs the action as it is here, unsaved changes included.`}
       >
@@ -109,7 +108,7 @@ export function HttpActionTestPanel({
             )}
           </Group>
         </Stack>
-      </TitleSection>
+      </FormSection>
       {isOutcomeStale && (
         <Alert color="warning" icon={<Icon name="warning" />}>
           {getStaleTestResponseMessage()}

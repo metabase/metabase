@@ -16,8 +16,7 @@ import {
   idTag,
   invalidateTags,
   listTag,
-  provideHttpRequestEnvListTags,
-  provideHttpRequestSecretListTags,
+  provideHttpRequestItemListTags,
 } from "./tags";
 
 // A write can make the actions that use the item ready, or not, so the action list goes too.
@@ -37,7 +36,8 @@ export const httpRequestApi = EnterpriseApi.injectEndpoints({
         method: "GET",
         url: "/api/ee/http-request/secret",
       }),
-      providesTags: (secrets = []) => provideHttpRequestSecretListTags(secrets),
+      providesTags: (secrets = []) =>
+        provideHttpRequestItemListTags("http-request-secret", secrets),
     }),
     createHttpRequestSecret: builder.mutation<
       StoredHttpRequestSecret,
@@ -76,7 +76,8 @@ export const httpRequestApi = EnterpriseApi.injectEndpoints({
         method: "GET",
         url: "/api/ee/http-request/env",
       }),
-      providesTags: (envs = []) => provideHttpRequestEnvListTags(envs),
+      providesTags: (envs = []) =>
+        provideHttpRequestItemListTags("http-request-env", envs),
     }),
     createHttpRequestEnv: builder.mutation<
       StoredHttpRequestEnv,

@@ -10,6 +10,7 @@
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions :refer [errors-summary]]
    [metabase.actions.schema :as actions.schema]
+   [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu])
@@ -22,22 +23,19 @@
   "The name each of `slots`, a provider's secret or env slots, reads, by slot: the one `bindings` binds it to, else
   its own."
   [slots bindings]
-  (let [bindings (definition/stringify-keys bindings)]
+  (let [bindings (update-keys bindings u/qualified-name)]
     (into {} (map (fn [{:keys [slot]}] [slot (get bindings slot slot)])) slots)))
 
 (defn- resolve-template
-  "What the template action whose definition is `definition` resolves to with `provider` and its `template`:
-  `{:definition :env-defaults}`. `:definition` is an `http_action` definition: the template's request with the config
-  filled in, the slots renamed to the names they read, and the action's timeout and identity in it; the template's
-  parameters narrowed by the action; its response; and the secrets and env values the request names. `:env-defaults`
-  holds the default of each env slot the request reads, by the name it reads. Throws what [[http-request/fill-config]]
-  throws."
+  "The template action `definition` with `provider` and its `template` as `{:definition :env-defaults}`: an
+  `http_action` definition (the config filled in, the slots renamed, the parameters narrowed), and the default of each
+  env slot its request reads, by the name it reads."
   [definition {secret-slots :secrets env-slots :env} template]
-  (let [overrides (definition/stringify-keys (:parameters definition))
+  (let [overrides (update-keys (:parameters definition) u/qualified-name)
         config    (merge (into {}
                                (keep (fn [{:keys [slug default]}] (when (some? default) [slug default])))
                                (:config template))
-                         (definition/stringify-keys (:config definition)))
+                         (update-keys (:config definition) u/qualified-name))
         env-names (slot-names env-slots (:env definition))
         own-value (fn [k] (if (some? (get definition k)) (get definition k) (get template k)))
         request   (cond-> (http-request/fill-config (:request template)
@@ -60,13 +58,13 @@
                          env-slots)}))
 
 (defn- not-configured
-  "A 400 `not-configured` with `message`, whose data carries `errors`, the refusal [[validate!]] answers with, and
-  `more`."
-  [message errors more]
-  (ex-info message (merge {:status-code 400 :error-code "not-configured" :definition-errors errors} more)))
+  "A 400 `not-configured` with `message`, whose `:definition-errors` are `errors`, the refusal [[validate!]] answers
+  with."
+  [message errors & {:as more}]
+  (http-request/error 400 "not-configured" message (assoc more :definition-errors errors)))
 
 (defn- unresolved [errors]
-  (not-configured (tru "The template action doesn''t resolve to a valid definition: {0}" (errors-summary errors)) errors nil))
+  (not-configured (tru "The template action doesn''t resolve to a valid definition: {0}" (errors-summary errors)) errors))
 
 (defn- check-resolves!
   "Throws [[unresolved]] when there are `problems`, `[path message]`."
@@ -84,7 +82,7 @@
           provider     (providers/provider (first (str/split template-ref #"/")))]
       (when-not template
         (let [message (tru "The template {0} is unknown." template-ref)]
-          (throw (not-configured message {:http_action_provider.template message} {:unknown-template true}))))
+          (throw (not-configured message {:http_action_provider.template message} :unknown-template true))))
       (check-resolves! (definition/template-problems definition provider template))
       (let [resolved (try
                        (resolve-template definition provider template)
@@ -94,26 +92,23 @@
         resolved))))
 
 (defn resolve-action
-  "What the HTTP `action` resolves to, `{:definition :env-defaults}`: for an `http_action` its own definition and no
-  env defaults; for a template action, as [[resolve-template]] says. Throws a 400 `not-configured` for an action whose
-  row holds no definition, which only a write past the write functions leaves; for an `http_action` whose definition
-  [[validate!]] would refuse, which an import without the data apps feature stores unchecked; and for a template action
-  whose template is unknown or doesn't resolve to a valid definition. The data of the error holds the errors by the key
-  of their path as `:definition-errors`, and `:unknown-template` for an unknown template."
+  "What the HTTP `action` resolves to, `{:definition :env-defaults}`: an `http_action`'s own definition, or what
+  [[resolve-template]] makes of a template action's. Throws a 400 `not-configured`, its `:definition-errors` by path,
+  for an action without a valid definition, which an import without the data apps feature can store, and for a
+  template action whose template is unknown (`:unknown-template`) or doesn't resolve."
   [action]
   (let [k          (definition/definition-key action)
         definition (get action k)]
     (cond
       (nil? definition)
       (let [message (tru "An action of type {0} needs its {1}." (u/qualified-name (:type action)) (name k))]
-        (throw (not-configured message {k message} nil)))
+        (throw (not-configured message {k message})))
 
       (= :http_action k)
       (let [errors (definition/errors (definition/own-problems [k] definition))]
         (when (seq errors)
           (throw (not-configured (tru "The definition of this HTTP action is invalid: {0}" (errors-summary errors))
-                                 errors
-                                 nil)))
+                                 errors)))
         {:definition definition :env-defaults {}})
 
       :else
@@ -160,25 +155,11 @@
   [message errors]
   (ex-info message {:status-code 400 :errors errors}))
 
-(defn validate!
+(defenterprise validate!
   "Throws a 400 whose `:errors` map the path of each wrong part of `action`, an HTTP action about to be written, to what
-  is wrong (`{:http_action.request.url \"...\"}`), unless:
-
-  - its name starts with a letter and holds only letters, digits and underscores
-  - it has the definition of its type, which the type's schema accepts, and not the other type's
-  - it has no model, public UUID, parameters, parameter mappings or visualization settings
-  - an `http_action` declares the parameters, secrets and env values its placeholders name, each parameter slug once,
-    a default for each hidden parameter, no `{{config.*}}` placeholder, and no query name that its URL's query string
-    has too
-  - its request is one [[metabase-enterprise.http-request.core/request-template-errors]] finds nothing wrong in
-  - a template action whose template is known only narrows the template's parameters (limits only tighten, enum
-    values only shrink, a required parameter stays required, a hidden one has a default), gives a value to each
-    required config entry and only literals and `{{env.*}}` placeholders in config values, binds only the provider's
-    slots, and resolves to a definition an `http_action` may have
-
-  A template action whose template is unknown is refused unless `import?`, which only an import passes, as the file
-  may come from a newer Metabase: its [[status]] then says it is broken. The name being unique needs other rows, so
-  it doesn't check that."
+  is wrong, as [[metabase-enterprise.http-actions.definition]] checks it. An unknown template is refused unless
+  `import?`, as the file may come from a newer Metabase. A unique name needs other rows and isn't checked here."
+  :feature :data-apps
   [action import?]
   (when-let [errors (not-empty (action-errors action import?))]
     (throw (invalid-action (tru "The HTTP action {0} is invalid: {1}" (pr-str (:name action)) (errors-summary errors))
@@ -192,26 +173,23 @@
     (throw (invalid-action (tru "The HTTP action is invalid: {0}" (errors-summary errors)) errors))))
 
 (defn resolve-draft
-  "What `draft`, an HTTP action that isn't saved or a saved one's map, resolves to, for the editor's resolved request and
-  its detaching: `{:http_action definition :env_defaults {env-name default}}`. `:http_action` is the definition an
-  `http_action` may have, and `:env_defaults` the defaults of the provider's env slots that it relies on, by the env
-  name after the action's bindings, which an `http_action` has no slots for. Reads no secret or env value.
-  Throws what [[validate!]] throws for `draft`, but for its name, which a draft needn't have."
+  "What `draft`, an unsaved HTTP action or a saved one's map, resolves to: `{:http_action definition :env_defaults
+  {env-name default}}`, for the editor's resolved view and detaching. Throws what [[check-draft]] throws."
   [draft]
   (check-draft draft)
   (let [{:keys [definition env-defaults]} (resolve-action draft)]
     {:http_action definition :env_defaults env-defaults}))
 
-(defn action-parameters
-  "The parameters of the HTTP `action`, computed as [[parameter/computed-parameters]] does from the definition it
-  resolves to; none for a template action that doesn't resolve."
+(defenterprise action-parameters
+  "The parameters of the HTTP `action`, computed from the definition it resolves to; none when it doesn't resolve."
+  :feature :data-apps
   [action]
   (parameter/computed-parameters (:definition (try-resolve action))))
 
 ;;; --------------------------------------------------- Status -----------------------------------------------------
 
 (defn- resolved-status
-  "The [[status]] of an HTTP action that [[try-resolve]] answered `resolved`, given the `set-names` and a delay of the
+  "The status of an HTTP action that [[try-resolve]] answered `resolved`, given the `set-names` and a delay of the
   `identity-errors`."
   [{:keys [definition env-defaults broken]} set-names identity-errors]
   (if broken
@@ -230,8 +208,9 @@
       {:status (if (seq reasons) :needs-setup :ok) :reasons reasons})))
 
 (mu/defn statuses :- [:sequential ::actions.schema/http-action.status]
-  "The [[status]] of each of the HTTP `actions`, in order. It reads which of the names they use are set once for all of
-  them, so a list of actions runs as many statements as one."
+  "Whether each of the HTTP `actions` can run on this instance, `{:status :reasons}`, in order: `:broken` when it
+  doesn't resolve, `:needs-setup` when a secret or env value it names isn't set (an env slot with a default is) or
+  its identity can't be signed, else `:ok`. One read of the set names for all of them."
   [actions :- [:sequential :map]]
   (let [resolved  (mapv try-resolve actions)
         used      (fn [k] (into #{} (mapcat (comp k :definition)) resolved))
@@ -239,24 +218,9 @@
         identity  (delay (http-request/identity-setup-errors))]
     (mapv #(resolved-status % set-names identity) resolved)))
 
-(mu/defn status :- ::actions.schema/http-action.status
-  "Whether the HTTP `action` can run on this instance, `{:status :reasons}`:
-
-  - `:broken` when its row holds no definition, when it is a template action whose template is unknown, as one
-    written by a newer Metabase, or that doesn't resolve to a valid definition, or when it is an `http_action` whose
-    definition [[validate!]] would refuse, as one that an import without the data apps feature stored unchecked
-  - `:needs-setup` when a secret or env value its definition names isn't set, an env slot with a default counting as
-    set, or when it signs the user's identity and [[http-request/identity-setup-errors]] says what keeps the instance
-    from it
-  - `:ok` otherwise
-
-  `:reasons` say what is wrong, one for each kind of problem, and are empty when it is ok."
-  [action :- :map]
-  (first (statuses [action])))
-
-(defn with-statuses
-  "`actions` with the [[status]] of each HTTP action among them as its `:status`, read as [[statuses]] reads them: no
-  statement runs for a list without one."
+(defenterprise with-statuses
+  "`actions` with the [[statuses]] of the HTTP actions among them as their `:status`."
+  :feature :data-apps
   [actions]
   (let [http-actions (filter actions/http-type? actions)
         id->status   (zipmap (map :id http-actions) (statuses http-actions))]

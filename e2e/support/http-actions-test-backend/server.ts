@@ -1,17 +1,15 @@
 import {
   type IncomingHttpHeaders,
   type IncomingMessage,
+  type Server,
   createServer,
 } from "node:http";
 import { text } from "node:stream/consumers";
 
 import { type JWTPayload, jwtVerify } from "jose";
 
-const PORT = Number(process.env.PORT ?? 4600);
-const HOST = process.env.HOST ?? "127.0.0.1";
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SHARED_SECRET ?? "test-jwt-shared-secret",
-);
+const PORT = 4600;
+const HOST = "127.0.0.1";
 const CRM_API_TOKEN = "crm-test-token";
 const TOKEN_USE = "http-action-identity";
 const MAX_DEAL_ID = 999;
@@ -44,6 +42,8 @@ type Context = Omit<LoggedRequest, "status"> & {
 type Reply = { status: number; body: unknown };
 type Deal = { id: number; name: string; amount: number; stage: string };
 
+let server: Server | null = null;
+let jwtSecret = new Uint8Array();
 const requests: LoggedRequest[] = [];
 let discounts = 0;
 
@@ -81,7 +81,7 @@ async function verifyIdentity(
     return { status: "absent" };
   }
   try {
-    const { payload } = await jwtVerify(token, JWT_SECRET, {
+    const { payload } = await jwtVerify(token, jwtSecret, {
       algorithms: ["HS256"],
       audience: url.hostname,
       requiredClaims: ["exp"],
@@ -219,16 +219,47 @@ async function respond(req: IncomingMessage): Promise<Reply> {
   return reply;
 }
 
-createServer((req, res) => {
-  void respond(req)
-    .catch((error: unknown) => failure(500, String(error)))
-    .then(({ status, body }) =>
-      res
-        .writeHead(status, {
-          "content-type": "application/json; charset=utf-8",
-        })
-        .end(JSON.stringify(body)),
-    );
-}).listen(PORT, HOST, () =>
-  console.log(`Metabase HTTP actions test backend on http://${HOST}:${PORT}`),
-);
+/**
+ * Starts it on 127.0.0.1:4600 with an empty request log, verifying identity tokens with `jwtSharedSecret`. Another
+ * server already on the port fails the start instead of answering in its place.
+ */
+export async function startHttpActionsTestBackend({
+  jwtSharedSecret,
+}: {
+  jwtSharedSecret: string;
+}): Promise<null> {
+  await stopHttpActionsTestBackend();
+  jwtSecret = new TextEncoder().encode(jwtSharedSecret);
+  requests.length = 0;
+  discounts = 0;
+  const started = createServer((req, res) => {
+    void respond(req)
+      .catch((error: unknown) => failure(500, String(error)))
+      .then(({ status, body }) =>
+        res
+          .writeHead(status, {
+            "content-type": "application/json; charset=utf-8",
+          })
+          .end(JSON.stringify(body)),
+      );
+  });
+  await new Promise<void>((resolve, reject) => {
+    started.once("error", reject);
+    started.listen(PORT, HOST, resolve);
+  });
+  server = started;
+  return null;
+}
+
+export function stopHttpActionsTestBackend(): Promise<null> {
+  const stopping = server;
+  server = null;
+  return new Promise((resolve) => {
+    if (stopping === null) {
+      resolve(null);
+    } else {
+      stopping.close(() => resolve(null));
+      stopping.closeAllConnections();
+    }
+  });
+}

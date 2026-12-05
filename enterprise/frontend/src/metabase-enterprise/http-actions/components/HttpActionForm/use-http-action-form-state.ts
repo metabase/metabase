@@ -12,7 +12,7 @@ import {
   useDraftResolution,
 } from "./use-draft-resolution";
 
-export type HttpActionFormConfig<V extends { name: string }, S> = {
+type HttpActionFormConfig<V extends { name: string }, S> = {
   /** The saved action, undefined for a new one. Only its first value is read: `onSaved` replaces it. */
   action: HttpAction | undefined;
   /** The definition an action holds as the server stores it: its `http_action` or its `http_action_provider`. */

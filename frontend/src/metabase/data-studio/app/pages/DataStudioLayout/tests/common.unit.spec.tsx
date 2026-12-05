@@ -170,50 +170,23 @@ describe("DataStudioLayout", () => {
     });
   });
 
-  describe("data apps tab", () => {
-    it("shows Data apps as an upsell for admins", async () => {
+  describe.each([
+    { name: "Data apps", href: Urls.dataStudioDataApps() },
+    { name: "HTTP actions", href: Urls.dataStudioHttpActions() },
+  ])("$name tab", ({ name, href }) => {
+    it("shows the tab as an upsell for admins", async () => {
       setup();
 
-      const dataAppsTab = await screen.findByRole("link", {
-        name: "Data apps",
-      });
-      expect(dataAppsTab).toHaveAttribute("href", Urls.dataStudioDataApps());
-      expect(within(dataAppsTab).getByTestId("upsell-gem")).toBeInTheDocument();
+      const tab = await screen.findByRole("link", { name });
+      expect(tab).toHaveAttribute("href", href);
+      expect(within(tab).getByTestId("upsell-gem")).toBeInTheDocument();
     });
 
-    it("hides Data apps from non-admins", async () => {
+    it("hides the tab from non-admins", async () => {
       setup({ isAdmin: false });
 
       expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
-      expect(
-        screen.queryByRole("link", { name: "Data apps" }),
-      ).not.toBeInTheDocument();
-    });
-  });
-
-  describe("HTTP actions tab", () => {
-    it("shows HTTP actions as an upsell for admins", async () => {
-      setup();
-
-      const httpActionsTab = await screen.findByRole("link", {
-        name: "HTTP actions",
-      });
-      expect(httpActionsTab).toHaveAttribute(
-        "href",
-        Urls.dataStudioHttpActions(),
-      );
-      expect(
-        within(httpActionsTab).getByTestId("upsell-gem"),
-      ).toBeInTheDocument();
-    });
-
-    it("hides HTTP actions from non-admins", async () => {
-      setup({ isAdmin: false });
-
-      expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
-      expect(
-        screen.queryByRole("link", { name: "HTTP actions" }),
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("link", { name })).not.toBeInTheDocument();
     });
   });
 });

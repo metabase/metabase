@@ -35,17 +35,18 @@ describe("getUrlWithoutScheme", () => {
 });
 
 describe("getProviderIconName", () => {
-  it("uses the provider's icon when the icon set has it", () => {
-    expect(
-      getProviderIconName(createMockActionProvider({ icon: "slack" })),
-    ).toBe("slack");
-  });
-
-  it("falls back to a generic icon for one the icon set doesn't have", () => {
-    expect(
-      getProviderIconName(createMockActionProvider({ icon: "tracker" })),
-    ).toBe("globe");
-  });
+  it.each([
+    { icon: "slack", iconName: "slack" },
+    // the icon set has no "tracker"
+    { icon: "tracker", iconName: "globe" },
+  ])(
+    "names the icon $iconName for a provider's $icon",
+    ({ icon, iconName }) => {
+      expect(getProviderIconName(createMockActionProvider({ icon }))).toBe(
+        iconName,
+      );
+    },
+  );
 });
 
 describe("scanPlaceholders", () => {

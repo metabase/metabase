@@ -14,13 +14,12 @@ export function HttpRequestValueStatusBadge({
   isSet,
   ...badgeProps
 }: HttpRequestValueStatusBadgeProps) {
+  const [color, label] = isSet
+    ? (["positive", t`Set`] as const)
+    : (["warning", t`Not set`] as const);
   return (
-    <Badge
-      {...badgeProps}
-      variant="light"
-      color={isSet ? "positive" : "warning"}
-    >
-      {isSet ? t`Set` : t`Not set`}
+    <Badge {...badgeProps} variant="light" color={color}>
+      {label}
     </Badge>
   );
 }

@@ -1,7 +1,6 @@
 import { type KeyboardEvent, useState } from "react";
 import { t } from "ttag";
 
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import {
   ActionIcon,
   Badge,
@@ -15,7 +14,7 @@ import {
 } from "metabase/ui";
 
 import { SHORT_INPUT_WIDTH, isIdentifier } from "../../utils";
-import { ErrorList, useHttpActionField } from "../HttpActionForm";
+import { ErrorList, FormSection, useHttpActionField } from "../HttpActionForm";
 import { HttpRequestValueStatusBadge } from "../HttpRequestValueTable";
 
 type DeclaredNamesSectionProps = {
@@ -70,12 +69,7 @@ export function DeclaredNamesSection({
   };
 
   return (
-    <TitleSection
-      label={label}
-      description={description}
-      withCard={false}
-      asRegion
-    >
+    <FormSection label={label} description={description}>
       {names.length > 0 ? (
         <Flex component="ul" gap="sm" wrap="wrap" aria-label={label}>
           {names.map((name) => (
@@ -127,7 +121,7 @@ export function DeclaredNamesSection({
         </Stack>
       )}
       <ErrorList prefix={fieldName} />
-    </TitleSection>
+    </FormSection>
   );
 }
 

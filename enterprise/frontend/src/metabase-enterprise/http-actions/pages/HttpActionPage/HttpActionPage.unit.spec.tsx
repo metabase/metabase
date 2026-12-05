@@ -2,11 +2,15 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  countRequests,
+  getRouteRequestBodies,
+  parseRequestBody,
   setupCreateHttpActionEndpoint,
   setupHttpActionsEndpoints,
   setupTestActionEndpoint,
 } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
+import { delay } from "__support__/utils";
 import { reinitialize } from "metabase/plugins";
 import type {
   HttpActionDefinition,
@@ -24,9 +28,9 @@ import {
 
 import {
   type SetupHttpActionPageOpts,
-  getLastRequestBody,
   pickOption,
   replaceText,
+  saveAndGetBody,
   setupHttpActionPage,
 } from "./tests/setup";
 
@@ -112,13 +116,6 @@ function setup({
   ...opts
 }: SetupOpts = {}) {
   setupHttpActionsEndpoints([action]);
-  // as the server, a save answers with the action as saved, which the page compares its values with from then on
-  fetchMock.modifyRoute(`http-action-${action.id}-put`, {
-    response: ({ options }) => ({
-      ...action,
-      ...JSON.parse(String(options.body)),
-    }),
-  });
   return setupHttpActionPage({
     initialRoute,
     apps,
@@ -147,16 +144,14 @@ function refuseParameters(
   };
 }
 
+const PUT_ROUTE = `http-action-${REQUEST_DISCOUNT.id}-put`;
+
 function getLastTestBody(): unknown {
-  return getLastRequestBody("action-test");
+  return getRouteRequestBodies("action-test").at(-1);
 }
 
-function getLastSaveBody(method: "POST" | "PUT"): unknown {
-  return getLastRequestBody(
-    method === "POST"
-      ? "http-action-post"
-      : `http-action-${REQUEST_DISCOUNT.id}-put`,
-  );
+function getResolveCount() {
+  return countRequests("POST", "/api/ee/http-action/resolve");
 }
 
 function getTextInputs() {
@@ -254,7 +249,7 @@ describe("HttpActionPage", () => {
           },
         }),
       });
-      fetchMock.modifyRoute(`http-action-${REQUEST_DISCOUNT.id}-put`, {
+      fetchMock.modifyRoute(PUT_ROUTE, {
         response: {
           status: 400,
           body: {
@@ -293,10 +288,10 @@ describe("HttpActionPage", () => {
       );
     });
 
-    it("shows a refused save's error about the name while the name is the one it sent", async () => {
+    it("shows a refused save's error about the name while the name is the one it sent, without blocking a save, until a cancel", async () => {
       const message = "An HTTP action named takenName already exists.";
       setup();
-      fetchMock.modifyRoute(`http-action-${REQUEST_DISCOUNT.id}-put`, {
+      fetchMock.modifyRoute(PUT_ROUTE, {
         response: { status: 400, body: { errors: { name: message } } },
       });
 
@@ -304,11 +299,16 @@ describe("HttpActionPage", () => {
       await replaceText(name, "takenName");
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
       expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 
       await replaceText(name, "freeName");
       expect(screen.queryByText(message)).not.toBeInTheDocument();
       await replaceText(name, "takenName");
       expect(screen.getByText(message)).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await replaceText(name, "takenName");
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
     });
 
     it.each([
@@ -323,7 +323,7 @@ describe("HttpActionPage", () => {
         tab: "Response",
       },
     ])(
-      "shows an error at $key above the tabs, and marks the $tab tab",
+      "shows an error at $key above the tabs, marks the $tab tab, and doesn't test the draft",
       async ({ key, message, tab }) => {
         setup({
           resolution: () => ({
@@ -344,8 +344,43 @@ describe("HttpActionPage", () => {
             { name: "warning icon" },
           ),
         ).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("tab", { name: "Test" }));
+        await userEvent.type(
+          await screen.findByRole("textbox", { name: /Deal/ }),
+          "5",
+        );
+        expect(screen.getByRole("button", { name: /Send/ })).toBeDisabled();
       },
     );
+
+    it("sends an edited definition to the server once, and neither the one the action opens with nor one with only a new name", async () => {
+      const url = "https://crm.acme.com/v2/deals/{{params.deal_id}}";
+      setup();
+
+      await replaceText(
+        await screen.findByPlaceholderText("Name"),
+        "requestDiscountV2",
+      );
+      expect(await screen.findByRole("button", { name: "Save" })).toBeEnabled();
+      // longer than the pause in edits the editor waits for before it resolves a draft
+      await delay(500);
+      expect(getResolveCount()).toBe(0);
+
+      await replaceText(screen.getByLabelText("URL"), url);
+      await waitFor(() =>
+        expect(getRouteRequestBodies("action-resolve")).toEqual([
+          {
+            action: {
+              type: "http_action",
+              http_action: {
+                ...REQUEST_DISCOUNT.http_action,
+                request: { ...REQUEST_DISCOUNT.http_action.request, url },
+              },
+            },
+          },
+        ]),
+      );
+    });
 
     it("saves the whole definition, with what the edit doesn't change written back as it's stored", async () => {
       const action = createMockHttpRequestAction({
@@ -370,40 +405,21 @@ describe("HttpActionPage", () => {
         screen.getByLabelText("URL"),
         "https://crm.acme.com/v2/deals/{{params.deal_id}}",
       );
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({
-          name: action.name,
-          http_action: {
-            ...action.http_action,
-            request: {
-              ...action.http_action.request,
-              method: "PATCH",
-              url: "https://crm.acme.com/v2/deals/{{params.deal_id}}",
-            },
+      expect(await saveAndGetBody(PUT_ROUTE)).toEqual({
+        name: action.name,
+        http_action: {
+          ...action.http_action,
+          request: {
+            ...action.http_action.request,
+            method: "PATCH",
+            url: "https://crm.acme.com/v2/deals/{{params.deal_id}}",
           },
-        }),
-      );
+        },
+      });
       expect(
         screen.queryByRole("button", { name: "Save" }),
       ).not.toBeInTheDocument();
-    });
-
-    it("asks for a name on a row that has a value", async () => {
-      setup();
-
-      const headers = await screen.findByRole("region", { name: "Headers" });
-      await userEvent.click(
-        within(headers).getByRole("button", { name: /Add header/ }),
-      );
-      const values = within(headers).getAllByLabelText("Header value");
-      await userEvent.type(values[values.length - 1], "abc");
-
-      expect(
-        within(headers).getAllByText("This row needs a name."),
-      ).toHaveLength(1);
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     });
 
     it("isn't dirty once a switch is turned back", async () => {
@@ -421,16 +437,25 @@ describe("HttpActionPage", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("drops a field that is set, saved and then cleared", async () => {
+    it("drops a field that is set, saved and then cleared, and writes back what the server stored", async () => {
       setup();
+      // as a server that stores an empty query map the save didn't send
+      fetchMock.modifyRoute(PUT_ROUTE, {
+        response: (call) => {
+          // the page saves the whole definition, as the test checks below
+          const { http_action } = parseRequestBody(call) as HttpRequestAction;
+          const request = { ...http_action.request, query: {} };
+          return {
+            ...REQUEST_DISCOUNT,
+            http_action: { ...http_action, request },
+          };
+        },
+      });
       const saveAndWait = async (httpAction: HttpActionDefinition) => {
-        await userEvent.click(screen.getByRole("button", { name: "Save" }));
-        await waitFor(() =>
-          expect(getLastSaveBody("PUT")).toEqual({
-            name: REQUEST_DISCOUNT.name,
-            http_action: httpAction,
-          }),
-        );
+        expect(await saveAndGetBody(PUT_ROUTE)).toEqual({
+          name: REQUEST_DISCOUNT.name,
+          http_action: httpAction,
+        });
         expect(
           screen.queryByRole("button", { name: "Save" }),
         ).not.toBeInTheDocument();
@@ -454,7 +479,10 @@ describe("HttpActionPage", () => {
       // a blank value is compared with the values the page opened with, which didn't have these either
       await userEvent.click(identity);
       await userEvent.clear(timeout);
-      await saveAndWait(REQUEST_DISCOUNT.http_action);
+      await saveAndWait({
+        ...REQUEST_DISCOUNT.http_action,
+        request: { ...REQUEST_DISCOUNT.http_action.request, query: {} },
+      });
     });
 
     it("creates an action and opens it", async () => {
@@ -465,26 +493,16 @@ describe("HttpActionPage", () => {
         createMockHttpRequestAction({ id: 7, name: "lookupDeal" }),
       );
 
-      const save = await screen.findByRole("button", { name: "Save" });
-      await userEvent.type(screen.getByPlaceholderText("Name"), "lookup deal");
+      await userEvent.type(
+        await screen.findByPlaceholderText("Name"),
+        "lookupDeal",
+      );
       await userEvent.type(
         screen.getByLabelText("URL"),
         "https://crm.acme.com",
       );
-      expect(save).toBeDisabled();
-      expect(
-        screen.getByText(
-          "The name must start with a letter and hold only letters, digits and underscores.",
-        ),
-      ).toBeInTheDocument();
 
-      await replaceText(screen.getByPlaceholderText("Name"), "lookupDeal");
-      await userEvent.click(save);
-
-      await waitFor(() =>
-        expect(router?.location.pathname).toBe("/data-studio/http-actions/7"),
-      );
-      expect(getLastSaveBody("POST")).toEqual({
+      expect(await saveAndGetBody("http-action-post")).toEqual({
         name: "lookupDeal",
         type: "http_action",
         http_action: {
@@ -494,6 +512,9 @@ describe("HttpActionPage", () => {
           },
         },
       });
+      await waitFor(() =>
+        expect(router?.location.pathname).toBe("/data-studio/http-actions/7"),
+      );
     });
 
     it("keeps unsaved changes across tabs and asks before leaving them", async () => {
@@ -539,18 +560,15 @@ describe("HttpActionPage", () => {
       expect(within(items[0]).queryByText("Not used")).not.toBeInTheDocument();
       expect(within(items[2]).queryByText("Not used")).not.toBeInTheDocument();
 
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toMatchObject({
-          http_action: {
-            parameters: [
-              { slug: "deal_id", type: "integer", required: true },
-              { slug: "legacy", type: "string" },
-              { slug: "note", type: "string", required: true },
-            ],
-          },
-        }),
-      );
+      expect(await saveAndGetBody(PUT_ROUTE)).toMatchObject({
+        http_action: {
+          parameters: [
+            { slug: "deal_id", type: "integer", required: true },
+            { slug: "legacy", type: "string" },
+            { slug: "note", type: "string", required: true },
+          ],
+        },
+      });
     });
 
     it("edits a parameter in its details, and needs a default for a hidden one", async () => {
@@ -574,26 +592,23 @@ describe("HttpActionPage", () => {
       await waitFor(() =>
         expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
       );
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toMatchObject({
-          http_action: {
-            parameters: [
-              {
-                slug: "deal_id",
-                type: "integer",
-                required: true,
-                hidden: true,
-                default: 42,
-              },
-              { slug: "legacy", type: "string" },
-            ],
-          },
-        }),
-      );
+      expect(await saveAndGetBody(PUT_ROUTE)).toMatchObject({
+        http_action: {
+          parameters: [
+            {
+              slug: "deal_id",
+              type: "integer",
+              required: true,
+              hidden: true,
+              default: 42,
+            },
+            { slug: "legacy", type: "string" },
+          ],
+        },
+      });
     });
 
-    it("asks for a number while a number field's text isn't one, puts back the stored one on Cancel, and takes negative and decimal numbers", async () => {
+    it("asks for a number while a number field's text isn't one, without resolving the draft, puts back the stored one on Cancel, takes negative and decimal numbers, and saves a cleared one as none", async () => {
       setup({ action: WITH_INTEGER_DEFAULT });
 
       await openParameterDetails("deal_id");
@@ -609,6 +624,9 @@ describe("HttpActionPage", () => {
       expect(getDefault()).toHaveValue("-");
       expect(screen.getByText("Enter a number.")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      // longer than the pause in edits the editor waits for before it resolves a draft
+      await delay(500);
+      expect(getResolveCount()).toBe(0);
 
       await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
       expect(getDefault()).toHaveValue("5");
@@ -635,23 +653,24 @@ describe("HttpActionPage", () => {
         expect(screen.getByLabelText(label)).toHaveValue(text);
       }
       await userEvent.type(screen.getByLabelText("Minimum"), "-2");
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toMatchObject({
-          http_action: {
-            parameters: [
-              {
-                slug: "deal_id",
-                type: "number",
-                default: 0.05,
-                min: -2,
-                max: 2.5,
-              },
-            ],
-          },
-        }),
-      );
+      expect(await saveAndGetBody(PUT_ROUTE)).toMatchObject({
+        http_action: {
+          parameters: [
+            {
+              slug: "deal_id",
+              type: "number",
+              default: 0.05,
+              min: -2,
+              max: 2.5,
+            },
+          ],
+        },
+      });
+      await userEvent.clear(getDefault());
+      const body = await saveAndGetBody(PUT_ROUTE);
+      expect(body).toHaveProperty("http_action.parameters.0.max", 2.5);
+      expect(body).not.toHaveProperty("http_action.parameters.0.default");
     });
 
     it("lists in a parameter's details what a resolve refuses under one of its fields' keys, as one of an enum's values", async () => {
@@ -673,7 +692,7 @@ describe("HttpActionPage", () => {
     });
   });
   describe("response", () => {
-    it("edits result fields as name, path and type", async () => {
+    it("edits, adds and removes result fields as name, path and type", async () => {
       setup({ initialRoute: "/data-studio/http-actions/1/response" });
 
       const result = await screen.findByRole("region", { name: "Result" });
@@ -698,19 +717,13 @@ describe("HttpActionPage", () => {
       await userEvent.click(
         await screen.findByRole("option", { name: "JSON" }),
       );
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await userEvent.click(
+        within(result).getAllByRole("button", { name: "Remove" })[0],
+      );
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toMatchObject({
-          http_action: {
-            response: {
-              result: {
-                request_id: { path: "data.id", type: "string" },
-                items: { path: "data.items", type: "json" },
-              },
-            },
-          },
-        }),
+      expect(await saveAndGetBody(PUT_ROUTE)).toHaveProperty(
+        "http_action.response.result",
+        { items: { path: "data.items", type: "json" } },
       );
     });
   });
@@ -794,7 +807,7 @@ describe("HttpActionPage", () => {
       expect(getLastTestBody()).not.toHaveProperty("parameters.legacy");
     });
 
-    it("doesn't send while the draft has an error, and says why", async () => {
+    it("asks for a name on a row that has a value, and meanwhile doesn't save or send the draft, saying why", async () => {
       setupTestActionEndpoint(TEST_RUN);
       setup();
 
@@ -804,6 +817,10 @@ describe("HttpActionPage", () => {
       );
       const values = within(headers).getAllByLabelText("Header value");
       await userEvent.type(values[values.length - 1], "abc");
+      expect(
+        within(headers).getAllByText("This row needs a name."),
+      ).toHaveLength(1);
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
       await userEvent.click(screen.getByRole("tab", { name: "Test" }));
       await userEvent.type(
         await screen.findByRole("textbox", { name: /Deal/ }),
@@ -989,7 +1006,7 @@ describe("HttpActionPage", () => {
 
         expect(
           ["Sales", "Support"]
-            .flatMap((name) => screen.queryAllByRole("link", { name }))
+            .flatMap((name) => screen.queryAllByRole("listitem", { name }))
             .map((link) => link.getAttribute("href")),
         ).toEqual(hrefs);
         expect(
@@ -1029,7 +1046,7 @@ describe("HttpActionPage", () => {
       await waitFor(() =>
         expect(router?.location.pathname).toBe("/data-studio/http-actions"),
       );
-      expect(getLastSaveBody("PUT")).toEqual({ archived: true });
+      expect(getRouteRequestBodies(PUT_ROUTE)).toEqual([{ archived: true }]);
       expect(
         screen.queryByText("Discard your changes?"),
       ).not.toBeInTheDocument();
@@ -1058,7 +1075,7 @@ describe("HttpActionPage", () => {
       );
 
       await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({ archived: false }),
+        expect(getRouteRequestBodies(PUT_ROUTE)).toEqual([{ archived: false }]),
       );
     });
 

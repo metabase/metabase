@@ -50,26 +50,30 @@ describe("TitleSection", () => {
     ).toBeInTheDocument();
   });
 
-  it("isn't a region unless asked to be one, named by its label", () => {
-    setup({ label: "Headers" });
-    expect(
-      screen.queryByRole("region", { name: "Headers" }),
-    ).not.toBeInTheDocument();
-  });
+  it.each([
+    { asRegion: undefined, regionCount: 0 },
+    { asRegion: true, regionCount: 1 },
+  ])(
+    "is a region named by its label only when asked: asRegion $asRegion",
+    ({ asRegion, regionCount }) => {
+      setup({ label: "Headers", asRegion });
+      expect(screen.queryAllByRole("region", { name: "Headers" })).toHaveLength(
+        regionCount,
+      );
+    },
+  );
 
-  it("is a region named by its label when asked", () => {
-    setup({ label: "Headers", asRegion: true });
-    expect(screen.getByRole("region", { name: "Headers" })).toBeInTheDocument();
-  });
-
-  it("puts its children in a card", () => {
-    setup({ children: <div>Rows</div> });
-    expect(screen.getByTestId("title-section-card")).toHaveTextContent("Rows");
-  });
-
-  it("leaves its children out of a card when told to", () => {
-    setup({ children: <div>Rows</div>, withCard: false });
-    expect(screen.getByText("Rows")).toBeInTheDocument();
-    expect(screen.queryByTestId("title-section-card")).not.toBeInTheDocument();
-  });
+  it.each([
+    { withCard: undefined, cardText: "Rows" },
+    { withCard: false, cardText: undefined },
+  ])(
+    "puts its children in a card unless told not to: withCard $withCard",
+    ({ withCard, cardText }) => {
+      setup({ children: <div>Rows</div>, withCard });
+      expect(screen.getByText("Rows")).toBeInTheDocument();
+      expect(screen.queryByTestId("title-section-card")?.textContent).toBe(
+        cardText,
+      );
+    },
+  );
 });

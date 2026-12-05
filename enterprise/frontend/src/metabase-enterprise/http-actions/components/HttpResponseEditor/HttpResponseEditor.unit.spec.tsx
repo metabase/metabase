@@ -1,7 +1,6 @@
 import userEvent from "@testing-library/user-event";
 
-import { renderWithProviders, screen, within } from "__support__/ui";
-import { FormProvider } from "metabase/forms";
+import { screen, within } from "__support__/ui";
 import type {
   ActionTestResult,
   HttpActionDefinition,
@@ -9,7 +8,8 @@ import type {
 import { createMockActionTestResult } from "metabase-types/api/mocks";
 
 import { toFormValues } from "../../hooks/use-http-request-form";
-import { type FormErrors, HttpActionFormFields } from "../HttpActionForm";
+import type { FormErrors } from "../HttpActionForm";
+import { renderFormFields } from "../HttpActionForm/tests/setup";
 
 import { HttpResponseEditor } from "./HttpResponseEditor";
 
@@ -32,15 +32,9 @@ function setup({
   testRun,
   errors = {},
 }: SetupOpts = {}) {
-  renderWithProviders(
-    <FormProvider
-      initialValues={toFormValues("lookupDeal", definition)}
-      onSubmit={jest.fn()}
-    >
-      <HttpActionFormFields errors={errors} readOnly={false}>
-        <HttpResponseEditor testRun={testRun} isTestRunStale={false} />
-      </HttpActionFormFields>
-    </FormProvider>,
+  renderFormFields(
+    <HttpResponseEditor testRun={testRun} isTestRunStale={false} />,
+    { initialValues: toFormValues("lookupDeal", definition), errors },
   );
 }
 

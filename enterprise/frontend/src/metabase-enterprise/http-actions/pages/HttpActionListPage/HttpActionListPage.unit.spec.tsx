@@ -1,44 +1,19 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
-import {
-  setupActionProvidersEndpoint,
-  setupHttpActionsEndpoints,
-  setupListDataAppsEndpoint,
-} from "__support__/server-mocks";
-import { mockSettings } from "__support__/settings";
-import { createMockState } from "__support__/state";
-import {
-  mockGetBoundingClientRect,
-  renderWithProviders,
-  screen,
-  waitFor,
-  within,
-} from "__support__/ui";
+import { setupHttpActionsEndpoints } from "__support__/server-mocks";
+import { screen, waitFor, within } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
-import { Route } from "metabase/router";
 import {
   createMockActionProvider,
   createMockDataApp,
   createMockHttpProviderAction,
   createMockHttpRequestAction,
-  createMockTokenFeatures,
-  createMockUser,
 } from "metabase-types/api/mocks";
 
-import {
-  ArchivedHttpActionListPage,
-  HttpActionListPage,
-} from "./HttpActionListPage";
+import { setupHttpActionPage } from "../HttpActionPage/tests/setup";
 
-const REQUEST_DISCOUNT = createMockHttpRequestAction({
-  id: 1,
-  name: "requestDiscount",
-  http_action: {
-    request: { method: "POST", url: "https://crm.acme.com/discounts" },
-  },
-});
+const REQUEST_DISCOUNT = createMockHttpRequestAction();
 
 const FILE_BUG_REPORT = createMockHttpProviderAction({
   id: 2,
@@ -95,43 +70,20 @@ function setup({
     LOOKUP_DEAL,
     OLD_WEBHOOK,
   ]);
-  setupActionProvidersEndpoint([createMockActionProvider()]);
-  setupListDataAppsEndpoint([SALES_APP, SUPPORT_APP]);
-  const state = createMockState({
-    currentUser: createMockUser({ is_superuser: true }),
-    settings: mockSettings({
-      "remote-sync-enabled": isRemoteSyncReadOnly,
-      "remote-sync-type": isRemoteSyncReadOnly ? "read-only" : undefined,
-      "token-features": createMockTokenFeatures({
-        remote_sync: isRemoteSyncReadOnly,
-      }),
-    }),
+  return setupHttpActionPage({
+    initialRoute: archived
+      ? "/data-studio/http-actions/archived"
+      : "/data-studio/http-actions",
+    providers: [createMockActionProvider()],
+    apps: [SALES_APP, SUPPORT_APP],
+    isRemoteSyncReadOnly,
   });
-  if (isRemoteSyncReadOnly) {
-    setupEnterpriseOnlyPlugin("remote_sync");
-  }
-
-  const { router } = renderWithProviders(
-    <Route
-      path="/"
-      element={
-        archived ? <ArchivedHttpActionListPage /> : <HttpActionListPage />
-      }
-    />,
-    { withRouter: true, storeInitialState: state },
-  );
-
-  return { router };
 }
 
 const findRow = (name: string) =>
   screen.findByRole("row", { name: new RegExp(name) });
 
 describe("HttpActionListPage", () => {
-  beforeEach(() => {
-    mockGetBoundingClientRect({ width: 1000, height: 1000 });
-  });
-
   afterEach(() => {
     reinitialize();
   });
@@ -174,45 +126,6 @@ describe("HttpActionListPage", () => {
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "The secret slack_bot_token isn't set.",
     );
-  });
-
-  it("links the tabs to actions, secrets and variables", async () => {
-    setup();
-
-    expect(await screen.findByRole("tab", { name: "Actions" })).toHaveAttribute(
-      "href",
-      "/data-studio/http-actions",
-    );
-    expect(screen.getByRole("tab", { name: "Secrets" })).toHaveAttribute(
-      "href",
-      "/data-studio/http-actions/secrets",
-    );
-    expect(screen.getByRole("tab", { name: "Variables" })).toHaveAttribute(
-      "href",
-      "/data-studio/http-actions/variables",
-    );
-  });
-
-  it("offers a blank HTTP request and a template from the New menu", async () => {
-    setup();
-
-    await userEvent.click(await screen.findByRole("button", { name: /New/ }));
-
-    expect(
-      screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["HTTP request", "From a template…"]);
-    expect(
-      screen.getByRole("menuitem", { name: /HTTP request/ }),
-    ).toHaveAttribute("href", "/data-studio/http-actions/new");
-
-    await userEvent.click(
-      screen.getByRole("menuitem", { name: /From a template…/ }),
-    );
-    expect(
-      await screen.findByRole("dialog", {
-        name: "New HTTP action from a template",
-      }),
-    ).toBeInTheDocument();
   });
 
   it("links to the archived actions from the section menu", async () => {

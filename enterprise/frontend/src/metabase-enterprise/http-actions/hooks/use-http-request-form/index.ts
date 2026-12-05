@@ -17,9 +17,5 @@ export {
   setMethod,
   toFormValues,
 } from "./values";
-export {
-  FORM_KEY,
-  getHttpActionNameErrors,
-  getMissingNameMessage,
-} from "./errors";
+export { FORM_KEY, getMissingNameMessage } from "./errors";
 export { useHttpRequestForm } from "./use-http-request-form";

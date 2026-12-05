@@ -270,24 +270,6 @@ describe("setMethod", () => {
 });
 
 describe("getParameterItems", () => {
-  it("adds a parameter for each placeholder that names none, and flags those no placeholder uses", () => {
-    const values = toFormValues("", {
-      parameters: [{ slug: "old", type: "boolean" }],
-      request: {
-        method: "GET",
-        url: "https://crm.acme.com/deals/{{params.deal_id}}",
-      },
-    });
-
-    expect(getParameterItems(values)).toEqual([
-      { parameter: { slug: "old", type: "boolean" }, isUsed: false },
-      {
-        parameter: { slug: "deal_id", type: "string", required: true },
-        isUsed: true,
-      },
-    ]);
-  });
-
   it.each<{
     title: string;
     request: HttpActionDefinition["request"];

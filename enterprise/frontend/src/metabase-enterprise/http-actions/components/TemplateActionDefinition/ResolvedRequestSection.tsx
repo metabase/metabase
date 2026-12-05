@@ -2,11 +2,11 @@ import { t } from "ttag";
 import _ from "underscore";
 
 import { getErrorMessage } from "metabase/api/utils";
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { Alert, Card, Icon, Loader, Text } from "metabase/ui";
 
 import {
   ErrorList,
+  FormSection,
   type HttpActionFormResolution,
   getSaveErrors,
 } from "../HttpActionForm";
@@ -29,10 +29,8 @@ export function ResolvedRequestSection({
     resolved === undefined && blocker === undefined && error === undefined;
 
   return (
-    <TitleSection
+    <FormSection
       label={t`Resolved request`}
-      withCard={false}
-      asRegion
       description={
         isDetachable
           ? t`What the action sends, from the template with this config and these bindings. Detach the action to edit it.`
@@ -61,7 +59,7 @@ export function ResolvedRequestSection({
         </Card>
       )}
       {isWaiting && <Loader size="sm" />}
-    </TitleSection>
+    </FormSection>
   );
 }
 

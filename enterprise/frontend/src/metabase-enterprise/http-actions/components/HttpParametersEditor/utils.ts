@@ -1,31 +1,22 @@
-import { match } from "ts-pattern";
 import { t } from "ttag";
 import _ from "underscore";
 
-import type { HttpActionParameter } from "metabase-types/api";
+import type {
+  HttpActionParameter,
+  HttpActionProviderParameter,
+} from "metabase-types/api";
 
-export type HttpActionParameterType = HttpActionParameter["type"];
-
-type HttpActionLimitFields = {
-  min?: number;
-  max?: number;
-  max_length?: number;
-  values?: string[];
-};
+import { isValueOfType } from "../../utils";
+import type { HttpParameterType } from "../HttpParameterInputs";
 
 /** Every field a parameter of any type can have. */
-export type HttpActionParameterFields = HttpActionLimitFields & {
+export type HttpActionParameterFields = HttpActionProviderParameter & {
   slug: string;
-  type: HttpActionParameterType;
-  name?: string;
-  description?: string | null;
-  required?: boolean;
-  hidden?: boolean;
-  default?: string | number | boolean;
+  type: HttpParameterType;
 };
 
 /** The keys a parameter of each type has besides those of every parameter and its default. */
-const TYPE_KEYS: Record<HttpActionParameterType, readonly string[]> = {
+const TYPE_KEYS: Record<HttpParameterType, readonly string[]> = {
   string: ["max_length"],
   integer: ["min", "max"],
   number: ["min", "max"],
@@ -48,7 +39,11 @@ export function updateHttpActionParameter(
 ): HttpActionParameter {
   const fields: HttpActionParameterFields = { ...parameter, ...changes };
   const value = fields.default;
-  const isDefaultKept = isScalarOfType(value, fields.type);
+  // NaN stands for text that isn't a number yet, which the errors refuse, so it stays where a number would
+  const isDefaultKept = isValueOfType(
+    Number.isNaN(value) ? 0 : value,
+    fields.type,
+  );
   // the table keeps exactly the keys of `fields.type`, which TypeScript can't follow through a lookup
   return {
     ...pickTypeKeys(fields, SHARED_KEYS),
@@ -57,7 +52,7 @@ export function updateHttpActionParameter(
 }
 
 /** Its type and the defined fields of `fields` that the type has, and `sharedKeys`; an enum always has values. */
-function pickTypeKeys<T extends { type: HttpActionParameterType }>(
+function pickTypeKeys<T extends { type: HttpParameterType }>(
   fields: T,
   sharedKeys: readonly string[] = [],
 ) {
@@ -73,26 +68,8 @@ function pickTypeKeys<T extends { type: HttpActionParameterType }>(
   };
 }
 
-/** Whether `value` is a default of a scalar of `type`. NaN stands for text that isn't a number yet, which the errors refuse. */
-function isScalarOfType(
-  value: HttpActionParameterFields["default"],
-  type: HttpActionParameterType,
-): boolean {
-  return match(type)
-    .with("string", "date", "datetime", "enum", () => typeof value === "string")
-    .with(
-      "integer",
-      () =>
-        typeof value === "number" &&
-        (Number.isInteger(value) || Number.isNaN(value)),
-    )
-    .with("number", () => typeof value === "number")
-    .with("boolean", () => typeof value === "boolean")
-    .exhaustive();
-}
-
 export function getParameterTypeOptions(): {
-  value: HttpActionParameterType;
+  value: HttpParameterType;
   label: string;
 }[] {
   return [
@@ -106,7 +83,7 @@ export function getParameterTypeOptions(): {
   ];
 }
 
-export function getParameterTypeLabel(type: HttpActionParameterType): string {
+export function getParameterTypeLabel(type: HttpParameterType): string {
   return (
     getParameterTypeOptions().find((option) => option.value === type)?.label ??
     type

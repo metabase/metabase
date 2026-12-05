@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { t } from "ttag";
 
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { Button, Checkbox, Code, Group, List, Stack, Text } from "metabase/ui";
 import {
   useCreateHttpRequestEnvMutation,
@@ -14,7 +13,7 @@ import type {
 } from "metabase-types/api";
 
 import { ChangeConfirmModal } from "../ChangeConfirmModal";
-import type { HttpActionFormResolution } from "../HttpActionForm";
+import { FormSection, type HttpActionFormResolution } from "../HttpActionForm";
 import { getSetNames } from "../HttpRequestValueTable";
 
 import { hasFieldErrors } from "./ResolvedRequestSection";
@@ -35,9 +34,8 @@ export function TemplateActionDetachSection({
   const blocker = getDetachBlocker(isDirty, resolution);
 
   return (
-    <TitleSection
+    <FormSection
       label={t`Detach`}
-      withCard={false}
       description={t`Turn the action into an HTTP request with the resolved request, to edit all of it. It no longer gets fixes to the template.`}
     >
       <Group gap="md">
@@ -56,7 +54,7 @@ export function TemplateActionDetachSection({
           onClose={() => setDetaching(undefined)}
         />
       )}
-    </TitleSection>
+    </FormSection>
   );
 }
 

@@ -1,68 +1,90 @@
-import { updateHttpActionParameter } from "./utils";
+import type { HttpActionParameter } from "metabase-types/api";
+
+import {
+  type HttpActionParameterFields,
+  updateHttpActionParameter,
+} from "./utils";
 
 describe("updateHttpActionParameter", () => {
-  it("keeps only what the new type has", () => {
-    expect(
-      updateHttpActionParameter(
-        {
-          slug: "discount",
-          type: "number",
-          name: "Discount",
-          required: true,
-          default: 5,
-          min: 0,
-          max: 50,
-        },
-        { type: "enum" },
-      ),
-    ).toEqual({
-      slug: "discount",
-      type: "enum",
-      name: "Discount",
-      required: true,
-      values: [],
-    });
+  it.each<{
+    title: string;
+    parameter: HttpActionParameter;
+    changes: Partial<HttpActionParameterFields>;
+    updated: HttpActionParameter;
+  }>([
+    {
+      title: "keeps only what the new type has",
+      parameter: {
+        slug: "discount",
+        type: "number",
+        name: "Discount",
+        required: true,
+        default: 5,
+        min: 0,
+        max: 50,
+      },
+      changes: { type: "enum" },
+      updated: {
+        slug: "discount",
+        type: "enum",
+        name: "Discount",
+        required: true,
+        values: [],
+      },
+    },
+    {
+      title: "leaves out what is cleared",
+      parameter: {
+        slug: "reason",
+        type: "string",
+        name: "Reason",
+        max_length: 500,
+      },
+      changes: { name: undefined, max_length: undefined },
+      updated: { slug: "reason", type: "string" },
+    },
+    {
+      title: "keeps what isn't changed as it is",
+      parameter: {
+        slug: "reason",
+        type: "string",
+        name: "",
+        description: null,
+        required: false,
+        hidden: false,
+      },
+      changes: { max_length: 500 },
+      updated: {
+        slug: "reason",
+        type: "string",
+        name: "",
+        description: null,
+        required: false,
+        hidden: false,
+        max_length: 500,
+      },
+    },
+    {
+      title: "drops a default that isn't of the type",
+      parameter: { slug: "count", type: "number", default: 1.5 },
+      changes: { type: "integer" },
+      updated: { slug: "count", type: "integer" },
+    },
+  ])("$title", ({ parameter, changes, updated }) => {
+    expect(updateHttpActionParameter(parameter, changes)).toEqual(updated);
   });
 
-  it("leaves out what is cleared", () => {
-    expect(
-      updateHttpActionParameter(
-        { slug: "reason", type: "string", name: "Reason", max_length: 500 },
-        { name: undefined, max_length: undefined },
-      ),
-    ).toEqual({ slug: "reason", type: "string" });
-  });
-
-  it("keeps what isn't changed as it is", () => {
-    expect(
-      updateHttpActionParameter(
-        {
-          slug: "reason",
-          type: "string",
-          name: "",
-          description: null,
-          required: false,
-          hidden: false,
-        },
-        { max_length: 500 },
-      ),
-    ).toEqual({
-      slug: "reason",
-      type: "string",
-      name: "",
-      description: null,
-      required: false,
-      hidden: false,
-      max_length: 500,
-    });
-  });
-
-  it("drops a default that isn't of the type", () => {
-    expect(
-      updateHttpActionParameter(
-        { slug: "count", type: "number", default: 1.5 },
-        { type: "integer" },
-      ),
-    ).toEqual({ slug: "count", type: "integer" });
-  });
+  it.each([
+    { type: "number", isKept: true },
+    { type: "string", isKept: false },
+  ] as const)(
+    "keeps a number's half-typed text, NaN, as a default only of a number: $type",
+    ({ type, isKept }) => {
+      const parameter = updateHttpActionParameter(
+        { slug: "count", type: "integer", default: NaN },
+        { type },
+      );
+      expect("default" in parameter).toBe(isKept);
+    },
+  );
 });

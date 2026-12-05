@@ -13,7 +13,7 @@ export function isErrorKeyIn(key: string, prefix: string): boolean {
   );
 }
 
-export type ErrorMessagesOptions = {
+type ErrorMessagesOptions = {
   /** False to leave out those about one of its rows, `prefix[i]`, which the rows show themselves. */
   withRows?: boolean;
   /** Keys that a field shows, which are left out; a key under one, such as an item's of a list value, isn't. */

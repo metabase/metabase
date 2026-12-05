@@ -19,7 +19,6 @@ import {
   type DependencyGraph,
   type DependencyNode,
   type DocumentDependencyNode,
-  type HttpAction,
   type HttpRequestEnv,
   type HttpRequestSecret,
   type MeasureDependencyNode,
@@ -331,46 +330,13 @@ export function provideDataTestRunListTags(
   return [listTag("data-test-run"), ...runs.flatMap(provideDataTestRunTags)];
 }
 
-export function provideHttpActionListTags(
-  actions: HttpAction[],
-): TagDescription<EnterpriseTagType>[] {
-  return [listTag("action"), ...actions.flatMap(provideHttpActionTags)];
-}
-
-export function provideHttpActionTags(
-  action: HttpAction,
-): TagDescription<EnterpriseTagType>[] {
-  return [idTag("action", action.id)];
-}
-
-export function provideHttpRequestEnvListTags(
-  envs: HttpRequestEnv[],
+/** A name that actions use and that isn't set has no id to tag. */
+export function provideHttpRequestItemListTags(
+  type: "http-request-secret" | "http-request-env",
+  items: (HttpRequestSecret | HttpRequestEnv)[],
 ): TagDescription<EnterpriseTagType>[] {
   return [
-    listTag("http-request-env"),
-    ...envs.flatMap(provideHttpRequestEnvTags),
+    listTag(type),
+    ...items.flatMap((item) => (item.set ? [idTag(type, item.id)] : [])),
   ];
-}
-
-/** A name that actions use and that isn't set has no id to tag. */
-export function provideHttpRequestEnvTags(
-  env: HttpRequestEnv,
-): TagDescription<EnterpriseTagType>[] {
-  return env.set ? [idTag("http-request-env", env.id)] : [];
-}
-
-export function provideHttpRequestSecretListTags(
-  secrets: HttpRequestSecret[],
-): TagDescription<EnterpriseTagType>[] {
-  return [
-    listTag("http-request-secret"),
-    ...secrets.flatMap(provideHttpRequestSecretTags),
-  ];
-}
-
-/** A name that actions use and that isn't set has no id to tag. */
-export function provideHttpRequestSecretTags(
-  secret: HttpRequestSecret,
-): TagDescription<EnterpriseTagType>[] {
-  return secret.set ? [idTag("http-request-secret", secret.id)] : [];
 }

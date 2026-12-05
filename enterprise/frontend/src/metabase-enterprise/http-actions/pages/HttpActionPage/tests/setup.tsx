@@ -1,19 +1,20 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
+  getRouteRequestBodies,
   setupActionProvidersEndpoint,
   setupHttpRequestItemsEndpoints,
   setupListDataAppsEndpoint,
   setupResolveHttpActionEndpoint,
 } from "__support__/server-mocks";
-import { mockSettings } from "__support__/settings";
+import { mockRemoteSyncSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  waitFor,
 } from "__support__/ui";
 import { Outlet, Route } from "metabase/router";
 import type {
@@ -22,10 +23,7 @@ import type {
   HttpRequestEnv,
   HttpRequestSecret,
 } from "metabase-types/api";
-import {
-  createMockTokenFeatures,
-  createMockUser,
-} from "metabase-types/api/mocks";
+import { createMockUser } from "metabase-types/api/mocks";
 
 import { getDataStudioHttpActionRoutes } from "../../../routes";
 
@@ -33,7 +31,8 @@ export type SetupHttpActionPageOpts = {
   initialRoute: string;
   providers: ActionProvider[];
   providersDelayMs?: number;
-  resolution: Parameters<typeof setupResolveHttpActionEndpoint>[0];
+  /** What `POST /api/ee/http-action/resolve` answers; a page that resolves nothing needs none. */
+  resolution?: Parameters<typeof setupResolveHttpActionEndpoint>[0];
   apps?: DataApp[];
   secrets?: HttpRequestSecret[];
   envs?: HttpRequestEnv[];
@@ -55,22 +54,14 @@ export function setupHttpActionPage({
   setupActionProvidersEndpoint(providers, { delay: providersDelayMs });
   setupHttpRequestItemsEndpoints("secret", secrets);
   setupHttpRequestItemsEndpoints("env", envs);
-  setupResolveHttpActionEndpoint(resolution);
+  if (resolution !== undefined) {
+    setupResolveHttpActionEndpoint(resolution);
+  }
   setupListDataAppsEndpoint(apps);
-  // the plugin reads the token features that `mockSettings` sets
   const state = createMockState({
     currentUser: createMockUser({ is_superuser: true }),
-    settings: mockSettings({
-      "remote-sync-enabled": isRemoteSyncReadOnly,
-      "remote-sync-type": isRemoteSyncReadOnly ? "read-only" : undefined,
-      "token-features": createMockTokenFeatures({
-        remote_sync: isRemoteSyncReadOnly,
-      }),
-    }),
+    settings: mockRemoteSyncSettings(isRemoteSyncReadOnly),
   });
-  if (isRemoteSyncReadOnly) {
-    setupEnterpriseOnlyPlugin("remote_sync");
-  }
 
   const { router } = renderWithProviders(
     <Route path="/data-studio">{getDataStudioHttpActionRoutes(Outlet)}</Route>,
@@ -85,9 +76,14 @@ export function setupHttpActionPage({
   return { router };
 }
 
-export function getLastRequestBody(routeName: string): unknown {
-  const body = fetchMock.callHistory.lastCall(routeName)?.options.body;
-  return body === undefined ? undefined : JSON.parse(String(body));
+/** Clicks Save, and returns the body of the next request that the route named `routeName` answers. */
+export async function saveAndGetBody(routeName: string): Promise<unknown> {
+  const count = fetchMock.callHistory.calls(routeName).length;
+  await userEvent.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(fetchMock.callHistory.calls(routeName)).toHaveLength(count + 1),
+  );
+  return getRouteRequestBodies(routeName)[count];
 }
 
 export async function pickOption(label: string, option: string) {

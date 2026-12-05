@@ -3,7 +3,6 @@ import { useMemo } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { Group, Select, Stack } from "metabase/ui";
 import {
   useListHttpRequestEnvsQuery,
@@ -25,7 +24,9 @@ import {
 } from "../../hooks/use-http-request-form";
 import { NUMBER_INPUT_WIDTH, getPlaceholderOptions } from "../../utils";
 import {
+  AddRowButton,
   ErrorList,
+  FormSection,
   NumberField,
   SwitchField,
   useFormReadOnly,
@@ -35,7 +36,7 @@ import { IdentityTrustAlert } from "../IdentityTrustAlert";
 
 import { DeclaredNamesSection } from "./DeclaredNamesSection";
 import { HttpRequestBodyEditor } from "./HttpRequestBodyEditor";
-import { AddEntryButton, HttpRequestEntryList } from "./HttpRequestEntryList";
+import { EMPTY_ROW, HttpRequestEntryList } from "./HttpRequestEntryList";
 import { PlaceholderField } from "./PlaceholderInput";
 
 const REQUEST_KEY = "http_action.request";
@@ -74,9 +75,7 @@ export function HttpRequestEditor() {
 
   return (
     <Stack gap="2.5rem" data-testid="http-request-editor">
-      <TitleSection
-        withCard={false}
-        asRegion
+      <FormSection
         label={t`Request`}
         description={t`Sent from the server, not the browser. The scheme and host must be literal or come from a variable.`}
       >
@@ -101,15 +100,15 @@ export function HttpRequestEditor() {
           />
         </Group>
         <ErrorList prefix={`${REQUEST_KEY}.method`} />
-      </TitleSection>
-      <TitleSection
-        withCard={false}
-        asRegion
+      </FormSection>
+      <FormSection
         label={t`Query parameters`}
         actions={
-          !readOnly && (
-            <AddEntryButton name={QUERY_KEY} label={t`Add query parameter`} />
-          )
+          <AddRowButton
+            name={QUERY_KEY}
+            row={EMPTY_ROW}
+            label={t`Add query parameter`}
+          />
         }
       >
         <HttpRequestEntryList
@@ -121,15 +120,15 @@ export function HttpRequestEditor() {
           emptyMessage={t`No query parameters`}
           placeholderOptions={placeholderOptions}
         />
-      </TitleSection>
-      <TitleSection
-        withCard={false}
-        asRegion
+      </FormSection>
+      <FormSection
         label={t`Headers`}
         actions={
-          !readOnly && (
-            <AddEntryButton name={HEADERS_KEY} label={t`Add header`} />
-          )
+          <AddRowButton
+            name={HEADERS_KEY}
+            row={EMPTY_ROW}
+            label={t`Add header`}
+          />
         }
       >
         <HttpRequestEntryList
@@ -141,14 +140,12 @@ export function HttpRequestEditor() {
           emptyMessage={t`No headers`}
           placeholderOptions={placeholderOptions}
         />
-      </TitleSection>
+      </FormSection>
       <HttpRequestBodyEditor
         request={request}
         placeholderOptions={placeholderOptions}
       />
-      <TitleSection
-        withCard={false}
-        asRegion
+      <FormSection
         label={t`Timeout`}
         description={t`How long to wait for the response, in milliseconds, up to 30,000.`}
       >
@@ -162,8 +159,8 @@ export function HttpRequestEditor() {
           allowDecimal={false}
           aria-label={t`Timeout`}
         />
-      </TitleSection>
-      <TitleSection label={t`Identity`} withCard={false} asRegion>
+      </FormSection>
+      <FormSection label={t`Identity`}>
         <SwitchField
           name={`${REQUEST_KEY}.sign_identity`}
           label={t`Send the user's identity`}
@@ -171,7 +168,7 @@ export function HttpRequestEditor() {
           description={t`Adds an X-Metabase-Identity header: a token that says who the user is, signed with the JWT SSO secret, which the service checks with the same secret.`}
         />
         <IdentityTrustAlert />
-      </TitleSection>
+      </FormSection>
       <DeclaredNamesSection
         name="http_action.secrets"
         label={t`Secrets`}

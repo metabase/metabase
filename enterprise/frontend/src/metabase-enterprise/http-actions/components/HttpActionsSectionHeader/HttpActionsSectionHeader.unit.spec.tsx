@@ -5,19 +5,26 @@ import { HttpActionsSectionHeader } from "./HttpActionsSectionHeader";
 
 describe("HttpActionsSectionHeader", () => {
   it.each([
-    { route: "/data-studio/http-actions/", tab: "Actions" },
-    { route: "/data-studio/http-actions/secrets/", tab: "Secrets" },
-    { route: "/data-studio/http-actions/variables/", tab: "Variables" },
-  ])("selects the $tab tab at $route", ({ route, tab }) => {
-    renderWithProviders(
-      <Route path="*" element={<HttpActionsSectionHeader />} />,
-      { withRouter: true, initialRoute: route },
-    );
+    { tab: "Actions", href: "/data-studio/http-actions" },
+    { tab: "Secrets", href: "/data-studio/http-actions/secrets" },
+    { tab: "Variables", href: "/data-studio/http-actions/variables" },
+  ])(
+    "selects the $tab tab at its URL with a trailing slash, and links it to $href",
+    ({ tab, href }) => {
+      renderWithProviders(
+        <Route path="*" element={<HttpActionsSectionHeader />} />,
+        { withRouter: true, initialRoute: `${href}/` },
+      );
 
-    expect(
-      screen
-        .getAllByRole("tab", { selected: true })
-        .map((selected) => selected.getAttribute("aria-label")),
-    ).toEqual([tab]);
-  });
+      expect(
+        screen
+          .getAllByRole("tab", { selected: true })
+          .map((selected) => selected.getAttribute("aria-label")),
+      ).toEqual([tab]);
+      expect(screen.getByRole("tab", { name: tab })).toHaveAttribute(
+        "href",
+        href,
+      );
+    },
+  );
 });

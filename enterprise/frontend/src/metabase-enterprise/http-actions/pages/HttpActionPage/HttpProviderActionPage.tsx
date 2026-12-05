@@ -5,17 +5,14 @@ import { t } from "ttag";
 import _ from "underscore";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { FormProvider } from "metabase/forms";
-import { usePageTitle } from "metabase/hooks/use-page-title";
 import { useSelector } from "metabase/redux";
-import { Navigate } from "metabase/router";
 import { getApplicationName } from "metabase/selectors/whitelabel";
 import { Alert, Card, Center, Code, Icon, Stack, Text } from "metabase/ui";
 import { useListActionProvidersQuery } from "metabase-enterprise/api";
 import type { DataApp, HttpProviderAction } from "metabase-types/api";
 
-import { HttpActionFormFields } from "../../components/HttpActionForm";
+import { FormSection } from "../../components/HttpActionForm";
 import {
   HttpActionTestPanel,
   type HttpActionTestState,
@@ -29,19 +26,9 @@ import {
 } from "../../components/TemplateActionDefinition";
 import { findProviderTemplate } from "../../utils";
 
-import {
-  HttpActionPageFrame,
-  useHttpActionAccess,
-} from "./HttpActionPageFrame";
-import { HttpActionUsedBy } from "./HttpActionUsedBy";
-import {
-  type HttpActionPageTab,
-  getHttpActionPageTab,
-  getHttpActionPageTabUrl,
-} from "./tabs";
+import { HttpActionPageFrame } from "./HttpActionPageFrame";
 
-const NEW_ACTION_TABS: HttpActionPageTab[] = ["definition", "test"];
-const SAVED_ACTION_TABS: HttpActionPageTab[] = [...NEW_ACTION_TABS, "used-by"];
+const TABS = ["definition", "test"] as const;
 
 type HttpProviderActionPageProps = {
   /** Undefined for a new action. */
@@ -75,8 +62,6 @@ function HttpProviderActionForm({
   apps,
   tabSegment,
 }: HttpProviderActionPageProps) {
-  usePageTitle(action?.name ?? t`New HTTP action`);
-  const access = useHttpActionAccess(action);
   const {
     data: providers,
     isSuccess: hasProviders,
@@ -99,18 +84,6 @@ function HttpProviderActionForm({
   );
   const definition = values.http_action_provider;
 
-  const newTemplateRef = action === undefined ? templateRef : undefined;
-  const tabs = action === undefined ? NEW_ACTION_TABS : SAVED_ACTION_TABS;
-  const tab = getHttpActionPageTab(tabSegment, tabs);
-  if (tab === undefined) {
-    return (
-      <Navigate
-        to={getHttpActionPageTabUrl(action?.id, "definition", newTemplateRef)}
-        replace
-      />
-    );
-  }
-
   if (action === undefined && hasProviders && found === undefined) {
     return (
       <Center h="100%">
@@ -132,10 +105,9 @@ function HttpProviderActionForm({
     <HttpActionPageFrame
       action={action}
       apps={apps}
-      tabs={tabs}
-      tab={tab}
-      newTemplateRef={newTemplateRef}
-      access={access}
+      tabs={TABS}
+      tabSegment={tabSegment}
+      newTemplateRef={action === undefined ? templateRef : undefined}
       form={form}
       banners={
         action?.status?.status === "broken" && (
@@ -147,8 +119,8 @@ function HttpProviderActionForm({
         )
       }
     >
-      <HttpActionFormFields errors={form.errors} readOnly={access.readOnly}>
-        {match(tab)
+      {(tab) =>
+        match(tab)
           .with("definition", () => {
             if (found === undefined) {
               return hasProviders ? (
@@ -186,10 +158,8 @@ function HttpProviderActionForm({
               providersLoader
             ),
           )
-          .otherwise(() => (
-            <HttpActionUsedBy apps={apps} />
-          ))}
-      </HttpActionFormFields>
+          .exhaustive()
+      }
     </HttpActionPageFrame>
   );
 }
@@ -200,11 +170,11 @@ type UnknownTemplateSectionProps = {
 
 function UnknownTemplateSection({ templateRef }: UnknownTemplateSectionProps) {
   return (
-    <TitleSection label={t`Template`} withCard={false} asRegion>
+    <FormSection label={t`Template`}>
       <Card withBorder>
         <Code>{templateRef}</Code>
       </Card>
-    </TitleSection>
+    </FormSection>
   );
 }
 

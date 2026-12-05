@@ -1,15 +1,15 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
+  parseRequestBody,
   setupHttpActionsEndpoints,
   setupHttpRequestItemsEndpoints,
   setupSettingsEndpoints,
   setupStatefulSettingsEndpoints,
   setupUpdateSettingEndpoint,
 } from "__support__/server-mocks";
-import { mockSettings } from "__support__/settings";
+import { mockRemoteSyncSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   mockGetBoundingClientRect,
@@ -22,7 +22,6 @@ import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import { useListHttpActionsQuery } from "metabase-enterprise/api";
 import type {
-  EnterpriseSettings,
   HttpRequestEnv,
   HttpRequestSecret,
   SettingDefinition,
@@ -31,7 +30,6 @@ import {
   createMockHttpRequestEnv,
   createMockHttpRequestSecret,
   createMockSettingDefinition,
-  createMockSettings,
   createMockTokenFeatures,
   createMockUser,
   createMockUserInfo,
@@ -145,33 +143,25 @@ function setup({
   isRemoteSyncReadOnly = false,
   hasHttpActionList = false,
 }: SetupOpts = {}) {
-  const settings: Partial<EnterpriseSettings> = {
+  const settings = mockRemoteSyncSettings(isRemoteSyncReadOnly, {
     // JWT login also needs the identity provider URI, which signing the identity doesn't
     "jwt-configured": false,
     "http-request-identity-allowed-origins": identityOrigins,
-    "remote-sync-enabled": isRemoteSyncReadOnly,
-    "remote-sync-type": isRemoteSyncReadOnly ? "read-only" : undefined,
-    "token-features": createMockTokenFeatures({
-      sso_jwt: true,
-      remote_sync: isRemoteSyncReadOnly,
-    }),
-  };
+    "token-features": createMockTokenFeatures({ sso_jwt: true }),
+  });
   setupHttpRequestItemsEndpoints("secret", secrets);
   setupHttpRequestItemsEndpoints("env", envs);
-  setupStatefulSettingsEndpoints(createMockSettings(settings));
+  setupStatefulSettingsEndpoints(settings.values);
   setupSettingsEndpoints([
     JWT_SHARED_SECRET_DEFINITIONS[jwtSharedSecret],
     ...(areIdentityOriginsFromEnv ? [IDENTITY_ORIGINS_ENV_DEFINITION] : []),
   ]);
-  if (isRemoteSyncReadOnly) {
-    setupEnterpriseOnlyPlugin("remote_sync");
-  }
   if (hasHttpActionList) {
     setupHttpActionsEndpoints([]);
   }
   const state = createMockState({
     currentUser: createMockUser({ is_superuser: true }),
-    settings: mockSettings(settings),
+    settings,
   });
 
   renderWithProviders(
@@ -588,26 +578,38 @@ describe("HttpRequestValueList", () => {
       },
     );
 
-    it("saves no origin once the field is cleared", async () => {
-      setup({ identityOrigins: ["https://crm.acme.com"] });
+    it.each([
+      { edit: (origins: HTMLElement) => userEvent.clear(origins), saved: [] },
+      {
+        edit: (origins: HTMLElement) =>
+          userEvent.type(origins, "{enter} https://api.acme.com {enter}"),
+        saved: ["https://crm.acme.com", "https://api.acme.com"],
+      },
+    ])(
+      "saves the origins allowed to receive the identity, one per line: $saved",
+      async ({ edit, saved }) => {
+        setup({ identityOrigins: ["https://crm.acme.com"] });
 
-      const panel = await screen.findByRole("region", { name: "Identity" });
-      await userEvent.clear(
-        within(panel).getByLabelText("Origins that receive the identity"),
-      );
-      await userEvent.click(
-        within(panel).getByRole("button", { name: "Save" }),
-      );
+        const panel = await screen.findByRole("region", { name: "Identity" });
+        const origins = within(panel).getByLabelText(
+          "Origins that receive the identity",
+        );
+        expect(origins).toHaveValue("https://crm.acme.com");
+        await edit(origins);
+        await userEvent.click(
+          within(panel).getByRole("button", { name: "Save" }),
+        );
 
-      const path = "path:/api/setting/http-request-identity-allowed-origins";
-      await waitFor(() =>
-        expect(
-          fetchMock.callHistory.calls(path, { method: "PUT" }),
-        ).toHaveLength(1),
-      );
-      const [call] = fetchMock.callHistory.calls(path, { method: "PUT" });
-      expect(JSON.parse(String(call.options.body))).toEqual({ value: [] });
-    });
+        const path = "path:/api/setting/http-request-identity-allowed-origins";
+        await waitFor(() =>
+          expect(
+            fetchMock.callHistory.calls(path, { method: "PUT" }),
+          ).toHaveLength(1),
+        );
+        const [call] = fetchMock.callHistory.calls(path, { method: "PUT" });
+        expect(parseRequestBody(call)).toEqual({ value: saved });
+      },
+    );
 
     it("shows an origin the backend refuses on the origins field", async () => {
       const message =
@@ -648,31 +650,6 @@ describe("HttpRequestValueList", () => {
       expect(
         within(panel).queryByRole("button", { name: "Save" }),
       ).not.toBeInTheDocument();
-    });
-
-    it("saves the origins allowed to receive the identity, one per line", async () => {
-      setup({ identityOrigins: ["https://crm.acme.com"] });
-
-      const panel = await screen.findByRole("region", { name: "Identity" });
-      const origins = within(panel).getByLabelText(
-        "Origins that receive the identity",
-      );
-      expect(origins).toHaveValue("https://crm.acme.com");
-      await userEvent.type(origins, "{enter} https://api.acme.com {enter}");
-      await userEvent.click(
-        within(panel).getByRole("button", { name: "Save" }),
-      );
-
-      const path = "path:/api/setting/http-request-identity-allowed-origins";
-      await waitFor(() =>
-        expect(
-          fetchMock.callHistory.calls(path, { method: "PUT" }),
-        ).toHaveLength(1),
-      );
-      const [call] = fetchMock.callHistory.calls(path, { method: "PUT" });
-      expect(JSON.parse(String(call.options.body))).toEqual({
-        value: ["https://crm.acme.com", "https://api.acme.com"],
-      });
     });
 
     it("refetches the HTTP actions after the origins are saved, since their status depends on them", async () => {

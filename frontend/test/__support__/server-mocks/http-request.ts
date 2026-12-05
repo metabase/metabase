@@ -5,7 +5,8 @@ import {
   createMockHttpRequestEnv,
   createMockHttpRequestSecret,
 } from "metabase-types/api/mocks";
-import { isObject } from "metabase-types/guards";
+
+import { parseObjectRequestBody } from "./util";
 
 type HttpRequestItems = {
   secret: HttpRequestSecret;
@@ -30,12 +31,8 @@ export function setupHttpRequestItemsEndpoints<
   fetchMock.post(
     url,
     (call) => {
-      const body: unknown = JSON.parse(String(call.options.body));
-      return createStoredItem[kind](
-        isObject(body) && typeof body.name === "string"
-          ? { name: body.name }
-          : {},
-      );
+      const { name } = parseObjectRequestBody(call);
+      return createStoredItem[kind](typeof name === "string" ? { name } : {});
     },
     { name: `http-request-${kind}-post` },
   );

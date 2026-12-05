@@ -41,15 +41,11 @@ export function useFormErrors(): FormErrors {
   return useContext(FormFieldsContext).errors;
 }
 
-export function useFieldError(key: string): string | undefined {
-  return useFormErrors()[key];
-}
-
 export function useFormReadOnly(): boolean {
   return useContext(FormFieldsContext).readOnly;
 }
 
-export type HttpActionFieldOptions = {
+type HttpActionFieldOptions = {
   /** Where its error is, when that isn't `name`. */
   errorKey?: string;
   /**
@@ -74,7 +70,7 @@ export function useHttpActionField<T>(
   const [{ value }, { initialValue }, { setValue }] = useField<T | undefined>(
     name,
   );
-  const error = useFieldError(errorKey ?? name);
+  const error = useFormErrors()[errorKey ?? name];
   const readOnly = useFormReadOnly();
   const isWrittenAsGiven = keepBlank || ROW_PATH.test(name);
 

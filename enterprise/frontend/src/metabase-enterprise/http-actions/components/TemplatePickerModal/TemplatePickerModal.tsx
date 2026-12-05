@@ -1,15 +1,7 @@
 import { t } from "ttag";
 
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
-import {
-  Icon,
-  Modal,
-  NavLink,
-  ScrollArea,
-  Stack,
-  Tabs,
-  Text,
-} from "metabase/ui";
+import { Icon, Modal, NavLink, ScrollArea, Stack, Tabs } from "metabase/ui";
 import { useListActionProvidersQuery } from "metabase-enterprise/api";
 import type {
   ActionProvider,
@@ -70,7 +62,8 @@ export function TemplatePickerModal({
                     <NavLink
                       key={template.id}
                       component="button"
-                      label={<TemplatePickerItemLabel template={template} />}
+                      label={template.name}
+                      description={template.description}
                       rightSection={<Icon name="chevronright" />}
                       onClick={() =>
                         onSelect(getTemplateRef(provider, template))
@@ -92,19 +85,4 @@ function getTemplateRef(
   template: ActionProviderTemplate,
 ): string {
   return `${provider.id}/${template.id}`;
-}
-
-type TemplatePickerItemLabelProps = {
-  template: ActionProviderTemplate;
-};
-
-function TemplatePickerItemLabel({ template }: TemplatePickerItemLabelProps) {
-  return (
-    <Stack gap="xs" py="xs">
-      <Text fw="bold">{template.name}</Text>
-      <Text size="sm" c="text-secondary">
-        {template.description}
-      </Text>
-    </Stack>
-  );
 }

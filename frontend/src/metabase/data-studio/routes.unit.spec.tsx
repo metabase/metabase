@@ -9,7 +9,7 @@ import {
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
-import { createMockSettingsState, createMockState } from "__support__/state";
+import { createMockState } from "__support__/state";
 import { act, renderWithProviders, screen } from "__support__/ui";
 import { delay } from "__support__/utils";
 import { reinitialize } from "metabase/plugins";
@@ -147,38 +147,17 @@ describe("Data Studio index redirect", () => {
   });
 });
 
-describe("Data Studio data apps route", () => {
-  it("shows the data apps upsell to admins without the data apps plugin", async () => {
-    setupUserKeyValueEndpoints({
-      namespace: "data_studio",
-      key: "isNavbarOpened",
-      value: true,
-    });
-
-    renderWithProviders(<Route path="/">{getDataStudioRoutes(Outlet)}</Route>, {
-      withRouter: true,
-      initialRoute: Urls.dataStudioDataApps(),
-      storeInitialState: createMockState({
-        currentUser: createMockUser({ is_superuser: true }),
-        settings: createMockSettingsState({ "has-user-setup": true }),
-      }),
-    });
-
-    expect(
-      await screen.findByRole("heading", { name: "Build data apps" }),
-    ).toBeInTheDocument();
-  });
-});
-
-type SetupHttpActionsRouteOpts = {
-  hasHttpActionsPlugin?: boolean;
+type SetupDataStudioRouteOpts = {
+  initialRoute: string;
+  hasDataAppsPlugin?: boolean;
   hasDataAppsFeature?: boolean;
 };
 
-function setupHttpActionsRoute({
-  hasHttpActionsPlugin = false,
+function setupDataStudioRoute({
+  initialRoute,
+  hasDataAppsPlugin = false,
   hasDataAppsFeature = false,
-}: SetupHttpActionsRouteOpts = {}) {
+}: SetupDataStudioRouteOpts) {
   setupHttpActionsEndpoints([]);
   setupActionProvidersEndpoint([]);
   setupListDataAppsEndpoint([]);
@@ -193,13 +172,13 @@ function setupHttpActionsRoute({
       "data-apps": hasDataAppsFeature,
     }),
   });
-  if (hasHttpActionsPlugin) {
-    setupEnterpriseOnlyPlugin("http-actions");
+  if (hasDataAppsPlugin) {
+    setupEnterpriseOnlyPlugin("data-apps");
   }
 
   renderWithProviders(<Route path="/">{getDataStudioRoutes(Outlet)}</Route>, {
     withRouter: true,
-    initialRoute: Urls.dataStudioHttpActions(),
+    initialRoute,
     storeInitialState: createMockState({
       currentUser: createMockUser({ is_superuser: true }),
       settings,
@@ -207,18 +186,31 @@ function setupHttpActionsRoute({
   });
 }
 
+describe("Data Studio data apps route", () => {
+  it("shows the data apps upsell to admins without the data apps plugin", async () => {
+    setupDataStudioRoute({ initialRoute: Urls.dataStudioDataApps() });
+
+    expect(
+      await screen.findByRole("heading", { name: "Build data apps" }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("Data Studio HTTP actions route", () => {
   afterEach(() => {
     reinitialize();
   });
 
   it.each([
-    { without: "the http-actions plugin", opts: {} },
-    { without: "the data-apps feature", opts: { hasHttpActionsPlugin: true } },
+    { without: "the data-apps plugin", hasDataAppsPlugin: false },
+    { without: "the data-apps feature", hasDataAppsPlugin: true },
   ])(
     "shows the HTTP actions upsell to admins without $without",
-    async ({ opts }) => {
-      setupHttpActionsRoute(opts);
+    async ({ hasDataAppsPlugin }) => {
+      setupDataStudioRoute({
+        initialRoute: Urls.dataStudioHttpActions(),
+        hasDataAppsPlugin,
+      });
 
       expect(
         await screen.findByRole("heading", {
@@ -230,8 +222,9 @@ describe("Data Studio HTTP actions route", () => {
   );
 
   it("routes /data-studio/http-actions to the section with the data-apps feature", async () => {
-    setupHttpActionsRoute({
-      hasHttpActionsPlugin: true,
+    setupDataStudioRoute({
+      initialRoute: Urls.dataStudioHttpActions(),
+      hasDataAppsPlugin: true,
       hasDataAppsFeature: true,
     });
 

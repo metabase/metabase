@@ -96,16 +96,14 @@
      :body   (execute/test-http-action! action (update-keys parameters name) {:http-grant :admin-test})}))
 
 (api.macros/defendpoint :post "/resolve" :- ::http-actions.schema/http-action.resolved
-  "Resolve the HTTP action `action`, the map of a saved one or of a draft, to the `http_action` definition it runs as,
-  with `env_defaults`, the defaults of the provider's env slots that the definition relies on, by env name. It backs the
-  resolved request view of the editor and detaching a template action. A draft is checked as a save would check it, but
-  for its name, and answers a 400 with `errors` by the key of their path. Superusers only. A data app never calls it."
+  "Resolve `action`, a saved HTTP action's map or a draft, to the `http_action` definition it runs as, with the env slot
+  defaults it relies on as `env_defaults`, for the editor's resolved view and detaching. It is checked as a save would
+  check it, but for its name. Superusers only."
   [_route-params
    _query-params
    {:keys [action]} :- [:map {:closed true}
-                        [:action ::http-actions.schema/http-action.draft]]
-   request]
-  (check-http-action-admin-request request)
+                        [:action ::http-actions.schema/http-action.draft]]]
+  (api/check-superuser)
   (resolve/resolve-draft action))
 
 (def routes

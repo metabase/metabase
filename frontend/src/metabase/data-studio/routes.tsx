@@ -4,7 +4,6 @@ import { canAccessDataModel, useUserKeyValue } from "metabase/current-user";
 import {
   PLUGIN_DATA_APPS,
   PLUGIN_DEPENDENCIES,
-  PLUGIN_HTTP_ACTIONS,
   PLUGIN_LIBRARY,
   PLUGIN_REMOTE_SYNC,
   PLUGIN_SCHEMA_VIEWER,
@@ -129,8 +128,8 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           {getDataStudioGlossaryRoutes()}
           {getDataStudioSnippetRoutes()}
           {getDataStudioActionRoutes(IsAdmin)}
-          {PLUGIN_HTTP_ACTIONS.isEnabled ? (
-            PLUGIN_HTTP_ACTIONS.getDataStudioRoutes(IsAdmin)
+          {PLUGIN_DATA_APPS.isEnabled ? (
+            PLUGIN_DATA_APPS.getDataStudioHttpActionRoutes(IsAdmin)
           ) : (
             <Route path="http-actions" element={<IsAdmin />}>
               <Route index lazy={httpActionsUpsellPage} />

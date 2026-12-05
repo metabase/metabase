@@ -6,15 +6,10 @@ import type {
 } from "metabase-types/api";
 
 import {
-  getHttpActionNameErrors,
   getMissingNameMessage,
   keepStored,
 } from "../../hooks/use-http-request-form";
-import {
-  type FormErrors,
-  getNotNumberErrors,
-  useHttpActionFormState,
-} from "../HttpActionForm";
+import { getNotNumberErrors, useHttpActionFormState } from "../HttpActionForm";
 
 import { DEFINITION_KEY, compact, getMissingConfigMessage } from "./utils";
 
@@ -42,7 +37,8 @@ export function useTemplateActionForm(
         ? saved.http_action_provider
         : undefined,
     toDraft: toTemplateActionDraft,
-    getClientErrors,
+    getClientErrors: ({ http_action_provider }) =>
+      getNotNumberErrors(http_action_provider, DEFINITION_KEY),
     getMissing: ({ name, http_action_provider }) => {
       const test =
         template !== undefined
@@ -73,15 +69,5 @@ export function toTemplateActionDraft(
     type: "http_action_provider",
     // only what means the same as leaving it out is dropped, and the template is a string, so the shape stays
     http_action_provider: definition as HttpActionProviderDefinition,
-  };
-}
-
-function getClientErrors({
-  name,
-  http_action_provider,
-}: TemplateActionFormValues): FormErrors {
-  return {
-    ...getHttpActionNameErrors(name),
-    ...getNotNumberErrors(http_action_provider, DEFINITION_KEY),
   };
 }

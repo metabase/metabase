@@ -1,4 +1,3 @@
-import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import {
@@ -9,10 +8,11 @@ import {
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import {
-  HttpActionStatusBadge,
+  getNameColumn,
+  getStatusColumn,
   getTypeAndRequestLabels,
 } from "metabase-enterprise/http-actions/components/HttpActionTable";
-import { HttpListRowMenu } from "metabase-enterprise/http-actions/components/HttpListTable";
+import { getRowMenuColumn } from "metabase-enterprise/http-actions/components/HttpListTable";
 import type {
   ActionProvider,
   BaseEntityId,
@@ -22,8 +22,6 @@ import type {
 } from "metabase-types/api";
 
 import type { DataAppActionRow } from "./types";
-
-const MENU_COLUMN_WIDTH = 48;
 
 type GetRowsOpts = {
   app: DataApp;
@@ -41,11 +39,10 @@ export function getRows({
 }: GetRowsOpts): DataAppActionRow[] {
   const collectionRows = collectionActions.map(
     (item): DataAppActionRow => ({
-      kind: "collection-action",
       id: `collection-action:${item.id}`,
       name: item.name,
       typeLabel: t`Data action`,
-      item,
+      url: Urls.dataStudioDataAppAction(app.slug, item.id),
     }),
   );
   if (httpActions === undefined) {
@@ -62,7 +59,6 @@ export function getRows({
     // lacks still gets a row, so that it can be removed.
     if (missingIds.has(entityId) || action === undefined) {
       return {
-        kind: "missing-action",
         id: `missing-action:${entityId}`,
         name: t`Missing action ${entityId}`,
         typeLabel: null,
@@ -70,31 +66,16 @@ export function getRows({
       };
     }
     return {
-      kind: "http-action",
       id: `http-action:${entityId}`,
       name: action.name,
       typeLabel: getTypeAndRequestLabels(action, providers).typeLabel,
+      url: Urls.dataStudioHttpAction(action.id),
+      status: action.status,
       entityId,
-      action,
     };
   });
 
   return [...collectionRows, ...allowedRows];
-}
-
-export function getRowUrl(
-  app: DataApp,
-  row: DataAppActionRow,
-): string | undefined {
-  return match(row)
-    .with({ kind: "collection-action" }, ({ item }) =>
-      Urls.dataStudioDataAppAction(app.slug, item.id),
-    )
-    .with({ kind: "http-action" }, ({ action }) =>
-      Urls.dataStudioHttpAction(action.id),
-    )
-    .with({ kind: "missing-action" }, () => undefined)
-    .exhaustive();
 }
 
 type GetColumnsOpts = {
@@ -109,13 +90,7 @@ export function getColumns({
   isChangePending,
 }: GetColumnsOpts): TreeTableColumnDef<DataAppActionRow>[] {
   const columns: TreeTableColumnDef<DataAppActionRow>[] = [
-    {
-      id: "name",
-      accessorKey: "name",
-      header: t`Name`,
-      minWidth: 200,
-      cell: ({ row }) => <Ellipsified>{row.original.name}</Ellipsified>,
-    },
+    getNameColumn(),
     {
       id: "type",
       accessorKey: "typeLabel",
@@ -125,16 +100,7 @@ export function getColumns({
         <Ellipsified>{row.original.typeLabel ?? "-"}</Ellipsified>
       ),
     },
-    {
-      id: "status",
-      header: t`Status`,
-      minWidth: 120,
-      cell: ({ row: { original } }) =>
-        original.kind === "http-action" &&
-        original.action.status !== undefined ? (
-          <HttpActionStatusBadge status={original.action.status} />
-        ) : null,
-    },
+    getStatusColumn((row) => row.status),
   ];
 
   if (onRemove === undefined) {
@@ -142,22 +108,16 @@ export function getColumns({
   }
   return [
     ...columns,
-    {
-      id: "menu",
-      header: "",
-      width: MENU_COLUMN_WIDTH,
-      cell: ({ row: { original } }) =>
-        original.kind === "collection-action" ? null : (
-          <HttpListRowMenu name={original.name}>
-            <Menu.Item
-              leftSection={<FixedSizeIcon name="trash" />}
-              disabled={isChangePending}
-              onClick={() => onRemove(original.entityId)}
-            >
-              {t`Remove from allowed actions`}
-            </Menu.Item>
-          </HttpListRowMenu>
-        ),
-    },
+    getRowMenuColumn(({ entityId }) =>
+      entityId === undefined ? undefined : (
+        <Menu.Item
+          leftSection={<FixedSizeIcon name="trash" />}
+          disabled={isChangePending}
+          onClick={() => onRemove(entityId)}
+        >
+          {t`Remove from allowed actions`}
+        </Menu.Item>
+      ),
+    ),
   ];
 }

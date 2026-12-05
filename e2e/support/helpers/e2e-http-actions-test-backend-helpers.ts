@@ -59,7 +59,7 @@ export function syncHttpActionsRepository({
 }) {
   setupGitSync();
   copyDataAppsFixture(
-    `${PROJECT_ROOT}/e2e/support/assets/data-apps-http-actions`,
+    `${PROJECT_ROOT}/e2e/support/assets/data-apps/repositories/http-actions`,
   );
   cy.task("copyDirectory", {
     source: `${PROJECT_ROOT}/e2e/support/http-actions-test-backend/actions`,

@@ -2,24 +2,7 @@ import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { Badge, Box, Stack, Tooltip } from "metabase/ui";
-import type {
-  HttpActionStatus,
-  HttpActionStatusValue,
-} from "metabase-types/api";
-
-const STATUS_COLORS = {
-  ok: "positive",
-  "needs-setup": "warning",
-  broken: "negative",
-} as const satisfies Record<HttpActionStatusValue, string>;
-
-function getStatusLabel(status: HttpActionStatusValue) {
-  return match(status)
-    .with("ok", () => t`OK`)
-    .with("needs-setup", () => t`Needs setup`)
-    .with("broken", () => t`Broken`)
-    .exhaustive();
-}
+import type { HttpActionStatus } from "metabase-types/api";
 
 type HttpActionStatusBadgeProps = {
   status: HttpActionStatus;
@@ -28,6 +11,12 @@ type HttpActionStatusBadgeProps = {
 export function HttpActionStatusBadge({
   status: { status, reasons },
 }: HttpActionStatusBadgeProps) {
+  const [color, label] = match(status)
+    .with("ok", () => ["positive", t`OK`] as const)
+    .with("needs-setup", () => ["warning", t`Needs setup`] as const)
+    .with("broken", () => ["negative", t`Broken`] as const)
+    .exhaustive();
+
   return (
     <Tooltip
       label={
@@ -41,8 +30,8 @@ export function HttpActionStatusBadge({
       multiline
       maw={320}
     >
-      <Badge variant="light" color={STATUS_COLORS[status]}>
-        {getStatusLabel(status)}
+      <Badge variant="light" color={color}>
+        {label}
       </Badge>
     </Tooltip>
   );

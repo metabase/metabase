@@ -1,6 +1,8 @@
+import type { ChangeEvent } from "react";
 import { match } from "ts-pattern";
+import { t } from "ttag";
 
-import { Select, TextInput, type TextInputProps } from "metabase/ui";
+import { Select, TextInput, type TextInputProps, Textarea } from "metabase/ui";
 import type { HttpActionScalarParameter } from "metabase-types/api";
 
 import { NUMBER_INPUT_WIDTH, SHORT_INPUT_WIDTH } from "../../utils";
@@ -11,10 +13,11 @@ import {
   type HttpParameterValue,
   INLINE_INPUT_WRAPPER_ORDER,
   getBooleanOptions,
-  getDateFormatHint,
   getTextOrUndefined,
   parseBooleanOption,
 } from "./utils";
+
+const MAX_SHORT_TEXT_LENGTH = 255;
 
 /** What chooses a value's input: its type and an enum's values. */
 export type ValueParameter = {
@@ -24,7 +27,7 @@ export type ValueParameter = {
 
 export type ParameterValue = HttpParameterValue;
 
-export type ParameterValueFieldProps = {
+type ParameterValueFieldProps = {
   parameter: ValueParameter;
   value: ParameterValue | undefined;
   /** Called with undefined when the input is cleared. */
@@ -46,12 +49,15 @@ export type ParameterValueFieldProps = {
   maxLength?: number;
 };
 
-/** An input of a value of `parameter`'s type: a default, a template's config value, an override or a test value. */
+/**
+ * An input of a value of `parameter`'s type: a default, a template's config value, an override or a test value. A date
+ * is picked natively; a date and time is typed, since the native picker shows nothing for a value with a zone offset. A
+ * string that can be over 255 characters long is typed in a text area.
+ */
 export function ParameterValueField({
   parameter,
   value,
   onChange,
-  description,
   placeholderOptions,
   readOnly = false,
   isInline = false,
@@ -60,19 +66,18 @@ export function ParameterValueField({
   maxLength,
   ...fieldProps
 }: ParameterValueFieldProps) {
-  const hint = getDateFormatHint(parameter.type);
-  const getInputProps = (width: string): SharedInputProps => ({
+  const getInputProps = (width?: string): SharedInputProps => ({
     ...fieldProps,
     ...(isInline
       ? { w: width, inputWrapperOrder: INLINE_INPUT_WRAPPER_ORDER }
       : { maw: width }),
-    description:
-      [description, hint].filter((part) => part !== undefined).join(" ") ||
-      undefined,
     disabled: readOnly,
   });
 
   const text = value === undefined ? "" : String(value);
+  const handleTextChange = (
+    event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
+  ) => onChange(getTextOrUndefined(event.target.value));
   return match(parameter.type)
     .with("integer", "number", (numericType) => (
       <OptionalNumberInput
@@ -102,28 +107,57 @@ export function ParameterValueField({
         onChange={(option) => onChange(option ?? undefined)}
       />
     ))
-    .with("string", () =>
-      placeholderOptions !== undefined ? (
-        <PlaceholderInput
-          {...getInputProps(SHORT_INPUT_WIDTH)}
-          value={text}
-          placeholderOptions={placeholderOptions}
-          onChange={(nextText) => onChange(getTextOrUndefined(nextText))}
-        />
-      ) : (
+    .with("string", () => {
+      if (placeholderOptions !== undefined) {
+        return (
+          <PlaceholderInput
+            {...getInputProps(SHORT_INPUT_WIDTH)}
+            value={text}
+            placeholderOptions={placeholderOptions}
+            onChange={(nextText) => onChange(getTextOrUndefined(nextText))}
+          />
+        );
+      }
+      if ((maxLength ?? 0) > MAX_SHORT_TEXT_LENGTH) {
+        return (
+          <Textarea
+            {...getInputProps()}
+            autosize
+            minRows={3}
+            maxLength={maxLength}
+            value={text}
+            onChange={handleTextChange}
+          />
+        );
+      }
+      return (
         <TextInput
           {...getInputProps(SHORT_INPUT_WIDTH)}
           maxLength={maxLength}
           value={text}
-          onChange={(event) => onChange(getTextOrUndefined(event.target.value))}
+          onChange={handleTextChange}
         />
-      ),
-    )
-    .with("date", "datetime", () => (
+      );
+    })
+    .with("date", () => (
       <TextInput
         {...getInputProps(SHORT_INPUT_WIDTH)}
+        type="date"
         value={text}
-        onChange={(event) => onChange(getTextOrUndefined(event.target.value))}
+        onChange={handleTextChange}
+      />
+    ))
+    .with("datetime", () => (
+      <TextInput
+        {...getInputProps(SHORT_INPUT_WIDTH)}
+        description={[
+          fieldProps.description,
+          t`As an ISO 8601 date and time: 2026-01-31T09:00:00.`,
+        ]
+          .filter((part) => part !== undefined)
+          .join(" ")}
+        value={text}
+        onChange={handleTextChange}
       />
     ))
     .exhaustive();

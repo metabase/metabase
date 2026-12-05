@@ -6,6 +6,7 @@ import { ForwardRefLink, Link } from "metabase/common/components/Link";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
+import { LibraryPageMenu } from "metabase/data-studio/common/components/LibraryTreePage/LibraryPageMenu";
 import { usePageTitle } from "metabase/hooks/use-page-title";
 import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
@@ -115,7 +116,16 @@ export function HttpActionListPage({
           !archived && (
             <>
               {!isRemoteSyncReadOnly && <NewHttpActionMenu />}
-              <HttpActionsSectionMenu />
+              <LibraryPageMenu
+                label={t`HTTP action options`}
+                actions={[
+                  {
+                    label: t`View archived HTTP actions`,
+                    icon: "view_archive",
+                    to: Urls.dataStudioArchivedHttpActions(),
+                  },
+                ]}
+              />
             </>
           )
         }
@@ -172,27 +182,5 @@ function NewHttpActionMenu() {
         />
       )}
     </>
-  );
-}
-
-function HttpActionsSectionMenu() {
-  return (
-    <Menu position="bottom-end">
-      <Menu.Target>
-        <Button
-          aria-label={t`HTTP action options`}
-          leftSection={<Icon name="ellipsis" />}
-        />
-      </Menu.Target>
-      <Menu.Dropdown>
-        <Menu.Item
-          component={ForwardRefLink}
-          to={Urls.dataStudioArchivedHttpActions()}
-          leftSection={<FixedSizeIcon name="view_archive" />}
-        >
-          {t`View archived HTTP actions`}
-        </Menu.Item>
-      </Menu.Dropdown>
-    </Menu>
   );
 }

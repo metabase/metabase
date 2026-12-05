@@ -13,7 +13,6 @@ import {
   type TreeNodeData,
   TreeTable,
   type TreeTableColumnDef,
-  type TreeTableInstance,
   TreeTableSkeleton,
   useTreeTableInstance,
 } from "metabase/ui";
@@ -28,12 +27,10 @@ type HttpListTableProps<TData extends TreeNodeData> = {
   notFoundMessage: string;
   /** The columns' widths while loading, as fractions of the table's; even by default. */
   skeletonColumnWidths?: number[];
-  /** Above the search input, such as the remote sync banner. */
+  /** Above the search input, such as the remote sync banner or an alert. */
   banner?: ReactNode;
   /** Next to the search input, such as a New button. */
   toolbar?: ReactNode;
-  /** Between the search input and the table, such as an alert. */
-  notice?: ReactNode;
   onRowActivate?: (row: Row<TData>) => void;
 };
 
@@ -48,7 +45,6 @@ export function HttpListTable<TData extends TreeNodeData>({
   skeletonColumnWidths = columns.map(() => 1 / columns.length),
   banner,
   toolbar,
-  notice,
   onRowActivate,
 }: HttpListTableProps<TData>) {
   const [searchQuery, setSearchQuery] = useState("");
@@ -75,49 +71,23 @@ export function HttpListTable<TData extends TreeNodeData>({
         />
         {toolbar}
       </Flex>
-      {notice}
       <Card withBorder p={0}>
-        <HttpListTableBody
-          instance={instance}
-          isLoading={isLoading}
-          error={error}
-          skeletonColumnWidths={skeletonColumnWidths}
-          emptyMessage={searchQuery ? notFoundMessage : emptyMessage}
-          onRowActivate={onRowActivate}
-        />
+        {error ? (
+          <LoadingAndErrorWrapper loading={false} error={error} />
+        ) : isLoading ? (
+          <TreeTableSkeleton columnWidths={skeletonColumnWidths} />
+        ) : (
+          <TreeTable
+            instance={instance}
+            emptyState={
+              <ListEmptyState
+                label={searchQuery ? notFoundMessage : emptyMessage}
+              />
+            }
+            onRowClick={onRowActivate}
+          />
+        )}
       </Card>
     </Stack>
-  );
-}
-
-type HttpListTableBodyProps<TData extends TreeNodeData> = {
-  instance: TreeTableInstance<TData>;
-  isLoading: boolean;
-  error: unknown;
-  skeletonColumnWidths: number[];
-  emptyMessage: string;
-  onRowActivate?: (row: Row<TData>) => void;
-};
-
-function HttpListTableBody<TData extends TreeNodeData>({
-  instance,
-  isLoading,
-  error,
-  skeletonColumnWidths,
-  emptyMessage,
-  onRowActivate,
-}: HttpListTableBodyProps<TData>) {
-  if (error) {
-    return <LoadingAndErrorWrapper loading={false} error={error} />;
-  }
-  if (isLoading) {
-    return <TreeTableSkeleton columnWidths={skeletonColumnWidths} />;
-  }
-  return (
-    <TreeTable
-      instance={instance}
-      emptyState={<ListEmptyState label={emptyMessage} />}
-      onRowClick={onRowActivate}
-    />
   );
 }

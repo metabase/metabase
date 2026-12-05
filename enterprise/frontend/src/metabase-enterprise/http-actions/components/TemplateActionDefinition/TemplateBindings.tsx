@@ -2,7 +2,6 @@ import { type ReactNode, useState } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { Button, Group, Select, Stack, Text } from "metabase/ui";
 import {
   useListHttpRequestEnvsQuery,
@@ -17,7 +16,7 @@ import type {
 } from "metabase-types/api";
 
 import { SHORT_INPUT_WIDTH, getUrlWithoutScheme } from "../../utils";
-import { ErrorList, useHttpActionField } from "../HttpActionForm";
+import { ErrorList, FormSection, useHttpActionField } from "../HttpActionForm";
 import { HttpRequestSecretModal } from "../HttpRequestSecretModal";
 import { HttpRequestValueStatusBadge } from "../HttpRequestValueTable";
 
@@ -76,7 +75,7 @@ function BindingsSection({
 }: BindingsSectionProps) {
   const key = `${DEFINITION_KEY}.${kind}`;
   return (
-    <TitleSection {...sectionProps} withCard={false} asRegion>
+    <FormSection {...sectionProps}>
       {slots.length > 0 ? (
         <Stack gap="md">{children}</Stack>
       ) : (
@@ -86,7 +85,7 @@ function BindingsSection({
         prefix={key}
         fieldKeys={slots.map(({ slot }) => `${key}.${slot}`)}
       />
-    </TitleSection>
+    </FormSection>
   );
 }
 

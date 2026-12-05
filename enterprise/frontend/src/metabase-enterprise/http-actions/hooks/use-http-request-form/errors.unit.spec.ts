@@ -29,14 +29,9 @@ describe("getRequestClientErrors", () => {
     expect(getRequestClientErrors(toFormValues(""))).toEqual({});
   });
 
-  it.each(["1st", "request discount", "request-discount"])(
-    "refuses the name %j",
-    (name) => {
-      expect(getRequestClientErrors({ ...VALUES, name })).toEqual({
-        name: "The name must start with a letter and hold only letters, digits and underscores.",
-      });
-    },
-  );
+  it("leaves the name to the server, which checks it on save", () => {
+    expect(getRequestClientErrors({ ...VALUES, name: "1st" })).toEqual({});
+  });
 
   it.each<[string, Edit, Record<string, string>]>([
     [

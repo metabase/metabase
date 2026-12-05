@@ -107,7 +107,10 @@ export function getTemplateHints(
   );
 }
 
-function formatTemplateSetting(field: OverrideField, value: unknown): string {
+export function formatTemplateSetting(
+  field: OverrideField,
+  value: unknown,
+): string {
   const switchLabels = SWITCHES[field]?.();
   if (switchLabels !== undefined) {
     return value ? switchLabels[0] : switchLabels[1];
@@ -120,16 +123,6 @@ function formatTemplateSetting(field: OverrideField, value: unknown): string {
   }
   if (Array.isArray(value)) {
     return value.join(", ");
-  }
-  return String(value);
-}
-
-/** What an empty Default input of the action's means: the template's default. */
-export function getDefaultPlaceholder(
-  value: HttpActionParameter["default"],
-): string {
-  if (value === undefined) {
-    return t`No default`;
   }
   return String(value);
 }

@@ -32,100 +32,77 @@ type FieldProps = {
 type FieldInputProps<P, ValueProp extends string = "value"> = FieldProps &
   Omit<P, ValueProp | "onChange" | "error">;
 
-type FieldInputOptions = {
-  errorKey?: string;
-  required?: boolean;
-  disabled?: boolean;
-};
+type InputState = { required?: boolean; disabled?: boolean };
 
 /**
- * The field at `name` as [[useHttpActionField]] binds it, and the props that bind its input: its error, and disabled
- * while the form is read-only. A `required` field keeps a blank value, as its key can't be absent.
+ * The field at `name` as [[useHttpActionField]] binds it, and the props of its input: the rest of `props`, its error,
+ * and disabled while the form is read-only. A `required` field keeps a blank value, as its key can't be absent.
  */
-function useFieldInput<T>(
-  name: string,
-  { errorKey, required, disabled }: FieldInputOptions,
-) {
-  const { value, setValue, error, readOnly } = useHttpActionField<T>(name, {
-    errorKey,
-    keepBlank: required,
-  });
-  return {
-    value,
-    setValue,
-    boundProps: { required, error, disabled: readOnly || disabled },
-  };
-}
-
-export function TextField({
+function useFieldInput<T, P extends FieldProps & InputState>({
   name,
   errorKey,
   required,
   disabled,
-  ...inputProps
-}: FieldInputProps<TextInputProps>) {
-  const field = useFieldInput<string>(name, { errorKey, required, disabled });
+  ...props
+}: P) {
+  const { value, setValue, error, readOnly } = useHttpActionField<T>(name, {
+    errorKey,
+    keepBlank: required,
+  });
+  const inputProps = {
+    ...props,
+    required,
+    error,
+    disabled: readOnly || disabled,
+  };
+  return { value, setValue, inputProps };
+}
+
+export function TextField(props: FieldInputProps<TextInputProps>) {
+  const { value, setValue, inputProps } = useFieldInput<string, typeof props>(
+    props,
+  );
   return (
     <TextInput
       {...inputProps}
-      {...field.boundProps}
-      value={field.value ?? ""}
-      onChange={(event) => field.setValue(event.target.value)}
+      value={value ?? ""}
+      onChange={(event) => setValue(event.target.value)}
     />
   );
 }
 
 /** Keeps half-typed text, which is NaN until it's a number: see [[OptionalNumberInput]]. */
-export function NumberField({
-  name,
-  errorKey,
-  required,
-  disabled,
-  ...inputProps
-}: FieldInputProps<OptionalNumberInputProps>) {
-  const field = useFieldInput<number>(name, { errorKey, required, disabled });
+export function NumberField(props: FieldInputProps<OptionalNumberInputProps>) {
+  const { value, setValue, inputProps } = useFieldInput<number, typeof props>(
+    props,
+  );
   return (
-    <OptionalNumberInput
-      {...inputProps}
-      {...field.boundProps}
-      value={field.value}
-      onChange={field.setValue}
-    />
+    <OptionalNumberInput {...inputProps} value={value} onChange={setValue} />
   );
 }
 
-export function SelectField({
-  name,
-  errorKey,
-  required,
-  disabled,
-  ...inputProps
-}: FieldInputProps<SelectProps>) {
-  const field = useFieldInput<string>(name, { errorKey, required, disabled });
+export function SelectField(props: FieldInputProps<SelectProps>) {
+  const { value, setValue, inputProps } = useFieldInput<string, typeof props>(
+    props,
+  );
   return (
     <Select
       {...inputProps}
-      {...field.boundProps}
-      value={field.value ?? null}
-      onChange={(option) => field.setValue(option ?? undefined)}
+      value={value ?? null}
+      onChange={(option) => setValue(option ?? undefined)}
     />
   );
 }
 
-export function SwitchField({
-  name,
-  errorKey,
-  required,
-  disabled,
-  ...inputProps
-}: FieldInputProps<SwitchProps, "checked">) {
-  const field = useFieldInput<boolean>(name, { errorKey, required, disabled });
+export function SwitchField(props: FieldInputProps<SwitchProps, "checked">) {
+  const { value, setValue, inputProps } = useFieldInput<boolean, typeof props>(
+    props,
+  );
   return (
     <Switch
       {...inputProps}
-      {...field.boundProps}
-      checked={field.value ?? false}
-      onChange={(event) => field.setValue(event.currentTarget.checked)}
+      checked={value ?? false}
+      onChange={(event) => setValue(event.currentTarget.checked)}
     />
   );
 }
@@ -137,20 +114,15 @@ type TagsFieldProps<T extends string | number> =
   };
 
 export function TagsField<T extends string | number = string>({
-  name,
-  errorKey,
-  required,
-  disabled,
   parse,
-  ...inputProps
+  ...props
 }: TagsFieldProps<T>) {
-  const field = useFieldInput<(string | number)[]>(name, {
-    errorKey,
-    required,
-    disabled,
-  });
+  const { value, setValue, inputProps } = useFieldInput<
+    (string | number)[],
+    typeof props
+  >(props);
   const handleChange = (texts: string[]) =>
-    field.setValue(
+    setValue(
       texts.flatMap((text) => {
         const tag = parse !== undefined ? parse(text) : text;
         return tag !== undefined ? [tag] : [];
@@ -159,8 +131,7 @@ export function TagsField<T extends string | number = string>({
   return (
     <TagsInput
       {...inputProps}
-      {...field.boundProps}
-      value={(field.value ?? []).map(String)}
+      value={(value ?? []).map(String)}
       onChange={handleChange}
     />
   );

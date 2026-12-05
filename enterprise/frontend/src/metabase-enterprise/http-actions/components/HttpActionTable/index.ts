@@ -1,3 +1,8 @@
-export { HttpActionStatusBadge } from "./HttpActionStatusBadge";
 export type { HttpActionRow } from "./types";
-export { getColumns, getRows, getTypeAndRequestLabels } from "./utils";
+export {
+  getColumns,
+  getNameColumn,
+  getRows,
+  getStatusColumn,
+  getTypeAndRequestLabels,
+} from "./utils";

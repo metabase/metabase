@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react";
 import { t } from "ttag";
 
-import { useMetadataToasts } from "metabase/common/hooks";
-import { Button, Group, Modal, Select, Stack, Text } from "metabase/ui";
+import { Select } from "metabase/ui";
 import { useSetDataAppAllowedActionsMutation } from "metabase-enterprise/api";
+import { ChangeConfirmModal } from "metabase-enterprise/http-actions/components/ChangeConfirmModal";
 import { SHORT_INPUT_WIDTH } from "metabase-enterprise/http-actions/utils";
 import type { DataApp, HttpAction } from "metabase-types/api";
 
@@ -20,9 +20,7 @@ export function AllowHttpActionModal({
   onClose,
 }: AllowHttpActionModalProps) {
   const [selectedAction, setSelectedAction] = useState<HttpAction>();
-  const [setAllowedActions, { isLoading }] =
-    useSetDataAppAllowedActionsMutation();
-  const { sendErrorToast } = useMetadataToasts();
+  const [setAllowedActions] = useSetDataAppAllowedActionsMutation();
 
   const options = useMemo(
     () =>
@@ -33,28 +31,18 @@ export function AllowHttpActionModal({
   );
 
   const handleAllow = async () => {
-    if (selectedAction === undefined) {
-      return;
-    }
-    const { error } = await setAllowedActions({
-      slug: app.slug,
-      entity_ids: [...app.allowed_actions, selectedAction.entity_id],
-    });
-    if (error) {
-      sendErrorToast(t`Failed to allow ${selectedAction.name}`);
-    } else {
-      onClose();
+    if (selectedAction !== undefined) {
+      await setAllowedActions({
+        slug: app.slug,
+        entity_ids: [...app.allowed_actions, selectedAction.entity_id],
+      }).unwrap();
     }
   };
 
   return (
-    <Modal
+    <ChangeConfirmModal
       title={t`Allow an HTTP action in ${app.name}`}
-      opened
-      onClose={onClose}
-    >
-      <Stack gap="lg" mt="sm">
-        <Text>{t`Anyone who can open the app will be able to run it.`}</Text>
+      content={
         <Select
           label={t`HTTP action`}
           placeholder={t`Pick an HTTP action`}
@@ -69,18 +57,16 @@ export function AllowHttpActionModal({
             )
           }
         />
-        <Group justify="flex-end" gap="md">
-          <Button onClick={onClose}>{t`Cancel`}</Button>
-          <Button
-            variant="filled"
-            loading={isLoading}
-            disabled={selectedAction === undefined}
-            onClick={handleAllow}
-          >
-            {t`Allow`}
-          </Button>
-        </Group>
-      </Stack>
-    </Modal>
+      }
+      message={t`Anyone who can open the app will be able to run it.`}
+      confirmButtonText={t`Allow`}
+      confirmButtonProps={{
+        color: "brand",
+        disabled: selectedAction === undefined,
+      }}
+      successMessage={t`HTTP action allowed`}
+      onConfirm={handleAllow}
+      onClose={onClose}
+    />
   );
 }

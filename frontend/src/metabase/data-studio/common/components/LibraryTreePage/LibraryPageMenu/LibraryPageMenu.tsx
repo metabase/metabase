@@ -18,7 +18,7 @@ export type LibraryPageMenuProps = {
   actions?: LibraryPageAction[];
   /** Admins get a Change permissions item for it. */
   permissionsCollection?: Collection;
-  onOpenModal: (modal: CollectionRowModalState) => void;
+  onOpenModal?: (modal: CollectionRowModalState) => void;
 };
 
 export function LibraryPageMenu({
@@ -46,7 +46,7 @@ export function LibraryPageMenu({
           <Menu.Item
             leftSection={<FixedSizeIcon name="lock" />}
             onClick={() =>
-              onOpenModal({
+              onOpenModal?.({
                 type: "permissions",
                 collection: editablePermissionsCollection,
               })

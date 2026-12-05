@@ -10,6 +10,7 @@ import type {
   HttpAction,
   HttpActionDraft,
   ParametersForActionExecution,
+  ResolveHttpActionRequest,
   ResolvedHttpAction,
   WritebackAction,
   WritebackActionId,
@@ -18,7 +19,8 @@ import {
   createMockImplicitQueryAction,
   createMockQueryAction,
 } from "metabase-types/api/mocks";
-import { isObject } from "metabase-types/guards";
+
+import { parseObjectRequestBody, parseRequestBody } from "./util";
 
 export function setupActionEndpoints(action: WritebackAction) {
   const getName = `action-${action.id}-get`;
@@ -54,8 +56,15 @@ export function setupActionsEndpoints(actions: WritebackAction[]) {
   actions.forEach((action) => setupActionEndpoints(action));
 }
 
-/** The list answers one type and `archived` state per call, as the backend does. */
-export function setupHttpActionsEndpoints(actions: HttpAction[]) {
+/**
+ * The list answers one type and `archived` state per call, as the backend does. A `PUT` merges its body into the
+ * stored action, which it answers with and which the list and `GET /api/action/:id` then serve; `getActions` returns
+ * the stored actions.
+ */
+export function setupHttpActionsEndpoints(initialActions: HttpAction[]) {
+  let actions = initialActions;
+  const findAction = (id: WritebackActionId) =>
+    actions.find((action) => action.id === id);
   fetchMock.get("path:/api/action", ({ url }) => {
     const params = new URL(url).searchParams;
     const archived = params.get("archived") === "true";
@@ -65,13 +74,26 @@ export function setupHttpActionsEndpoints(actions: HttpAction[]) {
     );
   });
 
-  actions.forEach((action) => {
-    fetchMock.get(`path:/api/action/${action.id}`, action);
-    fetchMock.put(`path:/api/action/${action.id}`, action, {
-      name: `http-action-${action.id}-put`,
-    });
-    fetchMock.delete(`path:/api/action/${action.id}`, 204);
+  initialActions.forEach(({ id }) => {
+    fetchMock.get(`path:/api/action/${id}`, () => findAction(id));
+    fetchMock.put(
+      `path:/api/action/${id}`,
+      (call) => {
+        const update = parseObjectRequestBody(call);
+        actions = actions.map((action) =>
+          action.id === id
+            ? // the body is the partial action the endpoint's typed mutation builds
+              ({ ...action, ...update } as HttpAction)
+            : action,
+        );
+        return findAction(id);
+      },
+      { name: `http-action-${id}-put` },
+    );
+    fetchMock.delete(`path:/api/action/${id}`, 204);
   });
+
+  return { getActions: () => actions };
 }
 
 /** `POST /api/action` answers with `action`, whatever it's sent, which `GET /api/action/:id` then serves. */
@@ -104,23 +126,12 @@ export function setupResolveHttpActionEndpoint(
   fetchMock.post(
     "path:/api/ee/http-action/resolve",
     (call) => {
-      const body: unknown = JSON.parse(String(call.options.body ?? "{}"));
-      return resolve(getResolvedAction(body));
+      // the body is the one the endpoint's typed query builds
+      const { action } = parseRequestBody(call) as ResolveHttpActionRequest;
+      return resolve(action);
     },
     { name: "action-resolve" },
   );
-}
-
-function getResolvedAction(body: unknown): HttpActionDraft {
-  const action = isObject(body) ? body.action : undefined;
-  const isDraft =
-    isObject(action) &&
-    (isObject(action.http_action) || isObject(action.http_action_provider));
-  if (!isDraft) {
-    throw new Error("Not a body of POST /api/ee/http-action/resolve");
-  }
-  // the request body is the one the endpoint's typed query builds
-  return action as HttpActionDraft;
 }
 
 type TestActionRefusal = {

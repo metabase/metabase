@@ -4,7 +4,6 @@ import { t } from "ttag";
 import { getErrorMessage } from "metabase/api/utils";
 import { Link } from "metabase/common/components/Link";
 import { SetByEnvVar } from "metabase/common/components/SetByEnvVar";
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { useHasTokenFeature, useMetadataToasts } from "metabase/common/hooks";
 import {
   Form,
@@ -20,6 +19,7 @@ import { Group, Stack, Text } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import { EnterpriseApi, listTag } from "metabase-enterprise/api";
 
+import { FormSection } from "../../components/HttpActionForm";
 import { IdentityTrustAlert } from "../../components/IdentityTrustAlert";
 import { SHORT_INPUT_WIDTH, parseOrigins } from "../../utils";
 
@@ -72,11 +72,9 @@ export function HttpRequestIdentityPanel() {
   };
 
   return (
-    <TitleSection
+    <FormSection
       label={t`Identity`}
       description={t`An action that sends the user's identity signs it with the JWT SSO secret, and only sends it to the origins below.`}
-      withCard={false}
-      asRegion
     >
       <Group gap="md">
         {!isLoading && (
@@ -119,6 +117,6 @@ export function HttpRequestIdentityPanel() {
           </Stack>
         </Form>
       </FormProvider>
-    </TitleSection>
+    </FormSection>
   );
 }
