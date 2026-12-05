@@ -1,6 +1,6 @@
 ---
 title: Security center
-summary: See all security advisories published by Metabase and subscribe to notifications.
+summary: See all security advisories published by Metabase, subscribe to notifications, and check your Metabase's security settings.
 ---
 
 # Security center
@@ -13,7 +13,48 @@ The Security Center is the main way we (Metabase the company) let people who are
 
 ![Security center](./images/security-center.png)
 
+Security center also runs [health checks](#check-your-metabases-security-settings) that compare your Metabase's settings with our [security best practices](./security-best-practices-self-hosting.md).
+
 Security center is available for (and relevant to) self-hosted Metabases on Pro/Enterprise plans. Metabase Cloud instances are automatically patched as soon as issues are discovered and resolved. Air-gapped Metabases will not get the security center (regardless of the plan) because security center needs to check Metabase's security registry for updates, which would violate air-gapping.
+
+## Check your Metabase's security settings
+
+_Admin > Security > Health checks_
+
+Health checks look at how your Metabase is configured, and tell you which settings don't follow our [security best practices](./security-best-practices-self-hosting.md). Only admins can see health checks.
+
+Metabase runs the health checks each time you open the page. To run them again after you fix something, click **Refresh**.
+
+A red dot next to **Security** in the Admin menu means that at least one health check is failing, or that a security advisory affects your Metabase. Health checks don't send email or Slack notifications.
+
+Health checks come in three groups. In each group, the most severe checks come first.
+
+- **Failing**: Your Metabase doesn't follow the practice.
+- **Couldn't check**: Metabase couldn't tell whether your Metabase follows the practice. For example, Metabase can't check whether your version is supported if **Check for updates** is off in _Admin > Settings > Updates_.
+- **Passed**: Your Metabase follows the practice.
+
+### Health checks that Metabase runs
+
+| Health check                                    | Fails when                                                                                                                                                                                   |
+| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Database connection details should be encrypted | [`MB_ENCRYPTION_SECRET_KEY`](../databases/encrypting-details-at-rest.md) isn't set.                                                                                                          |
+| Session secret key should be set                | [`MB_SESSION_SECRET_KEY`](../configuring-metabase/environment-variables.md#mb_session_secret_key) isn't set.                                                                                 |
+| Legacy startup encryption should be turned off  | [`MB_DISABLE_LEGACY_STARTUP_ENCRYPTION`](../configuring-metabase/environment-variables.md#mb_disable_legacy_startup_encryption) isn't `true`.                                                |
+| Site URL should use HTTPS                       | The [site URL](../configuring-metabase/environment-variables.md#mb_site_url) isn't set, or doesn't start with `https:`.                                                                      |
+| All requests should be redirected to HTTPS      | [**Redirect to HTTPS**](../configuring-metabase/settings.md#redirect-to-https) is off.                                                                                                       |
+| People should sign in with SSO                  | None of SAML, OIDC, or JWT [authentication](../people-and-groups/start.md#sso-for-metabase-pro-and-enterprise-plans) is on.                                                                  |
+| Users should be provisioned with SCIM           | [SCIM user provisioning](../people-and-groups/user-provisioning.md) is off. Shown only if your plan includes SCIM.                                                                           |
+| Two-factor authentication should be required    | [Two-factor authentication](../people-and-groups/two-factor-authentication.md) isn't required. Shown only if your plan includes two-factor authentication, and password or LDAP login is on. |
+| All Users should have limited permissions       | The [All Users group](../people-and-groups/managing.md#special-default-groups) has [Curate access](../permissions/collections.md#curate-access) to Our analytics, or can query any database. |
+| Metabase version should be supported            | Your Metabase version has reached end of life.                                                                                                                                               |
+
+### Fix a failing health check
+
+1. Go to _Admin > Security > Health checks_.
+2. Under **Failing**, find the check, and read **How to fix**. Checks with a **Requires a restart** badge, like the ones for environment variables, pass only after you restart Metabase with the fix.
+3. Optional: Click **Show details** to see what Metabase found. For the All Users check, each item has an **Open permissions** button that takes you to the permissions to change.
+4. Click **Open settings** to go to the setting that fixes the check, or **Read the docs** for more about the practice. Not every check has both buttons.
+5. After you change a setting in Metabase, click **Refresh**. If the fix worked, the check moves to **Passed**.
 
 ## See security issues affecting your instance
 
