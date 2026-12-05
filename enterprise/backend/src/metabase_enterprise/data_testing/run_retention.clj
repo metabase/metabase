@@ -1,6 +1,5 @@
 (ns metabase-enterprise.data-testing.run-retention
-  "Prunes the history of test runs and suite runs. Stored results have a retention setting of their own, shorter by
-  default, since they are most of a row's size."
+  "Prunes test and suite run history and clears expired test results."
   (:require
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.schedule.cron :as cron]
@@ -28,8 +27,7 @@
     (t/minus (t/offset-date-time) (t/days retention-days))))
 
 (mu/defn- in-batches! :- :int
-  "Call `handle-batch!` on each set of ids `batch-ids` returns, until one is empty or equals the one before, which
-  means `handle-batch!` changed nothing. Returns the sum of what `handle-batch!` returned."
+  "Return the total number of rows handled. Stop when `batch-ids` returns no ids or repeats the previous set."
   [batch-ids     :- [:=> [:cat] [:maybe [:set ms/PositiveInt]]]
    handle-batch! :- [:=> [:cat [:sequential ms/PositiveInt]] :int]]
   (loop [total 0, previous nil]
@@ -64,11 +62,8 @@
      0)))
 
 (mu/defn delete-expired-suite-runs! :- :int
-  "Delete every finished suite run that started before `run-cutoff`, and return how many were deleted. `run-cutoff`
-  defaults to [[retention-cutoff]]; nil deletes nothing.
-
-  A suite run starts no later than the runs it names. Called before [[delete-expired-runs!]] with the same
-  `run-cutoff`, this leaves no finished suite run naming a deleted run."
+  "Delete finished suite runs that started before `run-cutoff` and return how many were deleted.
+  The cutoff defaults to [[retention-cutoff]]. A nil cutoff disables deletion."
   ([]
    (delete-expired-suite-runs! (retention-cutoff)))
   ([run-cutoff :- [:maybe ms/TemporalInstant]]
@@ -78,14 +73,12 @@
      0)))
 
 (task/defjob PruneTestRuns
-  "Delete the test runs and suite runs older than `data-test-run-retention-days`, and clear the stored results of runs
-  older than `data-test-run-result-retention-days`. A failed step does not stop the others, except that no test run is
-  deleted when deleting suite runs failed: a kept suite run names its runs in JSON, which the run delete cannot read."
+  "Prune suite and test run history. Clear expired results even if pruning history fails."
   {:saved-class    "metabase_enterprise.data_testing.run_retention.PruneTestRuns"
    :worktree-scope :each}
   [_]
-  ;; one cutoff for both steps, so that no run is deleted that a kept finished suite run names
-  (let [run-cutoff (retention-cutoff)
+  ;; Use one cutoff so it can't advance between deleting a suite run and its member runs.
+  (let [run-cutoff (run-tracking/call-or-log-failure "read the test run retention setting" retention-cutoff)
         suite-runs (run-tracking/call-or-log-failure "delete expired suite runs"
                                                      #(delete-expired-suite-runs! run-cutoff))
         deleted    (if suite-runs

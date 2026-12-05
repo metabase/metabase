@@ -5,6 +5,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
@@ -36,7 +37,7 @@
   (cond
     (string? x)     (u.str/elide x max-stored-string-length)
     (map? x)        (update-vals x shortened)
-    (sequential? x) (mapv shortened x)
+    (sequential? x) (map shortened x)
     :else           x))
 
 (defn- without-rows
@@ -50,36 +51,24 @@
                               [:extra-rows :missing-rows :sample :cell-mismatches])
                 (contains? expectation :truncated) (update :truncated + dropped))))]
     (cond-> result
-      (:expectations result) (update :expectations #(mapv drop-rows %)))))
+      (:expectations result) (update :expectations #(map drop-rows %)))))
 
-(defn- text-length
-  "The characters in the strings of `x`, string map keys included. Every other value counts 0."
-  [x]
-  (cond
-    (string? x)     (count x)
-    (map? x)        (reduce-kv (fn [n k v] (+ n (text-length k) (text-length v))) 0 x)
-    (sequential? x) (transduce (map text-length) + 0 x)
-    :else           0))
-
-(defn- json-within-limit
-  "The JSON of `x` if it fits [[max-stored-result-length]], else nil. The JSON is never shorter than the text of `x`, so
-  an `x` whose text alone exceeds the limit is rejected without being serialized."
-  [x]
-  (when (<= (text-length x) max-stored-result-length)
-    (let [json (mi/json-in x)]
-      (when (<= (count json) max-stored-result-length)
-        json))))
+(defn- json-within-limit [result]
+  (let [result (shortened result)]
+    (if (string? result)
+      ;; mi/json-in accepts a string as already encoded.
+      (when (<= (count result) max-stored-result-length) result)
+      (json/encode-bounded result max-stored-result-length))))
 
 (defn- result-in
   "The JSON to store for `result`: with long strings cut, without its rows if still too large, and nil if that is too
   large as well."
   [result]
-  (let [result (shortened result)]
-    (or (json-within-limit result)
-        (if-let [json (json-within-limit (without-rows result))]
-          (do (log/warn "Storing the result of a test run without its rows, which are too large")
-              json)
-          (log/warn "Not storing the result of a test run, which is too large")))))
+  (or (json-within-limit result)
+      (if-let [json (json-within-limit (without-rows result))]
+        (do (log/warn "Data test result exceeded the storage limit. Omitted rows.")
+            json)
+        (log/warn "Data test result exceeded the storage limit without rows. Omitted result."))))
 
 (def ^:private decode-result
   (:out (mi/transform-json-with-schema "data_test_run.result" ::data-testing.schema/stored-run-result)))
@@ -130,7 +119,7 @@
   (data-testing.db/finish-started-test-run! run-id status result))
 
 (mu/defn clear-results-of-runs! :- :int
-  "Set the stored result of the DataTestRuns with `ids` to nil, and return how many rows matched."
+  "Clear the stored results of the DataTestRuns with `ids` and return how many results were cleared."
   [ids :- [:sequential ms/PositiveInt]]
   (if (seq ids)
     ;; not `app-db/update-batched!`, which reads every row first, results included

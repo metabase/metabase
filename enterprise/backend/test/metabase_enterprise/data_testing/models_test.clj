@@ -377,23 +377,14 @@
         (count-for 1)
         (is (= (count-for 2) (count-for 6)))))))
 
-(deftest result-too-large-without-its-rows-is-not-serialized-whole-test
-  (let [limit   @#'data-testing.models.data-test-run/max-stored-result-length
-        columns (mapv (fn [n] {:name (format "C%0100d" n) :database_type "VARCHAR"}) (range 12000))
+(deftest result-too-large-without-rows-test
+  (let [column  {:name (apply str (repeat 1000 "X")) :database_type "VARCHAR"}
+        columns (concat (repeat 1200 column) (lazy-seq (throw (AssertionError. "read past storage limit"))))
         result  {:status       :failed
                  :expectations [{:name "none" :type :empty :status :failed :columns columns :sample [] :truncated 0}]
-                 :tables       {"mb_test_1" "PEOPLE"}}
-        lengths (atom [])
-        json-in (mt/original-fn #'mi/json-in)]
-    (mt/with-dynamic-fn-redefs [mi/json-in (fn [x]
-                                             (let [json (json-in x)]
-                                               (swap! lengths conj (count json))
-                                               json))]
-      (mt/with-temp [:model/DataTestRun {run-id :id} {:status :failed :result result}]
-        (is (nil? (t2/select-one-fn :result [:model/DataTestRun :result] :id run-id)))
-        (testing "a result too large in its columns is never serialized whole"
-          (is (= []
-                 (filterv #(> % limit) @lengths))))))))
+                 :tables       {}}]
+    (mt/with-temp [:model/DataTestRun {run-id :id} {:status :failed :result result}]
+      (is (nil? (t2/select-one-fn :result :data_test_run :id run-id))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
   (mt/with-temp [:model/Transform {transform-id :id} {}]

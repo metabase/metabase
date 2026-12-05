@@ -78,14 +78,16 @@
                                                                    (update filters :test-ids conj Integer/MAX_VALUE)
                                                                    10 0))
                                   "the newest run of each test" #(data-testing.db/latest-test-runs :transform #{test-id})
-                                  "one run"                    #(data-testing.db/test-run run-id)}]
+                                  "one run"                    #(data-testing.db/test-run run-id)
+                                  "detail without the result"  #(data-testing.db/test-run-detail
+                                                                 :transform test-id run-id false)}]
         (testing description
           (let [selects (run-selects read)]
             (is (seq selects))
             (is (every? #(not (re-find #"(?i)\bresult\b|\*" %)) selects))))))
     (testing "the read of a run with its result does select it"
-      (is (some #(re-find #"\*" %)
-                (run-selects #(data-testing.db/test-run-with-result :transform test-id run-id)))))))
+      (is (some #(re-find #"(?i)\bresult\b" %)
+                (run-selects #(data-testing.db/test-run-detail :transform test-id run-id true)))))))
 
 (defn- selected-columns
   "The select list of the outermost SELECT of `sql`."

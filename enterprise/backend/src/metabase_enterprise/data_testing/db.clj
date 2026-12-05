@@ -265,7 +265,7 @@
                                   :offset   offset}))
 
 (mu/defn expired-suite-run-ids :- [:maybe [:set ms/PositiveInt]]
-  "The ids of at most `limit` finished TestSuiteRuns that started before `cutoff`, or nil."
+  "Up to `limit` ids of finished suite runs that started before `cutoff`, or nil if none qualify."
   [cutoff :- ms/TemporalInstant
    limit  :- ms/PositiveInt]
   (t2/select-pks-set [:model/TestSuiteRun :id]
@@ -401,16 +401,16 @@
   [run-id :- ms/PositiveInt]
   (t2/select-one run-without-result :id run-id))
 
-(mu/defn test-run-with-result :- [:maybe [:merge
-                                          ::data-testing.schema/data-test-run
-                                          [:map {:closed true}
-                                           [:result [:maybe ::data-testing.schema/stored-run-result]]]]]
-  "The DataTestRun with `run-id` and its stored result, or nil unless it is a run of the `test-type` test `test-id` that
-  started no earlier than the test was created."
-  [test-type :- ::data-testing.schema/test-type
-   test-id   :- ms/PositiveInt
-   run-id    :- ms/PositiveInt]
-  (t2/select-one [:model/DataTestRun :*]
+(mu/defn test-run-detail :- [:maybe [:merge
+                                     ::data-testing.schema/data-test-run
+                                     [:map {:closed true}
+                                      [:result {:optional true} [:maybe ::data-testing.schema/stored-run-result]]]]]
+  "The run if it belongs to this test and started no earlier than the test was created. Include its result when requested."
+  [test-type       :- ::data-testing.schema/test-type
+   test-id         :- ms/PositiveInt
+   run-id          :- ms/PositiveInt
+   include-result? :- :boolean]
+  (t2/select-one (cond-> run-without-result include-result? (conj :result))
                  {:where [:and
                           [:= (run-col :id) run-id]
                           (runs-of-tests-clause test-type #{test-id})]}))
@@ -424,7 +424,7 @@
              (app-db/select-partitions (:test-ids filters))))
 
 (defn- newer-run-exists-clause
-  "Holds for a DataTestRun when a later run of its test exists, ordered by start time and then id."
+  "A run is newer if it started later, or if it started at the same time and has a larger id."
   []
   [:exists ^:allow-subquery {:select [1]
                              :from   [[(t2/table-name :model/DataTestRun) :newer]]
@@ -468,7 +468,7 @@
               {:status status :end_time [:now] :result result}))
 
 (mu/defn test-run-ids-with-result-before :- [:maybe [:set ms/PositiveInt]]
-  "The ids of at most `limit` DataTestRuns that started before `cutoff` and have a stored result, or nil."
+  "Up to `limit` ids of runs with stored results that started before `cutoff`, or nil if none qualify."
   [cutoff :- ms/TemporalInstant
    limit  :- ms/PositiveInt]
   (t2/select-pks-set [:model/DataTestRun :id]
@@ -478,10 +478,10 @@
                       :limit limit}))
 
 (mu/defn clear-test-run-results! :- :int
-  "Set the stored result of the DataTestRuns with `run-ids` to nil, and return how many rows matched."
+  "Clear the stored results of runs with `run-ids` and return how many results were cleared."
   [run-ids :- [:sequential {:min 1} ms/PositiveInt]]
   (app-db/sum-batched app-db/update-partition-size
-                      #(t2/update! :model/DataTestRun :id [:in %] {:result nil})
+                      #(t2/update! :model/DataTestRun :id [:in %] :result [:not= nil] {:result nil})
                       run-ids))
 
 (mu/defn delete-test-runs! :- :int
@@ -495,7 +495,7 @@
   (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TestSuiteRun :id [:in %]) suite-run-ids))
 
 (mu/defn- test-of-run-gone-clause :- vector?
-  "Holds for a DataTestRun that names no test, or whose test no longer exists."
+  "Matches a run with no test id, or one whose test type is known and whose test no longer exists."
   []
   (into [:or [:= (run-col :test_id) nil]]
         (for [test-type (mc/children (mr/resolve-schema ::data-testing.schema/test-type))]
@@ -504,8 +504,8 @@
            [:not (test-of-run-exists-clause test-type)]])))
 
 (mu/defn expired-test-run-ids :- [:maybe [:set ms/PositiveInt]]
-  "The ids of at most `limit` finished DataTestRuns that started before `cutoff`, except the newest run of each test
-  that still exists, or nil."
+  "Up to `limit` ids of finished runs that started before `cutoff`, or nil if none qualify. The latest run of each test
+  is kept unless its test is known to be gone."
   [cutoff :- ms/TemporalInstant
    limit  :- ms/PositiveInt]
   (t2/select-pks-set [:model/DataTestRun :id]

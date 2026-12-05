@@ -48,10 +48,8 @@
      run)))
 
 (defn finish-run!
-  "Finish `run-id` with `status` and `result` if it is still started, then release this process's ownership. A `result`
-  that is not a stored run result, or that cannot be written, is dropped and the run finishes without it.
-
-  The status guard prevents a late completion from overwriting a timeout assigned by the cluster reaper."
+  "Finish a still-started run with its status and available result. Release this process's ownership even if the
+  write fails."
   ([run-id status]
    (finish-run! run-id status nil))
   ([run-id status result]

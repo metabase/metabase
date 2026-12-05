@@ -107,7 +107,7 @@
         model                                             (:model (data-testing.test-type/spec test-type))]
     (api/check-404 (and model test-id))
     (let [readable? (can-read-result? run (api/read-check model test-id))]
-      (-> (api/check-404 (data-testing.db/test-run-with-result test-type test-id id))
+      (-> (api/check-404 (data-testing.db/test-run-detail test-type test-id id readable?))
           (t2/hydrate :initiated_by_user)
           (cond-> (not readable?) (assoc :result nil))
           (assoc :can_read_result readable?)))))

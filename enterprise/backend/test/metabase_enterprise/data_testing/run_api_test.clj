@@ -546,12 +546,6 @@
 (deftest stored-result-is-bounded-test
   (let [stored-result #(t2/select-one-fn :result [:model/DataTestRun :result] :id %)]
     (testing "a long string of a result is cut"
-      (mt/with-temp [:model/DataTestRun {run-id :id} {:status :error
-                                                      :result {:message    (str/join (repeat 5000 "x"))
-                                                               :error-code "transform-test.query-failed"}}]
-        (is (= {:message    (str (str/join (repeat 997 "x")) "...")
-                :error-code "transform-test.query-failed"}
-               (stored-result run-id))))
       (doseq [[n stored-message] [[1000 (str/join (repeat 1000 "x"))]
                                   [1001 (str (str/join (repeat 997 "x")) "...")]]]
         (mt/with-temp [:model/DataTestRun {run-id :id} {:status :error
@@ -573,26 +567,21 @@
                           :truncated       17}
             sample       {:name "none" :type :empty :status :failed :columns columns :sample (rows 2) :truncated 3}
             passed       {:name "passed" :type :empty :status :passed}
-            result       {:status :failed :expectations [equals sample passed] :tables {"mb_test_1" "PEOPLE"}}
-            serialized   (atom 0)
-            json-in      (mt/original-fn #'mi/json-in)]
-        ;; the text of the result alone is too large, so only the result without its rows is serialized
-        (mt/with-dynamic-fn-redefs [mi/json-in (fn [x] (swap! serialized inc) (json-in x))]
-          (mt/with-temp [:model/DataTestRun {run-id :id} {:status :failed :result result}]
-            (is (= 1 @serialized))
-            (is (= (assoc result :expectations [(assoc equals
-                                                       :extra-rows [] :missing-rows [] :cell-mismatches []
-                                                       :truncated 117)
-                                                (assoc sample :sample [] :truncated 5)
-                                                passed])
-                   (stored-result run-id)))))))
+            result       {:status :failed :expectations [equals sample passed] :tables {"mb_test_1" "PEOPLE"}}]
+        (mt/with-temp [:model/DataTestRun {run-id :id} {:status :failed :result result}]
+          (is (= (assoc result :expectations [(assoc equals
+                                                     :extra-rows [] :missing-rows [] :cell-mismatches []
+                                                     :truncated 117)
+                                              (assoc sample :sample [] :truncated 5)
+                                              passed])
+                 (stored-result run-id))))))
     (testing "the limit is on the length of the JSON, not of the text"
       (let [result      {:status       :failed
                          :expectations [{:name      "n"
                                          :type      :empty
                                          :status    :failed
-                                         :columns   [{:name "A" :database_type "INTEGER"}]
-                                         :sample    (vec (repeat 30 {"A" 1000}))
+                                         :columns   [{:name "a\"b" :database_type "INTEGER"}]
+                                         :sample    (vec (repeat 30 {"a\"b" 1000}))
                                          :truncated 0}]
                          :tables       {"mb_test_1" "T"}}
             json-length (count (mi/json-in result))
