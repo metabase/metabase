@@ -169,7 +169,8 @@
                                    (filterv #(= [:card card-id] ((juxt :entity_type :entity_id) %))
                                             (apply pending-statuses args)))
                 read-together    (fn [& args]
-                                   (let [missing (filterv #{["card" card-id]} (apply missing-statuses args))]
+                                   (let [missing (filterv #{{:entity_type "card" :entity_id card-id}}
+                                                          (apply missing-statuses args))]
                                      (when (and (seq missing) (pos? (.getCount both-read)))
                                        (.countDown both-read)
                                        (.await both-read 30 TimeUnit/SECONDS)

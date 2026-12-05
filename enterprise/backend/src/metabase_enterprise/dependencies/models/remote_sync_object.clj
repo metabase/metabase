@@ -54,12 +54,13 @@
   "Delete the RemoteSyncObjects of the rows of `models` that are deleted or no longer synced, and those of the rows of
   other models."
   [models :- [:sequential :keyword]]
-  (dependencies.db/delete-removed-remote-sync-objects! models))
+  (dependencies.db/delete-statuses! :model/RemoteSyncObject (dependencies.db/removed-remote-sync-objects models))
+  nil)
 
 (mu/defn add-missing-remote-sync-objects! :- :nil
   "Insert a RemoteSyncObject counting one write for each row of `models` that remote sync syncs without one."
   [models :- [:sequential :keyword]]
-  (dependencies.db/add-missing-remote-sync-objects! models))
+  (dependencies.db/insert-statuses! :model/RemoteSyncObject {} (dependencies.db/missing-remote-sync-objects models)))
 
 (mu/defn mark-remote-sync-objects-stale!
   "Mark the RemoteSyncObjects of the rows `model->ids` stale, so the job exports them again."

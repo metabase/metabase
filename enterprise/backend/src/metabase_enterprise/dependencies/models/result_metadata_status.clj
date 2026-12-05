@@ -33,12 +33,15 @@
   "Delete the ResultMetadataStatuses of the Cards that are deleted, native or created by Metabase itself, and the ones
   of other types the job would take."
   []
-  (dependencies.db/delete-removed-result-metadata-statuses! current-result-metadata-version))
+  (dependencies.db/delete-statuses! :model/ResultMetadataStatus
+                                    (dependencies.db/removed-result-metadata-statuses current-result-metadata-version))
+  nil)
 
 (mu/defn add-missing-result-metadata-statuses! :- :nil
   "Insert a ResultMetadataStatus counting one write for each MBQL card Metabase did not create itself without one."
   []
-  (dependencies.db/add-missing-result-metadata-statuses!))
+  (dependencies.db/insert-statuses! :model/ResultMetadataStatus {:analysis_version 0}
+                                    (dependencies.db/missing-result-metadata-statuses)))
 
 (mu/defn mark-result-metadata-statuses-stale!
   "Mark the ResultMetadataStatuses of the entities `type->ids` stale, so the result metadata job re-derives them."

@@ -116,15 +116,9 @@
   [entity-type :- ::deps.dependency-types/dependency-types
    statuses    :- [:sequential ::dependencies.schema/pending-status]
    opts        :- ::dependencies.schema/job-opts]
-  (let [stale                 (into {} (map (juxt :entity_id :stale)) statuses)
-        [entities unreadable] (dependencies.db/readable-entities
-                               #(dependencies.db/entities entity-type %)
-                               (set (keys stale))
-                               (fn [entity-id e]
-                                 (log/errorf "Reading %s %s failed: %s" (name entity-type) entity-id (ex-message e))
-                                 (record-failed-finding! entity-type entity-id e)
-                                 (record-analysis-failure! entity-type entity-id)))
-        analyses              (into {}
+  (let [stale    (into {} (map (juxt :entity_id :stale)) statuses)
+        entities (dependencies.db/entities entity-type (set (keys stale)))
+        analyses (into {}
                        (task.util/keep-in-parallel
                         (:threads opts 1)
                         (fn [entity]
@@ -146,7 +140,7 @@
               (store-analyses-and-clear! entity-type stale {id analysis})
               (catch Throwable e
                 (handle-analysis-failure! entity-type id e)))))))
-    (+ (count entities) unreadable)))
+    (count entities)))
 
 (mu/defn analyze-batch! :- nat-int?
   "Analyze up to `batch-size` analyzable entities whose AnalysisFindingStatus counts a write or is outdated, clearing

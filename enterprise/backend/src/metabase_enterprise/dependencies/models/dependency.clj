@@ -47,7 +47,7 @@
 (mr/def ::entity-with-id
   "Any map with an optional `:id`, whatever else it holds."
   [:map {:description "a Toucan, metadata, or user-supplied entity"}
-   [:id {:optional true} [:maybe ::deps.dependency-types/entity-id]]])
+   [:id {:optional true} [:maybe ms/PositiveInt]]])
 
 (def ^:private EntitiesMap
   "Entities as `{entity-type [entity-or-id]}`, nil for none of a type: each one an entity ID, or a map whose `:id` is
@@ -56,8 +56,8 @@
    ::deps.dependency-types/dependency-types
    [:maybe
     [:or
-     [:sequential [:or ::deps.dependency-types/entity-id ::entity-with-id]]
-     [:set [:or ::deps.dependency-types/entity-id ::entity-with-id]]]]])
+     [:sequential [:or ms/PositiveInt ::entity-with-id]]
+     [:set [:or ms/PositiveInt ::entity-with-id]]]]])
 
 (def ^:private UncheckedEntityId
   "A dependency entity ID as a caller gives it, which [[ensure-entity-id]] checks."
@@ -240,7 +240,7 @@
      (->> (graph/transitive graph starters) ; This returns a flat list.
           group-nodes))))
 
-(mu/defn- ensure-entity-id :- ::deps.dependency-types/entity-id
+(mu/defn- ensure-entity-id :- ms/PositiveInt
   "`id`, throwing a 400 when it is not a positive integer."
   [id :- UncheckedEntityId]
   (when-not (pos-int? id)
@@ -306,6 +306,11 @@
    entity-id            :- ms/PositiveInt
    dependencies-by-type :- DependenciesByType]
   (replace-dependencies-for-entities! entity-type {entity-id dependencies-by-type}))
+
+(mu/defn delete-dependencies-for-entities! :- ms/IntGreaterThanOrEqualToZero
+  "Delete the Dependencies from `entities`, returning the number deleted."
+  [entities :- [:sequential ::dependencies.schema/status-entity]]
+  (dependencies.db/delete-dependencies-for-entities! entities))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

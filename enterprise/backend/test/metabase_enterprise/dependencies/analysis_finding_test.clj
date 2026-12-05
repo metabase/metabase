@@ -224,31 +224,6 @@
 (defn- finding [card-id]
   (t2/select-one :model/AnalysisFinding :entity_type :card :entity_id card-id))
 
-(deftest ^:synchronized unreadable-entity-fails-alone-in-analysis-batch-test
-  (testing "a card the analysis job cannot read gets a failed finding and one counted failure, and the rest of its batch
-           is analyzed"
-    (backfill-all-entity-analyses!)
-    (let [mp       (mt/metadata-provider)
-          products (lib.metadata/table mp (mt/id :products))]
-      (mt/with-premium-features #{:dependencies}
-        (mt/with-model-cleanup [:model/AnalysisFindingError]
-          (mt/with-temp [:model/Card {bad-id :id}  {:dataset_query (lib/query mp products)}
-                         :model/Card {good-id :id} {:dataset_query (lib/query mp products)}]
-            (deps.test/synchronously-run-dependency-job!)
-            (let [entities (mt/original-fn #'dependencies.db/entities)]
-              (mt/with-dynamic-fn-redefs [dependencies.db/entities
-                                          (fn [entity-type ids]
-                                            (when (and (= :card entity-type) (contains? ids bad-id))
-                                              (throw (ex-info "Unreadable row" {})))
-                                            (entities entity-type ids))]
-                (analyze-batch!)))
-            (is (=? {:result false} (finding bad-id)))
-            (is (=? [{:error_type :validation-exception-error :error_detail "Unreadable row"}]
-                    (models.analysis-finding-error/errors-for-entity :card bad-id)))
-            (is (=? {:fail_count 1} (status :card bad-id)))
-            (is (=? {:result true} (finding good-id)))
-            (is (not (deps.test/analysis-finding-pending? :card good-id)))))))))
-
 (deftest ^:synchronized analysis-error-records-failed-finding-and-rethrows-test
   (testing "an Error thrown by an entity's analysis records its failed finding and is rethrown"
     (backfill-all-entity-analyses!)

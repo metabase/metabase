@@ -170,13 +170,6 @@
   (when-not (instance? Exception e)
     (throw e)))
 
-(mu/defn- handle-unreadable! :- :nil
-  "Count the failure `e` to read the Card `card-id`."
-  [card-id :- ::lib.schema.id/card
-   e       :- (ms/InstanceOfClass Exception)]
-  (log/warnf "Failed to read card %s: %s" card-id (ex-message e))
-  (record-failure! card-id))
-
 (mu/defn sync-statuses! :- :nil
   "Delete the ResultMetadataStatuses of the cards the job no longer re-derives, and insert one for each card it
   re-derives without one."
@@ -196,11 +189,9 @@
         ;; a card's query keeps the metadata provider it was read with, so the read shares the batch's cache too
         [found derived] (if (seq statuses)
                           (lib-be/with-metadata-provider-cache
-                            (let [[read unreadable] (dependencies.db/readable-entities cards-with-states
-                                                                                       (set (map :entity_id statuses))
-                                                                                       handle-unreadable!)
-                                  cards             (filterv (comp :card second) read)]
-                              [(+ (count cards) unreadable)
+                            (let [cards (filterv (comp :card second)
+                                                 (cards-with-states (set (map :entity_id statuses))))]
+                              [(count cards)
                                (into {}
                                      (task.util/keep-in-parallel
                                       (:threads opts 1)

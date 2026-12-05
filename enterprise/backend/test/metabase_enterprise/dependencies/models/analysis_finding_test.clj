@@ -4,6 +4,7 @@
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
    [metabase-enterprise.dependencies.models.analysis-finding-error :as models.analysis-finding-error]
+   [metabase-enterprise.dependencies.models.analysis-finding-status :as models.analysis-finding-status]
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase.app-db.core :as mdb]
@@ -39,7 +40,7 @@
               (deps.test/record-status-processed! :model/AnalysisFindingStatus :card card-id version))
             (deps.test/record-status-processed! :model/AnalysisFindingStatus :card outdated (dec version))
             (dependencies.db/mark-analysis-finding-statuses-stale! {:card #{changed}})
-            (dependencies.db/add-missing-analysis-finding-statuses! [:card])
+            (models.analysis-finding-status/add-missing-analysis-finding-statuses! [:card])
             (is (= 1 (t2/select-one-fn :stale :model/AnalysisFindingStatus :entity_type :card :entity_id unanalyzed)))
             (is (= [{:entity_type :card :entity_id changed :stale 1}
                     {:entity_type :card :entity_id unanalyzed :stale 1}

@@ -477,18 +477,6 @@
                    (card-results report card)))
             (is (= ["missing-table-alias"] (map :ruleId (card-results report broken-card)))))))))))
 
-(deftest ^:synchronized unreadable-entity-fails-test
-  (testing "POST /api/ee/lint reports an entity whose stored row cannot be read, without failing the request"
-    (do-with-plain-native-card!
-     (fn [card]
-       (t2/update! (t2/table-name :model/Card) :id (:id card) {:parameters "[5]"})
-       (try
-         (let [report (lint-report)]
-           (is (= "failed" (:status report)))
-           (is (= ["validation-exception-error"] (map :ruleId (card-results report card)))))
-         (finally
-           (t2/update! (t2/table-name :model/Card) :id (:id card) {:parameters "[]"})))))))
-
 ;;; ------------------------------------------- Content with no tests -------------------------------------------
 
 (defn- warned-entity-ids

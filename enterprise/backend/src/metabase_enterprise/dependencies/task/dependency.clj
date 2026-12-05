@@ -133,9 +133,7 @@
   (lib-be/with-metadata-provider-cache
     (let [type-name (name entity-type)
           stale     (into {} (map (juxt :entity_id :stale)) statuses)
-          [entities unreadable] (dependencies.db/readable-entities #(hydrated-entities entity-type %)
-                                                                   (set (keys stale))
-                                                                   #(record-failure! entity-type %1 %2))]
+          entities  (hydrated-entities entity-type (set (keys stale)))]
       (log/debugf "Processing a batch of %s %s(s)..." (count entities) type-name)
       (let [computed (task.util/keep-in-parallel
                       (:threads opts 1)
@@ -158,7 +156,7 @@
                   (store-and-clear! entity-type stale [pair])
                   (catch Throwable e
                     (handle-failure! entity-type (:id (first pair)) e))))))))
-      (+ (count entities) unreadable))))
+      (count entities))))
 
 (mu/defn- sync-statuses! :- :nil
   "Delete the DependencyStatuses of deleted entities, with the Dependencies from them, and insert one for each entity

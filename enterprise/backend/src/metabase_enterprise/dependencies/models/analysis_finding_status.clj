@@ -26,12 +26,15 @@
   would take, which count a write or record an analysis below `current-version`."
   [entity-types    :- [:sequential ::deps.dependency-types/dependency-types]
    current-version :- ms/PositiveInt]
-  (dependencies.db/delete-removed-analysis-finding-statuses! entity-types current-version))
+  (dependencies.db/delete-statuses! :model/AnalysisFindingStatus
+                                    (dependencies.db/removed-analysis-finding-statuses entity-types current-version))
+  nil)
 
 (mu/defn add-missing-analysis-finding-statuses! :- :nil
   "Insert an AnalysisFindingStatus counting one write for each entity of `entity-types` without one."
   [entity-types :- [:sequential ::deps.dependency-types/dependency-types]]
-  (dependencies.db/add-missing-analysis-finding-statuses! entity-types))
+  (dependencies.db/insert-statuses! :model/AnalysisFindingStatus {:analysis_version 0}
+                                    (dependencies.db/missing-analysis-finding-statuses entity-types)))
 
 (mu/defn mark-analysis-finding-statuses-stale!
   "Mark the AnalysisFindingStatuses of the entities `type->ids` stale, so the analysis job analyzes them again."
