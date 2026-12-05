@@ -903,6 +903,7 @@
   [entity-type     :- ::deps.dependency-types/dependency-types
    current-version :- ms/PositiveInt]
   (boolean (or (seq (pending-statuses :model/DependencyStatus entity-type :written current-version 1 {}))
+               (seq (pending-statuses :model/DependencyStatus entity-type :written-outdated current-version 1 {}))
                (seq (pending-statuses :model/DependencyStatus entity-type :outdated current-version 1 {}))
                (seq (entity-ids-without-status :model/DependencyStatus entity-type 1 {})))))
 

@@ -428,6 +428,22 @@
         (is (false? (deps.dependency-status/has-pending-entities?))
             "Expected no pending work once the card has been processed")))))
 
+(deftest ^:synchronized has-pending-entities?-counts-written-outdated-status-test
+  (testing "a status that counts a write and records an older version of the dependency logic is pending work"
+    (backfill-all-existing-entities!)
+    (mt/with-premium-features #{}
+      (let [mp     (mt/metadata-provider)
+            orders (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
+        (mt/with-temp [:model/Card {card-id :id} {:dataset_query orders}]
+          (backfill-dependencies-single-trigger!)
+          (assert-processed :card card-id)
+          (is (false? (deps.dependency-status/has-pending-entities?)))
+          (t2/update! :model/DependencyStatus :entity_type :card :entity_id card-id {:stale 1 :analysis_version 0})
+          (is (true? (deps.dependency-status/has-pending-entities?)))
+          (backfill-dependencies-single-trigger!)
+          (assert-processed :card card-id)
+          (is (false? (deps.dependency-status/has-pending-entities?))))))))
+
 (deftest ^:synchronized batch-size-zero-disables-job-test
   (testing "a batch size that isn't positive keeps the job from being scheduled by writes or at startup"
     (let [scheduled    (atom [])
