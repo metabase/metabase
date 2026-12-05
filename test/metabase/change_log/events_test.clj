@@ -438,6 +438,7 @@
     :model/OAuthRefreshToken
     :model/OsiAiContext
     :model/ParameterCard
+    :model/PermissionPreviewSession
     :model/Permissions
     :model/PermissionsRevision
     :model/PersistedInfo
@@ -481,6 +482,7 @@
     :model/TableUserSettings
     :model/TaskHistory
     :model/TaskRun
+    :model/TestFixture
     :model/TestSuite
     :model/TestSuiteMember
     :model/TestSuiteRun

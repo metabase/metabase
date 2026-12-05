@@ -182,6 +182,36 @@
   [suites :- [:sequential {:min 1} ::data-testing.schema/test-suite.create]]
   (app-db/insert-returning-instances! :model/TestSuite suites))
 
+(mu/defn test-fixtures :- [:sequential :map]
+  "Every TestFixture, in name order, as rows of the table."
+  []
+  (t2/select :model/TestFixture {:order-by [[:name :asc] [:id :asc]]}))
+
+(mu/defn test-fixture :- [:maybe :map]
+  "The TestFixture with `id`, as a row of the table, or nil."
+  [id :- ms/PositiveInt]
+  (t2/select-one :model/TestFixture :id id))
+
+(mu/defn test-fixture-ids-named :- [:sequential ms/PositiveInt]
+  "The ids of the TestFixtures named `fixture-name`."
+  [fixture-name :- :string]
+  ;; `t2/select-pks-vec` returns nil, not [], when nothing matches.
+  (vec (t2/select-pks-vec :model/TestFixture :name fixture-name)))
+
+(mu/defn test-fixtures-by-entity-ids :- [:sequential :map]
+  "The TestFixtures with `entity-ids`, as rows of the table: whole rows, or only the `columns` given."
+  ([entity-ids :- [:sequential :string]]
+   (test-fixtures-by-entity-ids entity-ids nil))
+  ([entity-ids :- [:sequential :string]
+    columns    :- [:maybe [:sequential :keyword]]]
+   (let [model (if columns (into [:model/TestFixture] columns) :model/TestFixture)]
+     (app-db/select-batched #(t2/select model :entity_id [:in %]) entity-ids))))
+
+(mu/defn synced-test-fixture-items :- [:sequential ::data-testing.schema/test-fixture.synced-item]
+  "The TestFixtures with `ids`, as remote sync lists them."
+  [ids :- [:sequential pos-int?]]
+  (app-db/select-batched #(t2/select [:model/TestFixture :id :name] :id [:in %]) ids))
+
 (mu/defn test-suites-by-ids :- [:sequential ::data-testing.schema/test-suite]
   "The TestSuites with `ids`."
   [ids :- [:sequential {:min 1} ms/PositiveInt]]
@@ -303,6 +333,18 @@
    subject-column :- :keyword
    subject-ids    :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select-pks-vec model subject-column [:in %]) subject-ids))
+
+(mu/defn saved-tests-with-inputs-containing :- [:sequential [:map
+                                                             [:id ms/PositiveInt]
+                                                             [:name :string]
+                                                             [:inputs ::data-testing.schema/inputs]]]
+  "Each saved test of `model` whose stored inputs contain the text `text`, and possibly more: a `_` in `text` matches
+  any one character, and on an app DB whose collation ignores case, a letter also matches the same letter in the
+  other case."
+  [model :- saved-test-model
+   text  :- :string]
+  ;; A `:where` map, since Toucan would read a `:inputs` key-value condition's value as inputs to encode.
+  (t2/select model {:where [:like :inputs (str "%" text "%")]}))
 
 (mu/defn delete-suite-members-of-tests! :- :nil
   "Remove the `test-type` tests with `entity-ids` from every TestSuite."

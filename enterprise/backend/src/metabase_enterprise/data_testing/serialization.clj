@@ -2,6 +2,8 @@
   "The SerDes of test suites and of saved tests. A saved test is stored in the directory of the file of the subject it
   tests."
   (:require
+   [metabase-enterprise.data-testing.db :as data-testing.db]
+   [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase.lib.core :as lib]
    [metabase.serialization.core :as serialization]))
 
@@ -125,6 +127,29 @@
   "The Measure each of the MeasureTest `entities` tests."
   [entities]
   (subject-import-dependencies :model/Measure :measure_id entities))
+
+(defn saved-test-export-dependencies
+  "The TestFixtures that each of the saved tests `rows` names in its inputs, by primary key. A fixture that this
+  instance lacks is left out, so it is no dependency."
+  [rows]
+  (let [eid->id (into {}
+                      (map (juxt :entity_id :id))
+                      (data-testing.db/test-fixtures-by-entity-ids
+                       (into [] (comp (mapcat (comp data-testing.fixture/fixture-ids :inputs)) (distinct)) rows)
+                       [:id :entity_id]))]
+    (mapv (fn [{:keys [inputs]}]
+            (into #{}
+                  (keep #(some->> (get eid->id %) (vector :model/TestFixture)))
+                  (data-testing.fixture/fixture-ids inputs)))
+          rows)))
+
+(defn test-fixture-storage-paths
+  "The storage path of each of the TestFixture `entities`: a file in `data_test_fixtures` named after the fixture's
+  name."
+  [entities _ctx]
+  (mapv (fn [fixture]
+          [{:label "data_test_fixtures"} {:label (:name fixture) :key (:entity_id fixture)}])
+        entities))
 
 (defn test-suite-storage-paths
   "The storage path of each of the TestSuite `entities`: a file named after the suite, in `test_suites`."

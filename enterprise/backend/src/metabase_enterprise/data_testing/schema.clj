@@ -87,11 +87,19 @@
     [:rows    [:sequential ::row]]]
    [:fn {:error/fn rows-match-columns-message} rows-match-columns?]])
 
+(mr/def ::fixture-data
+  "Test data from a saved test fixture, named by the fixture's entity id. A run reads the fixture's columns and rows as
+  it reads the same rows written in the test."
+  [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
+   [:format     {:decode/normalize lib.schema.common/normalize-keyword} [:= :fixture]]
+   [:fixture_id ::lib.schema.common/non-blank-string]])
+
 (mr/def ::input
   "An input table of the query under test, replaced with test data."
   [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
            :dispatch         (comp keyword :format)
            :error/fn         (unknown-dispatch :format)}
+   [:fixture [:merge [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case} [:table ::table]] ::fixture-data]]
    [:sql  [:merge [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case} [:table ::table]] ::sql-data]]
    [:rows [:merge [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case} [:table ::table]] ::rows-data]]])
 
@@ -99,6 +107,90 @@
   "Test data for the tables the query under test reads or modifies. Every such table needs one, and an input for
   any other table is refused."
   [:sequential ::input])
+
+(mr/def ::fixture-columns
+  "The columns of a test fixture, each with the type its cells are cast to."
+  [:sequential {:min 1} ::column])
+
+(mr/def ::fixture-row-list
+  "The rows of a test fixture, each keyed by column name."
+  [:sequential ::row])
+
+(def ^:private rows-match
+  "The check that every row carries exactly the declared columns."
+  [:fn {:error/fn rows-match-columns-message} rows-match-columns?])
+
+(mr/def ::fixture-rows
+  "The columns and rows of a test fixture. Every row carries exactly the declared columns."
+  [:and
+   [:map {:closed true, :decode/normalize lib.schema.common/normalize-map-no-kebab-case}
+    [:columns ::fixture-columns]
+    [:rows    ::fixture-row-list]]
+   rows-match])
+
+(def ^:private fixture-format
+  "The format of a test fixture: rows, the only one."
+  [:= {:decode/normalize lib.schema.common/normalize-keyword} :rows])
+
+(mr/def ::test-fixture.update
+  "What an update of a test fixture takes: its `:id` and the keys to change. The write checks the rows against the
+  fixture's declared `:columns` after the update."
+  [:map {:closed true}
+   [:id         ms/PositiveInt]
+   [:name       {:optional true} ::lib.schema.common/non-blank-string]
+   [:format     {:optional true} fixture-format]
+   [:columns    {:optional true} ::fixture-columns]
+   [:rows       {:optional true} ::fixture-row-list]
+   [:creator_id {:optional true} ::lib.schema.id/user]
+   [:entity_id  {:optional true} [:maybe :string]]])
+
+(mr/def ::test-fixture.update-request
+  "What a client sends to update a test fixture: an update without the `:id`, the creator or the entity id. Omitted
+  fields are left unchanged."
+  (-> ::test-fixture.update (mut/dissoc :id) (mut/dissoc :creator_id) (mut/dissoc :entity_id)))
+
+(mr/def ::test-fixture.request
+  "What a client sends to create a test fixture: an update request with its name, columns and rows. Every row carries
+  exactly the declared columns."
+  [:and (mut/required-keys ::test-fixture.update-request [:name :columns :rows]) rows-match])
+
+(mr/def ::test-fixture.create
+  "What creating a test fixture takes: an update without the `:id`, with its name, columns, rows and creator, and the
+  entity id of an import. Every row carries exactly the declared columns."
+  [:and (mut/required-keys (mut/dissoc ::test-fixture.update :id) [:name :columns :rows :creator_id]) rows-match])
+
+(def ^:private fixture-fields
+  "The fields of a saved test fixture that the app DB and serialization share, as `:map` entries. They are schema forms,
+  not schemas, so that `::lib.schema.id/user` resolves in the registry of the schema they go into."
+  [[:entity_id  :string]
+   [:name       ::lib.schema.common/non-blank-string]
+   [:columns    ::fixture-columns]
+   [:rows       ::fixture-row-list]
+   [:creator_id ::lib.schema.id/user]])
+
+(mr/def ::test-fixture
+  "A saved test fixture: rows for one table, which any number of tests use as the data of an input. It names no table;
+  the input that uses it does."
+  (into [:map {:closed true}
+         [:id         ms/PositiveInt]
+         [:format     fixture-format]
+         [:created_at ms/TemporalInstant]
+         [:updated_at ms/TemporalInstant]]
+        fixture-fields))
+
+(mr/def ::test-fixture.synced-item
+  "A test fixture as remote sync lists it."
+  [:map {:closed true}
+   [:id   ms/PositiveInt]
+   [:name :string]])
+
+(mr/def ::external-test-fixture
+  "A TestFixture as serialization writes it. An import's write refuses rows that do not carry exactly the columns."
+  [:schema {:registry lib.schema.id/external-registry}
+   (into [:map {:closed true}
+          [:format      [:enum :rows "rows"]]
+          [:serdes/meta {:optional true} ::models.schema/external-meta]]
+         fixture-fields)])
 
 (mr/def ::expectation.equals
   "A check that the output of the query under test holds exactly the expected rows, over exactly their columns."

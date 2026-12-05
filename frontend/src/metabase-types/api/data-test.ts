@@ -30,11 +30,18 @@ export type DataTestSqlData = {
   sql: string;
 };
 
+export type DataTestFixtureData = {
+  format: "fixture";
+  fixture_id: string;
+};
+
 export type DataTestData = DataTestRowsData | DataTestSqlData;
+
+export type DataTestInputData = DataTestData | DataTestFixtureData;
 
 export type DataTestInput = {
   table: DataTestTable;
-} & DataTestData;
+} & DataTestInputData;
 
 export type DataTestEqualsExpectation = {
   type: "equals";

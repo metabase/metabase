@@ -181,6 +181,7 @@
       :model/SegmentTest
       :model/MeasureTest
       :model/DataTestRun
+      :model/TestFixture
       :model/TestSuite
       :model/TestSuiteMember
       :model/TestSuiteRun

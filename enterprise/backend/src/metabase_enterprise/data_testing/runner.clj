@@ -37,6 +37,7 @@
    [metabase-enterprise.data-testing.expectations.empty]
    [metabase-enterprise.data-testing.expectations.equals]
    [metabase-enterprise.data-testing.expectations.protocol :as expectations.protocol]
+   [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
@@ -397,20 +398,25 @@
   after the subject's query is compiled and before its SQL is parsed or checked, and throws when the current user may
   not go on.
 
-  Throws the run's typed refusals — an archived subject, parameter values that the subject does not take, a `now` on
-  SQL written by hand, a current user whose connection to the database is impersonated, an untestable subject or
-  driver, a subject that modifies tables on a database with no writable connection, SQL that holds a comment form
-  the database reads differently, SQL that will not parse, SQL that holds a statement the parser keeps as text, SQL
-  that names one table under two catalogs, a table reference that cannot be replaced in the SQL's text, a test the
-  validator rejects — so a caller that only wants the answer to \"could this run?\" gets it by asking for the plan
-  and discarding it. Throws a 403 when no current user is bound."
-  [subject-type                                 :- ::data-testing.subject/subject-type
-   subject                                      :- ::data-testing.subject/subject
-   {:keys [inputs expectations] :as definition} :- ::definition
-   check-user                                   :- ifn?]
+  Throws the run's typed refusals — an archived subject, an input that names a fixture the current user may not read
+  or this instance lacks, parameter values that the subject does not take, a `now` on SQL written by hand, a current
+  user whose connection to the database is impersonated, an untestable subject or driver, a subject that modifies
+  tables on a database with no writable connection, SQL that holds a comment form the database reads differently, SQL
+  that will not parse, SQL that holds a statement the parser keeps as text, SQL that names one table under two
+  catalogs, a table reference that cannot be replaced in the SQL's text, a test the validator rejects — so a caller
+  that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it. Throws a 403
+  when no current user is bound.
+
+  An input that names a fixture is read as the fixture's rows written in the test, so every check on rows applies to
+  it, and the subject's plan reads it as those rows."
+  [subject-type                          :- ::data-testing.subject/subject-type
+   subject                               :- ::data-testing.subject/subject
+   {:keys [expectations] :as definition} :- ::definition
+   check-user                            :- ifn?]
   (data-testing.subject/check-not-archived subject-type subject)
-  (let [{:keys [database compiled writes? output-tables output-token output-label]}
-        (subject-plan subject-type subject definition)
+  (let [inputs         (data-testing.fixture/resolve-inputs (:inputs definition))
+        {:keys [database compiled writes? output-tables output-token output-label]}
+        (subject-plan subject-type subject (assoc definition :inputs inputs))
         _              (check-user (:id database))
         writes?        (boolean writes?)
         _              (when writes? (check-own-write-connection database))

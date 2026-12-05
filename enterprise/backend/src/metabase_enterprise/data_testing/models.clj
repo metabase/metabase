@@ -470,7 +470,8 @@
                          :creator_id   serialization/user-transform
                          :now          now-transform}
    :storage-paths       data-testing.serialization/transform-test-storage-paths
-   :import-dependencies data-testing.serialization/transform-test-import-dependencies})
+   :import-dependencies data-testing.serialization/transform-test-import-dependencies
+   :export-dependencies data-testing.serialization/saved-test-export-dependencies})
 
 (defmethod remote-sync/spec :model/TransformTest
   [_model]

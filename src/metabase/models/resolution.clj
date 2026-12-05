@@ -119,6 +119,7 @@
     :model/NotificationRecipient             metabase.notification.models
     :model/NotificationSubscription          metabase.notification.models
     :model/ParameterCard                     metabase.queries.models.parameter-card
+    :model/PermissionPreviewSession          metabase.session.models.permission-preview-session
     :model/Permissions                       metabase.permissions.models.permissions
     :model/PermissionsGroup                  metabase.permissions.models.permissions-group
     :model/PermissionsGroupMembership        metabase.permissions.models.permissions-group-membership
@@ -162,6 +163,7 @@
     :model/TaskHistory                       metabase.task-history.models.task-history
     :model/TaskRun                           metabase.task-history.models.task-run
     :model/Tenant                            metabase-enterprise.tenants.models
+    :model/TestFixture                       metabase-enterprise.data-testing.models.test-fixture
     :model/TestSuite                         metabase-enterprise.data-testing.models.test-suite
     :model/TestSuiteMember                   metabase-enterprise.data-testing.models.test-suite
     :model/TestSuiteRun                      metabase-enterprise.data-testing.models.test-suite-run

@@ -132,7 +132,8 @@
                          :creator_id serialization/user-transform
                          :now        data-testing.models/now-transform}
    :storage-paths       data-testing.serialization/segment-test-storage-paths
-   :import-dependencies data-testing.serialization/segment-test-import-dependencies})
+   :import-dependencies data-testing.serialization/segment-test-import-dependencies
+   :export-dependencies data-testing.serialization/saved-test-export-dependencies})
 
 (defmethod remote-sync/spec :model/SegmentTest
   [_model]
