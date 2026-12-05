@@ -55,6 +55,7 @@
 (def ^:private item-data
   "The schema of the `:data` of an item of each model: a row of the model, with what remote sync hydrates of it."
   {"action"             ::actions.schema/action
+   "actiontest"         ::data-testing.schema/action-test
    "card"               ::queries.schema/card
    "cardtest"           ::data-testing.schema/card-test
    "collection"         ::collections.schema/collection
@@ -70,6 +71,7 @@
    "segment"            ::segments.schema/segment
    "segmenttest"        ::data-testing.schema/segment-test
    "tableusersettings"  ::warehouse-schema.schema/table-user-settings
+   "testfixture"        ::data-testing.schema/test-fixture.synced-item
    "testsuite"          ::data-testing.schema/test-suite.synced-item
    "timeline"           ::timeline.schema/timeline
    "transform"          ::transforms.schema/transform

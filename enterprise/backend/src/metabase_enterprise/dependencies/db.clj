@@ -543,6 +543,42 @@
   "The columns of a status a write resets, so that the job tries an entity it gave up on again."
   {:fail_count 0 :terminal false})
 
+(defn- upsert-stale-query
+  "The statement that inserts a status in the status `model` counting one write, with the constant columns of
+  `row`, for each of the `entity-ids` of `entity-type`, or counts one more write, with fresh attempts, in the one it
+  has, on the app DB `db-type`."
+  [db-type model entity-type row entity-ids]
+  (let [table (t2/table-name model)
+        fresh {:fail_count [:inline 0] :terminal false}]
+    (case db-type
+      :postgres
+      {:insert-into   table
+       :values        (for [id entity-ids] (merge {:entity_type entity-type :entity_id id :stale 1} row))
+       :on-conflict   [:entity_type :entity_id :worktree_id]
+       :do-update-set (assoc fresh :stale [:+ (u/qualified-key table :stale) [:inline 1]])}
+
+      :mysql
+      {:insert-into             table
+       :values                  (for [id entity-ids] (merge {:entity_type entity-type :entity_id id :stale 1} row))
+       :on-duplicate-key-update (assoc fresh :stale [:+ :stale [:inline 1]])}
+
+      :h2
+      {:merge-into              [table :t]
+       :using                   [(with-meta
+                                  {:union-all (mapv (fn [id]
+                                                      ^:allow-subquery
+                                                      {:select [[[:cast entity-type [:varchar 254]] :entity_type]
+                                                                [[:cast id :integer] :entity_id]]})
+                                                    entity-ids)}
+                                  {:allow-subquery true})
+                                 :s]
+       :on                      [:and [:= :t.entity_type :s.entity_type] [:= :t.entity_id :s.entity_id]]
+       :when-matched-update-set (assoc fresh :stale [:+ :t.stale [:inline 1]])
+       :when-not-matched-insert [(into [:entity_type :entity_id :stale] (keys row))
+                                 (into [:s.entity_type :s.entity_id [:inline 1]]
+                                       (map (fn [v] [:inline v]))
+                                       (vals row))]})))
+
 (mu/defn- mark-stale!
   "Count one more write in the statuses in the status `model` of the entities `type->ids`, with fresh attempts, so the
   job processes them until it clears a count no write raised meanwhile; an entity without a status is processed
@@ -639,18 +675,65 @@
                                       [:= :ds.stale 0]
                                       [:= :ds.analysis_version dependency-version]]}])
 
+;; A transform has no `archived` column, and a segment lives under its table rather than in a collection.
+(def ^:private reported-entity-columns
+  {:card      {:archived? true,  :collection? true}
+   :transform {:archived? false, :collection? true}
+   :segment   {:archived? true,  :collection? false}})
+
+(mu/defn- reported-clause
+  "Whether the entity of `entity-type` in the table aliased `table-alias` is neither archived nor internal content, as
+  Honey SQL."
+  [entity-type :- (into [:enum] (keys reported-entity-columns))
+   table-alias :- :keyword]
+  (cond-> [:and (mi/non-internal-filter-clause (dependencies/entity-model entity-type) table-alias)]
+    (:archived? (reported-entity-columns entity-type))
+    (conj [:= (u/qualified-key table-alias :archived) false])))
+
+(mu/defn- depended-on-clause
+  "Whether an entity the analysis checks, or one that such an entity expands inline, depends on the entity of
+  `entity-type` with `id-field`, as Honey SQL."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   id-field    :- :keyword]
+  (let [from-types (for [[from-type model] (dependencies/type->model)
+                         :let              [spec (dependencies/spec model)]
+                         :when             (or (:analysis spec) (:inlined? spec))]
+                     (name from-type))]
+    [:exists ^:allow-subquery {:select [1]
+                               :from   [[(t2/table-name :model/Dependency) :dep]]
+                               :where  [:and
+                                        [:= :dep.to_entity_type (name entity-type)]
+                                        [:= :dep.to_entity_id id-field]
+                                        [:in :dep.from_entity_type from-types]]}]))
+
+(mu/defn- synced-clause
+  "Whether remote sync syncs the entity of `entity-type` in the table aliased `table-alias`, as Honey SQL."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   table-alias :- :keyword]
+  (let [model (dependencies/entity-model entity-type)]
+    (if (some #{model} (remote-sync/synced-models))
+      (remote-sync/synced-filter-clause model table-alias nil)
+      [:= 1 0])))
+
+(mr/def ::pending-statuses-opts
+  [:merge ::dependencies.schema/job-opts
+   [:map {:closed true}
+    [:user-mbql-only?    {:optional true} :boolean]
+    [:dependency-version {:optional true} ms/PositiveInt]]])
+
 (mu/defn- pending-statuses :- [:sequential ::dependencies.schema/pending-status]
   "Up to `batch-size` entities of `entity-type` without a status in `status-model`, or whose status the job has not
   given up on and that counts a write or records a version of the job's logic below `current-version`, those last,
   with their `stale` counts, nil without a status; `user-mbql-only?` narrows cards to MBQL ones that Metabase did not create itself, and `dependency-version`
-  to the entities whose dependencies are current."
+  to the entities whose dependencies are current. `reported-only?` narrows them to the ones that are neither archived
+  nor internal content, `depended-on-only?` to the ones that an entity the analysis checks depends on, directly
+  or through what it expands inline, and `synced-only?` to the ones remote sync syncs."
   [entity-type     :- ::deps.dependency-types/dependency-types
    status-model    :- StatusModel
    batch-size      :- ms/PositiveInt
    current-version :- ms/PositiveInt
-   {:keys [user-mbql-only? dependency-version]} :- [:map {:closed true}
-                                                    [:user-mbql-only?    {:optional true} :boolean]
-                                                    [:dependency-version {:optional true} ms/PositiveInt]]]
+   {:keys [user-mbql-only? dependency-version reported-only? depended-on-only? synced-only?]}
+   :- ::pending-statuses-opts]
   (let [table-name (t2/table-name (dependencies/entity-model entity-type))
         id-field   (u/qualified-key table-name :id)
         outdated   [:< :status.analysis_version current-version]]
@@ -667,7 +750,10 @@
                                                    [:not= (u/qualified-key (t2/table-name :model/Card) :query_type) "native"]]
                                                   (mi/non-internal-filter-clause :model/Card (t2/table-name :model/Card)))
                          dependency-version (conj (current-dependencies-clause
-                                                   entity-type id-field dependency-version)))
+                                                   entity-type id-field dependency-version))
+                         reported-only?     (conj (reported-clause entity-type table-name))
+                         depended-on-only?  (conj (depended-on-clause entity-type id-field))
+                         synced-only?       (conj (synced-clause entity-type table-name)))
             :order-by  [[[:case outdated [:inline 1] :else [:inline 0]]]]
             :limit     batch-size}))))
 
@@ -678,17 +764,13 @@
    status-model    :- StatusModel
    batch-size      :- ms/PositiveInt
    current-version :- ms/PositiveInt
-   opts            :- [:map {:closed true}
-                       [:user-mbql-only?    {:optional true} :boolean]
-                       [:dependency-version {:optional true} ms/PositiveInt]]]
+   opts            :- ::pending-statuses-opts]
   (let [statuses (pending-statuses entity-type status-model batch-size current-version opts)
-        missing  (remove :stale statuses)]
-    (when (seq missing)
-      (t2/insert! status-model (for [{:keys [entity_id]} missing]
-                                 {:entity_type      entity-type
-                                  :entity_id        entity_id
-                                  :stale            1
-                                  :analysis_version 0})))
+        missing  (sort (keep #(when-not (:stale %) (:entity_id %)) statuses))]
+    ;; an upsert, since another node's runner can insert the status between the read and here; counting its write
+    ;; again only makes a job process the entity once more
+    (doseq [batch (partition-all mdb/create-partition-size missing)]
+      (t2/query (upsert-stale-query (mdb/db-type) status-model (name entity-type) {:analysis_version 0} batch)))
     (mapv #(update % :stale (fnil identity 1)) statuses)))
 
 (mu/defn- deleted-entity-ids-with-status :- [:sequential ms/PositiveInt]
@@ -760,8 +842,9 @@
   clears afterwards."
   [entity-type     :- ::deps.dependency-types/dependency-types
    batch-size      :- ms/PositiveInt
-   current-version :- ms/PositiveInt]
-  (take-pending-statuses! entity-type :model/DependencyStatus batch-size current-version {}))
+   current-version :- ms/PositiveInt
+   opts            :- ::dependencies.schema/job-opts]
+  (take-pending-statuses! entity-type :model/DependencyStatus batch-size current-version opts))
 
 ;;; ------------------------------------------- Result metadata job -------------------------------------------
 
@@ -771,10 +854,12 @@
   `dependency-version` computed, outdated ones last, with the `stale` count the job clears afterwards."
   [batch-size         :- ms/PositiveInt
    current-version    :- ms/PositiveInt
-   dependency-version :- ms/PositiveInt]
+   dependency-version :- ms/PositiveInt
+   opts               :- ::dependencies.schema/job-opts]
   (take-pending-statuses! :card :model/ResultMetadataStatus batch-size current-version
-                          {:user-mbql-only?    true
-                           :dependency-version dependency-version}))
+                          (assoc opts
+                                 :user-mbql-only?    true
+                                 :dependency-version dependency-version)))
 
 (mu/defn record-result-metadata-failure! :- :boolean
   "Record that the result metadata job failed to re-derive the Card with `card-id`, giving up on it until a write
@@ -892,9 +977,10 @@
   [entity-type        :- ::deps.dependency-types/dependency-types
    batch-size         :- ms/PositiveInt
    current-version    :- ms/PositiveInt
-   dependency-version :- ms/PositiveInt]
+   dependency-version :- ms/PositiveInt
+   opts               :- ::dependencies.schema/job-opts]
   (take-pending-statuses! entity-type :model/AnalysisFindingStatus batch-size current-version
-                          {:dependency-version dependency-version}))
+                          (assoc opts :dependency-version dependency-version)))
 
 (mu/defn record-analysis-finding-failure! :- :boolean
   "Record that the analysis job failed to analyze the entity `entity-type` `entity-id`, giving up on it until a write changes it once it failed
@@ -928,12 +1014,6 @@
    entity-ids  :- [:sequential ms/PositiveInt]]
   (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/AnalysisFindingStatus :entity_type entity-type :entity_id [:in %]) entity-ids))
 
-;; A transform has no `archived` column, and a segment lives under its table rather than in a collection.
-(def ^:private failed-entity-columns
-  {:card      {:archived? true,  :collection? true}
-   :transform {:archived? false, :collection? true}
-   :segment   {:archived? true,  :collection? false}})
-
 (mu/defn failed-analysis-entities :- [:sequential [:map
                                                    [:id            ms/PositiveInt]
                                                    [:entity_id     :string]
@@ -941,12 +1021,13 @@
                                                    [:collection_id {:optional true} [:maybe ms/PositiveInt]]
                                                    [:given_up      [:maybe :boolean]]]]
   "The entities of `entity-type` whose analysis failed or whose dependencies the dependency job gave up computing, with
-  `given_up` true for the latter, excluding archived and Metabase-managed content."
-  [entity-type :- (into [:enum] (keys failed-entity-columns))]
-  (let [model                           (dependencies/entity-model entity-type)
-        {:keys [archived? collection?]} (failed-entity-columns entity-type)]
+  `given_up` true for the latter, excluding archived and internal content; with `synced-only?`, only the ones remote
+  sync syncs."
+  [entity-type            :- (into [:enum] (keys reported-entity-columns))
+   {:keys [synced-only?]} :- ::dependencies.schema/findings-opts]
+  (let [model (dependencies/entity-model entity-type)]
     (t2/query {:select    (cond-> [:entity.id :entity.entity_id :entity.name [:ds.terminal :given_up]]
-                            collection? (conj :entity.collection_id))
+                            (:collection? (reported-entity-columns entity-type)) (conj :entity.collection_id))
                :from      [[(t2/table-name model) :entity]]
                :left-join [[(t2/table-name :model/AnalysisFinding) :af]
                            [:and
@@ -960,8 +1041,8 @@
                                    [:or
                                     [:= :af.result false]
                                     [:= :ds.terminal true]]
-                                   (mi/non-internal-filter-clause model :entity)]
-                            archived? (conj [:= :entity.archived false]))
+                                   (reported-clause entity-type :entity)]
+                            synced-only? (conj (synced-clause entity-type :entity)))
                :order-by  [[:entity.id :asc]]})))
 
 ;;; --------------------------------------------- Analysis finding errors ---------------------------------------------
@@ -1002,39 +1083,6 @@
 
 ;;; ------------------------------------------- Remote sync object job -------------------------------------------
 
-(defn- upsert-remote-sync-objects-stale-query
-  "The statement that inserts a RemoteSyncObject counting one write for each of the `entity-ids` of `model`, or counts
-  one more write, with fresh attempts, in the one it has, on the app DB `db-type`."
-  [db-type model entity-ids]
-  (let [table  (t2/table-name :model/RemoteSyncObject)
-        fresh  {:fail_count [:inline 0] :terminal false}]
-    (case db-type
-      :postgres
-      {:insert-into   table
-       :values        (for [id entity-ids] {:entity_type (name model) :entity_id id :stale 1})
-       :on-conflict   [:entity_type :entity_id :worktree_id]
-       :do-update-set (assoc fresh :stale [:+ (u/qualified-key table :stale) [:inline 1]])}
-
-      :mysql
-      {:insert-into             table
-       :values                  (for [id entity-ids] {:entity_type (name model) :entity_id id :stale 1})
-       :on-duplicate-key-update (assoc fresh :stale [:+ :stale [:inline 1]])}
-
-      :h2
-      {:merge-into              [table :t]
-       :using                   [(with-meta
-                                  {:union-all (mapv (fn [id]
-                                                      ^:allow-subquery
-                                                      {:select [[[:cast (name model) [:varchar 254]] :entity_type]
-                                                                [[:cast id :integer] :entity_id]]})
-                                                    entity-ids)}
-                                  {:allow-subquery true})
-                                 :s]
-       :on                      [:and [:= :t.entity_type :s.entity_type] [:= :t.entity_id :s.entity_id]]
-       :when-matched-update-set (assoc fresh :stale [:+ :t.stale [:inline 1]])
-       :when-not-matched-insert [[:entity_type :entity_id :stale]
-                                 [:s.entity_type :s.entity_id [:inline 1]]]})))
-
 (mu/defn- upsert-remote-sync-objects-stale!
   "Count one more write, with fresh attempts, in the RemoteSyncObjects of the rows of `model` with `entity-ids`,
   inserting those missing, so a write the job's first export of a row misses still counts, with one statement for each
@@ -1042,7 +1090,7 @@
   [model      :- :keyword
    entity-ids :- [:set ms/PositiveInt]]
   (doseq [batch (partition-all mdb/create-partition-size (sort entity-ids))]
-    (t2/query (upsert-remote-sync-objects-stale-query (mdb/db-type) model batch))))
+    (t2/query (upsert-stale-query (mdb/db-type) :model/RemoteSyncObject (name model) {} batch))))
 
 (mu/defn take-pending-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
   "The `{:entity_id :stale}` of up to `batch-size` synced rows of `model` that the job has not given up on and whose

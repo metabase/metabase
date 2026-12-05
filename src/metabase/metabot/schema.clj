@@ -240,7 +240,10 @@
    [:status        ::client-message-status]
    ;; how much of the window the conversation occupied once this message was
    ;; produced; absent on all user rows and legacy agent records
-   [:contextTokens {:optional true} :int]])
+   [:contextTokens {:optional true} :int]
+   ;; how long the server worked on the reply, in milliseconds; absent on user rows, on a reply
+   ;; that has not ended, on the copied replies of a fork, and on replies older than `finished_at`
+   [:elapsedMs     {:optional true} :int]])
 
 (mr/def ::ai-usage-log
   "A AiUsageLog as selected from the app DB: every column of `:ai_usage_log`."
@@ -301,6 +304,16 @@
    [:entity_id            {:optional true} [:maybe :string]]
    [:created_at           {:optional true} [:maybe ms/TemporalInstant]]
    [:updated_at           {:optional true} [:maybe ms/TemporalInstant]]
+   [:use_verified_content {:optional true} [:maybe :boolean]]
+   [:collection_id        {:optional true} [:maybe ::lib.schema.id/collection]]])
+
+(mr/def ::metabot.create
+  "What creating a Metabot takes: its name, and optionally its description, entity id, Collection and whether it uses
+  only verified content."
+  [:map {:closed true}
+   [:name                 :string]
+   [:description          {:optional true} [:maybe :string]]
+   [:entity_id            {:optional true} [:maybe :string]]
    [:use_verified_content {:optional true} [:maybe :boolean]]
    [:collection_id        {:optional true} [:maybe ::lib.schema.id/collection]]])
 
@@ -398,7 +411,12 @@
    [:context_tokens         {:optional true} [:maybe :int]]
    [:finish_reason          {:optional true} [:maybe :string]]
    [:context_window_full    {:optional true} [:maybe :boolean]]
-   [:finished_at            {:optional true} [:maybe ms/TemporalInstant]]])
+   [:finished_at            {:optional true} [:maybe ms/TemporalInstant]]
+   [:prompt_template          {:optional true} [:maybe :string]]
+   [:prompt_template_hash     {:optional true} [:maybe :string]]
+   [:custom_instructions_hash {:optional true} [:maybe :string]]
+   [:tools_hash               {:optional true} [:maybe :string]]
+   [:system_prompt_hash       {:optional true} [:maybe :string]]])
 
 (mr/def ::metabot-message.update
   "What an update of a MetabotMessage takes: its `:id` and the columns to set."
@@ -436,7 +454,34 @@
    [:forked_from_message_id {:optional true} [:maybe ms/PositiveInt]]
    [:context_tokens         {:optional true} [:maybe :int]]
    [:finish_reason          {:optional true} [:maybe :string]]
-   [:context_window_full    {:optional true} [:maybe :boolean]]])
+   [:context_window_full    {:optional true} [:maybe :boolean]]
+   [:prompt_template          {:optional true} [:maybe :string]]
+   [:prompt_template_hash     {:optional true} [:maybe :string]]
+   [:custom_instructions_hash {:optional true} [:maybe :string]]
+   [:tools_hash               {:optional true} [:maybe :string]]
+   [:system_prompt_hash       {:optional true} [:maybe :string]]])
+
+(mr/def ::metabot-prompt-snapshot.kind
+  "What a MetabotPromptSnapshot holds: the system prompt of a turn, the admin's custom instructions, or the tool
+  declarations."
+  [:enum "system_prompt" "custom_instructions" "tools"])
+
+(mr/def ::metabot-prompt-snapshot.create
+  "What storing a MetabotPromptSnapshot takes. `:hash` is the SHA-256 of the row's plain text. The text is in
+  `:encrypted_content` for the custom instructions, and in `:content` for the other kinds."
+  [:map {:closed true}
+   [:kind                                ::metabot-prompt-snapshot.kind]
+   [:hash                                [:re #"^[0-9a-f]{64}$"]]
+   [:content           {:optional true} [:maybe :string]]
+   [:encrypted_content {:optional true} [:maybe :string]]
+   [:created_at                          ms/TemporalInstant]])
+
+(mr/def ::metabot-prompt-snapshot
+  "A MetabotPromptSnapshot as selected from the app DB: every column of `:metabot_prompt_snapshot`."
+  [:merge
+   ::metabot-prompt-snapshot.create
+   [:map {:closed true}
+    [:id ms/PositiveInt]]])
 
 (mr/def ::metabot-prompt
   "A MetabotPrompt as selected from the app DB: every column of `:metabot_prompt`."

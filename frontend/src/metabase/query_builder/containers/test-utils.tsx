@@ -51,6 +51,7 @@ import type {
   Collection,
   Database,
   Dataset,
+  EnterpriseSettings,
   Settings,
   Timeline,
   TokenFeatures,
@@ -251,7 +252,7 @@ interface SetupOpts {
    * Overrides of the instance settings, in the store and in
    * GET /api/session/properties.
    */
-  settings?: Partial<Settings>;
+  settings?: Partial<Settings | EnterpriseSettings>;
   /**
    * Set to false to look at the page while the question is still loading.
    */
@@ -459,7 +460,8 @@ export const waitForQueryToStart = async () => {
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 };
 
-const QUERY_RUN_PATH = /^\/api\/(card\/\d+\/query|dataset)$/;
+const QUERY_RUN_PATH =
+  /^\/api\/(card\/(pivot\/)?\d+\/query|dataset(\/pivot)?)$/;
 
 /**
  * A saved question runs its query as it opens. The loader can be gone before

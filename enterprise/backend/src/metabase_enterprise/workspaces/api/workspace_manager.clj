@@ -44,6 +44,12 @@
   [:map {:closed true}
    [:name {:optional true} WorkspaceName]])
 
+(def ^:private ChangeWorkspaceSchemasParams
+  [:map {:closed true}
+   [:database_id ::lib.schema.id/database]
+   [:add    {:optional true} [:sequential ms/NonBlankString]]
+   [:remove {:optional true} [:sequential ms/NonBlankString]]])
+
 (def ^:private WorkspaceDatabaseResponse
   [:map {:closed true}
    [:database_id      ::lib.schema.id/database]
@@ -140,10 +146,16 @@
    failed or stopped, or a later delete failed. Delete the workspace, then create
    again with a new key. A create that failed and deleted its workspace frees its
    key. The body of a retry is not compared with the original, so send a key again
-   only to retry the same intended workspace."
+   only to retry the same intended workspace.
+
+   A body with `input_schemas` is a 400: create grants every schema with synced
+   tables, and `POST /:id/schemas` narrows the workspace after it."
   {:scope api-scope.workspace-manager/workspace-manager}
   [_route-params _query-params params :- CreateWorkspaceParams request]
   (api/create-check :model/Workspace params)
+  ;; decoding drops undeclared keys; a client that sends this one expects a narrow workspace
+  (api/check-400 (not (contains? (:body request) :input_schemas))
+                 "Create does not take input_schemas: it grants every schema with synced tables. Remove schemas with POST /:id/schemas after the create.")
   (present-workspace
    (ws/create-workspace!
     (assoc params
@@ -160,6 +172,85 @@
   (when (:name params)
     (workspace/update-workspace! id {:name (:name params)}))
   (present-workspace (api/check-404 (ws/get-workspace id))))
+
+(api.macros/defendpoint :post "/:id/schemas" :- WorkspaceResponse
+  "Add the schemas `add` to the input schemas of the workspace's database `database_id`, and remove the schemas
+  `remove` (blocking). The workspace user gets read access on each schema added and loses it on each schema removed.
+  The response is the workspace with the new `input_schemas`, and `GET /:id/config` reflects them.
+
+  An added schema must have tables that Metabase has synced from the database, as at create, and must not be a
+  workspace output schema (`mb__isolation_*`). A schema created since the last sync needs a sync first
+  (`POST /api/database/:id/sync_schema`), and an empty schema cannot be added. Each schema in `add` is granted, and
+  each in `remove` revoked, also when `input_schemas` already says so, so a repeat does no harm. A repeat of a remove
+  that was applied is a 400 once its schema has no synced tables.
+
+  The request takes no query parameters, and its body no key but `database_id`, `add` and `remove`. There is no dry
+  run: a request that asks for one, in any spelling, is a 400 and changes nothing.
+
+  Refusals:
+  - 400 for any of these:
+    - the database is a router or a destination of database routing;
+    - an add, when the database is no longer eligible for workspaces (with only the `database-enable-workspaces`
+      setting off, a remove still works);
+    - a schema in both lists;
+    - an added schema that the warehouse may resolve to a workspace output schema, or that has no synced tables;
+    - a removed schema that `input_schemas` does not name and that has no synced tables, such as a misspelled name;
+    - a removed schema that the warehouse may resolve to the workspace's output schema;
+    - a change that leaves no schema on a driver with schemas;
+    - a query parameter, or a body key other than the three above;
+    - a remove on a driver that cannot remove input schemas.
+  - 404 when the workspace does not exist or does not have the database, also when a delete removed the workspace
+    during the change.
+  - 409 `workspace_busy` while a create or delete is running on any database of the workspace, by the rule DELETE
+    uses, or while another change of this database is running.
+  - 409 `workspace_database_not_provisioned` when the database is in any other status but `provisioned`, a row that
+    a crashed create left behind included.
+  - On ClickHouse, for a request with a `remove`: 409 `workspace_schema_in_use`, with the views under `views`, while
+    the workspace's output database holds any materialized view. An ordinary materialized view runs inside INSERTs
+    into its source table, and a refreshable one on its schedule; either may read a schema to remove through a join
+    or a subquery. Only the workspace user, logged in with the workspace's config file, or a warehouse administrator
+    can drop the views. When the views were there before the revoke, nothing is revoked; when one was made during it,
+    the grants the revoke took are granted back first, and a failure of that grant-back is a 500 that lists what it
+    could not restore. A materialized view outside the output database, made by an administrator with the workspace
+    user as definer, is not checked.
+  - 409 with a plain-text body when a statement waits 30 s for a lock that another session holds: on Postgres and SQL
+    Server, from the revoke or the grant. When it comes from a grant, the revoke before it stays. On Postgres the
+    timed-out revoke or grant is rolled back. On SQL Server only the statement that timed out failed: the other
+    revokes or grants ran and stay, so after a grant's timeout the workspace user may read added schemas that
+    `input_schemas` does not list until a repeat succeeds.
+  - 412 when the workspace user can still read a removed schema after the revoke. On Postgres and SQL Server the
+    message names each grantor and the statement it must run; on Redshift it lists the statements, and on ClickHouse
+    the grants. On SQL Server it also reports, and does not revoke, CONTROL on the whole database and CONTROL or
+    IMPERSONATE on a database user or role. On Postgres the whole revoke is rolled back; on the other engines the
+    schema's own grants are already revoked. Either way `input_schemas` still names the schema: revoke what the message
+    names and repeat the request, or send the schema in `add` to keep it.
+
+  A request that fails leaves `input_schemas` unchanged, except that when the revoke succeeds and a grant then fails,
+  `input_schemas` drops the removed schemas, unless that would leave none. The warehouse may already have revoked or
+  granted part of the change: a failed revoke on Redshift, ClickHouse or SQL Server keeps the revokes that ran. On
+  ClickHouse, a remove that stopped between its revoke and its grant-back can leave INSERTs into the source tables of
+  the workspace's definer views failing; an add of the schema restores them. Repeat the request once the cause is
+  fixed: that brings the workspace user's access back in line with `input_schemas`. First read the workspace, and
+  leave out the removes that `input_schemas` no longer names, unless their schemas still have synced tables.
+
+  A remove guarantees that no permission granted to the workspace user itself reads the schema. It does not take away
+  what the user reads through PUBLIC, through a role it is a member of, through a server-level permission of its login
+  (SQL Server), through an object it owns, or through a view or routine in a schema it keeps; grant does not police
+  those either. Nor does it take away a permission that lets the user give itself access, such as ALTER on a role or
+  on the database on SQL Server. Catalog metadata stays readable, such as a table's size and live row count on
+  Postgres."
+  {:scope api-scope.workspace-manager/workspace-manager}
+  [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
+   _query-params
+   params :- ChangeWorkspaceSchemasParams
+   request]
+  (api/write-check :model/Workspace id)
+  ;; from the raw request: decoding drops undeclared keys, and a request that asks for a dry run in any spelling, or
+  ;; misspells a list, must change nothing
+  (api/check-400 (empty? (:query-params request))
+                 "This endpoint takes no query parameters and has no dry run, so nothing was changed. Send the request without query parameters to change the grants.")
+  (api/check-no-dropped-entries (:body request) params)
+  (present-workspace (ws/change-workspace-schemas! id params)))
 
 (api.macros/defendpoint :delete "/:id" :- :nil
   "Delete a Workspace: tear down each database's warehouse isolation (blocking),

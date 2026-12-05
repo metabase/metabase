@@ -242,6 +242,21 @@
           (is (= 2 (t2/count :model/Action :id [:in [action-id-1 action-id-2]])))
           (is (= 2 (t2/count :model/ImplicitAction :action_id [:in [action-id-1 action-id-2]]))))))))
 
+(deftest revert-with-unchanged-native-query-keeps-result-metadata-test
+  (let [query    (lib/native-query (mt/metadata-provider) "SELECT 1 AS ONE")
+        metadata [{:name         "ONE"
+                   :display_name "ONE"
+                   :base_type    :type/Integer
+                   :field_ref    [:field "ONE" {:base-type :type/Integer}]}]]
+    (mt/with-temp [:model/Card {card-id :id} {:dataset_query query :result_metadata metadata}]
+      (testing "a write of the stored query without metadata keeps the stored metadata"
+        (card/update-cards! [{:id card-id :name "Reverted" :dataset_query query}] {:writer :revert})
+        (is (= ["ONE"] (mapv :name (t2/select-one-fn :result_metadata :model/Card :id card-id)))))
+      (testing "a write of another query without metadata does not keep the stored metadata"
+        (card/update-cards! [{:id card-id :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 2 AS TWO")}]
+                            {:writer :revert})
+        (is (not= ["ONE"] (mapv :name (t2/select-one-fn :result_metadata :model/Card :id card-id))))))))
+
 (deftest validate-collection-namespace-test
   (mt/with-temp [:model/Collection {collection-id :id} {:namespace "currency"}]
     (testing "Shouldn't be able to create a Card in a non-normal Collection"
@@ -1035,6 +1050,20 @@
                     query))
             (is (= [[(* 100 75)]]
                    (mt/rows (qp/process-query query))))))))))
+
+(deftest funnel-rows-with-numeric-keys-survive-save-test
+  (testing "funnel rows keyed by numbers keep their keys and names on insert, select and update"
+    (let [rows [{:key 2 :name 2 :enabled true}
+                {:key 1 :name 1 :enabled false}]]
+      (mt/with-temp [:model/Card {card-id :id} {:display                :funnel
+                                                :visualization_settings {:funnel.dimension "STEP"
+                                                                         :funnel.metric    "count"
+                                                                         :funnel.rows      rows}}]
+        (is (= rows
+               (:funnel.rows (t2/select-one-fn :visualization_settings :model/Card :id card-id))))
+        (t2/update! :model/Card :id card-id {:name "Funnel Steps"})
+        (is (= rows
+               (:funnel.rows (t2/select-one-fn :visualization_settings :model/Card :id card-id))))))))
 
 (deftest ^:parallel pie-percent-visibility-normalized-on-select-test
   (testing "the deprecated pie legend settings are normalized to the percent visibility on select"

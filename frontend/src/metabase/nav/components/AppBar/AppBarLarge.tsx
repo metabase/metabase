@@ -66,9 +66,7 @@ export const AppBarLarge = ({
 }: AppBarLargeProps): JSX.Element => {
   const isNavBarVisible = isNavBarOpen && isNavBarEnabled;
   const isInfoVisible = !isNavBarVisible || isQuestionLineageVisible;
-  const isGitSyncVisible = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncVisible,
-  );
+  const isGitSyncVisible = useSelector(PLUGIN_REMOTE_SYNC.getIsSyncUiVisible);
 
   const { hasMetabotAccess: isMetabotVisibleToUser } =
     useUserMetabotPermissions();

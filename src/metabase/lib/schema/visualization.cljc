@@ -280,11 +280,15 @@
                 [:color :string]
                 [:label :string]))
 
+(mr/def ::series-order.key
+  "The key or name of a series or row of a visualization: the value of its dimension, which may be a number or boolean."
+  [:or :string number? :boolean])
+
 (mr/def ::series-order.entry
   "An entry of the order of the series or rows of a visualization: its key and name, color, and whether it's shown."
   (settings-map {:description "series order entry"}
-                [:key     :string]
-                [:name    :string]
+                [:key     ::series-order.key]
+                [:name    ::series-order.key]
                 [:enabled :boolean]
                 [:color   :string]))
 
