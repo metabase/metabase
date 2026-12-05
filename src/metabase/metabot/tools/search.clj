@@ -392,15 +392,17 @@
   nil-query search — a pure listing over the active filters — instead of returning nothing.
   `partial-results?` keeps the other queries' results when a query's search fails, unless every
   search failed; without it, any failure fails the call.
+  `vector-selection` overrides the configured vector selection rule for this caller.
 
   Each query fetches its full ranked pool (`ranked-results`), the pools are fused by rank, and the
   fused ranking is paginated (`offset`/`limit`) exactly once (`search-results`) — so paging a
   multi-query search is coherent. The result carries the size of the fused, deduped match set as
-  `:total` metadata, and the queries whose search failed as `:failed-queries`.
+  `:total` metadata, the number of strong matches as `:strong-total`, and the queries whose
+  search failed as `:failed-queries`.
   Throws a 400 when `term-queries` or `semantic-queries` holds more than [[max-queries-per-list]] distinct queries."
   [{:keys [term-queries semantic-queries database-id created-at last-edited-at
            entity-types limit metabot profile-id weights
-           created-by archived collection-id offset filters-only? partial-results?]}]
+           created-by archived collection-id offset filters-only? partial-results? vector-selection]}]
   (log/infof "[METABOT-SEARCH] Starting search with params: %s"
              {:term-query-count     (count term-queries)
               :semantic-query-count (count semantic-queries)
@@ -439,7 +441,7 @@
         ;; never returns them, even though the search tools list them as entity types.
         collection-id   (or confined-id collection-id)
         limit           (or limit 50)
-        vector-rule     (metabot.settings/metabot-search-vector-selection)
+        vector-rule     (or vector-selection (metabot.settings/metabot-search-vector-selection))
         ;; the user's data lens, computed once for every context built below
         lens            {:is-impersonated-user? (perms/impersonated-user?)
                          :is-sandboxed-user?    (perms/sandboxed-user?)

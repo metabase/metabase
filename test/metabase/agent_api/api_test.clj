@@ -35,6 +35,7 @@
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as card]
    [metabase.query-processor :as qp]
+   [metabase.search.core :as search.core]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.session.models.session :as session.models]
@@ -238,6 +239,18 @@
                    :total_count 1}
                   (mt/user-http-request :rasta :post 200 "agent/v1/search"
                                         {:term_queries ["AgentSearchTestTable"]}))))))))
+
+(deftest search-keeps-vector-cutoff-test
+  (testing "the deprecated Agent API keeps the cutoff when Metabot uses floor"
+    (let [contexts (atom [])]
+      (mt/with-temporary-setting-values [metabot-search-vector-selection :floor]
+        (mt/with-dynamic-fn-redefs [search.core/ranked-results (fn [context]
+                                                                 (swap! contexts conj context)
+                                                                 [])]
+          (is (= {:data [], :total_count 0}
+                 (mt/user-http-request :rasta :post 200 "agent/v1/search"
+                                       {:semantic_queries ["quixotic"]})))
+          (is (= [nil] (mapv :vector-selection @contexts))))))))
 
 (deftest search-query-cap-test
   (testing "a list of more queries than the cap is refused before any search runs"

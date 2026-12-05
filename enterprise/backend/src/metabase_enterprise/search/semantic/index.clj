@@ -982,7 +982,17 @@
                     :select [:id :model_id :model :content :verified :legacy_input :semantic_rank :semantic_distance :keyword_rank]
                     :from [[:hybrid_results :search_index]]
                     :limit (semantic-settings/semantic-search-results-limit)}]
-    (scoring/with-scores search-context scorers full-query)))
+    (cond-> (scoring/with-scores search-context scorers full-query)
+      ;; Reserve the scored pool for keyword and close vector hits first. The permission checks and
+      ;; floor top-up run after this query, so weak vector hits can only use the remaining slots.
+      (= :floor (:vector-selection search-context))
+      (update :order-by #(into [[[:case
+                                  [:or [:not= :search_index.keyword_rank nil]
+                                   [:<= :search_index.semantic_distance max-cosine-distance]]
+                                  0
+                                  :else 1]
+                                 :asc]]
+                               %)))))
 
 (defn- legacy-input-with-score
   "Extracts the (already-decoded) `:legacy_input` map from `row` and attaches the total score

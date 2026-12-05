@@ -22,6 +22,7 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [next.jdbc :as jdbc]
+   [next.jdbc.result-set :as jdbc.rs]
    [toucan2.core :as t2])
   (:import
    (org.postgresql.util PGobject)))
@@ -142,6 +143,49 @@
                    (#'semantic.index/scored-search-query index [0.1 0.2 0.3] ctx scorers))]
       (is (re-find #"ORDER BY \"total_score\" DESC, \"search_index\".\"model\" ASC, \"search_index\".\"model_id\" ASC LIMIT"
                    sql)))))
+
+(deftest floor-preserves-keyword-hits-at-results-limit-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-temporary-setting-values [semantic-search-results-limit 1000]
+      (with-open [index (semantic.tu/open-temp-index! :hnsw? false)]
+        (let [keyword-id 99999
+              close-id   99998
+              template   (first (semantic.tu/mock-documents))
+              doc        (fn [id title]
+                           (assoc template
+                                  :id id
+                                  :name title
+                                  :searchable_text title
+                                  :embeddable_text title
+                                  :legacy_input {:id id, :model "card"}))
+              embedding  [1.0 0.0 0.0 0.0]
+              ctx        {:search-string          "quixotic"
+                          :archived?              false
+                          :vector-search-strategy :brute-force}
+              scored     (fn [rule]
+                           (let [query (#'semantic.index/scored-search-query
+                                        @index embedding (assoc ctx :vector-selection rule) {})]
+                             (jdbc/execute! (semantic.env/get-pgvector-datasource!)
+                                            (semantic.index/sql-format-quoted query)
+                                            {:builder-fn jdbc.rs/as-unqualified-lower-maps})))]
+          ;; Equal scores put the keyword-only hit after the full vector pool at the combined cap.
+          ;; A close vector hit must also rank ahead of weak hits with the same score.
+          (semantic.tu/with-mock-embeddings {"Unrelated"     [0.0 1.0 0.0 0.0]
+                                             "Quixotic"      [-1.0 0.0 0.0 0.0]
+                                             "Close meaning" embedding}
+            (semantic.tu/upsert-index!
+             (into [(doc keyword-id "Quixotic") (doc close-id "Close meaning")]
+                   (map #(doc % "Unrelated"))
+                   (range 1 1212))))
+          (let [strong-ids  #{(str keyword-id) (str close-id)}
+                floor       (scored :floor)
+                keyword-hit (u/seek #(= (str keyword-id) (:model_id %)) floor)]
+            (is (= strong-ids (set (map :model_id (scored :cutoff)))))
+            (is (= 1000 (count floor)))
+            (is (= strong-ids (set (map :model_id (take 2 floor)))))
+            (is (= {:keyword_rank 1, :semantic_rank nil}
+                   (select-keys keyword-hit [:keyword_rank :semantic_rank]))
+                "the keyword result is outside the vector pool")))))))
 
 (defn- flattened-vector-candidates-cte
   "Build the brute-force/hnsw hybrid query, flatten it the way `scored-search-query` does, and return the
