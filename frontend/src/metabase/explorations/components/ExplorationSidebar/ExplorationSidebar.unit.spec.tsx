@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import { useState } from "react";
 
+import { setupUserMetabotPermissionsEndpoint } from "__support__/server-mocks";
 import {
   act,
   fireEvent,
@@ -42,6 +43,7 @@ describe("ExplorationSidebar", () => {
   beforeEach(() => {
     jest.mocked(trackExplorationVisualizationChanged).mockClear();
     jest.mocked(trackExplorationSidebarTabChanged).mockClear();
+    setupUserMetabotPermissionsEndpoint();
   });
 
   describe("keyboard navigation", () => {

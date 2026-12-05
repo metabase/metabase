@@ -26,6 +26,8 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
+   [metabase.metabot.config :as metabot.config]
+   [metabase.metabot.scope :as metabot.scope]
    [metabase.metrics.core :as metrics]
    [metabase.permissions.core :as perms]
    [metabase.queries.core :as queries]
@@ -48,6 +50,15 @@
 
 (defn- get-exploration-or-404 [id]
   (api/check-404 (explorations.db/exploration id)))
+
+(defn- check-research-access
+  "Throw a 403 unless Metabot is on and the current user may use its Chat and NLQ, which running a Research needs."
+  []
+  (metabot.config/check-metabot-enabled! (metabot.config/resolve-metabot nil))
+  (api/check-403 (or api/*is-superuser?*
+                     (nil? (metabot.scope/missing-permission
+                            (metabot.scope/resolve-user-permissions api/*current-user-id*)
+                            :permission/metabot-nlq)))))
 
 (defn- check-destination-collection-perms!
   "When `updates` moves the exploration to a different `collection_id`, verify the current
@@ -619,6 +630,7 @@
   [_route-params
    _query-params
    {:keys [name description prompt collection_id blocks timeline_ids]} :- CreateExploration]
+  (check-research-access)
   (api/create-check :model/Exploration {:collection_id collection_id})
   ;; Block metric-card and timeline references are persisted verbatim and read back unfiltered
   ;; (planning context, thread hydration), so attach time is the
@@ -689,6 +701,7 @@
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
    {:keys [page_id explore_filters]} :- ExploreFurther]
+  (check-research-access)
   (let [exploration (get-exploration-or-404 id)]
     (api/write-check exploration)
     (let [page          (api/check-404 (explorations.db/page page_id))
@@ -841,6 +854,7 @@
   No `:event/exploration-update` is published: nothing on the Exploration row changes, so there
   is no revision to record (the revision push skips unchanged objects)."
   [{:keys [thread-id]} :- [:map {:closed true} [:thread-id ms/PositiveInt]]]
+  (check-research-access)
   (let [thread      (get-thread-or-404 thread-id)
         exploration (api/write-check (get-exploration-or-404 (:exploration_id thread)))]
     (when-not (reset-thread-for-rerun! thread-id)

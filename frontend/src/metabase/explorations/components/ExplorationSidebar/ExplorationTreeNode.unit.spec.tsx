@@ -494,7 +494,7 @@ describe("ExplorationTreeNode", () => {
         screen.queryByRole("menuitem", { name: /Stop running/ }),
       ).not.toBeInTheDocument();
       expect(
-        screen.getByRole("menuitem", { name: /Restart/ }),
+        await screen.findByRole("menuitem", { name: /Restart/ }),
       ).toBeInTheDocument();
     });
 
@@ -524,7 +524,9 @@ describe("ExplorationTreeNode", () => {
       expect(threadHeading).toBeDefined();
 
       await userEvent.click(within(threadHeading!).getByRole("button"));
-      await userEvent.click(screen.getByRole("menuitem", { name: /Restart/ }));
+      await userEvent.click(
+        await screen.findByRole("menuitem", { name: /Restart/ }),
+      );
 
       await waitFor(() => {
         expect(
@@ -567,7 +569,7 @@ describe("ExplorationTreeNode", () => {
         screen.queryByRole("menuitem", { name: /Stop running/ }),
       ).not.toBeInTheDocument();
       expect(
-        screen.getByRole("menuitem", { name: /Restart/ }),
+        await screen.findByRole("menuitem", { name: /Restart/ }),
       ).toBeInTheDocument();
     });
 
@@ -583,7 +585,7 @@ describe("ExplorationTreeNode", () => {
       await userEvent.click(within(threadHeading!).getByRole("button"));
 
       expect(
-        screen.getByRole("menuitem", { name: /Restart/ }),
+        await screen.findByRole("menuitem", { name: /Restart/ }),
       ).toBeInTheDocument();
     });
 
@@ -600,6 +602,24 @@ describe("ExplorationTreeNode", () => {
       expect(
         screen.queryByRole("menuitem", { name: /Restart/ }),
       ).not.toBeInTheDocument();
+    });
+
+    it("does not offer Restart without Chat and NLQ access", async () => {
+      setup({
+        queries: [pendingQuery],
+        thread: canceledThread,
+        nlqPermission: "no",
+      });
+
+      const threadHeading = findThreadMenuButton();
+      await userEvent.click(within(threadHeading!).getByRole("button"));
+
+      expect(
+        screen.getByRole("menuitem", { name: /Copy link/ }),
+      ).toBeInTheDocument();
+      await expect(
+        screen.findByRole("menuitem", { name: /Restart/ }),
+      ).rejects.toThrow();
     });
 
     it("copies a link to the group's first page from the menu", async () => {

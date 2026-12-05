@@ -1238,6 +1238,7 @@
            lib.metric
            lib.schema
            lib.types
+           metabot
            metrics
            models
            mq

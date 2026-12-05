@@ -8,6 +8,7 @@ import {
   trackExplorationExploreFurtherClicked,
 } from "metabase/explorations/analytics";
 import { createQuery } from "metabase/explorations/test-utils";
+import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import type {
   ClickActionPopoverProps,
   ClickObject,
@@ -45,6 +46,11 @@ jest.mock("metabase/common/hooks", () => ({
   useToast: () => [sendToastMock],
 }));
 
+jest.mock("metabase/metabot/hooks", () => ({
+  ...jest.requireActual("metabase/metabot/hooks"),
+  useUserMetabotPermissions: jest.fn(),
+}));
+
 jest.mock("metabase/explorations/analytics", () => ({
   trackExplorationCommentCreated: jest.fn(),
   trackExplorationExploreFurtherClicked: jest.fn(),
@@ -72,6 +78,23 @@ jest.mock(
     ),
   }),
 );
+
+function mockNlqAccess(hasNlqAccess: boolean) {
+  jest.mocked(useUserMetabotPermissions).mockReturnValue({
+    isLoading: false,
+    isError: false,
+    isConfigured: true,
+    canConfigure: false,
+    hasMetabotAccess: hasNlqAccess,
+    canUseMetabot: hasNlqAccess,
+    hasSqlGenerationAccess: hasNlqAccess,
+    canUseSqlGeneration: hasNlqAccess,
+    hasNlqAccess,
+    canUseNlq: hasNlqAccess,
+    hasOtherToolsAccess: hasNlqAccess,
+    canUseOtherTools: hasNlqAccess,
+  });
+}
 
 function makeClicked(overrides: Partial<ClickObject> = {}): ClickObject {
   return {
@@ -137,6 +160,7 @@ describe("useExplorationClickActionsMode", () => {
     jest.mocked(trackExplorationCommentCreated).mockClear();
     exploreFurtherMock.mockResolvedValue({ data: {} });
     createCommentMock.mockResolvedValue({ data: {} });
+    mockNlqAccess(true);
   });
 
   it("shows explore further before add comment for eligible clicks", () => {
@@ -147,6 +171,14 @@ describe("useExplorationClickActionsMode", () => {
       "explore-further",
       "add-comment",
     ]);
+  });
+
+  it("offers only add comment without Chat and NLQ access", () => {
+    mockNlqAccess(false);
+    const { result } = renderMode();
+    const actions = result.current.actionsForClick(makeClicked());
+
+    expect(actions.map((action) => action.name)).toEqual(["add-comment"]);
   });
 
   it("fires explore further with filters and closes the popover", async () => {
