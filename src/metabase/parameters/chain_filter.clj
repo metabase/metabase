@@ -697,9 +697,8 @@
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *allow-implicit-uuid-field-remapping*
-  "Should implicit remapping be allowed _for uuid fields_? Not eg. for
-  `GET /dashboard/:id/params/:param-key/search/:query` to search on actual field that was picked
-  for filtering (#59020). Apart from the endpoint it is bound in [[chain-filter-search]]!"
+  "Whether an implicit remapping may stand in for a UUID Field; dashboard parameter search binds it to false so that
+  [[chain-filter-search]] matches the UUID itself as well as its implicitly remapped value (#59020, #61153)."
   true)
 
 ;; TODO -- add some caching here?
@@ -948,6 +947,27 @@
                                        :options  {:case-sensitive false}})]
     (unremapped-chain-filter field-id constraints options)))
 
+(mu/defn- uuid-or-remapped-chain-filter-search :- ms/FieldValuesResult
+  "Search UUID Field `field-id` by its own value or by its implicitly remapped Field `remapped-field-id`, returning
+  `[uuid remapped-value]` pairs."
+  [field-id          :- ::lib.schema.id/field
+   remapped-field-id :- ::lib.schema.id/field
+   constraints       :- [:maybe ::constraints]
+   query             :- ms/NonBlankString
+   options           :- [:maybe ::options]]
+  (let [options (assoc options :original-field-id field-id)
+        results [(unremapped-chain-filter-search remapped-field-id constraints query options)
+                 (unremapped-chain-filter remapped-field-id
+                                          (conj constraints {:field-id field-id
+                                                             :op       :contains
+                                                             :value    query
+                                                             :options  {:case-sensitive false}})
+                                          options)]
+        limit   (min (or (:limit options) max-results) max-results)
+        values  (->> (mapcat :values results) distinct (sort-by second))]
+    {:values          (vec (take limit values))
+     :has_more_values (boolean (or (some :has_more_values results) (> (count values) limit)))}))
+
 (defn- matching-unremapped-values [query v->human-readable]
   (let [query (u/lower-case-en query)]
     (for [[orig remapped] v->human-readable
@@ -1009,23 +1029,29 @@
    & options    :- [:* [:or :keyword :boolean ::lib.schema.id/field ms/PositiveInt
                         [:sequential ::join-info] [:set ::fk-pair]]]]
   (assert (even? (count options)))
-  (let [{:as options}         options
-        v->human-readable     (delay (schema.metadata-queries/human-readable-remapping-map field-id))
-        the-remapped-field-id (delay (let [metadata-provider (lib-be/application-database-metadata-provider
-                                                              (field/field-id->database-id field-id))
-                                           {:keys [base-type effective-type]} (lib.metadata/field metadata-provider field-id)]
-                                       (binding [*allow-implicit-uuid-field-remapping*
-                                                 ;; For the details on following condition see the dynamic var's
-                                                 ;; docstring.
-                                                 (or *allow-implicit-uuid-field-remapping*
-                                                     (not (isa? (or effective-type base-type) :type/UUID)))]
-                                         (remapped-field-id field-id))))]
+  (let [{:as options}          options
+        v->human-readable      (delay (schema.metadata-queries/human-readable-remapping-map field-id))
+        uuid-field?            (delay (let [metadata-provider (lib-be/application-database-metadata-provider
+                                                               (field/field-id->database-id field-id))
+                                            {:keys [base-type effective-type]} (lib.metadata/field metadata-provider field-id)]
+                                        (isa? (or effective-type base-type) :type/UUID)))
+        the-remapped-field-id  (delay (binding [*allow-implicit-uuid-field-remapping*
+                                                (or *allow-implicit-uuid-field-remapping* (not @uuid-field?))]
+                                        (remapped-field-id field-id)))
+        uuid-remapped-field-id (delay (when (and (not *allow-implicit-uuid-field-remapping*)
+                                                 (nil? @the-remapped-field-id)
+                                                 @uuid-field?)
+                                        (binding [*allow-implicit-uuid-field-remapping* true]
+                                          (remapped-field-id field-id))))]
     (cond
       (str/blank? query-string)
       (apply chain-filter field-id constraints options)
 
       (some? @v->human-readable)
       (human-readable-values-remapped-chain-filter-search field-id @v->human-readable constraints query-string options)
+
+      (some? @uuid-remapped-field-id)
+      (uuid-or-remapped-chain-filter-search field-id @uuid-remapped-field-id constraints query-string options)
 
       (and (search-cached-field-values? field-id constraints (options->cache-extra options))
            (nil? @the-remapped-field-id))
