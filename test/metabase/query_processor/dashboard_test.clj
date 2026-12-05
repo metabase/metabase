@@ -802,6 +802,41 @@
             (is (= 2 (count (mt/rows (run-query-for-dashcard dashboard-id card-id dashcard-id
                                                              :parameters [{:id "_CC_" :value 260}])))))))))))
 
+(deftest temporal-unit-param-regroups-breakout-below-custom-column-stage-test
+  (testing "a temporal-unit param with {:stage-number 0} regroups the breakout under a later custom column stage (#87087)"
+    (mt/dataset test-data
+      (let [mp         (mt/metadata-provider)
+            created-at (lib.metadata/field mp (mt/id :orders :created_at))
+            query      (as-> (lib/query mp (lib.metadata/table mp (mt/id :orders))) q
+                         (lib/aggregate q (lib/count))
+                         (lib/aggregate q (lib/sum (lib.metadata/field mp (mt/id :orders :total))))
+                         (lib/breakout q (lib/with-temporal-bucket created-at :month))
+                         (lib/append-stage q)
+                         (let [column (fn [column-name]
+                                        (first (filter #(= column-name (:name %)) (lib/visible-columns q))))]
+                           (lib/expression q "Average Total" (lib// (column "sum") (column "count")))))
+            breakout   (lib/breakout-column query 0 (first (lib/breakouts query 0)))
+            target     [:dimension (lib/->legacy-MBQL-ref (lib/ref breakout)) {:stage-number 0}]]
+        (mt/with-temp
+          [:model/Card {card-id :id}
+           {:dataset_query query}
+           :model/Dashboard {dashboard-id :id}
+           {:parameters [{:id "_UNIT_" :name "Unit" :slug "unit" :type :temporal-unit}]}
+           :model/DashboardCard {dashcard-id :id}
+           {:dashboard_id       dashboard-id
+            :card_id            card-id
+            :parameter_mappings [{:parameter_id "_UNIT_"
+                                  :card_id      card-id
+                                  :target       target}]}]
+          (let [by-month (run-query-for-dashcard dashboard-id card-id dashcard-id)
+                by-year  (run-query-for-dashcard dashboard-id card-id dashcard-id
+                                                 :parameters [{:id "_UNIT_" :value "year"}])
+                total    (fn [result] (reduce + (map second (mt/rows result))))]
+            (is (= :month (:unit (first (mt/cols by-month)))))
+            (is (= :year (:unit (first (mt/cols by-year)))))
+            (is (< (count (mt/rows by-year)) (count (mt/rows by-month))))
+            (is (= (total by-month) (total by-year)))))))))
+
 (deftest dashcard-id-param-on-nested-card-test
   (testing "an id param mapped to a field on an MBQL nested-card source filters the outer query to one row (#17213, #17212)"
     (mt/dataset test-data
