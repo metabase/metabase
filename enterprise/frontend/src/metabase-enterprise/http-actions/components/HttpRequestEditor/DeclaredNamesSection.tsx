@@ -19,40 +19,39 @@ import {
   getUrlWithoutScheme,
   isIdentifier,
 } from "../../utils";
-import { HttpActionErrorList } from "../HttpActionErrorList";
+import { ErrorList, useHttpActionField } from "../HttpActionForm";
 import { HttpRequestValueStatusBadge } from "../HttpRequestValueTable";
 
 type DeclaredNamesSectionProps = {
+  /** The Formik path of the names the action declares, where their errors are too. */
+  name: string;
   label: string;
   description: string;
   addLabel: string;
   emptyMessage: string;
-  /** The names the action declares. */
-  names: string[];
   /** The names its placeholders use. */
   usedNames: string[];
   /** The names that have a value on this instance; undefined while they load. */
   setNames: ReadonlySet<string> | undefined;
   /** What a name falls back to while it isn't set, by name. */
   defaults?: Readonly<Record<string, string>>;
-  errorMessages: string[];
-  readOnly: boolean;
-  onChange: (names: string[]) => void;
 };
 
 export function DeclaredNamesSection({
+  name: fieldName,
   label,
   description,
   addLabel,
   emptyMessage,
-  names,
   usedNames,
   setNames,
   defaults,
-  errorMessages,
-  readOnly,
-  onChange,
 }: DeclaredNamesSectionProps) {
+  const {
+    value: names = [],
+    setValue: onChange,
+    readOnly,
+  } = useHttpActionField<string[]>(fieldName);
   const [newName, setNewName] = useState("");
   const [isNewNameInvalid, setIsNewNameInvalid] = useState(false);
   const undeclaredNames = usedNames.filter((name) => !names.includes(name));
@@ -135,7 +134,7 @@ export function DeclaredNamesSection({
           )}
         </Stack>
       )}
-      <HttpActionErrorList messages={errorMessages} />
+      <ErrorList prefix={fieldName} />
     </TitleSection>
   );
 }

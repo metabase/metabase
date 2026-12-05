@@ -12,7 +12,8 @@
   them, none by default; and `:ensure-built-ins`, a fn of no arguments creating those of the built-in rows, which the
   main app's migrations create, that the remote sync worktree this thread works in lacks; and `:hand-written?`, a fn
   of an entity read from a file, true when people write files like it by hand, which remote sync then compares by what
-  they hold rather than by their text, so that one in another layout than the export's isn't a change, false by
-  default."
+  they hold rather than by their text, so that one in another layout than the export's, or with a key the export
+  leaves out, isn't a change, false by default; and `:hand-written-ignored-keys`, the keys of such an entity that its
+  import ignores, which that comparison leaves out too, none by default."
   {:arglists '([model])}
   identity)

@@ -94,5 +94,40 @@ function SdkTypeContract() {
   return useAction(EVERY_TYPE);
 }
 
+const TAG_ISSUES = {
+  type: "http-action",
+  entityId: "tagIssues000000000001",
+  name: "tagIssues",
+  parameters: {
+    ids: {
+      type: "list",
+      items: { type: "integer", jsType: "number" },
+      required: true,
+    },
+    kinds: {
+      type: "list",
+      items: { type: "enum", jsType: "string", values: ["bug", "task"] },
+    },
+  },
+  result: {},
+} as const;
+
+function ListTypeContract() {
+  const { execute } = useDataAppAction(TAG_ISSUES);
+  const kinds = ["bug"] as const;
+
+  void execute({ ids: [1, 2], kinds: ["bug"] });
+  void execute({ ids: [], kinds });
+  // @ts-expect-error a list of integers holds numbers
+  void execute({ ids: [1, "x"] });
+  // @ts-expect-error a list parameter is a list, not a single value
+  void execute({ ids: 1 });
+  // @ts-expect-error a list of enum values holds only those values
+  void execute({ ids: [1], kinds: ["story"] });
+  // @ts-expect-error `ids` is required
+  void execute({ kinds: ["bug"] });
+}
+
 void TypeContract;
 void SdkTypeContract;
+void ListTypeContract;

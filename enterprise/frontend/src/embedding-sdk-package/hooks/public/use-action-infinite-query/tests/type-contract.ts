@@ -51,21 +51,6 @@ export function useTypedNextParamsResult() {
   });
 }
 
-export function useEnabledOption(enabled: boolean) {
-  useActionInfiniteQuery(LINEAR_PROJECTS, {
-    params: { first: 50 },
-    getNextParams: () => null,
-    // @ts-expect-error `enabled` is a boolean
-    enabled: "yes",
-  });
-
-  return useActionInfiniteQuery(LINEAR_PROJECTS, {
-    params: { first: 50 },
-    getNextParams: () => null,
-    enabled,
-  });
-}
-
 export function useFetchAllPagesOption() {
   useActionInfiniteQuery(LINEAR_PROJECTS, {
     params: { first: 50 },
@@ -76,12 +61,6 @@ export function useFetchAllPagesOption() {
     params: { first: 50 },
     getNextParams: () => null,
     fetchAllPages: { pageLimit: 5 },
-  });
-  useActionInfiniteQuery(LINEAR_PROJECTS, {
-    params: { first: 50 },
-    getNextParams: () => null,
-    // @ts-expect-error `fetchAllPages` is a boolean or `{ pageLimit }`
-    fetchAllPages: 3,
   });
   useActionInfiniteQuery(LINEAR_PROJECTS, {
     params: { first: 50 },

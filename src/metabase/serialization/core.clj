@@ -53,6 +53,7 @@
   import-parameters-dependencies
   import-visualization-settings-dependencies]
  [serialization.entity
+  as-exported
   entity-ref
   check-entity
   external-entity

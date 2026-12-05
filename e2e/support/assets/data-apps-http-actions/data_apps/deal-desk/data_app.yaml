@@ -1,11 +1,12 @@
 allowed_actions:
+- 2cfpNUk0Pb5sItOz4jVAg
 - 2lXHVJYT93B2XGiuHJn3X
 - 5qArm5qgPsmgkiR2ut_Ee
 - ZhmIVEVyR2enkh6OGxWIf
 - cjKVq_da8civVM5GaJJaT
 allowed_hosts: []
 collection: U6nFIuNdfNoGKXe39FJZ6
-description: Reads a deal and its activity from the test CRM, posts its update to Slack and tags it, through HTTP actions.
+description: Works on a deal in the test CRM through HTTP actions.
 entity_id: XHeB0Zk4Z8qoSrxCrYIy8
 name: Deal desk
 path: dist/index.js

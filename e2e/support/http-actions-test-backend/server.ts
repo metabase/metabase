@@ -178,6 +178,17 @@ function createDiscount({ body, identity, url }: Context, deal: Deal): Reply {
   };
 }
 
+function getDeal({ url }: Context, deal: Deal): Reply {
+  const fields =
+    url.searchParams.get("fields")?.split(",") ?? Object.keys(deal);
+  return {
+    status: 200,
+    body: Object.fromEntries(
+      Object.entries(deal).filter(([key]) => fields.includes(key)),
+    ),
+  };
+}
+
 const ROUTES: {
   method: string;
   path: RegExp;
@@ -187,6 +198,19 @@ const ROUTES: {
     method: "POST",
     path: /^\/api\/v2\/deals\/(?<dealId>[^/]+)\/discounts$/,
     handle: crm(createDiscount),
+  },
+  {
+    method: "GET",
+    path: /^\/api\/v2\/deals\/(?<dealId>[^/]+)$/,
+    handle: crm(getDeal),
+  },
+  {
+    method: "*",
+    path: /^\/echo(\/|$)/,
+    handle: ({ url, params, ...received }) => ({
+      status: 200,
+      body: { ...received, rawQuery: url.search },
+    }),
   },
 ];
 

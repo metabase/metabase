@@ -4,22 +4,20 @@ import _ from "underscore";
 
 import { getErrorMessage } from "metabase/api/utils";
 import type {
-  ActionProviderTemplate,
   ActionTestResult,
   HttpActionDraft,
   HttpActionFailureCondition,
-  HttpActionProviderDefinition,
   HttpActionTestParameters,
   WritebackActionId,
 } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
 import { getFailureConditionLabel, getListValueError } from "../../utils";
+import type { ParameterValue } from "../HttpParameterInputs";
 
 import type {
   HttpActionTestParameter,
   HttpActionTestTarget,
-  HttpActionTestValue,
   HttpActionTestValues,
 } from "./types";
 
@@ -45,36 +43,36 @@ export function isUnsettableBoolean(
 export function getTestValue(
   parameter: HttpActionTestParameter,
   values: HttpActionTestValues,
-): HttpActionTestValue | undefined {
+): ParameterValue | undefined {
   const value = _.has(values, parameter.slug)
     ? values[parameter.slug]
     : parameter.default;
-  return match(parameter.type)
-    .with("integer", "number", () =>
+  return match(parameter)
+    .with({ type: "integer" }, { type: "number" }, () =>
       typeof value === "number" ? value : undefined,
     )
-    .with("boolean", () => {
+    .with({ type: "boolean" }, () => {
       if (typeof value === "boolean") {
         return value;
       }
       return isUnsettableBoolean(parameter) ? undefined : false;
     })
-    .with("enum", () =>
-      typeof value === "string" && parameter.values?.includes(value)
+    .with({ type: "enum" }, ({ values: enumValues }) =>
+      typeof value === "string" && enumValues?.includes(value)
         ? value
         : undefined,
     )
-    .with("string", "date", "datetime", () =>
+    .with({ type: "string" }, { type: "date" }, { type: "datetime" }, () =>
       typeof value === "string" ? value : undefined,
     )
-    .with("list", () => (Array.isArray(value) ? value : undefined))
+    .with({ type: "list" }, () => (Array.isArray(value) ? value : undefined))
     .exhaustive();
 }
 
 /** Why `value` of `parameter` can't be sent: a number field's text, or a number item's, that isn't a number. */
 export function getTestValueError(
   parameter: HttpActionTestParameter,
-  value: HttpActionTestValue | undefined,
+  value: ParameterValue | undefined,
 ): string | undefined {
   if (parameter.type === "list") {
     return Array.isArray(value)
@@ -89,34 +87,12 @@ export function getTestRequestParameters(
   values: HttpActionTestValues,
 ): HttpActionTestParameters {
   return Object.fromEntries(
-    parameters.flatMap((parameter): [string, HttpActionTestValue][] => {
+    parameters.flatMap((parameter): [string, ParameterValue][] => {
       const value = getTestValue(parameter, values);
       return value === undefined || value === ""
         ? []
         : [[parameter.slug, value]];
     }),
-  );
-}
-
-/**
- * The typed parameters of `template`, as the template action with `definition` narrows them. A list's items narrowed
- * keep the template's item type, as an override's items have none.
- */
-export function getProviderActionTestParameters(
-  template: ActionProviderTemplate | undefined,
-  definition: HttpActionProviderDefinition,
-): HttpActionTestParameter[] {
-  return (template?.parameters ?? []).map(
-    (parameter): HttpActionTestParameter => {
-      const override = definition.parameters?.[parameter.slug];
-      return parameter.type === "list"
-        ? {
-            ...parameter,
-            ...override,
-            items: { ...parameter.items, ...override?.items },
-          }
-        : { ...parameter, ...override };
-    },
   );
 }
 

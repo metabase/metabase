@@ -1,5 +1,5 @@
+import { useField } from "formik";
 import { c, t } from "ttag";
-import _ from "underscore";
 
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import {
@@ -14,37 +14,34 @@ import {
 } from "metabase/ui";
 import { titleize } from "metabase/utils/formatting/strings";
 import type {
+  HttpActionListItems,
   HttpActionParameter,
   HttpActionProviderParameter,
 } from "metabase-types/api";
 
-import {
-  type HttpActionErrors,
-  getErrorMessages,
-} from "../../hooks/use-http-action-draft";
-import { PARAMETERS_KEY } from "../../hooks/use-http-provider-action-draft";
 import { SHORT_INPUT_WIDTH } from "../../utils";
-import { HttpActionErrorList } from "../HttpActionErrorList";
 import {
-  type HttpParameterLimitField,
-  HttpParameterLimitInputs,
-  HttpParameterListDefaultInput,
-  HttpParameterValueInput,
+  ErrorList,
+  useFormReadOnly,
+  useHttpActionField,
+} from "../HttpActionForm";
+import {
+  FormParameterLimitInputs,
+  FormParameterValueField,
   INLINE_INPUT_WRAPPER_ORDER,
-  getParameterLimits,
 } from "../HttpParameterInputs";
 import { getParameterTypeLabel } from "../HttpParametersEditor";
 
 import {
-  type TemplateHints,
+  PARAMETERS_KEY,
+  compact,
+  getDefaultPlaceholder,
   getLimitPlaceholders,
-  getLimitSettings,
   getTemplateHints,
-  getTemplateListDefaultPlaceholder,
-  getTemplateSettings,
+  narrowParameter,
 } from "./utils";
 
-/** The fields of an override that show their own errors; the parameter lists its other errors below them. */
+/** The fields of an override that show their own errors; the card lists its other errors below them. */
 const FIELDS_WITH_ERRORS = [
   "default",
   "min",
@@ -57,33 +54,13 @@ const FIELDS_WITH_ERRORS = [
   "items.max",
   "items.max_length",
   "items.values",
-] as const;
-
-type FieldWithError = (typeof FIELDS_WITH_ERRORS)[number];
-type GetFieldError = (
-  field: FieldWithError | HttpParameterLimitField,
-) => string | undefined;
-type GetItemFieldError = (
-  field: HttpParameterLimitField | "values",
-) => string | undefined;
-type OverrideChanges = Partial<HttpActionProviderParameter>;
-type HttpActionListParameter = Extract<HttpActionParameter, { type: "list" }>;
-
-type TemplateParameterOverridesProps = {
-  parameters: HttpActionParameter[];
-  overrides: Record<string, HttpActionProviderParameter> | undefined;
-  errors: HttpActionErrors;
-  readOnly: boolean;
-  onChange: (slug: string, changes: OverrideChanges) => void;
-};
+];
 
 export function TemplateParameterOverrides({
   parameters,
-  overrides = {},
-  errors,
-  readOnly,
-  onChange,
-}: TemplateParameterOverridesProps) {
+}: {
+  parameters: HttpActionParameter[];
+}) {
   return (
     <TitleSection
       label={t`Parameters`}
@@ -94,58 +71,29 @@ export function TemplateParameterOverrides({
       {parameters.length > 0 ? (
         <Stack gap="md">
           {parameters.map((parameter) => (
-            <TemplateParameterOverride
-              key={parameter.slug}
-              parameter={parameter}
-              override={overrides[parameter.slug] ?? {}}
-              errors={errors}
-              errorKey={`${PARAMETERS_KEY}.${parameter.slug}`}
-              readOnly={readOnly}
-              onChange={(changes) => onChange(parameter.slug, changes)}
-            />
+            <ParameterOverride key={parameter.slug} parameter={parameter} />
           ))}
         </Stack>
       ) : (
         <Text c="text-secondary">{t`The template has no parameters.`}</Text>
       )}
+      <ErrorList
+        prefix={PARAMETERS_KEY}
+        except={parameters.map(({ slug }) => `${PARAMETERS_KEY}.${slug}`)}
+      />
     </TitleSection>
   );
 }
 
-type TemplateParameterOverrideProps = {
-  parameter: HttpActionParameter;
-  override: HttpActionProviderParameter;
-  errors: HttpActionErrors;
-  /** The key of the parameter among `errors`: `http_action_provider.parameters.slug`. */
-  errorKey: string;
-  readOnly: boolean;
-  onChange: (changes: OverrideChanges) => void;
-};
-
-function TemplateParameterOverride({
-  parameter,
-  override,
-  errors,
-  errorKey,
-  readOnly,
-  onChange,
-}: TemplateParameterOverrideProps) {
+function ParameterOverride({ parameter }: { parameter: HttpActionParameter }) {
+  const name = `${PARAMETERS_KEY}.${parameter.slug}`;
+  const [{ value: override }, , { setValue }] = useField<
+    HttpActionProviderParameter | undefined
+  >(name);
+  const readOnly = useFormReadOnly();
   const label = parameter.name ?? titleize(parameter.slug);
-  const templateLimits = getParameterLimits(parameter);
-  const templateHints = getTemplateHints(
-    getTemplateSettings(parameter),
-    override,
-  );
-  const getFieldError: GetFieldError = (field) =>
-    errors[`${errorKey}.${field}`];
-  const getItemFieldError: GetItemFieldError = (field) =>
-    errors[`${errorKey}.items.${field}`];
-  const fieldErrorKeys = FIELDS_WITH_ERRORS.map(
-    (field) => `${errorKey}.${field}`,
-  );
-  const otherErrors = _.omit(errors, (_message, key) =>
-    fieldErrorKeys.includes(key),
-  );
+  const hints = getTemplateHints(parameter, override);
+  const items = parameter.type === "list" ? parameter.items : undefined;
 
   return (
     <Card withBorder component="section" aria-label={label}>
@@ -155,12 +103,12 @@ function TemplateParameterOverride({
             <Text fw="bold">{label}</Text>
             <Code>{`{{params.${parameter.slug}}}`}</Code>
             <Text c="text-secondary">{getTypeLabel(parameter)}</Text>
-            {!readOnly && !_.isEmpty(override) && (
+            {!readOnly && compact(override) !== undefined && (
               <Button
                 variant="subtle"
                 size="compact-sm"
                 ml="auto"
-                onClick={() => onChange(_.mapObject(override, () => undefined))}
+                onClick={() => setValue(undefined)}
               >
                 {t`Reset to template`}
               </Button>
@@ -171,206 +119,112 @@ function TemplateParameterOverride({
           )}
         </Stack>
         <Group gap="xl" align="flex-start">
-          <Switch
+          <OverrideSwitch
+            name={`${name}.required`}
             label={t`Required`}
-            description={templateHints.required}
-            checked={override.required ?? parameter.required ?? false}
-            disabled={readOnly || parameter.required === true}
-            onChange={(event) =>
-              onChange({
-                required: event.currentTarget.checked ? true : undefined,
-              })
-            }
+            description={hints.required}
+            templateValue={parameter.required}
           />
-          <Switch
+          <OverrideSwitch
+            name={`${name}.hidden`}
             label={t`Hidden`}
-            description={templateHints.hidden}
-            checked={override.hidden ?? parameter.hidden ?? false}
-            disabled={readOnly || parameter.hidden === true}
-            onChange={(event) =>
-              onChange({
-                hidden: event.currentTarget.checked ? true : undefined,
-              })
-            }
+            description={hints.hidden}
+            templateValue={parameter.hidden}
           />
         </Group>
-        {parameter.type === "list" ? (
-          <TemplateListParameterInputs
-            parameter={parameter}
-            override={override}
-            templateHints={templateHints}
-            getFieldError={getFieldError}
-            getItemFieldError={getItemFieldError}
-            readOnly={readOnly}
-            onChange={onChange}
+        <Group gap="md" align="flex-start">
+          <FormParameterValueField
+            name={`${name}.default`}
+            parameter={narrowParameter(parameter, override)}
+            label={t`Default`}
+            description={hints.default}
+            placeholder={getDefaultPlaceholder(parameter.default)}
+            isInline
+            // a template's empty list default already means what the checkbox would set
+            withEmptyListCheckbox={
+              parameter.type === "list" && parameter.default?.length !== 0
+            }
           />
-        ) : (
-          <Group gap="md" align="flex-start">
-            <HttpParameterValueInput
-              type={parameter.type}
-              values={
-                parameter.type === "enum"
-                  ? (override.values ?? parameter.values)
-                  : undefined
-              }
-              value={
-                Array.isArray(override.default) ? undefined : override.default
-              }
-              label={t`Default`}
-              description={templateHints.default}
-              placeholder={
-                parameter.default !== undefined
-                  ? String(parameter.default)
-                  : t`No default`
-              }
-              error={getFieldError("default")}
-              disabled={readOnly}
-              isInline
-              onChange={(value) => onChange({ default: value })}
+          {items !== undefined && (
+            <NarrowingInputs
+              name={`${name}.items`}
+              template={items}
+              hints={getTemplateHints(items, override?.items)}
             />
-            <HttpParameterLimitInputs
-              type={parameter.type}
-              limits={override}
-              placeholders={getLimitPlaceholders(templateLimits)}
-              descriptions={{
-                min: templateHints.min,
-                max: templateHints.max,
-                max_length: templateHints.max_length,
-              }}
-              getFieldError={getFieldError}
-              disabled={readOnly}
-              isInline
-              onChange={onChange}
-            />
-            {parameter.type === "enum" && (
-              <TemplateValuesSelect
-                templateValues={parameter.values}
-                values={override.values}
-                description={templateHints.values}
-                error={getFieldError("values")}
-                disabled={readOnly}
-                onChange={(values) => onChange({ values })}
-              />
-            )}
-          </Group>
-        )}
-        <HttpActionErrorList
-          messages={getErrorMessages(otherErrors, errorKey)}
+          )}
+          <NarrowingInputs name={name} template={parameter} hints={hints} />
+        </Group>
+        <ErrorList
+          prefix={name}
+          fieldKeys={FIELDS_WITH_ERRORS.map((field) => `${name}.${field}`)}
         />
       </Stack>
     </Card>
   );
 }
 
-type TemplateListParameterInputsProps = {
-  parameter: HttpActionListParameter;
-  override: HttpActionProviderParameter;
-  templateHints: TemplateHints;
-  getFieldError: GetFieldError;
-  getItemFieldError: GetItemFieldError;
-  readOnly: boolean;
-  onChange: (changes: OverrideChanges) => void;
+type OverrideSwitchProps = {
+  name: string;
+  label: string;
+  description: string | undefined;
+  templateValue: boolean | undefined;
 };
 
-function TemplateListParameterInputs({
-  parameter,
-  override,
-  templateHints,
-  getFieldError,
-  getItemFieldError,
-  readOnly,
-  onChange,
-}: TemplateListParameterInputsProps) {
-  const { items } = parameter;
-  const itemHints = getTemplateHints(
-    getLimitSettings(items),
-    override.items ?? {},
-  );
-  const isTemplateDefaultEmptyList = parameter.default?.length === 0;
-
+/** A setting the action can turn on but not off: one the template turns on stays on. */
+function OverrideSwitch({
+  name,
+  templateValue,
+  ...props
+}: OverrideSwitchProps) {
+  const { value, setValue, readOnly } = useHttpActionField<boolean>(name);
   return (
-    <Group gap="md" align="flex-start">
-      <HttpParameterListDefaultInput
-        itemType={items.type}
-        values={
-          items.type === "enum"
-            ? (override.items?.values ?? items.values)
-            : undefined
-        }
-        value={Array.isArray(override.default) ? override.default : undefined}
-        label={t`Default`}
-        description={templateHints.default}
-        placeholder={getTemplateListDefaultPlaceholder(parameter.default)}
-        error={getFieldError("default")}
-        disabled={readOnly}
-        isInline
-        withEmptyListCheckbox={!isTemplateDefaultEmptyList}
-        onChange={(value) => onChange({ default: value })}
-      />
-      <HttpParameterLimitInputs
-        type={items.type}
-        limits={override.items ?? {}}
-        placeholders={getLimitPlaceholders(getParameterLimits(items))}
-        descriptions={itemHints}
-        getFieldError={getItemFieldError}
-        disabled={readOnly}
-        isInline
-        onChange={(limits) => onChange({ items: limits })}
-      />
-      <HttpParameterLimitInputs
-        type="list"
-        limits={override}
-        placeholders={getLimitPlaceholders(getParameterLimits(parameter))}
-        descriptions={templateHints}
-        getFieldError={getFieldError}
-        disabled={readOnly}
-        isInline
-        onChange={onChange}
-      />
-      {items.type === "enum" && (
-        <TemplateValuesSelect
-          templateValues={items.values}
-          values={override.items?.values}
-          description={itemHints.values}
-          error={getItemFieldError("values")}
-          disabled={readOnly}
-          onChange={(values) => onChange({ items: { values } })}
-        />
-      )}
-    </Group>
+    <Switch
+      {...props}
+      checked={value ?? templateValue ?? false}
+      disabled={readOnly || templateValue === true}
+      onChange={(event) =>
+        setValue(event.currentTarget.checked ? true : undefined)
+      }
+    />
   );
 }
 
-type TemplateValuesSelectProps = {
-  templateValues: readonly string[];
-  values: readonly string[] | undefined;
-  description: string | undefined;
-  error: string | undefined;
-  disabled: boolean;
-  /** Called with undefined when none is picked, which keeps all of the template's. */
-  onChange: (values: string[] | undefined) => void;
+type NarrowingInputsProps = {
+  name: string;
+  template: HttpActionParameter | HttpActionListItems;
+  hints: ReturnType<typeof getTemplateHints>;
 };
 
-/** The values of an enum, or of enum items, that the action keeps of the template's. */
-function TemplateValuesSelect({
-  templateValues,
-  values = [],
-  onChange,
-  ...fieldProps
-}: TemplateValuesSelectProps) {
+/**
+ * The limits a parameter or its items can tighten, and the values of an enum it keeps of the template's, none picked
+ * keeping all.
+ */
+function NarrowingInputs({ name, template, hints }: NarrowingInputsProps) {
+  const values = useHttpActionField<string[]>(`${name}.values`);
   return (
-    <MultiSelect
-      {...fieldProps}
-      w={SHORT_INPUT_WIDTH}
-      inputWrapperOrder={INLINE_INPUT_WRAPPER_ORDER}
-      label={t`Values`}
-      placeholder={t`All of the template's`}
-      data={templateValues}
-      value={[...values]}
-      onChange={(nextValues) =>
-        onChange(nextValues.length > 0 ? nextValues : undefined)
-      }
-    />
+    <>
+      <FormParameterLimitInputs
+        name={name}
+        type={template.type}
+        placeholders={getLimitPlaceholders(template)}
+        descriptions={hints}
+        isInline
+      />
+      {template.type === "enum" && (
+        <MultiSelect
+          w={SHORT_INPUT_WIDTH}
+          inputWrapperOrder={INLINE_INPUT_WRAPPER_ORDER}
+          label={t`Values`}
+          description={hints.values}
+          placeholder={t`All of the template's`}
+          error={values.error}
+          disabled={values.readOnly}
+          data={template.values}
+          value={values.value ?? []}
+          onChange={values.setValue}
+        />
+      )}
+    </>
   );
 }
 
