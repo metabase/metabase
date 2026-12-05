@@ -20,6 +20,7 @@ export * from "./erd";
 export * from "./field";
 export * from "./geojson";
 export * from "./group";
+export * from "./http-actions";
 export * from "./index-manager";
 export * from "./insight";
 export * from "./llm";

@@ -18,10 +18,16 @@
          (sort-by :id)
          vec)))
 
+(def ^:redef extra-providers
+  "Providers that only a test adds to the shipped ones, by redefining this var so that a request thread sees them too."
+  [])
+
 (mu/defn all :- [:sequential ::http-actions.schema/provider]
   "Every provider, by id."
   []
-  @providers)
+  (if (seq extra-providers)
+    (vec (sort-by :id (concat @providers extra-providers)))
+    @providers))
 
 (mu/defn provider :- [:maybe ::http-actions.schema/provider]
   "The provider with `provider-id`, or nil."

@@ -3,6 +3,7 @@
    [clojure.java.io :as io]
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.test-util :refer [app-grant create! do-with-http-setup! execute! json-response thrown]]
    [metabase-enterprise.http-request.core :as http-request]
@@ -20,6 +21,8 @@
    (java.nio.charset StandardCharsets)))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once provider-tu/do-with-fixture-providers!)
 
 (use-fixtures :each (fn [thunk]
                       (mt/with-premium-features #{:data-apps}

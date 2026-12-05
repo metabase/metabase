@@ -187,4 +187,70 @@ describe("DataStudioLayout", () => {
       ).not.toBeInTheDocument();
     });
   });
+
+  describe("HTTP actions tab", () => {
+    const enterprisePlugins = [
+      ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+      "data-apps" as const,
+      "http-actions" as const,
+    ];
+    const withDataApps = {
+      ...DEFAULT_EE_SETTINGS,
+      enterprisePlugins,
+      tokenFeatures: {
+        ...DEFAULT_EE_SETTINGS.tokenFeatures,
+        "data-apps": true,
+      },
+    };
+
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("shows HTTP actions in the Library group for admins", async () => {
+      setup(withDataApps);
+
+      const nav = await screen.findByTestId("data-studio-nav");
+      const labels = within(nav)
+        .getAllByRole("link")
+        .map((link) => link.textContent);
+      expect(labels.indexOf("HTTP actions")).toBe(
+        labels.indexOf("Data actions") + 1,
+      );
+      const httpActionsTab = within(nav).getByRole("link", {
+        name: "HTTP actions",
+      });
+      expect(httpActionsTab).toHaveAttribute(
+        "href",
+        "/data-studio/http-actions",
+      );
+      expect(
+        within(httpActionsTab).queryByTestId("upsell-gem"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("shows HTTP actions as an upsell without the data-apps feature", async () => {
+      setup({ ...DEFAULT_EE_SETTINGS, enterprisePlugins });
+
+      const httpActionsTab = await screen.findByRole("link", {
+        name: "HTTP actions",
+      });
+      expect(httpActionsTab).toHaveAttribute(
+        "href",
+        "/data-studio/http-actions",
+      );
+      expect(
+        within(httpActionsTab).getByTestId("upsell-gem"),
+      ).toBeInTheDocument();
+    });
+
+    it("hides HTTP actions from non-admins", async () => {
+      setup({ ...withDataApps, isAdmin: false });
+
+      expect(await screen.findByTestId("data-studio-nav")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("link", { name: "HTTP actions" }),
+      ).not.toBeInTheDocument();
+    });
+  });
 });

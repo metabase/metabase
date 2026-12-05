@@ -4,6 +4,7 @@ import { canAccessDataModel, useUserKeyValue } from "metabase/current-user";
 import {
   PLUGIN_DATA_APPS,
   PLUGIN_DEPENDENCIES,
+  PLUGIN_HTTP_ACTIONS,
   PLUGIN_LIBRARY,
   PLUGIN_REMOTE_SYNC,
   PLUGIN_SCHEMA_VIEWER,
@@ -87,6 +88,13 @@ const dataAppsUpsellPage = () =>
     Component: DataAppsUpsellPage,
   }));
 
+const httpActionsUpsellPage = () =>
+  import(
+    /* webpackChunkName: "data-studio-upsells" */ "./upsells/pages/HttpActionsUpsellPage"
+  ).then(({ HttpActionsUpsellPage }) => ({
+    Component: HttpActionsUpsellPage,
+  }));
+
 const schemaViewerUpsellPage = () =>
   import(
     /* webpackChunkName: "data-studio-upsells" */ "./upsells/pages/SchemaViewerUpsellPage"
@@ -121,6 +129,13 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           {getDataStudioGlossaryRoutes()}
           {getDataStudioSnippetRoutes()}
           {getDataStudioActionRoutes(IsAdmin)}
+          {PLUGIN_HTTP_ACTIONS.isEnabled ? (
+            PLUGIN_HTTP_ACTIONS.getDataStudioRoutes(IsAdmin)
+          ) : (
+            <Route path="http-actions" element={<IsAdmin />}>
+              <Route index lazy={httpActionsUpsellPage} />
+            </Route>
+          )}
           {PLUGIN_DATA_APPS.isEnabled ? (
             PLUGIN_DATA_APPS.getDataStudioRoutes(IsAdmin)
           ) : (

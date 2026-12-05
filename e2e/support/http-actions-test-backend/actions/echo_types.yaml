@@ -1,0 +1,39 @@
+name: echoTypes
+description: Send every parameter type to the echo endpoint, to check encoding and type preservation
+entity_id: o727Wyi5yly-_i6LKk5HH
+type: http_action
+http_action:
+  parameters:
+    - slug: path_value
+      type: string
+      required: true
+    - slug: count
+      type: integer
+    - slug: ratio
+      type: number
+    - slug: flag
+      type: boolean
+    - slug: day
+      type: date
+    - slug: note
+      type: string
+  env: [crm_base_url]
+  request:
+    method: POST
+    url: "{{env.crm_base_url}}/echo/items/{{params.path_value}}"
+    query:
+      note: "{{params.note}}"
+    body:
+      type: json
+      content:
+        count: "{{params.count}}"
+        ratio: "{{params.ratio}}"
+        flag: "{{params.flag}}"
+        day: "{{params.day}}"
+        label: "count={{params.count}}[[ note={{params.note}}]]"
+  response:
+    result:
+      raw_path: { path: rawPath, type: string }
+      body: { path: body, type: json }
+serdes/meta:
+  - model: Action

@@ -10,7 +10,7 @@
    [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase-enterprise.http-request.core :as http-request]
-   [metabase.actions.core :as actions :refer [check-enabled]]
+   [metabase.actions.core :as actions :refer [check-enabled errors-summary]]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.util :as u]
@@ -116,11 +116,6 @@
     (into {}
           (map (fn [error] [(path-key (into path (:in error))) (me/error-message error)]))
           (:errors explanation))))
-
-(defn- errors-summary
-  "`errors`, messages by key, as one line."
-  [errors]
-  (str/join "; " (for [[k message] (sort-by key errors)] (str (u/qualified-name k) ": " message))))
 
 (defn- undeclared-error
   "The error, by its key, of the placeholders of namespace `ns-name` that `used` names and `declared` doesn't, nil when
@@ -543,6 +538,17 @@
   [action]
   (:definition (resolve! action)))
 
+(defn resolve-draft
+  "What `draft`, an HTTP action that isn't saved or a saved one's map, resolves to, for the editor's resolved request and
+  its detaching: `{:http_action definition :env_defaults {env-name default}}`. `:http_action` is the definition an
+  `http_action` may have, and `:env_defaults` the defaults of the provider's env slots that it relies on, by the env
+  name after the action's bindings, which an `http_action` has no slots for. Reads no secret or env value.
+  Throws what [[validate!]] throws for `draft`, but for its name, which a draft needn't have."
+  [draft]
+  (check-draft draft)
+  (let [{:keys [definition env-defaults]} (resolve! draft)]
+    {:http_action definition :env_defaults env-defaults}))
+
 (defn- parameter-error
   "What is wrong with `value`, nil meaning none, as the value of `parameter`, or nil. `path-slugs` are the slugs of the
   parameters in the URL's path."
@@ -820,21 +826,31 @@
 ;;; --------------------------------------------------- Usages -----------------------------------------------------
 
 (defn- used-names
-  "The names of the secrets and env values the HTTP action `action` uses, as `{:secrets names :env names}`: those the
-  definition it resolves to declares, or for a template action that doesn't resolve, those it binds slots to."
+  "The names of the secrets and env values the HTTP action `action` uses, as `{:secrets names :env names}`, with
+  `:env-defaults`, the default each env value falls back to while it isn't set, by name: the names the definition it
+  resolves to declares and the defaults of its template's env slots, or for a template action that doesn't resolve, the
+  names it binds slots to and no defaults."
   [{:keys [http_action_provider] :as action}]
-  (if-let [definition (:definition (resolution action))]
-    (select-keys definition [:secrets :env])
-    {:secrets (vals (:secrets http_action_provider)) :env (vals (:env http_action_provider))}))
+  (let [{:keys [definition env-defaults]} (resolution action)]
+    (if definition
+      (assoc (select-keys definition [:secrets :env]) :env-defaults env-defaults)
+      {:secrets      (vals (:secrets http_action_provider))
+       :env          (vals (:env http_action_provider))
+       :env-defaults {}})))
 
 (defmethod http-request/usages :actions
   [_consumer]
   (reduce (fn [usages {:keys [id] action-name :name :as action}]
-            (reduce-kv (fn [usages kind names]
-                         (reduce #(update-in %1 [kind %2] (fnil conj []) {:id id :name action-name})
-                                 usages
-                                 (distinct names)))
-                       usages
-                       (used-names action)))
+            (let [{:keys [env-defaults] :as names} (used-names action)
+                  item                             (fn [kind used-name]
+                                                     (let [default (when (= :env kind) (get env-defaults used-name))]
+                                                       (cond-> {:id id :name action-name}
+                                                         default (assoc :default default))))]
+              (reduce-kv (fn [usages kind names]
+                           (reduce #(update-in %1 [kind %2] (fnil conj []) (item kind %2))
+                                   usages
+                                   (distinct names)))
+                         usages
+                         (select-keys names [:secrets :env]))))
           {:secrets {} :env {}}
           (actions/unarchived-http-actions)))

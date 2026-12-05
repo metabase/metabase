@@ -15,7 +15,11 @@ import {
   AreaTab,
   AreaTabGroup,
 } from "metabase/nav/components/AreaLayout";
-import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import {
+  PLUGIN_DATA_APPS,
+  PLUGIN_HTTP_ACTIONS,
+  PLUGIN_REMOTE_SYNC,
+} from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
 import { useSetting } from "metabase/settings";
@@ -111,6 +115,16 @@ export function DataStudioLayout() {
           isSelected={currentTab === "actions"}
           showLabel={isNavbarOpened}
         />
+        {isAdmin && (
+          <AreaTab
+            label={t`HTTP actions`}
+            icon="globe"
+            to={Urls.dataStudioHttpActions()}
+            isSelected={currentTab === "http-actions"}
+            showLabel={isNavbarOpened}
+            isGated={!PLUGIN_HTTP_ACTIONS.isEnabled}
+          />
+        )}
         {isAdmin && (
           <AreaTab
             label={t`Data apps`}

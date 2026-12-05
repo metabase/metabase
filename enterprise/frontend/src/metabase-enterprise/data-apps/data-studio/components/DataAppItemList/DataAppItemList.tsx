@@ -21,14 +21,12 @@ import { getColumns } from "./utils";
 
 type DataAppItemListProps = {
   app: DataApp;
-  model: "card" | "action";
   emptyMessage: string;
   getItemUrl: (itemId: number) => string;
 };
 
 export function DataAppItemList({
   app,
-  model,
   emptyMessage,
   getItemUrl,
 }: DataAppItemListProps) {
@@ -36,7 +34,7 @@ export function DataAppItemList({
   const [searchQuery, setSearchQuery] = useState("");
   const { data, isLoading, error } = useListCollectionItemsQuery({
     id: app.resource_collection_id,
-    models: [model],
+    models: ["card"],
   });
   const items = useMemo(() => data?.data ?? [], [data]);
 

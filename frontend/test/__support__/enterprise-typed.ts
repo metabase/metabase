@@ -47,6 +47,7 @@ export const ENTERPRISE_PLUGIN_NAME_MAPPING = {
   database_replication: "metabase-enterprise/database_replication",
   library: "metabase-enterprise/data-studio/library",
   "data-apps": "metabase-enterprise/data-apps",
+  "http-actions": "metabase-enterprise/http-actions",
   caching: "metabase-enterprise/caching",
   group_managers: "metabase-enterprise/group_managers",
   collections: "metabase-enterprise/collections",

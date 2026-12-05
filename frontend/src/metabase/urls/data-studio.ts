@@ -117,6 +117,60 @@ export function dataStudioActions(params: ExpandedIdsParams = {}) {
   return `${ROOT_URL}/actions${getExpandedIdsQueryString(params)}`;
 }
 
+export function dataStudioHttpActions() {
+  return `${ROOT_URL}/http-actions`;
+}
+
+export function dataStudioHttpActionSecrets() {
+  return `${dataStudioHttpActions()}/secrets`;
+}
+
+export function dataStudioHttpActionVariables() {
+  return `${dataStudioHttpActions()}/variables`;
+}
+
+export function dataStudioArchivedHttpActions() {
+  return `${dataStudioHttpActions()}/archived`;
+}
+
+export function newDataStudioHttpAction() {
+  return `${dataStudioHttpActions()}/new`;
+}
+
+/** The tabs of an HTTP action's page besides its definition, by their URL segment. */
+export type DataStudioHttpActionTab =
+  | "parameters"
+  | "response"
+  | "test"
+  | "used-by";
+
+export function newDataStudioHttpActionTab(tab: DataStudioHttpActionTab) {
+  return `${newDataStudioHttpAction()}/${tab}`;
+}
+
+/** The page of a new action from the template that `templateRef`, `provider/template`, names. */
+export function newDataStudioHttpActionFromTemplate(templateRef: string) {
+  return `${newDataStudioHttpAction()}/template/${templateRef}`;
+}
+
+export function newDataStudioHttpActionFromTemplateTab(
+  templateRef: string,
+  tab: DataStudioHttpActionTab,
+) {
+  return `${newDataStudioHttpActionFromTemplate(templateRef)}/${tab}`;
+}
+
+export function dataStudioHttpAction(actionId: WritebackActionId) {
+  return `${dataStudioHttpActions()}/${actionId}`;
+}
+
+export function dataStudioHttpActionTab(
+  actionId: WritebackActionId,
+  tab: DataStudioHttpActionTab,
+) {
+  return `${dataStudioHttpAction(actionId)}/${tab}`;
+}
+
 export function dataStudioWorktrees() {
   return `${ROOT_URL}/worktrees`;
 }
