@@ -160,6 +160,7 @@
     :model/TaskHistory                       metabase.task-history.models.task-history
     :model/TaskRun                           metabase.task-history.models.task-run
     :model/Tenant                            metabase-enterprise.tenants.models
+    :model/TestFixture                       metabase-enterprise.data-testing.models.test-fixture
     :model/TestSuite                         metabase-enterprise.data-testing.models.test-suite
     :model/TestSuiteMember                   metabase-enterprise.data-testing.models.test-suite
     :model/TestSuiteRun                      metabase-enterprise.data-testing.models.test-suite-run

@@ -217,7 +217,8 @@
    :transform           {:action_id  (serialization/fk-transform :model/Action)
                          :creator_id serialization/user-transform}
    :storage-paths       data-testing.serialization/action-test-storage-paths
-   :import-dependencies data-testing.serialization/action-test-import-dependencies})
+   :import-dependencies data-testing.serialization/action-test-import-dependencies
+   :export-dependencies data-testing.serialization/saved-test-export-dependencies})
 
 (defmethod remote-sync/spec :model/ActionTest
   [_model]

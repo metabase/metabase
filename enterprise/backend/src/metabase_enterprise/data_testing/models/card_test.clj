@@ -129,7 +129,8 @@
                          :creator_id serialization/user-transform
                          :now        data-testing.models/now-transform}
    :storage-paths       data-testing.serialization/card-test-storage-paths
-   :import-dependencies data-testing.serialization/card-test-import-dependencies})
+   :import-dependencies data-testing.serialization/card-test-import-dependencies
+   :export-dependencies data-testing.serialization/saved-test-export-dependencies})
 
 (defmethod remote-sync/spec :model/CardTest
   [_model]
