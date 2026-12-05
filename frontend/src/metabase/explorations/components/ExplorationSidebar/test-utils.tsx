@@ -1,5 +1,6 @@
 import fetchMock from "fetch-mock";
 
+import { setupUserMetabotPermissionsEndpoint } from "__support__/server-mocks";
 import { renderWithProviders, screen, within } from "__support__/ui";
 import {
   DEFAULT_SORT_ORDER,
@@ -16,7 +17,9 @@ import type {
   ExplorationBlockNode,
   ExplorationQuery,
   ExplorationThread,
+  UserMetabotPermissions,
 } from "metabase-types/api";
+import { createMockUserMetabotPermissions } from "metabase-types/api/mocks";
 
 import { ExplorationSidebar } from "./ExplorationSidebar";
 import {
@@ -78,6 +81,7 @@ interface SetupOpts {
   readPageIds?: ReadonlySet<string>;
   tab?: ExplorationSidebarTab;
   withUndos?: boolean;
+  nlqPermission?: UserMetabotPermissions["metabot-nlq"];
 }
 
 export function setup({
@@ -93,6 +97,7 @@ export function setup({
   readPageIds = new Set<string>(),
   tab = "all",
   withUndos = false,
+  nlqPermission = "yes",
 }: SetupOpts) {
   const onPreviousPage = jest.fn();
   const onNextPage = jest.fn();
@@ -103,6 +108,9 @@ export function setup({
   fetchMock.get("express:/api/exploration/query/:id", {
     data: { rows: [], cols: [] },
   });
+  setupUserMetabotPermissionsEndpoint(
+    createMockUserMetabotPermissions({ "metabot-nlq": nlqPermission }),
+  );
   fetchMock.post("path:/api/dataset/query_metadata", {
     databases: [],
     tables: [],

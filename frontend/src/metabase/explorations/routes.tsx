@@ -1,5 +1,7 @@
 import { Route, registerPagePrefetch } from "metabase/router";
 
+import { CanCreateExploration } from "./route-guards";
+
 /**
  * The exploration pages, in one chunk. Every loader names it, so opening a
  * draft does not fetch the provider and the page separately. They render
@@ -40,9 +42,11 @@ registerPagePrefetch("/research", newExplorationPage);
 export const getRoutes = () => {
   return (
     <Route path="research">
-      <Route lazy={newExplorationDraftProvider}>
-        <Route index lazy={newExplorationPage} />
-        <Route path="plan" lazy={newExplorationPlanPage} />
+      <Route element={<CanCreateExploration />}>
+        <Route lazy={newExplorationDraftProvider}>
+          <Route index lazy={newExplorationPage} />
+          <Route path="plan" lazy={newExplorationPlanPage} />
+        </Route>
       </Route>
       <Route path=":id" lazy={explorationPage()} />
       <Route path=":id/page/:pageId" lazy={explorationPage()} />

@@ -18,6 +18,7 @@
    [metabase.lib-be.metadata.jvm :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metabot.scope :as metabot.scope]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as queries.card]
@@ -1032,6 +1033,59 @@
     ;; expressible here. Perms ride the thread's parent exploration (see the permissions test).
     (mt/with-temp [:model/User u {:email "rs-404@example.com"}]
       (mt/user-http-request u :post 404 "exploration/thread/9999999/restart"))))
+
+(deftest exploration-runs-follow-ai-feature-access-test
+  (testing "Creating, exploring further and restarting need Metabot on and the user's Chat and NLQ access"
+    (mt/with-model-cleanup [:model/User :model/Exploration]
+      (let [[u] (user/create-users! [{:email "research-access@example.com"}])]
+        (mt/with-temp [:model/Card metric (assoc (venues-metric-card (:id u)) :name "Number of venues")]
+          (let [created  (create-exploration! u {:name       "Research access"
+                                                 :metrics    [{:card_id            (:id metric)
+                                                               :dimension_mappings (venues-dimension-mappings)}]
+                                                 :dimensions [{:dimension_id (duid "price") :display_name "Price"}]})
+                expl-id  (:id created)
+                tid      (-> created :threads first :id)
+                mp       (mt/metadata-provider)
+                further  {:page_id         (-> created :threads first :blocks first :pages first :id)
+                          :explore_filters [{:operator      "="
+                                             :field_ref     (lib/->legacy-MBQL-ref
+                                                             (lib/ref (lib.metadata/field mp (mt/id :venues :price))))
+                                             :value         2
+                                             :display_value "2"}]}
+                no-nlq   (assoc metabot.scope/all-yes-permissions :permission/metabot-nlq :no)
+                enqueued (atom [])
+                run-all  (fn [user status]
+                           [(mt/user-http-request user :post status "exploration" {:name "Research access"})
+                            (mt/user-http-request user :post status
+                                                  (format "exploration/%d/explore-further" expl-id) further)
+                            (mt/user-http-request user :post status (format "exploration/thread/%d/restart" tid))])]
+            (t2/update! :model/ExplorationThread :id tid {:completed_at (t/offset-date-time)})
+            (mt/with-dynamic-fn-redefs [explorations.queues/start-thread! #(swap! enqueued conj %)]
+              (testing "refused when AI features are off"
+                (mt/with-temporary-raw-setting-values [:ai-features-enabled? "false"]
+                  (is (= (repeat 3 "AI features are not enabled.") (run-all u 403)))))
+              (testing "refused when Metabot is off"
+                (mt/with-temporary-raw-setting-values [:metabot-enabled? "false"]
+                  (is (= (repeat 3 "Metabot is not enabled.") (run-all u 403)))))
+              (testing "refused when the user has no Chat and NLQ"
+                (mt/with-dynamic-fn-redefs [metabot.scope/resolve-user-permissions (constantly no-nlq)]
+                  (run-all u 403)))
+              (testing "refused when the user has no Metabot"
+                (mt/with-dynamic-fn-redefs [metabot.scope/resolve-user-permissions
+                                            (constantly (assoc metabot.scope/all-yes-permissions
+                                                               :permission/metabot :no))]
+                  (run-all u 403)))
+              (testing "a refused call starts and creates nothing"
+                (is (= [] @enqueued))
+                (is (= 1 (t2/count :model/Exploration :creator_id (:id u))))
+                (is (= 1 (t2/count :model/ExplorationThread :exploration_id expl-id)))
+                (is (some? (t2/select-one-fn :completed_at :model/ExplorationThread :id tid))))
+              (testing "allowed with access"
+                (run-all u 200)
+                (is (= 3 (count @enqueued))))
+              (testing "allowed for a superuser without Chat and NLQ"
+                (mt/with-dynamic-fn-redefs [metabot.scope/resolve-user-permissions (constantly no-nlq)]
+                  (mt/user-http-request :crowberto :post 200 "exploration" {:name "Research access"}))))))))))
 
 (deftest exploration-get-hydrates-trash-permissions-test
   (testing "GET /api/exploration/:id hydrates :can_restore and :can_delete"
