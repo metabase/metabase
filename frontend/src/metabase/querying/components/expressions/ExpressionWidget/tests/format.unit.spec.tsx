@@ -1,7 +1,6 @@
 jest.unmock("@uiw/react-codemirror");
 
 import { act } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { dedent } from "ts-dedent";
 
 import { screen, waitFor } from "__support__/ui";
@@ -18,6 +17,7 @@ import {
   selectRange,
   setup,
   typeText,
+  user,
 } from "./setup";
 
 function createOrdersQuery() {
@@ -31,9 +31,7 @@ function queryFormatButton() {
 }
 
 async function clickFormatButton() {
-  await userEvent.click(
-    await screen.findByRole("button", { name: "Auto-format" }),
-  );
+  await user.click(await screen.findByRole("button", { name: "Auto-format" }));
 }
 
 async function replaceSource(source: string) {
@@ -156,13 +154,10 @@ describe("ExpressionWidget > format", () => {
 
     await replaceSource("2 * Max([Total])");
     await blurEditor();
-    await userEvent.type(
-      screen.getByTestId("expression-name"),
-      "twice max total",
-    );
+    await user.type(screen.getByTestId("expression-name"), "twice max total");
     const doneButton = screen.getByRole("button", { name: "Done" });
     await waitFor(() => expect(doneButton).toBeEnabled());
-    await userEvent.click(doneButton);
+    await user.click(doneButton);
 
     expect(onChangeClause).toHaveBeenCalledTimes(1);
     const [name, clause] = onChangeClause.mock.calls[0];

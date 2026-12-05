@@ -1,7 +1,5 @@
 jest.unmock("@uiw/react-codemirror");
 
-import userEvent from "@testing-library/user-event";
-
 import { screen, waitFor, within } from "__support__/ui";
 import { COMMON_DATABASE_FEATURES } from "metabase-types/api/mocks";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
@@ -13,6 +11,7 @@ import {
   selectRange,
   setup,
   typeText,
+  user,
   waitForValidationDebounce,
 } from "./setup";
 
@@ -38,9 +37,7 @@ function ignoreFunctionBrowserKeyWarning() {
 }
 
 async function openFunctionBrowser() {
-  await userEvent.click(
-    screen.getByRole("button", { name: "Function browser" }),
-  );
+  await user.click(screen.getByRole("button", { name: "Function browser" }));
   return screen.findByTestId("expression-editor-function-browser");
 }
 
@@ -48,7 +45,7 @@ async function clickFunction(name: string) {
   const functionBrowser = screen.getByTestId(
     "expression-editor-function-browser",
   );
-  await userEvent.click(await within(functionBrowser).findByText(name));
+  await user.click(await within(functionBrowser).findByText(name));
 }
 
 /** Keystrokes after an insertion must reach the editor, not the browser. */
@@ -95,7 +92,7 @@ describe("ExpressionWidget > function browser", () => {
     // parens are inserted even when the clause has no arguments
     await clearEditor();
     expect(getEditorValue()).toBe("");
-    await userEvent.type(
+    await user.type(
       within(functionBrowser).getByPlaceholderText("Search functions…"),
       "now",
     );
@@ -128,20 +125,20 @@ describe("ExpressionWidget > function browser", () => {
     const searchInput =
       within(functionBrowser).getByPlaceholderText("Search functions…");
 
-    await userEvent.type(searchInput, "con");
+    await user.type(searchInput, "con");
     expect(
       within(functionBrowser).queryByText("datetimeAdd"),
     ).not.toBeInTheDocument();
     expect(within(functionBrowser).getByText("concat")).toBeInTheDocument();
     expect(within(functionBrowser).getByText("second")).toBeInTheDocument();
 
-    await userEvent.clear(searchInput);
+    await user.clear(searchInput);
     expect(
       within(functionBrowser).getByText("datetimeAdd"),
     ).toBeInTheDocument();
 
     // a message shows when no functions match the filter
-    await userEvent.type(searchInput, "foobar");
+    await user.type(searchInput, "foobar");
     expect(
       within(functionBrowser).getByText("Didn't find any results"),
     ).toBeInTheDocument();
@@ -151,7 +148,7 @@ describe("ExpressionWidget > function browser", () => {
     const functionBrowser = await openFunctionBrowser();
     const searchInput =
       within(functionBrowser).getByPlaceholderText("Search functions…");
-    await userEvent.type(searchInput, "convertTimezone");
+    await user.type(searchInput, "convertTimezone");
     expect(searchInput).toHaveValue("convertTimezone");
     return functionBrowser;
   }

@@ -1,7 +1,5 @@
 jest.unmock("@uiw/react-codemirror");
 
-import userEvent from "@testing-library/user-event";
-
 import { createMockMetadata } from "__support__/metadata";
 import { act, fireEvent, screen, waitFor, within } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
@@ -39,6 +37,7 @@ import {
   setCursorPosition,
   setup,
   typeText,
+  user,
   waitForCompletions,
   waitForHelpTextExample,
   waitForValidationDebounce,
@@ -135,9 +134,7 @@ describe("ExpressionWidget > completion", () => {
     )
       .getAllByRole("option")
       .find((element) => element.textContent === "Created At");
-    await userEvent.hover(
-      within(checkNotNull(option)).getByLabelText("More info"),
-    );
+    await user.hover(within(checkNotNull(option)).getByLabelText("More info"));
 
     expect(
       await screen.findByText("The timestamp the order was created"),
@@ -190,6 +187,7 @@ describe("ExpressionWidget > completion", () => {
     expect(screen.queryByText(/Unknown column/)).not.toBeInTheDocument();
 
     await pressKey("Tab");
+    await waitForValidationDebounce();
     expect(await screen.findByText(/Unknown column/)).toBeInTheDocument();
   });
 
@@ -447,6 +445,7 @@ describe("ExpressionWidget > validation", () => {
     expect(getEditorValue()).toBe(
       'case([Tax] > 1,[Tax] case([Total] > 200, [Total], "Nothing"), )',
     );
+    await waitForValidationDebounce();
     expect(
       await screen.findByText("Expecting operator but got case instead"),
     ).toBeInTheDocument();
@@ -506,7 +505,7 @@ describe("ExpressionWidget > validation", () => {
       screen.queryByRole("button", { name: "Auto-format" }),
     ).not.toBeInTheDocument();
     expect(doneButton).toBeDisabled();
-    await userEvent.type(screen.getByTestId("expression-name"), "{enter}");
+    await user.type(screen.getByTestId("expression-name"), "{enter}");
     expect(screen.getByTestId("expression-editor")).toBeInTheDocument();
     expect(onChangeClause).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
@@ -559,7 +558,7 @@ describe("ExpressionWidget > type validation", () => {
       screen.queryByText(/Aggregations like Average are not allowed/),
     ).not.toBeInTheDocument();
 
-    await userEvent.click(doneButton);
+    await user.click(doneButton);
     expect(onChangeClause).toHaveBeenCalledTimes(1);
     const [name, clause] = onChangeClause.mock.calls[0];
     expect(name).toBe("Foo");
@@ -612,6 +611,7 @@ describe("ExpressionWidget > type validation", () => {
 
     await pasteText('convertTimezone([Created At], "Asia/Ho_Chi_Minh", "UTC")');
     await blurEditor();
+    await waitForValidationDebounce();
     await waitFor(() => expect(doneButton).toBeEnabled());
 
     await replaceSource(
@@ -637,14 +637,14 @@ describe("ExpressionWidget > formatting", () => {
     // the extra spaces show that the formatter ran
     await pasteText(String.raw`regexExtract( [Vendor] ,  "\s.*" )`);
     await blurEditor();
-    await userEvent.click(
+    await user.click(
       await screen.findByRole("button", { name: "Auto-format" }),
     );
     await waitFor(() => expect(getEditorValue()).toBe(source));
     await waitForValidationDebounce();
 
     await typeName("Last name");
-    await userEvent.click(screen.getByRole("button", { name: "Done" }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
     expect(onChangeClause).toHaveBeenCalledTimes(1);
     const [name, clause] = onChangeClause.mock.calls[0];
     expect(name).toBe("Last name");
@@ -679,7 +679,7 @@ async function replaceSource(source: string) {
 }
 
 async function typeName(name: string) {
-  await userEvent.type(screen.getByTestId("expression-name"), name);
+  await user.type(screen.getByTestId("expression-name"), name);
 }
 
 describe("ExpressionWidget > editor", () => {
@@ -836,7 +836,8 @@ describe("ExpressionWidget > custom aggregations", () => {
   }
 
   async function formatExpression() {
-    await userEvent.click(
+    await waitForValidationDebounce();
+    await user.click(
       await screen.findByRole("button", { name: "Auto-format" }),
     );
   }
@@ -880,7 +881,7 @@ describe("ExpressionWidget > custom aggregations", () => {
     expect(getEditorValue()).toBe("[Custom Sum]");
     await formatExpression();
     await waitFor(() => expect(doneButton).toBeEnabled());
-    await userEvent.click(doneButton);
+    await user.click(doneButton);
 
     expect(onChangeClause).toHaveBeenCalledTimes(1);
     const [name, clause] = onChangeClause.mock.calls[0];
@@ -904,7 +905,7 @@ describe("ExpressionWidget > custom aggregations", () => {
     await typeName("Derived");
     const doneButton = screen.getByRole("button", { name: "Done" });
     await waitFor(() => expect(doneButton).toBeEnabled());
-    await userEvent.click(doneButton);
+    await user.click(doneButton);
 
     expect(onChangeClause).toHaveBeenCalledTimes(1);
     const [name, clause] = onChangeClause.mock.calls[0];
@@ -956,6 +957,7 @@ describe("ExpressionWidget > custom aggregations", () => {
 
     await selectRange(0, getEditorValue().length);
     await pasteText("[Custom Sum 2]");
+    await waitForValidationDebounce();
 
     expect(
       await screen.findByText(
@@ -969,6 +971,7 @@ describe("ExpressionWidget > custom aggregations", () => {
     await setup({ query: createOrdersQuery(), expressionMode: "aggregation" });
 
     await typeText("1 + 1");
+    await waitForValidationDebounce();
 
     expect(
       await screen.findByText(
@@ -989,7 +992,7 @@ describe("ExpressionWidget > custom aggregations", () => {
     await typeName("conditional sum");
     const doneButton = screen.getByRole("button", { name: "Done" });
     await waitFor(() => expect(doneButton).toBeEnabled());
-    await userEvent.click(doneButton);
+    await user.click(doneButton);
 
     expect(onChangeClause).toHaveBeenCalledWith(
       "conditional sum",

@@ -865,7 +865,7 @@ export function getEditorText() {
 // with React's act environment off. An async `act` would not do: after its
 // callback resolves, it waits a macrotask with no act scope, and a timer that
 // fires then is reported as an update outside act.
-const SETTLE_MS = 50;
+const SETTLE_MS = 10;
 
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
