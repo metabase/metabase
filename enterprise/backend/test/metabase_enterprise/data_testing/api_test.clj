@@ -193,6 +193,38 @@
                       (mt/user-http-request :crowberto :put 200 (str "ee/transform-test/" test-id)
                                             {:name "Renamed"}))))))))))
 
+(deftest put-checks-a-test-only-when-it-sets-the-transform-or-what-a-run-reads-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+      (mt/with-temp [:model/Transform     {transform-id :id} (transform)
+                     :model/Transform     {wider-id :id}     (assoc-in (transform) [:source :query]
+                                                                       (lib/native-query
+                                                                        (mt/metadata-provider)
+                                                                        "SELECT id, name, email FROM public.people"))
+                     ;; Stored through the model, which does not check a test.
+                     :model/TransformTest {broken-id :id}    {:transform_id transform-id
+                                                              :name         "No inputs"
+                                                              :inputs       []
+                                                              :expectations expectations}
+                     :model/TransformTest {test-id :id}      {:transform_id transform-id
+                                                              :inputs       inputs
+                                                              :expectations expectations}]
+        (let [broken-path (str "ee/transform-test/" broken-id)
+              path        (str "ee/transform-test/" test-id)]
+          (testing "premise: the test with no inputs could not run"
+            (is (= "transform-test.missing-inputs"
+                   (:error-code (mt/user-http-request :crowberto :post 400 (str broken-path "/run"))))))
+          (testing "a PUT of its name and description is not checked"
+            (is (=? {:name "Renamed" :description "Still no inputs"}
+                    (mt/user-http-request :crowberto :put 200 broken-path
+                                          {:name "Renamed" :description "Still no inputs"}))))
+          (testing "nor is a PUT that sets nothing"
+            (is (=? {:name "Renamed"} (mt/user-http-request :crowberto :put 200 broken-path {}))))
+          (testing "a PUT that sets only the transform is checked against that transform, and changes nothing"
+            (is (=? {:error-code "transform-test.missing-input-columns"}
+                    (mt/user-http-request :crowberto :put 400 path {:transform_id wider-id})))
+            (is (= transform-id (t2/select-one-fn :transform_id :model/TransformTest :id test-id)))))))))
+
 (deftest no-expectations-test
   (mt/test-driver :postgres
     (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features

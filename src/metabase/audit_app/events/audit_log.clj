@@ -284,6 +284,8 @@
    :event/transform-test-run-timeout      [:test_type :test_id :status]
    :event/card-test-run-start             [:test_type :test_id :status]
    :event/card-test-run-timeout           [:test_type :test_id :status]
+   :event/action-test-run-start           [:test_type :test_id :status]
+   :event/action-test-run-timeout         [:test_type :test_id :status]
    :event/segment-test-run-start          [:test_type :test_id :status]
    :event/segment-test-run-timeout        [:test_type :test_id :status]
    :event/test-suite-run-start            [:suite_id :status]
@@ -514,6 +516,7 @@
    :model/RemoteSyncTask             [:sync_task_type :version]
    :model/TransformTest              [:transform_id :name :description]
    :model/CardTest                   [:card_id :name :description]
+   :model/ActionTest                 [:action_id :name :description]
    :model/DataTestRun                [:test_type :test_id :status]
    :model/SegmentTest                [:segment_id :name :description]
    :model/SecurityAdvisory           [:advisory_id :title :severity :match_status]
@@ -607,6 +610,14 @@
 (events/derive! :event/card-test-run-timeout ::card-test-event)
 
 (methodical/defmethod events/publish-event! ::card-test-event
+  [topic event]
+  (record-manual! topic event))
+
+(events/derive! ::action-test-event ::event)
+(events/derive! :event/action-test-run-start ::action-test-event)
+(events/derive! :event/action-test-run-timeout ::action-test-event)
+
+(methodical/defmethod events/publish-event! ::action-test-event
   [topic event]
   (record-manual! topic event))
 

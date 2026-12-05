@@ -115,7 +115,9 @@
                               :describe-is-nullable      true
                               :describe-default-expr     true
                               :metadata/table-existence-check true
-                              :transforms/testing        true}]
+                              ;; H2 is not a supported warehouse, and a data test runs native SQL outside the H2
+                              ;; driver's own checks of native SQL.
+                              :transforms/testing        false}]
   (defmethod driver/database-supports? [:h2 feature]
     [_driver _feature _database]
     supported?))

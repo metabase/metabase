@@ -3,9 +3,11 @@
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
@@ -101,7 +103,7 @@
    body :- ::update-request]
   (let [segment-test (api/read-check :model/SegmentTest id)]
     (api/update-check segment-test body)
-    (refusing #(data-testing.models.segment-test/check-edit (merge segment-test body) (vec (keys body))))
+    (refusing #(data-testing.models/check-edit :model/SegmentTest (merge segment-test body) (vec (keys body))))
     (when (seq body)
       (data-testing.models.segment-test/update-segment-tests! [(assoc body :id id)])))
   (data-testing.db/segment-test id))
@@ -135,7 +137,7 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [segment-test (api/read-check :model/SegmentTest id)]
-    (refusing #(data-testing.runner/check-not-impersonated
+    (refusing #(data-testing.subject/check-not-impersonated
                 (data-testing.models.segment-test/segment-database-id
                  (some-> (:segment_id segment-test) data-testing.db/segment))))
     (api/check-403 (mi/can-query? (t2/hydrate segment-test :can_query)))

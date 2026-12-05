@@ -645,41 +645,6 @@
     (testing "a column that only a table function gives is left out"
       (is (= #{} (read "SELECT id FROM generate_series(1, 2) AS g"))))))
 
-(deftest h2-databases-are-refused-test
-  (testing "card, transform and segment tests on an H2 database are refused, when saved and when run"
-    (mt/test-driver :h2
-      (let [definition {:inputs       [(data-testing.test-util/people-rows-input "ID")]
-                        :expectations [{:type :empty :name "none" :sql "SELECT * FROM PEOPLE WHERE 1 = 0"}]}
-            refusal    (fn [thunk] (data-testing.test-util/refusal (fn [] (mt/with-test-user :crowberto (thunk)))))
-            expected   {:error-type ::data-testing.errors/unsupported-driver
-                        :message    "Data tests do not support H2 databases yet."}]
-        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (let [mp (mt/metadata-provider)]
-                                                                   (lib/query mp (lib.metadata/table mp (mt/id :people))))}
-                       :model/Transform transform (data-testing.test-util/id-transform :people)
-                       :model/Segment segment (data-testing.test-util/from-google-segment)
-                       :model/CardTest card-test {:card_id card-id
-                                                  :inputs (:inputs definition)
-                                                  :expectations (:expectations definition)}
-                       :model/TransformTest transform-test {:transform_id (:id transform)
-                                                            :inputs (:inputs definition)
-                                                            :expectations (:expectations definition)}
-                       :model/SegmentTest segment-test {:segment_id (:id segment)
-                                                        :inputs (:inputs definition)
-                                                        :expectations (:expectations definition)}]
-          (let [card (t2/select-one :model/Card :id card-id)]
-            (testing "saving a card test"
-              (is (= expected (refusal #(data-testing.runner/validate-test :card card definition)))))
-            (testing "running a card test"
-              (is (= expected (refusal #(data-testing.runner/run-test! :card card card-test)))))
-            (testing "saving a transform test"
-              (is (= expected (refusal #(data-testing.runner/validate-test :transform transform definition)))))
-            (testing "running a transform test"
-              (is (= expected (refusal #(data-testing.runner/run-test! :transform transform transform-test)))))
-            (testing "saving a segment test"
-              (is (= expected (refusal #(data-testing.runner/validate-test :segment segment definition)))))
-            (testing "running a segment test"
-              (is (= expected (refusal #(data-testing.runner/run-test! :segment segment segment-test)))))))))))
-
 (defn- execute-on-test-data!
   "Executes `sql` on the Postgres test-data database, outside any data test, and returns its rows."
   [sql]
@@ -779,3 +744,22 @@
         (testing "a number followed by an alias, which SQLGlot cannot parse, is refused as unparseable"
           (is (=? {:error-type ::data-testing.errors/unparseable-source}
                   (refusal "SELECT 0o17 AS id FROM public.people" "SELECT * FROM {{output}} WHERE 1 = 0"))))))))
+
+(deftest h2-databases-do-not-support-data-tests-test
+  ;; A data test runs its SQL outside the H2 driver's own checks of native SQL, so the H2 driver must not offer
+  ;; `:transforms/testing`.
+  (testing "a data test whose subject is on an H2 database is refused as an unsupported driver"
+    (mt/test-driver :h2
+      (mt/with-temp [:model/Card card {:dataset_query (let [mp (mt/metadata-provider)]
+                                                        (lib/query mp (lib.metadata/table mp (mt/id :people))))}]
+        (let [definition {:inputs       [(data-testing.test-util/people-rows-input "ID")]
+                          :expectations [{:type :empty :name "none" :sql "SELECT * FROM PEOPLE WHERE 1 = 0"}]}
+              refusal    (data-testing.test-util/refusal
+                          #(mt/with-test-user :crowberto
+                             (data-testing.runner/validate-test :card card definition))
+                          :driver)]
+          (is (= {:error-type ::data-testing.errors/unsupported-driver
+                  :message    "This database (h2) does not support tests."
+                  :driver     :h2}
+                 refusal))
+          (is (= 422 (data-testing.errors/status-code (:error-type refusal)))))))))
