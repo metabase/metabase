@@ -521,6 +521,16 @@ describe("AggregationPicker", () => {
         displayName: "Max of Discount",
       });
     });
+
+    it("does not set a fixed minimum height on the column picker (metabase#85041)", async () => {
+      setup();
+
+      await userEvent.click(screen.getByText("Sum of ..."));
+
+      const columnPicker = screen.getByTestId("aggregation-column-picker");
+      expect(columnPicker).not.toHaveStyle({ minHeight: "18.75rem" });
+      expect(columnPicker).toHaveStyle({ minWidth: "18.75rem" });
+    });
   });
 
   describe("custom expressions", () => {
