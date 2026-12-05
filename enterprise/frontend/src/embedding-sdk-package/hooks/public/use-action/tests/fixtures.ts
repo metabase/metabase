@@ -1,3 +1,5 @@
+import fetchMock from "fetch-mock";
+
 // The data app schema's entries for HTTP actions, as the schema generator writes them.
 export const REQUEST_DISCOUNT = {
   type: "http-action",
@@ -15,3 +17,17 @@ export type ExecuteResponse = {
   status: number;
   body: Record<string, unknown>;
 };
+
+export function respondInOrder(
+  path: string,
+  responses: (ExecuteResponse | Promise<ExecuteResponse>)[],
+) {
+  const pending = [...responses];
+  fetchMock.post(path, () => {
+    const response = pending.shift();
+    if (response === undefined) {
+      throw new Error(`No response left for ${path}`);
+    }
+    return response;
+  });
+}

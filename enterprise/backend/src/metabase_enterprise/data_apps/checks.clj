@@ -163,15 +163,9 @@
   (ex-info message {:status-code 403 :error-code "not-allowed"}))
 
 (defn- action-missing
-  "A 404 `action-missing` for `action-entity-id`, which an app lists or a dev preview names, of no live HTTP action."
-  [action-entity-id]
-  (ex-info (tru "The action {0} no longer exists." action-entity-id) {:status-code 404 :error-code "action-missing"}))
-
-(defn- unknown-action
-  "A 404 `action-missing` for `action-entity-id`, which a dev preview names and no action may ever have had."
-  [action-entity-id]
-  (ex-info (tru "No HTTP action has the entity id {0}." action-entity-id)
-           {:status-code 404 :error-code "action-missing"}))
+  "A 404 `action-missing` with `message`."
+  [message]
+  (ex-info message {:status-code 404 :error-code "action-missing"}))
 
 (defn- preview-runs-http-actions?
   "Whether a dev preview's `request` may run the HTTP action `action-id`: an entity id, in a request the data-app scope
@@ -203,7 +197,7 @@
         (throw (not-allowed (tru "The data app {0} can''t run the action {1}: it isn''t among the app''s allowed actions."
                                  (:slug app) (str action-entity-id))))))
     (when (or (:archived action) (not (actions/http-type? action)))
-      (throw (action-missing action-entity-id)))
+      (throw (action-missing (tru "The action {0} no longer exists." action-entity-id))))
     {:http-grant (if (preview? app) :dev-preview :data-app) :data-app app}))
 
 (defenterprise-schema check-listed-action-live :- :nil
@@ -217,9 +211,9 @@
   (when (string? action-id)
     (if (preview? data-app)
       (when (and (preview-runs-http-actions? request action-id) (not (data-apps.db/action-exists? action-id)))
-        (throw (unknown-action action-id)))
+        (throw (action-missing (tru "No HTTP action has the entity id {0}." action-id))))
       (when (some #(= action-id (:action_entity_id %)) (data-apps.db/missing-allowed-actions [(:id data-app)]))
-        (throw (action-missing action-id)))))
+        (throw (action-missing (tru "The action {0} no longer exists." action-id))))))
   nil)
 
 (defenterprise-schema check-adhoc-action :- :nil

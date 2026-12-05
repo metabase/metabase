@@ -49,6 +49,18 @@
   [slug]
   {:request-options {:headers (app-headers slug)}})
 
+(defn do-with-app-listing!
+  "Call `f` with a data app that lists `actions`, which Rasta can open and Lucky can't."
+  [actions f]
+  (mt/with-temp [:model/Collection                 {coll :id}     {:namespace :data-apps}
+                 :model/DataApp                    app            {:resource_collection_id coll}
+                 :model/PermissionsGroup           {group-id :id} {}
+                 :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}]
+    (t2/insert! :model/DataAppAllowedAction (for [{:keys [entity_id]} actions]
+                                              {:data_app_id (:id app) :action_entity_id entity_id}))
+    (group-access/add-groups! app [group-id])
+    (f app)))
+
 (defn do-with-listed-action!
   "Call `f` with an HTTP action whose upstream answers [[actions-rest.tu/approved]], the atom of the requests the upstream
   got, and the data apps `:crm`, which lists the action, and `:sales`, which doesn't, both of which Rasta can open and
@@ -57,18 +69,9 @@
   (actions-rest.tu/do-with-http-action!
    (actions-rest.tu/request-discount) actions-rest.tu/approved
    (fn [action requests]
-     (mt/with-temp [:model/Collection                 {crm-coll :id}   {:namespace :data-apps}
-                    :model/Collection                 {sales-coll :id} {:namespace :data-apps}
-                    :model/DataApp                    crm              {:resource_collection_id crm-coll}
-                    :model/DataApp                    sales            {:resource_collection_id sales-coll}
-                    :model/DataAppAllowedAction       _                {:data_app_id      (:id crm)
-                                                                        :action_entity_id (:entity_id action)}
-                    :model/PermissionsGroup           {group-id :id}   {}
-                    :model/PermissionsGroupMembership _                {:group_id group-id
-                                                                        :user_id  (mt/user->id :rasta)}]
-       (group-access/add-groups! crm [group-id])
-       (group-access/add-groups! sales [group-id])
-       (f action requests {:crm crm :sales sales})))))
+     (do-with-app-listing! [action] (fn [crm]
+                                      (do-with-app-listing! [] (fn [sales]
+                                                                 (f action requests {:crm crm :sales sales}))))))))
 
 (defn collection-entity-id
   "A stable resource collection entity ID for the app in `data_apps/<slug>`."

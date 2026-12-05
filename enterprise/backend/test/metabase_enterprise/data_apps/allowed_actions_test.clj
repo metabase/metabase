@@ -10,10 +10,8 @@
    [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase.actions.models :as actions.models]
-   [metabase.api.common :as api]
    [metabase.app-db.core :as mdb]
    [metabase.events.test-util :as events.tu]
-   [metabase.models.interface :as mi]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [metabase.util.yaml :as yaml]
@@ -330,24 +328,6 @@
         (is (=? {:allowed_actions (vec (sort [http action-b]))}
                 (mt/user-http-request :crowberto :put 200 (allowed-actions-url app)
                                       {:entity_ids [http action-b]})))))))
-
-(deftest can-update-test
-  (mt/with-temp [:model/DataApp {id :id} {}]
-    (let [can-update? (fn [superuser? changes]
-                        (binding [api/*is-superuser?* superuser?]
-                          (mi/can-update? (t2/hydrate (t2/select-one :model/DataApp :id id) :can_write) changes)))]
-      (testing "a superuser may change the list, with enabled or alone, and nothing else with it"
-        (is (true? (can-update? true {:allowed_actions [action-a]})))
-        (is (true? (can-update? true {:enabled false :allowed_actions []})))
-        (is (false? (can-update? true {:allowed_actions [] :name "Renamed"}))))
-      (testing "a non-superuser may not"
-        (is (false? (can-update? false {:allowed_actions []}))))
-      (testing "on a read-only remote-sync instance a superuser still enables, but not with the list"
-        (mt/with-premium-features #{:data-apps :remote-sync}
-          (mt/with-temporary-setting-values [remote-sync-url  "https://github.com/test/repo.git"
-                                             remote-sync-type :read-only]
-            (is (false? (can-update? true {:enabled false :allowed_actions []})))
-            (is (true? (can-update? true {:enabled false})))))))))
 
 (defn- edge?
   "Whether the graph holds an edge from the data app with `app-id` to the action with `action-id`."

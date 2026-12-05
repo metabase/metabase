@@ -172,11 +172,13 @@
     (let [can-update? (fn [superuser? changes]
                         (binding [api/*is-superuser?* superuser?]
                           (mi/can-update? (t2/hydrate (t2/select-one :model/DataApp :id id) :can_write) changes)))]
-      (testing "superuser may change enabled and nothing else"
+      (testing "superuser may change enabled and the allowed actions, and nothing else"
         (is (true? (can-update? true {:enabled false})))
         (is (true? (can-update? true {:enabled true})))
+        (is (true? (can-update? true {:enabled false :allowed_actions []})))
         (doseq [changes [{:name "Renamed"}
                          {:enabled false :name "Renamed"}
+                         {:allowed_actions [] :name "Renamed"}
                          {:bundle_path "other.js"}
                          {:bundle (.getBytes "OTHER" "UTF-8")}
                          {:allowed_hosts []}

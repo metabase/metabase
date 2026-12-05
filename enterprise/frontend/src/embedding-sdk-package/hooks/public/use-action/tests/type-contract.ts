@@ -13,31 +13,12 @@ const EVERY_TYPE = {
   entityId: "httpAction00000000012",
   name: "everyType",
   parameters: {
-    title: {
-      type: "string",
-      jsType: "string",
-    },
-    deal_id: {
-      type: "integer",
-      jsType: "number",
-      required: true,
-    },
-    discount_pct: {
-      type: "number",
-      jsType: "number",
-    },
-    urgent: {
-      type: "boolean",
-      jsType: "boolean",
-    },
-    due_on: {
-      type: "date",
-      jsType: "string",
-    },
-    due_at: {
-      type: "datetime",
-      jsType: "string",
-    },
+    title: { type: "string", jsType: "string" },
+    deal_id: { type: "integer", jsType: "number", required: true },
+    discount_pct: { type: "number", jsType: "number" },
+    urgent: { type: "boolean", jsType: "boolean" },
+    due_on: { type: "date", jsType: "string" },
+    due_at: { type: "datetime", jsType: "string" },
     priority: {
       type: "enum",
       jsType: "string",
@@ -46,31 +27,12 @@ const EVERY_TYPE = {
     },
   },
   result: {
-    request_id: {
-      type: "string",
-      jsType: "string",
-    },
-    count: {
-      type: "integer",
-      jsType: "number",
-    },
-    ratio: {
-      type: "number",
-      jsType: "number",
-    },
-    approved: {
-      type: "boolean",
-      jsType: "boolean",
-    },
-    payload: {
-      type: "json",
-      jsType: "unknown",
-    },
-    status: {
-      type: "enum",
-      jsType: "string",
-      values: ["approved", "pending"],
-    },
+    request_id: { type: "string", jsType: "string" },
+    count: { type: "integer", jsType: "number" },
+    ratio: { type: "number", jsType: "number" },
+    approved: { type: "boolean", jsType: "boolean" },
+    payload: { type: "json", jsType: "unknown" },
+    status: { type: "enum", jsType: "string", values: ["approved", "pending"] },
   },
 } as const;
 

@@ -11,7 +11,11 @@ import type { SdkActionId } from "embedding-sdk-bundle/types/action";
 import { defer } from "metabase/utils/promise";
 import { isUuid } from "metabase/utils/uuid";
 
-import { type ExecuteResponse, REQUEST_DISCOUNT } from "./tests/fixtures";
+import {
+  type ExecuteResponse,
+  REQUEST_DISCOUNT,
+  respondInOrder,
+} from "./tests/fixtures";
 import { useAction, useDataAppAction } from "./use-action";
 
 const TEST_ACTION_ID = 42;
@@ -210,14 +214,7 @@ type HttpActionSetupOpts = {
 };
 
 function setupHttpAction({ responses }: HttpActionSetupOpts) {
-  const pendingResponses = [...responses];
-  fetchMock.post(HTTP_EXECUTE_PATH, () => {
-    const response = pendingResponses.shift();
-    if (response === undefined) {
-      throw new Error("No response left for the HTTP action");
-    }
-    return response;
-  });
+  respondInOrder(HTTP_EXECUTE_PATH, responses);
 
   const { state } = setupSdkState();
 
