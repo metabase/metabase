@@ -97,11 +97,6 @@ export function PreviewTargetSidebar({
             </Tabs.List>
           </Tabs>
         </Box>
-        {tab === "group" && (
-          <Text fz="sm" c="text-secondary" pt="sm">
-            {t`Previews a stand-in member, not a real user.`}
-          </Text>
-        )}
       </Box>
       <TextInput
         py="md"

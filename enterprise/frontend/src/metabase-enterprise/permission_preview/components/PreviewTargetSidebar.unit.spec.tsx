@@ -319,9 +319,6 @@ describe("PreviewTargetSidebar", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Groups" }));
 
     expect(await screen.findByText("All Users")).toBeInTheDocument();
-    expect(
-      screen.getByText("Previews a stand-in member, not a real user."),
-    ).toBeInTheDocument();
     expect(getRowTexts()).toEqual(["All Users5 members", "Accounting1 member"]);
 
     await userEvent.type(
