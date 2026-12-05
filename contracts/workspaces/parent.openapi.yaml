@@ -27,7 +27,8 @@ info:
     Tagging:
     - Every operation carries `x-status`: `master`, `hardening` or `proposed`.
     - `master`: on the master branch of metabase/metabase at commit 31cfd83a122.
-    - `hardening`: added by a PR that has not merged, named in `x-pr`. Only #88664 (changeWorkspaceSchemas) is open.
+    - `hardening`: added by a PR not merged at that commit, named in `x-pr`: #88664 (changeWorkspaceSchemas, merged
+      since) and #88738 (its `dry_run`, open).
     - `proposed`: needed by MB Code, not built; a sketch, not a commitment.
     - A response, parameter or field that an open PR adds carries `x-status: hardening` and `x-pr`.
     - A response or field that is on master but that an open PR changes carries `x-pr`; its description says what
@@ -51,8 +52,10 @@ info:
     version: the 402 for a missing `:workspaces` feature, the 404 of a path or method no route matches, and the 400
     for a body that is not valid JSON.
     Version 3 is what a server with #88664 implements: the items of this contract tagged `master` or `hardening`,
-    and none tagged `proposed`. Version 2 is the same without changeWorkspaceSchemas (#88664). Version 3 has no
-    `input_schemas` on create (a 400), no `config_revision` and no dry run. #86790 sets the header.
+    except `dry_run` (#88738), and none tagged `proposed`. Version 2 is the same without changeWorkspaceSchemas (#88664). Version 3 has no
+    `input_schemas` on create (a 400) and no `config_revision`. The `dry_run` of changeWorkspaceSchemas (#88738)
+    ships in 1.67.0; a 1.66 server, also version 3, answers every `dry_run` with a 400 that changes nothing. #86790
+    sets the header.
     Any other response without the header comes from a server that predates the header. Read that as version 1.
     A version 1 server can be older than commit 31cfd83a122 and lack some of the behavior tagged `master`. So do
     not assume that behavior from a missing header: read each response by its shape.
@@ -60,7 +63,7 @@ info:
     Request bodies are marked `additionalProperties: false`, but the server does not reject unknown keys: it strips
     undeclared keys. A misspelled optional key is ignored, so the request succeeds and that key changes nothing. A
     misspelled required key is a 400 for the missing key. Two exceptions (#88664): changeWorkspaceSchemas refuses
-    every unknown key and query parameter, and createWorkspace refuses `input_schemas`.
+    every unknown key and every query parameter but `dry_run` (#88738), and createWorkspace refuses `input_schemas`.
 
     Engines: a database is eligible when its driver reports `:workspace`. A plugin driver whose parent is
     `:postgres` or `:mysql` inherits the flag unless it opts out, and `:mysql` also serves MariaDB. The eligible
@@ -640,9 +643,8 @@ paths:
         longer read. On ClickHouse, a remove that stopped between its revoke and its grant-back can leave INSERTs into
         the source tables of the workspace's definer views failing; an add of the schema restores them.
 
-        The request takes no query parameters, and its body no key but `database_id`, `add` and `remove`; anything
-        else is a 400 that changes nothing. There is no dry run: a request that asks for one, in any spelling, is a
-        400.
+        The request takes one query parameter, `dry_run`, and its body no key but `database_id`, `add` and `remove`;
+        anything else, a misspelled `dry_run` included, is a 400 that changes nothing.
 
         A remove guarantees that no permission granted to the workspace user itself reads the schema: the parent
         reads the warehouse's grant catalog after the revoke, and answers 412 when one is left. It does not take away
@@ -657,6 +659,22 @@ paths:
       x-status: hardening
       x-pr: [88664]
       x-source: EE/core.clj, change-workspace-schemas!
+      parameters:
+        - name: dry_run
+          in: query
+          required: false
+          x-status: hardening
+          x-pr: [88738]
+          schema: { type: string, enum: ["true", "false"] }
+          description: |
+            `true`: make every check of this route that needs no warehouse, change nothing (no lock, no warehouse
+            statement, no row write), and answer with the workspace as the change would leave it, or with the
+            refusal. Only the real request gives the refusals of the warehouse call: the 400 of a driver that cannot
+            remove input schemas, the ClickHouse 409 `workspace_schema_in_use`, the plain-text 409 for a warehouse
+            lock and the 412. A dry run takes no lock, so it never gives the 409 `workspace_busy` for another schema change of the
+            database. A dry run that answers 200 does not promise that the change succeeds. `false`, or no
+            parameter: the change. Any other value is a 400. A server before 1.67.0 has no dry run and answers every
+            `dry_run` with a 400 that changes nothing.
       requestBody:
         required: true
         content:
@@ -695,9 +713,8 @@ paths:
               that a request already removed (read the workspace before a repeat);
             - a removed schema is a name that the warehouse may resolve to the database's `output_namespace`;
             - the change leaves no input schema on a database that has schemas;
-            - a query parameter, such as a `dry_run` in any spelling, or a body key other than `database_id`, `add` and
-              `remove`. There is no dry run, so a request that asks for one changes nothing rather than change the
-              grants;
+            - a query parameter other than `dry_run=true` or `dry_run=false`, such as a misspelled `dry_run`, or a
+              body key other than `database_id`, `add` and `remove`;
             - a remove on a driver that cannot remove input schemas.
           headers:
             X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
