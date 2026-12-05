@@ -1,4 +1,6 @@
+import { useMergedRef } from "@mantine/hooks";
 import cx from "classnames";
+import type { MouseEvent } from "react";
 import { memo, useCallback, useMemo, useRef, useState } from "react";
 import { useMount, useUpdateEffect } from "react-use";
 
@@ -31,15 +33,23 @@ import { Box } from "metabase/ui";
 import { isQuestionCard, isQuestionDashCard } from "metabase/utils/dashboard";
 import { GoalSourcesScopeProvider } from "metabase/visualizations/components/GoalSourcesScope";
 import type { CardSlownessStatus } from "metabase/visualizations/types";
+import type { VisualizationEditorMode } from "metabase/visualizer/components/VisualizationEditor/VisualizationEditorModal";
+import { isNumberChart } from "metabase/visualizer/components/VisualizationEditor/card-axis";
 import {
+  canEditorAddSeries,
+  getCardIdsFromColumnValueMappings,
   getInitialStateForCardDataSource,
+  getInitialStateForCardWithOwnDisplay,
   getInitialStateForMultipleSeries,
   getInitialStateForVisualizerCard,
+  isVisualizationEditorSupported,
+  isVisualizerSupportedVisualization,
 } from "metabase/visualizer/utils";
 import {
   extendCardWithDashcardSettings,
   getVisualizationRaw,
 } from "metabase/viz-core";
+import * as Lib from "metabase-lib";
 import type {
   Card,
   DashCardId,
@@ -53,6 +63,18 @@ import {
   isVisualizerDashboardCard,
 } from "metabase-types/guards/dashboard";
 
+import {
+  CardStyleBar,
+  editCardQuery,
+  hasStyleBar,
+  isAdhocCard,
+} from "../CardQuerySidebar";
+import { useDashboardMode, useIsCardBuilder } from "../DashboardMode";
+import {
+  DashCardDropOverlay,
+  useDashCardQuestionDrop,
+} from "../QuestionDrag/DashCardDropTarget";
+
 import S from "./DashCard.module.css";
 import { DashCardActionsPanel } from "./DashCardActionsPanel/DashCardActionsPanel";
 import { DashCardVisualization } from "./DashCardVisualization";
@@ -61,6 +83,14 @@ import type {
   DashCardOnChangeCardAndRunHandler,
 } from "./types";
 import { useAutoScrollIntoView } from "./use-auto-scroll-into-view";
+
+/** PROTOTYPE: a press and release closer than this is a click, not a drag */
+const CLICK_MAX_DISTANCE_PX = 4;
+
+function canEditQuery(query: Lib.Query) {
+  const { isNative, isEditable } = Lib.queryDisplayInfo(query);
+  return !isNative && isEditable;
+}
 
 function preventDragging(event: React.SyntheticEvent) {
   event.stopPropagation();
@@ -98,6 +128,7 @@ export interface DashCardProps {
   onEditVisualization: (
     dashcard: StoreDashcard,
     initialState: VisualizerVizDefinitionWithColumns,
+    mode: VisualizationEditorMode,
   ) => void;
 }
 
@@ -126,6 +157,7 @@ function DashCardInner({
     navigateToNewCardFromDashboard,
     reportAutoScrolledToDashcard,
     isGuestEmbed,
+    sidebar,
   } = useDashboardContext();
 
   const dashcardData = useSelector((state) =>
@@ -340,26 +372,145 @@ function DashCardInner({
     } else if (series.length > 1) {
       return getInitialStateForMultipleSeries(series);
     } else {
-      return getInitialStateForCardDataSource(series[0].card, series[0]);
+      const { card } = series[0];
+      return isVisualizerSupportedVisualization(card.display)
+        ? getInitialStateForCardDataSource(card, series[0])
+        : getInitialStateForCardWithOwnDisplay(card, series[0]);
     }
   }, [dashcard, datasets, series]);
 
-  const onEditVisualizationClick = useCallback(() => {
-    const initialState = getVisualizerInitialState();
+  const onEditVisualizationClick = useCallback(
+    (mode: VisualizationEditorMode) => {
+      const initialState = getVisualizerInitialState();
 
-    if (initialState != null) {
-      onEditVisualization(dashcard, initialState);
-    }
-  }, [dashcard, onEditVisualization, getVisualizerInitialState]);
+      if (initialState != null) {
+        onEditVisualization(dashcard, initialState, mode);
+      }
+    },
+    [dashcard, onEditVisualization, getVisualizerInitialState],
+  );
 
   const handleEditVisualization = isDashCardDataSeries(series)
     ? onEditVisualizationClick
     : undefined;
 
+  // PROTOTYPE: in dashboard edit mode, a click on the card selects it and
+  // opens the visualization editor. A press that moves the mouse is a drag of
+  // the card, not a click.
+  const pressPointRef = useRef<{ x: number; y: number } | null>(null);
+  const visualizationDisplay = isVisualizerDashboardCard(dashcard)
+    ? dashcard.visualization_settings.visualization.display
+    : dashcard.card.display;
+  const canEditVisualization =
+    !isLoading &&
+    !hasError &&
+    (isVisualizerDashboardCard(dashcard) ||
+      isVisualizationEditorSupported(dashcard.card.display));
+
+  // PROTOTYPE: a question dragged from the "Add questions" sidebar can be
+  // combined with this card, when the two fit
+  const visualizerDefinition = isVisualizerDashboardCard(dashcard)
+    ? dashcard.visualization_settings.visualization
+    : undefined;
+  const usedCardIds = visualizerDefinition
+    ? getCardIdsFromColumnValueMappings(
+        visualizerDefinition.columnValuesMapping,
+      )
+    : dashcard.card_id != null
+      ? [dashcard.card_id]
+      : [];
+  const { setNodeRef: setQuestionDropRef, dropStatus } =
+    useDashCardQuestionDrop({
+      dashcardId: dashcard.id,
+      isEnabled:
+        isEditingDashboardLayout &&
+        !isLoading &&
+        !hasError &&
+        isQuestionDashCard(dashcard),
+      canTakeSeries: canEditorAddSeries(visualizationDisplay),
+      isNumber: isNumberChart(visualizationDisplay) && usedCardIds.length === 1,
+      mainCardId: dashcard.card_id ?? null,
+      mainOverride:
+        dashcard.card_id != null
+          ? visualizerDefinition?.dimensionOverrides?.[
+              `card:${dashcard.card_id}`
+            ]
+          : undefined,
+      usedCardIds,
+      getInitialState: getVisualizerInitialState,
+    });
+  const rootRef = useMergedRef(cardRootRef, setQuestionDropRef);
+
+  const handleCardMouseDown = (event: MouseEvent) => {
+    pressPointRef.current = { x: event.clientX, y: event.clientY };
+  };
+
+  const handleCardClick = (event: MouseEvent) => {
+    // The hover actions are on the card, and React passes up the clicks in
+    // their menus too, which are portals. Neither selects the card.
+    if (
+      !(event.target instanceof Element) ||
+      !event.currentTarget.contains(event.target) ||
+      event.target.closest('[data-testid="dashboardcard-actions-panel"]')
+    ) {
+      return;
+    }
+    const pressPoint = pressPointRef.current;
+    const isClick =
+      pressPoint != null &&
+      Math.hypot(event.clientX - pressPoint.x, event.clientY - pressPoint.y) <
+        CLICK_MAX_DISTANCE_PX;
+    if (isClick && canEditVisualization && handleEditVisualization) {
+      const hasSeries = canEditorAddSeries(visualizationDisplay);
+      handleEditVisualization(hasSeries ? "series" : "appearance");
+    }
+  };
+
   const question =
     useQuestionFromCard(
       isQuestionCard(dashcard.card) ? dashcard.card : undefined,
     ) ?? null;
+
+  // PROTOTYPE: "Card builder". In edit mode, a click on a question card opens
+  // the side panel on its query. Not for SQL questions, models or metrics. A
+  // card that the visualizer combined opens too: the panel reads its questions
+  // as its series.
+  const isCardBuilder = useIsCardBuilder();
+  const mode = useDashboardMode();
+  const canBuildQuery =
+    isCardBuilder &&
+    isEditing &&
+    question != null &&
+    isQuestionDashCard(dashcard) &&
+    // a metric opens as a new series that uses it (see restoreCardDraft)
+    (isAdhocCard(dashcard.card) ||
+      question.type() === "question" ||
+      question.type() === "metric") &&
+    canEditQuery(question.query());
+  // In "Style", a bar, line or combo chart shows its essential style choices
+  // on hover, in place of the card's own buttons, which belong to "Build"
+  const showsStyleBar =
+    isCardBuilder &&
+    isEditing &&
+    mode === "style" &&
+    isQuestionDashCard(dashcard) &&
+    !isVisualizerDashboardCard(dashcard) &&
+    hasStyleBar(dashcard.card.display);
+  // The preview shows the dashboard as it will look, without the outline
+  const isBuildingQuery =
+    isCardBuilder &&
+    mode !== "preview" &&
+    sidebar.name === "cardQuery" &&
+    sidebar.props.dashcardId === dashcard.id;
+  const handleBuilderClick = (event: MouseEvent) => {
+    // the card's own buttons (remove, replace…) keep doing only their job
+    const isButtonClick =
+      event.target instanceof Element &&
+      event.target.closest("button, a") != null;
+    if (canBuildQuery && !isButtonClick) {
+      dispatch(editCardQuery(dashcard.id));
+    }
+  };
 
   return (
     <ErrorBoundary>
@@ -382,6 +533,8 @@ function DashCardInner({
               [S.shouldForceHiddenBackground]: shouldForceHiddenBackground,
               [S.isEmbeddingSdk]: isEmbeddingSdk(),
               [S.isAction]: isAction,
+              [S.canBuildQuery]: canBuildQuery,
+              [S.isBuildingQuery]: isBuildingQuery,
             },
             className,
           )}
@@ -391,9 +544,22 @@ function DashCardInner({
               return { border };
             }
           }}
-          ref={cardRootRef}
+          ref={rootRef}
+          onMouseDown={
+            isEditingDashboardLayout ? handleCardMouseDown : undefined
+          }
+          onClick={
+            isCardBuilder
+              ? handleBuilderClick
+              : isEditingDashboardLayout
+                ? handleCardClick
+                : undefined
+          }
         >
-          {isEditingDashboardLayout && (
+          {showsStyleBar && (
+            <CardStyleBar dashcard={dashcard} cardRef={cardRootRef} />
+          )}
+          {isEditingDashboardLayout && !showsStyleBar && (
             <DashCardActionsPanel
               className={S.DashCardActionsPanel}
               onMouseDown={preventDragging}
@@ -415,7 +581,6 @@ function DashCardInner({
               onPreviewToggle={handlePreviewToggle}
               isTrashedOnRemove={isTrashedOnRemove}
               onAddParameter={handleAddParameter}
-              onEditVisualization={handleEditVisualization}
             />
           )}
           <DashCardVisualization
@@ -446,11 +611,12 @@ function DashCardInner({
             }
             onTogglePreviewing={handlePreviewToggle}
             onEditVisualization={
-              isVisualizerDashboardCard(dashcard)
-                ? handleEditVisualization
+              isVisualizerDashboardCard(dashcard) && handleEditVisualization
+                ? () => handleEditVisualization("appearance")
                 : undefined
             }
           />
+          {dropStatus && <DashCardDropOverlay status={dropStatus} />}
         </Box>
       </GoalSourcesScopeProvider>
     </ErrorBoundary>

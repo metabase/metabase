@@ -7,7 +7,10 @@ import {
   isInCollectionTree,
 } from "metabase/common/components/Pickers";
 import { replaceCard } from "metabase/dashboard/actions";
-import { useDispatch } from "metabase/redux";
+import { editCardQuery } from "metabase/dashboard/components/CardQuerySidebar";
+import { useIsCardBuilder } from "metabase/dashboard/components/DashboardMode";
+import { getSidebar } from "metabase/dashboard/selectors";
+import { useDispatch, useSelector } from "metabase/redux";
 import { Button, Flex } from "metabase/ui";
 import type { VisualizationProps } from "metabase/visualizations/types";
 import type { VisualizationDefinition } from "metabase/viz-core";
@@ -28,6 +31,12 @@ function DashCardPlaceholderInner({
 }: Props) {
   const [isQuestionPickerOpen, setQuestionPickerOpen] = useState(false);
   const dispatch = useDispatch();
+  // PROTOTYPE: in "Card builder", the card stays blank while the side panel
+  // asks for its data, and it offers to pick its data there
+  const isCardBuilder = useIsCardBuilder();
+  const sidebar = useSelector(getSidebar);
+  const isPickingData =
+    sidebar.name === "cardQuery" && sidebar.props.dashcardId === dashcard.id;
 
   const handleSelectQuestion = (nextCard: OmniPickerItem) => {
     if (typeof nextCard.id === "number") {
@@ -65,7 +74,7 @@ function DashCardPlaceholderInner({
         style={{ flex: 1, pointerEvents }}
         opacity={isEditingParameter ? 0.25 : 1}
       >
-        {isEditing && (
+        {isEditing && !(isCardBuilder && isPickingData) && (
           <Flex
             direction="column"
             align="center"
@@ -73,6 +82,15 @@ function DashCardPlaceholderInner({
             gap="sm"
             w="100%"
           >
+            {isCardBuilder && (
+              <Button
+                variant="filled"
+                onClick={() => dispatch(editCardQuery(dashcard.id))}
+                style={{ pointerEvents }}
+                onMouseDown={preventDragging}
+                onPointerDown={preventDragging}
+              >{t`Pick data`}</Button>
+            )}
             <Button
               onClick={() => setQuestionPickerOpen(true)}
               style={{ pointerEvents }}

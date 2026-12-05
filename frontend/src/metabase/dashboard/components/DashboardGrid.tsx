@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
 import cx from "classnames";
-import type { ComponentType, ForwardedRef } from "react";
+import type { ComponentType, ForwardedRef, MouseEvent } from "react";
 import { Component, forwardRef } from "react";
 import type { ConnectedProps } from "react-redux";
 import { t } from "ttag";
@@ -34,21 +34,24 @@ import {
   MIN_ROW_HEIGHT,
 } from "metabase/utils/dashboard_grid";
 import LegendS from "metabase/visualizations/components/Legend.module.css";
-import { VisualizerModal } from "metabase/visualizer/components/VisualizerModal";
-import { isVisualizerSupportedVisualization } from "metabase/visualizer/utils";
+import {
+  VisualizationEditorModal,
+  type VisualizationEditorMode,
+} from "metabase/visualizer/components/VisualizationEditor/VisualizationEditorModal";
 import type {
   BaseDashboardCard,
   Card,
   CardId,
+  DashCardId,
   Dashboard,
   DashboardCard,
   DashboardTabId,
   VisualizerVizDefinition,
 } from "metabase-types/api";
-import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
 import type { SetDashCardAttributesOpts } from "../actions";
 import {
+  addCardToDashboard,
   fetchCardData,
   markNewCardSeen,
   removeCardFromDashboard,
@@ -59,6 +62,7 @@ import {
   showClickBehaviorSidebar,
   trashDashboardQuestion,
 } from "../actions";
+import { SIDEBAR_NAME } from "../constants";
 import { type DashboardContextReturned, useDashboardContext } from "../context";
 import {
   getInitialCardSizes,
@@ -70,8 +74,16 @@ import { getDashcardDataMap, getDashcards } from "../selectors";
 
 import { DashCard } from "./DashCard/DashCard";
 import DashCardS from "./DashCard/DashCard.module.css";
+import SelectionS from "./DashCardSelection/DashCardSelection.module.css";
 import { FIXED_WIDTH } from "./Dashboard/DashboardComponents";
 import S from "./DashboardGrid.module.css";
+import { useDashboardMode, useIsCardBuilder } from "./DashboardMode";
+import { getDashCardInitialState } from "./QuestionDrag/DashCardDropTarget";
+import {
+  type GridCell,
+  QuestionGridDropZone,
+} from "./QuestionDrag/QuestionGridDropZone";
+import type { DraggedQuestion } from "./QuestionDrag/types";
 import { GridLayout } from "./grid/GridLayout";
 
 type GridBreakpoint = "desktop" | "mobile";
@@ -95,7 +107,12 @@ interface DashboardGridInnerState {
   visualizerModalStatus?: {
     dashcardId: number;
     state: VisualizerVizDefinition;
+    mode: VisualizationEditorMode;
+    /** PROTOTYPE: a question dropped on the card, to combine with it */
+    combineQuestion?: DraggedQuestion;
   };
+  /** PROTOTYPE: see `closeRequestCount` of the visualization editor */
+  editorCloseRequestCount: number;
 }
 
 /** Props from the previous render to use for comparison in getDerivedStateFromProps */
@@ -105,6 +122,9 @@ type LastProps = {
   selectedTabId: DashboardTabId | null;
 };
 
+// Every width is a desktop width
+const EDITING_GRID_BREAKPOINTS = { desktop: 0, mobile: -1 };
+
 const mapStateToProps = (state: State) => ({
   dashcards: getDashcards(state),
   dashcardData: getDashcardDataMap(state),
@@ -112,6 +132,7 @@ const mapStateToProps = (state: State) => ({
 
 const mapDispatchToProps = {
   addUndo,
+  addCardToDashboard,
   removeCardFromDashboard,
   trashDashboardQuestion,
   showClickBehaviorSidebar,
@@ -152,6 +173,7 @@ type DashboardGridContext = {
   | "onReplaceAllDashCardVisualizationSettings"
   | "onUpdateDashCardVisualizationSettings"
   | "onChangeLocation"
+  | "setSidebar"
 >;
 
 type DashboardGridForwardedRefProps = Required<DashboardGridProps> &
@@ -161,7 +183,10 @@ type DashboardGridForwardedRefProps = Required<DashboardGridProps> &
   } & Pick<FlexProps, "className" | "style" | "p">;
 
 type DashboardGridInnerProps = DashboardGridForwardedRefProps &
-  DashboardGridContext;
+  DashboardGridContext & {
+    /** PROTOTYPE: the "Card builder" preview, which shows no grid cells */
+    isPreview: boolean;
+  };
 
 class DashboardGridInner extends Component<
   DashboardGridInnerProps,
@@ -194,6 +219,7 @@ class DashboardGridInner extends Component<
       ),
       replaceCardModalDashCard: null,
       isDragging: false,
+      editorCloseRequestCount: 0,
       _lastProps: {
         dashboard: props.dashboard,
         isEditing: props.isEditing,
@@ -203,6 +229,14 @@ class DashboardGridInner extends Component<
   }
 
   componentDidUpdate(prevProps: DashboardGridInnerProps) {
+    // PROTOTYPE: another tab deselects the card whose editor is open. The
+    // tabs asked about unsaved changes before the tab changed.
+    if (
+      prevProps.selectedTabId !== this.props.selectedTabId &&
+      this.state.visualizerModalStatus
+    ) {
+      this.onVisualizerModalClose();
+    }
     if (prevProps.dashboard.dashcards !== this.props.dashboard.dashcards) {
       this.setState({
         dashcardCountByCardId: this.getDashcardCountByCardId(
@@ -454,11 +488,13 @@ class DashboardGridInner extends Component<
   onEditVisualization = (
     dashcard: BaseDashboardCard,
     initialState: VisualizerVizDefinition,
+    mode: VisualizationEditorMode,
   ) => {
     this.setState({
       visualizerModalStatus: {
         dashcardId: dashcard.id,
         state: initialState,
+        mode,
       },
     });
 
@@ -481,7 +517,7 @@ class DashboardGridInner extends Component<
   ) {
     return (
       <DashCard
-        className={S.Card}
+        className={cx(S.Card, SelectionS.card)}
         dashcard={dashcard}
         gridItemWidth={gridItemWidth}
         totalNumGridCols={totalNumGridCols}
@@ -527,30 +563,91 @@ class DashboardGridInner extends Component<
     this.setState({ visualizerModalStatus: undefined });
   };
 
+  // PROTOTYPE: a question dragged from the "Add questions" sidebar
+  onDropQuestionOnGrid = (question: DraggedQuestion, cell: GridCell) => {
+    this.props.addCardToDashboard({
+      dashId: this.props.dashboard.id,
+      tabId: this.props.selectedTabId,
+      cardId: question.cardId,
+      position: cell,
+    });
+  };
+
+  onDropQuestionOnCard = (
+    question: DraggedQuestion,
+    dashcardId: DashCardId,
+  ) => {
+    const state = getDashCardInitialState(dashcardId);
+    if (state) {
+      this.setState({
+        visualizerModalStatus: {
+          dashcardId,
+          state,
+          mode: "series",
+          combineQuestion: question,
+        },
+      });
+    }
+  };
+
+  // PROTOTYPE: a click on the dashboard's empty space deselects the card
+  // whose editor is open
+  onGridClick = (event: MouseEvent) => {
+    if (
+      this.state.visualizerModalStatus &&
+      event.target instanceof Element &&
+      // React passes up clicks in portals too, such as the editor's sidebar.
+      // Only a click on the grid itself counts.
+      event.currentTarget.contains(event.target) &&
+      !event.target.closest("[data-dashcard-id]")
+    ) {
+      this.requestEditorClose();
+    }
+  };
+
+  // The editor closes as with its own close button: it asks first when there
+  // are changes
+  requestEditorClose = () => {
+    this.setState(({ editorCloseRequestCount }) => ({
+      editorCloseRequestCount: editorCloseRequestCount + 1,
+    }));
+  };
+
+  onCombineFailed = (reason: string) => {
+    const name = this.state.visualizerModalStatus?.combineQuestion?.name;
+    this.props.addUndo({
+      message: name
+        ? t`Can't combine “${name}” with this card: ${reason}`
+        : reason,
+      icon: "warning",
+    });
+  };
+
   renderVisualizerModal() {
-    const { dashcards } = this.props;
     const { visualizerModalStatus } = this.state;
     if (!visualizerModalStatus) {
       return null;
     }
 
-    const dashcard = dashcards[visualizerModalStatus.dashcardId];
-
-    // We want to allow saving a visualization as is if it's initial display type
-    // isn't supported by visualizer. For example, taking a pivot table and saving
-    // it as a bar chart with several columns selected.
-    const allowSaveWhenPristine =
-      !isVisualizerDashboardCard(dashcard) &&
-      !isVisualizerSupportedVisualization(dashcard?.card.display);
-
     return (
-      <VisualizerModal
+      <VisualizationEditorModal
+        // PROTOTYPE: the dashboard stays usable next to the sidebar, so another
+        // card can be selected while the editor is open; the key starts the
+        // editor again for that card
+        key={`${visualizerModalStatus.dashcardId}-${visualizerModalStatus.mode}`}
+        initialState={visualizerModalStatus.state}
+        dashboardId={this.props.dashboard.id}
+        dashcardId={visualizerModalStatus.dashcardId}
+        combineCardId={visualizerModalStatus.combineQuestion?.cardId}
+        closeRequestCount={this.state.editorCloseRequestCount}
+        onCombineFailed={this.onCombineFailed}
+        // PROTOTYPE: "Add" in the Data tab opens the "Add questions" sidebar
+        // next to the editor, as the header's button does
+        onAddSeries={() =>
+          this.props.setSidebar({ name: SIDEBAR_NAME.addQuestion })
+        }
         onSave={this.onVisualizerModalSave}
         onClose={this.onVisualizerModalClose}
-        initialState={{ state: visualizerModalStatus.state }}
-        saveLabel={t`Save`}
-        allowSaveWhenPristine={allowSaveWhenPristine}
-        dashboardId={this.props.dashboard.id}
       />
     );
   }
@@ -590,13 +687,18 @@ class DashboardGridInner extends Component<
       <Box
         key={String(dc.id)}
         data-testid="dashcard-container"
+        data-dashcard-id={dc.id}
         className={cx(
           DashboardS.DashCard,
           EmbedFrameS.DashCard,
           LegendS.DashCard,
           S.DashboardCardContainer,
+          SelectionS.item,
           {
             [DashboardS.BrandColorResizeHandle]: shouldChangeResizeHandle,
+            // PROTOTYPE: the card whose editor is open
+            [SelectionS.isSelected]:
+              this.state.visualizerModalStatus?.dashcardId === dc.id,
           },
         )}
       >
@@ -612,20 +714,27 @@ class DashboardGridInner extends Component<
 
   renderGrid() {
     const { width } = this.props;
-    const { layouts, visualizerModalStatus } = this.state;
+    const { layouts } = this.state;
     const rowHeight = this.getRowHeight();
 
     return (
       <GridLayout<DashboardCard>
         className={cx({
           [DashboardS.DashEditing]: this.isEditingLayout,
-          [DashboardS.Mobile]: width < GRID_BREAKPOINTS.mobile,
+          [SelectionS.root]: this.isEditingLayout,
+          [DashboardS.Mobile]:
+            !this.isEditingLayout && width < GRID_BREAKPOINTS.mobile,
           // we use this class to hide a dashcard actions
           // panel during dragging
           [DashCardS.DashboardCardRootDragging]: this.state.isDragging,
         })}
         layouts={layouts}
-        breakpoints={GRID_BREAKPOINTS}
+        // PROTOTYPE: in edit mode the grid keeps its desktop layout when the
+        // sidebars make it narrow. Going to the mobile layout and back moves
+        // the cards around.
+        breakpoints={
+          this.isEditingLayout ? EDITING_GRID_BREAKPOINTS : GRID_BREAKPOINTS
+        }
         cols={GRID_COLUMNS}
         width={width}
         margin={GRID_MARGINS}
@@ -634,7 +743,11 @@ class DashboardGridInner extends Component<
         onLayoutChange={this.onLayoutChange}
         onDrag={this.onDrag}
         onDragStop={this.onDragStop}
-        isEditing={this.isEditingLayout && !visualizerModalStatus}
+        // The editor covers the grid, so the grid can stay in the editing layout.
+        // Leaving it removes the empty rows at the bottom, and the scroll bar
+        // of the dashboard goes away while the editor is open.
+        isEditing={this.isEditingLayout}
+        hasGridBackground={!this.props.isPreview}
         compactType="vertical"
         items={this.getVisibleCards()}
         itemRenderer={this.renderGridItem}
@@ -656,6 +769,7 @@ class DashboardGridInner extends Component<
           className,
         )}
         ref={forwardedRef}
+        onClick={this.onGridClick}
         data-testid="dashboard-grid"
         style={{
           "--dashboard-fixed-width": FIXED_WIDTH,
@@ -663,7 +777,20 @@ class DashboardGridInner extends Component<
         }}
         p={p}
       >
-        {width > 0 ? this.renderGrid() : <div />}
+        {width > 0 ? (
+          <QuestionGridDropZone
+            width={width}
+            rowHeight={this.getRowHeight()}
+            layout={this.state.layouts.desktop}
+            isEnabled={this.isEditingLayout}
+            onAddCard={this.onDropQuestionOnGrid}
+            onCombine={this.onDropQuestionOnCard}
+          >
+            {this.renderGrid()}
+          </QuestionGridDropZone>
+        ) : (
+          <div />
+        )}
         {this.renderReplaceCardModal()}
         {this.renderVisualizerModal()}
       </Flex>
@@ -713,7 +840,10 @@ const DashboardGrid = forwardRef<
     onChangeLocation,
     onReplaceAllDashCardVisualizationSettings,
     onUpdateDashCardVisualizationSettings,
+    setSidebar,
   } = useDashboardContext();
+  const isCardBuilder = useIsCardBuilder();
+  const mode = useDashboardMode();
 
   if (!dashboard) {
     return null;
@@ -743,6 +873,8 @@ const DashboardGrid = forwardRef<
       }
       {...restProps}
       forwardedRef={ref}
+      setSidebar={setSidebar}
+      isPreview={isCardBuilder && mode === "preview"}
     />
   );
 });

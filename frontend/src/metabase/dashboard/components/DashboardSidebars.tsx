@@ -3,6 +3,7 @@ import { useDashboardContext } from "metabase/dashboard/context";
 
 import { ActionSidebar } from "./ActionSidebar";
 import { AddCardSidebar } from "./AddCardSidebar";
+import { CardQuerySidebar } from "./CardQuerySidebar";
 import { ClickBehaviorSidebar } from "./ClickBehaviorSidebar/ClickBehaviorSidebar";
 import { DashboardEventsSidebar } from "./DashboardEventsSidebar";
 import { DashboardInfoSidebar } from "./DashboardInfoSidebar";
@@ -35,6 +36,8 @@ export function DashboardSidebars() {
       return <DashboardInfoSidebar />;
     case SIDEBAR_NAME.events:
       return <DashboardEventsSidebar />;
+    case SIDEBAR_NAME.cardQuery:
+      return <CardQuerySidebar />;
     default:
       return null;
   }

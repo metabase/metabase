@@ -77,6 +77,8 @@ import type {
 } from "metabase-types/api";
 import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
+import { hasUnsavedQuery } from "../components/CardQuerySidebar/adhoc-card";
+
 import { dashboardLayoutFetched } from "./core";
 
 export const FETCH_DASHBOARD_CARD_DATA =
@@ -221,6 +223,18 @@ type FetchCardDataActionReturned =
     }
   | undefined;
 
+// A visualizer dashcard can regroup a question onto its shared x-axis. Send
+// the override with the query, so that it also applies before the dashboard
+// is saved.
+function getDimensionOverride(dashcard: DashboardCard, cardId: CardId) {
+  if (!isVisualizerDashboardCard(dashcard)) {
+    return undefined;
+  }
+  return dashcard.visualization_settings.visualization.dimensionOverrides?.[
+    `card:${cardId}`
+  ];
+}
+
 export const fetchCardDataAction = createAsyncThunk<
   FetchCardDataActionReturned,
   FetchCardDataActionArgs
@@ -361,7 +375,18 @@ export const fetchCardDataAction = createAsyncThunk<
     const question = buildQuestion(card);
     const runQuery = makePivotAwareQueryRunner(dispatch, controller.signal);
 
-    if (dashboardType === "public") {
+    if (hasUnsavedQuery(card)) {
+      // PROTOTYPE: a card built or edited on the dashboard shows a query that isn't saved yet
+      // `fetchDataOrError` resolves to the dataset or to `{ error }`, but is typed as `object`
+      result = (await fetchDataOrError(
+        runAdhocDatasetQuery(
+          dispatch,
+          question,
+          { ...datasetQuery, ignore_cache: ignoreCache },
+          controller.signal,
+        ),
+      )) as Dataset | { error: unknown };
+    } else if (dashboardType === "public") {
       // Unjustified type cast. FIXME
       result = (await fetchDataOrError(
         runQuery(publicApi.endpoints.getPublicDashcardQuery, question, {
@@ -423,6 +448,7 @@ export const fetchCardDataAction = createAsyncThunk<
             cardId: card.id,
             dashboardId: dashcard.dashboard_id,
             ignore_cache: ignoreCache,
+            dimension_override: getDimensionOverride(dashcard, card.id),
           }),
         )) as Dataset | { error: unknown };
       } else {
@@ -436,6 +462,7 @@ export const fetchCardDataAction = createAsyncThunk<
             ignore_cache: ignoreCache,
             dashboard_id: dashcard.dashboard_id,
             dashboard_load_id: dashboardLoadId,
+            dimension_override: getDimensionOverride(dashcard, card.id),
           }),
         )) as Dataset | { error: unknown };
       }

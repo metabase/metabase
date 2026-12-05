@@ -161,10 +161,12 @@ export const addSectionToDashboard =
 
 export type AddCardToDashboardOpts = NewDashCardOpts & {
   cardId: CardId;
+  /** PROTOTYPE: where a question dragged onto the grid was dropped */
+  position?: { col: number; row: number };
 };
 
 export const addCardToDashboard =
-  ({ dashId, tabId, cardId }: AddCardToDashboardOpts) =>
+  ({ dashId, tabId, cardId, position }: AddCardToDashboardOpts) =>
   async (dispatch: Dispatch) => {
     const card = await runRtkEndpoint(
       { id: cardId },
@@ -178,7 +180,12 @@ export const addCardToDashboard =
       addDashCardToDashboard({
         dashId,
         tabId,
-        dashcardOverrides: { id: dashcardId, card, card_id: cardId },
+        dashcardOverrides: {
+          id: dashcardId,
+          card,
+          card_id: cardId,
+          ...position,
+        },
       }),
     ) as DashboardCard;
 

@@ -1,0 +1,184 @@
+/*
+ * PROTOTYPE: the "Data" tab of the settings panel in the new design.
+ * Figma: "Replace the visualizer", nodes 42:4172 (default view),
+ * 42:4651 (all dimensions) and 42:4833 (add series).
+ * The series rows are the app's own (ColumnItem), so their look is not here.
+ */
+
+/* The top row of a block: its title on the left, a link on the right */
+.SectionHeader {
+  align-items: center;
+  justify-content: space-between;
+  min-height: 1rem;
+}
+
+/* The title of a block ("Group by", "Series") */
+.SectionTitle {
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1rem;
+  color: var(--mb-color-text-primary);
+}
+
+/* The small label with the list of dimensions under it */
+.Dimensions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+}
+
+/* The small grey label above the list ("Shared dimensions") */
+.ListLabel {
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1rem;
+  color: var(--mb-color-text-secondary);
+}
+
+/* One dimension: an icon and a name in a 32px tall row */
+.DimensionRow {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  width: 100%;
+  height: 2rem;
+  padding: 0 var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-xs);
+  font-size: var(--mantine-font-size-md);
+  font-weight: 500;
+  line-height: 1rem;
+  color: var(--mb-color-text-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.DimensionRow:hover {
+  background-color: var(--mb-color-background_surface-secondary);
+}
+
+/* The dimension the chart is grouped by: blue label on a light blue row */
+.DimensionRow[aria-pressed="true"] {
+  border-radius: var(--mantine-radius-sm);
+  color: var(--mb-color-text-brand);
+  background-color: var(--mb-color-background_surface-brand-subtle);
+}
+
+.DimensionRow:focus-visible {
+  outline: 2px solid var(--mb-color-input-focus);
+}
+
+/* The name takes the free space; a long one is cut with "…" */
+.DimensionName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The options of the selected dimension, under its row */
+.DimensionOptions {
+  padding: var(--mantine-spacing-sm) 0 var(--mantine-spacing-sm)
+    var(--mantine-spacing-xl);
+}
+
+/* The settings of a series, in the popover of its pill */
+.SeriesSettings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-sm);
+}
+
+/*
+ * The series, as in the card builder (CardSeriesEditor.module.css): a
+ * rounded box that holds one pill per series. `gap` is the space between
+ * the pills.
+ */
+.Well {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-xs);
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-lg);
+  background-color: var(--mb-color-background_surface-secondary);
+}
+
+/* A series: its color, its two lines of text, and its actions */
+.Pill {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  width: 100%;
+  min-height: 3rem;
+  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-background_surface-primary);
+  text-align: left;
+}
+
+/* The name and where the series comes from; long names end with "…" */
+.PillText {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The settings and remove buttons: hidden until hover */
+.PillActions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  opacity: 0;
+}
+
+/* Shown on hover, with keyboard focus, and while the settings are open */
+.Pill:hover .PillActions,
+.Pill:focus-within .PillActions,
+.Pill[data-active] .PillActions {
+  opacity: 1;
+}
+
+/*
+ * The Series section while a question from the "Add questions" sidebar is
+ * dragged: dashed blue when the question can be added, solid when it is over
+ * the section, red when it can't be added and is over the section
+ */
+.SeriesDropOverlay {
+  position: absolute;
+  inset: var(--mantine-spacing-xs);
+  z-index: 3;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-md);
+  outline: 2px dashed var(--mb-color-core-brand);
+  color: var(--mb-color-core-brand);
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-background_surface-primary) 85%,
+    transparent
+  );
+  pointer-events: none;
+}
+
+/* The question is over the section */
+.SeriesDropOverlay.isOver {
+  outline-style: solid;
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-core-brand) 10%,
+    var(--mb-color-background_surface-primary)
+  );
+}
+
+.SeriesDropOverlay.isBlocked {
+  outline-color: var(--mb-color-feedback-negative-strong);
+  color: var(--mb-color-feedback-negative-strong);
+  background-color: color-mix(
+    in srgb,
+    var(--mb-color-background_surface-error-subtle) 90%,
+    transparent
+  );
+}

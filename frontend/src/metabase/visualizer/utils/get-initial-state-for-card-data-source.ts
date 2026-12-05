@@ -239,3 +239,59 @@ export function getInitialStateForCardDataSource(
 
   return state;
 }
+
+/**
+ * The state for a card that the visualizer does not support. The state keeps
+ * the chart type and all the columns of the card, so that the visualization
+ * editor can change the settings of the chart.
+ */
+export function getInitialStateForCardWithOwnDisplay(
+  card: Card,
+  dataset: Dataset,
+): VisualizerVizDefinitionWithColumnsAndPreloadedDatasets {
+  const state: VisualizerVizDefinitionWithColumnsAndPreloadedDatasets = {
+    display: card.display,
+    columns: [],
+    columnValuesMapping: {},
+    settings: {},
+    preloadedDatasets: { [card.id]: dataset },
+  };
+  const dataSource = createDataSource("card", card.id, card.name);
+  const columnsToRefs: Record<string, string> = {};
+
+  dataset.data.cols.forEach((column) => {
+    const columnRef = createVisualizerColumnReference(
+      dataSource,
+      column,
+      extractReferencedColumns(state.columnValuesMapping),
+    );
+    state.columns.push(
+      copyColumn(columnRef.name, column, dataSource.name, state.columns),
+    );
+    state.columnValuesMapping[columnRef.name] = [columnRef];
+    columnsToRefs[column.name] = columnRef.name;
+  });
+
+  const columnRenames = new Map(Object.entries(columnsToRefs));
+  state.columns = state.columns.map((col) =>
+    rewriteRemappedReferences(col, columnRenames),
+  );
+
+  const settings = card.visualization_settings;
+  const columnSettings = Object.fromEntries(
+    getColumnVizSettings(card.display, { withOwnDisplay: true })
+      .filter((key) => settings[key] != null)
+      .map((key) => {
+        const value = settings[key];
+        const getRef = (name: string) => columnsToRefs[name] ?? name;
+        return [key, Array.isArray(value) ? value.map(getRef) : getRef(value)];
+      }),
+  );
+
+  state.settings = {
+    ...updateVizSettingsWithRefs(settings, columnsToRefs),
+    ...columnSettings,
+  };
+
+  return state;
+}

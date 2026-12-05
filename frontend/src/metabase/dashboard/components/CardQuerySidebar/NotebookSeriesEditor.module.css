@@ -1,0 +1,165 @@
+/* PROTOTYPE: the "Notebook" Data tab, from the "Notebook" frame in Figma */
+
+/* "Series" or "Group by", with its cards */
+.Section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg)
+    var(--mantine-spacing-xl);
+}
+
+.SectionLabel {
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.15;
+  color: var(--mb-color-text-secondary);
+}
+
+/* A series or a grouping: a header row, then one row per series */
+.Card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 0.5px solid var(--mb-color-border-neutral-strong);
+  border-radius: 1rem;
+  background-color: var(--mb-color-background_surface-primary);
+  box-shadow: var(--mantine-shadow-xs);
+}
+
+.CardHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 2rem;
+  padding: 0 var(--mantine-spacing-md) 0 var(--mantine-spacing-lg);
+  box-shadow: inset 0 -0.5px 0 0 var(--mb-color-border-neutral-strong);
+}
+
+/* The choices on the left of a header: "Time" and "by month" */
+.HeaderChoices {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-md);
+  min-width: 0;
+}
+
+/* "Sum of" or "Time", which opens the list of choices */
+.HeaderTrigger {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  font-size: var(--mantine-font-size-sm);
+  font-weight: bold;
+  line-height: 1.15;
+  color: var(--mb-color-text-brand-strong);
+}
+
+.HeaderTrigger:hover {
+  color: var(--mb-color-text-brand-strong-hover);
+}
+
+.HeaderLabel {
+  font-size: var(--mantine-font-size-sm);
+  font-weight: bold;
+  line-height: 1.15;
+  color: var(--mb-color-text-secondary);
+}
+
+.RemoveButton {
+  display: flex;
+  color: var(--mb-color-text-primary);
+}
+
+.RemoveButton:hover {
+  color: var(--mb-color-text-brand);
+}
+
+/* A series in its card: its dot, its name, and where it comes from */
+.Row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mantine-spacing-sm);
+  width: 100%;
+  height: 2.5rem;
+  padding: 0 var(--mantine-spacing-md) 0 var(--mantine-spacing-lg);
+  background-color: var(--mb-color-background_surface-primary);
+  text-align: left;
+}
+
+.Row + .Row {
+  box-shadow: inset 0 0.5px 0 0 var(--mb-color-border-neutral);
+}
+
+.isClickable:hover {
+  background-color: var(--mb-color-background_surface-hover);
+}
+
+.RowTitle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--mantine-spacing-sm);
+  min-width: 0;
+}
+
+.RowText {
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  line-height: 1.22;
+  color: var(--mb-color-text-primary);
+}
+
+/* A series that has no column for the grouping */
+.isMissing .RowText {
+  color: var(--mb-color-text-disabled);
+}
+
+.SourceName {
+  flex: none;
+  font-family: var(--mb-default-monospace-font-family);
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.22;
+  color: var(--mb-color-text-secondary);
+}
+
+.Dot {
+  flex: none;
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 50%;
+  background-color: var(--mb-color-border-neutral);
+}
+
+.UpDownIcon {
+  flex: none;
+}
+
+/* "Add series" and "Add grouping": like an empty input */
+.AddButton {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 2.5rem;
+  padding: 0 var(--mantine-spacing-md);
+  border: 0.5px solid var(--mb-color-border-neutral);
+  border-radius: 1rem;
+  background-color: var(--mb-color-background_page-secondary);
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.22;
+  color: var(--mb-color-text-disabled);
+}
+
+.AddButton:hover {
+  color: var(--mb-color-text-secondary);
+}
+
+.MenuDropdown {
+  max-height: 20rem;
+  overflow-y: auto;
+}
+
+/* The choice that is in use now */
+.isSelected {
+  background-color: var(--mb-color-background_surface-brand-subtle);
+}
