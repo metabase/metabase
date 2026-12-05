@@ -61,6 +61,12 @@
       :else
       (resolve-template-action definition))))
 
+(defn resolve-definition
+  "The effective `http_action` definition of the HTTP `action`, which running it, testing it and a data app's schema
+  read: an `http_action`'s own. Throws what [[resolve-action]] throws."
+  [action]
+  (:definition (resolve-action action)))
+
 ;;; ------------------------------------------------- Validation ---------------------------------------------------
 
 (defn- action-errors

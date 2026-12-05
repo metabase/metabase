@@ -162,6 +162,11 @@
     :type        :http_action
     :http_action definition}))
 
+(defn- ts-of
+  "The TypeScript of a schema of no tables or metrics and the HTTP actions `actions`."
+  [& actions]
+  (typescript {:tables [] :metrics [] :http-actions (map schemas.http-action/http-action-schema actions)}))
+
 (deftest ts-types-test
   (let [action (http-action 12 "everyType"
                             {:parameters [{:slug "title" :type "string" :max_length 120}
@@ -202,7 +207,7 @@
                            ["payload"    {:type "json"    :jsType "unknown"}]
                            ["status"     {:type "enum"    :jsType "string" :values ["approved" "pending"]}]]}
              (update-vals (select-keys schema [:parameters :result]) vec))))
-    (let [ts (typescript {:tables [] :metrics [] :http-actions [schema]})]
+    (let [ts (ts-of action)]
       (testing "the TypeScript of the action is a constant of that schema"
         (is (str/includes? ts (str "export const everyType = {\n"
                                    "  type: \"http-action\",\n"
