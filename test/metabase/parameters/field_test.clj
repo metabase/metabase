@@ -1,8 +1,11 @@
 (ns ^:mb/driver-tests metabase.parameters.field-test
   (:require
    [clojure.test :refer :all]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.parameters.field :as parameters.field]
    [metabase.parameters.field.search-values-query :as search-values-query]
+   [metabase.query-processor.core :as qp]
    [metabase.query-processor.timeseries-test.util :as tqpt]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -119,3 +122,48 @@
         (let [{:keys [values has_more_values]} (parameters.field/search-values-from-field-id (mt/id :categories :name) nil)]
           (is (< (count values) 1000))
           (is (false? has_more_values)))))))
+
+(defn- orders-user-ids-and-people-names
+  "The distinct values of `orders.user_id`, and the name of every person by id."
+  []
+  (let [mp     (mt/metadata-provider)
+        people (lib.metadata/table mp (mt/id :people))]
+    [(into #{} (map first) (mt/rows (qp/process-query
+                                     (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                         (lib/breakout (lib.metadata/field mp (mt/id :orders :user_id)))))))
+     (into {} (mt/rows (qp/process-query
+                        (-> (lib/query mp people)
+                            (lib/with-fields [(lib.metadata/field mp (mt/id :people :id))
+                                              (lib.metadata/field mp (mt/id :people :name))])))))]))
+
+(deftest fk-field-values-come-from-fk-column-test
+  (mt/test-driver :h2
+    (testing "the values of an FK Field remapped to its target's name are the FK column's own, named from the target
+              (#85213)"
+      (let [[user-ids id->name] (orders-user-ids-and-people-names)
+            field-id            (mt/id :orders :user_id)
+            no-orders-name      (id->name (first (remove user-ids (sort (keys id->name)))))
+            column-values?      (fn [values]
+                                  (and (= 1000 (count values))
+                                       (every? (fn [[id label]]
+                                                 (and (contains? user-ids id)
+                                                      (= (id->name id) label)))
+                                               values)))]
+        (testing "premise: more people have orders than the 1000-value cap, and some people have none"
+          (is (< 1000 (count user-ids)))
+          (is (string? no-orders-name)))
+        (mt/with-test-user :rasta
+          (doseq [search [#'parameters.field/search-values-from-field-id
+                          #'parameters.field/search-values-from-field-id-strict]]
+            (testing (str search)
+              (let [{:keys [values has_more_values]} (search field-id nil)]
+                (is (column-values? values))
+                (is (true? has_more_values)))
+              (testing "searching the name of a person without orders finds no value missing from the column"
+                (is (every? (comp user-ids first) (:values (search field-id no-orders-name)))))))
+          (testing "field->values"
+            (mt/with-temp-vals-in-db :model/Field field-id {:has_field_values "list"}
+              (let [{:keys [values has_more_values]} (parameters.field/field->values
+                                                      (t2/select-one :model/Field :id field-id))]
+                (is (column-values? values))
+                (is (true? has_more_values))))))))))

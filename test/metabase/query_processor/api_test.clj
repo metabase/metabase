@@ -1010,6 +1010,18 @@
                                                        :name                 "Text"
                                                        :id                   "abc"}})))))))))
 
+(deftest ^:parallel parameter-values-of-fk-field-test
+  (testing "POST /api/dataset/parameter/values for an FK Field lists the FK column's values (#85213)"
+    (let [mp         (mt/metadata-provider)
+          by-user-id (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                         (lib/breakout (lib.metadata/field mp (mt/id :orders :user_id))))
+          user-ids   (into #{} (map first) (mt/rows (mt/process-query by-user-id)))
+          values     (:values (mt/user-http-request :rasta :post 200 "dataset/parameter/values"
+                                                    {:parameter {:id "user" :name "User" :slug "user" :type :string/=}
+                                                     :field_ids [(mt/id :orders :user_id)]}))]
+      (is (= 1000 (count values)))
+      (is (every? (comp user-ids first) values)))))
+
 (deftest ^:parallel parameter-values-join-aliased-value-field-test
   (testing "value_field referencing a joined column of the source model returns values instead of 400 (#75407)"
     (let [mp                (mt/metadata-provider)

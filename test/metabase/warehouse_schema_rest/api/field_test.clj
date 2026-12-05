@@ -436,9 +436,9 @@
       (mt/with-column-remappings [venues.category_id categories.name]
         (mt/with-temp-vals-in-db :model/Field (mt/id :venues :category_id) {:has_field_values "list"}
           (is (partial= {:field_id (mt/id :venues :category_id)
-                         :values   [[1 "African"]
-                                    [2 "American"]
-                                    [3 "Artisan"]]}
+                         :values   [[2 "American"]
+                                    [3 "Artisan"]
+                                    [4 "Asian"]]}
                         (mt/user-http-request :crowberto :get 200 (format "field/%d/values" (mt/id :venues :category_id))))))))))
 
 (def ^:private list-field {:name "Field Test", :base_type :type/Integer, :has_field_values "list"})
@@ -934,9 +934,9 @@
                    (:data (last (snowplow-test/pop-event-data-and-user-id!)))))))
           ;; mark the Field as has_field_values = list
           (mt/with-temp-vals-in-db :model/Field (mt/id :orders :product_id) {:has_field_values "list"}
-            (is (partial= {:values [[1 "Rustic Paper Wallet"]
-                                    [2 "Small Marble Shoes"]
-                                    [3 "Synergistic Granite Chair"]]}
+            (is (partial= {:values [[144 "Aerodynamic Bronze Hat"]
+                                    [116 "Aerodynamic Concrete Bench"]
+                                    [197 "Aerodynamic Concrete Lamp"]]}
                           (mt/user-http-request :crowberto :get 200 (format "field/%d/values" (mt/id :orders :product_id)))))))))))
 
 (deftest rescan-values-reports-scan-failure-test
