@@ -3,7 +3,6 @@ import { useCallback, useMemo } from "react";
 
 import ActionForm from "metabase/actions/components/ActionForm";
 import type {
-  ActionFormValues,
   OnSubmitActionForm,
   ParametersForActionExecution,
   WritebackAction,
@@ -15,7 +14,9 @@ export interface ActionParametersInputFormProps {
   mappedParameters?: WritebackParameter[];
   initialValues?: ParametersForActionExecution;
   onSubmit: OnSubmitActionForm;
-  onSubmitSuccess?: (actions: FormikHelpers<ActionFormValues>) => void;
+  onSubmitSuccess?: (
+    actions: FormikHelpers<ParametersForActionExecution>,
+  ) => void;
   onCancel?: () => void;
 }
 
@@ -42,7 +43,7 @@ function ActionParametersInputForm({
   const handleSubmit = useCallback(
     async (
       parameters: ParametersForActionExecution,
-      actions: FormikHelpers<ActionFormValues>,
+      actions: FormikHelpers<ParametersForActionExecution>,
     ) => {
       actions.setSubmitting(true);
       const { success, error } = await onSubmit(parameters);

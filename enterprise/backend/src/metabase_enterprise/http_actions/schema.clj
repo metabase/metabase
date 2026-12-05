@@ -75,6 +75,8 @@
   value check types the items; every item type is a string or a number in JSON."
   [:sequential [:any {:json-schema {:anyOf [{:type "string"} {:type "number"}]}}]])
 
+(def ^:private item-count [:int {:min 0 :max 1000}])
+
 (mr/def ::http-action.parameter
   "A typed parameter of an HTTP action, which the server checks a value against before the call. `hidden` with a
   `default` makes a fixed value the caller can't set."
@@ -85,8 +87,8 @@
                              (concat (limit-entries row true) [[:default {:optional true} value]] (limit-entries row false)))])
          [["list" (http-action-parameter "list"
                                          [:items [:ref ::http-action.list-items]]
-                                         [:min_items {:optional true} [:int {:min 0 :max 1000}]]
-                                         [:max_items {:optional true} [:int {:min 0 :max 1000}]]
+                                         [:min_items {:optional true} item-count]
+                                         [:max_items {:optional true} item-count]
                                          [:default {:optional true} [:ref ::http-action.list-default]])]
           [::mc/default [:map [:type (into [:enum] (concat (keys parameter-types) ["list"]))]]]])))
 
@@ -100,25 +102,24 @@
    [:request    ::http-request.schema/request-template]
    [:response   {:optional true} ::http-request.schema/response]])
 
+(def ^:private limit-overrides
+  "The map entries of the limits of every type, optional. A number's `min` and `max` come after an integer's in
+  [[parameter-types]], so they take either."
+  (for [[k schema] (into {} (mapcat :limits) (vals parameter-types))]
+    [k {:optional true} schema]))
+
 (mr/def ::http-action-provider.parameter
   "How an action of type `http_action_provider` narrows a parameter of its template."
-  [:map {:closed true}
-   [:name        {:optional true} :string]
-   [:description {:optional true} [:maybe :string]]
-   [:required    {:optional true} :boolean]
-   [:hidden      {:optional true} :boolean]
-   [:default     {:optional true} [:or :string number? :boolean [:ref ::http-action.list-default]]]
-   [:min         {:optional true} number?]
-   [:max         {:optional true} number?]
-   [:max_length  {:optional true} pos-int?]
-   [:values      {:optional true} [:sequential {:min 1} :string]]
-   [:min_items   {:optional true} [:int {:min 0 :max 1000}]]
-   [:max_items   {:optional true} [:int {:min 0 :max 1000}]]
-   [:items       {:optional true} [:map {:closed true}
-                                   [:min        {:optional true} number?]
-                                   [:max        {:optional true} number?]
-                                   [:max_length {:optional true} pos-int?]
-                                   [:values     {:optional true} [:sequential {:min 1} :string]]]]])
+  (into [:map {:closed true}
+         [:name        {:optional true} :string]
+         [:description {:optional true} [:maybe :string]]
+         [:required    {:optional true} :boolean]
+         [:hidden      {:optional true} :boolean]
+         [:default     {:optional true} [:or :string number? :boolean [:ref ::http-action.list-default]]]
+         [:min_items   {:optional true} item-count]
+         [:max_items   {:optional true} item-count]
+         [:items       {:optional true} (into [:map {:closed true}] limit-overrides)]]
+        limit-overrides))
 
 (mr/def ::http-action-provider
   "The definition of an action of type `http_action_provider`: the template it uses, as `provider/template`, the values

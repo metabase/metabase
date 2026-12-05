@@ -6,7 +6,6 @@ export {
   FormParameterValueField,
   type ParameterValue,
   ParameterValueField,
-  type ParameterValueFieldProps,
   type ValueParameter,
 } from "./ParameterValueField";
 export {
@@ -14,6 +13,7 @@ export {
   DEFAULT_MAX_STRING_LENGTH,
   INLINE_INPUT_WRAPPER_ORDER,
   type HttpParameterLimits,
+  type HttpParameterType,
   getParameterLimits,
   getTextOrUndefined,
 } from "./utils";

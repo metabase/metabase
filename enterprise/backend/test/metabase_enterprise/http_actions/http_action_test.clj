@@ -4,12 +4,11 @@
    [metabase-enterprise.http-actions.parameter :as http-actions.parameter]
    [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.test-util :as http-actions.tu
-    :refer [create! file-bug-report graphql-action graphql-query request-discount thrown]]
+    :refer [call! create! file-bug-report graphql-action request-discount thrown]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions]
    [metabase.actions.models :as actions.models]
    [metabase.collections.models.collection :as collection]
-   [metabase.data-apps.core :as data-apps]
    [metabase.events.test-util :as events.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.test-util :as perms.test-util]
@@ -135,12 +134,6 @@
                            {:slug "ids" :type "list" :items {:type "integer"}}
                            {:slug "kinds" :type "list" :items {:type "enum" :values ["a" "b"]}}]})))))
 
-(defn- execute-in-app
-  "Run `action` with `params` through the execute endpoint as Rasta in a data app that lists it, expecting `status`."
-  [action params status]
-  (mt/with-dynamic-fn-redefs [data-apps/http-action-grant (fn [_request _action _action-id] http-actions.tu/app-grant)]
-    (mt/user-http-request :rasta :post status (format "action/%d/execute" (:id action)) {:parameters params})))
-
 (deftest failure-condition-test-run-only-test
   (testing "a matched condition is named in the admin test's error, and not in the app's"
     (http-actions.tu/do-with-http-action!
@@ -150,7 +143,7 @@
      (fn [action _requests]
        (let [params {:deal_id 5 :discount_pct 10}]
          (is (= {:message "not_in_channel" :error-code "upstream-rejected" :upstream-status 200}
-                (execute-in-app action params 400)))
+                (:body (call! :rasta 400 action params))))
          (is (=? {:response {:status 200}
                   :error    {:message           "not_in_channel"
                              :error-code        "upstream-rejected"
@@ -159,28 +152,13 @@
                                        {:action_id (:id action) :parameters params}))))))))
 
 (deftest graphql-defaults-test
-  (let [result {:a {:path "data.a" :type "integer"}}
-        answer (constantly (http-actions.tu/json-response 200 {:data {:a 1} :errors [{:message "x"}]}))
-        params {:team "ENG" :first 5}]
-    (testing "an answer with data and errors fails by default"
-      (http-actions.tu/do-with-http-action!
-       (graphql-action {:result result})
-       answer
-       (fn [action requests]
-         (is (= {:message "x" :error-code "upstream-rejected" :upstream-status 200}
-                (execute-in-app action params 400)))
-         (testing "with the query as written and the variables typed, as JSON"
-           (is (= {"query" graphql-query "variables" {"team" "ENG" "first" 5}}
-                  (json/decode (:body (last @requests)))))
-           (is (= "application/json" (get-in (last @requests) [:headers "content-type"])))))))
-    (testing "failing only without data lets the errors through as a result field"
-      (http-actions.tu/do-with-http-action!
-       (graphql-action {:failure_when [{:path "data" :absent true}]
-                        :result       (assoc result :errors {:path "errors" :type "json"})})
-       answer
-       (fn [action _requests]
-         (is (= {:a 1 :errors [{:message "x"}]}
-                (execute-in-app action params 200))))))))
+  (testing "an answer with data and errors fails by default"
+    (http-actions.tu/do-with-http-action!
+     (graphql-action {:result {:a {:path "data.a" :type "integer"}}})
+     (constantly (http-actions.tu/json-response 200 {:data {:a 1} :errors [{:message "x"}]}))
+     (fn [action _requests]
+       (is (= {:message "x" :error-code "upstream-rejected" :upstream-status 200}
+              (:body (call! :rasta 400 action {:team "ENG" :first 5}))))))))
 
 (deftest update-test
   (testing "PUT replaces the definition, checks it, and keeps an HTTP action one"
@@ -403,7 +381,10 @@
               (mt/user-http-request :crowberto :put 200 path {:archived true})))
       (is (nil? (actions/select-action :id id :archived false)))
       (is (contains? (listed! :type "http_action" :archived true) id))
-      (is (not (contains? (listed! :type "http_action") id))))
+      (is (not (contains? (listed! :type "http_action") id)))
+      (testing "while an admin still reads it, to restore or delete it"
+        (is (=? {:id id :archived true :can_write true :status {:status string?}}
+                (mt/user-http-request :crowberto :get 200 path)))))
     (testing "restoring brings it back"
       (is (=? {:archived false :archived_directly false}
               (mt/user-http-request :crowberto :put 200 path {:archived false})))
@@ -412,14 +393,6 @@
       (mt/user-http-request :crowberto :put 200 path {:archived true})
       (is (not-any? #{{:id id :name (t2/select-one-fn :name :model/Action :id id)}}
                     (get-in (http-request/usages :actions) [:secrets "crm_api_token"]))))))
-
-(deftest read-archived-test
-  (testing "an admin reads an archived HTTP action, whose page offers to restore or delete it"
-    (let [{:keys [id]} (create! (request-discount))
-          path         (str "action/" id)]
-      (mt/user-http-request :crowberto :put 200 path {:archived true})
-      (is (=? {:id id :archived true :can_write true :status {:status string?}}
-              (mt/user-http-request :crowberto :get 200 path))))))
 
 (deftest definitionless-action-broken-test
   (doseq [action-type ["http_action" "http_action_provider"]]

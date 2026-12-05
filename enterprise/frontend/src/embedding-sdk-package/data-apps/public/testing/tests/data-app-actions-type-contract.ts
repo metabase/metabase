@@ -1,5 +1,6 @@
+// eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- the test fixtures the specs share
+import { LINEAR_PROJECTS } from "embedding-sdk-bundle/test/mocks/http-action";
 import { defineAction } from "embedding-sdk-package/hooks/public/use-action/define-action";
-import { LINEAR_PROJECTS } from "embedding-sdk-package/hooks/public/use-action/tests/fixtures";
 
 import { mockDataAppAction, mockDataAppActionError } from "../data-app-actions";
 

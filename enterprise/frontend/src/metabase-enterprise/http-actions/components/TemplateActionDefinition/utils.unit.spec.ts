@@ -199,6 +199,11 @@ describe("getTemplateHints", () => {
       hints: { default: "Template: False" },
     },
     {
+      template: { type: "integer", min: 1 },
+      override: { min: 2, max: 10 },
+      hints: { min: "Template: 1", max: "Template: none" },
+    },
+    {
       template: { type: "list", default: [] },
       override: { default: ["a"] },
       hints: { default: "Template: empty list" },

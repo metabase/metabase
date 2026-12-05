@@ -5,6 +5,7 @@ import type { TextInputProps } from "metabase/ui";
 import type {
   HttpActionListItems,
   HttpActionParameter,
+  HttpActionProviderParameter,
 } from "metabase-types/api";
 
 /** For inputs in a row: a description goes under its input, so the inputs line up whichever of them has one. */
@@ -25,13 +26,10 @@ export type HttpParameterType = HttpActionParameter["type"];
 
 export type HttpParameterValue = string | number | boolean;
 
-export type HttpParameterLimits = {
-  min?: number;
-  max?: number;
-  max_length?: number;
-  min_items?: number;
-  max_items?: number;
-};
+export type HttpParameterLimits = Pick<
+  HttpActionProviderParameter,
+  "min" | "max" | "max_length" | "min_items" | "max_items"
+>;
 
 export type HttpParameterLimitField = keyof HttpParameterLimits;
 
@@ -62,16 +60,6 @@ export function getParameterLimits(
       max_items,
     }))
     .otherwise(() => ({}));
-}
-
-export function getDateFormatHint(type: HttpParameterType): string | undefined {
-  return match(type)
-    .with("date", () => t`As an ISO 8601 date: 2026-01-31.`)
-    .with(
-      "datetime",
-      () => t`As an ISO 8601 date and time: 2026-01-31T09:00:00.`,
-    )
-    .otherwise(() => undefined);
 }
 
 /** `text`, or undefined for an input that has been cleared. */

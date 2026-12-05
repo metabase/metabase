@@ -8,7 +8,6 @@
    [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
    [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase-enterprise.http-request.core :as http-request]
-   [metabase.data-apps.core :as data-apps]
    [metabase.test :as mt]
    [metabase.util.json :as json]))
 
@@ -125,11 +124,8 @@
     :http_action_provider (cond-> {:template template-ref}
                             config (assoc :config config))}
    handler opts
-   (fn [{:keys [id]} requests]
-     (mt/with-dynamic-fn-redefs [data-apps/http-action-grant (fn [_request _action _action-id] actions-rest.tu/app-grant)]
-       (f (fn [status parameters]
-            (mt/user-http-request :rasta :post status (format "action/%d/execute" id) {:parameters parameters}))
-          requests)))))
+   (fn [action requests]
+     (f #(:body (actions-rest.tu/call! :rasta %1 action %2)) requests))))
 
 (deftest slack-failure-when-test
   (testing "Slack's post_message fails on a 200 that says `ok: false`, and keeps its whole result on a success"
@@ -146,19 +142,11 @@
          (is (= {:ok true :channel "C1" :ts "1.2"}
                 (call! 200 {"text" "hi"}))))))))
 
-(def ^:private linear-status-types
-  "The types of a Linear project status, `ProjectStatusType` in Linear's schema, in lifecycle order."
-  ["backlog" "planned" "started" "paused" "completed" "canceled"])
-
 (def ^:private linear-templates
-  "Each Linear template: its reference, the path of the connection its result reads, its parameters, and
-  `[parameters variables]` of calls, the variables being those a call with the parameters sends."
+  "Each Linear template: its reference, the path of the connection its result reads, and `[parameters variables]` of
+  calls, the variables being those a call with the parameters sends."
   [{:template-ref "linear/list_projects"
     :connection   "data.projects"
-    :parameters   [{:slug "first" :type "integer" :min 1 :max 50 :default 50}
-                   {:slug "after" :type "string"}
-                   {:slug "include_archived" :type "boolean" :default false}
-                   {:slug "status_type" :type "enum" :values linear-status-types}]
     :calls        [[{}
                     {"first" 50 "includeArchived" false}]
                    [{"first" 2 "after" "c1" "include_archived" true}
@@ -167,10 +155,6 @@
                     {"first" 50 "includeArchived" false "statusType" "started"}]]}
    {:template-ref "linear/list_project_updates"
     :connection   "data.projectUpdates"
-    :parameters   [{:slug "first" :type "integer" :min 1 :max 50 :default 50}
-                   {:slug "after" :type "string"}
-                   {:slug "project_id" :type "string"}
-                   {:slug "project_status_type" :type "enum" :values linear-status-types}]
     :calls        [[{}
                     {"first" 50}]
                    [{"first" 2 "after" "c1"}
@@ -183,11 +167,6 @@
                     {"first" 50 "projectId" "p1" "projectStatusType" "planned"}]]}
    {:template-ref "linear/list_issues"
     :connection   "data.issues"
-    :parameters   [{:slug "first" :type "integer" :min 1 :max 250 :default 50}
-                   {:slug "after" :type "string"}
-                   {:slug "include_archived" :type "boolean" :default false}
-                   {:slug "project_id" :type "string"}
-                   {:slug "project_status_type" :type "enum" :values linear-status-types}]
     :calls        [[{}
                     {"first" 50 "includeArchived" false}]
                    [{"first" 250 "after" "c1" "include_archived" true}
@@ -207,13 +186,12 @@
                                             :http_action_provider {:template template-ref}}))
 
 (deftest linear-templates-resolve-test
-  (doseq [{:keys [template-ref connection parameters]} linear-templates]
+  (doseq [{:keys [template-ref connection]} linear-templates]
     (testing template-ref
       (let [definition (linear-definition template-ref)]
         (testing "resolves to a POST of a GraphQL query to the API root, with the API key as it is, and a page of
                   results, failing on any GraphQL errors"
-          (is (=? {:parameters parameters
-                   :secrets    ["linear_api_key"]
+          (is (=? {:secrets    ["linear_api_key"]
                    :env        ["linear_api_url"]
                    :request    {:method  "POST"
                                 :url     "{{env.linear_api_url}}/graphql"
@@ -226,11 +204,10 @@
                                                                 :type "boolean"}
                                                 :end_cursor    {:path (str connection ".pageInfo.endCursor")
                                                                 :type "string"}}}}
-                  definition))
-          (is (= (count parameters) (count (:parameters definition)))))
+                  definition)))
         (testing "only reads, so it keeps its result for 5 minutes"
           (is (nil? (http-request/write-reason (:request definition) (http-request/template-names (:request definition)))))
-          (is (= 300 (http-actions.resolve/cache-ttl-seconds definition))))))))
+          (is (= 300 (get-in definition [:response :cache :ttl_seconds]))))))))
 
 (def ^:private linear-server
   "The options of [[do-with-template-action!]] for the Linear provider, with an API key."

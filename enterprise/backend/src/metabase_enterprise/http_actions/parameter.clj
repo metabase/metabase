@@ -81,11 +81,9 @@
      [[(conj path :default) message]])))
 
 (defn computed-parameters
-  "The parameters of an Action with the `http_action` definition `http-action-map`, in the shape of the `:parameters` of
-  every Action: one for each typed parameter that isn't hidden, whose id is its slug, whose name defaults to the slug
-  humanized as a native query's template tag is (`deal_id` -> `Deal ID`), and whose type is the Metabase parameter
-  type of its own, an enum taking its values from a static list. A list has the type of its items, and takes several
-  values."
+  "The `:parameters` of an Action with the `http_action` definition `http-action-map`: one for each typed parameter that
+  isn't hidden, its id the slug, its name the slug humanized by default, an enum taking its values from a static list,
+  a list the type of its items and several values."
   [{:keys [parameters]}]
   (into []
         (comp (remove :hidden)
@@ -171,15 +169,10 @@
           (tru "This value can''t be empty, as it goes in the URL''s path.")))))
 
 (defn request-values
-  "The values of the typed `parameters` of a definition, by slug: those of `request-parameters`, the caller's values by
-  slug, a nil one counting as none, with defaults filled in. `path-slugs` are the slugs of the parameters in the URL's
-  path.
-
-  Throws a 400 `not-configured` naming each hidden parameter whose fixed value is wrong: missing though required, or
-  refused by the same checks as a caller's value. Otherwise throws a 400 `invalid-parameters` whose `:errors` say, by
-  slug, what is wrong: a key no parameter has, a value for a hidden parameter, a missing required value, a value its
-  parameter refuses, or an empty string, an empty list or `[\"\"]` for a parameter in the URL's path, which would make
-  an empty path segment."
+  "The values of the typed `parameters` of a definition by slug, those of `request-parameters` with defaults filled in,
+  a nil one counting as none; `path-slugs` are the slugs in the URL's path, which refuse an empty string, an empty list
+  or `[\"\"]`. Throws a 400 `not-configured` for a hidden parameter's wrong fixed value, else a 400
+  `invalid-parameters` with `:errors` by slug."
   [parameters request-parameters path-slugs]
   (let [slugs    (into #{} (map :slug) parameters)
         unknown  (into {}

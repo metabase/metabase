@@ -24,7 +24,6 @@ import {
 import { getDashboardType } from "metabase/utils/dashboard";
 import type {
   ActionDashboardCard,
-  ActionFormValues,
   Dashboard,
   OnSubmitActionForm,
   ParametersForActionExecution,
@@ -139,7 +138,7 @@ export function ActionVizForm({
     });
 
   const handleSubmitSuccess = useCallback(
-    (actions: FormikHelpers<ActionFormValues>) => {
+    (actions: FormikHelpers<ParametersForActionExecution>) => {
       if (shouldPrefetch) {
         prefetchValues();
       } else {

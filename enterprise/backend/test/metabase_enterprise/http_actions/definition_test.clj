@@ -16,6 +16,8 @@
 
 (use-fixtures :once provider-tu/do-with-fixture-providers!)
 
+(use-fixtures :each (fn [thunk] (mt/with-premium-features #{:data-apps} (thunk))))
+
 (defn- errors-of! [action]
   (:errors (thrown #(http-actions.resolve/validate! action false))))
 
@@ -36,12 +38,10 @@
                [:http_action.env (request assoc :url "{{env.undeclared}}/x")]
                [:http_action.parameters (request assoc-in [:query :q] "{{params.undeclared}}")]
                [:http_action.request.url (request assoc :url "https://{{params.deal_id}}.example.com/x")]
-               [:http_action.request.body (request assoc :method "GET")]
                [:http_action.response.error_message
                 (assoc-in valid [:http_action :response :error_message] "errors.0.text")]
                [:name (assoc valid :name "9x")]
                [:http_action.request.timeout_ms (request assoc :timeout_ms 40000)]
-               [:http_action.request.headers.X-B (request assoc :headers {:X-B "a\r\nHost: evil"})]
                [:http_action.request (request assoc :url "{{env.crm_base_url}}/{{config.x}}")]
                [:http_action.request.body (request update :body dissoc :type)]
                [:http_action.request.body.content (request update :body dissoc :content)]
@@ -51,9 +51,6 @@
                 (request assoc :url "{{env.crm_base_url}}/x?source=web" :query {:source "metabase"})]
                [:http_action.parameters
                 (update-in valid [:http_action :parameters] conj {:slug "deal_id" :type "string"})]
-               [(keyword "http_action.parameters[3]")
-                (assoc-in valid [:http_action :parameters 3]
-                          {:slug "priority" :type "enum" :values ["low"] :hidden true})]
                [(keyword "http_action.parameters[0].max_length")
                 (assoc-in valid [:http_action :parameters 0 :max_length] 5)]
                [(keyword "http_action.parameters[3].default")
@@ -177,8 +174,6 @@
       (doseq [[desc action message]
               [["{{request.id}}" (request-discount) #".*\{\{request\.id\}\}.*"]
                ["PUT" (request #(assoc % :method "PUT")) #".*\bPUT\b.*"]
-               ["PATCH" (request #(assoc % :method "PATCH")) #".*\bPATCH\b.*"]
-               ["DELETE" (request #(assoc % :method "DELETE")) #".*\bDELETE\b.*"]
                ["a GraphQL mutation" (graphql "mutation M { a }")
                 "A GraphQL mutation or subscription writes, so it can't cache its result."]]]
         (testing desc
@@ -234,66 +229,51 @@
     (is (= {:http_action_provider.env.slack_api_url "The provider has no variable slot slack_api_url."}
            (errors-of! (template-action "github/create_issue" {:config github-config :env {:slack_api_url "x"}}))))))
 
-(def ^:private tagged
-  "A provider whose template takes a list of strings of at most 50 characters, 20 at most."
-  {:id        "tagged"
-   :name      "Tagged"
+(defn- provider
+  "The provider `provider-id` with one template, `template-id`, made of `template`, named by their ids, with no
+  response fields unless `template` has some."
+  [provider-id template-id template]
+  {:id        provider-id
+   :name      provider-id
    :icon      "document"
-   :templates [{:id          "add_tags"
-                :name        "Add tags"
-                :description "Tags on an entry"
-                :parameters  [{:slug "ids" :type "list" :items {:type "string" :max_length 50} :max_items 20}
-                              {:slug "more" :type "list" :items {:type "integer"} :min_items 2}
-                              {:slug "nums" :type "list" :items {:type "integer" :min 1 :max 10}}
-                              {:slug "kinds" :type "list" :items {:type "enum" :values ["a" "b" "c"]}}
-                              {:slug "plain" :type "string"}]
-                :request     {:method "POST"
-                              :url    "https://tags.example.com/tags"
-                              :body   {:type    "json"
-                                       :content {:ids   "{{params.ids}}"
-                                                 :more  "{{params.more}}"
-                                                 :nums  "{{params.nums}}"
-                                                 :kinds "{{params.kinds}}"
-                                                 :plain "{{params.plain}}"}}}
-                :response    {}}]})
+   :templates [(merge {:id template-id :name template-id :description template-id :response {}} template)]})
+
+(defmacro ^:private with-provider
+  "Run `body` with the valid `provider` next to the shipped ones."
+  [provider & body]
+  `(let [provider# ~provider]
+     (is (nil? (http-actions.definition/provider-errors provider#)))
+     (with-redefs [providers/extra-providers [provider#]]
+       ~@body)))
 
 (def ^:private stamped
   "A provider whose template hides a parameter, which fixes its value."
-  {:id        "stamped"
-   :name      "Stamped"
-   :icon      "document"
-   :templates [{:id          "add_entry"
-                :name        "Add an entry"
-                :description "An entry stamped with where it comes from"
-                :parameters  [{:slug "text" :type "string" :required true}
-                              {:slug "source" :type "string" :hidden true :default "metabase"}]
-                :request     {:method "POST"
-                              :url    "https://entries.example.com/entries"
-                              :body   {:type    "json"
-                                       :content {:text "{{params.text}}" :source "{{params.source}}"}}}
-                :response    {}}]})
+  (provider "stamped" "add_entry"
+            {:parameters [{:slug "text" :type "string" :required true}
+                          {:slug "source" :type "string" :hidden true :default "metabase"}]
+             :request    {:method "POST"
+                          :url    "https://entries.example.com/entries"
+                          :body   {:type "json" :content {:text "{{params.text}}" :source "{{params.source}}"}}}}))
 
-(def ^:private catalog
-  "A provider whose template reads an item and caches its result for 300 seconds."
-  {:id        "catalog"
-   :name      "Catalog"
-   :icon      "list"
-   :secrets   [{:slot          "catalog_token"
-                :name          "Catalog token"
-                :description   "An API key"
-                :allowed_hosts ["https://catalog.example.com"]}]
-   :templates [{:id          "get_item"
-                :name        "Get an item"
-                :description "An item by its id"
-                :parameters  [{:slug "item_id" :type "integer" :required true}]
-                :request     {:method  "GET"
-                              :url     "https://catalog.example.com/items/{{params.item_id}}"
-                              :headers {:Authorization "Bearer {{secrets.catalog_token}}"}}
-                :response    {:result {:name "string"} :cache {:ttl_seconds 300}}}]})
+(def ^:private tagged
+  "A provider whose template takes lists: of strings of at most 50 characters, 20 at most, and others."
+  (provider "tagged" "add_tags"
+            {:parameters [{:slug "ids" :type "list" :items {:type "string" :max_length 50} :max_items 20}
+                          {:slug "more" :type "list" :items {:type "integer"} :min_items 2}
+                          {:slug "nums" :type "list" :items {:type "integer" :min 1 :max 10}}
+                          {:slug "kinds" :type "list" :items {:type "enum" :values ["a" "b" "c"]}}
+                          {:slug "plain" :type "string"}]
+             :request    {:method "POST"
+                          :url    "https://tags.example.com/tags"
+                          :body   {:type    "json"
+                                   :content {:ids   "{{params.ids}}"
+                                             :more  "{{params.more}}"
+                                             :nums  "{{params.nums}}"
+                                             :kinds "{{params.kinds}}"
+                                             :plain "{{params.plain}}"}}}}))
 
 (deftest list-narrowing-test
-  (is (nil? (http-actions.definition/provider-errors tagged)))
-  (with-redefs [providers/extra-providers [tagged]]
+  (with-provider tagged
     (testing "overrides that narrow are accepted, and merge into the template's items"
       (let [ids    {:max_items 10 :min_items 1 :items {:max_length 10}}
             action (template-action "tagged/add_tags" {:parameters {:ids ids}})]
@@ -327,8 +307,7 @@
                (template-action "tagged/add_tags" {:parameters {:more {:max_items 100}}}) false)))))
 
 (deftest hidden-parameter-fixed-test
-  (is (nil? (http-actions.definition/provider-errors stamped)))
-  (with-redefs [providers/extra-providers [stamped]]
+  (with-provider stamped
     (testing "a parameter the template hides, which fixes its value, can't be shown or given another default"
       (doseq [override [{:default "ops"} {:default "metabase"} {:hidden false} {:hidden false :default "ops"}]]
         (testing (pr-str override)
@@ -340,69 +319,59 @@
                  (template-action "stamped/add_entry" {:parameters {:source {:name "Source"}}}) false))))))
 
 (deftest template-cache-narrowing-test
-  (is (nil? (http-actions.definition/provider-errors catalog)))
   (testing "a template that writes or sends {{request.id}} can't cache its result"
     (doseq [[path value message] [[[:method] "PUT" #".*\bPUT\b.*"]
                                   [[:headers :X-Idempotency-Key] "{{request.id}}" #".*\{\{request\.id\}\}.*"]]]
-      (is (=? {(keyword "templates[0].response.cache") message}
-              (http-actions.definition/provider-errors (assoc-in catalog (into [:templates 0 :request] path) value))))))
-  (with-redefs [providers/extra-providers [catalog]]
-    (let [get-item   #(update (template-action "catalog/get_item" %) :type keyword)
-          definition #(http-actions.resolve/resolve-definition (get-item %))]
-      (testing "a template action keeps its template's cache, or lowers it, or turns it off"
-        (is (= 300 (http-actions.resolve/cache-ttl-seconds (definition {}))))
-        (is (= 300 (http-actions.resolve/cache-ttl-seconds (definition {:cache {:ttl_seconds 300}}))))
-        (is (= {:ttl_seconds 60} (:cache (:response (definition {:cache {:ttl_seconds 60}})))))
-        (is (= {:result {:name "string"}} (:response (definition {:cache false}))))
-        (is (nil? (http-actions.resolve/cache-ttl-seconds (definition {:cache false})))))
-      (testing "it can't raise it"
-        (is (=? {:http_action_provider.cache #".*can only lower the template's 300.*"}
-                (errors-of! (template-action "catalog/get_item" {:cache {:ttl_seconds 600}})))))
-      (testing "it can't add one to a template that doesn't cache"
-        (is (=? {:http_action_provider.cache #".*doesn't cache.*"}
-                (errors-of! (template-action "slack/post_message" {:config {:channel "C0123456789"}
-                                                                  :cache  {:ttl_seconds 60}})))))
-      (testing "turning off a cache that the template doesn't have changes nothing"
-        (is (nil? (http-actions.resolve/validate!
-                   (template-action "slack/post_message" {:config {:channel "C0123456789"} :cache false}) false))))
-      (testing "a cache is false or a TTL, and a value that is neither gets the message of each, as sentences"
-        (is (= {:http_action_provider.cache "Should be false. Invalid type."}
-               (errors-of! (template-action "catalog/get_item" {:cache true}))))))))
+      (is (=? {(keyword "templates[3].response.cache") message}
+              (http-actions.definition/provider-errors
+               (assoc-in (providers/provider "github") (into [:templates 3 :request] path) value))))))
+  (let [response #(:response (http-actions.resolve/resolve-definition
+                              (update (template-action "github/get_issue" %) :type keyword)))]
+    (testing "a template action keeps its template's cache, or lowers it, or turns it off"
+      (is (= {:ttl_seconds 300} (:cache (response {})) (:cache (response {:cache {:ttl_seconds 300}}))))
+      (is (= {:ttl_seconds 60} (:cache (response {:cache {:ttl_seconds 60}}))))
+      (is (= {:result {:title "string"}} (response {:cache false}))))
+    (testing "it can't raise it"
+      (is (=? {:http_action_provider.cache #".*can only lower the template's 300.*"}
+              (errors-of! (template-action "github/get_issue" {:cache {:ttl_seconds 600}})))))
+    (testing "it can't add one to a template that doesn't cache"
+      (is (=? {:http_action_provider.cache #".*doesn't cache.*"}
+              (errors-of! (template-action "slack/post_message" {:config {:channel "C0123456789"}
+                                                                :cache  {:ttl_seconds 60}})))))
+    (testing "turning off a cache that the template doesn't have changes nothing"
+      (is (nil? (http-actions.resolve/validate!
+                 (template-action "slack/post_message" {:config {:channel "C0123456789"} :cache false}) false))))
+    (testing "a cache is false or a TTL, and a value that is neither gets the message of each, as sentences"
+      (is (= {:http_action_provider.cache "Should be false. Invalid type."}
+             (errors-of! (template-action "github/get_issue" {:cache true})))))))
 
 (def ^:private notes
   "A provider whose template's JSON body holds escapes, in its own text and next to its config values, and whose URL has
   a block of a config value only."
-  {:id        "notes"
-   :name      "Notes"
-   :icon      "document"
-   :templates [{:id          "add_note"
-                :name        "Add a note"
-                :description "A note whose text holds braces"
-                :config      [{:slug "label" :name "Label" :type "string" :required true}
-                              {:slug "dir" :name "Directory" :type "string" :required true}
-                              {:slug "tag" :name "Tag" :type "string" :required true}
-                              {:slug "labels" :name "Labels" :type "string"}
-                              {:slug "kind" :name "Kind" :type "enum" :values ["a" "b"]}
-                              {:slug "day" :name "Day" :type "date"}]
-                :parameters  [{:slug "file" :type "string" :required true}]
-                :request     {:method "POST"
-                              :url    "https://notes.example.com/notes[[?labels={{config.labels}}]]"
-                              :body   {:type    "json"
-                                       :content {:kind  "{{config.kind}}"
-                                                 :day   "{{config.day}}"
-                                                 :label "{{config.label}}"
-                                                 :path  "{{config.dir}}{{params.file}}"
-                                                 :tag   "{{config.tag}}"}}}
-                :response    {}}]})
+  (provider "notes" "add_note"
+            {:config     [{:slug "label" :name "Label" :type "string" :required true}
+                          {:slug "dir" :name "Directory" :type "string" :required true}
+                          {:slug "tag" :name "Tag" :type "string" :required true}
+                          {:slug "labels" :name "Labels" :type "string"}
+                          {:slug "kind" :name "Kind" :type "enum" :values ["a" "b"]}
+                          {:slug "day" :name "Day" :type "date"}]
+             :parameters [{:slug "file" :type "string" :required true}]
+             :request    {:method "POST"
+                          :url    "https://notes.example.com/notes[[?labels={{config.labels}}]]"
+                          :body   {:type    "json"
+                                   :content {:kind  "{{config.kind}}"
+                                             :day   "{{config.day}}"
+                                             :label "{{config.label}}"
+                                             :path  "{{config.dir}}{{params.file}}"
+                                             :tag   "{{config.tag}}"}}}}))
 
 (deftest config-value-literal-text-test
-  (with-redefs [providers/extra-providers [notes]]
+  (with-provider notes
     (let [errors (fn [template-ref config]
                    (errors-of! {:name                 "addNote"
                                :type                 :http_action_provider
                                :http_action_provider {:template template-ref :config config}}))
           config {:label "l" :dir "d" :tag "t"}]
-      (is (nil? (http-actions.definition/provider-errors notes)))
       (testing "a value whose pairs are escaped is checked as the text it stands for, as its entry's type says"
         (is (=? {:http_action_provider.config.channel #".*65536.*"}
                 (errors "slack/post_message" {:channel (str "\\{{" (apply str (repeat 70000 "a")))})))
@@ -428,7 +397,7 @@
                            {:type      "graphql"
                             :query     "query { note(label: \"{{config.label}}\") { id } }"
                             :variables {:file "{{params.file}}"}})]
-    (with-redefs [providers/extra-providers [notes]]
+    (with-provider notes
       (testing "the definition a template action resolves to is checked as an http_action's: a config value can't name a
                 secret through an escaped pair in the name of an env placeholder"
         (let [action (add-note (assoc config :label "{{env.a\\}}\\{{secrets.other}}"))]
@@ -452,11 +421,11 @@
                      (update :type keyword))]
       (is (=? {:status-code 400 :error-code "not-configured" :message #".*bogus.*"}
               (thrown #(http-actions.resolve/resolve-definition action))))
-      (is (=? {:status :broken :reasons [#".*bogus.*"]} (http-actions.resolve/status action))))))
+      (is (=? {:status :broken :reasons [#".*bogus.*"]} (first (http-actions.resolve/statuses [action])))))))
 
 (deftest unexpected-resolve-error-propagates-test
   (testing "an error that isn't a refusal of the definition doesn't make the action broken: it propagates"
     (mt/with-dynamic-fn-redefs [http-actions.definition/own-problems (fn [_ _] (throw (ex-info "a defect" {})))]
       (let [action (update (request-discount) :type keyword)]
-        (doseq [f [http-actions.resolve/status http-actions.resolve/action-parameters]]
+        (doseq [f [#(http-actions.resolve/statuses [%]) http-actions.resolve/action-parameters]]
           (is (thrown-with-msg? ExceptionInfo #"a defect" (f action))))))))

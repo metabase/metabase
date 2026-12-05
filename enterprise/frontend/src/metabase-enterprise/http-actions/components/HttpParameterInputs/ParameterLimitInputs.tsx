@@ -22,7 +22,7 @@ import {
 
 type LimitTexts = Partial<Record<HttpParameterLimitField, string>>;
 
-export type ParameterLimitInputsProps = {
+type ParameterLimitInputsProps = {
   /** The type of the parameter, or of a list's items. */
   type: HttpParameterType;
   limits: HttpParameterLimits;

@@ -26,20 +26,11 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- check-http-action-admin-request
-  "Throws a 403 unless the current user is a superuser and `request` isn't a data app's, whose code would see what an
-  admin-only HTTP action endpoint answers, and a 402 without the feature HTTP actions need."
-  [request]
-  (api/check-superuser)
-  (when (data-apps/data-app-request? request)
-    (api/throw-403))
-  (actions/check-enabled))
-
 (api.macros/defendpoint :get "/template" :- [:sequential ::http-actions.schema/provider]
   "The providers of the templates that HTTP actions of type `http_action_provider` use, each with its secret and env
   slots and its templates. Superusers only, with the data apps feature that HTTP actions need."
-  [_route-params _query-params _body request]
-  (check-http-action-admin-request request)
+  []
+  (api/check-superuser)
   (providers/all))
 
 (defn- track-http-action-executed!
@@ -62,17 +53,11 @@
      :body    (merge {:message (ex-message e)} (api-error/response-data data))}))
 
 (defenterprise execute-http-action!
-  "Run the HTTP `action`, which `request` names by `action-id`, its id or entity id, with `parameters` and the body's
-  `fresh` and `read` under the grant a data app's `request` gives, in place of the read check, since only admins read
-  HTTP actions. The grant is checked first, so a caller without one gets a 403 for an archived action too; an archived
-  action is a 404. A result of an action that caches answers `X-Metabase-Result-Age`,
-  `X-Metabase-Result-TTL` and `Cache-Status`. An error that says when to retry, `:retry-after`, gets a 429 or the
-  error's own status with a `Retry-After` header: a user who calls more often than [[limits/check-call!]] allows, a
-  refusal of the user's upstream budget or of the action's hold, an upstream 429, or an upstream 503 that sent
-  `Retry-After`."
+  "Run the HTTP `action`, which `request` names by `action-id` (its id or entity id), with `parameters` and the body's
+  `fresh` and `read` under the grant a data app's `request` gives, in place of the read check, which only admins pass.
+  The grant is checked before the archived 404. An error with `:retry-after` gets a `Retry-After` header."
   :feature :data-apps
   [request action action-id parameters {:keys [fresh read]}]
-  (actions/check-enabled)
   (let [grant             (data-apps/http-action-grant request action action-id)
         _                 (api/check-404 (not (:archived action)))
         client-request-id (get-in request [:headers "x-metabase-request-id"])]
@@ -81,13 +66,11 @@
       (track-http-action-executed! action (:http-grant grant))
       ;; a Ring response, as the result's fields come from the upstream: returned as they are, `status`, `body` and
       ;; `headers` fields would make the response
-      (let [result  (actions/execute-action! action parameters (assoc grant
-                                                                      :client-request-id client-request-id
-                                                                      :fresh?            fresh
-                                                                      :read?             read))
-            headers (http-actions.cache/cache-headers result)]
-        (cond-> {:status 200 :body result}
-          headers (assoc :headers headers)))
+      (let [result (actions/execute-action! action parameters (assoc grant
+                                                                     :client-request-id client-request-id
+                                                                     :fresh?            fresh
+                                                                     :read?             read))]
+        {:status 200 :body result :headers (::http-actions.cache/headers (meta result))})
       (catch ExceptionInfo e
         (if (:retry-after (ex-data e))
           (retry-after-response e)
@@ -106,9 +89,8 @@
    :- [:map {:closed true}
        [:action_id  {:optional true} [:maybe ::actions.schema/id]]
        [:action     {:optional true} [:maybe ::http-actions.schema/http-action.draft]]
-       [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]
-   request]
-  (check-http-action-admin-request request)
+       [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]]
+  (api/check-superuser)
   (api/check-400 (= 1 (count (keep identity [action_id action]))) (tru "Give either action_id or action."))
   (let [action (if action_id
                  (api/check-404 (actions/select-action :id action_id :archived false))
@@ -121,30 +103,24 @@
      :body   (execute/test-http-action! action (update-keys parameters name) {:http-grant :admin-test})}))
 
 (api.macros/defendpoint :post "/resolve" :- ::http-actions.schema/http-action.resolved
-  "Resolve the HTTP action `action`, the map of a saved one or of a draft, to the `http_action` definition it runs as,
-  with `env_defaults`, the defaults of the provider's env slots that the definition relies on, by env name. It backs the
-  resolved request view of the editor and detaching a template action. A draft is checked as a save would check it, but
-  for its name, and answers a 400 with `errors` by the key of their path. Superusers only. A data app never calls it."
+  "Resolve `action`, a saved HTTP action's map or a draft, to the `http_action` definition it runs as, with the env slot
+  defaults it relies on as `env_defaults`, for the editor's resolved view and detaching. It is checked as a save would
+  check it, but for its name. Superusers only."
   [_route-params
    _query-params
    {:keys [action]} :- [:map {:closed true}
-                        [:action ::http-actions.schema/http-action.draft]]
-   request]
-  (check-http-action-admin-request request)
+                        [:action ::http-actions.schema/http-action.draft]]]
+  (api/check-superuser)
   (resolve/resolve-draft action))
 
 (api.macros/defendpoint :post "/:id/cache/invalidate" :- [:map {:closed true}
                                                           [:cache_invalidated_at ms/TemporalInstant]]
-  "Clear the result cache of the HTTP action with `id`, its id or entity id, on every node, and answer the time from
-  which results count: one stored before it isn't served again. An action that doesn't cache has nothing to clear.
-  Superusers only, also where remote sync keeps HTTP actions read-only, since the time is runtime state that no
-  export holds. A data app never calls it."
+  "Clear the result cache of the HTTP action with `id`, its id or entity id, on every node, and answer the time before
+  which no stored result is served. Superusers only, also where remote sync keeps HTTP actions read-only, as the time
+  is runtime state that no export holds."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id [:or ::actions.schema/id ms/NanoIdString]]]
-   _query-params
-   _body
-   request]
-  (check-http-action-admin-request request)
+                    [:id [:or ::actions.schema/id ms/NanoIdString]]]]
+  (api/check-superuser)
   {:cache_invalidated_at (api/check-404 (actions.models/invalidate-http-action-cache!
                                          (eid-translation/->id-or-404 :action id)))})
 

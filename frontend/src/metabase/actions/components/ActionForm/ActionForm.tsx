@@ -17,7 +17,6 @@ import {
 import { Button, Stack, useIsInModal } from "metabase/ui";
 import type {
   ActionFormInitialValues,
-  ActionFormValues,
   ParameterId,
   ParametersForActionExecution,
   WritebackAction,
@@ -40,7 +39,7 @@ interface ActionFormProps {
 
   onSubmit: (
     parameters: ParametersForActionExecution,
-    actions: FormikHelpers<ActionFormValues>,
+    actions: FormikHelpers<ParametersForActionExecution>,
   ) => void;
   onClose?: () => void;
 }
@@ -67,8 +66,10 @@ function ActionForm({
   );
 
   const handleSubmit = useCallback(
-    (values: ActionFormValues, actions: FormikHelpers<ActionFormValues>) =>
-      onSubmit(getCleanValues(values), actions),
+    (
+      values: ParametersForActionExecution,
+      actions: FormikHelpers<ParametersForActionExecution>,
+    ) => onSubmit(getCleanValues(values), actions),
     [getCleanValues, onSubmit],
   );
 

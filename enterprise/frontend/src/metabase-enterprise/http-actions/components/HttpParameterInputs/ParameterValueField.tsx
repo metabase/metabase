@@ -1,3 +1,4 @@
+import type { ChangeEvent } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
@@ -9,6 +10,7 @@ import {
   TagsInput,
   TextInput,
   type TextInputProps,
+  Textarea,
 } from "metabase/ui";
 import type {
   HttpActionListItemType,
@@ -20,7 +22,7 @@ import type {
 import {
   NUMBER_INPUT_WIDTH,
   SHORT_INPUT_WIDTH,
-  isListItemOfType,
+  isValueOfType,
 } from "../../utils";
 import { OptionalNumberInput, useHttpActionField } from "../HttpActionForm";
 import { PlaceholderInput } from "../HttpRequestEditor";
@@ -29,10 +31,11 @@ import {
   type HttpParameterValue,
   INLINE_INPUT_WRAPPER_ORDER,
   getBooleanOptions,
-  getDateFormatHint,
   getTextOrUndefined,
   parseBooleanOption,
 } from "./utils";
+
+const MAX_SHORT_TEXT_LENGTH = 255;
 
 /** What chooses a value's input: its type, an enum's values, and a list's items. */
 export type ValueParameter =
@@ -42,7 +45,7 @@ export type ValueParameter =
 /** A value as its input reports it: a number item of a list that isn't one stays as its text, so it can be shown. */
 export type ParameterValue = HttpParameterValue | HttpParameterListValue;
 
-export type ParameterValueFieldProps = {
+type ParameterValueFieldProps = {
   parameter: ValueParameter;
   value: ParameterValue | undefined;
   /** Called with undefined when the input is cleared, or a list's last item is removed. */
@@ -69,12 +72,15 @@ export type ParameterValueFieldProps = {
   maxLength?: number;
 };
 
-/** An input of a value of `parameter`'s type: a default, a template's config value, an override or a test value. */
+/**
+ * An input of a value of `parameter`'s type: a default, a template's config value, an override or a test value. A date
+ * is picked natively; a date and time is typed, since the native picker shows nothing for a value with a zone offset. A
+ * string that can be over 255 characters long is typed in a text area, and a list's items in a tags input.
+ */
 export function ParameterValueField({
   parameter,
   value,
   onChange,
-  description,
   placeholderOptions,
   readOnly = false,
   isInline = false,
@@ -84,17 +90,16 @@ export function ParameterValueField({
   maxLength,
   ...fieldProps
 }: ParameterValueFieldProps) {
-  const hint = getDateFormatHint(
-    parameter.type === "list" ? parameter.items.type : parameter.type,
-  );
-  const getInputProps = (width: string): SharedInputProps => ({
+  const hint = getFormatHint(parameter);
+  const getInputProps = (width?: string): SharedInputProps => ({
     ...fieldProps,
     ...(isInline
       ? { w: width, inputWrapperOrder: INLINE_INPUT_WRAPPER_ORDER }
       : { maw: width }),
     description:
-      [description, hint].filter((part) => part !== undefined).join(" ") ||
-      undefined,
+      [fieldProps.description, hint]
+        .filter((part) => part !== undefined)
+        .join(" ") || undefined,
     disabled: readOnly,
   });
 
@@ -111,6 +116,9 @@ export function ParameterValueField({
   }
 
   const text = value === undefined || Array.isArray(value) ? "" : String(value);
+  const handleTextChange = (
+    event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
+  ) => onChange(getTextOrUndefined(event.target.value));
   return match(parameter.type)
     .with("integer", "number", (numericType) => (
       <OptionalNumberInput
@@ -140,31 +148,71 @@ export function ParameterValueField({
         onChange={(option) => onChange(option ?? undefined)}
       />
     ))
-    .with("string", () =>
-      placeholderOptions !== undefined ? (
-        <PlaceholderInput
-          {...getInputProps(SHORT_INPUT_WIDTH)}
-          value={text}
-          placeholderOptions={placeholderOptions}
-          onChange={(nextText) => onChange(getTextOrUndefined(nextText))}
-        />
-      ) : (
+    .with("string", () => {
+      if (placeholderOptions !== undefined) {
+        return (
+          <PlaceholderInput
+            {...getInputProps(SHORT_INPUT_WIDTH)}
+            value={text}
+            placeholderOptions={placeholderOptions}
+            onChange={(nextText) => onChange(getTextOrUndefined(nextText))}
+          />
+        );
+      }
+      if ((maxLength ?? 0) > MAX_SHORT_TEXT_LENGTH) {
+        return (
+          <Textarea
+            {...getInputProps()}
+            autosize
+            minRows={3}
+            maxLength={maxLength}
+            value={text}
+            onChange={handleTextChange}
+          />
+        );
+      }
+      return (
         <TextInput
           {...getInputProps(SHORT_INPUT_WIDTH)}
           maxLength={maxLength}
           value={text}
-          onChange={(event) => onChange(getTextOrUndefined(event.target.value))}
+          onChange={handleTextChange}
         />
-      ),
-    )
-    .with("date", "datetime", () => (
+      );
+    })
+    .with("date", () => (
+      <TextInput
+        {...getInputProps(SHORT_INPUT_WIDTH)}
+        type="date"
+        value={text}
+        onChange={handleTextChange}
+      />
+    ))
+    .with("datetime", () => (
       <TextInput
         {...getInputProps(SHORT_INPUT_WIDTH)}
         value={text}
-        onChange={(event) => onChange(getTextOrUndefined(event.target.value))}
+        onChange={handleTextChange}
       />
     ))
     .exhaustive();
+}
+
+/** How to type a date and time, or a list's date: a single date is picked natively. */
+function getFormatHint(parameter: ValueParameter): string | undefined {
+  return match(
+    parameter.type === "list" ? parameter.items.type : parameter.type,
+  )
+    .with("date", () =>
+      parameter.type === "list"
+        ? t`As an ISO 8601 date: 2026-01-31.`
+        : undefined,
+    )
+    .with(
+      "datetime",
+      () => t`As an ISO 8601 date and time: 2026-01-31T09:00:00.`,
+    )
+    .otherwise(() => undefined);
 }
 
 type FormParameterValueFieldProps = Omit<
@@ -274,5 +322,5 @@ function parseListItem(
   itemType: HttpActionListItemType,
 ): string | number {
   const number = Number(text);
-  return isListItemOfType(number, itemType) ? number : text;
+  return isValueOfType(number, itemType) ? number : text;
 }

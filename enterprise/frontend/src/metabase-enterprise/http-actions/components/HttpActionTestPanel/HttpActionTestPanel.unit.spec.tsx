@@ -190,7 +190,7 @@ describe("HttpActionTestPanel", () => {
     );
   });
 
-  it("sends a list, and leaves out an empty one", async () => {
+  it("sends a list, an item that isn't a number as typed for the server to refuse, and leaves out an empty one", async () => {
     setup({ parameters: LIST_PARAMETERS });
 
     await userEvent.type(
@@ -202,41 +202,37 @@ describe("HttpActionTestPanel", () => {
       expect(getSentParameters()).toEqual({ deal_ids: [1, 2] }),
     );
 
+    await userEvent.type(within(getForm()).getByLabelText("Deals"), "x{enter}");
+    await userEvent.click(screen.getByRole("button", { name: /Send/ }));
+    await waitFor(() =>
+      expect(getSentParameters()).toEqual({ deal_ids: [1, 2, "x"] }),
+    );
+
     await userEvent.click(within(getForm()).getByLabelText("Tiers"));
     await userEvent.click(await screen.findByRole("option", { name: "gold" }));
     await userEvent.click(screen.getByRole("button", { name: /Send/ }));
     await waitFor(() =>
       expect(getSentParameters()).toEqual({
-        deal_ids: [1, 2],
+        deal_ids: [1, 2, "x"],
         tiers: ["gold"],
       }),
     );
   });
 
-  it.each([
-    { field: /^Deal\b/, text: "-", message: "Enter a number." },
-    {
-      field: "Deals",
-      text: "1{enter}abc{enter}",
-      message: "Item 2: Enter a whole number.",
-    },
-  ])(
-    "doesn't send while a number field's or a list item's text isn't a number: $message",
-    async ({ field, text, message }) => {
-      setup({ parameters: [DEAL, ...LIST_PARAMETERS] });
+  it("doesn't send while a number field's text isn't a number", async () => {
+    setup({ parameters: [DEAL] });
 
-      await userEvent.type(
-        within(getForm()).getByRole("textbox", { name: field }),
-        text,
-      );
+    await userEvent.type(
+      within(getForm()).getByRole("textbox", { name: /^Deal\b/ }),
+      "-",
+    );
 
-      expect(within(getForm()).getByText(message)).toBeInTheDocument();
-      expect(
-        screen.getByText("Enter a number in each number field."),
-      ).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Send/ })).toBeDisabled();
-    },
-  );
+    expect(within(getForm()).getByText("Enter a number.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Enter a number in each number field."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Send/ })).toBeDisabled();
+  });
 
   it("shows the request, the raw response and what the app gets", async () => {
     setup();

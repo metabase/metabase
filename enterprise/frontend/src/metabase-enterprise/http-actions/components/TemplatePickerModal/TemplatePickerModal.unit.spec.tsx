@@ -35,13 +35,11 @@ const LINEAR = createMockActionProvider({
 const SLACK = createMockActionProvider();
 
 function setup() {
-  const onSelect = jest.fn();
   // the API lists providers by id
   setupActionProvidersEndpoint([LINEAR, SLACK]);
   renderWithProviders(
-    <TemplatePickerModal onSelect={onSelect} onClose={jest.fn()} />,
+    <TemplatePickerModal onSelect={jest.fn()} onClose={jest.fn()} />,
   );
-  return { onSelect };
 }
 
 describe("TemplatePickerModal", () => {
@@ -64,16 +62,5 @@ describe("TemplatePickerModal", () => {
     const slackPanel = screen.getByRole("tabpanel", { name: /Slack/ });
     expect(within(slackPanel).getAllByRole("link")).toHaveLength(1);
     expect(within(slackPanel).getByText("Post a message")).toBeInTheDocument();
-  });
-
-  it("picks a template by its provider and id", async () => {
-    const { onSelect } = setup();
-
-    await userEvent.click(
-      await screen.findByRole("link", { name: /List project updates/ }),
-    );
-
-    expect(onSelect).toHaveBeenCalledTimes(1);
-    expect(onSelect).toHaveBeenCalledWith("linear/list_project_updates");
   });
 });

@@ -2,9 +2,11 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  countRequests,
+  getRouteRequestBodies,
+  parseRequestBody,
   setupCreateHttpActionEndpoint,
   setupHttpActionsEndpoints,
-  setupInvalidateHttpActionCacheEndpoint,
   setupTestActionEndpoint,
 } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
@@ -27,9 +29,9 @@ import {
 
 import {
   type SetupHttpActionPageOpts,
-  getLastRequestBody,
   pickOption,
   replaceText,
+  saveAndGetBody,
   setupHttpActionPage,
 } from "./tests/setup";
 
@@ -175,13 +177,6 @@ function setup({
   ...opts
 }: SetupOpts = {}) {
   setupHttpActionsEndpoints([action]);
-  // as the server, a save answers with the action as saved, which the page compares its values with from then on
-  fetchMock.modifyRoute(`http-action-${action.id}-put`, {
-    response: ({ options }) => ({
-      ...action,
-      ...JSON.parse(String(options.body)),
-    }),
-  });
   return setupHttpActionPage({
     initialRoute,
     apps,
@@ -210,20 +205,14 @@ function refuseParameters(
   };
 }
 
-function getLastTestBody(): unknown {
-  return getLastRequestBody("action-test");
-}
+const PUT_ROUTE = `http-action-${REQUEST_DISCOUNT.id}-put`;
 
-function getLastSaveBody(method: "POST" | "PUT"): unknown {
-  return getLastRequestBody(
-    method === "POST"
-      ? "http-action-post"
-      : `http-action-${REQUEST_DISCOUNT.id}-put`,
-  );
+function getLastTestBody(): unknown {
+  return getRouteRequestBodies("action-test").at(-1);
 }
 
 function getResolveCount() {
-  return fetchMock.callHistory.calls("action-resolve").length;
+  return countRequests("POST", "/api/ee/http-action/resolve");
 }
 
 function getTextInputs() {
@@ -245,6 +234,15 @@ async function sendTest() {
     "5",
   );
   await userEvent.click(screen.getByRole("button", { name: /Send/ }));
+}
+
+/** Opens the Response tab of `action`, and returns its Failure when section. */
+async function setupFailureWhen(action: HttpRequestAction) {
+  setup({
+    action,
+    initialRoute: `/data-studio/http-actions/${action.id}/response`,
+  });
+  return screen.findByRole("region", { name: "Failure when" });
 }
 
 async function openPicker() {
@@ -276,17 +274,6 @@ const CACHED_LOOKUP_DEAL = createMockHttpRequestAction({
     response: {
       ...LOOKUP_DEAL.http_action.response,
       cache: { ttl_seconds: 300 },
-    },
-  },
-});
-
-const CREATE_ISSUE = createMockHttpRequestAction({
-  ...TEAM_NAME,
-  name: "createIssue",
-  http_action: {
-    request: {
-      ...TEAM_NAME.http_action.request,
-      body: { type: "graphql", query: "mutation { issueCreate { id } }" },
     },
   },
 });
@@ -367,7 +354,7 @@ describe("HttpActionPage", () => {
           },
         }),
       });
-      fetchMock.modifyRoute(`http-action-${REQUEST_DISCOUNT.id}-put`, {
+      fetchMock.modifyRoute(PUT_ROUTE, {
         response: {
           status: 400,
           body: {
@@ -406,10 +393,10 @@ describe("HttpActionPage", () => {
       );
     });
 
-    it("shows a refused save's error about the name while the name is the one it sent", async () => {
+    it("shows a refused save's error about the name while the name is the one it sent, without blocking a save, until a cancel", async () => {
       const message = "An HTTP action named takenName already exists.";
       setup();
-      fetchMock.modifyRoute(`http-action-${REQUEST_DISCOUNT.id}-put`, {
+      fetchMock.modifyRoute(PUT_ROUTE, {
         response: { status: 400, body: { errors: { name: message } } },
       });
 
@@ -417,11 +404,16 @@ describe("HttpActionPage", () => {
       await replaceText(name, "takenName");
       await userEvent.click(screen.getByRole("button", { name: "Save" }));
       expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
 
       await replaceText(name, "freeName");
       expect(screen.queryByText(message)).not.toBeInTheDocument();
       await replaceText(name, "takenName");
       expect(screen.getByText(message)).toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      await replaceText(name, "takenName");
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
     });
 
     it.each([
@@ -436,7 +428,7 @@ describe("HttpActionPage", () => {
         tab: "Response",
       },
     ])(
-      "shows an error at $key above the tabs, and marks the $tab tab",
+      "shows an error at $key above the tabs, marks the $tab tab, and doesn't test the draft",
       async ({ key, message, tab }) => {
         setup({
           resolution: () => ({
@@ -457,8 +449,43 @@ describe("HttpActionPage", () => {
             { name: "warning icon" },
           ),
         ).toBeInTheDocument();
+        await userEvent.click(screen.getByRole("tab", { name: "Test" }));
+        await userEvent.type(
+          await screen.findByRole("textbox", { name: /Deal/ }),
+          "5",
+        );
+        expect(screen.getByRole("button", { name: /Send/ })).toBeDisabled();
       },
     );
+
+    it("sends an edited definition to the server once, and neither the one the action opens with nor one with only a new name", async () => {
+      const url = "https://crm.acme.com/v2/deals/{{params.deal_id}}";
+      setup();
+
+      await replaceText(
+        await screen.findByPlaceholderText("Name"),
+        "requestDiscountV2",
+      );
+      expect(await screen.findByRole("button", { name: "Save" })).toBeEnabled();
+      // longer than the pause in edits the editor waits for before it resolves a draft
+      await delay(500);
+      expect(getResolveCount()).toBe(0);
+
+      await replaceText(screen.getByLabelText("URL"), url);
+      await waitFor(() =>
+        expect(getRouteRequestBodies("action-resolve")).toEqual([
+          {
+            action: {
+              type: "http_action",
+              http_action: {
+                ...REQUEST_DISCOUNT.http_action,
+                request: { ...REQUEST_DISCOUNT.http_action.request, url },
+              },
+            },
+          },
+        ]),
+      );
+    });
 
     it("saves the whole definition, with what the edit doesn't change written back as it's stored", async () => {
       const action = createMockHttpRequestAction({
@@ -484,21 +511,18 @@ describe("HttpActionPage", () => {
         screen.getByLabelText("URL"),
         "https://crm.acme.com/v2/deals/{{params.deal_id}}",
       );
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({
-          name: action.name,
-          http_action: {
-            ...action.http_action,
-            request: {
-              ...action.http_action.request,
-              method: "PATCH",
-              url: "https://crm.acme.com/v2/deals/{{params.deal_id}}",
-            },
+      expect(await saveAndGetBody(PUT_ROUTE)).toEqual({
+        name: action.name,
+        http_action: {
+          ...action.http_action,
+          request: {
+            ...action.http_action.request,
+            method: "PATCH",
+            url: "https://crm.acme.com/v2/deals/{{params.deal_id}}",
           },
-        }),
-      );
+        },
+      });
       expect(
         screen.queryByRole("button", { name: "Save" }),
       ).not.toBeInTheDocument();
@@ -522,24 +546,21 @@ describe("HttpActionPage", () => {
         screen.getByLabelText("GraphQL variables"),
         '{"id": "{{params.deal_id}}"}',
       );
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({
-          name: REQUEST_DISCOUNT.name,
-          http_action: {
-            ...REQUEST_DISCOUNT.http_action,
-            request: {
-              ...REQUEST_DISCOUNT.http_action.request,
-              body: {
-                type: "graphql",
-                query: TEAM_QUERY,
-                variables: { id: "{{params.deal_id}}" },
-              },
+      expect(await saveAndGetBody(PUT_ROUTE)).toEqual({
+        name: REQUEST_DISCOUNT.name,
+        http_action: {
+          ...REQUEST_DISCOUNT.http_action,
+          request: {
+            ...REQUEST_DISCOUNT.http_action.request,
+            body: {
+              type: "graphql",
+              query: TEAM_QUERY,
+              variables: { id: "{{params.deal_id}}" },
             },
           },
-        }),
-      );
+        },
+      });
     });
 
     it("shows next to the query what the server refuses, until a check of a later edit passes, and adds no parameter for a placeholder there", async () => {
@@ -558,7 +579,7 @@ describe("HttpActionPage", () => {
           message,
         ),
       ).toBeInTheDocument();
-      expect(getLastRequestBody("action-resolve")).toMatchObject({
+      expect(getRouteRequestBodies("action-resolve").at(-1)).toMatchObject({
         action: {
           type: "http_action",
           http_action: { request: { body: { type: "graphql", query } } },
@@ -600,45 +621,6 @@ describe("HttpActionPage", () => {
       expect(getResolveCount()).toBe(3);
     });
 
-    it("sends an edited definition to the server once, and neither the one the action opens with nor one with only a new name", async () => {
-      const query = "query Team($id: String!) {\n  team(id: $id) { key }\n}";
-      setup({ action: TEAM_NAME });
-
-      const queryEditor = await screen.findByLabelText("GraphQL query");
-      await replaceText(screen.getByPlaceholderText("Name"), "teamTitle");
-      expect(await screen.findByRole("button", { name: "Save" })).toBeEnabled();
-      // longer than the pause in edits the editor waits for before it resolves a draft
-      await delay(500);
-      expect(getResolveCount()).toBe(0);
-
-      await replaceText(queryEditor, query);
-      await waitFor(() =>
-        expect(getLastRequestBody("action-resolve")).toMatchObject({
-          action: {
-            type: "http_action",
-            http_action: { request: { body: { type: "graphql", query } } },
-          },
-        }),
-      );
-      expect(getResolveCount()).toBe(1);
-    });
-
-    it("asks for a name on a row that has a value", async () => {
-      setup();
-
-      const headers = await screen.findByRole("region", { name: "Headers" });
-      await userEvent.click(
-        within(headers).getByRole("button", { name: /Add header/ }),
-      );
-      const values = within(headers).getAllByLabelText("Header value");
-      await userEvent.type(values[values.length - 1], "abc");
-
-      expect(
-        within(headers).getAllByText("This row needs a name."),
-      ).toHaveLength(1);
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    });
-
     it("isn't dirty once a switch is turned back", async () => {
       setup();
 
@@ -654,16 +636,25 @@ describe("HttpActionPage", () => {
       ).not.toBeInTheDocument();
     });
 
-    it("drops a field that is set, saved and then cleared", async () => {
+    it("drops a field that is set, saved and then cleared, and writes back what the server stored", async () => {
       setup();
+      // as a server that stores an empty query map the save didn't send
+      fetchMock.modifyRoute(PUT_ROUTE, {
+        response: (call) => {
+          // the page saves the whole definition, as the test checks below
+          const { http_action } = parseRequestBody(call) as HttpRequestAction;
+          const request = { ...http_action.request, query: {} };
+          return {
+            ...REQUEST_DISCOUNT,
+            http_action: { ...http_action, request },
+          };
+        },
+      });
       const saveAndWait = async (httpAction: HttpActionDefinition) => {
-        await userEvent.click(screen.getByRole("button", { name: "Save" }));
-        await waitFor(() =>
-          expect(getLastSaveBody("PUT")).toEqual({
-            name: REQUEST_DISCOUNT.name,
-            http_action: httpAction,
-          }),
-        );
+        expect(await saveAndGetBody(PUT_ROUTE)).toEqual({
+          name: REQUEST_DISCOUNT.name,
+          http_action: httpAction,
+        });
         expect(
           screen.queryByRole("button", { name: "Save" }),
         ).not.toBeInTheDocument();
@@ -687,7 +678,10 @@ describe("HttpActionPage", () => {
       // a blank value is compared with the values the page opened with, which didn't have these either
       await userEvent.click(identity);
       await userEvent.clear(timeout);
-      await saveAndWait(REQUEST_DISCOUNT.http_action);
+      await saveAndWait({
+        ...REQUEST_DISCOUNT.http_action,
+        request: { ...REQUEST_DISCOUNT.http_action.request, query: {} },
+      });
     });
 
     it("creates an action and opens it", async () => {
@@ -698,26 +692,16 @@ describe("HttpActionPage", () => {
         createMockHttpRequestAction({ id: 7, name: "lookupDeal" }),
       );
 
-      const save = await screen.findByRole("button", { name: "Save" });
-      await userEvent.type(screen.getByPlaceholderText("Name"), "lookup deal");
+      await userEvent.type(
+        await screen.findByPlaceholderText("Name"),
+        "lookupDeal",
+      );
       await userEvent.type(
         screen.getByLabelText("URL"),
         "https://crm.acme.com",
       );
-      expect(save).toBeDisabled();
-      expect(
-        screen.getByText(
-          "The name must start with a letter and hold only letters, digits and underscores.",
-        ),
-      ).toBeInTheDocument();
 
-      await replaceText(screen.getByPlaceholderText("Name"), "lookupDeal");
-      await userEvent.click(save);
-
-      await waitFor(() =>
-        expect(router?.location.pathname).toBe("/data-studio/http-actions/7"),
-      );
-      expect(getLastSaveBody("POST")).toEqual({
+      expect(await saveAndGetBody("http-action-post")).toEqual({
         name: "lookupDeal",
         type: "http_action",
         http_action: {
@@ -727,6 +711,9 @@ describe("HttpActionPage", () => {
           },
         },
       });
+      await waitFor(() =>
+        expect(router?.location.pathname).toBe("/data-studio/http-actions/7"),
+      );
     });
 
     it("keeps unsaved changes across tabs and asks before leaving them", async () => {
@@ -772,18 +759,15 @@ describe("HttpActionPage", () => {
       expect(within(items[0]).queryByText("Not used")).not.toBeInTheDocument();
       expect(within(items[2]).queryByText("Not used")).not.toBeInTheDocument();
 
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toMatchObject({
-          http_action: {
-            parameters: [
-              { slug: "deal_id", type: "integer", required: true },
-              { slug: "legacy", type: "string" },
-              { slug: "note", type: "string", required: true },
-            ],
-          },
-        }),
-      );
+      expect(await saveAndGetBody(PUT_ROUTE)).toMatchObject({
+        http_action: {
+          parameters: [
+            { slug: "deal_id", type: "integer", required: true },
+            { slug: "legacy", type: "string" },
+            { slug: "note", type: "string", required: true },
+          ],
+        },
+      });
     });
 
     it("edits a parameter in its details, and needs a default for a hidden one", async () => {
@@ -807,26 +791,23 @@ describe("HttpActionPage", () => {
       await waitFor(() =>
         expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
       );
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toMatchObject({
-          http_action: {
-            parameters: [
-              {
-                slug: "deal_id",
-                type: "integer",
-                required: true,
-                hidden: true,
-                default: 42,
-              },
-              { slug: "legacy", type: "string" },
-            ],
-          },
-        }),
-      );
+      expect(await saveAndGetBody(PUT_ROUTE)).toMatchObject({
+        http_action: {
+          parameters: [
+            {
+              slug: "deal_id",
+              type: "integer",
+              required: true,
+              hidden: true,
+              default: 42,
+            },
+            { slug: "legacy", type: "string" },
+          ],
+        },
+      });
     });
 
-    it("asks for a number while a number field's text isn't one, puts back the stored one on Cancel, and takes negative and decimal numbers", async () => {
+    it("asks for a number while a number field's text isn't one, without resolving the draft, puts back the stored one on Cancel, takes negative and decimal numbers, and saves a cleared one as none", async () => {
       setup({ action: WITH_INTEGER_DEFAULT });
 
       await openParameterDetails("deal_id");
@@ -842,6 +823,9 @@ describe("HttpActionPage", () => {
       expect(getDefault()).toHaveValue("-");
       expect(screen.getByText("Enter a number.")).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      // longer than the pause in edits the editor waits for before it resolves a draft
+      await delay(500);
+      expect(getResolveCount()).toBe(0);
 
       await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
       expect(getDefault()).toHaveValue("5");
@@ -868,23 +852,24 @@ describe("HttpActionPage", () => {
         expect(screen.getByLabelText(label)).toHaveValue(text);
       }
       await userEvent.type(screen.getByLabelText("Minimum"), "-2");
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toMatchObject({
-          http_action: {
-            parameters: [
-              {
-                slug: "deal_id",
-                type: "number",
-                default: 0.05,
-                min: -2,
-                max: 2.5,
-              },
-            ],
-          },
-        }),
-      );
+      expect(await saveAndGetBody(PUT_ROUTE)).toMatchObject({
+        http_action: {
+          parameters: [
+            {
+              slug: "deal_id",
+              type: "number",
+              default: 0.05,
+              min: -2,
+              max: 2.5,
+            },
+          ],
+        },
+      });
+      await userEvent.clear(getDefault());
+      const body = await saveAndGetBody(PUT_ROUTE);
+      expect(body).toHaveProperty("http_action.parameters.0.max", 2.5);
+      expect(body).not.toHaveProperty("http_action.parameters.0.default");
     });
 
     it("edits a list parameter: an item with a comma in it, the item type, the maximum items, and a default item that isn't a whole number", async () => {
@@ -907,17 +892,14 @@ describe("HttpActionPage", () => {
       await openParameterDetails("legacy");
       await pickOption("Type", "List");
       await userEvent.type(getDefault(), "Acme, Inc.{enter}");
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toHaveProperty(
-          ["http_action", "parameters", "1"],
-          {
-            slug: "legacy",
-            type: "list",
-            items: { type: "string" },
-            default: ["Acme, Inc."],
-          },
-        ),
+      expect(await saveAndGetBody(PUT_ROUTE)).toHaveProperty(
+        ["http_action", "parameters", "1"],
+        {
+          slug: "legacy",
+          type: "list",
+          items: { type: "string" },
+          default: ["Acme, Inc."],
+        },
       );
 
       await pickOption("Item type", "Integer");
@@ -935,18 +917,15 @@ describe("HttpActionPage", () => {
       await waitFor(() =>
         expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
       );
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toHaveProperty(
-          ["http_action", "parameters", "1"],
-          {
-            slug: "legacy",
-            type: "list",
-            items: { type: "integer" },
-            max_items: 5,
-            default: [1, 2],
-          },
-        ),
+      expect(await saveAndGetBody(PUT_ROUTE)).toHaveProperty(
+        ["http_action", "parameters", "1"],
+        {
+          slug: "legacy",
+          type: "list",
+          items: { type: "integer" },
+          max_items: 5,
+          default: [1, 2],
+        },
       );
     });
 
@@ -977,20 +956,17 @@ describe("HttpActionPage", () => {
       await waitFor(() =>
         expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
       );
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(await saveAndGetBody(PUT_ROUTE)).toHaveProperty(
+        ["http_action", "parameters", "1"],
+        {
+          slug: "legacy",
+          type: "list",
+          items: { type: "enum", values: ["gold"] },
+          default: ["gold"],
+        },
+      );
 
       expect(screen.queryByText(message)).not.toBeInTheDocument();
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toHaveProperty(
-          ["http_action", "parameters", "1"],
-          {
-            slug: "legacy",
-            type: "list",
-            items: { type: "enum", values: ["gold"] },
-            default: ["gold"],
-          },
-        ),
-      );
     });
 
     it("lists in a parameter's details what a resolve refuses under one of its fields' keys, as one of an enum's values", async () => {
@@ -1045,36 +1021,28 @@ describe("HttpActionPage", () => {
       await userEvent.type(defaultInput, "{backspace}");
       expect(getEmptyList()).not.toBeChecked();
       expect(defaultInput).toHaveAttribute("placeholder", "No default");
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
-
       const dealIds = {
         slug: "deal_ids",
         name: "Deals",
         type: "list",
         items: { type: "integer" },
       };
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toHaveProperty(
-          ["http_action", "parameters", "0"],
-          dealIds,
-        ),
+      expect(await saveAndGetBody(PUT_ROUTE)).toHaveProperty(
+        ["http_action", "parameters", "0"],
+        dealIds,
       );
 
       await userEvent.click(getEmptyList());
       expect(getEmptyList()).toBeChecked();
       expect(defaultInput).toHaveAttribute("placeholder", "Empty list");
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
-
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toHaveProperty(
-          ["http_action", "parameters", "0"],
-          { ...dealIds, default: [] },
-        ),
+      expect(await saveAndGetBody(PUT_ROUTE)).toHaveProperty(
+        ["http_action", "parameters", "0"],
+        { ...dealIds, default: [] },
       );
     });
   });
   describe("response", () => {
-    it("edits result fields as name, path and type", async () => {
+    it("edits, adds and removes result fields as name, path and type", async () => {
       setup({ initialRoute: "/data-studio/http-actions/1/response" });
 
       const result = await screen.findByRole("region", { name: "Result" });
@@ -1099,31 +1067,18 @@ describe("HttpActionPage", () => {
       await userEvent.click(
         await screen.findByRole("option", { name: "JSON" }),
       );
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+      await userEvent.click(
+        within(result).getAllByRole("button", { name: "Remove" })[0],
+      );
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toMatchObject({
-          http_action: {
-            response: {
-              result: {
-                request_id: { path: "data.id", type: "string" },
-                items: { path: "data.items", type: "json" },
-              },
-            },
-          },
-        }),
+      expect(await saveAndGetBody(PUT_ROUTE)).toHaveProperty(
+        "http_action.response.result",
+        { items: { path: "data.items", type: "json" } },
       );
     });
 
-    it("edits failure_when rows as has a value, equals or is missing or null", async () => {
-      setup({
-        action: WITH_FAILURE_WHEN,
-        initialRoute: "/data-studio/http-actions/1/response",
-      });
-
-      const failureWhen = await screen.findByRole("region", {
-        name: "Failure when",
-      });
+    it("edits failure_when rows as has a value, equals or is missing or null, and refuses an equals that isn't JSON", async () => {
+      const failureWhen = await setupFailureWhen(WITH_FAILURE_WHEN);
       expect(
         within(failureWhen).getByText(
           "A success status still fails when one of these matches.",
@@ -1135,9 +1090,16 @@ describe("HttpActionPage", () => {
       expect(within(failureWhen).getByLabelText("Condition type")).toHaveValue(
         "equals",
       );
-      expect(within(failureWhen).getByLabelText("Condition value")).toHaveValue(
-        "false",
-      );
+      const value = within(failureWhen).getByLabelText("Condition value");
+      expect(value).toHaveValue("false");
+      await replaceText(value, "fals");
+      expect(
+        within(failureWhen).getByText(
+          'Enter a JSON value, such as false, 0 or "failed".',
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      await replaceText(value, "false");
 
       const addCondition = within(failureWhen).getByRole("button", {
         name: /Add condition/,
@@ -1147,64 +1109,31 @@ describe("HttpActionPage", () => {
       const paths = within(failureWhen).getAllByLabelText("Condition path");
       await userEvent.type(paths[1], "error");
       await userEvent.type(paths[2], "data");
-      expect(
-        within(failureWhen).getAllByLabelText("Condition type")[1],
-      ).toHaveValue("has a value");
-      await userEvent.click(
-        within(failureWhen).getAllByLabelText("Condition type")[2],
-      );
+      const types = within(failureWhen).getAllByLabelText("Condition type");
+      expect(types[1]).toHaveValue("has a value");
+      await userEvent.click(types[2]);
       await userEvent.click(
         await screen.findByRole("option", { name: "is missing or null" }),
       );
       expect(
         within(failureWhen).getAllByLabelText("Condition value"),
       ).toHaveLength(1);
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toMatchObject({
-          http_action: {
-            response: {
-              failure_when: [
-                { path: "ok", equals: false },
-                { path: "error" },
-                { path: "data", absent: true },
-              ],
-            },
+      expect(await saveAndGetBody(PUT_ROUTE)).toMatchObject({
+        http_action: {
+          response: {
+            failure_when: [
+              { path: "ok", equals: false },
+              { path: "error" },
+              { path: "data", absent: true },
+            ],
           },
-        }),
-      );
-    });
-
-    it("refuses an equals that isn't JSON", async () => {
-      setup({
-        action: WITH_FAILURE_WHEN,
-        initialRoute: "/data-studio/http-actions/1/response",
+        },
       });
-
-      const failureWhen = await screen.findByRole("region", {
-        name: "Failure when",
-      });
-      const value = within(failureWhen).getByLabelText("Condition value");
-      await replaceText(value, "fals");
-      expect(
-        within(failureWhen).getByText(
-          'Enter a JSON value, such as false, 0 or "failed".',
-        ),
-      ).toBeInTheDocument();
-
-      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     });
 
     it("shows errors as the GraphQL default, says rows of its own replace it, and goes back to it once the last row is removed", async () => {
-      setup({
-        action: TEAM_NAME,
-        initialRoute: "/data-studio/http-actions/1/response",
-      });
-
-      const failureWhen = await screen.findByRole("region", {
-        name: "Failure when",
-      });
+      const failureWhen = await setupFailureWhen(TEAM_NAME);
       expect(
         within(failureWhen).getByText("errors has a value"),
       ).toBeInTheDocument();
@@ -1257,35 +1186,25 @@ describe("HttpActionPage", () => {
         within(failureWhen).getAllByLabelText("Condition path")[1],
         "data",
       );
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toMatchObject({
-          http_action: {
-            response: {
-              failure_when: [{ path: "errors" }, { path: "data" }],
-            },
-          },
-        }),
-      );
+      expect(await saveAndGetBody(PUT_ROUTE)).toMatchObject({
+        http_action: {
+          response: { failure_when: [{ path: "errors" }, { path: "data" }] },
+        },
+      });
     });
 
     it("shows a stored empty failure_when of a GraphQL action with the warning, puts the default back, and writes an empty one when No failure conditions is chosen", async () => {
-      setup({
-        action: createMockHttpRequestAction({
+      const failureWhen = await setupFailureWhen(
+        createMockHttpRequestAction({
           ...TEAM_NAME,
           http_action: {
             ...TEAM_NAME.http_action,
             response: { ...TEAM_NAME.http_action.response, failure_when: [] },
           },
         }),
-        initialRoute: "/data-studio/http-actions/1/response",
-      });
+      );
       const warning = "A response with errors counts as a success.";
-
-      const failureWhen = await screen.findByRole("region", {
-        name: "Failure when",
-      });
       expect(within(failureWhen).getByText(warning)).toBeInTheDocument();
       await userEvent.click(
         within(failureWhen).getByRole("button", {
@@ -1295,13 +1214,10 @@ describe("HttpActionPage", () => {
       expect(
         within(failureWhen).getByText("errors has a value"),
       ).toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({
-          name: TEAM_NAME.name,
-          http_action: TEAM_NAME.http_action,
-        }),
-      );
+      expect(await saveAndGetBody(PUT_ROUTE)).toEqual({
+        name: TEAM_NAME.name,
+        http_action: TEAM_NAME.http_action,
+      });
 
       await userEvent.click(
         within(failureWhen).getByRole("button", {
@@ -1314,23 +1230,13 @@ describe("HttpActionPage", () => {
         ),
       ).toBeInTheDocument();
       expect(within(failureWhen).getByText(warning)).toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toMatchObject({
-          http_action: { response: { failure_when: [] } },
-        }),
-      );
+      expect(await saveAndGetBody(PUT_ROUTE)).toMatchObject({
+        http_action: { response: { failure_when: [] } },
+      });
     });
 
     it("saves no failure_when once the last condition of an action without a GraphQL body is removed", async () => {
-      setup({
-        action: WITH_FAILURE_WHEN,
-        initialRoute: "/data-studio/http-actions/1/response",
-      });
-
-      const failureWhen = await screen.findByRole("region", {
-        name: "Failure when",
-      });
+      const failureWhen = await setupFailureWhen(WITH_FAILURE_WHEN);
       await userEvent.click(
         within(failureWhen).getByRole("button", { name: "Remove" }),
       );
@@ -1339,25 +1245,15 @@ describe("HttpActionPage", () => {
           "No conditions. Only the status decides.",
         ),
       ).toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({
-          name: REQUEST_DISCOUNT.name,
-          http_action: REQUEST_DISCOUNT.http_action,
-        }),
-      );
+      expect(await saveAndGetBody(PUT_ROUTE)).toEqual({
+        name: REQUEST_DISCOUNT.name,
+        http_action: REQUEST_DISCOUNT.http_action,
+      });
     });
 
     it("Accept partial data writes data absent and adds an errors result field", async () => {
-      setup({
-        action: TEAM_NAME,
-        initialRoute: "/data-studio/http-actions/1/response",
-      });
-
-      const failureWhen = await screen.findByRole("region", {
-        name: "Failure when",
-      });
+      const failureWhen = await setupFailureWhen(TEAM_NAME);
       await userEvent.click(
         within(failureWhen).getByRole("button", {
           name: "Accept partial data",
@@ -1380,21 +1276,18 @@ describe("HttpActionPage", () => {
       expect(within(result).getAllByLabelText("Field type")[1]).toHaveValue(
         "JSON",
       );
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toMatchObject({
-          http_action: {
-            response: {
-              failure_when: [{ path: "data", absent: true }],
-              result: {
-                name: { path: "data.team.name", type: "string" },
-                errors: { path: "errors", type: "json" },
-              },
+      expect(await saveAndGetBody(PUT_ROUTE)).toMatchObject({
+        http_action: {
+          response: {
+            failure_when: [{ path: "data", absent: true }],
+            result: {
+              name: { path: "data.team.name", type: "string" },
+              errors: { path: "errors", type: "json" },
             },
           },
-        }),
-      );
+        },
+      });
     });
   });
 
@@ -1406,57 +1299,24 @@ describe("HttpActionPage", () => {
       });
 
       await userEvent.type(await findCacheInput(), "300");
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({
-          name: LOOKUP_DEAL.name,
-          http_action: {
-            ...LOOKUP_DEAL.http_action,
-            response: {
-              ...LOOKUP_DEAL.http_action.response,
-              cache: { ttl_seconds: 300 },
-            },
+      expect(await saveAndGetBody(PUT_ROUTE)).toEqual({
+        name: LOOKUP_DEAL.name,
+        http_action: {
+          ...LOOKUP_DEAL.http_action,
+          response: {
+            ...LOOKUP_DEAL.http_action.response,
+            cache: { ttl_seconds: 300 },
           },
-        }),
-      );
-    });
-
-    it("shows under the field what the server says of a cache for a GraphQL mutation", async () => {
-      const message =
-        "A GraphQL mutation or subscription writes, so it can't cache its result.";
-      setup({
-        action: CREATE_ISSUE,
-        initialRoute: "/data-studio/http-actions/1/response",
-        resolution: () => ({
-          status: 400,
-          body: { errors: { "http_action.response.cache": message } },
-        }),
-      });
-
-      const input = await findCacheInput();
-      expect(input).toBeEnabled();
-      await userEvent.type(input, "300");
-
-      expect(
-        await within(screen.getByRole("region", { name: "Cache" })).findByText(
-          message,
-        ),
-      ).toBeInTheDocument();
-      expect(getLastRequestBody("action-resolve")).toMatchObject({
-        action: { http_action: { response: { cache: { ttl_seconds: 300 } } } },
+        },
       });
     });
 
-    it("clears the cache after confirming, and shows when", async () => {
+    it("clears the cache after confirming, and shows when from the refetched action", async () => {
       setup({
         action: CACHED_LOOKUP_DEAL,
         initialRoute: "/data-studio/http-actions/1/response",
       });
-      setupInvalidateHttpActionCacheEndpoint(
-        CACHED_LOOKUP_DEAL.id,
-        "2026-12-03T10:00:00Z",
-      );
 
       await userEvent.click(
         await screen.findByRole("button", { name: "Clear cache" }),
@@ -1478,9 +1338,7 @@ describe("HttpActionPage", () => {
       expect(
         fetchMock.callHistory.calls("http-action-1-cache-invalidate"),
       ).toHaveLength(1);
-      expect(
-        await screen.findByText(/^Last cleared .*2026/),
-      ).toBeInTheDocument();
+      expect(await screen.findByText(/^Last cleared /)).toBeInTheDocument();
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
@@ -1547,16 +1405,15 @@ describe("HttpActionPage", () => {
       expect(screen.getAllByText("not-cacheable")).toHaveLength(1);
       expect(within(dialog).getByText("Sales")).toBeInTheDocument();
       expect(within(dialog).queryByText("Support")).not.toBeInTheDocument();
-      expect(getLastSaveBody("PUT")).toBeUndefined();
+      expect(getRouteRequestBodies(PUT_ROUTE)).toEqual([]);
       await userEvent.click(
         within(dialog).getByRole("button", { name: "Turn off and save" }),
       );
 
       await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({
-          name: LOOKUP_DEAL.name,
-          http_action: LOOKUP_DEAL.http_action,
-        }),
+        expect(getRouteRequestBodies(PUT_ROUTE)).toEqual([
+          { name: LOOKUP_DEAL.name, http_action: LOOKUP_DEAL.http_action },
+        ]),
       );
     });
 
@@ -1569,14 +1426,11 @@ describe("HttpActionPage", () => {
 
       await userEvent.clear(await findCacheInput());
       expect(screen.queryByText(/not-cacheable/)).not.toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({
-          name: LOOKUP_DEAL.name,
-          http_action: LOOKUP_DEAL.http_action,
-        }),
-      );
+      expect(await saveAndGetBody(PUT_ROUTE)).toEqual({
+        name: LOOKUP_DEAL.name,
+        http_action: LOOKUP_DEAL.http_action,
+      });
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
@@ -1679,7 +1533,7 @@ describe("HttpActionPage", () => {
       expect(getLastTestBody()).not.toHaveProperty("parameters.legacy");
     });
 
-    it("doesn't send while the draft has an error, and says why", async () => {
+    it("asks for a name on a row that has a value, and meanwhile doesn't save or send the draft, saying why", async () => {
       setupTestActionEndpoint(TEST_RUN);
       setup();
 
@@ -1689,6 +1543,10 @@ describe("HttpActionPage", () => {
       );
       const values = within(headers).getAllByLabelText("Header value");
       await userEvent.type(values[values.length - 1], "abc");
+      expect(
+        within(headers).getAllByText("This row needs a name."),
+      ).toHaveLength(1);
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
       await userEvent.click(screen.getByRole("tab", { name: "Test" }));
       await userEvent.type(
         await screen.findByRole("textbox", { name: /Deal/ }),
@@ -1937,7 +1795,7 @@ describe("HttpActionPage", () => {
 
         expect(
           ["Sales", "Support"]
-            .flatMap((name) => screen.queryAllByRole("link", { name }))
+            .flatMap((name) => screen.queryAllByRole("listitem", { name }))
             .map((link) => link.getAttribute("href")),
         ).toEqual(hrefs);
         expect(
@@ -1977,7 +1835,7 @@ describe("HttpActionPage", () => {
       await waitFor(() =>
         expect(router?.location.pathname).toBe("/data-studio/http-actions"),
       );
-      expect(getLastSaveBody("PUT")).toEqual({ archived: true });
+      expect(getRouteRequestBodies(PUT_ROUTE)).toEqual([{ archived: true }]);
       expect(
         screen.queryByText("Discard your changes?"),
       ).not.toBeInTheDocument();
@@ -2006,7 +1864,7 @@ describe("HttpActionPage", () => {
       );
 
       await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({ archived: false }),
+        expect(getRouteRequestBodies(PUT_ROUTE)).toEqual([{ archived: false }]),
       );
     });
 

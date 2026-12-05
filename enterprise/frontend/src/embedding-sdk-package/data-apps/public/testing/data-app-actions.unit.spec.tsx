@@ -2,14 +2,14 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
+import {
+  LINEAR_PROJECTS,
+  REQUEST_DISCOUNT,
+} from "embedding-sdk-bundle/test/mocks/http-action";
 import { useDataAppAction } from "embedding-sdk-package/hooks/public/use-action";
 import { useActionInfiniteQuery } from "embedding-sdk-package/hooks/public/use-action-infinite-query";
 import { useActionQuery } from "embedding-sdk-package/hooks/public/use-action-query";
 import { defineAction } from "embedding-sdk-package/hooks/public/use-action/define-action";
-import {
-  LINEAR_PROJECTS,
-  REQUEST_DISCOUNT,
-} from "embedding-sdk-package/hooks/public/use-action/tests/fixtures";
 import {
   type MetabaseTestOptions,
   MetabaseTestProvider,

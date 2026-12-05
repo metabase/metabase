@@ -4,6 +4,7 @@
   `too-many-requests`, whose `:retry-after` the endpoint answers as a `Retry-After` header."
   (:require
    [metabase-enterprise.http-actions.cache :as http-cache]
+   [metabase-enterprise.http-request.core :as http-request]
    [metabase.api.common :as api]
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
@@ -20,37 +21,26 @@
   (u.throttle/make-per-key-throttler :user-id :attempts-threshold threshold :attempt-ttl-ms 60000))
 
 (defn new-limits
-  "The limits of this process: `:calls`, a throttle of 120 calls per user, those answered from a stored entry included,
-  as each reads the app DB and the others can hold a request thread for up to their timeout; `:upstream`, one of 60
-  calls per user that the upstream answers; and `:holds`, the [[http-cache/now-nanos]] at which the hold of each
-  HTTP action held back, by id, ends."
+  "The limits of this process: per user, 120 `:calls` a minute, hits included, as each reads the app DB, and 60
+  `:upstream` calls; and `:holds`, the [[http-cache/now-nanos]] at which each held back action's hold ends, by id."
   []
   {:calls    (per-user 120)
    :upstream (per-user 60)
    :holds    {}})
 
 (def ^:private limits
-  "The [[new-limits]] of this process."
   (system/mutable-component-handle ::limits new-limits))
 
-(defn limits-handle
-  "The [[metabase.global-system.mutable-component/MutableComponentHandle]] for the limits of calls of HTTP actions, a
-  [[new-limits]]."
-  []
-  limits)
-
 (defn- too-many-requests
-  "A 429 `too-many-requests` with `message`, saying to retry in `retry-after` seconds, for a call refused before it
-  reached the upstream, which records no audit row."
+  "A 429 for a call refused before it reached the upstream, which records no audit row."
   [message retry-after]
-  (ex-info message {:status-code                         429
-                    :error-code                          "too-many-requests"
-                    :retry-after                         retry-after
-                    :metabase.actions.audit/unrecorded? true}))
+  (http-request/error 429 "too-many-requests" message
+                      :retry-after retry-after
+                      :metabase.actions.audit/unrecorded? true))
 
 (defn- charge!
-  "Count a call against the current user's throttle `tier`, `:calls` or `:upstream`, and throw a 429 with `:retry-after`
-  once it is spent, with the message `message-fn` makes of the seconds to wait."
+  "Count a call against the current user's throttle `tier`, `:calls` or `:upstream`, and throw a 429 once it is spent,
+  with the message `message-fn` makes of the seconds to wait."
   [tier message-fn]
   (try
     (u.throttle/check-per-key (tier @limits) api/*current-user-id*)
@@ -64,15 +54,13 @@
   (charge! :calls #(tru "You made more than 120 calls of HTTP actions in a minute. Try again in {0} seconds." %)))
 
 (defn charge-upstream!
-  "Count a call that the upstream answers, one not answered from a stored entry, against the current user's upstream
-  calls a minute."
+  "Count a call that the upstream answers against the current user's upstream calls a minute."
   []
   (charge! :upstream
            #(tru "You made more than 60 calls in a minute that reach the services HTTP actions call. Try again in {0} seconds." %)))
 
 (defn check-hold!
-  "Throw a 429 with the seconds left as `:retry-after` while the HTTP action with `action-id` is held back because its
-  upstream asked to wait."
+  "Throw a 429 with the seconds left while the HTTP action with `action-id` is held back."
   [action-id]
   (when-let [ends (get-in @limits [:holds action-id])]
     (let [left (- ends (http-cache/now-nanos))]

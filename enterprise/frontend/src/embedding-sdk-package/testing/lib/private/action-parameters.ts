@@ -3,14 +3,9 @@ import type {
   ActionDefinition,
   ActionParametersFromDefinition,
   HttpActionDefinition,
-  HttpActionParameterSchema,
   HttpActionParameters,
-  HttpActionValueSchema,
 } from "embedding-sdk-package/hooks/public/use-action/types";
-import type {
-  SchemaJavaScriptType,
-  TableFieldSchema,
-} from "embedding-sdk-shared/lib/create-metabase-query/schema";
+import type { SchemaJavaScriptType } from "embedding-sdk-shared/lib/create-metabase-query/schema";
 
 export type ActionParameters = NonNullable<ExecuteActionParams["parameters"]>;
 
@@ -36,97 +31,61 @@ function isValueOfType(
   return typeof value === jsType;
 }
 
-function getTableActionParametersError(
-  action: ActionDefinition,
-  parameters: ActionParameters,
-): string | null {
-  const fieldsBySlug = new Map<string, TableFieldSchema>(
-    Object.values(action.table.fields ?? {}).map((field) => [
-      field.slug,
-      field,
-    ]),
-  );
+type ValueRule = { jsType?: SchemaJavaScriptType; values?: readonly string[] };
 
-  const unknownSlug = Object.keys(parameters).find(
-    (slug) => !fieldsBySlug.has(slug),
-  );
-
-  if (unknownSlug !== undefined) {
-    return `"${unknownSlug}" is not a column of the action's table`;
-  }
-
-  const mistypedField = [...fieldsBySlug.values()].find((field) => {
-    const value = parameters[field.slug];
-    const isEmptyValue = value === undefined || value === null;
-
-    return !isEmptyValue && !isValueOfType(value, field.jsType);
-  });
-
-  return mistypedField
-    ? `"${mistypedField.slug}" must be a ${mistypedField.jsType} value`
-    : null;
-}
-
-function isValueOfSchema(value: unknown, schema: HttpActionValueSchema) {
-  return (
-    isValueOfType(value, schema.jsType) &&
-    (schema.values === undefined ||
-      (typeof value === "string" && schema.values.includes(value)))
-  );
-}
+type ParameterRule = ValueRule & { required?: boolean; items?: ValueRule };
 
 function getValueError(
-  schema: HttpActionValueSchema,
+  { jsType, values }: ValueRule,
   value: unknown,
-  describeType: (jsType: string) => string,
+  describeType: (jsType: string | undefined) => string,
 ): string | null {
-  if (isValueOfSchema(value, schema)) {
-    return null;
+  if (!isValueOfType(value, jsType)) {
+    return describeType(jsType);
   }
 
-  return isValueOfType(value, schema.jsType) && schema.values
-    ? `must be one of ${schema.values.join(", ")}`
-    : describeType(schema.jsType);
+  return values === undefined ||
+    (typeof value === "string" && values.includes(value))
+    ? null
+    : `must be one of ${values.join(", ")}`;
 }
 
 function getParameterValueError(
-  schema: HttpActionParameterSchema,
+  { items, ...rule }: ParameterRule,
   value: unknown,
 ): string | null {
-  if (!("items" in schema)) {
-    return getValueError(
-      schema,
-      value,
-      (jsType) => `must be a ${jsType} value`,
-    );
+  if (items === undefined) {
+    return getValueError(rule, value, (jsType) => `must be a ${jsType} value`);
   }
 
-  const listError = (jsType: string) => `must be a list of ${jsType} values`;
+  const listError = (jsType: string | undefined) =>
+    `must be a list of ${jsType} values`;
 
   return Array.isArray(value)
     ? (value
-        .map((item) => getValueError(schema.items, item, listError))
+        .map((item) => getValueError(items, item, listError))
         .find((error) => error !== null) ?? null)
-    : listError(schema.items.jsType);
+    : listError(items.jsType);
 }
 
-function getHttpActionParametersError(
-  action: HttpActionDefinition,
+function getParametersError(
+  rules: [slug: string, rule: ParameterRule][],
   parameters: ActionParameters,
+  knownSlugs: string,
 ): string | null {
+  const rulesBySlug = new Map(rules);
   const unknownSlug = Object.keys(parameters).find(
-    (slug) => !Object.hasOwn(action.parameters, slug),
+    (slug) => !rulesBySlug.has(slug),
   );
 
   if (unknownSlug !== undefined) {
-    return `"${unknownSlug}" is not a parameter of the action`;
+    return `"${unknownSlug}" is not ${knownSlugs}`;
   }
 
-  const schemas = Object.entries(action.parameters);
   const isEmpty = (slug: string) =>
     parameters[slug] === undefined || parameters[slug] === null;
 
-  const missingSlug = schemas.find(
+  const missingSlug = rules.find(
     ([slug, { required }]) => required === true && isEmpty(slug),
   )?.[0];
 
@@ -134,15 +93,15 @@ function getHttpActionParametersError(
     return `"${missingSlug}" is required`;
   }
 
-  const errors = schemas.flatMap(([slug, schema]) => {
+  for (const [slug, rule] of rules) {
     const error = isEmpty(slug)
       ? null
-      : getParameterValueError(schema, parameters[slug]);
-
-    return error === null ? [] : [`"${slug}" ${error}`];
-  });
-
-  return errors[0] ?? null;
+      : getParameterValueError(rule, parameters[slug]);
+    if (error !== null) {
+      return `"${slug}" ${error}`;
+    }
+  }
+  return null;
 }
 
 export function getActionParametersError(
@@ -150,8 +109,19 @@ export function getActionParametersError(
   parameters: ActionParameters,
 ): string | null {
   return "type" in action
-    ? getHttpActionParametersError(action, parameters)
-    : getTableActionParametersError(action, parameters);
+    ? getParametersError(
+        Object.entries(action.parameters),
+        parameters,
+        "a parameter of the action",
+      )
+    : getParametersError(
+        Object.values(action.table.fields ?? {}).map((field) => [
+          field.slug,
+          field,
+        ]),
+        parameters,
+        "a column of the action's table",
+      );
 }
 
 export function isActionParameters<TAction extends MockedActionDefinition>(

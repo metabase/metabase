@@ -1,59 +1,33 @@
-import { match } from "ts-pattern";
 import { t } from "ttag";
 import _ from "underscore";
 
 import type {
   HttpActionListItemType,
   HttpActionParameter,
+  HttpActionProviderListItems,
+  HttpActionProviderParameter,
   HttpActionScalarParameter,
-  HttpParameterListValue,
 } from "metabase-types/api";
 
-import { isListItemOfType } from "../../utils";
-
-export type HttpActionParameterType = HttpActionParameter["type"];
-
-type HttpActionLimitFields = {
-  min?: number;
-  max?: number;
-  max_length?: number;
-  values?: string[];
-};
-
-/** Every field the items of a list of any item type can have. */
-type HttpActionListItemFields = HttpActionLimitFields & {
-  type: HttpActionListItemType;
-};
+import { isValueOfType } from "../../utils";
+import type { HttpParameterType } from "../HttpParameterInputs";
 
 /** Every field a parameter of any type can have. */
-export type HttpActionParameterFields = HttpActionLimitFields & {
+export type HttpActionParameterFields = Omit<
+  HttpActionProviderParameter,
+  "items"
+> & {
   slug: string;
-  type: HttpActionParameterType;
-  name?: string;
-  description?: string | null;
-  required?: boolean;
-  hidden?: boolean;
-  default?: string | number | boolean | HttpParameterListValue;
+  type: HttpParameterType;
   /** Changes to a list's items, merged into its items as `changes` are into the parameter. */
-  items?: Partial<HttpActionListItemFields>;
-  min_items?: number;
-  max_items?: number;
+  items?: HttpActionProviderListItems & { type?: HttpActionListItemType };
 };
-
-const LIST_ITEM_TYPES: readonly HttpActionListItemType[] = [
-  "string",
-  "integer",
-  "number",
-  "date",
-  "datetime",
-  "enum",
-];
 
 /**
  * The keys a parameter of each type has besides those of every parameter, its default and a list's items, which have
  * the keys of their own type.
  */
-const TYPE_KEYS: Record<HttpActionParameterType, readonly string[]> = {
+const TYPE_KEYS: Record<HttpParameterType, readonly string[]> = {
   string: ["max_length"],
   integer: ["min", "max"],
   number: ["min", "max"],
@@ -95,8 +69,9 @@ export function updateHttpActionParameter(
     items !== undefined
       ? Array.isArray(value) &&
         (isItemTypeKept ||
-          value.every((item) => isListItemOfType(item, items.type)))
-      : isScalarOfType(value, fields.type);
+          value.every((item) => isValueOfType(item, items.type)))
+      : // NaN stands for text that isn't a number yet, which the errors refuse, so it stays where a number would
+        isValueOfType(Number.isNaN(value) ? 0 : value, fields.type);
   // the table keeps exactly the keys of `fields.type`, which TypeScript can't follow through a lookup
   return {
     ...pickTypeKeys(fields, SHARED_KEYS),
@@ -106,7 +81,7 @@ export function updateHttpActionParameter(
 }
 
 /** Its type and the defined fields of `fields` that the type has, and `sharedKeys`; an enum always has values. */
-function pickTypeKeys<T extends { type: HttpActionParameterType }>(
+function pickTypeKeys<T extends { type: HttpParameterType }>(
   fields: T,
   sharedKeys: readonly string[] = [],
 ) {
@@ -122,25 +97,6 @@ function pickTypeKeys<T extends { type: HttpActionParameterType }>(
   };
 }
 
-/** Whether `value` is a default of a scalar of `type`. NaN stands for text that isn't a number yet, which the errors refuse. */
-function isScalarOfType(
-  value: HttpActionParameterFields["default"],
-  type: HttpActionParameterType,
-): boolean {
-  return match(type)
-    .with("string", "date", "datetime", "enum", () => typeof value === "string")
-    .with(
-      "integer",
-      () =>
-        typeof value === "number" &&
-        (Number.isInteger(value) || Number.isNaN(value)),
-    )
-    .with("number", () => typeof value === "number")
-    .with("boolean", () => typeof value === "boolean")
-    .with("list", () => false)
-    .exhaustive();
-}
-
 /** The item type of a list of what a parameter of `type` holds. There are no boolean items, so a boolean's is text. */
 function getListItemType(
   type: HttpActionScalarParameter["type"],
@@ -149,7 +105,7 @@ function getListItemType(
 }
 
 export function getParameterTypeOptions(): {
-  value: HttpActionParameterType;
+  value: HttpParameterType;
   label: string;
 }[] {
   return [
@@ -164,17 +120,14 @@ export function getParameterTypeOptions(): {
   ];
 }
 
-export function getListItemTypeOptions(): {
-  value: HttpActionListItemType;
-  label: string;
-}[] {
-  return LIST_ITEM_TYPES.map((value) => ({
-    value,
-    label: getParameterTypeLabel(value),
-  }));
+export function getListItemTypeOptions() {
+  return getParameterTypeOptions().filter(
+    (option): option is { value: HttpActionListItemType; label: string } =>
+      option.value !== "boolean" && option.value !== "list",
+  );
 }
 
-export function getParameterTypeLabel(type: HttpActionParameterType): string {
+export function getParameterTypeLabel(type: HttpParameterType): string {
   return (
     getParameterTypeOptions().find((option) => option.value === type)?.label ??
     type

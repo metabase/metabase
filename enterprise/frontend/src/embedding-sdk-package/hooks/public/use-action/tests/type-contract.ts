@@ -5,6 +5,9 @@
 // These fixtures never run.
 // --------
 
+// eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- the test fixtures the specs share
+import { TAG_ISSUES } from "embedding-sdk-bundle/test/mocks/http-action";
+
 import { useAction, useDataAppAction } from "../use-action";
 
 // The data app schema's entry for an HTTP action, as the schema generator writes it.
@@ -93,24 +96,6 @@ function SdkTypeContract() {
   // @ts-expect-error only a data app runs an HTTP action
   return useAction(EVERY_TYPE);
 }
-
-const TAG_ISSUES = {
-  type: "http-action",
-  entityId: "tagIssues000000000001",
-  name: "tagIssues",
-  parameters: {
-    ids: {
-      type: "list",
-      items: { type: "integer", jsType: "number" },
-      required: true,
-    },
-    kinds: {
-      type: "list",
-      items: { type: "enum", jsType: "string", values: ["bug", "task"] },
-    },
-  },
-  result: {},
-} as const;
 
 function ListTypeContract() {
   const { execute } = useDataAppAction(TAG_ISSUES);

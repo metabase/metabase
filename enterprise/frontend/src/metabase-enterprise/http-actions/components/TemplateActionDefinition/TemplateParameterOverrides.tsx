@@ -1,7 +1,6 @@
 import { useField } from "formik";
 import { c, t } from "ttag";
 
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import {
   Button,
   Card,
@@ -22,6 +21,7 @@ import type {
 import { SHORT_INPUT_WIDTH } from "../../utils";
 import {
   ErrorList,
+  FormSection,
   useFormReadOnly,
   useHttpActionField,
 } from "../HttpActionForm";
@@ -35,7 +35,7 @@ import { getParameterTypeLabel } from "../HttpParametersEditor";
 import {
   PARAMETERS_KEY,
   compact,
-  getDefaultPlaceholder,
+  formatTemplateSetting,
   getLimitPlaceholders,
   getTemplateHints,
   narrowParameter,
@@ -62,10 +62,8 @@ export function TemplateParameterOverrides({
   parameters: HttpActionParameter[];
 }) {
   return (
-    <TitleSection
+    <FormSection
       label={t`Parameters`}
-      withCard={false}
-      asRegion
       description={t`What the app sends when it runs the action. The action can only narrow the template's parameters: tighten a limit, keep some of the values, require one, or hide one with a default, which fixes its value.`}
     >
       {parameters.length > 0 ? (
@@ -81,7 +79,7 @@ export function TemplateParameterOverrides({
         prefix={PARAMETERS_KEY}
         except={parameters.map(({ slug }) => `${PARAMETERS_KEY}.${slug}`)}
       />
-    </TitleSection>
+    </FormSection>
   );
 }
 
@@ -138,7 +136,11 @@ function ParameterOverride({ parameter }: { parameter: HttpActionParameter }) {
             parameter={narrowParameter(parameter, override)}
             label={t`Default`}
             description={hints.default}
-            placeholder={getDefaultPlaceholder(parameter.default)}
+            placeholder={
+              parameter.default === undefined
+                ? t`No default`
+                : formatTemplateSetting("default", parameter.default)
+            }
             isInline
             // a template's empty list default already means what the checkbox would set
             withEmptyListCheckbox={

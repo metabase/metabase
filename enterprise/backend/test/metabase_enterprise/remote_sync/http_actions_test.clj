@@ -2,12 +2,10 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
    [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
    [metabase.lib.core :as lib]
-   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -17,16 +15,11 @@
   "The path of the file of the HTTP action of [[actions-rest.tu/request-discount-yaml]]."
   "actions/requestdiscount.yaml")
 
-(defn- create-action!
-  "Creates the HTTP action of [[actions-rest.tu/request-discount-yaml]], returning its id."
-  []
-  (:id (first (serialization/load :model/Action [(actions-rest.tu/request-discount-entity)]))))
-
 (deftest remote-sync-change-list-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-model-cleanup [:model/Action]
-        (let [id (create-action!)]
+        (let [id (:id (actions-rest.tu/load-request-discount!))]
           (testing "a new HTTP action is a change"
             (is (=? [{:status "create"}]
                     (filter (comp #{[:model/Action "2cfpNUk0Pb5sItOz4jVAg"]} :key)
@@ -42,7 +35,7 @@
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-model-cleanup [:model/Action]
-        (let [id            (create-action!)
+        (let [id            (:id (actions-rest.tu/load-request-discount!))
               {v1 :version} (remote-sync.tu/push! url nil)]
           (testing "a push writes the HTTP action to its file"
             (is (contains? (remote-sync.tu/files! url "main") path)))
@@ -62,7 +55,7 @@
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-model-cleanup [:model/Action]
-        (let [id            (create-action!)
+        (let [id            (:id (actions-rest.tu/load-request-discount!))
               {v1 :version} (remote-sync.tu/push! url nil)]
           (remote-sync.tu/commit! url "main" {path nil})
           (testing "a pull of a branch that removed an HTTP action's file deletes the action, as another instance does"
@@ -138,18 +131,6 @@
         (comp (filter (comp #{"action"} :model)) (map (juxt :name :sync_status)))
         (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty"))))
 
-(defn- do-with-listing-app!
-  "Calls `f` with a data app that lists `actions` and that Rasta can open."
-  [actions f]
-  (mt/with-temp [:model/Collection                 {coll :id}     {:namespace :data-apps}
-                 :model/DataApp                    app            {:resource_collection_id coll}
-                 :model/PermissionsGroup           {group-id :id} {}
-                 :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :rasta)}]
-    (t2/insert! :model/DataAppAllowedAction (for [{:keys [entity_id]} actions]
-                                              {:data_app_id (:id app) :action_entity_id entity_id}))
-    (group-access/add-groups! app [group-id])
-    (f app)))
-
 (defn- read-through-app!
   "Rasta's read of `action` through the data `app`, as a read hook calls it."
   [app action]
@@ -168,7 +149,7 @@
            (testing "importing HTTP action files in another layout than the export's leaves nothing to push"
              (is (= #{} (dirty-actions))))
            (let [actions (t2/select :model/Action :entity_id [:in ["linearTeamsActionId00" "linearIssuesAction000"]])]
-             (do-with-listing-app!
+             (data-apps.tu/do-with-app-listing!
               actions
               (fn [app]
                 (testing "running them through a data app, which stores their results, changes neither"

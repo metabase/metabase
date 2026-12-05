@@ -367,7 +367,7 @@ describe("scenarios > data studio > HTTP actions", () => {
     cy.findByRole("row", { name: /requestDiscount/ }).click();
     cy.findByRole("tab", { name: "Used by" }).click();
     cy.findByTestId("http-action-used-by")
-      .findByRole("link", { name: APP_NAME })
+      .findByRole("listitem", { name: APP_NAME })
       .click();
     cy.findByRole("tab", { name: "Actions" }).click();
     cy.findByTestId("data-app-actions")
@@ -403,7 +403,7 @@ describe("scenarios > data studio > HTTP actions", () => {
     );
     cy.findByRole("tab", { name: "Used by" }).click();
     cy.findByTestId("http-action-used-by")
-      .findByRole("link", { name: APP_NAME })
+      .findByRole("listitem", { name: APP_NAME })
       .click();
     cy.findByRole("tab", { name: "Actions" }).click();
     cy.findByTestId("data-app-actions")
