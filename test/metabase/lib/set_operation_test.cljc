@@ -94,7 +94,8 @@
                       :filter        #(lib/filter        set-operation-query (lib/= venues-col 1))
                       :order-by      #(lib/order-by      set-operation-query venues-col)
                       :limit         #(lib/limit         set-operation-query 10)
-                      :append-stage  #(lib/append-stage  set-operation-query)}]
+                      :append-stage  #(lib/append-stage  set-operation-query)
+                      :join-clause   #(lib/join-clause   set-operation-query [(lib/= venues-col 1)])}]
         (testing op
           (is (thrown-with-msg? #?(:clj Exception :cljs js/Error) #"(?i)wrap"
                                 (f))))))))
