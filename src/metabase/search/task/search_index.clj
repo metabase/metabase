@@ -4,7 +4,6 @@
    [clojurewerkz.quartzite.schedule.simple :as simple]
    [clojurewerkz.quartzite.triggers :as triggers]
    [metabase.app-db.cluster-lock :as cluster-lock]
-   [metabase.app-db.core :as mdb]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as ingestion]
@@ -33,14 +32,17 @@
 ;; We define the job bodies outside the defrecord, so that we can redefine them live from the REPL
 
 (defn- do-with-index-lock [thunk]
-  (if (= :mysql (mdb/db-type))
-    ;; MySQL index DDL commits implicitly, so keep the cluster lock on a separate connection.
-    ;; A rebuild then holds three app DB connections at once: the lock's, the transaction that streams source rows, and
-    ;; the one that writes batches. With a pool smaller than that, the rebuild times out waiting for a connection.
-    (cluster-lock/with-detached-cluster-lock {:lock cluster-lock-name}
-      (thunk))
-    (cluster-lock/with-cluster-lock cluster-lock-name
-      (thunk))))
+  ;; Keep the cluster lock on a separate connection, so the rebuild's writes commit as they go rather than waiting in
+  ;; the lock's transaction:
+  ;; - MySQL index DDL commits implicitly, which would end that transaction and release the lock.
+  ;; - On Postgres, `search_index_metadata` rows and DDL left uncommitted there block any other index writer that
+  ;;   holds the index slot lock, while the rebuild waits for that slot lock. Neither the JVM nor Postgres sees that
+  ;;   deadlock.
+  ;; On Postgres and MySQL a rebuild then holds three app DB connections at once: the lock's, the transaction that
+  ;; streams source rows, and the one that writes batches. With a pool smaller than that, the rebuild times out waiting
+  ;; for a connection.
+  (cluster-lock/with-detached-cluster-lock {:lock cluster-lock-name}
+    (thunk)))
 
 (defn init!
   "Create a new index, if necessary"
