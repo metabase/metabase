@@ -98,6 +98,86 @@ describe("route-guards", () => {
     });
   });
 
+  describe("redirect-after-login flow for a long target (metabase#85431)", () => {
+    const LONG_TARGET = `/question#${"a".repeat(3000)}`;
+
+    interface SetupOpts {
+      isLoggedIn: boolean;
+      initialRoute: string;
+    }
+
+    const setup = ({ isLoggedIn, initialRoute }: SetupOpts) =>
+      renderWithProviders(
+        <>
+          <Route element={<IsAuthenticated />}>
+            <Route path="/question" element={<Protected />} />
+          </Route>
+          <Route element={<IsNotAuthenticated />}>
+            <Route path="/auth/login" element={<LoginPage />} />
+          </Route>
+          <Route path="/" element={<Home />} />
+        </>,
+        {
+          storeInitialState: createMockState({
+            currentUser: isLoggedIn ? createMockUser() : undefined,
+            auth: { loginPending: false, redirect: true },
+            settings: createMockSettingsState({ "has-user-setup": true }),
+          }),
+          withRouter: true,
+          initialRoute,
+        },
+      );
+
+    afterEach(() => {
+      window.sessionStorage.clear();
+    });
+
+    const bounceToLogin = async () => {
+      const { router, unmount } = setup({
+        isLoggedIn: false,
+        initialRoute: LONG_TARGET,
+      });
+      await waitFor(() => {
+        expect(router?.location.pathname).toBe("/auth/login");
+      });
+      const loginSearch = router?.location.search;
+      unmount();
+      return loginSearch;
+    };
+
+    it("keeps the target out of the login URL and returns to it after login", async () => {
+      expect(await bounceToLogin()).toBe("");
+
+      const { router } = setup({
+        isLoggedIn: true,
+        initialRoute: "/auth/login",
+      });
+
+      expect(await screen.findByText("protected")).toBeInTheDocument();
+      expect(`${router?.location.pathname}${router?.location.hash}`).toBe(
+        LONG_TARGET,
+      );
+    });
+
+    it("sends a later login home once the target has been used", async () => {
+      await bounceToLogin();
+      const { unmount } = setup({
+        isLoggedIn: true,
+        initialRoute: "/auth/login",
+      });
+      expect(await screen.findByText("protected")).toBeInTheDocument();
+      unmount();
+
+      const { router } = setup({
+        isLoggedIn: true,
+        initialRoute: "/auth/login",
+      });
+
+      expect(await screen.findByText("home")).toBeInTheDocument();
+      expect(router?.location.pathname).toBe("/");
+    });
+  });
+
   describe("IsAdmin", () => {
     it("redirects a non-admin user to /unauthorized", async () => {
       const state = createMockState({

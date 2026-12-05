@@ -9,3 +9,4 @@ export {
   UserIsAuthenticated,
 } from "./auth-guards";
 export { createGuard, createRedirectGuard } from "./create-guard";
+export { getSsoRedirectUrl } from "./redirect-target";
