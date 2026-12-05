@@ -242,13 +242,15 @@
   [{:type "empty" :name "one person from Google" :sql "SELECT * FROM {{output}} WHERE result <> 1"}])
 
 (defn measure-on
-  "Measure attributes for a measure named `measure-name` on the table `table-id`, counting every row."
-  [table-id measure-name]
-  (let [mp (mt/metadata-provider)]
-    (saveable-measure
-     {:name       measure-name
-      :definition (-> (lib/query mp (lib.metadata/table mp table-id))
-                      (lib/aggregate (lib/count)))})))
+  "Measure attributes for a measure named `measure-name` on the table `table-id`. The measure aggregates every row
+  with `aggregation`, a count by default."
+  ([table-id measure-name]
+   (measure-on table-id measure-name (lib/count)))
+  ([table-id measure-name aggregation]
+   (let [mp (mt/metadata-provider)]
+     (saveable-measure
+      {:name       measure-name
+       :definition (lib/aggregate (lib/query mp (lib.metadata/table mp table-id)) aggregation)}))))
 
 (defn empty-definition!
   "Stores an empty definition on the row `id` of `model`, a Segment or a Measure, which the model refuses to save but

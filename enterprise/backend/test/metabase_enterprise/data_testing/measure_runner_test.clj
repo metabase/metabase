@@ -33,10 +33,7 @@
 (defn- measure
   "Measure attributes for `aggregation` over the orders table."
   [aggregation]
-  (let [mp (mt/metadata-provider)]
-    (data-testing.test-util/saveable-measure
-     {:name       "Revenue"
-      :definition (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :orders))) aggregation)})))
+  (data-testing.test-util/measure-on (mt/id :orders) "Revenue" aggregation))
 
 (defn- run-measure-test!
   "Save a Measure with the attributes `measure` and a MeasureTest of it with `inputs` and `expectations`, and run the

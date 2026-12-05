@@ -30,7 +30,7 @@
 (defn- orders-measure
   "Measure attributes for a measure named `measure-name` of `aggregation` over the orders table."
   [measure-name aggregation]
-  (data-testing.test-util/saveable-measure {:name measure-name :definition (lib/aggregate (orders-query) aggregation)}))
+  (data-testing.test-util/measure-on (mt/id :orders) measure-name aggregation))
 
 (defn- selected-columns
   "The column aliases the compiled SQL of `plan` selects."
