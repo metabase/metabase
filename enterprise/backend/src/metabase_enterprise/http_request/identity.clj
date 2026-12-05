@@ -30,11 +30,11 @@
   (ex-info message {:status-code 400 :error-code "not-configured"}))
 
 (defn- no-jwt-message []
-  (tru "Sending the user''s identity requires JWT authentication, which this instance doesn''t have."))
+  (tru "Sending the user''s identity requires JWT SSO, which isn''t available on your plan."))
 
 (defn- shared-secret-error []
   (when (str/blank? (sso-settings/jwt-shared-secret))
-    (tru "Sending the user''s identity requires the JWT shared secret, which isn''t set.")))
+    (tru "Sending the user''s identity requires the JWT SSO secret, which isn''t set.")))
 
 (defn- check-origin
   "Throws a 400 `not-configured` unless `request-origin` is among `http-request-identity-allowed-origins`."
@@ -85,13 +85,15 @@
      "exp"    (+ now ttl-seconds)})
    identity-token/marker-claim))
 
-(mu/defn sign-identity :- :string
-  "A JWT for the `X-Metabase-Identity` header of a request: who `user` is, bound to the request's method, URL and
-  origin, the data app and action that send it, and the request id, valid for 60 seconds and signed with the JWT SSO
-  shared secret. It carries a marker claim that JWT login refuses, since the same secret verifies logins.
+(mu/defn sign-identity :- [:map {:closed true}
+                           [:token  :string]
+                           [:claims [:map-of :string :any]]]
+  "The JWT for the `X-Metabase-Identity` header of a request, as `:token`: who `user` is, bound to the request's method,
+  URL and origin, app, action and id, valid for 60 seconds, signed with the JWT SSO shared secret and marked so JWT
+  login refuses it. `:claims` are its claims but `jti`, `iat` and `exp`, which are new on each call.
 
-  Throws a 400 `not-configured` without JWT authentication, when the shared secret isn't set, or when the URL's origin
-  isn't among `http-request-identity-allowed-origins`."
+  Throws a 400 `not-configured` without JWT SSO, without its shared secret, or for an origin not among
+  `http-request-identity-allowed-origins`."
   [{:keys [user url] :as identity-request} :- ::http-request.schema/identity-request]
   (when-not (premium-features/has-feature? :sso-jwt)
     (throw (not-configured (no-jwt-message))))
@@ -101,14 +103,13 @@
     (check-origin request-origin)
     ;; string keys throughout, and the request's claims last, so an attribute setting named like one of them (`aud`)
     ;; is replaced rather than sent twice
-    (jwt/sign (merge (user-claims user) (request-claims identity-request request-origin (buddy-util/now)))
-              (sso-settings/jwt-shared-secret)
-              {:alg :hs256})))
+    (let [claims (merge (user-claims user) (request-claims identity-request request-origin (buddy-util/now)))]
+      {:token  (jwt/sign claims (sso-settings/jwt-shared-secret) {:alg :hs256})
+       :claims (dissoc claims "jti" "iat" "exp")})))
 
 (mu/defn identity-setup-errors :- [:sequential :string]
-  "What keeps this instance from signing a user's identity for any request, as [[sign-identity]] would say it: no JWT
-  authentication, no JWT shared secret, or no origin allowed to receive identity. Empty when nothing does; whether a
-  request's own origin is allowed is for [[sign-identity]] to check."
+  "What keeps this instance from signing any user's identity, in [[sign-identity]]'s words: no JWT SSO, no shared
+  secret, or no origin allowed to receive it. A request's own origin is for [[sign-identity]] to check."
   []
   (if-not (premium-features/has-feature? :sso-jwt)
     [(no-jwt-message)]
@@ -116,5 +117,4 @@
           (remove nil?)
           [(shared-secret-error)
            (when (empty? (http-request.settings/http-request-identity-allowed-origins))
-             (tru "No origin is allowed to receive the user''s identity: add one to {0}."
-                  "http-request-identity-allowed-origins"))])))
+             (tru "No origin is allowed to receive the user''s identity: add one to Origins that receive the identity, on the Secrets tab."))])))

@@ -90,8 +90,8 @@
   (check-enabled)
   (check-grant opts)
   (try
-    (let [{:keys [definition]}         (resolve/resolve-action action)
-          {:keys [parameters request]} definition
+    (let [{:keys [definition env-defaults]} (resolve/resolve-action action)
+          {:keys [parameters request]}      definition
           values     (parameter/request-values parameters request-parameters (http-request/path-parameter-names request))
           user       (current-user)
           id         (request-id (:id user) (when (= :data-app http-grant) client-request-id))
@@ -112,7 +112,7 @@
                        (call! {:definition      definition
                                :ctx             {:params  values
                                                  :user    (update-keys user u/qualified-name)
-                                                 :env     (http-request/env-values (:env names))
+                                                 :env     (merge env-defaults (http-request/env-values (:env names)))
                                                  :secrets (update-vals secrets :value)
                                                  :request {"id" id}
                                                  :app     {"slug" (:slug data-app) "entity_id" (:entity_id data-app)}

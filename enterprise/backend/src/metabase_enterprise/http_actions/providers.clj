@@ -1,6 +1,6 @@
 (ns metabase-enterprise.http-actions.providers
   "The providers of the templates that actions of type `http_action_provider` use, which Metabase ships in
-  `enterprise/backend/src/metabase_enterprise/http_actions/providers/<id>.yaml`. [[metabase-enterprise.http-actions.impl/provider-errors]] checks them in a unit
+  `enterprise/backend/src/metabase_enterprise/http_actions/providers/<id>.yaml`. [[metabase-enterprise.http-actions.definition/provider-errors]] checks them in a unit
   test, so that a broken one fails CI rather than an instance."
   (:require
    [clojure.string :as str]

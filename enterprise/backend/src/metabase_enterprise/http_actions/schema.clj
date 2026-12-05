@@ -33,6 +33,11 @@
    "datetime" {:mb :date/single :value :string}
    "enum"     {:mb :string/=    :value :string  :limits {:values [:sequential {:min 1} :string]} :required #{:values}}})
 
+(defn limit-keys
+  "The limits a parameter of `type-name` takes."
+  [type-name]
+  (set (keys (:limits (parameter-types type-name)))))
+
 (defn- limit-entries
   "The map entries of the limits of `type`, a row of [[parameter-types]]: the required ones, or the others."
   [{:keys [limits required]} required?]

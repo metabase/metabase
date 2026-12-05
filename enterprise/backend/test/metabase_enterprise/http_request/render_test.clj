@@ -362,3 +362,33 @@
             may hold"
     (is (= {[:url] "The scheme and host of the URL must be literal or come from variables."}
            (render/request-template-errors {:method "POST" :url "https://{{params.h}}/x"})))))
+
+(deftest ^:parallel config-value-check-test
+  (doseq [[value expected] [["plain"            {:text "plain"}]
+                            ["a }} b ]]"        {:error "A config value can only hold text and {{env.*}} placeholders."}]
+                            ["{{env.k}}"        {:template true}]
+                            ["x{{env.k}}y"      {:template true}]
+                            ["{{params.p}}"     {:error "A config value can only hold text and {{env.*}} placeholders."}]
+                            ["[[a {{env.k}}]]"  {:error "A config value can only hold text and {{env.*}} placeholders."}]
+                            ["{{x}}"            {:error "Unknown placeholder {{x}}."}]]]
+    (testing value
+      (is (= expected (render/config-value-check value)))))
+  (testing "a value that doesn't parse"
+    (is (=? {:error #"Invalid template .*"} (render/config-value-check "a {{b")))))
+
+(defn- filled-text
+  "The text body template `content` with the config values `config` filled in, as template text."
+  [content config]
+  (get-in (render/fill-config {:method "POST" :url "https://h/x" :body {:type "text" :content content}} config {})
+          [:body :content]))
+
+(deftest ^:parallel fill-config-block-of-config-values-test
+  (testing "a block whose only placeholders are config ones is written as its text once they are set, since a block
+            needs a placeholder"
+    (is (= "https://h/x?l=a%20b"
+           (:url (render/fill-config {:method "GET" :url "https://h/x[[?l={{config.l}}]]"} {"l" "a b"} {}))))
+    (is (= "a=X[[&b={{params.b}}]]" (filled-text "[[a={{config.x}}[[&b={{params.b}}]]]]" {"x" "X"})))
+    (testing "a block that keeps another placeholder stays a block"
+      (is (= "[[X{{params.p}}]]" (filled-text "[[{{config.x}}{{params.p}}]]" {"x" "X"})))))
+  (testing "it is left out when one of them isn't set, as rendering leaves out a block"
+    (is (= "https://h/x" (:url (render/fill-config {:method "GET" :url "https://h/x[[?l={{config.l}}]]"} {} {}))))))
