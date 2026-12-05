@@ -1157,30 +1157,28 @@
   (doseq [batch (partition-all mdb/create-partition-size (sort entity-ids))]
     (t2/query (upsert-stale-query (mdb/db-type) :model/RemoteSyncObject (name model) {} batch))))
 
-(mu/defn- pending-remote-sync-objects :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `limit` RemoteSyncObjects of the rows of `model` that remote sync syncs, that the job has not given up on and
-  that count a write and were exported by `current-version`, for `:written`, count a write and were exported by another
-  version or never, for `:written-outdated`, or count none and were exported by another version or never, for
-  `:outdated`, each with its `stale` count."
-  [model           :- :keyword
-   pending         :- [:enum :written :written-outdated :outdated]
-   current-version :- :string
+(mu/defn pending-remote-sync-objects :- [:sequential [:map {:closed true}
+                                                      [:entity_type :keyword]
+                                                      [:entity_id   ms/PositiveInt]
+                                                      [:stale       ms/IntGreaterThanOrEqualToZero]]]
+  "Up to `limit` RemoteSyncObjects of any model that the job has not given up on and that count a write or were
+  exported by another version than `current-version` or never, with their `stale` count, those that count a write and
+  were exported by `current-version` first and those that count none last."
+  [current-version :- :string
    limit           :- ms/PositiveInt]
-  (let [pk          (u/qualified-key :entity (first (t2/primary-keys model)))
-        not-current [:or [:= :se.version nil] [:< :se.version current-version] [:> :se.version current-version]]]
-    (mapv #(select-keys % [:entity_id :stale])
-          (t2/select [:model/RemoteSyncObject :se.entity_id :se.stale]
-                     {:from  [[(t2/table-name :model/RemoteSyncObject) :se]]
-                      :join  [[(t2/table-name model) :entity] [:= pk :se.entity_id]]
-                      :where [:and
-                              [:= :se.entity_type (name model)]
-                              [:= :se.terminal false]
-                              (case pending
-                                :written          [:and [:> :se.stale 0] [:= :se.version current-version]]
-                                :written-outdated [:and [:> :se.stale 0] not-current]
-                                :outdated         [:and [:= :se.stale 0] not-current])
-                              (remote-sync/synced-filter-clause model :entity nil)]
-                      :limit limit}))))
+  (t2/select [:model/RemoteSyncObject :entity_type :entity_id :stale]
+             {:where    [:and
+                         [:= :terminal false]
+                         [:or
+                          [:> :stale 0]
+                          [:= :version nil]
+                          [:< :version current-version]
+                          [:> :version current-version]]]
+              :order-by [[[:case
+                           [:and [:> :stale 0] [:= :version current-version]] [:inline 0]
+                           [:> :stale 0]                                      [:inline 1]
+                           :else                                              [:inline 2]]]]
+              :limit    limit}))
 
 (mu/defn- synced-ids-without-remote-sync-object :- [:sequential ms/PositiveInt]
   "Up to `batch-size` ids of the rows of `model` that remote sync syncs and that have no RemoteSyncObject."
@@ -1199,29 +1197,15 @@
                                                         [:= :se.entity_id pk]]}]]]
                             :limit    batch-size}))))
 
-(mu/defn take-pending-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
-  "The `{:entity_id :stale}` of up to `batch-size` synced rows of `model` that the job has not given up on and whose
-  RemoteSyncObject is missing, counts a write, or was exported by another version than `current-version`, those
-  exported by `current-version` first, after inserting each missing RemoteSyncObject with one write counted."
-  [model           :- :keyword
-   batch-size      :- ms/PositiveInt
-   current-version :- :string]
-  (let [written          (pending-remote-sync-objects model :written current-version batch-size)
-        written-outdated (when (< (count written) batch-size)
-                           (pending-remote-sync-objects model :written-outdated current-version
-                                                        (- batch-size (count written))))
-        taken            (+ (count written) (count written-outdated))
-        outdated         (when (< taken batch-size)
-                           (pending-remote-sync-objects model :outdated current-version (- batch-size taken)))
-        taken            (+ taken (count outdated))
-        missing          (when (< taken batch-size)
-                           (set (synced-ids-without-remote-sync-object model (- batch-size taken))))]
+(mu/defn take-missing-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
+  "The `{:entity_id :stale}` of up to `batch-size` synced rows of `model` without a RemoteSyncObject, after inserting
+  each one's RemoteSyncObject with one write counted."
+  [model      :- :keyword
+   batch-size :- ms/PositiveInt]
+  (let [missing (synced-ids-without-remote-sync-object model batch-size)]
     (when (seq missing)
-      (upsert-remote-sync-objects-stale! model missing))
-    (-> written
-        (into written-outdated)
-        (into outdated)
-        (into (map (fn [id] {:entity_id id :stale 1})) missing))))
+      (upsert-remote-sync-objects-stale! model (set missing)))
+    (mapv (fn [id] {:entity_id id :stale 1}) missing)))
 
 (def ^:private remote-sync-object-store-partition-size
   "How many exported entities one update stores at most, few since one YAML can take megabytes."
@@ -1318,7 +1302,7 @@
   (let [pk (first (t2/primary-keys model))]
     (mdb/select-batched #(t2/select-fn-vec pk [model pk] column [:in %]) ids)))
 
-(mu/defn- synced-remote-sync-object-ids :- [:set ms/PositiveInt]
+(mu/defn synced-remote-sync-object-ids :- [:set ms/PositiveInt]
   "Those of `ids` whose rows of `model` remote sync syncs."
   [model :- :keyword
    ids   :- [:set ms/PositiveInt]]

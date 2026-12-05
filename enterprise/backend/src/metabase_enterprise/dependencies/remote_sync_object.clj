@@ -71,12 +71,24 @@
           (catch Exception e
             (record-failure! model id e)))))))
 
+(defn- take-statuses!
+  "Up to `batch-size` of the rows of `model` among `pending` that remote sync syncs, then of those without a
+  RemoteSyncObject, each with the `stale` count the job clears afterwards."
+  [model pending batch-size]
+  (let [synced   (if (seq pending)
+                   (dependencies.db/synced-remote-sync-object-ids model (into #{} (map :entity_id) pending))
+                   #{})
+        statuses (into [] (comp (filter (comp synced :entity_id)) (take batch-size)) pending)]
+    (cond-> statuses
+      (< (count statuses) batch-size)
+      (into (models.remote-sync-object/take-missing-remote-sync-objects! model (- batch-size (count statuses)))))))
+
 (defn- export-model!
-  "Export up to `batch-size` pending rows of `model`, after deleting the RemoteSyncObjects of the rows it no longer
-  syncs, returning how many it took."
-  [model batch-size]
+  "Export up to `batch-size` rows of `model`, those among `pending` first, after deleting the RemoteSyncObjects of the
+  rows it no longer syncs, returning how many it took."
+  [model pending batch-size]
   (let [unsynced (dependencies.db/unsynced-remote-sync-object-ids model batch-size)
-        statuses (models.remote-sync-object/take-pending-remote-sync-objects! model batch-size)]
+        statuses (take-statuses! model pending batch-size)]
     (when (seq unsynced)
       (models.remote-sync-object/delete-remote-sync-objects! model unsynced))
     (when (seq statuses)
@@ -98,12 +110,14 @@
   [batch-size :- ms/PositiveInt]
   (let [models (remote-sync/exported-models)]
     (models.remote-sync-object/delete-unexported-remote-sync-objects! models)
-    (reduce (fn [taken model]
-              (if (< taken batch-size)
-                (+ taken (export-model! model (- batch-size taken)))
-                (reduced taken)))
-            0
-            models)))
+    (let [pending (group-by :entity_type (dependencies.db/pending-remote-sync-objects
+                                          models.remote-sync-object/current-version batch-size))]
+      (reduce (fn [taken model]
+                (if (< taken batch-size)
+                  (+ taken (export-model! model (get pending model) (- batch-size taken)))
+                  (reduced taken)))
+              0
+              models))))
 
 (defn- decode-paths
   "The map by path the JSON `json` of a RemoteSyncObject holds, empty for nil."

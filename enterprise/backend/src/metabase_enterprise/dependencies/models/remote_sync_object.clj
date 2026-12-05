@@ -35,12 +35,12 @@
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
-(mu/defn take-pending-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `batch-size` rows of `model` that remote sync syncs whose RemoteSyncObject is missing, counts a write or was
-  exported by another version, outdated ones last, with the `stale` count the job clears afterwards."
+(mu/defn take-missing-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` rows of `model` that remote sync syncs and that have no RemoteSyncObject, inserting each one's,
+  with the `stale` count the job clears afterwards."
   [model      :- :keyword
    batch-size :- ms/PositiveInt]
-  (dependencies.db/take-pending-remote-sync-objects! model batch-size current-version))
+  (dependencies.db/take-missing-remote-sync-objects! model batch-size))
 
 (mu/defn store-remote-sync-objects!
   "Store what the job exported of the rows of `model`, `id->columns`, clearing the `stale` count `id->stale` gives each
