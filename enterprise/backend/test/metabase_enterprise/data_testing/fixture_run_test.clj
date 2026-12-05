@@ -121,6 +121,24 @@
                 (is (= "passed" (:status (mt/user-http-request :crowberto :post 200
                                                                (str "ee/segment-test/" test-id "/run")))))))))))))
 
+(deftest measure-test-with-a-fixture-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (let [[{:keys [columns rows]}] (data-testing.test-util/google-segment-inputs-of-driver)
+            measure-expectations     data-testing.test-util/google-measure-expectations]
+        (mt/with-temp [:model/Measure     {measure-id :id}         (data-testing.test-util/from-google-measure)
+                       :model/TestFixture {fixture-eid :entity_id}
+                       {:name "google and twitter" :columns columns :fixture_rows rows}]
+          (mt/with-model-cleanup [:model/MeasureTest]
+            (let [{test-id :id} (mt/user-http-request :crowberto :post 200 "ee/measure-test"
+                                                      {:measure_id   measure-id
+                                                       :name         "Fixture test"
+                                                       :inputs       [(fixture-input fixture-eid)]
+                                                       :expectations measure-expectations})]
+              (testing "a measure test whose input names a fixture passes"
+                (is (= "passed" (:status (mt/user-http-request :crowberto :post 200
+                                                               (str "ee/measure-test/" test-id "/run")))))))))))))
+
 (deftest transform-test-with-a-fixture-test
   (mt/test-driver :postgres
     (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
