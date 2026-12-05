@@ -565,6 +565,41 @@
                 (m/find-first #(= (:name %) "CATEGORY")
                               (lib/returned-columns query))))))))
 
+(deftest ^:parallel model-edited-display-name-of-joined-column-test
+  (testing "Column pickers on a model show the model's edited display name of a joined column (#69327)"
+    (let [model-query     (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                              (lib/join (lib/join-clause (meta/table-metadata :products)
+                                                         [(lib/= (meta/field-metadata :orders :product-id)
+                                                                 (lib/with-join-alias (meta/field-metadata :products :id)
+                                                                                      "Products"))])))
+          result-metadata (mapv (fn [col]
+                                  (cond-> col
+                                    (= (:id col) (meta/id :products :title)) (assoc :display-name "Title")))
+                                (lib.metadata.result-metadata/returned-columns model-query))
+          mp              (lib.tu/mock-metadata-provider
+                           meta/metadata-provider
+                           {:cards [{:id 1, :type :model, :database-id (meta/id), :name "Model"
+                                     :dataset-query model-query, :result-metadata result-metadata}
+                                    {:id 2, :type :model, :database-id (meta/id), :name "Model without metadata"
+                                     :dataset-query model-query}]})
+          display-names   (fn [query cols field-id]
+                            (into []
+                                  (comp (filter #(= (:id %) field-id))
+                                        (map #(:display-name (lib/display-info query %))))
+                                  cols))
+          query           (lib/query mp (lib.metadata/card mp 1))]
+      (is (= ["Title"]
+             (display-names query (lib/filterable-columns query) (meta/id :products :title))))
+      (is (= ["Title"]
+             (display-names query (lib/breakoutable-columns query) (meta/id :products :title))))
+      (testing "joined columns the model did not rename keep the join alias"
+        (is (= ["Products → Category"]
+               (display-names query (lib/filterable-columns query) (meta/id :products :category)))))
+      (testing "a model without result metadata keeps the join alias"
+        (let [query (lib/query mp (lib.metadata/card mp 2))]
+          (is (= ["Products → Title"]
+                 (display-names query (lib/filterable-columns query) (meta/id :products :title)))))))))
+
 (deftest ^:parallel do-not-propagate-lib-expression-names-from-cards-test
   (testing "Columns coming from a source card should not propagate :lib/expression-name"
     (let [q1           (-> (lib/query meta/metadata-provider (meta/table-metadata :venues))
