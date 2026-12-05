@@ -344,10 +344,11 @@
                                      {:type "code_editor",
                                       :buffers [{:id "qb", :source {:language "sql", :database_id 2}, :cursor {:line 0, :column 0}}],
                                       :id "f4f07783-9276-403f-af5f-b9e7bd96fc88"}]}
-          content (last-user-content
-                   (messages/build-message-history
-                    context
-                    (memory/initialize [{:role :user :content "Fix my query"}] {})))]
+          content (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
+                    (last-user-content
+                     (messages/build-message-history
+                      context
+                      (memory/initialize [{:role :user :content "Fix my query"}] {}))))]
       (is (str/includes? content "SQL editor"))
       (is (str/includes? content "SELECT * FROM orders WHERE status = 'paid'"))
       (is (str/includes? content "public.orders"))
