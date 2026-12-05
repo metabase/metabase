@@ -75,28 +75,23 @@ function PushModalBody({ onTaskStarted, onClose }: PushModalBodyProps) {
   const {
     data: changes,
     error: changesError,
-    isFetching: isFetchingChanges,
+    isLoading: isLoadingChanges,
   } = useGetRemoteSyncChangesQuery(undefined, {
     refetchOnMountOrArgChange: true,
   });
   const {
     data: preflight,
     error: preflightError,
-    isFetching: isFetchingPreflight,
+    isLoading: isLoadingPreflight,
   } = useGetExportPreflightQuery(undefined, {
     refetchOnMountOrArgChange: true,
   });
   const [exportChanges] = useExportChangesMutation();
-  const isFetching = isFetchingChanges || isFetchingPreflight;
+  const isLoading = isLoadingChanges || isLoadingPreflight;
   const error = changesError ?? preflightError;
-  const isLoaded =
-    !isFetching &&
-    error === undefined &&
-    changes !== undefined &&
-    preflight !== undefined;
 
-  if (!isLoaded) {
-    return <DelayedLoadingAndErrorWrapper loading={isFetching} error={error} />;
+  if (isLoading || error != null || changes == null || preflight == null) {
+    return <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />;
   }
 
   const handleSubmit = async ({ message, strategy }: PushFormValues) => {
