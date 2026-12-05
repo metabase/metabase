@@ -5291,7 +5291,7 @@
           (is (thrown? Exception (t2/select :segment_test))))))))
 
 (deftest measure-test-table-test
-  (testing "lmkpae..rklp5n: measure_test holds the tests of a measure, with a nullable now and a worktree, and the rollback drops it with the revisions of its tests"
+  (testing "lmkpae..rklp5n: measure_test holds the tests of a measure, with a nullable now and a worktree, and the rollback drops it with the revisions, suite members and runs of its tests"
     (impl/test-migrations ["lmkpae" "rklp5n"] [migrate!]
       (let [user-id      (t2/insert-returning-pk! :core_user {:first_name    "Test"
                                                               :last_name     "Owner"
@@ -5356,7 +5356,23 @@
                                                                        :object    "{}"
                                                                        :timestamp [:now]}))
               measure-test-revision (revision "MeasureTest")
-              measure-revision      (revision "Measure")]
+              measure-revision      (revision "Measure")
+              suite-id              (t2/insert-returning-pk! :test_suite {:entity_id  (u/generate-nano-id)
+                                                                          :name       "Suite"
+                                                                          :creator_id user-id})
+              member                (fn [test-type position]
+                                      (t2/insert-returning-pk! :test_suite_member {:suite_id       suite-id
+                                                                                   :test_type      test-type
+                                                                                   :test_entity_id (u/generate-nano-id)
+                                                                                   :position       position}))
+              measure-member        (member "measure" 0)
+              segment-member        (member "segment" 1)
+              run                   (fn [test-type]
+                                      (t2/insert-returning-pk! :data_test_run {:test_type test-type
+                                                                               :test_id   Integer/MAX_VALUE
+                                                                               :status    "passed"}))
+              measure-run           (run "measure")
+              segment-run           (run "segment")]
           (with-open [conn (.getConnection (mdb/data-source))]
             (liquibase/with-liquibase [liquibase conn]
               (rollback/rollback-to-deployment! conn liquibase boundary)))
@@ -5365,7 +5381,13 @@
           (testing "rollback deletes the revisions of measure tests, so that a test that reuses an id after a re-upgrade shows none of them"
             (is (not (t2/exists? :revision :id measure-test-revision))))
           (testing "control: rollback keeps the revisions of other models"
-            (is (t2/exists? :revision :id measure-revision))))))))
+            (is (t2/exists? :revision :id measure-revision)))
+          (testing "rollback deletes the suite members and the runs of measure tests, which name tests no table holds after it"
+            (is (not (t2/exists? :test_suite_member :id measure-member)))
+            (is (not (t2/exists? :data_test_run :id measure-run))))
+          (testing "control: rollback keeps the suite members and the runs of other test types"
+            (is (t2/exists? :test_suite_member :id segment-member))
+            (is (t2/exists? :data_test_run :id segment-run))))))))
 
 (deftest segment-test-revisions-rollback-test
   (testing "udzfnb: the upgrade changes no revision, and the rollback deletes the revisions of segment tests only"

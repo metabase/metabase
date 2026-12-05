@@ -91,6 +91,12 @@ databaseChangeLog:
         - delete:
             tableName: revision
             where: model = 'MeasureTest'
+        - delete:
+            tableName: test_suite_member
+            where: test_type = 'measure'
+        - delete:
+            tableName: data_test_run
+            where: test_type = 'measure'
         - dropTable:
             tableName: measure_test
 
