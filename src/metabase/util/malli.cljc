@@ -140,7 +140,7 @@
            args-only?          (= level :args-only)]
        `(let [~dispatch-value-symb ~dispatch-value
               ~error-context-symb  ~(cond-> {:fn-name        (list 'quote (or (some-> (resolve multifn) symbol)
-                                                                          (symbol multifn)))
+                                                                              (symbol multifn)))
                                              :dispatch-value dispatch-value-symb}
                                       args-only? (assoc ::mu.fn/args-only true))
               f#                   ~(if level
