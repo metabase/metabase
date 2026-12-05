@@ -12,6 +12,7 @@
   (:require
    [clojure.string :as str]
    [metabase.api.common :as api]
+   [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.parameters.parse.types :as params.types]
@@ -21,10 +22,13 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.lib.schema.template-tag :as lib.schema.template-tag]
+   [metabase.model-persistence.core :as model-persistence]
    [metabase.permissions.core :as perms]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.core :as qp]
    [metabase.query-processor.error-type :as qp.error-type]
+   ;; per-run cache of referenced card compiles, the same legacy usage as the impersonation lookups
+   ^{:clj-kondo/ignore [:deprecated-namespace]} [metabase.query-processor.store :as qp.store]
    [metabase.query-processor.util.persisted-cache :as qp.persistence]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -248,6 +252,30 @@
         qp.error-type/qp)
       qp.error-type/invalid-parameter))
 
+(defn- with-referenced-card-cache
+  "Calls `thunk` once per referenced Card within a query processor run, or every time outside one. Questions that
+  reference the same Card through several paths, such as `A -> {B, C} -> D`, would otherwise compile `D` once per
+  path, and each compile repeats its app DB work.
+
+  The cache is the QP store, which holds one run including the compiles of the Cards it references, so the result
+  never outlives the permissions it was compiled under. A caller that binds the store itself can run several queries
+  in it, so the key also holds the bindings that change the compiled query: the user, whose sandboxes and impersonation
+  shape the query and which [[metabase.request.core/as-admin]] can change, whether persisted models may be
+  substituted, and whether parameters are inlined."
+  [card-id thunk]
+  (if (qp.store/initialized?)
+    ;; the store is the cache whose lifetime is one run
+    #_{:clj-kondo/ignore [:deprecated-var]}
+    (qp.store/cached-fn [::referenced-card-query
+                         card-id
+                         ;; the store's keys hold no nil or booleans
+                         (or api/*current-user-id* :no-user)
+                         (if api/*is-superuser?* :superuser :not-superuser)
+                         (if (model-persistence/allow-persisted-substitution?) :persisted-allowed :persisted-disabled)
+                         (if driver/*compile-with-inline-parameters* :inline-parameters :prepared-parameters)]
+                        thunk)
+    (thunk)))
+
 (mu/defmethod parse-tag :card :- ::params.types/referenced-card-query
   [metadata-providerable      :- ::lib.schema.metadata/metadata-providerable
    {:keys [card-id], :as tag} :- ::lib.schema.template-tag/template-tag
@@ -265,12 +293,14 @@
       (log/tracef "Compiling referenced query for Card %d" card-id)
       (let [query                  (assoc query :info {:card-id card-id})
             database-id            (u/the-id (lib.metadata/database metadata-providerable))
-            {:keys [query params]} (or (when (and (qp.persistence/can-substitute? card persisted-info)
-                                                  (persisted-cache-allowed-for-current-user? database-id))
-                                         {:query (qp.persistence/persisted-info-native-query database-id persisted-info)})
-                                       (qp.compile/compile (-> query
-                                                               qp/disable-max-results
-                                                               (assoc-in [:middleware :card-reference?] true))))]
+            {:keys [query params]} (with-referenced-card-cache
+                                     card-id
+                                     #(or (when (and (qp.persistence/can-substitute? card persisted-info)
+                                                     (persisted-cache-allowed-for-current-user? database-id))
+                                            {:query (qp.persistence/persisted-info-native-query database-id persisted-info)})
+                                          (qp.compile/compile (-> query
+                                                                  qp/disable-max-results
+                                                                  (assoc-in [:middleware :card-reference?] true)))))]
         (lib/parsed-referenced-card-query-param card-id query params))
       (catch ExceptionInfo e
         (throw (ex-info
