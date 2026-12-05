@@ -669,6 +669,45 @@
       (is (str/includes? xml "data_layer=\"final\""))
       (is (not (str/includes? xml "data_authority"))))))
 
+(deftest ^:parallel postprocess-search-result-library-membership-test
+  (let [metric {:model "metric", :id 9, :name "Completed deliveries"}]
+    (testing "Library membership comes from the raw score at zero weight"
+      (let [scores [{:name         :library
+                     :score        1
+                     :weight       0
+                     :contribution 0}]]
+        (is (true? (:in_library (#'search/postprocess-search-result (assoc metric :scores scores)))))))
+    (testing "A result without a Library score leaves membership unspecified"
+      (let [result (assoc metric :scores [{:name :text, :score 1}])]
+        (is (not (contains? (#'search/postprocess-search-result result) :in_library)))))))
+
+(deftest search-tool-library-membership-test
+  (mt/with-test-user :crowberto
+    (mt/with-premium-features #{:library :official-collections}
+      (search.tu/with-appdb-search-if-available-without-fallback
+        (mt/with-temp [:model/Collection {library-id :id}  {:type collection/library-metrics-collection-type}
+                       :model/Collection {official-id :id} {:authority_level "official"}]
+          (mt/with-model-cleanup [:model/Card]
+            (let [mp (mt/metadata-provider)
+                  metric {:type                   :metric
+                          :creator_id             api/*current-user-id*
+                          :database_id            (mt/id)
+                          :display                :scalar
+                          :visualization_settings {}
+                          :dataset_query          (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                                      (lib/aggregate (lib/count)))}
+                  [library-metric official-metric]
+                  (card/create-cards! [(assoc metric :name "MembershipScope Cedar" :collection_id library-id)
+                                       (assoc metric :name "MembershipScope Maple" :collection_id official-id)])
+                  result (invoke-search [#'search/search-tool] {:keyword_queries ["MembershipScope"]
+                                                                :entity_types    ["metric"]})
+                  data (get-in result [:structured-output :data])
+                  flags-by-id (u/for-map [hit data]
+                                [(:id hit) (select-keys hit [:in_library :curated :official])])]
+              (is (= {(:id library-metric)  {:in_library true,  :curated true, :official false}
+                      (:id official-metric) {:in_library false, :curated true, :official true}}
+                     flags-by-id)))))))))
+
 (deftest ^:parallel postprocess-search-result-test-2
   (testing "model (dataset) result postprocessing"
     (let [result {:model "dataset"
