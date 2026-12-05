@@ -1,10 +1,9 @@
 /* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
-import type { ThunkDispatch, UnknownAction } from "@reduxjs/toolkit";
 import _ from "underscore";
 
-import { metabotApi } from "metabase/metabot/api";
+import { cancelSummaryFormulaRequests } from "metabase/metabot/state";
 import { createThunkAction } from "metabase/redux";
-import type { Dispatch, State } from "metabase/redux/store";
+import type { Dispatch } from "metabase/redux/store";
 import type { Action, Location } from "metabase/router";
 import { isNotNull } from "metabase/utils/types";
 
@@ -24,16 +23,6 @@ import { cancelQuery } from "./querying";
 import { setCurrentState } from "./state";
 import { setQueryBuilderMode } from "./ui";
 import { zoomInRow } from "./zoom";
-
-/**
- * Aborts the AI formula requests of the Summarize sidebar, so a response that arrives
- * after a browser Back or Forward cannot change the question.
- */
-const cancelSummaryFormulaRequests =
-  () => (dispatch: ThunkDispatch<State, unknown, UnknownAction>) =>
-    dispatch(metabotApi.util.getRunningMutationsThunk())
-      .filter(({ arg }) => arg.endpointName === "generateCustomExpression")
-      .forEach((request) => request.abort());
 
 export const POP_STATE = "metabase/qb/POP_STATE";
 export const popState = createThunkAction(

@@ -31,9 +31,6 @@ type SummaryPivotLayoutOptions = {
  *
  * The local state is reset when the pivot table shows, so the wells leave the pivot mode when the
  * question stops showing the pivot table for a reason other than a change of the wells.
- *
- * A local layout that defines a pivot table is ignored while the question shows none. That occurs
- * when the query changes outside the wells, for example on a browser Back.
  */
 export function useSummaryPivotLayout({
   query,
@@ -53,6 +50,7 @@ export function useSummaryPivotLayout({
       stageIndex,
       canPivot ? (pivotColumnSplit ?? storedLayout) : NO_PIVOT_LAYOUT,
     );
+    // Ignore the stored layout if it would turn a regular table into a pivot table.
     const isStaleLayout =
       isNullOrUndefined(pivotColumnSplit) &&
       isNotNull(getPivotSplit(nextLayout));

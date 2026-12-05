@@ -929,6 +929,12 @@ export const sendAgentRequest = createAsyncThunk<
   },
 );
 
+export const cancelSummaryFormulaRequests =
+  () => (dispatch: ThunkDispatch<State, unknown, UnknownAction>) =>
+    dispatch(metabotApi.util.getRunningMutationsThunk())
+      .filter(({ arg }) => arg.endpointName === "generateCustomExpression")
+      .forEach((request) => request.abort());
+
 export const cancelInflightConversationRequests = createAsyncThunk(
   "metabase/metabot/cancelInflightConversationRequests",
   (conversationId: string) => {
