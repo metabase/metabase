@@ -4,6 +4,7 @@ import _ from "underscore";
 import type {
   ActionProviderTemplate,
   HttpActionProviderDefinition,
+  HttpActionProviderListItems,
   HttpActionProviderParameter,
 } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
@@ -71,14 +72,22 @@ export function getBoundName(
   return definition[key]?.[slot] ?? slot;
 }
 
-/** `definition` with the override of the parameter `slug` changed by `changes`, a field set to undefined removed. */
+/**
+ * `definition` with the override of the parameter `slug` changed by `changes`, a field set to undefined removed. The
+ * `items` of `changes` change the override's items the same way, and items left empty are removed.
+ */
 export function updateParameterOverride(
   definition: HttpActionProviderDefinition,
   slug: string,
   changes: Partial<HttpActionProviderParameter>,
 ): HttpActionProviderDefinition {
+  const current = definition.parameters?.[slug];
+  const itemChanges =
+    changes.items !== undefined
+      ? { items: updateListItems(current?.items, changes.items) }
+      : {};
   const override = _.omit(
-    { ...definition.parameters?.[slug], ...changes },
+    { ...current, ...changes, ...itemChanges },
     (value) => value === undefined,
   );
   return {
@@ -89,6 +98,14 @@ export function updateParameterOverride(
       Object.keys(override).length > 0 ? override : undefined,
     ),
   };
+}
+
+function updateListItems(
+  items: HttpActionProviderListItems | undefined,
+  changes: HttpActionProviderListItems,
+): HttpActionProviderListItems | undefined {
+  const next = _.omit({ ...items, ...changes }, (value) => value === undefined);
+  return Object.keys(next).length > 0 ? next : undefined;
 }
 
 /** `value` without its undefined values and its empty objects, which mean what leaving them out means. */

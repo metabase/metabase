@@ -276,13 +276,25 @@ export type HttpActionValueSchema = {
 };
 
 /**
- * The schema of an HTTP action's parameter.
+ * The schema of an HTTP action's list parameter: the caller passes an array of
+ * values of the `items` schema. A list's limits stay on the server.
  *
  * @category useAction
  */
-export type HttpActionParameterSchema = HttpActionValueSchema & {
+export type HttpActionListParameterSchema = {
+  type: "list";
+  items: HttpActionValueSchema;
   required?: boolean;
 };
+
+/**
+ * The schema of an HTTP action's parameter: a single value or a list.
+ *
+ * @category useAction
+ */
+export type HttpActionParameterSchema =
+  | (HttpActionValueSchema & { required?: boolean })
+  | HttpActionListParameterSchema;
 
 /**
  * An HTTP action as a data app's schema declares it under `httpActions`: the
@@ -308,12 +320,19 @@ type HttpActionJsTypes = {
   unknown: unknown;
 };
 
-/** An `enum`'s values, or the TS type of the value's `jsType`. */
-type HttpActionValue<TSchema extends HttpActionValueSchema> = TSchema extends {
-  values: readonly (infer TValue)[];
-}
-  ? TValue
-  : HttpActionJsTypes[TSchema["jsType"]];
+/**
+ * A list's array of its items' values, an `enum`'s values, or the TS type of
+ * the value's `jsType`.
+ */
+type HttpActionValue<
+  TSchema extends HttpActionValueSchema | HttpActionListParameterSchema,
+> = TSchema extends { items: infer TItems extends HttpActionValueSchema }
+  ? readonly HttpActionValue<TItems>[]
+  : TSchema extends { values: readonly (infer TValue)[] }
+    ? TValue
+    : TSchema extends HttpActionValueSchema
+      ? HttpActionJsTypes[TSchema["jsType"]]
+      : never;
 
 /**
  * An HTTP action's parameters by slug: a required parameter is a required

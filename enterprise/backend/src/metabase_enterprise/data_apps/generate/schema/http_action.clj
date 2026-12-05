@@ -30,10 +30,15 @@
     (array-map :type value-type :jsType (js-types value-type))))
 
 (defn- parameter-schema
-  [{:keys [type required values]}]
-  (cond-> (value-schema type)
-    required (assoc :required true)
-    values   (assoc :values values)))
+  "The schema of a parameter. A list's is `{type: \"list\", items}`, `items` being its items' schema without limits."
+  [{:keys [type required values items]}]
+  (if (= (u/qualified-name type) "list")
+    (cond-> (array-map :type "list" :items (cond-> (value-schema (:type items))
+                                             (:values items) (assoc :values (:values items))))
+      required (assoc :required true))
+    (cond-> (value-schema type)
+      required (assoc :required true)
+      values   (assoc :values values))))
 
 (defn- result-field-schema
   "The schema of a `result` field, written as its type alone or as `{type, path?, values?}`."

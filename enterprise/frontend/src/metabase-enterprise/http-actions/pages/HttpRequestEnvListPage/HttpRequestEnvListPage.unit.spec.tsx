@@ -120,12 +120,24 @@ describe("HttpRequestEnvListPage", () => {
         .getAllByRole("columnheader")
         .map((header) => header.textContent)
         .filter(Boolean),
-    ).toEqual(["Name", "Value", "Used by"]);
+    ).toEqual(["Name", "Value", "Status", "Used by"]);
     expect(within(row).getByText("https://crm.acme.com")).toBeInTheDocument();
     expect(
       within(row).getByText("Use it as {{env.crm_base_url}}"),
     ).toBeInTheDocument();
     expect(within(row).getByText("1 action")).toBeInTheDocument();
+  });
+
+  it("links to each action that uses a variable on hovering its action count", async () => {
+    setup();
+
+    const row = await findRow("crm_base_url");
+    await userEvent.hover(within(row).getByText("1 action"));
+
+    const list = await screen.findByRole("list", { name: "Used by" });
+    expect(
+      within(list).getByRole("link", { name: "lookupDeal" }),
+    ).toHaveAttribute("href", "/data-studio/http-actions/3");
   });
 
   it("lists a name that actions use and this instance hasn't set as Not set, with Set value", async () => {
@@ -167,6 +179,20 @@ describe("HttpRequestEnvListPage", () => {
     expect(
       within(row).getByRole("button", { name: "Set value" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows whether each variable is set, falls back to a default or isn't set", async () => {
+    setup();
+
+    expect(
+      within(await findRow("crm_base_url")).getByText("Set"),
+    ).toBeInTheDocument();
+    expect(
+      within(await findRow("slack_api_url")).getByText("Default in use"),
+    ).toBeInTheDocument();
+    expect(
+      within(await findRow("erp_url")).getAllByText("Not set"),
+    ).toHaveLength(1);
   });
 
   it("says Not set when an action that uses the variable has no default to fall back to", async () => {

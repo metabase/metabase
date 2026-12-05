@@ -29,6 +29,7 @@ import { HttpRequestEnvModal } from "../../components/HttpRequestEnvModal";
 import {
   type HttpRequestValueModal,
   type HttpRequestValueRow,
+  HttpRequestValueStatusBadge,
   getActionsColumn,
   getHttpRequestValueRows,
   getNameColumn,
@@ -134,6 +135,19 @@ function getColumns(
         />
       ),
     },
+    {
+      id: "status",
+      header: t`Status`,
+      minWidth: 100,
+      cell: ({ row }) => (
+        <HttpRequestValueStatusBadge
+          isSet={row.original.stored !== undefined}
+          defaultLabel={
+            envDefaults.has(row.original.name) ? t`Default in use` : undefined
+          }
+        />
+      ),
+    },
     getUsedByColumn(),
     getActionsColumn({ onOpenModal }),
   ];
@@ -150,7 +164,7 @@ function EnvValue({ row, defaults }: EnvValueProps) {
     return <Ellipsified>{row.stored.value}</Ellipsified>;
   }
   if (defaults === undefined) {
-    return <Text c="text-secondary">{t`Not set`}</Text>;
+    return null;
   }
   const defaultLabels = defaults.map(getUrlWithoutScheme).join(", ");
   return <Text c="text-secondary">{t`Default: ${defaultLabels}`}</Text>;

@@ -25,6 +25,7 @@ import { getEmbeddingSdkBundle } from "../use-metabase-query/bundle";
 import { stableStringifyQuery } from "../use-metabase-query/stable-query-key";
 
 import type {
+  FetchAllPagesOption,
   UseActionInfiniteQuery,
   UseActionInfiniteQueryOptions,
   UseActionInfiniteQueryResult,
@@ -64,8 +65,52 @@ function checkCached(definition: HttpActionDefinition, hookName: ReadHookName) {
   }
 }
 
+// A third of the per-user upstream budget of 60 calls a minute, so that an app
+// with two such lists stays within it on a cold cache.
+const DEFAULT_PAGE_LIMIT = 20;
+
 const getPageKey = (entityId: string, params: object) =>
   stableStringifyQuery([entityId, params]);
+
+/** How many pages `fetchAllPages` reads by itself, or `null` when it is off. */
+function getPageLimit(
+  fetchAllPages: FetchAllPagesOption | undefined,
+): number | null {
+  if (fetchAllPages === undefined || fetchAllPages === false) {
+    return null;
+  }
+  if (fetchAllPages === true) {
+    return DEFAULT_PAGE_LIMIT;
+  }
+
+  const { pageLimit } = fetchAllPages;
+  if (!Number.isInteger(pageLimit) || pageLimit < 1) {
+    throw new Error(
+      "useActionInfiniteQuery: fetchAllPages.pageLimit must be a whole number of at least 1.",
+    );
+  }
+  return pageLimit;
+}
+
+/**
+ * `nextParams`, or `null` when there are none or they are a listed page's:
+ * the same parameters give the same page, so reading on could only loop.
+ */
+function getUnlistedParams<TParams extends object>(
+  entityId: string,
+  listedParams: readonly TParams[],
+  nextParams: TParams | null | undefined,
+): TParams | null {
+  if (nextParams === null || nextParams === undefined) {
+    return null;
+  }
+
+  const nextKey = getPageKey(entityId, nextParams);
+  const isListed = listedParams.some(
+    (params) => getPageKey(entityId, params) === nextKey,
+  );
+  return isListed ? null : nextParams;
+}
 
 const isSamePages = (entityId: string, pages: object[], otherPages: object[]) =>
   pages.length === otherPages.length &&
@@ -116,6 +161,7 @@ export function useHttpActionPages<
     params,
     getNextParams,
     enabled,
+    fetchAllPages,
     hookName,
   }: HttpActionPagesOptions<TDefinition>,
 ): UseActionInfiniteQueryResult<TDefinition> {
@@ -123,6 +169,7 @@ export function useHttpActionPages<
   type Page = HttpActionResult<TDefinition["result"]>;
 
   checkCached(definition, hookName);
+  const pageLimit = getPageLimit(fetchAllPages);
 
   const {
     state: {
@@ -144,9 +191,12 @@ export function useHttpActionPages<
   });
   // The refetch that is reading the pages again, if any.
   const [refetching, setRefetching] = useState<number | null>(null);
+  // The failed page that `fetchNextPage` is reading again, by page key.
+  const [rereadingKey, setRereadingKey] = useState<string | null>(null);
   if (list.key !== key) {
     setList({ key, definition, pageParams: [params] });
     setRefetching(null);
+    setRereadingKey(null);
   }
 
   const reader = useMemo(
@@ -260,54 +310,74 @@ export function useHttpActionPages<
     [loadedPages],
   );
 
+  // A page that failed is the next page, even one that still shows an earlier
+  // result: a failed read keeps the data of the read before it. It stays the
+  // next page while `fetchNextPage` reads it again, so that another call joins
+  // that read. Any other page that loads, such as one whose entry expired, is
+  // not the next page.
+  const failedIndex = snapshots.findIndex(({ error }) => error !== undefined);
+  const hasFailedPage = failedIndex !== -1;
+  const unsettledIndex = snapshots.findIndex(
+    ({ error, isFetching }, index) =>
+      error !== undefined ||
+      (isFetching &&
+        getPageKey(list.definition.entityId, list.pageParams[index]) ===
+          rereadingKey),
+  );
+  const nextIndex = unsettledIndex === -1 ? pages.length : unsettledIndex;
+
   const getNextPageParams = (): Params | null => {
     const lastPage = pages.at(-1);
     if (lastPage === undefined) {
       return null;
     }
 
-    // A page that is loading, or failed, is the next page.
-    const listedNextParams = list.pageParams[pages.length];
+    // A page that failed or is read again, or else one that hasn't arrived, is
+    // the next page.
+    const listedNextParams = list.pageParams[nextIndex];
     if (listedNextParams !== undefined) {
       return listedNextParams;
     }
 
-    return getNextParams(lastPage, pages) ?? null;
+    return getUnlistedParams(
+      list.definition.entityId,
+      list.pageParams,
+      getNextParams(lastPage, pages),
+    );
   };
   const nextParams = getNextPageParams();
 
   // What the callbacks read, as of the last render, so that they stay the same
   // functions while an app passes `getNextParams` inline, as most do.
   const latest = useLatest({
+    failedIndex,
     getNextParams,
     isReady,
     list,
+    nextIndex,
     nextParams,
-    pages,
     reader,
     refetching,
-    snapshots,
     startRead,
   });
 
   const fetchNextPage = useCallback(async () => {
     const {
+      failedIndex,
       isReady,
       list,
+      nextIndex,
       nextParams,
-      pages,
       refetching,
-      snapshots,
       startRead,
     } = latest.current;
     if (!isReady || refetching !== null || nextParams === null) {
       return;
     }
 
-    const loadedCount = pages.length;
     const pageKey = getPageKey(list.definition.entityId, nextParams);
-    const isListed = loadedCount < list.pageParams.length;
-    const hasFailed = isListed && snapshots[loadedCount]?.error !== undefined;
+    const isListed = nextIndex < list.pageParams.length;
+    const hasFailed = nextIndex === failedIndex;
     const held = heldReadsRef.current.get(pageKey);
     const read = held === undefined || hasFailed ? startRead(nextParams) : held;
 
@@ -317,16 +387,22 @@ export function useHttpActionPages<
     if (read !== held) {
       holdRead(pageKey, read);
     }
+    if (hasFailed) {
+      setRereadingKey(pageKey);
+    }
     if (!isListed) {
       // A second call in the same event finds the page listed by the first.
       setList((current) =>
-        current.key === list.key && current.pageParams.length === loadedCount
+        current.key === list.key && current.pageParams.length === nextIndex
           ? { ...current, pageParams: [...current.pageParams, nextParams] }
           : current,
       );
     }
 
     await read.promise;
+    if (hasFailed) {
+      setRereadingKey((current) => (current === pageKey ? null : current));
+    }
   }, [holdRead, latest]);
 
   const refetch = useCallback(
@@ -355,10 +431,7 @@ export function useHttpActionPages<
           if (read === null) {
             return;
           }
-          const pageKey = getPageKey(list.definition.entityId, pageParams);
-          // `getNextParams` may give a page's parameters again.
-          reads.get(pageKey)?.release();
-          reads.set(pageKey, read);
+          reads.set(getPageKey(list.definition.entityId, pageParams), read);
           await read.promise;
           if (refetchId !== refetchCountRef.current) {
             return;
@@ -376,7 +449,11 @@ export function useHttpActionPages<
           // describes; the server checks the action.
           const page = data.result as Page;
           readPages.push(page);
-          pageParams = getNextParams(page, readPages) ?? null;
+          pageParams = getUnlistedParams(
+            list.definition.entityId,
+            readParams,
+            getNextParams(page, readPages),
+          );
         }
 
         // Hand each read page to the list, so that it isn't read once more.
@@ -402,7 +479,25 @@ export function useHttpActionPages<
     [latest],
   );
 
-  const pageError = snapshots.find(({ error }) => error !== undefined)?.error;
+  const hasNextPage = nextParams !== null;
+  const isReadingPage = snapshots.some(({ isFetching }) => isFetching);
+  const pageError = hasFailedPage ? snapshots[failedIndex].error : undefined;
+  const canReadNextPageByItself =
+    pageLimit !== null &&
+    pages.length < pageLimit &&
+    isReady &&
+    refetching === null &&
+    hasNextPage &&
+    !isReadingPage &&
+    !hasFailedPage;
+
+  // `pages.length` too, as `fetchNextPage` stays the same function: a next page
+  // that memory holds arrives in the render that lists it.
+  useEffect(() => {
+    if (canReadNextPageByItself) {
+      fetchNextPage();
+    }
+  }, [canReadNextPageByItself, fetchNextPage, pages.length]);
   const error = useMemo(() => {
     if (isReady && reader === null) {
       return getNoQueryHttpActionError(hookName);
@@ -421,11 +516,10 @@ export function useHttpActionPages<
 
   return {
     pages,
-    hasNextPage: nextParams !== null,
+    hasNextPage,
     fetchNextPage,
     isLoading: enabled && pages.length === 0 && error === null,
-    isFetching:
-      refetching !== null || snapshots.some(({ isFetching }) => isFetching),
+    isFetching: refetching !== null || isReadingPage,
     error,
     fetchedAt,
     refetch,
@@ -436,7 +530,14 @@ export function useHttpActionPages<
  * Reads an HTTP action that caches page after page: the first page on mount
  * and whenever `params` change, and each next page on `fetchNextPage`, with
  * the parameters `getNextParams` gives. Each page is kept and shared like a
- * `useActionQuery` read of the same parameters.
+ * `useActionQuery` read of the same parameters. While `enabled` is `false`, it
+ * reads nothing, `fetchNextPage` and `refetch` do nothing, and it isn't
+ * loading.
+ *
+ * With `fetchAllPages`, it reads each next page by itself as soon as the one
+ * before it arrives, until a page fails or `pages` holds the page limit.
+ * With or without it, a list ends at a page whose parameters repeat those of
+ * a page in it.
  *
  * The server reuses results too, so a later page can be older than one read
  * before it. An item that moved between pages can then show twice, or not at
@@ -453,7 +554,7 @@ const useActionInfiniteQueryImpl = <
 ): UseActionInfiniteQueryResult<TDefinition> =>
   useHttpActionPages(definition, {
     ...options,
-    enabled: true,
+    enabled: options.enabled ?? true,
     hookName: "useActionInfiniteQuery",
   });
 

@@ -18,11 +18,19 @@ export const HTTP_ACTIONS_TEST_BACKEND_URL = "http://127.0.0.1:4600";
 /** The Bearer token its CRM endpoints accept. */
 export const HTTP_ACTIONS_CRM_API_TOKEN = "crm-test-token";
 
+/** A Slack bot token, which the echo endpoint takes in Slack's place. */
+export const HTTP_ACTIONS_SLACK_BOT_TOKEN = "xoxb-test-token";
+
+/** The Slack channel the fixtures post to. */
+export const HTTP_ACTIONS_SLACK_CHANNEL = "C0123456789";
+
 /** The HTTP actions that call its endpoints, for a synced repository's `actions/`. */
 export const HTTP_ACTIONS_TEST_BACKEND_ACTIONS = `${Cypress.config("projectRoot")}/e2e/support/http-actions-test-backend/actions`;
 
 /** The fixture repository of the Discounts app, which lists requestDiscount. */
 export const HTTP_ACTIONS_DISCOUNTS_REPOSITORY = `${Cypress.config("projectRoot")}/e2e/support/assets/data-apps-http-actions`;
+
+export const REQUEST_DISCOUNT_ENTITY_ID = "2cfpNUk0Pb5sItOz4jVAg";
 
 /** A request in its log: `claims` is there when the identity is valid, `reason` when it's invalid. */
 export type HttpActionsTestBackendRequest = {
@@ -66,14 +74,16 @@ export function createHttpActionsCrmValues() {
 
 /**
  * Syncs the fixture repositories, and the actions that call the test backend,
- * into the instance, read-only.
+ * into the instance, read-only unless `syncType` says otherwise.
  */
 export function syncHttpActionsRepositories({
   repositories = [HTTP_ACTIONS_DISCOUNTS_REPOSITORY],
   message,
+  syncType = "read-only",
 }: {
   repositories?: string[];
   message: string;
+  syncType?: "read-only" | "read-write";
 }) {
   setupGitSync();
   repositories.forEach((repository) => copyDataAppsFixture(repository));
@@ -82,7 +92,7 @@ export function syncHttpActionsRepositories({
     destination: `${LOCAL_GIT_PATH}/actions`,
   });
   commitToRepo(message);
-  configureGitAndPullChanges("read-only");
+  configureGitAndPullChanges(syncType);
 }
 
 /** The requests it got since the task started it, oldest first, of `method` and `path` when given. */

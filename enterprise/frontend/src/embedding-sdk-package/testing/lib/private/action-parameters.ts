@@ -3,7 +3,9 @@ import type {
   ActionDefinition,
   ActionParametersFromDefinition,
   HttpActionDefinition,
+  HttpActionParameterSchema,
   HttpActionParameters,
+  HttpActionValueSchema,
 } from "embedding-sdk-package/hooks/public/use-action/types";
 import type {
   SchemaJavaScriptType,
@@ -65,6 +67,49 @@ function getTableActionParametersError(
     : null;
 }
 
+function isValueOfSchema(value: unknown, schema: HttpActionValueSchema) {
+  return (
+    isValueOfType(value, schema.jsType) &&
+    (schema.values === undefined ||
+      (typeof value === "string" && schema.values.includes(value)))
+  );
+}
+
+function getValueError(
+  schema: HttpActionValueSchema,
+  value: unknown,
+  describeType: (jsType: string) => string,
+): string | null {
+  if (isValueOfSchema(value, schema)) {
+    return null;
+  }
+
+  return isValueOfType(value, schema.jsType) && schema.values
+    ? `must be one of ${schema.values.join(", ")}`
+    : describeType(schema.jsType);
+}
+
+function getParameterValueError(
+  schema: HttpActionParameterSchema,
+  value: unknown,
+): string | null {
+  if (!("items" in schema)) {
+    return getValueError(
+      schema,
+      value,
+      (jsType) => `must be a ${jsType} value`,
+    );
+  }
+
+  const listError = (jsType: string) => `must be a list of ${jsType} values`;
+
+  return Array.isArray(value)
+    ? (value
+        .map((item) => getValueError(schema.items, item, listError))
+        .find((error) => error !== null) ?? null)
+    : listError(schema.items.jsType);
+}
+
 function getHttpActionParametersError(
   action: HttpActionDefinition,
   parameters: ActionParameters,
@@ -89,14 +134,15 @@ function getHttpActionParametersError(
     return `"${missingSlug}" is required`;
   }
 
-  const mistyped = schemas.find(
-    ([slug, { jsType }]) =>
-      !isEmpty(slug) && !isValueOfType(parameters[slug], jsType),
-  );
+  const errors = schemas.flatMap(([slug, schema]) => {
+    const error = isEmpty(slug)
+      ? null
+      : getParameterValueError(schema, parameters[slug]);
 
-  return mistyped
-    ? `"${mistyped[0]}" must be a ${mistyped[1].jsType} value`
-    : null;
+    return error === null ? [] : [`"${slug}" ${error}`];
+  });
+
+  return errors[0] ?? null;
 }
 
 export function getActionParametersError(

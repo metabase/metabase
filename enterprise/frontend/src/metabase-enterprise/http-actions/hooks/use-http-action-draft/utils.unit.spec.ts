@@ -553,6 +553,20 @@ describe("getHttpActionClientErrors", () => {
       },
       "http_action.parameters[0].min",
     ],
+    [
+      "a list item's minimum",
+      {
+        ...draft,
+        parameters: [
+          {
+            slug: "deal_ids",
+            type: "list",
+            items: { type: "integer", min: NaN },
+          },
+        ],
+      },
+      "http_action.parameters[0].items.min",
+    ],
   ])(
     "asks for a number in %s while its text isn't one",
     (_field, nanDraft, key) => {

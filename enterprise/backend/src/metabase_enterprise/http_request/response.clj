@@ -106,13 +106,15 @@
 
 (defn- json-value
   "`v`, a value of decoded JSON or of a stored definition, in the form two JSON values compare in: keys and keywords as
-  strings, numbers as BigDecimals, which `=` compares by value."
+  strings, finite numbers as BigDecimals, which `=` compares by value, and an infinite double, which no finite number
+  equals, as it is."
   [v]
   (cond
     (map? v)        (into {} (map (fn [[k x]] [(u/qualified-name k) (json-value x)])) v)
     (sequential? v) (mapv json-value v)
     (keyword? v)    (u/qualified-name v)
-    (number? v)     (bigdec v)
+    ;; a number beyond the range of a double, such as `1e400`, decodes as an infinite one, which `bigdec` throws on
+    (number? v)     (if (and (float? v) (Double/isInfinite (double v))) v (bigdec v))
     :else           v))
 
 (defn- empty-value? [v]

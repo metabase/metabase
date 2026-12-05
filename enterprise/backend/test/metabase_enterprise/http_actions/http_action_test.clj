@@ -198,6 +198,56 @@
                                                                       "{{secrets.undeclared}}"))]
                                                        {:writer :import})))))))
 
+(defn- with-list-parameter
+  "The fixture with `parameter` as a sixth parameter."
+  [parameter]
+  (update-in (request-discount) [:http_action :parameters] conj parameter))
+
+(deftest list-parameter-validation-test
+  (let [ids {:slug "ids" :type "list" :items {:type "integer" :min 1}}]
+    (testing "a list parameter is accepted"
+      (doseq [parameter [ids
+                         (assoc ids :max_items 50)
+                         (assoc ids :default [1 2])
+                         {:slug "kinds" :type "list" :items {:type "enum" :values ["a" "b"]}}]]
+        (testing (pr-str parameter)
+          (create! (with-list-parameter parameter)))))
+    (testing "each rule refuses the parameter, naming where"
+      (are [k message parameter] (= message (get (:errors (create! (with-list-parameter parameter) 400)) k))
+        (keyword "http_action.parameters[5].default")
+        "Item 2: This value must be an integer."
+        (assoc ids :default [1 "x"])
+
+        (keyword "http_action.parameters[5].min_items")
+        "min_items can't be more than max_items."
+        (assoc ids :min_items 5 :max_items 2)
+
+        (keyword "http_action.parameters[5].min_items")
+        "min_items can't be more than 100 without max_items."
+        (assoc ids :min_items 150)))
+    (testing "a parameter the schema refuses is keyed under the parameter"
+      (doseq [parameter [(assoc ids :items {:type "boolean"})
+                         (assoc ids :items {:type "list" :items {:type "string"}})
+                         (dissoc ids :items)
+                         (assoc ids :items {:type "integer" :slug "x"})
+                         (assoc ids :max_items 1001)
+                         (assoc ids :min_items -1)
+                         (assoc ids :default "a")]]
+        (testing (pr-str parameter)
+          (is (some #(str/starts-with? (name %) "http_action.parameters[5]")
+                    (keys (:errors (create! (with-list-parameter parameter) 400))))))))))
+
+(deftest list-computed-parameters-test
+  (testing "a list is a multi-select of its item type's Metabase type"
+    (is (=? [{:id "tags" :type :string/= :isMultiSelect true :required false}
+             {:id "ids" :type :number/= :isMultiSelect true}
+             {:id "kinds" :type :string/= :isMultiSelect true
+              :values_source_type :static-list :values_source_config {:values ["a" "b"]}}]
+            (http-actions.impl/computed-parameters
+             {:parameters [{:slug "tags" :type "list" :items {:type "string"}}
+                           {:slug "ids" :type "list" :items {:type "integer"}}
+                           {:slug "kinds" :type "list" :items {:type "enum" :values ["a" "b"]}}]})))))
+
 (deftest failure-when-schema-test
   (let [with-conditions #(assoc-in (request-discount) [:http_action :response :failure_when] %)]
     (testing "each form of condition, and none, is accepted"
@@ -620,6 +670,14 @@
       (mt/user-http-request :crowberto :put 200 path {:archived true})
       (is (not-any? #{{:id id :name (t2/select-one-fn :name :model/Action :id id)}}
                     (get-in (http-request/usages :actions) [:secrets "crm_api_token"]))))))
+
+(deftest read-archived-test
+  (testing "an admin reads an archived HTTP action, whose page offers to restore or delete it"
+    (let [{:keys [id]} (create! (request-discount))
+          path         (str "action/" id)]
+      (mt/user-http-request :crowberto :put 200 path {:archived true})
+      (is (=? {:id id :archived true :can_write true :status {:status string?}}
+              (mt/user-http-request :crowberto :get 200 path))))))
 
 (deftest public-uuid-refused-test
   (mt/with-temporary-setting-values [enable-public-sharing true]

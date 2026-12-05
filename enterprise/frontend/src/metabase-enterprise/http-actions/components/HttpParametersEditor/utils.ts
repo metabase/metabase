@@ -1,29 +1,59 @@
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import type { HttpActionParameter } from "metabase-types/api";
+import type {
+  HttpActionListItemType,
+  HttpActionListItems,
+  HttpActionParameter,
+  HttpActionScalarParameter,
+  HttpParameterListValue,
+} from "metabase-types/api";
+
+import { isListItemOfType } from "../../utils";
 
 export type HttpActionParameterType = HttpActionParameter["type"];
 
-/** Every field a parameter of any type can have. */
-export type HttpActionParameterFields = {
-  slug: string;
-  type: HttpActionParameterType;
-  name?: string;
-  description?: string | null;
-  required?: boolean;
-  hidden?: boolean;
-  default?: string | number | boolean;
+type HttpActionLimitFields = {
   min?: number;
   max?: number;
   max_length?: number;
   values?: string[];
 };
 
+/** Every field the items of a list of any item type can have. */
+type HttpActionListItemFields = HttpActionLimitFields & {
+  type: HttpActionListItemType;
+};
+
+/** Every field a parameter of any type can have. */
+export type HttpActionParameterFields = HttpActionLimitFields & {
+  slug: string;
+  type: HttpActionParameterType;
+  name?: string;
+  description?: string | null;
+  required?: boolean;
+  hidden?: boolean;
+  default?: string | number | boolean | HttpParameterListValue;
+  /** Changes to a list's items, merged into its items as `changes` are into the parameter. */
+  items?: Partial<HttpActionListItemFields>;
+  min_items?: number;
+  max_items?: number;
+};
+
+const LIST_ITEM_TYPES: readonly HttpActionListItemType[] = [
+  "string",
+  "integer",
+  "number",
+  "date",
+  "datetime",
+  "enum",
+];
+
 /**
  * `parameter` with `changes`, as a parameter of its new type: without the fields that type doesn't have or a default
  * that isn't of the type. A change to undefined leaves the field out, and the fields `changes` doesn't name stay as
- * they are, so that a save writes them back as they're stored.
+ * they are, so that a save writes them back as they're stored. A scalar that becomes a list gives it its type and
+ * limits as its items, and items of another type keep only the limits that type has.
  */
 export function updateHttpActionParameter(
   parameter: HttpActionParameter,
@@ -39,10 +69,6 @@ export function updateHttpActionParameter(
     ...(required !== undefined ? { required } : {}),
     ...(hidden !== undefined ? { hidden } : {}),
   };
-  const limits = {
-    ...(fields.min !== undefined ? { min: fields.min } : {}),
-    ...(fields.max !== undefined ? { max: fields.max } : {}),
-  };
   const stringDefault = typeof value === "string" ? { default: value } : {};
 
   return match(fields.type)
@@ -50,9 +76,7 @@ export function updateHttpActionParameter(
       ...base,
       type,
       ...stringDefault,
-      ...(fields.max_length !== undefined
-        ? { max_length: fields.max_length }
-        : {}),
+      ...getMaxLength(fields),
     }))
     .with("integer", (type) => ({
       ...base,
@@ -62,13 +86,13 @@ export function updateHttpActionParameter(
       (Number.isInteger(value) || Number.isNaN(value))
         ? { default: value }
         : {}),
-      ...limits,
+      ...getMinMax(fields),
     }))
     .with("number", (type) => ({
       ...base,
       type,
       ...(typeof value === "number" ? { default: value } : {}),
-      ...limits,
+      ...getMinMax(fields),
     }))
     .with("boolean", (type) => ({
       ...base,
@@ -82,6 +106,61 @@ export function updateHttpActionParameter(
       values: fields.values ?? [],
       ...stringDefault,
     }))
+    .with("list", (type) => {
+      const items = getListItems({
+        ...(parameter.type === "list"
+          ? parameter.items
+          : { ...fields, type: getListItemType(parameter.type) }),
+        ...changes.items,
+      });
+      // while the item type stays, the default keeps text that a number item's input couldn't convert, which the
+      // errors refuse
+      const isItemTypeKept =
+        parameter.type === "list" && parameter.items.type === items.type;
+      return {
+        ...base,
+        type,
+        items,
+        ...(fields.min_items !== undefined
+          ? { min_items: fields.min_items }
+          : {}),
+        ...(fields.max_items !== undefined
+          ? { max_items: fields.max_items }
+          : {}),
+        ...(Array.isArray(value) &&
+        (isItemTypeKept ||
+          value.every((item) => isListItemOfType(item, items.type)))
+          ? { default: value }
+          : {}),
+      };
+    })
+    .exhaustive();
+}
+
+function getMaxLength({ max_length }: HttpActionLimitFields) {
+  return max_length !== undefined ? { max_length } : {};
+}
+
+function getMinMax({ min, max }: HttpActionLimitFields) {
+  return {
+    ...(min !== undefined ? { min } : {}),
+    ...(max !== undefined ? { max } : {}),
+  };
+}
+
+/** The item type of a list of what a parameter of `type` holds. There are no boolean items, so a boolean's is text. */
+function getListItemType(
+  type: HttpActionScalarParameter["type"],
+): HttpActionListItemType {
+  return type === "boolean" ? "string" : type;
+}
+
+function getListItems(fields: HttpActionListItemFields): HttpActionListItems {
+  return match(fields.type)
+    .with("string", (type) => ({ type, ...getMaxLength(fields) }))
+    .with("integer", "number", (type) => ({ type, ...getMinMax(fields) }))
+    .with("date", "datetime", (type) => ({ type }))
+    .with("enum", (type) => ({ type, values: fields.values ?? [] }))
     .exhaustive();
 }
 
@@ -97,7 +176,18 @@ export function getParameterTypeOptions(): {
     { value: "date", label: t`Date` },
     { value: "datetime", label: t`Date and time` },
     { value: "enum", label: t`Enum` },
+    { value: "list", label: t`List` },
   ];
+}
+
+export function getListItemTypeOptions(): {
+  value: HttpActionListItemType;
+  label: string;
+}[] {
+  return LIST_ITEM_TYPES.map((value) => ({
+    value,
+    label: getParameterTypeLabel(value),
+  }));
 }
 
 export function getParameterTypeLabel(type: HttpActionParameterType): string {

@@ -153,6 +153,17 @@ describe("HttpActionListPage", () => {
     expect(within(envRow).getByText("0 apps")).toBeInTheDocument();
   });
 
+  it("marks an action that uses a template", async () => {
+    setup();
+
+    expect(
+      within(await findRow("fileBugReport")).getByText("Template"),
+    ).toBeInTheDocument();
+    expect(
+      within(await findRow("requestDiscount")).queryByText("Template"),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the status from the action, with its reasons on hover", async () => {
     setup();
 
@@ -188,13 +199,13 @@ describe("HttpActionListPage", () => {
 
     expect(
       screen.getAllByRole("menuitem").map((item) => item.textContent),
-    ).toEqual(["HTTP request", "From a template…"]);
+    ).toEqual(["From scratch", "From template"]);
     expect(
-      screen.getByRole("menuitem", { name: /HTTP request/ }),
+      screen.getByRole("menuitem", { name: /From scratch/ }),
     ).toHaveAttribute("href", "/data-studio/http-actions/new");
 
     await userEvent.click(
-      screen.getByRole("menuitem", { name: /From a template…/ }),
+      screen.getByRole("menuitem", { name: /From template/ }),
     );
     expect(
       await screen.findByRole("dialog", {

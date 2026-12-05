@@ -34,8 +34,9 @@
            (response/map-response {"result" {"status" "string" "first" {"path" "items[0]" "type" "string"}}}
                                   (resp 200 {:status "ok" :items ["a"]})
                                   []))))
-  (testing "missing fields are left out, no result gives {}"
+  (testing "missing and null fields are left out, no result gives {}"
     (is (= {:result {}} (response/map-response {:result {:a :string}} (resp 200 {:b 1}) [])))
+    (is (= {:result {}} (response/map-response {:result {:a :string}} (resp 200 {:a nil}) [])))
     (is (= {:result {}} (response/map-response {} (resp 204 "") [])))))
 
 (deftest ^:parallel success-status-list-test
@@ -157,6 +158,14 @@
             (failure {:failure_when [{:path "a" :equals [1 {:b "x"}]}]} (resp 200 "{\"a\":[1.0,{\"b\":\"x\"}]}") [])))
     (is (= {:result {}}
            (response/map-response {:failure_when [{:path "n" :equals 1}]} (resp 200 "{\"n\":\"1\"}") [])))))
+
+(deftest ^:parallel failure-when-equals-out-of-range-number-test
+  (testing "a number beyond the range of a double, which decodes as an infinite one, equals no finite number, so the
+            call succeeds"
+    (doseq [body ["{\"n\":1e400}" "{\"n\":-1e400}" "{\"n\":[1e400]}"]]
+      (testing body
+        (is (= {:result {}}
+               (response/map-response {:failure_when [{:path "n" :equals 1}]} (resp 200 body) [])))))))
 
 (deftest ^:parallel failure-when-absent-test
   (let [spec {:failure_when [{:path "data" :absent true}]}]

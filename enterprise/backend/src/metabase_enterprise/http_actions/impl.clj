@@ -49,6 +49,10 @@
   "The most characters a string parameter without a `max_length` takes."
   65536)
 
+(def ^:private max-list-items
+  "The most items a list parameter without a `max_items` takes."
+  100)
+
 (defn- parses? [^DateTimeFormatter formatter value]
   (try
     (.parse formatter ^String value)
@@ -57,8 +61,9 @@
       false)))
 
 (defn- value-error
-  "What is wrong with `value`, which isn't nil, as a value of the typed `parameter`, or nil."
-  [{param-type :type lower :min upper :max :keys [max_length values]} value]
+  "What is wrong with `value`, which isn't nil, as a value of the typed `parameter`, or nil. The items of a list are
+  checked as values of its `items`, a null item too, and the first item that fails is the one the message names."
+  [{param-type :type lower :min upper :max :keys [max_length values items min_items max_items]} value]
   (let [range-error #(cond
                        (and lower (< value lower)) (tru "This value must be at least {0}." (str lower))
                        (and upper (> value upper)) (tru "This value must be at most {0}." (str upper)))]
@@ -75,7 +80,22 @@
       "datetime" (when-not (and (string? value) (parses? DateTimeFormatter/ISO_DATE_TIME value))
                    (tru "This value must be an ISO 8601 date and time."))
       "enum"     (when-not (some #{value} values)
-                   (tru "This value must be one of {0}." (str/join ", " values))))))
+                   (tru "This value must be one of {0}." (str/join ", " values)))
+      "list"     (if-not (sequential? value)
+                   (tru "This value must be a list.")
+                   (let [limit (or max_items max-list-items)]
+                     (cond
+                       (> (count value) limit)
+                       (tru "This list can hold at most {0} items." (str limit))
+
+                       (and min_items (< (count value) min_items))
+                       (tru "This list must hold at least {0} items." (str min_items))
+
+                       :else
+                       (first (keep-indexed (fn [i item]
+                                              (when-let [message (value-error items item)]
+                                                (tru "Item {0}: {1}" (str (inc i)) message)))
+                                            value))))))))
 
 (defn- default-error
   "What is wrong with the `default` of the typed `parameter`, as a value its own limits and values refuse, or nil."
@@ -83,23 +103,36 @@
   (when (some? default)
     (value-error parameter default)))
 
+(defn- min-items-error
+  "What is wrong with the `min_items` of the typed `parameter`, or nil: more than its `max_items`, or than
+  [[max-list-items]] without one, so that no value could hold enough items."
+  [{:keys [min_items max_items]}]
+  (when (and min_items (> min_items (or max_items max-list-items)))
+    (if max_items
+      (tru "min_items can''t be more than max_items.")
+      (tru "min_items can''t be more than {0} without max_items." (str max-list-items)))))
+
 (defn computed-parameters
   "The parameters of an Action with the `http_action` definition `http-action-map`, in the shape of the `:parameters` of
   every Action: one for each typed parameter that isn't hidden, whose id is its slug, whose name defaults to the slug
   humanized as a native query's template tag is (`deal_id` -> `Deal ID`), and whose type is the Metabase parameter
-  type of its own, an enum taking its values from a static list."
+  type of its own, an enum taking its values from a static list. A list has the type of its items, and takes several
+  values."
   [{:keys [parameters]}]
   (into []
         (comp (remove :hidden)
-              (map (fn [{:keys [slug values required] param-type :type param-name :name}]
-                     (let [param-type (u/qualified-name param-type)]
+              (map (fn [{:keys [slug required items] param-type :type param-name :name :as parameter}]
+                     (let [list?      (= "list" (u/qualified-name param-type))
+                           value-type (u/qualified-name (if list? (:type items) param-type))
+                           values     (:values (if list? items parameter))]
                        (cond-> {:id       slug
                                 :slug     slug
                                 :name     (or param-name (u.humanization/name->human-readable-name :simple slug))
-                                :type     (parameter-types param-type)
+                                :type     (parameter-types value-type)
                                 :target   [:variable [:template-tag slug]]
                                 :required (boolean required)}
-                         (= "enum" param-type) (assoc :values_source_type   :static-list
+                         list?                 (assoc :isMultiSelect true)
+                         (= "enum" value-type) (assoc :values_source_type   :static-list
                                                       :values_source_config {:values values}))))))
         parameters))
 
@@ -184,6 +217,11 @@
            parameters)
      (into {}
            (keep-indexed (fn [i parameter]
+                           (when-let [message (min-items-error parameter)]
+                             [(k :parameters i :min_items) message])))
+           parameters)
+     (into {}
+           (keep-indexed (fn [i parameter]
                            (when-let [message (default-error parameter)]
                              [(k :parameters i :default) message])))
            parameters)
@@ -226,54 +264,82 @@
   {:max_length #{"string"}
    :min        #{"integer" "number"}
    :max        #{"integer" "number"}
-   :values     #{"enum"}})
+   :values     #{"enum"}
+   :items      #{"list"}
+   :min_items  #{"list"}
+   :max_items  #{"list"}})
+
+(defn- limit-messages
+  "What `override`, a narrowing of the limits of the template's `limits`, which are those of a typed parameter or of the
+  items of a list of type `limit-type`, loosens: a limit it raises or values it adds. `prefix` is what the messages
+  put before the name of a limit: `items.` for those of a list's items."
+  [prefix limit-type
+   {:keys [min max values] :as limits}
+   {override-min :min override-max :max override-length :max_length override-values :values}]
+  (let [length (:max_length limits max-string-length)]
+    (remove nil?
+            [(when (and override-length (= "string" limit-type) (> override-length length))
+               (tru "{0}max_length can only lower the template''s {1}." prefix (str length)))
+             (when (and override-min (contains? (limit-types :min) limit-type) min (< override-min min))
+               (tru "{0}min can only raise the template''s {1}." prefix (str min)))
+             (when (and override-max (contains? (limit-types :max) limit-type) max (> override-max max))
+               (tru "{0}max can only lower the template''s {1}." prefix (str max)))
+             (when (and override-values (= "enum" limit-type) (not-every? (set values) override-values))
+               (tru "{0}values can only keep some of the template''s: {1}." prefix (str/join ", " values)))])))
+
+(defn- merge-override
+  "The typed `parameter` of a template narrowed by `override`, the `items` of a list merged into the template's."
+  [parameter override]
+  (cond-> (merge parameter override)
+    (map? (:items override)) (assoc :items (merge (:items parameter) (:items override)))))
 
 (defn- loosening-messages
   "What `override` does to the template's typed `parameter` besides narrowing it: a limit for another type, a limit it
-  loosens or values it adds, a required parameter made optional, a hidden one shown, or a parameter hidden without a
-  default."
+  loosens or values it adds, a list's items made more or fewer than the template allows, a required parameter made
+  optional, a hidden one shown or given a default, or a parameter hidden without a default."
   [{param-type :type :as parameter}
-   {override-min :min override-max :max override-length :max_length override-values :values :as override}]
+   {override-min-items :min_items override-max-items :max_items override-items :items :as override}]
   (let [param-type (u/qualified-name param-type)
         merged     (merge parameter override)
-        length     (:max_length parameter max-string-length)]
+        max-items  (:max_items parameter max-list-items)]
     (concat
-     (for [k     [:max_length :min :max :values]
+     (for [k     [:max_length :min :max :values :items :min_items :max_items]
            :when (and (contains? override k) (not (contains? (limit-types k) param-type)))]
        (tru "{0} doesn''t apply to a parameter of type {1}." (name k) param-type))
+     (limit-messages "" param-type parameter override)
+     (when (= "list" param-type)
+       (concat
+        (when (map? override-items)
+          (limit-messages "items." (u/qualified-name (get-in parameter [:items :type])) (:items parameter) override-items))
+        (remove nil?
+                [(when (and override-max-items (> override-max-items max-items))
+                   (tru "max_items can only lower the template''s {0}." (str max-items)))
+                 (when (and override-min-items (:min_items parameter) (< override-min-items (:min_items parameter)))
+                   (tru "min_items can only raise the template''s {0}." (str (:min_items parameter))))])))
      (remove nil?
-             [(when (and override-length (= "string" param-type) (> override-length length))
-                (tru "max_length can only lower the template''s {0}." (str length)))
-              (when (and override-min (contains? (limit-types :min) param-type) (:min parameter)
-                         (< override-min (:min parameter)))
-                (tru "min can only raise the template''s {0}." (str (:min parameter))))
-              (when (and override-max (contains? (limit-types :max) param-type) (:max parameter)
-                         (> override-max (:max parameter)))
-                (tru "max can only lower the template''s {0}." (str (:max parameter))))
-              (when (and override-values (= "enum" param-type)
-                         (not-every? (set (:values parameter)) override-values))
-                (tru "values can only keep some of the template''s: {0}." (str/join ", " (:values parameter))))
-              (when (and (:required parameter) (false? (:required override)))
+             [(when (and (:required parameter) (false? (:required override)))
                 (tru "The template requires this parameter."))
-              (when (and (:hidden parameter) (false? (:hidden override)))
+              (when (and (:hidden parameter) (or (false? (:hidden override)) (contains? override :default)))
                 (tru "The template hides this parameter, which fixes its value."))
               (when (and (:hidden merged) (not (contains? merged :default)))
                 (tru "A hidden parameter needs a default."))]))))
 
 (defn- override-errors
   "The errors of `overrides`, how a template action narrows the template's typed `parameters`, by slug, by the key of
-  their path: an override of no parameter, one that doesn't only narrow, a narrowed parameter its schema refuses, and
-  a default that the narrowed parameter's own limits or values refuse."
+  their path: an override of no parameter, one that doesn't only narrow, a narrowed parameter its schema refuses, a
+  narrowed list whose `min_items` [[min-items-error]] refuses, and a default that the narrowed parameter's own limits
+  or values refuse."
   [parameters overrides]
   (let [slug->parameter (into {} (map (juxt :slug identity)) parameters)]
     (apply merge
            (for [[slug override] overrides
                  :let            [path [:http_action_provider :parameters slug]]]
              (if-let [parameter (slug->parameter slug)]
-               (let [merged (merge parameter override)]
+               (let [merged (merge-override parameter override)]
                  (if-let [messages (seq (loosening-messages parameter override))]
                    {(path-key path) (str/join " " messages)}
                    (or (schema-errors ::http-actions.schema/http-action.parameter merged path)
+                       (some->> (min-items-error merged) (hash-map (path-key (conj path :min_items))))
                        (some->> (default-error merged) (hash-map (path-key (conj path :default)))))))
                {(path-key path) (tru "The template has no parameter {0}." slug)})))))
 
@@ -385,7 +451,7 @@
                     (some? (own-value :timeout_ms))    (assoc :timeout_ms (own-value :timeout_ms))
                     (some? (own-value :sign_identity)) (assoc :sign_identity (own-value :sign_identity)))
         names     (http-request/template-names request)]
-    {:definition   {:parameters (mapv #(merge % (get overrides (:slug %))) (:parameters template))
+    {:definition   {:parameters (mapv #(merge-override % (get overrides (:slug %))) (:parameters template))
                     :secrets    (vec (sort (:secrets names)))
                     :env        (vec (sort (:env names)))
                     :request    request
@@ -493,7 +559,8 @@
   - a response with a cache has a request that sends no `{{request.id}}` and doesn't write: not a PUT, PATCH or
     DELETE, and no `graphql` query that [[metabase-enterprise.http-request.core/graphql-writes?]] says writes
   - a template action whose template is known only narrows the template's parameters (limits only tighten, enum
-    values only shrink, a required parameter stays required, a hidden one has a default), gives a value to each
+    values only shrink, a required parameter stays required, a hidden one has a default, and one the template hides
+    keeps the template's), gives a value to each
     required config entry and only literals and `{{env.*}}` placeholders in config values, binds only the provider's
     slots, only lowers the template's cache or turns it off, and resolves to a definition an `http_action` may have
 
@@ -607,7 +674,11 @@
     (try
       (u.throttle/check-per-key @upstream-budget api/*current-user-id*)
       (catch ExceptionInfo e
-        (throw (too-many-requests (ex-message e) (u.throttle/retry-after-seconds e)))))))
+        (let [seconds (u.throttle/retry-after-seconds e)]
+          (throw (too-many-requests
+                  (tru "You made more than 60 calls in a minute that reach the services HTTP actions call. Try again in {0} seconds."
+                       seconds)
+                  seconds)))))))
 
 (defn- hold-upstream!
   "Hold the HTTP `action` back for `seconds`, as its upstream asked. Never under the admin test, `opts` being
@@ -700,7 +771,7 @@
   (if (nil? value)
     (when required (tru "This value is required."))
     (or (value-error parameter value)
-        (when (and (= "" value) (path-slugs slug))
+        (when (and (or (= "" value) (and (sequential? value) (= "" (str/join "," value)))) (path-slugs slug))
           (tru "This value can''t be empty, as it goes in the URL''s path.")))))
 
 (defn- parameter-values
@@ -710,7 +781,8 @@
   Throws a 400 `not-configured` naming each hidden parameter whose fixed value is wrong: missing though required, or
   refused by the same checks as a caller's value. Otherwise throws a 400 `invalid-parameters` whose `:errors` say, by
   slug, what is wrong: a key no parameter has, a value for a hidden parameter, a missing required value, a value its
-  parameter refuses, or an empty string for a parameter in the URL's path, which would make an empty path segment."
+  parameter refuses, or an empty string, an empty list or `[\"\"]` for a parameter in the URL's path, which would make
+  an empty path segment."
   [parameters request-template request-parameters]
   (let [slugs          (into #{} (map :slug) parameters)
         path-slugs     (http-request/path-parameter-names request-template)

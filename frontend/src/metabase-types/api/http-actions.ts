@@ -63,7 +63,34 @@ export type HttpActionParameter =
       type: "enum";
       values: string[];
       default?: string;
+    })
+  | (HttpActionParameterBase & {
+      type: "list";
+      items: HttpActionListItems;
+      min_items?: number;
+      /** At most 100 items without it. */
+      max_items?: number;
+      default?: HttpParameterListValue;
     });
+
+export type HttpActionScalarParameter = Exclude<
+  HttpActionParameter,
+  { type: "list" }
+>;
+
+/** What each item of a list parameter is: its type and that type's limits. */
+export type HttpActionListItems =
+  | { type: "string"; max_length?: number }
+  | { type: "integer"; min?: number; max?: number }
+  | { type: "number"; min?: number; max?: number }
+  | { type: "date" }
+  | { type: "datetime" }
+  | { type: "enum"; values: string[] };
+
+export type HttpActionListItemType = HttpActionListItems["type"];
+
+/** The value of a list parameter. The editor keeps text that a number item's input couldn't convert as it was typed. */
+export type HttpParameterListValue = (string | number)[];
 
 export type HttpActionResultFieldType =
   | "string"
@@ -113,10 +140,21 @@ export type HttpActionProviderParameter = {
   description?: string | null;
   required?: boolean;
   hidden?: boolean;
-  default?: string | number | boolean;
+  default?: string | number | boolean | HttpParameterListValue;
   min?: number;
   max?: number;
   max_length?: number;
+  values?: string[];
+  min_items?: number;
+  max_items?: number;
+  items?: HttpActionProviderListItems;
+};
+
+/** How a template action narrows the limits of a list parameter's items, which the server merges into the template's. */
+export type HttpActionProviderListItems = {
+  max_length?: number;
+  min?: number;
+  max?: number;
   values?: string[];
 };
 
@@ -245,7 +283,7 @@ export type ListHttpActionsRequest = {
 
 export type HttpActionTestParameters = Record<
   string,
-  string | number | boolean | null
+  string | number | boolean | null | HttpParameterListValue
 >;
 
 export type TestHttpActionRequest = {
@@ -374,7 +412,8 @@ export type ActionProviderTemplate = {
   id: string;
   name: string;
   description: string;
-  config?: (HttpActionParameter & { name: string })[];
+  /** The server refuses a list here: a config value is written into text once. */
+  config?: (HttpActionScalarParameter & { name: string })[];
   parameters?: HttpActionParameter[];
   request: Omit<HttpActionRequestTemplate, "timeout_ms" | "sign_identity">;
   response: HttpActionResponse;

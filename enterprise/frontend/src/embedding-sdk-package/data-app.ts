@@ -53,6 +53,7 @@ export {
 } from "./hooks/public/use-action-query";
 export {
   useActionInfiniteQuery,
+  type FetchAllPagesOption,
   type UseActionInfiniteQueryOptions,
   type UseActionInfiniteQueryResult,
 } from "./hooks/public/use-action-infinite-query";
@@ -87,6 +88,7 @@ export type {
   DefinedAction,
   ExecuteHttpActionOptions,
   HttpActionDefinition,
+  HttpActionListParameterSchema,
   HttpActionParameterSchema,
   HttpActionParameters,
   HttpActionResult,

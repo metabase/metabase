@@ -7,7 +7,7 @@ import type {
 } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
-import { isIdentifier, parseJsonBody } from "../../utils";
+import { getListValueError, isIdentifier, parseJsonBody } from "../../utils";
 
 import type {
   HttpActionEditorDraft,
@@ -267,6 +267,13 @@ function getParameterErrorsAt(
     parameter.hidden === true && parameter.default === undefined;
   const isEnumWithoutValues =
     parameter.type === "enum" && parameter.values.length === 0;
+  const items = parameter.type === "list" ? parameter.items : undefined;
+  const isEnumItemsWithoutValues =
+    items?.type === "enum" && items.values.length === 0;
+  const listDefaultMessage =
+    parameter.type === "list" && parameter.default !== undefined
+      ? getListValueError(parameter.items.type, parameter.default)
+      : undefined;
   return {
     ...(isHiddenWithoutDefault
       ? { [key]: t`A hidden parameter needs a default.` }
@@ -274,11 +281,16 @@ function getParameterErrorsAt(
     ...(isEnumWithoutValues
       ? { [`${key}.values`]: t`An enum parameter needs at least one value.` }
       : {}),
+    ...(isEnumItemsWithoutValues
+      ? { [`${key}.items.values`]: t`Enum items need at least one value.` }
+      : {}),
+    ...(listDefaultMessage !== undefined
+      ? { [`${key}.default`]: listDefaultMessage }
+      : {}),
     ...Object.fromEntries(
-      getNotNumberFields(parameter).map((field): [string, string] => [
-        `${key}.${field}`,
-        t`Enter a number.`,
-      ]),
+      getParameterNotNumberFields(parameter, items).map(
+        (field): [string, string] => [`${key}.${field}`, t`Enter a number.`],
+      ),
     ),
   };
 }
@@ -290,6 +302,17 @@ export function getNotNumberFields(
   return Object.entries(record).flatMap(([field, value]) =>
     typeof value === "number" && Number.isNaN(value) ? [field] : [],
   );
+}
+
+/** `getNotNumberFields` of a parameter, and of its list `items` as `items.<field>`. */
+export function getParameterNotNumberFields(
+  parameter: Readonly<Record<string, unknown>>,
+  items: Readonly<Record<string, unknown>> = {},
+): string[] {
+  return [
+    ...getNotNumberFields(parameter),
+    ...getNotNumberFields(items).map((field) => `items.${field}`),
+  ];
 }
 
 function getResultFieldErrors(

@@ -2,19 +2,28 @@ import type {
   ActionTestResult,
   HttpActionDraft,
   HttpActionFailureCondition,
+  HttpActionListItems,
   HttpActionParameter,
   HttpActionProviderParameter,
+  HttpActionScalarParameter,
+  HttpParameterListValue,
   WritebackActionId,
 } from "metabase-types/api";
 
 /** A typed parameter as the test form reads it, which a template action may have narrowed. */
-export type HttpActionTestParameter = Pick<
-  HttpActionParameter,
-  "slug" | "type"
-> &
-  HttpActionProviderParameter;
+export type HttpActionTestParameter = Pick<HttpActionParameter, "slug"> &
+  Omit<HttpActionProviderParameter, "default" | "items"> & {
+    default?: HttpActionTestValue;
+  } & (
+    | { type: HttpActionScalarParameter["type"] }
+    | { type: "list"; items: HttpActionListItems }
+  );
 
-export type HttpActionTestValue = string | number | boolean;
+export type HttpActionTestValue =
+  | string
+  | number
+  | boolean
+  | HttpParameterListValue;
 
 /**
  * The values the admin has set, by slug. A slug that isn't a key has its default; one whose value is undefined has been

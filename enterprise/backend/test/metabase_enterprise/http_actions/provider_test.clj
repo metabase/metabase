@@ -397,24 +397,94 @@
                            (update :type keyword))]
                       {:writer :import}))))))
 
-(deftest unhide-refused-test
-  (testing "a parameter the template hides, which fixes its value, can't be shown"
-    (let [hidden-body (update (providers/template "github/create_issue") :parameters
-                              (fn [parameters]
-                                (mapv #(cond-> % (= "body" (:slug %)) (assoc :hidden true :default "From Metabase"))
-                                      parameters)))
-          errors      (fn [overrides]
-                        (mt/with-dynamic-fn-redefs [providers/template (constantly hidden-body)]
-                          (:errors (thrown #(http-actions.impl/validate!
-                                             {:name                 "fileBugReport"
-                                              :type                 :http_action_provider
-                                              :http_action_provider {:template   "github/create_issue"
-                                                                     :config     github-config
-                                                                     :parameters overrides}}
-                                             false)))))]
-      (is (nil? (errors {:body {:default "From the Ops app"}})))
-      (is (=? {:http_action_provider.parameters.body #".*fixes.*"}
-              (errors {:body {:hidden false}}))))))
+(def ^:private tagged
+  "A provider whose template takes a list of strings of at most 50 characters, 20 at most."
+  {:id        "tagged"
+   :name      "Tagged"
+   :icon      "document"
+   :templates [{:id          "add_tags"
+                :name        "Add tags"
+                :description "Tags on an entry"
+                :parameters  [{:slug "ids" :type "list" :items {:type "string" :max_length 50} :max_items 20}
+                              {:slug "more" :type "list" :items {:type "integer"} :min_items 2}
+                              {:slug "nums" :type "list" :items {:type "integer" :min 1 :max 10}}
+                              {:slug "kinds" :type "list" :items {:type "enum" :values ["a" "b" "c"]}}
+                              {:slug "plain" :type "string"}]
+                :request     {:method "POST"
+                              :url    "https://tags.example.com/tags"
+                              :body   {:type    "json"
+                                       :content {:ids   "{{params.ids}}"
+                                                 :more  "{{params.more}}"
+                                                 :nums  "{{params.nums}}"
+                                                 :kinds "{{params.kinds}}"
+                                                 :plain "{{params.plain}}"}}}
+                :response    {}}]})
+
+(deftest list-narrowing-test
+  (is (nil? (http-actions.impl/provider-errors tagged)))
+  (with-redefs [providers/extra-providers [tagged]]
+    (testing "overrides that narrow are accepted, and merge into the template's items"
+      (let [action (template-action "tagged/add_tags"
+                                    {:parameters {:ids {:max_items 10 :min_items 1 :items {:max_length 10}}}})]
+        (create! action)
+        (is (=? {:parameters [{:slug "ids" :type "list" :max_items 10 :min_items 1
+                               :items {:type "string" :max_length 10}}
+                              {:slug "more"}
+                              {:slug "nums"}
+                              {:slug "kinds"}
+                              {:slug "plain"}]}
+                (http-actions.impl/resolve-definition (update (assoc action :id 1) :type keyword))))))
+    (testing "each override that loosens or doesn't fit is refused with its message"
+      (are [message parameter override]
+           (= message (get-in (create! (template-action "tagged/add_tags" {:parameters {parameter override}}) 400)
+                              [:errors (keyword (str "http_action_provider.parameters." (name parameter)))]))
+        "max_items can only lower the template's 20."          :ids   {:max_items 30}
+        "min_items can only raise the template's 2."           :more  {:min_items 1}
+        "items.max_length can only lower the template's 50."   :ids   {:items {:max_length 60}}
+        "items.min can only raise the template's 1."           :nums  {:items {:min 0}}
+        "items.max can only lower the template's 10."          :nums  {:items {:max 11}}
+        "items.values can only keep some of the template's: a, b, c." :kinds {:items {:values ["a" "d"]}}
+        "max_items doesn't apply to a parameter of type string." :plain {:max_items 5}))
+    (testing "a min_items above the template's max_items is refused under its slug"
+      (is (= {:http_action_provider.parameters.ids.min_items "min_items can't be more than max_items."}
+             (:errors (create! (template-action "tagged/add_tags" {:parameters {:ids {:min_items 30}}}) 400)))))
+    (testing "an items map can't change the item type"
+      (is (contains? (:errors (create! (template-action "tagged/add_tags" {:parameters {:ids {:items {:type "integer"}}}})
+                                       400))
+                     :http_action_provider.parameters.ids.items.type)))
+    (testing "without a max_items on the template, a list can't be raised above 100"
+      (is (= "max_items can only lower the template's 100."
+             (get-in (create! (template-action "tagged/add_tags" {:parameters {:more {:max_items 101}}}) 400)
+                     [:errors :http_action_provider.parameters.more])))
+      (is (create! (template-action "tagged/add_tags" {:parameters {:more {:max_items 100}}}))))))
+
+(def ^:private stamped
+  "A provider whose template hides a parameter, which fixes its value."
+  {:id        "stamped"
+   :name      "Stamped"
+   :icon      "document"
+   :templates [{:id          "add_entry"
+                :name        "Add an entry"
+                :description "An entry stamped with where it comes from"
+                :parameters  [{:slug "text" :type "string" :required true}
+                              {:slug "source" :type "string" :hidden true :default "metabase"}]
+                :request     {:method "POST"
+                              :url    "https://entries.example.com/entries"
+                              :body   {:type    "json"
+                                       :content {:text "{{params.text}}" :source "{{params.source}}"}}}
+                :response    {}}]})
+
+(deftest hidden-parameter-fixed-test
+  (testing "a parameter the template hides, which fixes its value, can't be shown or given another default"
+    (is (nil? (http-actions.impl/provider-errors stamped)))
+    (with-redefs [providers/extra-providers [stamped]]
+      (doseq [override [{:default "ops"} {:default "metabase"} {:hidden false} {:hidden false :default "ops"}]
+              :let     [action (template-action "stamped/add_entry" {:parameters {:source override}})]]
+        (testing (pr-str override)
+          (is (= "The template hides this parameter, which fixes its value."
+                 (get-in (create! action 400) [:errors :http_action_provider.parameters.source])))))
+      (testing "while it can still be named, as any parameter can"
+        (create! (template-action "stamped/add_entry" {:parameters {:source {:name "Source"}}}))))))
 
 (def ^:private catalog
   "A provider whose template reads an item and caches its result for 300 seconds."

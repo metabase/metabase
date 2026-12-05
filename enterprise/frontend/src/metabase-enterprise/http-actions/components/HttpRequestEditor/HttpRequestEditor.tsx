@@ -55,6 +55,8 @@ type HttpRequestEditorProps = {
   /** The slugs of the action's parameters, which `{{params.*}}` placeholders complete to. */
   parameterSlugs: string[];
   errors: HttpActionErrors;
+  /** What each env value falls back to while it isn't set, by name, such as a template's API root. */
+  envDefaults?: Readonly<Record<string, string>>;
   readOnly: boolean;
   onChange: (value: HttpRequestEditorValue) => void;
 };
@@ -63,6 +65,7 @@ export function HttpRequestEditor({
   value,
   parameterSlugs,
   errors,
+  envDefaults,
   readOnly,
   onChange,
 }: HttpRequestEditorProps) {
@@ -240,6 +243,7 @@ export function HttpRequestEditor({
         names={value.env}
         usedNames={usedNames.env}
         setNames={getSetNames(envs)}
+        defaults={envDefaults}
         errorMessages={getErrorMessages(errors, "http_action.env")}
         readOnly={readOnly}
         onChange={(names) => onChange({ ...value, env: names })}

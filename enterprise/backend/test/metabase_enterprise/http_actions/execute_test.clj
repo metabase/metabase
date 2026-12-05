@@ -243,17 +243,76 @@
        (is (= 65536 (count (get (sent-body requests) "reason"))))))))
 
 (deftest empty-path-parameter-test
-  (testing "an empty string for a parameter in the URL's path is refused, as it would make an empty segment"
+  (testing "an empty string, an empty list or a list of an empty string for a parameter in the URL's path is refused,
+            as it would make an empty segment"
     (let [action (-> (request-discount)
-                     (assoc-in [:http_action :parameters] [{:slug "note" :type "string" :required true}])
-                     (assoc-in [:http_action :request :url] "{{env.crm_base_url}}/notes/{{params.note}}/x")
+                     (assoc-in [:http_action :parameters] [{:slug "note" :type "string" :required true}
+                                                           {:slug "tags" :type "list" :items {:type "string"}}])
+                     (assoc-in [:http_action :request :url] "{{env.crm_base_url}}/notes/{{params.note}}/{{params.tags}}/x")
                      (assoc-in [:http_action :request :body :content] {:note "{{params.note}}"}))]
       (do-with-http-action!
        action approved
        (fn [action requests]
-         (is (=? {:status-code 400 :error-code "invalid-parameters" :errors {"note" string?}}
-                 (thrown #(execute! :rasta action {"note" ""} app-grant))))
+         (doseq [[slug value] [["note" ""] ["tags" []] ["tags" [""]]]]
+           (testing (pr-str slug value)
+             (is (=? {:status-code 400
+                      :error-code  "invalid-parameters"
+                      :errors      {slug "This value can't be empty, as it goes in the URL's path."}}
+                     (thrown #(execute! :rasta action (assoc {"note" "n" "tags" ["t"]} slug value) app-grant))))))
          (is (empty? @requests)))))))
+
+(def ^:private list-action
+  "An action with a list of integers and a list of strings, each sent as a whole value."
+  (-> (request-discount)
+      (assoc-in [:http_action :parameters]
+                [{:slug "ids" :type "list" :items {:type "integer"} :required true}
+                 {:slug "tags" :type "list" :items {:type "string"}}])
+      (assoc-in [:http_action :request :url] "{{env.crm_base_url}}/api/v2/search")
+      (assoc-in [:http_action :request :query] {:tag "{{params.tags}}"})
+      (assoc-in [:http_action :request :body :content] {:ids "{{params.ids}}"})))
+
+(deftest list-values-test
+  (do-with-http-action!
+   list-action approved
+   (fn [action requests]
+     (let [call! #(thrown (fn [] (execute! :rasta action % app-grant)))]
+       (testing "a list reaches the request, in a JSON body as an array"
+         (is (= approved-result (execute! :rasta action {"ids" [1 2] "tags" ["a" "b"]} app-grant)))
+         (is (= {"ids" [1 2]} (sent-body requests))))
+       (testing "an empty list is a value, sent as an empty array"
+         (is (= approved-result (execute! :rasta action {"ids" []} app-grant)))
+         (is (= {"ids" []} (sent-body requests))))
+       (testing "a null item is refused, naming the item"
+         (is (=? {:status-code 400 :error-code "invalid-parameters"
+                  :errors      {"ids" "Item 2: This value must be an integer."}}
+                 (call! {"ids" [1 nil]}))))
+       (testing "a list over the cap of 100 without max_items"
+         (is (=? {:errors {"ids" "This list can hold at most 100 items."}}
+                 (call! {"ids" (vec (range 101))}))))
+       (testing "a value that isn't a list"
+         (is (=? {:errors {"ids" "This value must be a list."}}
+                 (call! {"ids" 1}))))))))
+
+(deftest list-min-items-test
+  (do-with-http-action!
+   (assoc-in list-action [:http_action :parameters 0 :min_items] 2) approved
+   (fn [action requests]
+     (is (=? {:errors {"ids" "This list must hold at least 2 items."}}
+             (thrown #(execute! :rasta action {"ids" [1]} app-grant))))
+     (is (empty? @requests)))))
+
+(deftest hidden-list-test
+  (do-with-http-action!
+   (-> list-action
+       (assoc-in [:http_action :parameters 1] {:slug "tags" :type "list" :items {:type "integer"}
+                                               :hidden true :default [3 4]})
+       (assoc-in [:http_action :request :body :content :tags] "{{params.tags}}"))
+   approved
+   (fn [action requests]
+     (is (= approved-result (execute! :rasta action {"ids" [1]} app-grant)))
+     (is (= {"ids" [1] "tags" [3 4]} (sent-body requests)))
+     (is (=? {:error-code "invalid-parameters" :errors {"tags" string?}}
+             (thrown #(execute! :rasta action {"ids" [1] "tags" [5]} app-grant)))))))
 
 (deftest ^:parallel request-id-test
   (let [client (str (random-uuid))]
@@ -407,10 +466,13 @@
      (mt/user-http-request-full-response user :post status (execute-path action) {:parameters params}))))
 
 (deftest throttle-tiers-test
-  (doseq [[tier handle threshold refused] [["per call: every call counts, one with invalid parameters too"
-                                            (http-actions.api/http-action-throttle-handle) 3 :other]
-                                           ["upstream budget: only a call that reaches the upstream counts"
-                                            (http-actions.impl/upstream-budget-handle) 2 :action]]]
+  (doseq [[tier handle threshold refused message]
+          [["per call: every call counts, one with invalid parameters too"
+            (http-actions.api/http-action-throttle-handle) 3 :other
+            "You made more than 120 calls of HTTP actions in a minute."]
+           ["upstream budget: only a call that reaches the upstream counts"
+            (http-actions.impl/upstream-budget-handle) 2 :action
+            "You made more than 60 calls in a minute that reach the services HTTP actions call."]]]
     (testing tier
       (do-with-http-action!
        (request-discount) approved
@@ -429,6 +491,9 @@
                    (is (=? {:error-code "too-many-requests" :message string?} body))
                    (is (not (contains? body :upstream-status)))
                    (is (re-matches #"\d+" (get headers "Retry-After")))
+                   (testing "its message names the limit, and says to wait as long as Retry-After does"
+                     (is (= (str message " Try again in " (get headers "Retry-After") " seconds.")
+                            (:message body))))
                    (is (empty? (mt/action-executions since)))))
                (is (= 2 (count @requests)))
                (testing "per user: another user isn't refused"
