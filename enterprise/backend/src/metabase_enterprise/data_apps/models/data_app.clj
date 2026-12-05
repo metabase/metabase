@@ -115,8 +115,7 @@
   (hydrate-action-entity-ids k apps data-apps.db/allowed-actions-by-data-app-ids))
 
 (methodical/defmethod t2/batched-hydrate [:model/DataApp :missing_actions]
-  "The entity ids each of `apps` lists that name no live HTTP action: no action, an archived one, or one of another
-  type. They are in byte order, and read once for all of the apps."
+  "The entity ids, in byte order, each of `apps` lists that name no live HTTP action, read once for all of them."
   [_model k apps]
   (hydrate-action-entity-ids k apps data-apps.db/missing-allowed-actions))
 
@@ -366,8 +365,7 @@
 (defn- check-allowed-actions
   "Throw a 400 unless each of `entity-ids`, those an app's list of allowed actions gains, satisfies these rules:
 
-  - it is the entity id of an HTTP action of the current worktree
-  - that action is not archived"
+  - it names an HTTP action of the current worktree that isn't archived"
   [entity-ids]
   (when (seq entity-ids)
     (let [live    (into #{} (map :entity_id) (actions/unarchived-http-actions entity-ids))
@@ -378,9 +376,8 @@
 
 (mu/defn set-allowed-actions! :- :nil
   "Make `entity-ids` the HTTP actions the DataApp with `app-id`, of the current worktree, may call, in one transaction,
-  publishing the app's update event when the list changes. An id the list gains must name an unarchived HTTP action;
-  one it already holds is kept as it is, since an import keeps ids that name no action. An import writes the list
-  through the child's own functions instead."
+  publishing the app's update event when the list changes. Ids it gains pass [[check-allowed-actions]]; those it holds
+  stay, as an import, which writes the children itself, keeps ids that name no action."
   ([app-id     :- ms/PositiveInt
     entity-ids :- ::data-apps.schema/allowed-actions]
    (set-allowed-actions! app-id entity-ids nil))
@@ -424,8 +421,8 @@
   {:skip? true})
 
 (defn- with-file-defaults
-  "The load `items` of data apps, each with version 1 when its file declares none, and with no allowed hosts, `[]`, when
-  it names none, as a read of an app gives them, so that the import of an unchanged file finds nothing to update."
+  "The load `items` of data apps, with version 1 and allowed hosts `[]` when the file names none, as a read of an app
+  gives them, so that the import of an unchanged file updates nothing."
   [items]
   (mapv #(-> %
              (update-in [:row :version] (fnil identity 1))

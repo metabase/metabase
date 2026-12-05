@@ -59,10 +59,8 @@
 (def ^:private execute-parameter-values-message
   (deferred-tru "value must map parameter ids to scalar values."))
 
-;; Any JSON value, kept as it arrived: decoding drops the map entry of a value that the schema refuses, and the action
-;; would then run with the parameter missing instead of the request being refused. `execute-action!` refuses a value
-;; that is neither a scalar nor a list of scalars by its parameter, and an HTTP action checks each value against its
-;; parameter's type. The JSON schema says what runs.
+;; Any JSON value, as decoding would drop the entry of a value the schema refuses and run the action without it;
+;; `execute-action!` checks the value. The JSON schema says what runs.
 (mr/def ::execute-parameter-value
   "A parameter value on an execute request: a string, a number, a boolean, null or a list of them."
   (let [scalar {:anyOf [{:type "string"} {:type "number"} {:type "boolean"} {:type "null"}]}]
