@@ -2,13 +2,13 @@ import { useState } from "react";
 import { t } from "ttag";
 
 import { NotFound } from "metabase/common/components/ErrorPages";
-import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { PaneHeader } from "metabase/common/data-studio/components/PaneHeader";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { useSelector } from "metabase/redux";
-import { Button, Icon, Stack, TreeTableSkeleton } from "metabase/ui";
+import { Button, Icon, Stack } from "metabase/ui";
 import { useListWorktreesQuery } from "metabase-enterprise/api";
 import type { RemoteSyncWorktree } from "metabase-types/api";
 
@@ -31,6 +31,16 @@ export function WorktreeListPage() {
   return <WorktreeList />;
 }
 
+function WorktreeListHeader() {
+  return (
+    <PaneHeader
+      breadcrumbs={
+        <DataStudioBreadcrumbs>{t`Worktrees`}</DataStudioBreadcrumbs>
+      }
+    />
+  );
+}
+
 function WorktreeList() {
   const [isCreateModalOpened, setIsCreateModalOpened] = useState(false);
   const [worktreeToDelete, setWorktreeToDelete] =
@@ -51,19 +61,20 @@ function WorktreeList() {
   const handleCheckout = (worktree: RemoteSyncWorktree) =>
     checkout(worktree.id);
 
-  if (error) {
-    return <LoadingAndErrorWrapper loading={false} error={error} />;
+  if (isLoading || error != null) {
+    return (
+      <PageContainer gap={0}>
+        <WorktreeListHeader />
+        <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />
+      </PageContainer>
+    );
   }
 
-  const isEmpty = !isLoading && nonDefaultWorktrees.length === 0;
+  const isEmpty = nonDefaultWorktrees.length === 0;
 
   return (
     <PageContainer data-testid="worktree-list" gap={0}>
-      <PaneHeader
-        breadcrumbs={
-          <DataStudioBreadcrumbs>{t`Worktrees`}</DataStudioBreadcrumbs>
-        }
-      />
+      <WorktreeListHeader />
       {isEmpty ? (
         <WorktreeListEmptyState onCreate={() => setIsCreateModalOpened(true)} />
       ) : (
@@ -83,16 +94,12 @@ function WorktreeList() {
               >{t`New`}</Button>
             }
           >
-            {isLoading ? (
-              <TreeTableSkeleton columnWidths={[0.3, 0.2, 0.2, 0.25, 0.05]} />
-            ) : (
-              <WorktreeTable
-                worktrees={nonDefaultWorktrees}
-                currentWorktreeId={currentWorktree?.id ?? null}
-                onCheckout={handleCheckout}
-                onDelete={setWorktreeToDelete}
-              />
-            )}
+            <WorktreeTable
+              worktrees={nonDefaultWorktrees}
+              currentWorktreeId={currentWorktree?.id ?? null}
+              onCheckout={handleCheckout}
+              onDelete={setWorktreeToDelete}
+            />
           </TitleSection>
         </Stack>
       )}

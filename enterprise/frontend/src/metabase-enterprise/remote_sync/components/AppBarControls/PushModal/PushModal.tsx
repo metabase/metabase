@@ -1,7 +1,7 @@
 import { t } from "ttag";
 import * as Yup from "yup";
 
-import { getErrorMessage } from "metabase/api/utils";
+import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import {
   Form,
   FormErrorMessage,
@@ -17,7 +17,6 @@ import {
   FocusTrap,
   Group,
   List,
-  Loader,
   Modal,
   Radio,
   Stack,
@@ -88,18 +87,11 @@ function PushModalBody({ onTaskStarted, onClose }: PushModalBodyProps) {
     refetchOnMountOrArgChange: true,
   });
   const [exportChanges] = useExportChangesMutation();
+  const isFetching = isFetchingChanges || isFetchingPreflight;
   const error = changesError ?? preflightError;
 
-  if (error) {
-    return (
-      <Text c="feedback-negative">
-        {getErrorMessage(error, t`Couldn't check the changes to push`)}
-      </Text>
-    );
-  }
-
-  if (isFetchingChanges || isFetchingPreflight || !changes || !preflight) {
-    return <Loader />;
+  if (isFetching || error != null || !changes || !preflight) {
+    return <DelayedLoadingAndErrorWrapper loading={isFetching} error={error} />;
   }
 
   const handleSubmit = async ({ message, strategy }: PushFormValues) => {

@@ -16,6 +16,7 @@ import {
   Button,
   FocusTrap,
   Group,
+  Loader,
   Modal,
   SelectItem,
   Stack,
@@ -131,6 +132,7 @@ function BranchSelect({ branches, isLoading }: BranchSelectProps) {
         searchValue={searchValue}
         nothingFoundMessage={t`No branches found`}
         disabled={isLoading}
+        rightSection={isLoading ? <Loader size="xs" /> : undefined}
         comboboxProps={{ width: DROPDOWN_WIDTH, position: "bottom-start" }}
         renderOption={({ option }) =>
           branches.includes(option.value) ? (

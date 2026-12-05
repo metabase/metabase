@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { match } from "ts-pattern";
 import { c, t } from "ttag";
 
+import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { useToast } from "metabase/common/hooks";
 import { dayjs } from "metabase/dayjs";
 import { useDispatch } from "metabase/redux";
@@ -54,7 +55,20 @@ type SyncTaskModalBodyProps = {
 };
 
 function SyncTaskModalBody({ taskId, onClose }: SyncTaskModalBodyProps) {
-  const task = useSyncTask(taskId, onClose);
+  const { task, isLoading, error } = useSyncTask(taskId, onClose);
+
+  if (isLoading || error != null) {
+    return (
+      <Stack gap="lg">
+        <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />
+        {error != null && (
+          <Group justify="flex-end">
+            <Button variant="filled" onClick={onClose}>{t`Done`}</Button>
+          </Group>
+        )}
+      </Stack>
+    );
+  }
 
   if (
     task == null ||
@@ -67,15 +81,24 @@ function SyncTaskModalBody({ taskId, onClose }: SyncTaskModalBodyProps) {
   return <FinishedTask task={task} onClose={onClose} />;
 }
 
+type SyncTaskState = {
+  task: RemoteSyncTask | undefined;
+  isLoading: boolean;
+  error: unknown;
+};
+
 function useSyncTask(
   taskId: RemoteSyncTaskId,
   onSuccess: () => void,
-): RemoteSyncTask | undefined {
+): SyncTaskState {
   const [isPolling, setIsPolling] = useState(true);
-  const { data } = useGetRemoteSyncCurrentTaskQuery(undefined, {
-    pollingInterval: isPolling ? TASK_POLLING_INTERVAL_MS : 0,
-    refetchOnMountOrArgChange: true,
-  });
+  const { data, isLoading, error } = useGetRemoteSyncCurrentTaskQuery(
+    undefined,
+    {
+      pollingInterval: isPolling ? TASK_POLLING_INTERVAL_MS : 0,
+      refetchOnMountOrArgChange: true,
+    },
+  );
   const task = data?.id === taskId ? data : undefined;
   const status = task?.status;
   const outcome = task?.outcome;
@@ -94,7 +117,7 @@ function useSyncTask(
     }
   }, [isPolling, status, outcome, dispatch, sendToast, onSuccess]);
 
-  return task;
+  return { task, isLoading, error };
 }
 
 function getOutcomeMessage(outcome: RemoteSyncTask["outcome"]) {

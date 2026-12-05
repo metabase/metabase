@@ -5,6 +5,7 @@ import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { skipToken, useListCollectionItemsQuery } from "metabase/api";
+import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { useToast } from "metabase/common/hooks";
 import {
   Form,
@@ -24,11 +25,10 @@ import {
   SETTINGS_CARD_TITLE_PROPS,
   SettingsSection,
 } from "metabase/settings-components";
-import { Button, Divider, Group, Loader, Stack, Text } from "metabase/ui";
+import { Button, Divider, Group, Stack, Text } from "metabase/ui";
 import {
   useCreateLibraryMutation,
   useGetLibraryCollectionQuery,
-  useGetRemoteSyncIsDirtyQuery,
   useListWorktreesQuery,
   useUpdateRemoteSyncSettingsMutation,
 } from "metabase-enterprise/api";
@@ -88,39 +88,51 @@ type SettingsFormProps = {
 export function SettingsForm(props: SettingsFormProps) {
   const isTenantsEnabled = useSetting("use-tenants");
   const isEnabled = useSetting("remote-sync-enabled");
-  const savedType = useSetting("remote-sync-type");
-  const { isLoading: isLoadingSettings } = useGetAdminSettingsDetailsQuery();
-  const { data: library, isLoading: isLoadingLibrary } =
-    useGetLibraryCollectionQuery();
-  const { data: dirtyState, isLoading: isLoadingDirtyState } =
-    useGetRemoteSyncIsDirtyQuery();
-  const { data: rootItems, isLoading: isLoadingRootItems } =
-    useListCollectionItemsQuery(ROOT_COLLECTIONS_REQUEST);
-  const { data: tenantItems, isLoading: isLoadingTenantItems } =
-    useListCollectionItemsQuery(
-      isTenantsEnabled ? TENANT_COLLECTIONS_REQUEST : skipToken,
-    );
-  const { data: worktrees = [], isLoading: isLoadingWorktrees } =
-    useListWorktreesQuery();
-
-  if (
+  const { isLoading: isLoadingSettings, error: settingsError } =
+    useGetAdminSettingsDetailsQuery();
+  const {
+    data: library,
+    isLoading: isLoadingLibrary,
+    error: libraryError,
+  } = useGetLibraryCollectionQuery();
+  const {
+    data: rootItems,
+    isLoading: isLoadingRootItems,
+    error: rootItemsError,
+  } = useListCollectionItemsQuery(ROOT_COLLECTIONS_REQUEST);
+  const {
+    data: tenantItems,
+    isLoading: isLoadingTenantItems,
+    error: tenantItemsError,
+  } = useListCollectionItemsQuery(
+    isTenantsEnabled ? TENANT_COLLECTIONS_REQUEST : skipToken,
+  );
+  const {
+    data: worktrees = [],
+    isLoading: isLoadingWorktrees,
+    error: worktreesError,
+  } = useListWorktreesQuery();
+  const isLoading =
     isLoadingSettings ||
     isLoadingLibrary ||
-    isLoadingDirtyState ||
     isLoadingRootItems ||
     isLoadingTenantItems ||
-    isLoadingWorktrees
-  ) {
-    return <Loader />;
+    isLoadingWorktrees;
+  const error =
+    settingsError ??
+    libraryError ??
+    rootItemsError ??
+    tenantItemsError ??
+    worktreesError;
+
+  if (isLoading || error != null) {
+    return <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />;
   }
 
   return (
     <LoadedSettingsForm
       {...props}
       library={library}
-      hasUnpushedChanges={
-        savedType === "read-write" && dirtyState?.is_dirty !== false
-      }
       rootCollections={rootItems?.data ?? []}
       tenantCollections={tenantItems?.data ?? []}
       hasNonDefaultWorktrees={
@@ -136,7 +148,6 @@ type LoadedSettingsFormProps = {
   rootCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   hasNonDefaultWorktrees: boolean;
-  hasUnpushedChanges: boolean;
   onSaved?: () => void;
   onCancel?: () => void;
 };
@@ -147,7 +158,6 @@ function LoadedSettingsForm({
   rootCollections,
   tenantCollections,
   hasNonDefaultWorktrees,
-  hasUnpushedChanges,
   onSaved,
   onCancel,
 }: LoadedSettingsFormProps) {
@@ -221,7 +231,6 @@ function LoadedSettingsForm({
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
-                hasUnpushedChanges={hasUnpushedChanges}
               />
             ))
             .with("data-studio", () => (
@@ -229,7 +238,6 @@ function LoadedSettingsForm({
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
-                hasUnpushedChanges={hasUnpushedChanges}
                 onCancel={onCancel}
               />
             ))
@@ -257,14 +265,12 @@ type PageFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   hasNonDefaultWorktrees: boolean;
-  hasUnpushedChanges: boolean;
 };
 
 function PageFormBody({
   regularCollections,
   tenantCollections,
   hasNonDefaultWorktrees,
-  hasUnpushedChanges,
 }: PageFormBodyProps) {
   const { values } = useFormikContext<SettingsFormValues>();
   const autoImportRate = useSetting("remote-sync-auto-import-rate");
@@ -277,10 +283,7 @@ function PageFormBody({
           titleProps={SETTINGS_CARD_TITLE_PROPS}
           stackProps={SETTINGS_CARD_STACK_PROPS}
         >
-          <SyncTypeRadioGroup
-            hasNonDefaultWorktrees={hasNonDefaultWorktrees}
-            hasUnpushedChanges={hasUnpushedChanges}
-          />
+          <SyncTypeRadioGroup hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
         </SettingsSection>
         <SettingsSection
           title={t`Connect to a repository`}
@@ -297,7 +300,6 @@ function PageFormBody({
             <SyncSection
               regularCollections={regularCollections}
               tenantCollections={tenantCollections}
-              hasUnpushedChanges={hasUnpushedChanges}
             />
             <ActionsSection hasNonDefaultWorktrees={hasNonDefaultWorktrees} />
           </Stack>
@@ -312,7 +314,6 @@ type ModalFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   hasNonDefaultWorktrees: boolean;
-  hasUnpushedChanges: boolean;
   onCancel?: () => void;
 };
 
@@ -320,7 +321,6 @@ function ModalFormBody({
   regularCollections,
   tenantCollections,
   hasNonDefaultWorktrees,
-  hasUnpushedChanges,
   onCancel,
 }: ModalFormBodyProps) {
   return (
@@ -329,13 +329,11 @@ function ModalFormBody({
         <SyncTypeRadioGroup
           label={t`How do you want to sync with git?`}
           hasNonDefaultWorktrees={hasNonDefaultWorktrees}
-          hasUnpushedChanges={hasUnpushedChanges}
         />
         <ConnectionSection />
         <SyncSection
           regularCollections={regularCollections}
           tenantCollections={tenantCollections}
-          hasUnpushedChanges={hasUnpushedChanges}
         />
         <FormFooter onCancel={onCancel} />
       </Stack>
@@ -356,13 +354,11 @@ function ConnectionSection() {
 type SyncSectionProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
-  hasUnpushedChanges: boolean;
 };
 
 function SyncSection({
   regularCollections,
   tenantCollections,
-  hasUnpushedChanges,
 }: SyncSectionProps) {
   const { values } = useFormikContext<SettingsFormValues>();
 
@@ -372,7 +368,7 @@ function SyncSection({
       {match(values.type)
         .with("read-write", () => (
           <>
-            <ProtectMainBranchSwitch hasUnpushedChanges={hasUnpushedChanges} />
+            <ProtectMainBranchSwitch />
             {!values.protectMainBranch && (
               <CollectionsSection
                 regularCollections={regularCollections}
