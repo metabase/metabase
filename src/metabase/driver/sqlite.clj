@@ -16,6 +16,7 @@
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
+   [metabase.driver.sql-jdbc.sync.common :as sql-jdbc.sync.common]
    [metabase.driver.sql-jdbc.sync.describe-table :as sql-jdbc.describe-table]
    [metabase.driver.sql.parameters.substitution :as sql.params.substitution]
    [metabase.driver.sql.query-processor :as sql.qp]
@@ -312,6 +313,58 @@
   (sql.qp/format-honeysql driver {:select [:*]
                                   :from   [[(h2x/identifier :table table-name)]]
                                   :limit  1}))
+
+(defn- selected-column-metadata
+  [driver ^Connection conn table-name]
+  (let [[sql & params] (sql-jdbc.sync/fallback-metadata-query driver nil nil table-name)]
+    (with-open [stmt (sql-jdbc.sync.common/prepare-statement driver conn sql params)
+                rs   (.executeQuery stmt)]
+      (let [metadata (.getMetaData rs)]
+        (into {}
+              (map (fn [i]
+                     [(.getColumnName metadata i)
+                      {:type-name      (.getColumnTypeName metadata i)
+                       :auto-increment (.isAutoIncrement metadata i)}]))
+              (range 1 (inc (.getColumnCount metadata))))))))
+
+(defn- wide-table-fields
+  [driver ^Connection conn table]
+  (let [table-name (:name table)
+        columns    (jdbc/query {:connection conn}
+                               ["SELECT name, type, \"notnull\", dflt_value, hidden FROM pragma_table_xinfo(?) ORDER BY cid"
+                                table-name])
+        selected   (selected-column-metadata driver conn table-name)]
+    (into #{}
+          (comp
+           (map (fn [{:keys [name type hidden] not-null :notnull default-value :dflt_value}]
+                  (let [{:keys [type-name auto-increment]} (get selected name)
+                        auto-increment? (boolean auto-increment)
+                        nullable?       (zero? not-null)]
+                    {:name                       name
+                     :database-type              (if (str/blank? type)
+                                                   (or type-name "TEXT")
+                                                   (-> type (str/split #"\(" 2) first str/trim u/upper-case-en))
+                     :database-default           default-value
+                     :database-is-auto-increment auto-increment?
+                     :database-is-generated      (contains? #{2 3} hidden)
+                     :database-is-nullable       nullable?
+                     :database-required          (and (not nullable?)
+                                                      (not auto-increment?)
+                                                      (contains? #{nil "NULL" "null"} default-value))})))
+           (sql-jdbc.sync/describe-table-fields-xf driver table))
+          columns)))
+
+(defmethod sql-jdbc.sync/describe-table-fields :sqlite
+  [driver conn table db-name-or-nil]
+  (try
+    ((get-method sql-jdbc.sync/describe-table-fields :sql-jdbc) driver conn table db-name-or-nil)
+    (catch SQLException e
+      ;; SQLite JDBC builds a UNION ALL with a SELECT per column. Query the column metadata directly if it exceeds
+      ;; SQLite's compound SELECT limit.
+      (if (and (= (.getErrorCode e) (.code SQLiteErrorCode/SQLITE_ERROR))
+               (str/includes? (ex-message e) "too many terms in compound SELECT"))
+        (wide-table-fields driver conn table)
+        (throw e)))))
 
 (defmethod sql-jdbc.sync/current-user-table-privileges :sqlite
   [driver conn-spec & _options]
