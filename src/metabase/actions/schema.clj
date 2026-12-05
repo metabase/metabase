@@ -105,9 +105,9 @@
 
 (mr/def ::http-action.status
   "Whether an HTTP action can run on this instance, and why not: `ok`; `needs-setup` when a secret or env value it uses
-  isn't set, or it sends the user's identity and the instance can't sign it; `broken` when its template is unknown or
-  doesn't resolve to a valid definition, or when its definition was stored unchecked, by an import without the data
-  apps feature, and doesn't pass the checks."
+  isn't set, or it sends the user's identity and the instance can't sign it; `broken` when it has no definition, its
+  template is unknown or doesn't resolve to a valid definition, or its definition was stored unchecked, by an import
+  without the data apps feature, and doesn't pass the checks."
   [:map {:closed true}
    [:status  [:enum {:decode/normalize keyword} :ok :needs-setup :broken]]
    [:reasons [:sequential :string]]])

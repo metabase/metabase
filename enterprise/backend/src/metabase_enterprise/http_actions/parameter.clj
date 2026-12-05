@@ -1,6 +1,6 @@
 (ns metabase-enterprise.http-actions.parameter
   "The typed parameters of HTTP actions: checking a value against its parameter, the problems of a parameter itself,
-  the parameters computed from a definition, and the values of a call."
+  the parameters computed from a definition, how a template action narrows its template's, and the values of a call."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
@@ -48,10 +48,13 @@
 
 (defn parameter-problems
   "The problems, `[path message]`, of the typed `parameter` at `path` that its schema doesn't check: hidden without a
-  `default`, which leaves it no value."
-  [path {:keys [hidden] :as parameter}]
-  (when (and hidden (not (contains? parameter :default)))
-    [[path (tru "A hidden parameter needs a default.")]]))
+  `default`, which leaves it no value; and a `default` that its own limits and values refuse."
+  [path {:keys [hidden default] :as parameter}]
+  (concat
+   (when (and hidden (not (contains? parameter :default)))
+     [[path (tru "A hidden parameter needs a default.")]])
+   (when-let [message (and (some? default) (value-error parameter default))]
+     [[(conj path :default) message]])))
 
 (defenterprise computed-parameters
   "The `:parameters` of an Action with the `http_action` definition `http-action-map`: one for each typed parameter that
@@ -71,6 +74,52 @@
                          (= "enum" value-type) (assoc :values_source_type   :static-list
                                                       :values_source_config {:values values}))))))
         parameters))
+
+;;; ------------------------------------------------- Narrowing ----------------------------------------------------
+
+(def ^:private tighter
+  "How a template action may move each limit: `[verb ok?]`, where `(ok? action-value template-value)`."
+  {:max_length [:lower <=]
+   :min        [:raise >=]
+   :max        [:lower <=]
+   :values     [:keep-some (fn [mine theirs] (every? (set theirs) mine))]})
+
+(def ^:private default-limits
+  "What a limit is when the template doesn't set it."
+  {:max_length max-string-length})
+
+(defn narrow
+  "The typed `parameter` of a template narrowed by `override`."
+  [parameter override]
+  (merge parameter override))
+
+(defn- loosened
+  "What `override`, a narrowing of the limits of the template's `template` parameter, which is of type `type-name`,
+  loosens: a limit it raises or values it adds."
+  [type-name template override]
+  (for [[k [verb ok?]] tighter
+        :when          (contains? (http-actions.schema/limit-keys type-name) k)
+        :let           [mine (get override k) theirs (get template k (default-limits k))]
+        :when          (and (some? mine) (some? theirs) (not (ok? mine theirs)))]
+    (case verb
+      :lower     (tru "{0} can only lower the template''s {1}." (name k) (str theirs))
+      :raise     (tru "{0} can only raise the template''s {1}." (name k) (str theirs))
+      :keep-some (tru "values can only keep some of the template''s: {0}." (str/join ", " theirs)))))
+
+(defn loosening-messages
+  "What `override` does to the template's typed `parameter` besides narrowing it: a limit for another type, a limit it
+  loosens or values it adds, a required parameter made optional, or a hidden one shown."
+  [{param-type :type :as parameter} override]
+  (let [type-name (u/qualified-name param-type)]
+    (concat
+     (for [k     [:max_length :min :max :values]
+           :when (and (contains? override k) (not (contains? (http-actions.schema/limit-keys type-name) k)))]
+       (tru "{0} doesn''t apply to a parameter of type {1}." (name k) type-name))
+     (loosened type-name parameter override)
+     (when (and (:required parameter) (false? (:required override)))
+       [(tru "The template requires this parameter.")])
+     (when (and (:hidden parameter) (false? (:hidden override)))
+       [(tru "The template hides this parameter, which fixes its value.")]))))
 
 ;;; ---------------------------------------------- Values of a call ------------------------------------------------
 

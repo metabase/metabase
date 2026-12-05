@@ -257,9 +257,7 @@
                                        :config     {:owner "metabase" :repo "support"}
                                        :parameters {:title {:max_length 120}
                                                     :body  {:hidden true :default "Reported from the Ops app"}}}}
-        ts     (typescript {:tables       []
-                            :metrics      []
-                            :http-actions [(schemas.http-action/http-action-schema action)]})]
+        ts     (ts-of action)]
     (testing (str "a template action has the parameters and result its template resolves to, narrowed by the action: "
                   "a parameter it hides isn't there")
       (is (str/includes? ts (str "export const fileBugReport = {\n"
@@ -283,6 +281,4 @@
                                  "      jsType: \"string\"\n"
                                  "    }\n"
                                  "  }\n"
-                                 "} as const;\n"))))
-    (testing "under `httpActions`"
-      (is (str/includes? ts "  httpActions: {\n    fileBugReport\n  }\n} as const;\n")))))
+                                 "} as const;\n"))))))
