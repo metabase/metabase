@@ -61,7 +61,7 @@ function WorktreeList() {
   const handleCheckout = (worktree: RemoteSyncWorktree) =>
     checkout(worktree.id);
 
-  if (isLoading || error != null) {
+  if (isLoading || error !== undefined) {
     return (
       <PageContainer gap={0}>
         <WorktreeListHeader />

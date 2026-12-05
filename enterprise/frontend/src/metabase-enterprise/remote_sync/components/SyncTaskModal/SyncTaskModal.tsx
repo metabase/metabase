@@ -56,12 +56,13 @@ type SyncTaskModalBodyProps = {
 
 function SyncTaskModalBody({ taskId, onClose }: SyncTaskModalBodyProps) {
   const { task, isLoading, error } = useSyncTask(taskId, onClose);
+  const taskError = task === undefined ? error : undefined;
 
-  if (isLoading || error != null) {
+  if (isLoading || taskError !== undefined) {
     return (
       <Stack gap="lg">
-        <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />
-        {error != null && (
+        <DelayedLoadingAndErrorWrapper loading={isLoading} error={taskError} />
+        {taskError !== undefined && (
           <Group justify="flex-end">
             <Button variant="filled" onClick={onClose}>{t`Done`}</Button>
           </Group>
@@ -81,16 +82,7 @@ function SyncTaskModalBody({ taskId, onClose }: SyncTaskModalBodyProps) {
   return <FinishedTask task={task} onClose={onClose} />;
 }
 
-type SyncTaskState = {
-  task: RemoteSyncTask | undefined;
-  isLoading: boolean;
-  error: unknown;
-};
-
-function useSyncTask(
-  taskId: RemoteSyncTaskId,
-  onSuccess: () => void,
-): SyncTaskState {
+function useSyncTask(taskId: RemoteSyncTaskId, onSuccess: () => void) {
   const [isPolling, setIsPolling] = useState(true);
   const { data, isLoading, error } = useGetRemoteSyncCurrentTaskQuery(
     undefined,

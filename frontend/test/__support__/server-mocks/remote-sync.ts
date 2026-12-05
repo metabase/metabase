@@ -11,17 +11,48 @@ import type {
   UpdateRemoteSyncSettingsResponse,
 } from "metabase-types/api";
 import {
+  createMockCollection,
   createMockExportChangesResponse,
   createMockExportPreflightResponse,
   createMockGetBranchesResponse,
   createMockHasRemoteChangesResponse,
   createMockImportChangesResponse,
+  createMockRemoteSyncCardData,
   createMockRemoteSyncChangesResponse,
+  createMockRemoteSyncDashboardData,
   createMockRemoteSyncIsDirtyResponse,
+  createMockRemoteSyncItem,
+  createMockRemoteSyncUnsyncedDependenciesErrorData,
   createMockStashChangesResponse,
   createMockTestRemoteSyncConnectionResponse,
   createMockUpdateRemoteSyncSettingsResponse,
 } from "metabase-types/api/mocks";
+
+const UNSYNCED_DEPENDENCIES_ERROR =
+  createMockRemoteSyncUnsyncedDependenciesErrorData({
+    unsynced_dependencies: [
+      createMockRemoteSyncItem({
+        model: "card",
+        data: createMockRemoteSyncCardData({
+          name: "Revenue",
+          collection_id: 31,
+          collection: createMockCollection({
+            id: 31,
+            name: "Reports",
+            effective_ancestors: [
+              createMockCollection({ id: 30, name: "Sales" }),
+            ],
+          }),
+        }),
+        used_by: [
+          createMockRemoteSyncItem({
+            model: "dashboard",
+            data: createMockRemoteSyncDashboardData({ name: "Overview" }),
+          }),
+        ],
+      }),
+    ],
+  });
 
 export function setupRemoteSyncBranchesEndpoint(
   response: GetBranchesResponse = createMockGetBranchesResponse(),
@@ -95,7 +126,9 @@ export function setupRemoteSyncSettingsEndpoint(
 }
 
 export function setupRemoteSyncSettingsEndpointError(
-  error: RemoteSyncUnsyncedDependenciesErrorData | string,
+  error:
+    | RemoteSyncUnsyncedDependenciesErrorData
+    | string = "Couldn't reach the repository",
 ) {
   fetchMock.put(
     "path:/api/ee/remote-sync/settings",
@@ -128,7 +161,8 @@ type SetupRemoteSyncEndpointsOpts = {
   settingsResponse?:
     | UpdateRemoteSyncSettingsResponse
     | (() => UpdateRemoteSyncSettingsResponse);
-  settingsError?: RemoteSyncUnsyncedDependenciesErrorData | string;
+  hasSettingsError?: boolean;
+  hasUnsyncedDependenciesError?: boolean;
   worktrees?: RemoteSyncWorktree[];
   hasWorktreesError?: boolean;
 };
@@ -138,7 +172,8 @@ export function setupRemoteSyncEndpoints({
   hasRemoteChanges = false,
   currentTask = null,
   settingsResponse = createMockUpdateRemoteSyncSettingsResponse(),
-  settingsError,
+  hasSettingsError = false,
+  hasUnsyncedDependenciesError = false,
   worktrees = [],
   hasWorktreesError = false,
 }: SetupRemoteSyncEndpointsOpts = {}) {
@@ -158,8 +193,11 @@ export function setupRemoteSyncEndpoints({
   setupRemoteSyncImportEndpoint();
   setupRemoteSyncExportEndpoint();
   setupRemoteSyncStashEndpoint();
-  if (settingsError != null) {
-    setupRemoteSyncSettingsEndpointError(settingsError);
+  if (hasSettingsError) {
+    setupRemoteSyncSettingsEndpointError();
+  }
+  if (hasUnsyncedDependenciesError) {
+    setupRemoteSyncSettingsEndpointError(UNSYNCED_DEPENDENCIES_ERROR);
   }
   setupRemoteSyncSettingsEndpoint(settingsResponse);
   setupRemoteSyncTestConnectionEndpoint();

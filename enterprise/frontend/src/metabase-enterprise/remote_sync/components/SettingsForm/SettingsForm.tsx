@@ -88,53 +88,37 @@ type SettingsFormProps = {
 export function SettingsForm(props: SettingsFormProps) {
   const isTenantsEnabled = useSetting("use-tenants");
   const isEnabled = useSetting("remote-sync-enabled");
-  const { isLoading: isLoadingSettings, error: settingsError } =
-    useGetAdminSettingsDetailsQuery();
-  const {
-    data: library,
-    isLoading: isLoadingLibrary,
-    error: libraryError,
-  } = useGetLibraryCollectionQuery();
-  const {
-    data: rootItems,
-    isLoading: isLoadingRootItems,
-    error: rootItemsError,
-  } = useListCollectionItemsQuery(ROOT_COLLECTIONS_REQUEST);
-  const {
-    data: tenantItems,
-    isLoading: isLoadingTenantItems,
-    error: tenantItemsError,
-  } = useListCollectionItemsQuery(
+  const settingsResult = useGetAdminSettingsDetailsQuery();
+  const libraryResult = useGetLibraryCollectionQuery();
+  const rootItemsResult = useListCollectionItemsQuery(ROOT_COLLECTIONS_REQUEST);
+  const tenantItemsResult = useListCollectionItemsQuery(
     isTenantsEnabled ? TENANT_COLLECTIONS_REQUEST : skipToken,
   );
-  const {
-    data: worktrees = [],
-    isLoading: isLoadingWorktrees,
-    error: worktreesError,
-  } = useListWorktreesQuery();
-  const isLoading =
-    isLoadingSettings ||
-    isLoadingLibrary ||
-    isLoadingRootItems ||
-    isLoadingTenantItems ||
-    isLoadingWorktrees;
-  const error =
-    settingsError ??
-    libraryError ??
-    rootItemsError ??
-    tenantItemsError ??
-    worktreesError;
+  const worktreesResult = useListWorktreesQuery();
+  const results = [
+    settingsResult,
+    libraryResult,
+    rootItemsResult,
+    tenantItemsResult,
+    worktreesResult,
+  ];
+  const isLoading = results.some((result) => result.isLoading);
+  const error = results.find(
+    (result) => result.data === undefined && result.error !== undefined,
+  )?.error;
 
-  if (isLoading || error != null) {
+  if (isLoading || error !== undefined) {
     return <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />;
   }
+
+  const worktrees = worktreesResult.data ?? [];
 
   return (
     <LoadedSettingsForm
       {...props}
-      library={library}
-      rootCollections={rootItems?.data ?? []}
-      tenantCollections={tenantItems?.data ?? []}
+      library={libraryResult.data}
+      rootCollections={rootItemsResult.data?.data ?? []}
+      tenantCollections={tenantItemsResult.data?.data ?? []}
       hasNonDefaultWorktrees={
         isEnabled === true && worktrees.some((worktree) => !worktree.is_default)
       }

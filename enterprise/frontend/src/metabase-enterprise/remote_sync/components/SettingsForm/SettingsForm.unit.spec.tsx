@@ -18,17 +18,11 @@ import type {
   RemoteSyncDirtyItem,
   RemoteSyncTaskId,
   RemoteSyncType,
-  RemoteSyncUnsyncedDependenciesErrorData,
   RemoteSyncWorktree,
 } from "metabase-types/api";
 import {
-  createMockCollection,
   createMockCollectionItem,
-  createMockRemoteSyncCardData,
-  createMockRemoteSyncDashboardData,
   createMockRemoteSyncDirtyItem,
-  createMockRemoteSyncItem,
-  createMockRemoteSyncUnsyncedDependenciesErrorData,
   createMockRemoteSyncWorktree,
   createMockSettingDefinition,
   createMockSettings,
@@ -68,32 +62,6 @@ const SYNCABLE_TENANT_COLLECTION = createMockCollectionItem({
   model: "collection",
   namespace: "shared-tenant-collection",
 });
-const UNSYNCED_DEPENDENCIES_ERROR =
-  createMockRemoteSyncUnsyncedDependenciesErrorData({
-    unsynced_dependencies: [
-      createMockRemoteSyncItem({
-        model: "card",
-        data: createMockRemoteSyncCardData({
-          name: "Revenue",
-          collection_id: 31,
-          collection: createMockCollection({
-            id: 31,
-            name: "Reports",
-            effective_ancestors: [
-              createMockCollection({ id: SALES.id, name: SALES.name }),
-            ],
-          }),
-        }),
-        used_by: [
-          createMockRemoteSyncItem({
-            model: "dashboard",
-            data: createMockRemoteSyncDashboardData({ name: "Overview" }),
-          }),
-        ],
-      }),
-    ],
-  });
-
 type SetupOpts = {
   isEnabled?: boolean;
   syncType?: RemoteSyncType;
@@ -104,7 +72,8 @@ type SetupOpts = {
   autoImportRate?: number | null;
   tenantCollections?: CollectionItem[];
   settingsTaskId?: RemoteSyncTaskId;
-  settingsError?: RemoteSyncUnsyncedDependenciesErrorData | string;
+  hasSettingsError?: boolean;
+  hasUnsyncedDependenciesError?: boolean;
   worktrees?: RemoteSyncWorktree[];
   branchReadOnly?: boolean;
 };
@@ -126,7 +95,8 @@ function setup({
   autoImportRate = 5,
   tenantCollections,
   settingsTaskId,
-  settingsError,
+  hasSettingsError = false,
+  hasUnsyncedDependenciesError = false,
   worktrees = [],
   branchReadOnly = false,
 }: SetupOpts = {}) {
@@ -171,7 +141,8 @@ function setup({
     dirty,
     worktrees,
     hasWorktreesError,
-    settingsError,
+    hasSettingsError,
+    hasUnsyncedDependenciesError,
     settingsResponse: () => {
       serverSettings = { ...serverSettings, "remote-sync-enabled": true };
       return createMockUpdateRemoteSyncSettingsResponse(
@@ -320,7 +291,7 @@ describe("SettingsForm", () => {
     ).toBeEnabled();
   });
 
-  it("sets up read-write sync by default whatever type is saved", async () => {
+  it("sets up read-write sync by default while sync is off, whatever type is saved", async () => {
     setup({ syncType: "read-only" });
 
     expect(
@@ -330,7 +301,7 @@ describe("SettingsForm", () => {
     ).toBeChecked();
   });
 
-  it("shows the error when what it edits can't be loaded", async () => {
+  it("shows error when worktrees can't be loaded", async () => {
     setup({ hasWorktreesError: true });
 
     expect(await screen.findByText("An error occurred")).toBeInTheDocument();
@@ -379,9 +350,7 @@ describe("SettingsForm", () => {
   });
 
   it("shows the error when the repository can't be reached", async () => {
-    const { onSaved } = setup({
-      settingsError: "Couldn't reach the repository",
-    });
+    const { onSaved } = setup({ hasSettingsError: true });
 
     await userEvent.type(
       await screen.findByLabelText("Repository URL"),
@@ -633,7 +602,7 @@ describe("SettingsForm", () => {
     const { onSaved } = setup({
       isEnabled: true,
       collections: [MARKETING, SALES],
-      settingsError: UNSYNCED_DEPENDENCIES_ERROR,
+      hasUnsyncedDependenciesError: true,
     });
 
     await userEvent.click(

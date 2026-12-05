@@ -89,8 +89,13 @@ function PushModalBody({ onTaskStarted, onClose }: PushModalBodyProps) {
   const [exportChanges] = useExportChangesMutation();
   const isFetching = isFetchingChanges || isFetchingPreflight;
   const error = changesError ?? preflightError;
+  const isLoaded =
+    !isFetching &&
+    error === undefined &&
+    changes !== undefined &&
+    preflight !== undefined;
 
-  if (isFetching || error != null || !changes || !preflight) {
+  if (!isLoaded) {
     return <DelayedLoadingAndErrorWrapper loading={isFetching} error={error} />;
   }
 
