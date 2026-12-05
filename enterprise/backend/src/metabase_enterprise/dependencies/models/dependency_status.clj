@@ -6,6 +6,7 @@
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
+   [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.util.malli :as mu]
@@ -25,23 +26,35 @@
   "Returns true if there are any entities whose dependencies are stale, not computed yet or computed by an older
   analysis, or deleted entities whose status the dependency job has yet to clean up."
   []
-  (boolean
-   (some (fn [entity-type]
-           (or (dependencies.db/dependency-pending?
-                entity-type models.dependency/current-dependency-analysis-version)
-               (seq (dependencies.db/dependency-deleted-entity-ids entity-type 1))))
-         (deps.calculation/computed-types))))
+  (let [entity-types (deps.calculation/computed-types)
+        version      models.dependency/current-dependency-analysis-version]
+    (boolean (or (seq (dependencies.db/pending-dependency-statuses entity-types 1 version {}))
+                 (seq (dependencies.db/missing-dependency-statuses entity-types 1))
+                 (seq (dependencies.db/removed-dependency-statuses entity-types version 1))))))
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
-(mu/defn take-pending-statuses! :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `batch-size` entities of `entity-type` whose dependencies a write changed, are not computed yet, or were
-  computed by an older analysis, those last, with the `stale` count the job clears afterwards."
-  [entity-type :- ::deps.dependency-types/dependency-types
-   batch-size  :- ms/PositiveInt
-   opts        :- ::dependencies.schema/job-opts]
-  (dependencies.db/take-pending-dependency-statuses!
-   entity-type batch-size models.dependency/current-dependency-analysis-version opts))
+(mu/defn delete-removed-statuses! :- :nil
+  "Delete the DependencyStatuses of the deleted entities of the types the job computes, with the Dependencies from
+  those entities, and the ones of other types the job would take, in one transaction for each
+  `mdb/delete-partition-size` of them."
+  []
+  (let [entity-types (deps.calculation/computed-types)
+        computed     (into #{} (map name) entity-types)]
+    (doseq [batch (partition-all mdb/delete-partition-size
+                                 (dependencies.db/removed-dependency-statuses
+                                  entity-types models.dependency/current-dependency-analysis-version nil))]
+      (t2/with-transaction [_]
+        (models.dependency/delete-dependencies-for-entities! (filterv (comp computed :entity_type) batch))
+        (dependencies.db/delete-statuses! :model/DependencyStatus batch))))
+  nil)
+
+(mu/defn add-missing-statuses! :- :nil
+  "Insert a DependencyStatus counting one write for each entity of a type the job computes without one."
+  []
+  (dependencies.db/insert-statuses!
+   :model/DependencyStatus {:analysis_version 0}
+   (dependencies.db/missing-dependency-statuses (deps.calculation/computed-types) nil)))
 
 (mu/defn clear-statuses!
   "Record that the dependency job computed the dependencies of the entities `entity-type` whose ids are the keys of
@@ -61,12 +74,6 @@
   `collection-ids` stale, in one UPDATE for each partition of them."
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (dependencies.db/mark-data-app-dependency-statuses-stale! collection-ids))
-
-(mu/defn delete-dependency-statuses!
-  "Delete the DependencyStatuses of the entities `entity-type` `entity-ids`, returning the number deleted."
-  [entity-type :- ::dependencies.schema/entity-type
-   entity-ids  :- [:sequential ms/PositiveInt]]
-  (dependencies.db/delete-dependency-statuses! entity-type entity-ids))
 
 (mu/defn record-dependency-failure! :- :boolean
   "Record that the dependency job failed to compute the dependencies of the entity `entity-type` `entity-id`, giving up on it until a write changes it once it failed

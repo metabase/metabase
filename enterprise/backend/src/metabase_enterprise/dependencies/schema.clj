@@ -14,7 +14,7 @@
   "A dependency graph node: an entity as `[entity-type entity-id]`."
   [:tuple
    :metabase-enterprise.dependencies.dependency-types/dependency-types
-   :metabase-enterprise.dependencies.dependency-types/entity-id])
+   ms/PositiveInt])
 
 (mr/def ::child-map
   "The children of dependency graph nodes, as `{node #{child-node}}`."
@@ -39,13 +39,20 @@
     [:broken?     {:optional true} :boolean]
     [:types       {:optional true} [:set ::entity-type]]
     [:entity-type {:optional true} ::entity-type]
-    [:ids         {:optional true} [:sequential :metabase-enterprise.dependencies.dependency-types/entity-id]]]])
+    [:ids         {:optional true} [:sequential ms/PositiveInt]]]])
+
+(mr/def ::status-entity
+  "The entity of a status: its type, as the status stores it, and its id."
+  [:map {:closed true}
+   [:entity_type :string]
+   [:entity_id   ms/PositiveInt]])
 
 (mr/def ::pending-status
-  "An entity a job is to process, with the `stale` count of its status when the job picked it, nil without a status."
+  "An entity a job is to process, with the `stale` count of its status when the job picked it."
   [:map {:closed true}
-   [:entity_id ms/PositiveInt]
-   [:stale     [:maybe ms/IntGreaterThanOrEqualToZero]]])
+   [:entity_type :keyword]
+   [:entity_id   ms/PositiveInt]
+   [:stale       ms/IntGreaterThanOrEqualToZero]])
 
 (mr/def ::job-opts
   "Options of a dependency job batch: `threads` is how many entities it computes at the same time, 1 when absent;

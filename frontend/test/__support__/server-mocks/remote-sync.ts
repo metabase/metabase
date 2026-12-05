@@ -6,30 +6,62 @@ import type {
   HasRemoteChangesResponse,
   RemoteSyncDirtyItem,
   RemoteSyncTask,
-  RemoteSyncTaskId,
   RemoteSyncUnsyncedDependenciesErrorData,
   RemoteSyncWorktree,
   UpdateRemoteSyncSettingsResponse,
 } from "metabase-types/api";
 import {
+  createMockCollection,
   createMockExportChangesResponse,
   createMockExportPreflightResponse,
   createMockGetBranchesResponse,
   createMockHasRemoteChangesResponse,
   createMockImportChangesResponse,
+  createMockRemoteSyncCardData,
   createMockRemoteSyncChangesResponse,
+  createMockRemoteSyncDashboardData,
   createMockRemoteSyncIsDirtyResponse,
+  createMockRemoteSyncItem,
+  createMockRemoteSyncUnsyncedDependenciesErrorData,
   createMockStashChangesResponse,
   createMockTestRemoteSyncConnectionResponse,
   createMockUpdateRemoteSyncSettingsResponse,
 } from "metabase-types/api/mocks";
 
-const REMOTE_SYNC_SETTINGS_ROUTE = "remote-sync-settings";
+const UNSYNCED_DEPENDENCIES_ERROR =
+  createMockRemoteSyncUnsyncedDependenciesErrorData({
+    unsynced_dependencies: [
+      createMockRemoteSyncItem({
+        model: "card",
+        data: createMockRemoteSyncCardData({
+          name: "Revenue",
+          collection_id: 31,
+          collection: createMockCollection({
+            id: 31,
+            name: "Reports",
+            effective_ancestors: [
+              createMockCollection({ id: 30, name: "Sales" }),
+            ],
+          }),
+        }),
+        used_by: [
+          createMockRemoteSyncItem({
+            model: "dashboard",
+            data: createMockRemoteSyncDashboardData({ name: "Overview" }),
+          }),
+        ],
+      }),
+    ],
+  });
 
 export function setupRemoteSyncBranchesEndpoint(
   response: GetBranchesResponse = createMockGetBranchesResponse(),
 ) {
   fetchMock.get("path:/api/ee/remote-sync/branches", response);
+}
+
+export function setupRemoteSyncBranchesEndpointError() {
+  fetchMock.get("path:/api/ee/remote-sync/branches", 500);
 }
 
 export function setupRemoteSyncDirtyEndpoint(
@@ -42,8 +74,12 @@ export function setupRemoteSyncDirtyEndpoint(
   fetchMock.get(
     "path:/api/ee/remote-sync/is-dirty",
     createMockRemoteSyncIsDirtyResponse({ is_dirty: dirty.length > 0 }),
-    { name: "remote-sync-is-dirty" },
   );
+}
+
+export function setupRemoteSyncDirtyEndpointError() {
+  fetchMock.get("path:/api/ee/remote-sync/dirty", 500);
+  fetchMock.get("path:/api/ee/remote-sync/is-dirty", 500);
 }
 
 export function setupRemoteSyncHasRemoteChangesEndpoint(
@@ -54,8 +90,15 @@ export function setupRemoteSyncHasRemoteChangesEndpoint(
 
 export function setupRemoteSyncCurrentTaskEndpoint(
   task: RemoteSyncTask | null = null,
+  { delay }: { delay?: number } = {},
 ) {
-  fetchMock.get("path:/api/ee/remote-sync/current-task", task ?? 204);
+  fetchMock.get("path:/api/ee/remote-sync/current-task", task ?? 204, {
+    delay,
+  });
+}
+
+export function setupRemoteSyncCurrentTaskEndpointError() {
+  fetchMock.get("path:/api/ee/remote-sync/current-task", 500);
 }
 
 export function setupRemoteSyncCancelTaskEndpoint() {
@@ -64,8 +107,15 @@ export function setupRemoteSyncCancelTaskEndpoint() {
 
 export function setupRemoteSyncExportPreflightEndpoint(
   response: ExportPreflightResponse = createMockExportPreflightResponse(),
+  { delay }: { delay?: number } = {},
 ) {
-  fetchMock.get("path:/api/ee/remote-sync/export-preflight", response);
+  fetchMock.get("path:/api/ee/remote-sync/export-preflight", response, {
+    delay,
+  });
+}
+
+export function setupRemoteSyncExportPreflightEndpointError() {
+  fetchMock.get("path:/api/ee/remote-sync/export-preflight", 500);
 }
 
 export function setupRemoteSyncImportEndpoint() {
@@ -95,21 +145,18 @@ export function setupRemoteSyncSettingsEndpoint(
     | UpdateRemoteSyncSettingsResponse
     | (() => UpdateRemoteSyncSettingsResponse) = createMockUpdateRemoteSyncSettingsResponse(),
 ) {
-  fetchMock.removeRoute(REMOTE_SYNC_SETTINGS_ROUTE);
-  fetchMock.put("path:/api/ee/remote-sync/settings", response, {
-    name: REMOTE_SYNC_SETTINGS_ROUTE,
-  });
+  fetchMock.put("path:/api/ee/remote-sync/settings", response);
 }
 
 export function setupRemoteSyncSettingsEndpointError(
-  error: RemoteSyncUnsyncedDependenciesErrorData | string,
+  error:
+    | RemoteSyncUnsyncedDependenciesErrorData
+    | string = "Couldn't reach the repository",
 ) {
-  fetchMock.removeRoute(REMOTE_SYNC_SETTINGS_ROUTE);
-  fetchMock.put(
-    "path:/api/ee/remote-sync/settings",
-    { status: 400, body: error },
-    { name: REMOTE_SYNC_SETTINGS_ROUTE },
-  );
+  fetchMock.put("path:/api/ee/remote-sync/settings", {
+    status: 400,
+    body: error,
+  });
 }
 
 export function setupRemoteSyncTestConnectionEndpoint() {
@@ -125,20 +172,32 @@ export function setupRemoteSyncWorktreesEndpoint(
   fetchMock.get("path:/api/ee/remote-sync/worktree", worktrees);
 }
 
+export function setupRemoteSyncWorktreesEndpointError() {
+  fetchMock.get("path:/api/ee/remote-sync/worktree", 500);
+}
+
 type SetupRemoteSyncEndpointsOpts = {
   dirty?: RemoteSyncDirtyItem[];
   hasRemoteChanges?: boolean;
   currentTask?: RemoteSyncTask | null;
-  settingsTaskId?: RemoteSyncTaskId;
+  settingsResponse?:
+    | UpdateRemoteSyncSettingsResponse
+    | (() => UpdateRemoteSyncSettingsResponse);
+  hasSettingsError?: boolean;
+  hasUnsyncedDependenciesError?: boolean;
   worktrees?: RemoteSyncWorktree[];
+  hasWorktreesError?: boolean;
 };
 
 export function setupRemoteSyncEndpoints({
   dirty = [],
   hasRemoteChanges = false,
   currentTask = null,
-  settingsTaskId,
+  settingsResponse = createMockUpdateRemoteSyncSettingsResponse(),
+  hasSettingsError = false,
+  hasUnsyncedDependenciesError = false,
   worktrees = [],
+  hasWorktreesError = false,
 }: SetupRemoteSyncEndpointsOpts = {}) {
   setupRemoteSyncBranchesEndpoint(
     createMockGetBranchesResponse({ items: ["main", "develop"] }),
@@ -156,11 +215,17 @@ export function setupRemoteSyncEndpoints({
   setupRemoteSyncImportEndpoint();
   setupRemoteSyncExportEndpoint();
   setupRemoteSyncStashEndpoint();
-  setupRemoteSyncSettingsEndpoint(
-    createMockUpdateRemoteSyncSettingsResponse(
-      settingsTaskId != null ? { task_id: settingsTaskId } : {},
-    ),
-  );
+  if (hasSettingsError) {
+    setupRemoteSyncSettingsEndpointError();
+  } else if (hasUnsyncedDependenciesError) {
+    setupRemoteSyncSettingsEndpointError(UNSYNCED_DEPENDENCIES_ERROR);
+  } else {
+    setupRemoteSyncSettingsEndpoint(settingsResponse);
+  }
   setupRemoteSyncTestConnectionEndpoint();
-  setupRemoteSyncWorktreesEndpoint(worktrees);
+  if (hasWorktreesError) {
+    setupRemoteSyncWorktreesEndpointError();
+  } else {
+    setupRemoteSyncWorktreesEndpoint(worktrees);
+  }
 }

@@ -23,6 +23,14 @@
 
 (declare ^:private job)
 
+(mu/defn- sync-remote-sync-objects! :- :nil
+  "Delete the RemoteSyncObjects of the rows remote sync no longer syncs, and insert one for each row it syncs without
+  one."
+  []
+  (when (premium-features/has-feature? :remote-sync)
+    (deps.remote-sync-object/sync-remote-sync-objects!))
+  nil)
+
 (mu/defn- run-batch! :- [:maybe ms/PositiveInt]
   "Export a batch of stale rows, returning when to run again: a second from now when it took any, or nil."
   [_opts :- ::dependencies.schema/job-opts]
@@ -49,12 +57,13 @@
    :batch-size       deps.settings/dependency-remote-sync-object-batch-size
    :delay-minutes    deps.settings/dependency-remote-sync-object-delay-minutes
    :variance-minutes deps.settings/dependency-remote-sync-object-variance-minutes
+   :sync!            #'sync-remote-sync-objects!
    :run-batch!       #'run-batch!})
 
-(mu/defn run-batch-in-place! :- ::task.util/batch-outcome
-  "Run a batch of the UpdateRemoteSyncObjects job now rather than on its schedule."
+(mu/defn in-place-job :- ::task.util/in-place-job
+  "The UpdateRemoteSyncObjects job, to run in place rather than on its schedule."
   []
-  (task.util/run-batch-in-place! job {}))
+  (task.util/in-place-job job {}))
 
 (mu/defn trigger-remote-sync-object-job! :- :nil
   "Trigger the UpdateRemoteSyncObjects job, unless a MB_DEPENDENCY_REMOTE_SYNC_OBJECT_BATCH_SIZE that isn't positive disables it."
@@ -69,7 +78,7 @@
   where their writes can't run."
   []
   (when-not (cloud-migration/read-only-mode)
-    (task.util/drain! [#(task.result-metadata/run-batch-in-place! {}) run-batch-in-place!]))
+    (task.util/drain! [(task.result-metadata/in-place-job {}) (in-place-job)]))
   nil)
 
 (defmethod task/init! ::UpdateRemoteSyncObjects [_]

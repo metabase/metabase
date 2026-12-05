@@ -72,7 +72,7 @@
   [:map-of
    [:enum :table :snippet :transform :dashboard :document :sandbox :segment :question :model :metric :measure :action
     :data-app]
-   ::deps.dependency-types/entity-id])
+   ms/PositiveInt])
 
 (mr/def ::normalized-finding-error
   "The slim `{:type :detail}` shape [[normalize-finding-error]] produces from an AnalysisFindingError."
@@ -90,7 +90,7 @@
 
 (mr/def ::nodes-by-type
   "Entity ids grouped by entity type."
-  [:map-of ::deps.dependency-types/dependency-types [:sequential ::deps.dependency-types/entity-id]])
+  [:map-of ::deps.dependency-types/dependency-types [:sequential ms/PositiveInt]])
 
 (mr/def ::node->usages
   "The dependent counts of each node."
@@ -221,7 +221,7 @@
 (mr/def ::entity-node
   "An `::entity`, or a `::broken-dependent-entity`, as the helpers that filter and sort entities read it."
   [:map {:closed true}
-   [:id                ::deps.dependency-types/entity-id]
+   [:id                ms/PositiveInt]
    [:type              ::deps.dependency-types/dependency-types]
    [:data              ::entity-data]
    [:dependents_count  {:optional true} [:maybe [:ref ::usages]]]
@@ -469,9 +469,9 @@
    [:nodes [:sequential ::entity]]
    [:edges [:sequential [:map
                          [:from_entity_type ::deps.dependency-types/dependency-types]
-                         [:from_entity_id ::deps.dependency-types/entity-id]
+                         [:from_entity_id ms/PositiveInt]
                          [:to_entity_type ::deps.dependency-types/dependency-types]
-                         [:to_entity_id ::deps.dependency-types/entity-id]]]]])
+                         [:to_entity_id ms/PositiveInt]]]]])
 
 (api.macros/defendpoint :get "/graph" :- ::graph-response
   "This endpoint takes an :id and a supported entity :type, and returns a graph of all its upstream dependencies.
@@ -870,10 +870,7 @@
                               :source-entity-id id
                               :dependent-types dep-types
                               :dependent-card-types card-types}))
-        nodes (map (fn [{:keys [entity_type entity_id]}]
-                     [(keyword entity_type) entity_id])
-                   broken-pairs)
-        nodes-by-type (-> (group-by first nodes)
+        nodes-by-type (-> (group-by first broken-pairs)
                           (update-vals #(map second %)))]
     (-> (into [] (cond-> (map (fn [[[entity-type entity-id] entity]]
                                 {:id entity-id

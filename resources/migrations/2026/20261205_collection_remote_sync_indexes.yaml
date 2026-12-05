@@ -1,0 +1,28 @@
+databaseChangeLog:
+  - changeSet:
+      id: qzze2n
+      author: ranquild
+      comment: Index the collections remote sync syncs by their flag
+      changes:
+        - createIndex:
+            tableName: collection
+            indexName: idx_collection_worktree_id_is_remote_synced
+            columns:
+              - column:
+                  name: worktree_id
+              - column:
+                  name: is_remote_synced
+
+  - changeSet:
+      id: h7rq4k
+      author: ranquild
+      comment: Index the collections remote sync syncs by their namespace
+      changes:
+        - createIndex:
+            tableName: collection
+            indexName: idx_collection_worktree_id_namespace
+            columns:
+              - column:
+                  name: worktree_id
+              - column:
+                  name: namespace

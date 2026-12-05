@@ -4,6 +4,7 @@
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
    [metabase-enterprise.dependencies.models.analysis-finding-error :as models.analysis-finding-error]
+   [metabase-enterprise.dependencies.models.analysis-finding-status :as models.analysis-finding-status]
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase.app-db.core :as mdb]
@@ -18,10 +19,9 @@
 (defn- finding [card-id]
   (t2/select-one :model/AnalysisFinding :entity_type :card :entity_id card-id))
 
-(deftest ^:synchronized take-pending-analysis-finding-statuses-test
-  (testing "the analysis job takes the entities without a status, with one counting a write or one of an older
-           analysis, the last ones last, only once their dependencies are current, and inserts the missing statuses
-           counting one write"
+(deftest ^:synchronized pending-analysis-finding-statuses-test
+  (testing "the analysis job inserts a status counting one write for each entity without one, then takes the statuses
+           counting a write or of an older analysis, the last ones last, only once their dependencies are current"
     (mt/with-premium-features #{:dependencies}
       (mt/with-model-cleanup [:model/AnalysisFindingStatus :model/DependencyStatus]
         (mt/with-temp [:model/Card {unanalyzed :id} {}
@@ -32,19 +32,20 @@
           (let [ids      #{unanalyzed current outdated changed blocked}
                 version  models.analysis-finding/*current-analysis-finding-version*
                 selected #(into [] (filter (comp ids :entity_id))
-                                (dependencies.db/take-pending-analysis-finding-statuses!
-                                 :card 100000 version models.dependency/current-dependency-analysis-version {}))]
+                                (dependencies.db/pending-analysis-finding-statuses
+                                 [:card] 100000 version models.dependency/current-dependency-analysis-version {}))]
             (doseq [card-id (disj ids blocked)]
               (deps.test/record-dependencies-computed! :card card-id))
             (doseq [card-id [current changed]]
               (deps.test/record-status-processed! :model/AnalysisFindingStatus :card card-id version))
             (deps.test/record-status-processed! :model/AnalysisFindingStatus :card outdated (dec version))
             (dependencies.db/mark-analysis-finding-statuses-stale! {:card #{changed}})
-            (let [picked (selected)]
-              (is (= #{{:entity_id unanalyzed :stale 1} {:entity_id changed :stale 1}} (set (butlast picked))))
-              (is (= {:entity_id outdated :stale 0} (last picked)))
-              (is (= 1 (t2/select-one-fn :stale :model/AnalysisFindingStatus :entity_type :card
-                                         :entity_id unanalyzed))))))))))
+            (models.analysis-finding-status/add-missing-analysis-finding-statuses! [:card])
+            (is (= 1 (t2/select-one-fn :stale :model/AnalysisFindingStatus :entity_type :card :entity_id unanalyzed)))
+            (is (= [{:entity_type :card :entity_id changed :stale 1}
+                    {:entity_type :card :entity_id unanalyzed :stale 1}
+                    {:entity_type :card :entity_id outdated :stale 0}]
+                   (selected)))))))))
 
 (deftest ^:synchronized concurrent-upserts-test
   (testing "analyses of an entity upserting its finding at once leave one finding, not an insert error"

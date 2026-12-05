@@ -17,8 +17,8 @@
 ;;; ---------------------------------------------- Single Collections ----------------------------------------------
 
 (mu/defn synced-collections-clause :- [:fn vector?]
-  "The clause over the Collection table aliased `alias` selecting the collections remote sync syncs: the synced
-  top-level ones with their descendants, and those of the `always-synced` namespaces."
+  "The clause over the Collection table aliased `alias` selecting the collections remote sync syncs: those flagged
+  `is_remote_synced` and those of the `always-synced` namespaces."
   [always-synced :- [:sequential :keyword]
    alias         :- :keyword
    opts          :- ::remote-sync.schema/synced-filter-opts]
@@ -27,15 +27,7 @@
      (when-not (:include-archived? opts)
        [:= (column :archived) false])
      [:or
-      [:exists ^:allow-subquery {:select [[[:inline 1] :one]]
-                                 :from   [[(t2/table-name :model/Collection) :synced_root]]
-                                 :where  [:and
-                                          [:= :synced_root.is_remote_synced true]
-                                          [:= :synced_root.location "/"]
-                                          [:or
-                                           [:= :synced_root.id (column :id)]
-                                           [:like (column :location)
-                                            [:concat [:literal "/"] :synced_root.id [:literal "/%"]]]]]}]
+      [:= (column :is_remote_synced) true]
       [:in (column :namespace) (mapv name always-synced)]]]))
 
 (mu/defn collection

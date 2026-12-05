@@ -31,12 +31,14 @@
   process. Use this in tests after writes and before asserting on dependency data."
   []
   (mt/with-premium-features #{:dependencies}
+    (#'task.dependency/sync-statuses!)
     (while (#'task.dependency/update-dependencies! {}))))
 
 (defn run-analysis-finding-job!
   "Run batches of the analysis finding job until one takes nothing, or up to 20 of them, returning whether the last one
   took anything."
   []
+  (#'task.analysis-finding/sync-statuses!)
   (loop [runs 1]
     (let [took? (some? (#'task.analysis-finding/run-batch! {}))]
       (if (and took? (< runs 20))

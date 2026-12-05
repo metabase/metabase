@@ -210,12 +210,6 @@
   [worktree :- ::remote-sync.schema/worktree.update]
   (t2/insert-returning-instance! :model/RemoteSyncWorktree worktree))
 
-(mu/defn update-worktree!
-  "Set the columns `changes` of the worktree with `worktree-id`."
-  [worktree-id :- ms/PositiveInt
-   changes     :- ::remote-sync.schema/worktree.update]
-  (t2/update! :model/RemoteSyncWorktree :id worktree-id changes))
-
 (mu/defn delete-worktrees! :- :nil
   "Delete the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."
   [worktree-ids :- [:sequential ms/PositiveInt]]
