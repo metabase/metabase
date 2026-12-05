@@ -514,7 +514,7 @@
                  (t2/delete! :model/DataTestRun :test_type "action" :test_id [:in (conj @created 0)])
                  (actions.models/delete-actions! [action-id]))))))))))
 
-(deftest measure-test-impersonation-edge-cases-test
+(deftest measure-test-impersonation-control-and-row-effects-test
   (mt/with-premium-features #{:advanced-permissions :transforms-testing}
     (do-with-unreachable-postgres
      (fn [db-id]
@@ -558,8 +558,9 @@
                        (let [{:keys [result sent]} (request! :post (str path "/run") nil nil)]
                          (is (= "passed" (:status result)) (pr-str result))
                          (is (seq sent))))))
-                 ;; The table of `impersonated-user-cannot-save-or-run-a-test-of-any-subject-test` shows that these
-                 ;; requests are refused; here only their effect on the row is checked.
+                 ;; The table of `impersonated-user-cannot-save-or-run-a-test-of-any-subject-test` checks the refusals
+                 ;; of a create, an update and a run; here, that a refused update leaves the inputs, and that a rename
+                 ;; is not refused.
                  (impersonation.util-test/with-impersonations! {:impersonations [{:db-id db-id :attribute "role_attr"}]
                                                                 :attributes     {"role_attr" "limited_role"}}
                    (mt/with-data-analyst-role! (mt/user->id :rasta)
