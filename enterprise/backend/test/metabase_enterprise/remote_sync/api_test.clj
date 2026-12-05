@@ -522,6 +522,39 @@
                                   {:remote-sync-url url :remote-sync-type :read-only})
             (is (= "read-only" (:remote-sync-type (mt/user-http-request :crowberto :get 200 "session/properties"))))))))))
 
+(deftest settings-forget-unpushed-changes-of-turned-off-setup-test
+  (testing "changes a setup didn't push before it was turned off don't count as changes of the next setup (#81729)"
+    (remote-sync.tu/with-repository [url]
+      (mt/with-temporary-setting-values [remote-sync-url              nil
+                                         remote-sync-token            nil
+                                         remote-sync-branch           nil
+                                         remote-sync-type             :read-write
+                                         remote-sync-branch-read-only false
+                                         remote-sync-auto-import      false]
+        (mt/with-model-cleanup [:model/RemoteSyncTask]
+          (mt/with-temp [:model/Collection collection {:name "Synced before turning off" :location "/"}
+                         :model/Card       card       {:name "Never pushed" :collection_id (:id collection)}]
+            (let [dirty-card? (fn []
+                                (some #(= ["card" (:id card)] [(:model %) (:id %)])
+                                      (:dirty (mt/user-http-request :crowberto :get 200 "ee/remote-sync/dirty"))))
+                  turn-off!   #(mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings" {:remote-sync-url nil})]
+              (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                    {:remote-sync-url url :remote-sync-type "read-write" :collections {(:id collection) true}})
+              (is (dirty-card?))
+              (turn-off!)
+              (testing "nothing is dirty while git integration is off"
+                (is (= {:is_dirty false} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty"))))
+              (testing "publishing from git can be set up, and keeps the content of the earlier setup"
+                (let [{:keys [task_id]} (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                                              {:remote-sync-url url :remote-sync-type "read-only"})]
+                  (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
+                (is (t2/exists? :model/Card :id (:id card))))
+              (testing "git-backed version control set up again doesn't list the content of the earlier setup"
+                (turn-off!)
+                (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
+                                      {:remote-sync-url url :remote-sync-type "read-write"})
+                (is (not (dirty-card?)))))))))))
+
 (deftest settings-refuse-unsynced-dependencies-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
