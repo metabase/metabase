@@ -4,6 +4,7 @@
    [clojure.data :as data]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
+   [clojure.test :refer [deftest is]]
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
    [metabase.lib.core :as lib]
@@ -21,7 +22,9 @@
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
-   [toucan2.core :as t2]))
+   [metabase.util.performance :as perf]
+   [toucan2.core :as t2]
+   [toucan2.realize :as t2.realize]))
 
 (defn- revision-functions! [base-ref ns-sym path fn-names]
   (let [{:keys [exit out err]} (shell/sh "git" "show" (str base-ref ":" path))]
@@ -31,7 +34,9 @@
           (keep (fn [form]
                   (when (and (seq? form) (#{'defn 'defn- 'mu/defn} (first form)) (fn-names (second form)))
                     (binding [*ns* (the-ns ns-sym)]
-                      (let [baseline-name (gensym "benchmark-")
+                      ;; Cursor-based revisions used this alias in query-index. Compile them in the current namespace.
+                      (let [form          (perf/postwalk #(if (= % 't2.realize/realize) `t2.realize/realize %) form)
+                            baseline-name (gensym "benchmark-")
                             baseline-fn   (deref (eval (with-meta (cons (first form) (cons baseline-name (nnext form)))
                                                                   (meta form))))]
                         (ns-unmap *ns* baseline-name)
@@ -39,6 +44,13 @@
           (binding [*ns* (the-ns ns-sym)
                     *read-eval* false]
             (read-string (str "(" out ")"))))))
+
+(deftest historical-query-index-realization-test
+  (let [source "(defn- query-index [rows] (mapv t2.realize/realize rows))"]
+    (mt/with-dynamic-fn-redefs [shell/sh (constantly {:exit 0, :out source})]
+      (let [{:keys [query-index]} (revision-functions! "baseline" 'metabase.search.appdb.core
+                                                       "src/metabase/search/appdb/core.clj" #{'query-index})]
+        (is (= [1 2] (query-index [1 2])))))))
 
 (defn- baseline-functions! [base-ref]
   (merge (revision-functions! base-ref 'metabase.search.appdb.scoring "src/metabase/search/appdb/scoring.clj"
