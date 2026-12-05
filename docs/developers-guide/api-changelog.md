@@ -116,7 +116,13 @@ summary: Breaking changes to the Metabase API, listed by release.
   run it with `POST /api/ee/transform-test/:id/run`.
 
 - `POST /api/ee/remote-sync/create-branch` has been removed. `POST /api/ee/remote-sync/stash` creates the branch
-  `new_branch` at the version of the last sync, pushes the synced content of the instance to it and syncs with it.
+  `new_branch` at the version of the last sync and pushes the synced content of the instance to it. It no longer
+  switches the synced branch to `new_branch`.
+
+- `POST /api/ee/remote-sync/import`, `POST /api/ee/remote-sync/export` and `GET /api/ee/remote-sync/export-preflight`
+  no longer accept `branch`, and `POST /api/ee/remote-sync/import` no longer accepts `expected_branch` or returns
+  `409 Conflict` when it names another branch. They ignore these keys and work on the synced branch, the
+  `remote-sync-branch` setting, which only `PUT /api/ee/remote-sync/settings` changes; an import no longer switches it.
 
 - The items of `GET /api/ee/remote-sync/dirty` are closed maps with `id`, `name`, `model` and `sync_status`, and, when
   they apply, `collection` (the collection the change is in, with its `effective_ancestors`) and `parent` (the entity the
