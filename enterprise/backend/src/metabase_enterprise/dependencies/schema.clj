@@ -44,8 +44,9 @@
 (mr/def ::pending-status
   "An entity a job is to process, with the `stale` count of its status when the job picked it."
   [:map {:closed true}
-   [:entity_id ms/PositiveInt]
-   [:stale     ms/IntGreaterThanOrEqualToZero]])
+   [:entity_type :keyword]
+   [:entity_id   ms/PositiveInt]
+   [:stale       ms/IntGreaterThanOrEqualToZero]])
 
 (mr/def ::job-opts
   "Options of a dependency job batch: `threads` is how many entities it computes at the same time, 1 when absent;

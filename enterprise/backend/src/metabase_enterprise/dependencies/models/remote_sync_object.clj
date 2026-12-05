@@ -3,7 +3,6 @@
   exports again once a write marks it stale."
   (:require
    [metabase-enterprise.dependencies.db :as dependencies.db]
-   [metabase-enterprise.dependencies.schema :as dependencies.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.config.core :as config]
    [metabase.util :as u]
@@ -35,13 +34,6 @@
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
-(mu/defn take-missing-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `batch-size` rows of `model` that remote sync syncs and that have no RemoteSyncObject, inserting each one's,
-  with the `stale` count the job clears afterwards."
-  [model      :- :keyword
-   batch-size :- ms/PositiveInt]
-  (dependencies.db/take-missing-remote-sync-objects! model batch-size))
-
 (mu/defn store-remote-sync-objects!
   "Store what the job exported of the rows of `model`, `id->columns`, clearing the `stale` count `id->stale` gives each
   row unless a write raised it."
@@ -58,17 +50,16 @@
    max-failures :- ms/PositiveInt]
   (dependencies.db/record-remote-sync-object-failure! model id max-failures))
 
-(mu/defn delete-remote-sync-objects!
-  "Delete the RemoteSyncObjects of the rows of `model` with `ids`."
-  [model :- :keyword
-   ids   :- [:sequential ms/PositiveInt]]
-  (dependencies.db/delete-remote-sync-objects! model ids)
-  nil)
-
-(mu/defn delete-unexported-remote-sync-objects!
-  "Delete the RemoteSyncObjects of the rows of the models that are not among `models`."
+(mu/defn delete-removed-remote-sync-objects! :- :nil
+  "Delete the RemoteSyncObjects of the rows of `models` that are deleted or no longer synced, and those of the rows of
+  other models."
   [models :- [:sequential :keyword]]
-  (dependencies.db/delete-unexported-remote-sync-objects! models))
+  (dependencies.db/delete-removed-remote-sync-objects! models))
+
+(mu/defn add-missing-remote-sync-objects! :- :nil
+  "Insert a RemoteSyncObject counting one write for each row of `models` that remote sync syncs without one."
+  [models :- [:sequential :keyword]]
+  (dependencies.db/add-missing-remote-sync-objects! models))
 
 (mu/defn mark-remote-sync-objects-stale!
   "Mark the RemoteSyncObjects of the rows `model->ids` stale, so the job exports them again."

@@ -307,12 +307,6 @@
    dependencies-by-type :- DependenciesByType]
   (replace-dependencies-for-entities! entity-type {entity-id dependencies-by-type}))
 
-(mu/defn delete-dependencies-for-entities!
-  "Delete the Dependencies of the entities `entity-type` `entity-ids`, returning the number deleted."
-  [entity-type :- ::dependencies.schema/entity-type
-   entity-ids  :- [:sequential ms/PositiveInt]]
-  (dependencies.db/delete-dependencies-for-entities! entity-type entity-ids))
-
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/Dependency [_model]

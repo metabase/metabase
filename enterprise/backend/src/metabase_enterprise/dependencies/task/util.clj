@@ -1,8 +1,9 @@
 (ns metabase-enterprise.dependencies.task.util
   "The scheduling the dependencies module's self-rescheduling jobs share, each job described by a map of its
   `:job-type`, `:job-key`, `:trigger-key` and `:job-name`, the getters of its `:batch-size`, `:delay-minutes` and
-  `:variance-minutes` settings, and `:run-batch!`, which processes a batch with a `::dependencies.schema/job-opts` map
-  and returns how many seconds from now to run again, or nil to stop."
+  `:variance-minutes` settings, `:sync!`, which brings its statuses in line with the rows once per run or drain, before
+  its batches, and `:run-batch!`, which processes a batch with a `::dependencies.schema/job-opts` map and returns how
+  many seconds from now to run again, or nil to stop."
   (:require
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.triggers :as triggers]
@@ -36,6 +37,7 @@
    [:batch-size       [:fn {:error/message "a setting getter"} ifn?]]
    [:delay-minutes    [:fn {:error/message "a setting getter"} ifn?]]
    [:variance-minutes [:fn {:error/message "a setting getter"} ifn?]]
+   [:sync!            [:fn {:error/message "a function"} ifn?]]
    [:run-batch!       [:fn {:error/message "a function"} ifn?]]])
 
 (def ^:private MaybeScheduler
@@ -50,15 +52,15 @@
   ^ReentrantLock [{:keys [job-key]} :- Job]
   (get (swap! batch-locks update job-key #(or % (ReentrantLock. true))) job-key))
 
-(mu/defn- run-batch-locked! :- :any
-  "Run a batch of `job` with `opts` once no other runner on this node is running one, and return its result. Two
-  runners taking a batch at once would process the same entities."
-  [{:keys [run-batch!] :as job} :- Job
-   opts                         :- ::dependencies.schema/job-opts]
+(mu/defn- run-locked! :- :any
+  "Call `f` once no other runner of `job` on this node is running one, and return its result. Two runners taking a
+  batch at once would process the same entities."
+  [job :- Job
+   f   :- [:fn {:error/message "a function"} ifn?]]
   (let [lock (batch-lock job)]
     (.lock lock)
     (try
-      (run-batch! opts)
+      (f)
       (finally
         (.unlock lock)))))
 
@@ -114,14 +116,16 @@
           (task/schedule-task! scheduler job trigger))))))
 
 (mu/defn run-and-reschedule! :- :any
-  "Run a batch of `job` unless a batch size that isn't positive disables it, then schedule its next run when the batch
-  asks for one, and after [[next-run-delay]] when it throws, before rethrowing, so a failure doesn't stop it until the
-  next write."
-  [scheduler                                     :- MaybeScheduler
-   {:keys [job-name batch-size] :as job} :- Job]
+  "Bring the statuses of `job` in line with the rows and run a batch, unless a batch size that isn't positive disables
+  it, then schedule its next run when the batch asks for one, and after [[next-run-delay]] when it throws, before
+  rethrowing, so a failure doesn't stop it until the next write."
+  [scheduler                                            :- MaybeScheduler
+   {:keys [job-name batch-size sync! run-batch!] :as job} :- Job]
   (if (pos? (batch-size))
     (try
-      (if-some [delay-in-seconds (run-batch-locked! job {})]
+      (if-some [delay-in-seconds (run-locked! job (fn []
+                                                    (sync!)
+                                                    (run-batch! {})))]
         (schedule-run! scheduler job delay-in-seconds)
         (log/debug "Job" job-name "has nothing more to do, stopping."))
       (catch Throwable e
@@ -139,29 +143,47 @@
   (`:disabled`)."
   [:enum :worked :idle :disabled])
 
-(mu/defn run-batch-in-place! :- ::batch-outcome
+(mu/defn- run-batch-in-place! :- ::batch-outcome
   "Run a batch of `job` with `opts` now on [[deps.settings/dependency-job-threads]] threads, under the lock its
   scheduled runs take."
-  [job  :- Job
-   opts :- ::dependencies.schema/job-opts]
+  [{:keys [run-batch!] :as job} :- Job
+   opts                         :- ::dependencies.schema/job-opts]
   (if (enabled? job)
     ;; a caller's metadata provider cache would still hold entities as they were before an earlier batch rewrote them
     (if (some? (lib-be/with-existing-metadata-provider-cache nil
-                 (run-batch-locked! job (merge {:threads (deps.settings/dependency-job-threads)} opts))))
+                 (run-locked! job #(run-batch! (merge {:threads (deps.settings/dependency-job-threads)} opts)))))
       :worked
       :idle)
     :disabled))
+
+(mr/def ::in-place-job
+  "A job to run in place: `:sync!` brings its statuses in line with the rows and `:run-batch!` runs a batch and returns
+  its `::batch-outcome`."
+  [:map {:closed true}
+   [:sync!      [:fn {:error/message "a function"} ifn?]]
+   [:run-batch! [:fn {:error/message "a function"} ifn?]]])
+
+(mu/defn in-place-job :- ::in-place-job
+  "`job` with `opts`, to run in place under the lock its scheduled runs take, rather than on its schedule; a batch size
+  that isn't positive disables it."
+  [{:keys [sync!] :as job} :- Job
+   opts                    :- ::dependencies.schema/job-opts]
+  {:sync!      #(when (enabled? job)
+                  (run-locked! job sync!))
+   :run-batch! #(run-batch-in-place! job opts)})
 
 (def ^:private drain-millis
   "How long [[drain!]] runs the jobs at most, an hour, so writes made all the while can't hold its caller forever."
   (* 60 60 1000))
 
 (mu/defn drain! :- [:enum :drained :disabled :limited]
-  "Run batches of the jobs in place, a batch of each of `run-batches`, their `run-batch-in-place!` fns, in turn, until
-  each in a row finds nothing to do, so neither work one leaves for a later one nor a write made meanwhile is left
-  pending, until one is disabled, or until [[drain-millis]] passed."
-  [run-batches :- [:sequential [:fn {:error/message "a function"} ifn?]]]
-  (let [deadline (u/deadline-in drain-millis)]
+  "Bring the statuses of each of `jobs` in line with the rows once, so a row created meanwhile waits for the next run,
+  then run batches of them in place, a batch of each in turn, until each in a row finds nothing to do, so no work one
+  leaves for a later one is left pending, until one is disabled, or until [[drain-millis]] passed."
+  [jobs :- [:sequential ::in-place-job]]
+  (run! #((:sync! %)) jobs)
+  (let [deadline    (u/deadline-in drain-millis)
+        run-batches (mapv :run-batch! jobs)]
     (loop [job 0, idle 0]
       (cond
         (= idle (count run-batches))  :drained

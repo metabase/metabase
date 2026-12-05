@@ -21,17 +21,17 @@
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
-(mu/defn take-pending-analysis-finding-statuses! :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `batch-size` entities of the type `entity-type` without an AnalysisFindingStatus, or whose status counts a
-  write or records an analysis below `current-version`, and whose dependencies the analysis of `dependency-version`
-  computed, outdated ones last, with the `stale` count the job clears afterwards."
-  [entity-type        :- ::deps.dependency-types/dependency-types
-   batch-size         :- ms/PositiveInt
-   current-version    :- ms/PositiveInt
-   dependency-version :- ms/PositiveInt
-   opts               :- ::dependencies.schema/job-opts]
-  (dependencies.db/take-pending-analysis-finding-statuses! entity-type batch-size current-version dependency-version
-                                                           opts))
+(mu/defn delete-removed-analysis-finding-statuses! :- :nil
+  "Delete the AnalysisFindingStatuses of the deleted entities of `entity-types`, and the ones of other types the job
+  would take, which count a write or record an analysis below `current-version`."
+  [entity-types    :- [:sequential ::deps.dependency-types/dependency-types]
+   current-version :- ms/PositiveInt]
+  (dependencies.db/delete-removed-analysis-finding-statuses! entity-types current-version))
+
+(mu/defn add-missing-analysis-finding-statuses! :- :nil
+  "Insert an AnalysisFindingStatus counting one write for each entity of `entity-types` without one."
+  [entity-types :- [:sequential ::deps.dependency-types/dependency-types]]
+  (dependencies.db/add-missing-analysis-finding-statuses! entity-types))
 
 (mu/defn mark-analysis-finding-statuses-stale!
   "Mark the AnalysisFindingStatuses of the entities `type->ids` stale, so the analysis job analyzes them again."
@@ -60,12 +60,6 @@
    id->stale       :- [:map-of ms/PositiveInt ms/IntGreaterThanOrEqualToZero]
    current-version :- ms/PositiveInt]
   (dependencies.db/clear-analysis-finding-statuses! entity-type id->stale current-version))
-
-(mu/defn delete-analysis-finding-statuses!
-  "Delete the AnalysisFindingStatuses of the entities `entity-type` `entity-ids`, returning the number deleted."
-  [entity-type :- ::dependencies.schema/entity-type
-   entity-ids  :- [:sequential ms/PositiveInt]]
-  (dependencies.db/delete-analysis-finding-statuses! entity-type entity-ids))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

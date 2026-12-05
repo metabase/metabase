@@ -58,6 +58,14 @@
       (thunk))
     @analyzed))
 
+(defn- analyze-batch!
+  "Run the analysis job once, as a scheduled run does: insert the missing statuses, then analyze a batch."
+  ([]
+   (analyze-batch! {}))
+  ([opts]
+   (deps.analysis-finding/sync-statuses!)
+   (deps.analysis-finding/analyze-batch! 1000 opts)))
+
 (deftest ^:synchronized upsert-finding-keeps-one-row-per-entity-test
   (mt/with-model-cleanup [:model/AnalysisFinding]
     (let [entity-id 987654321
@@ -233,7 +241,7 @@
                                             (when (and (= :card entity-type) (contains? ids bad-id))
                                               (throw (ex-info "Unreadable row" {})))
                                             (entities entity-type ids))]
-                (deps.analysis-finding/analyze-batch! 1000 {})))
+                (analyze-batch!)))
             (is (=? {:result false} (finding bad-id)))
             (is (=? [{:error_type :validation-exception-error :error_detail "Unreadable row"}]
                     (models.analysis-finding-error/errors-for-entity :card bad-id)))
@@ -256,7 +264,7 @@
                                               (throw (AssertionError. "Analysis broke"))
                                               (analysis card)))]
                 (is (thrown-with-msg? AssertionError #"Analysis broke"
-                                      (deps.analysis-finding/analyze-batch! 1000 {})))))
+                                      (analyze-batch!)))))
             (is (=? {:result false} (finding card-id)))
             (is (=? [{:error_type :validation-exception-error :error_detail "Analysis broke"}]
                     (models.analysis-finding-error/errors-for-entity :card card-id)))))))))
@@ -284,16 +292,16 @@
               (mt/with-dynamic-fn-redefs [dependencies.db/app-db-reachable? (constantly false)]
                 (testing "when checking the entity fails"
                   (mt/with-dynamic-fn-redefs [queries.dependencies/analysis fail-bad-check]
-                    (is (thrown-with-msg? Exception #"connection lost" (deps.analysis-finding/analyze-batch! 1000 {})))))
+                    (is (thrown-with-msg? Exception #"connection lost" (analyze-batch!)))))
                 (testing "when the analysis fails outside the check"
                   (mt/with-dynamic-fn-redefs [deps.analysis-finding/analyze-entity fail-bad-outside]
-                    (is (thrown-with-msg? Exception #"connection lost" (deps.analysis-finding/analyze-batch! 1000 {}))))))
+                    (is (thrown-with-msg? Exception #"connection lost" (analyze-batch!))))))
               (is (nil? (finding bad-id)))
               (is (empty? (models.analysis-finding-error/errors-for-entity :card bad-id)))
               (is (=? {:fail_count 0 :terminal false} (status :card bad-id)))
               (testing "and records and counts it while the app DB answers, without blocking the rest"
                 (mt/with-dynamic-fn-redefs [deps.analysis-finding/analyze-entity fail-bad-outside]
-                  (deps.analysis-finding/analyze-batch! 1000 {}))
+                  (analyze-batch!))
                 (is (=? {:result false} (finding bad-id)))
                 (is (=? {:fail_count 1} (status :card bad-id)))
                 (is (=? {:result true} (finding good-id)))))))))))
@@ -733,7 +741,7 @@
                                                           :analysis    {:result          false
                                                                         :finding-details #{(lib/validation-exception-error "Broken")}}}
                                               (analyze-entity entity)))]
-                (deps.analysis-finding/analyze-batch! 1000 {})))
+                (analyze-batch!)))
             (is (=? {:result true} (finding clean-id)))
             (is (empty? (models.analysis-finding-error/errors-for-entity :card clean-id)))
             (is (=? {:result false} (finding errors-id)))
@@ -757,7 +765,7 @@
                                   (merge (mt/with-temp-defaults :model/Card) {:dataset_query (lib/query mp products)})))]
                        (try
                          (deps.test/synchronously-run-dependency-job!)
-                         {:count (events.tu/real-statement-count! #(deps.analysis-finding/analyze-batch! 1000 {}))
+                         {:count (events.tu/real-statement-count! analyze-batch!)
                           :found (t2/count :model/AnalysisFinding :entity_type :card :entity_id [:in ids])}
                          (finally
                            (t2/delete! :model/AnalysisFinding :entity_type :card :entity_id [:in ids])
@@ -781,7 +789,7 @@
             source-ids     (card-ids (map deps.test/table-query [:orders :products :people :venues]))
             ids            (into source-ids (card-ids (map deps.test/card-query source-ids)))
             run!           (fn [opts]
-                             (dependencies.db/delete-analysis-finding-statuses! :card ids)
+                             (t2/delete! :model/AnalysisFindingStatus :entity_type "card" :entity_id [:in ids])
                              (t2/delete! :model/AnalysisFinding :entity_type :card :entity_id [:in ids])
                              (let [threads (atom #{})]
                                (mt/with-dynamic-fn-redefs [deps.analysis-finding/analyze-entity
@@ -789,7 +797,7 @@
                                                              (when (some #{(:id entity)} ids)
                                                                (swap! threads conj (Thread/currentThread)))
                                                              (apply analyze-entity entity args))]
-                                 (deps.analysis-finding/analyze-batch! 1000 opts))
+                                 (analyze-batch! opts))
                                {:threads  @threads
                                 :findings (t2/select-fn->fn :entity_id :result :model/AnalysisFinding
                                                             :entity_type :card
@@ -803,6 +811,6 @@
             (is (= (zipmap ids (repeat true)) (:findings serial)))
             (is (= (:findings serial) (:findings parallel))))
           (finally
-            (dependencies.db/delete-analysis-finding-statuses! :card ids)
+            (t2/delete! :model/AnalysisFindingStatus :entity_type "card" :entity_id [:in ids])
             (t2/delete! :model/AnalysisFinding :entity_type :card :entity_id [:in ids])
             (t2/delete! :model/Card :id [:in ids])))))))

@@ -11,8 +11,6 @@ databaseChangeLog:
               - column:
                   name: worktree_id
               - column:
-                  name: entity_type
-              - column:
                   name: terminal
               - column:
                   name: stale
@@ -31,8 +29,6 @@ databaseChangeLog:
               - column:
                   name: worktree_id
               - column:
-                  name: entity_type
-              - column:
                   name: terminal
               - column:
                   name: stale
@@ -50,8 +46,6 @@ databaseChangeLog:
             columns:
               - column:
                   name: worktree_id
-              - column:
-                  name: entity_type
               - column:
                   name: terminal
               - column:

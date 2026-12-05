@@ -17,6 +17,14 @@
 
 (declare ^:private job)
 
+(mu/defn- sync-statuses! :- :nil
+  "Delete the ResultMetadataStatuses of the cards the job no longer re-derives, and insert one for each card it
+  re-derives without one."
+  []
+  (when (premium-features/has-feature? :dependencies)
+    (deps.result-metadata/sync-statuses!))
+  nil)
+
 (mu/defn- run-batch! :- [:maybe ms/PositiveInt]
   "Re-derive a batch of stale cards, returning when to run again: a second from now when it took any, or nil."
   [opts :- ::dependencies.schema/job-opts]
@@ -44,12 +52,13 @@
    :batch-size       deps.settings/dependency-result-metadata-batch-size
    :delay-minutes    deps.settings/dependency-result-metadata-delay-minutes
    :variance-minutes deps.settings/dependency-result-metadata-variance-minutes
+   :sync!            #'sync-statuses!
    :run-batch!       #'run-batch!})
 
-(mu/defn run-batch-in-place! :- ::task.util/batch-outcome
-  "Run a batch of the UpdateResultMetadata job now rather than on its schedule."
+(mu/defn in-place-job :- ::task.util/in-place-job
+  "The UpdateResultMetadata job with `opts`, to run in place rather than on its schedule."
   [opts :- ::dependencies.schema/job-opts]
-  (task.util/run-batch-in-place! job opts))
+  (task.util/in-place-job job opts))
 
 (mu/defn enabled? :- :boolean
   "Whether the UpdateResultMetadata job runs."

@@ -29,15 +29,16 @@
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
-(mu/defn take-pending-result-metadata-statuses! :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `batch-size` MBQL cards Metabase did not create itself without a ResultMetadataStatus, or whose status counts a
-  write or records a version of the logic below `current-version`, and whose dependencies the dependency logic of
-  `dependency-version` computed, outdated ones last, with the `stale` count the job clears afterwards."
-  [batch-size         :- ms/PositiveInt
-   current-version    :- ms/PositiveInt
-   dependency-version :- ms/PositiveInt
-   opts               :- ::dependencies.schema/job-opts]
-  (dependencies.db/take-pending-result-metadata-statuses! batch-size current-version dependency-version opts))
+(mu/defn delete-removed-result-metadata-statuses! :- :nil
+  "Delete the ResultMetadataStatuses of the Cards that are deleted, native or created by Metabase itself, and the ones
+  of other types the job would take."
+  []
+  (dependencies.db/delete-removed-result-metadata-statuses! current-result-metadata-version))
+
+(mu/defn add-missing-result-metadata-statuses! :- :nil
+  "Insert a ResultMetadataStatus counting one write for each MBQL card Metabase did not create itself without one."
+  []
+  (dependencies.db/add-missing-result-metadata-statuses!))
 
 (mu/defn mark-result-metadata-statuses-stale!
   "Mark the ResultMetadataStatuses of the entities `type->ids` stale, so the result metadata job re-derives them."
@@ -63,11 +64,6 @@
   [id->stale       :- [:map-of ::lib.schema.id/card ms/IntGreaterThanOrEqualToZero]
    current-version :- ms/PositiveInt]
   (dependencies.db/clear-result-metadata-statuses! id->stale current-version))
-
-(mu/defn delete-result-metadata-statuses!
-  "Delete the ResultMetadataStatuses of the Cards with `card-ids`, returning the number deleted."
-  [card-ids :- [:sequential ::lib.schema.id/card]]
-  (dependencies.db/delete-result-metadata-statuses! card-ids))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

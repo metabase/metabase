@@ -65,7 +65,13 @@
   (assoc @#'task.result-metadata/job
          :job-key    job-key
          :batch-size (constantly batch-size)
+         :sync!      (constantly nil)
          :run-batch! run-batch!))
+
+(defn- run-in-place!
+  "Run a batch of `job` in place."
+  [job]
+  ((:run-batch! (task.util/in-place-job job {}))))
 
 (def ^:private ^:dynamic *runner*
   "Which of a test's runners the current thread is."
@@ -75,7 +81,7 @@
   "Run a batch of `job` the way a `kind` of runner does."
   [kind job]
   (case kind
-    :in-place  (task.util/run-batch-in-place! job {})
+    :in-place  (run-in-place! job)
     :scheduled (task.util/run-and-reschedule! nil job)))
 
 (defn- runner-waiting?
@@ -86,20 +92,18 @@
 
 (deftest run-batch-in-place-test
   (testing "a batch run in place says whether it took anything"
-    (is (= :worked (task.util/run-batch-in-place! (test-job "test.worked" 1 (constantly 1)) {})))
-    (is (= :idle (task.util/run-batch-in-place! (test-job "test.idle" 1 (constantly nil)) {}))))
+    (is (= :worked (run-in-place! (test-job "test.worked" 1 (constantly 1)))))
+    (is (= :idle (run-in-place! (test-job "test.idle" 1 (constantly nil))))))
   (testing "a batch size that isn't positive disables the job"
-    (is (= :disabled (task.util/run-batch-in-place! (test-job "test.disabled" 0 #(throw (ex-info "ran" {}))) {}))))
+    (is (= :disabled (run-in-place! (test-job "test.disabled" 0 #(throw (ex-info "ran" {})))))))
   (testing "a batch does not hold up a batch of another job"
     (let [inner (promise)]
-      (task.util/run-batch-in-place!
+      (run-in-place!
        (test-job "test.outer" 1 (fn [_]
-                                  (deliver inner (deref (future (task.util/run-batch-in-place!
-                                                                 (test-job "test.inner" 1 (constantly nil))
-                                                                 {}))
+                                  (deliver inner (deref (future (run-in-place!
+                                                                 (test-job "test.inner" 1 (constantly nil))))
                                                         10000 :blocked))
-                                  nil))
-       {})
+                                  nil)))
       (is (= :idle @inner)))))
 
 (deftest batches-of-one-job-do-not-overlap-test
@@ -152,41 +156,41 @@
 
 (deftest ^:synchronized runners-on-different-nodes-claim-the-same-entity-test
   (testing "two runners on nodes that share the app DB but no JVM lock both read an entity without a status before
-           either inserts one, and both claim it without failing"
+           either inserts one, and both insert it without failing"
     (mt/with-premium-features #{:dependencies}
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (venues-query)}]
         (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
-          (let [pending-statuses   (mt/original-fn #'dependencies.db/pending-statuses)
-                ids-without-status (mt/original-fn #'dependencies.db/entity-ids-without-status)
-                both-read          (CountDownLatch. 2)
-                arrivals           (atom 0)
-                has-status?        #(t2/exists? :model/DependencyStatus :entity_type "card" :entity_id card-id)
-                card?              (fn [entity-type id] (and (= :card entity-type) (= card-id id)))
-                read-pending       (fn [status-model entity-type & args]
-                                     (filterv #(card? entity-type (:entity_id %))
-                                              (apply pending-statuses status-model entity-type args)))
-                read-together      (fn [status-model entity-type & args]
-                                     (let [ids (filterv #(card? entity-type %)
-                                                        (apply ids-without-status status-model entity-type args))]
-                                       (when (and (seq ids) (pos? (.getCount both-read)))
-                                         (.countDown both-read)
-                                         (.await both-read 30 TimeUnit/SECONDS)
-                                         (when (= 2 (swap! arrivals inc))
-                                           (u/poll {:thunk has-status? :done? true? :timeout-ms 30000 :interval-ms 5})))
-                                       ids))
-                run-in-place!      #(try
-                                      (task.util/run-batch-in-place! @#'task.dependency/job {})
-                                      (catch Throwable e e))]
+          (let [pending-statuses (mt/original-fn #'dependencies.db/pending-statuses)
+                missing-statuses (mt/original-fn #'dependencies.db/missing-statuses)
+                both-read        (CountDownLatch. 2)
+                arrivals         (atom 0)
+                has-status?      #(t2/exists? :model/DependencyStatus :entity_type "card" :entity_id card-id)
+                read-pending     (fn [& args]
+                                   (filterv #(= [:card card-id] ((juxt :entity_type :entity_id) %))
+                                            (apply pending-statuses args)))
+                read-together    (fn [& args]
+                                   (let [missing (filterv #{["card" card-id]} (apply missing-statuses args))]
+                                     (when (and (seq missing) (pos? (.getCount both-read)))
+                                       (.countDown both-read)
+                                       (.await both-read 30 TimeUnit/SECONDS)
+                                       (when (= 2 (swap! arrivals inc))
+                                         (u/poll {:thunk has-status? :done? true? :timeout-ms 30000 :interval-ms 5})))
+                                     missing))
+                job              (task.dependency/in-place-job {})
+                sync!            #(try
+                                    ((:sync! job))
+                                    :synced
+                                    (catch Throwable e e))]
             (mt/with-dynamic-fn-redefs [;; each node has a lock of its own
-                                        task.util/batch-lock                       (fn [_job] (ReentrantLock. true))
-                                        dependencies.db/pending-statuses           read-pending
-                                        dependencies.db/entity-ids-without-status  read-together]
-              (let [runs (doall (repeatedly 2 #(future (run-in-place!))))]
-                (is (= [:worked :worked] (map #(deref % 60000 ::timed-out) runs))
-                    "both runners take the card without failing or hanging")
+                                        task.util/batch-lock             (fn [_job] (ReentrantLock. true))
+                                        dependencies.db/pending-statuses read-pending
+                                        dependencies.db/missing-statuses read-together]
+              (let [runs (doall (repeatedly 2 #(future (sync!))))]
+                (is (= [:synced :synced] (map #(deref % 60000 ::timed-out) runs))
+                    "both runners insert the card's status without failing or hanging")
                 (is (= 0 (.getCount both-read)) "both runners read the card before either inserted its status"))
               (testing "later batches compute the card until its count is clear"
-                (is (= :drained (task.util/drain! [run-in-place!])))))
+                (is (= :drained (task.util/drain! [job])))))
             (is (= [{:stale 0 :fail_count 0}]
                    (t2/select [:model/DependencyStatus :stale :fail_count] :entity_type "card" :entity_id card-id))
                 "the card has one status, cleared")
