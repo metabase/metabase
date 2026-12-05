@@ -468,3 +468,27 @@
           (is (= (mapv name->id tag-names)
                  (mapv :id result))
               "Parameters should be returned in the same order as card.parameters"))))))
+
+(deftest must-apply-parameter-normalizes-cleanly-test
+  (testing "a run-time parameter that carries `lib/must-apply?` normalizes without errors and keeps the flag"
+    (mt/test-driver :h2
+      (let [target [:variable [:template-tag "price"]]]
+        (mt/with-temp [:model/Card card {:dataset_query (-> (lib/native-query (mt/metadata-provider)
+                                                                              "SELECT COUNT(*) FROM VENUES WHERE PRICE = {{price}}")
+                                                            (lib/with-template-tags
+                                                              {"price" {:id           "p1"
+                                                                        :name         "price"
+                                                                        :display-name "Price"
+                                                                        :type         :number}}))
+                                         :parameters    [{:id "p1", :name "Price", :slug "price", :type :number/=, :target target}]}]
+          (mt/with-log-messages-for-level [messages [metabase.lib.normalize :debug]]
+            (is (=? {:parameters [{:id "p1", :lib/must-apply? true}]}
+                    (mt/as-admin
+                      (qp.card/process-query-for-card card :api
+                                                      :parameters [{:id              "p1"
+                                                                    :type            :number/=
+                                                                    :target          target
+                                                                    :value           [1]
+                                                                    :lib/must-apply? true}]
+                                                      :make-run (constantly (fn [query _info] query))))))
+            (is (not-any? #(re-find #"Error normalizing" (str (:message %))) (messages)))))))))

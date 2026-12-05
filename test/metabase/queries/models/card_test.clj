@@ -534,6 +534,28 @@
                #"Invalid Field Filter: Field \d+ \"VENUES\"\.\"NAME\" belongs to Database \d+ \"test-data \(h2\)\", but the query is against Database \d+ \"daily-bird-counts \(h2\)\""
                (card/update-cards! [(assoc bad-card-data :id card-id)]))))))))
 
+(deftest saved-parameters-cannot-be-must-apply-test
+  (testing "a saved Card's :parameters cannot carry :lib/must-apply?, which only the server sets at run time"
+    (let [param {:id "p1", :type :number/=, :lib/must-apply? true}]
+      ;; the write functions' schemas hold the rule: a plain Toucan write runs no parameter schema
+      (testing "creating"
+        (mt/with-model-cleanup [:model/Card]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                #"disallowed key"
+                                (card/create-cards! [{:creator_id             (mt/user->id :rasta)
+                                                      :name                   (mt/random-name)
+                                                      :display                :table
+                                                      :visualization_settings {}
+                                                      :dataset_query          (lib/query (mt/metadata-provider)
+                                                                                         (lib.metadata/table (mt/metadata-provider) (mt/id :venues)))
+                                                      :parameters             [param]}])))))
+      (testing "updating"
+        (mt/with-temp [:model/Card {:keys [id]} {:parameters []}]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                #"disallowed key"
+                                (card/update-cards! [{:id id, :parameters [param]}])))
+          (is (= [] (t2/select-one-fn :parameters :model/Card :id id))))))))
+
 (deftest normalize-parameters-test
   (testing ":parameters should get normalized when coming out of the DB"
     (doseq [[target expected] {[:dimension [:field-id 1000]] [:dimension [:field 1000 nil]]
