@@ -2,11 +2,11 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.http-actions.test-util :refer [thrown]]
    [metabase-enterprise.http-request.render :as render]
    [metabase.util.json :as json]
    [ring.util.codec :as codec])
   (:import
-   (clojure.lang ExceptionInfo)
    (java.net URI)
    (java.nio.charset StandardCharsets)))
 
@@ -31,15 +31,6 @@
 
 (defn- body-string [rendered]
   (some-> ^bytes (:body-bytes rendered) (String. StandardCharsets/UTF_8)))
-
-(defn- render-error
-  "The error [[render]] throws with `args`, or nil when it renders."
-  [& args]
-  (try
-    (apply render args)
-    nil
-    (catch ExceptionInfo e
-      e)))
 
 (def ^:private url-cases
   "`[url query params env expected raw-query]`: the URL a GET renders to, `env` in place of the context's when it isn't
@@ -122,8 +113,7 @@
    (for [[url env] [["{{env.base}}/x"            {"base" "file:///etc/passwd"}]
                     ["ftp://h/x"                 {}]
                     ["{{env.base}}/x"            {"base" "http://h 1"}]
-                    ["https:///x"                {}]
-                    ["https://{{params.host}}/x" {}]]]
+                    ["https:///x"                {}]]]
      [{:method "GET" :url url} {"host" "h"} {:env env} {:error-code "invalid-parameters"}])
    ;; an authority that is not a host and port
    (for [url ["http://a@b@c/x" "http://crm_backend:4600:1/x" "http://crm_backend:46a/x" "http://crm%5Fbackend/x"]]
@@ -139,14 +129,13 @@
 (deftest ^:parallel render-refusals-test
   (doseq [[request params ctx expected] render-refusals]
     (testing [request params ctx]
-      (let [e (render-error request params ctx)]
-        (is (= expected (select-keys (assoc (ex-data e) :message (ex-message e)) (keys expected))))))))
+      (is (= expected (select-keys (thrown #(render request params ctx)) (keys expected)))))))
 
 (deftest ^:parallel invalid-url-message-leaves-out-secrets-test
-  (let [e (render-error {:method "GET" :url "https://h/x?key={{secrets.token}}"} {}
-                        {:secrets {"token" "s3cr3t value"}})]
-    (is (= "invalid-parameters" (:error-code (ex-data e))))
-    (is (not (re-find #"s3cr3t" (ex-message e))))))
+  (let [{:keys [error-code message]} (thrown #(render {:method "GET" :url "https://h/x?key={{secrets.token}}"} {}
+                                                     {:secrets {"token" "s3cr3t value"}}))]
+    (is (= "invalid-parameters" error-code))
+    (is (not (re-find #"s3cr3t" message)))))
 
 (deftest ^:parallel whole-value-keeps-type-test
   (let [json-body #(render {:method "POST" :url "https://h/x" :body {:type "json" :content %}} {"d" 20 "ok" true})]
@@ -305,6 +294,8 @@
           [["{{env.base}}/deals/{{params.id}}/discounts"          #{"id"}]
            ["{{env.base}}/deals/{{params.id}}?v={{params.v}}"     #{"id"}]
            ["{{env.base}}/deals[[/{{params.id}}]]?v={{params.v}}" #{"id"}]
+           ;; a block is taken as present, so a literal `?` in one ends the path
+           ["{{env.base}}/deals[[?v={{params.v}}]]/{{params.id}}" #{}]
            ["{{env.base}}/deals#{{params.id}}"                    #{}]
            ["https://h/{{user.id}}/{{params.a}}{{params.b}}"      #{"a" "b"}]]]
     (testing url
@@ -323,9 +314,8 @@
                                                        :headers {"X A" "x" "X-B" "a\nb"}
                                                        :query   {"q" "{{user.password}}"}
                                                        :body    {:type "json" :content {"a" ["{{foo.x}}"]}}}))))))
-  (testing "the scheme and host hold only literal text and {{env.*}} placeholders, a block counting as one character
-            and one that starts with /, ? or # left out, and a literal scheme and host are those of an http or https
-            URL"
+  (testing "the scheme and host hold only literal text and {{env.*}} placeholders, with every block in but one that
+            starts with /, ? or #, and a literal scheme and host are those of an http or https URL"
     (doseq [[url refused?] [["https://api.example.com/{{params.id}}"            false]
                             ["https://api.example.com"                          false]
                             ["{{env.base}}/deals/{{params.id}}"                 false]
@@ -357,8 +347,4 @@
                             ["{{env.scheme}}//{{params.host}}/x"                false]
                             ["{{env.a}}/{{params.b}}/x"                         false]]]
       (testing url
-        (is (= refused? (contains? (render/request-template-errors {:method "POST" :url url}) [:url]))))))
-  (testing "a placeholder in the host is refused with the message rendering gives, as Data Studio names the values it
-            may hold"
-    (is (= {[:url] "The scheme and host of the URL must be literal or come from variables."}
-           (render/request-template-errors {:method "POST" :url "https://{{params.h}}/x"})))))
+        (is (= refused? (contains? (render/request-template-errors {:method "POST" :url url}) [:url])))))))

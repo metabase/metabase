@@ -2,6 +2,7 @@
   "What keeps a user, and the services HTTP actions call, from being flooded: a throttle on every call. Its refusal is a
   429 `too-many-requests`, whose `:retry-after` the endpoint answers as a `Retry-After` header."
   (:require
+   [metabase-enterprise.http-request.core :as http-request]
    [metabase.api.common :as api]
    [metabase.global-system.system :as system]
    [metabase.util.throttle :as u.throttle]
@@ -32,14 +33,6 @@
   []
   limits)
 
-(defn- too-many-requests
-  "A 429 `too-many-requests` with `message`, saying to retry in `retry-after` seconds, for a call refused before it
-  reached the upstream."
-  [message retry-after]
-  (ex-info message {:status-code 429
-                    :error-code  "too-many-requests"
-                    :retry-after retry-after}))
-
 (defn- charge!
   "Count a call against the current user's throttle `tier`, `:calls`, and throw a 429 with `:retry-after` once it is
   spent."
@@ -47,7 +40,8 @@
   (try
     (throttle/check (tier @limits) api/*current-user-id*)
     (catch ExceptionInfo e
-      (throw (too-many-requests (ex-message e) (u.throttle/retry-after-seconds e))))))
+      (throw (http-request/error 429 "too-many-requests" (ex-message e)
+                                 :retry-after (u.throttle/retry-after-seconds e))))))
 
 (defn check-call!
   "Count a call of an HTTP action against the current user's calls a minute."

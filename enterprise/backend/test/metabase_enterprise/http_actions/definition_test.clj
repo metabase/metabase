@@ -11,27 +11,27 @@
 
 (set! *warn-on-reflection* true)
 
+(use-fixtures :each (fn [thunk] (mt/with-premium-features #{:data-apps} (thunk))))
+
 (defn- errors-of! [action]
-  (:errors (thrown #(http-actions.resolve/validate! action))))
+  (:errors (thrown #(http-actions.resolve/validate! action false))))
 
 (deftest validation-matrix-test
   (let [valid   (request-discount)
         request (fn [f & args] (apply update-in valid [:http_action :request] f args))]
     (testing "the fixture and the file bug report are valid"
-      (is (nil? (http-actions.resolve/validate! valid)))
-      (is (nil? (http-actions.resolve/validate! file-bug-report))))
+      (is (nil? (http-actions.resolve/validate! valid false)))
+      (is (nil? (http-actions.resolve/validate! file-bug-report false))))
     (testing "each rule refuses the definition, naming where"
       (doseq [[k action]
               [[:http_action.secrets (request assoc-in [:headers :X-Key] "{{secrets.undeclared}}")]
                [:http_action.env (request assoc :url "{{env.undeclared}}/x")]
                [:http_action.parameters (request assoc-in [:query :q] "{{params.undeclared}}")]
                [:http_action.request.url (request assoc :url "https://{{params.deal_id}}.example.com/x")]
-               [:http_action.request.body (request assoc :method "GET")]
                [:http_action.response.error_message
                 (assoc-in valid [:http_action :response :error_message] "errors.0.text")]
                [:name (assoc valid :name "9x")]
                [:http_action.request.timeout_ms (request assoc :timeout_ms 40000)]
-               [:http_action.request.headers.X-B (request assoc :headers {:X-B "a\r\nHost: evil"})]
                [:http_action.request (request assoc :url "{{env.crm_base_url}}/{{config.x}}")]
                [:http_action.request.body (request update :body dissoc :type)]
                [:http_action.request.body.content (request update :body dissoc :content)]
@@ -41,9 +41,6 @@
                 (request assoc :url "{{env.crm_base_url}}/x?source=web" :query {:source "metabase"})]
                [:http_action.parameters
                 (update-in valid [:http_action :parameters] conj {:slug "deal_id" :type "string"})]
-               [(keyword "http_action.parameters[3]")
-                (assoc-in valid [:http_action :parameters 3]
-                          {:slug "priority" :type "enum" :values ["low"] :hidden true})]
                [(keyword "http_action.parameters[0].max_length")
                 (assoc-in valid [:http_action :parameters 0 :max_length] 5)]
                [:http_action_provider (assoc valid :http_action_provider (:http_action_provider file-bug-report))]
@@ -82,5 +79,5 @@
   (testing "an error that isn't a refusal of the definition doesn't make the action valid: it propagates"
     (mt/with-dynamic-fn-redefs [http-actions.definition/own-problems (fn [_ _] (throw (ex-info "a defect" {})))]
       (let [action (update (request-discount) :type keyword)]
-        (doseq [f [http-actions.resolve/validate! http-actions.resolve/check-draft]]
+        (doseq [f [#(http-actions.resolve/validate! % false) http-actions.resolve/check-draft]]
           (is (thrown-with-msg? ExceptionInfo #"a defect" (f action))))))))

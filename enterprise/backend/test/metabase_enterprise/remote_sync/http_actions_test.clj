@@ -3,7 +3,6 @@
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
-   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -13,16 +12,11 @@
   "The path of the file of the HTTP action of [[actions-rest.tu/request-discount-yaml]]."
   "actions/requestdiscount.yaml")
 
-(defn- create-action!
-  "Creates the HTTP action of [[actions-rest.tu/request-discount-yaml]], returning its id."
-  []
-  (:id (first (serialization/load :model/Action [(actions-rest.tu/request-discount-entity)]))))
-
 (deftest remote-sync-change-list-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-model-cleanup [:model/Action]
-        (let [id (create-action!)]
+        (let [id (:id (actions-rest.tu/load-request-discount!))]
           (testing "a new HTTP action is a change"
             (is (=? [{:status "create"}]
                     (filter (comp #{[:model/Action "2cfpNUk0Pb5sItOz4jVAg"]} :key)
@@ -38,7 +32,7 @@
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-model-cleanup [:model/Action]
-        (let [id            (create-action!)
+        (let [id            (:id (actions-rest.tu/load-request-discount!))
               {v1 :version} (remote-sync.tu/push! url nil)]
           (testing "a push writes the HTTP action to its file"
             (is (contains? (remote-sync.tu/files! url "main") path)))
@@ -58,7 +52,7 @@
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-model-cleanup [:model/Action]
-        (let [id            (create-action!)
+        (let [id            (:id (actions-rest.tu/load-request-discount!))
               {v1 :version} (remote-sync.tu/push! url nil)]
           (remote-sync.tu/commit! url "main" {path nil})
           (testing "a pull of a branch that removed an HTTP action's file deletes the action, as another instance does"

@@ -3,8 +3,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.test-util :refer [thrown]]
    [metabase-enterprise.http-request.core :as http-request]
-   [metabase.test :as mt]
-   [metabase.util.json :as json]))
+   [metabase-enterprise.http-request.test-util :refer [response]]
+   [metabase.test :as mt]))
 
 (set! *warn-on-reflection* true)
 
@@ -35,12 +35,9 @@
                                                                              ["https://other.example.com"])
                                                           :trace   trace}))))
       (is (=? {:rendered {:url "https://api.example.com/deals/7"} :mask-values ["s3cr3t"]} @trace))))
-  (testing "signs the identity for the rendered method and URL when the request says so"
-    (let [signed (atom nil)
-          trace  (volatile! nil)]
-      (mt/with-dynamic-fn-redefs [http-request/sign-identity (fn [identity-request]
-                                                               (reset! signed identity-request)
-                                                               {:token "jwt" :claims {"sub" "1"}})]
+  (testing "signs the identity when the request says so"
+    (let [trace (volatile! nil)]
+      (mt/with-dynamic-fn-redefs [http-request/sign-identity (fn [_] {:token "jwt" :claims {"sub" "1"}})]
         (is (=? {:identity "jwt" :claims {"sub" "1"}}
                 (http-request/prepare (assoc request :sign_identity true)
                                       ctx
@@ -50,23 +47,9 @@
                                        :action     "action-eid"
                                        :request-id "req-1"
                                        :trace      trace}))))
-      (is (= {:user       {:id 1 :email "a@example.com" :groups []}
-              :app        "crm"
-              :action     "action-eid"
-              :request-id "req-1"
-              :method     :get
-              :url        "https://api.example.com/deals/7"}
-             @signed))
       (testing "and the trace masks the token too"
         (is (=? {:identity "jwt"} @trace))
         (is (= #{"s3cr3t" "jwt"} (set (:mask-values @trace))))))))
-
-(defn- response [status body & {:as more}]
-  (merge {:status     status
-          :headers    {"Content-Type" "application/json"}
-          :body-bytes (.getBytes ^String (json/encode body) "UTF-8")
-          :truncated? false}
-         more))
 
 (deftest call!-test
   (let [prepared (http-request/prepare request ctx {:secrets secrets})

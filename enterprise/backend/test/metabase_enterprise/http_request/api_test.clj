@@ -65,9 +65,6 @@
                  :creator       {:id (mt/user->id :crowberto)}}
                 created))
         (is (=? {:id id :name "crm_api_token" :set true} (mt/user-http-request :crowberto :get 200 path))))
-      (testing "a second secret with the same name, in any case, is refused"
-        (is (= "A secret named CRM_API_TOKEN already exists."
-               (mt/user-http-request :crowberto :post 400 "ee/http-request/secret" (assoc secret-body :name "CRM_API_TOKEN")))))
       (testing "a secret needs a value and an allowed host"
         (mt/user-http-request :crowberto :post 400 "ee/http-request/secret" (assoc secret-body :name "other" :value ""))
         (mt/user-http-request :crowberto :post 400 "ee/http-request/secret" (assoc secret-body :name "other" :allowed_hosts [])))
@@ -114,13 +111,23 @@
 
 (deftest name-format-test
   (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestEnv]
-    (doseq [[path body] {"ee/http-request/secret" secret-body
-                         "ee/http-request/env"    {:name "crm_api_token" :value "https://crm.example.com"}}]
+    (doseq [[path body kind] [["ee/http-request/secret" secret-body "A secret"]
+                              ["ee/http-request/env"
+                               {:name "crm_api_token" :value "https://crm.example.com"}
+                               "An env value"]]]
       (testing path
         (doseq [bad ["1abc" "_abc" "crm-api-token" "crm.api" "abc\n" ""]]
           (testing (pr-str bad)
             (mt/user-http-request :crowberto :post 400 path (assoc body :name bad))))
-        (is (=? {:name "crm_api_token"} (mt/user-http-request :crowberto :post 200 path body)))))))
+        (is (=? {:name "crm_api_token"} (mt/user-http-request :crowberto :post 200 path body)))
+        (testing "a second one with the same name, in any case, is refused"
+          (is (= (str kind " named CRM_API_TOKEN already exists.")
+                 (mt/user-http-request :crowberto :post 400 path (assoc body :name "CRM_API_TOKEN")))))))))
+
+(deftest unknown-kind-test
+  (testing "the endpoints hold secrets and env values alone: another kind is no route"
+    (mt/user-http-request :crowberto :get 404 "ee/http-request/other")
+    (mt/user-http-request :crowberto :post 404 "ee/http-request/other" {:name "crm_api_token" :value "x"})))
 
 (deftest env-crud-test
   (mt/with-model-cleanup [:model/HttpRequestEnv]
@@ -133,9 +140,6 @@
                 created))
         (is (=? {:value "https://crm.example.com"} (listed :crowberto "ee/http-request/env" "crm_base_url")))
         (is (= {"crm_base_url" "https://crm.example.com"} (http-request/env-values ["crm_base_url"]))))
-      (testing "a second value with the same name, in any case, is refused"
-        (is (= "An env value named CRM_BASE_URL already exists."
-               (mt/user-http-request :crowberto :post 400 "ee/http-request/env" {:name "CRM_BASE_URL" :value "x"}))))
       (testing "an update replaces the value, also with an empty one"
         (is (=? {:value "https://staging.example.com"}
                 (mt/user-http-request :crowberto :put 200 path {:value "https://staging.example.com"})))

@@ -64,42 +64,40 @@
                       (= request-origin allowed-origin)))
               allowed))))
 
-(defn- failure
-  "An error with `message`, every value of `secret-values` masked in it."
-  [status-code error-code message secret-values]
-  (ex-info (mask/mask message secret-values) {:status-code status-code :error-code error-code}))
+(defn error
+  "The error of an HTTP request with `message`, whose data holds `status-code`, `error-code` and `more`."
+  [status-code error-code message & {:as more}]
+  (ex-info message (merge {:status-code status-code :error-code error-code} more)))
 
 (defn check-secret-origins!
-  "The [[origin]] of the URL of `rendered`, once each secret it uses is among `secrets`, the `:secrets` of [[send!]],
-  with that origin among its `allowed_hosts`, compared parsed. Throws a 400 `host-not-allowed` for a URL that isn't
-  http or https with a host, then a 400 `not-configured` for a secret that isn't given or bound to the origin, every
-  secret value masked in the message."
+  "The [[origin]] of the URL of `rendered`, once each secret it uses is among `secrets` with that origin among its
+  `allowed_hosts`. Throws a 400 `host-not-allowed` or `not-configured`, every secret value masked in the message."
   [{:keys [url secret-names]} secrets]
   (let [secret-values  (keep :value (vals secrets))
+        refused        #(error 400 %1 (mask/mask %2 secret-values))
         request-origin (or (origin url)
-                           (throw (failure 400 "host-not-allowed" (tru "The URL must be an http or https URL with a host.")
-                                           secret-values)))]
+                           (throw (refused "host-not-allowed"
+                                           (tru "The URL must be an http or https URL with a host."))))]
     (doseq [secret-name (sort secret-names)]
       (let [{:keys [allowed_hosts] :as secret} (get secrets secret-name)]
         (when-not secret
-          (throw (failure 400 "not-configured" (tru "{0} is not set." (str "{{secrets." secret-name "}}")) secret-values)))
+          (throw (refused "not-configured" (tru "{0} is not set." (str "{{secrets." secret-name "}}")))))
         (when-not (allowed-origin? request-origin allowed_hosts)
-          (throw (failure 400 "not-configured"
-                          (tru "The secret {0} can''t be sent to {1}." secret-name (origin-string request-origin))
-                          secret-values)))))
+          (throw (refused "not-configured"
+                          (tru "The secret {0} can''t be sent to {1}." secret-name (origin-string request-origin)))))))
     request-origin))
 
 (defn- host-not-allowed [policy host secret-values]
-  (failure 400 "host-not-allowed"
-           (tru "The host {0} is on a network that HTTP requests may not reach under the {1} network policy."
-                host (name policy))
-           secret-values))
+  (error 400 "host-not-allowed"
+         (mask/mask (tru "The host {0} is on a network that HTTP requests may not reach under the {1} network policy."
+                         host (name policy))
+                    secret-values)))
 
 (defn- seconds [timeout-ms]
   (.toPlainString (.stripTrailingZeros (BigDecimal/valueOf (long timeout-ms) 3))))
 
-(defn- upstream-timeout [timeout-ms secret-values]
-  (failure 504 "upstream-timeout" (tru "The request timed out after {0} s." (seconds timeout-ms)) secret-values))
+(defn- upstream-timeout [timeout-ms]
+  (error 504 "upstream-timeout" (tru "The request timed out after {0} s." (seconds timeout-ms))))
 
 (defn request-headers
   "The headers [[send!]] sends for `rendered`: its headers, without those only the sender sets, plus its content type
@@ -148,7 +146,7 @@
       (host-not-allowed policy host secret-values))
 
     (some #(instance? InterruptedIOException %) (take-while some? (iterate ex-cause e)))
-    (upstream-timeout timeout-ms secret-values)
+    (upstream-timeout timeout-ms)
 
     :else
     (do
@@ -156,31 +154,18 @@
       (log/infof "An HTTP request to %s failed: %s"
                  (mask/mask (origin-string request-origin) secret-values)
                  (mask/mask (str (.getName (class e)) ": " (ex-message e)) secret-values))
-      (failure 502 "upstream-unavailable" (tru "The request failed before a response arrived.") secret-values))))
+      (error 502 "upstream-unavailable" (tru "The request failed before a response arrived.")))))
 
 (mu/defn send! :- [:map {:closed true}
                    [:status     :int]
                    [:headers    [:map-of :string :any]]
                    [:body-bytes bytes?]
                    [:truncated? :boolean]]
-  "Send `rendered`, a request [[metabase-enterprise.http-request.render/render-request]] returns, and return the raw response: its
-  status, headers as their names came, but for `Set-Cookie`, which the HTTP client takes out, at most 1048576 bytes of
-  its body, and whether the body held more.
-
-  `opts`:
-  - `:timeout-ms`, the total deadline, from before connecting to the last byte read
-  - `:secrets`, each secret by name as `{:value :allowed_hosts}`: every secret the request uses (`:secret-names`) must
-    be here with the request's origin among its `allowed_hosts`, which are origins compared parsed, with the default
-    ports filled in
-  - `:identity-header`, the value of the `X-Metabase-Identity` header, or nil for none
-
-  Redirects are never followed, and a `Host` or `X-Metabase-Identity` header of `rendered` is dropped.
-
-  Throws an `ex-info` with `{:status-code :error-code}`: 400 `not-configured` for a secret that isn't given or isn't
-  bound to the origin, 400 `host-not-allowed` for a URL that isn't http or https with a host or a host the
-  `http-request-allowed-networks` policy refuses, 504 `upstream-timeout` at the deadline, and 502
-  `upstream-unavailable` when no response arrives. Every secret value of `:secrets` is masked in its message, which
-  for those of 400 names the secret or host, and logs never hold one."
+  "Send `rendered`, as [[metabase-enterprise.http-request.render/render-request]] returns it, and return the raw
+  response, at most 1048576 bytes of its body. `:timeout-ms` is the total deadline, from before connecting to the last
+  byte read. Redirects are never followed, and `Set-Cookie` doesn't come back. Throws what [[check-secret-origins!]]
+  throws, a 400 `host-not-allowed` for a host the network policy refuses, a 504 `upstream-timeout` and a 502
+  `upstream-unavailable`; no message or log holds a secret value."
   [{:keys [url] :as rendered} :- [:map
                                   [:method       :keyword]
                                   [:url          :string]
@@ -213,7 +198,7 @@
         (u/with-timeout timeout-ms
           (fetch rendered opts connection-manager))
         (catch TimeoutException _
-          (throw (upstream-timeout timeout-ms secret-values)))
+          (throw (upstream-timeout timeout-ms)))
         (catch Throwable e
           (throw (deadline-error e opts policy request-origin secret-values)))
         (finally

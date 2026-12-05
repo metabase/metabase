@@ -4,8 +4,8 @@
    [metabase-enterprise.http-request.identity]
    [metabase-enterprise.http-request.mask]
    [metabase-enterprise.http-request.render]
-   [metabase-enterprise.http-request.response]
-   [metabase-enterprise.http-request.send]
+   [metabase-enterprise.http-request.response :refer [map-response]]
+   [metabase-enterprise.http-request.send :refer [check-secret-origins!]]
    [metabase.util.malli :as mu]
    [potemkin :as p]))
 
@@ -19,28 +19,19 @@
   render-request
   request-template-errors
   template-names]
- [metabase-enterprise.http-request.response
-  map-response]
  [metabase-enterprise.http-request.send
   allowed-origin?
-  check-secret-origins!
-  origin
+  error
   request-headers
   send!])
 
 (def ^:private default-timeout-ms 10000)
 
 (defn prepare
-  "`request-template`, the request of an HTTP action, readied for a call from `ctx` before anything is sent: rendered,
-  its identity signed when it has `:sign_identity`, and each secret's origin checked.
-  Returns `{:rendered :identity :claims :secrets :timeout-ms}`, `:identity` and `:claims` being the token and its
-  claims, as [[sign-identity]] gives them, or nil, and `:timeout-ms` the request's `:timeout_ms`, 10 s by default.
-
-  `opts`: `:secrets`, the secrets the request names, as [[secret-values]] gives them; the `:user`, `:app`, `:action`
-  and `:request-id` that [[sign-identity]] signs; and `:trace`, a volatile or nil, which gets `:rendered` and
-  `:mask-values`, the secret values, once rendered, then `:identity`, so that a test run shows the request that
-  signing or a secret's origin refused. Throws what [[render-request]], [[sign-identity]] and
-  [[check-secret-origins!]] throw."
+  "`request-template` readied for a call from `ctx`: rendered, its identity signed when it has `:sign_identity`, and
+  each secret's origin checked, as `{:rendered :identity :claims :secrets :timeout-ms}`. `opts` holds the `:secrets`
+  it names and what [[sign-identity]] signs; its `:trace`, a volatile or nil, gets `:rendered`, `:mask-values` and
+  `:identity` as they are made, so a test run shows a request that signing or an origin refused."
   [request-template ctx {:keys [secrets trace] :as opts}]
   (let [rendered (render-request request-template ctx)
         _        (when trace (vswap! trace assoc :rendered rendered :mask-values (map :value (vals secrets))))
@@ -57,9 +48,8 @@
      :timeout-ms (:timeout_ms request-template default-timeout-ms)}))
 
 (defn call!
-  "Send `prepared`, as [[prepare]] returns it, and return the `result` that `response-spec` maps the response to, as
-  [[map-response]] does. `opts`: `:trace`, a volatile or nil, which gets the raw `:response`. Throws what [[send!]] and
-  [[map-response]] throw."
+  "Send `prepared`, as [[prepare]] returns it, and return the `result` that `response-spec` maps the response to.
+  `opts`: `:trace`, a volatile or nil, which gets the raw `:response`."
   [{:keys [rendered identity secrets timeout-ms]} response-spec {:keys [trace]}]
   (let [response (send! rendered (cond-> {:timeout-ms timeout-ms :secrets secrets}
                                    identity (assoc :identity-header identity)))]

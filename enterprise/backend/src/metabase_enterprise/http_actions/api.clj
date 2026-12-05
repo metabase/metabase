@@ -20,15 +20,6 @@
 
 (set! *warn-on-reflection* true)
 
-(defn- check-http-action-admin-request
-  "Throws a 403 unless the current user is a superuser and `request` isn't a data app's, whose code would see what an
-  admin-only HTTP action endpoint answers, and a 402 without the feature HTTP actions need."
-  [request]
-  (api/check-superuser)
-  (when (data-apps/data-app-request? request)
-    (api/throw-403))
-  (actions/check-enabled))
-
 (defn- track-http-action-executed!
   "Send the Snowplow event of a run of the HTTP `action`, saved or a draft, under the grant `http-grant`, which is its
   source."
@@ -50,12 +41,10 @@
 
 (defenterprise execute-http-action!
   "Run the HTTP `action` with `parameters` under the grant a data app's `request` gives, in place of the read check,
-  since only admins read HTTP actions. The grant is checked first, so a caller without one gets a 403 for an archived
-  action too; an archived action is a 404. An error that says when to retry, `:retry-after`, gets a 429 with a
-  `Retry-After` header: a user who calls more often than [[limits/check-call!]] allows."
+  which only admins pass. The grant is checked before the archived 404. A call over [[limits/check-call!]] gets a 429
+  with a `Retry-After` header."
   :feature :data-apps
   [request action parameters]
-  (actions/check-enabled)
   (let [grant             (data-apps/http-action-grant request action)
         _                 (api/check-404 (not (:archived action)))
         client-request-id (get-in request [:headers "x-metabase-request-id"])]
@@ -84,9 +73,8 @@
    :- [:map {:closed true}
        [:action_id  {:optional true} [:maybe ::actions.schema/id]]
        [:action     {:optional true} [:maybe ::http-actions.schema/http-action.draft]]
-       [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]
-   request]
-  (check-http-action-admin-request request)
+       [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]]
+  (api/check-superuser)
   (api/check-400 (= 1 (count (keep identity [action_id action]))) (tru "Give either action_id or action."))
   (let [action (if action_id
                  (api/check-404 (actions/select-action :id action_id :archived false))

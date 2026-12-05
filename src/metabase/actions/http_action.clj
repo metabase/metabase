@@ -1,7 +1,7 @@
 (ns metabase.actions.http-action
   "Actions that send an HTTP request, of type `http_action` or `http_action_provider`, as the rest of the actions module
   sees them: their types, the feature they need, and the hooks into their checks, parameters and runs, which the data
-  apps feature implements in [[metabase-enterprise.http-actions.core]]."
+  apps feature implements."
   (:require
    [clojure.string :as str]
    [metabase.actions.schema :as actions.schema]
@@ -43,7 +43,7 @@
   "Throws a 400 whose `:errors` map the path of each wrong part of `action`, an HTTP action about to be written, to what
   is wrong, unless its name and definition are valid. `import?` is true when an import writes it: without the data
   apps feature, an import stores it unchecked, and any other write throws a 402."
-  metabase-enterprise.http-actions.core
+  metabase-enterprise.http-actions.resolve
   [_action import?]
   (when-not import?
     (throw (feature-error))))
@@ -51,13 +51,13 @@
 (defenterprise computed-parameters
   "The parameters of an Action with the `http_action` definition `http-action-map`, in the shape of the `:parameters` of
   every Action. None without the data apps feature."
-  metabase-enterprise.http-actions.core
+  metabase-enterprise.http-actions.parameter
   [_http-action-map]
   [])
 
 (defenterprise execute!
   "Run the HTTP `action` with `request-parameters`, the caller's values by parameter slug, under the grant in `opts`,
   and return the `result` fields its response declares, by name. Throws a 402 without the data apps feature."
-  metabase-enterprise.http-actions.core
+  metabase-enterprise.http-actions.execute
   [_action _request-parameters _opts]
   (throw (feature-error)))

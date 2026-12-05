@@ -376,19 +376,25 @@
    [:effects          {:optional true} [:maybe [:sequential [:tuple qualified-keyword? ::execution.row-diff]]]]])
 
 (mr/def ::external-action
-  "An Action as serialization writes it, with portable references in place of ids."
-  [:schema {:registry lib-be.schema/external-registry}
-   [:merge
-    [:select-keys ::action.columns [:archived :archived_directly :description :entity_id :name :public_uuid :type
-                                    :creator_id :made_public_by_id :collection_id :model_id :parameters
-                                    :parameter_mappings :visualization_settings]]
-    [:map {:closed true}
-     [:serdes/meta          {:optional true} ::models.schema/external-meta]
-     [:query                {:optional true} [:maybe [:sequential [:ref ::external-query-action]]]]
-     [:implicit             {:optional true} [:maybe [:sequential [:ref ::external-implicit-action]]]]
-     ;; checked by the write functions, which store them unchecked on an import without the data apps feature
-     [:http_action          {:optional true} [:maybe ::lib.schema.common/open-json.object]]
-     [:http_action_provider {:optional true} [:maybe ::lib.schema.common/open-json.object]]]]])
+  "An Action as serialization writes it, with portable references in place of ids. An HTTP action has neither `query`
+  nor `implicit`."
+  [:and
+   [:schema {:registry lib-be.schema/external-registry}
+    [:merge
+     [:select-keys ::action.columns [:archived :archived_directly :description :entity_id :name :public_uuid :type
+                                     :creator_id :made_public_by_id :collection_id :model_id :parameters
+                                     :parameter_mappings :visualization_settings]]
+     [:map {:closed true}
+      [:serdes/meta          {:optional true} ::models.schema/external-meta]
+      [:query                {:optional true} [:maybe [:sequential [:ref ::external-query-action]]]]
+      [:implicit             {:optional true} [:maybe [:sequential [:ref ::external-implicit-action]]]]
+      ;; checked by the write functions, which store them unchecked on an import without the data apps feature
+      [:http_action          {:optional true} [:maybe ::lib.schema.common/open-json.object]]
+      [:http_action_provider {:optional true} [:maybe ::lib.schema.common/open-json.object]]]]]
+   [:fn {:error/message "an HTTP action has neither query nor implicit"}
+    (fn [action]
+      (not (and (contains? http-types (some-> (:type action) keyword))
+                (some #(contains? action %) [:query :implicit]))))]])
 
 (mr/def ::external-query-action
   "A QueryAction as serialization writes it, with portable references in place of ids."

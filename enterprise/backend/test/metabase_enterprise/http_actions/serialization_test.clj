@@ -1,20 +1,12 @@
 (ns metabase-enterprise.http-actions.serialization-test
   (:require
-   [clojure.java.io :as io]
    [clojure.test :refer :all]
+   [metabase-enterprise.http-actions.test-util :as http-actions.tu]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.yaml :as yaml]
    [toucan2.core :as t2]))
-
-(defn- fixture
-  "The entity of the file `file-name` in the `actions/` folder of the test backend, an HTTP action as git holds it,
-  `request_discount.yaml` by default."
-  ([]
-   (fixture "request_discount.yaml"))
-  ([file-name]
-   (yaml/parse-string (slurp (io/resource (str "http_actions/" file-name))))))
 
 (def ^:private fixtures
   "The file name, definition key and entity id of an HTTP action of each type in the test backend."
@@ -31,32 +23,33 @@
   [id]
   (u/rfirst (serialization/export :model/Action (t2/select :model/Action :id id))))
 
-(deftest export-shape-test
+(deftest export-test
   (mt/with-model-cleanup [:model/Action]
-    (doseq [[file-name k] fixtures
-            :let [entity   (fixture file-name)
+    (doseq [[file-name k eid] fixtures
+            :let [entity   (http-actions.tu/request-discount-entity file-name)
                   exported (export (:id (import! entity)))]]
       (testing (str file-name ": an HTTP action exports its name, description, entity id, type and definition, and "
                     "nothing else")
         (is (= #{:name :description :entity_id :type k :serdes/meta} (set (keys exported))))
-        (is (= (get entity k) (get exported k)))))))
+        (is (= (get entity k) (get exported k))))
+      (testing (str file-name ": an HTTP action is stored in the top-level actions folder, named after its name")
+        (is (= [[{:label "actions"} {:label (:name entity) :key eid}]]
+               (serialization/batch-storage-paths [exported])))))))
 
 (deftest creator-not-exported-test
   (mt/with-model-cleanup [:model/Action]
-    (let [{:keys [id]} (import! (fixture))]
+    (let [{:keys [id]} (import! (http-actions.tu/request-discount-entity))]
       (t2/update! :model/Action :id id {:creator_id (mt/user->id :crowberto)})
       (testing "an HTTP action created by a user exports without its creator"
-        (is (not (contains? (export id) :creator_id))))
-      (testing "an HTTP action file without a creator imports with none"
-        (import! (fixture))
-        (is (nil? (t2/select-one-fn :creator_id :model/Action :id id)))))))
+        (is (not (contains? (export id) :creator_id)))))))
 
 (deftest creator-import-test
   ;; Read before the cleanup starts: test users created inside it would be deleted with it.
   (let [rasta-id (mt/user->id :rasta)]
     (mt/with-model-cleanup [:model/Action :model/User]
       (testing "the creator in an HTTP action file is ignored: no user is looked up or created, and the action has none"
-        (let [{:keys [id]} (import! (assoc (fixture) :creator_id "nobody@example.com"))]
+        (let [{:keys [id]} (import! (assoc (http-actions.tu/request-discount-entity)
+                                           :creator_id "nobody@example.com"))]
           (is (nil? (t2/select-one-fn :creator_id :model/Action :id id)))
           (is (not (t2/exists? :model/User :email "nobody@example.com")))))
       (testing "the file of another type of action imports its creator"
@@ -68,20 +61,12 @@
                                      :implicit    [{:kind "row/create" :table_id [(:name (mt/db)) "PUBLIC" "VENUES"]}]})]
           (is (= rasta-id (t2/select-one-fn :creator_id :model/Action :id id))))))))
 
-(deftest storage-path-test
-  (mt/with-model-cleanup [:model/Action]
-    (doseq [[file-name _ eid] fixtures
-            :let [entity (fixture file-name)]]
-      (testing (str file-name ": an HTTP action is stored in the top-level actions folder, named after its name")
-        (is (= [[{:label "actions"} {:label (:name entity) :key eid}]]
-               (serialization/batch-storage-paths [(export (:id (import! entity)))])))))))
-
 (deftest import-without-feature-test
   (testing "without the data apps feature, an HTTP action imports and exports as it is, and the API refuses it"
     (mt/with-premium-features #{}
       (mt/with-model-cleanup [:model/Action]
         (doseq [[file-name k eid] fixtures
-                :let [entity       (fixture file-name)
+                :let [entity       (http-actions.tu/request-discount-entity file-name)
                       {:keys [id]} (import! entity)]]
           (testing file-name
             (is (=? {:name (:name entity) :type (keyword (:type entity)) :entity_id eid k (get entity k)}
@@ -94,7 +79,7 @@
 
 (deftest import-round-trip-test
   (mt/with-model-cleanup [:model/Action]
-    (let [{:keys [id] :as imported} (import! (fixture))
+    (let [{:keys [id] :as imported} (import! (http-actions.tu/request-discount-entity))
           exported                  (export id)]
       (testing "importing what an HTTP action exports leaves it as it is"
         (is (= imported (import! exported)))

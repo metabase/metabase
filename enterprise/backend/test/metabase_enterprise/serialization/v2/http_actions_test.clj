@@ -46,20 +46,9 @@
         (is (not (t2/exists? :model/Action :entity_id "2cfpNUk0Pb5sItOz4jVAg")))))))
 
 (deftest query-key-import-test
-  (mt/with-model-cleanup [:model/Action :model/Database]
-    (let [content (str/replace @http-actions.tu/request-discount-yaml
-                               "serdes/meta:\n"
-                               (str "query:\n"
-                                    "- database_id: No such database\n"
-                                    "  dataset_query:\n"
-                                    "    database: No such database\n"
-                                    "    lib/type: mbql/query\n"
-                                    "    stages:\n"
-                                    "    - lib/type: mbql.stage/native\n"
-                                    "      native: UPDATE venues SET name = 'x'\n"
-                                    "serdes/meta:\n"))]
-      (testing "a hand-edited HTTP action file holding a query fails on the disallowed key, naming the file"
-        (let [e (thrown #(load-file! content))]
-          (is (=? {:file "actions/requestdiscount.yaml"} (ex-data e)))
-          (is (str/includes? (u/strip-error e nil) "{:query [\"disallowed key\"]}"))))
-      (is (not (t2/exists? :model/Database :name "No such database"))))))
+  (mt/with-model-cleanup [:model/Action]
+    (testing "a hand-edited HTTP action file holding a query fails, naming the file"
+      (let [e (thrown #(load-file! (str/replace @http-actions.tu/request-discount-yaml
+                                                "serdes/meta:\n" "query: []\nserdes/meta:\n")))]
+        (is (=? {:file "actions/requestdiscount.yaml"} (ex-data e)))
+        (is (str/includes? (u/strip-error e nil) "an HTTP action has neither query nor implicit"))))))

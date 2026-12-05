@@ -4,6 +4,7 @@
    [metabase-enterprise.http-actions.limits :as limits]
    [metabase-enterprise.http-request.test-util :as http-request.tu]
    [metabase.actions.core :as actions]
+   [metabase.data-apps.core :as data-apps]
    [metabase.global-system.mutable-component :as mc]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
@@ -95,9 +96,17 @@
   (delay (slurp (io/resource "http_actions/request_discount.yaml"))))
 
 (defn request-discount-entity
-  "The HTTP action of [[request-discount-yaml]]."
+  "The HTTP action of [[request-discount-yaml]], or of the file `file-name` beside it in the test backend's `actions/`
+  folder."
+  ([]
+   (yaml/parse-string @request-discount-yaml))
+  ([file-name]
+   (yaml/parse-string (slurp (io/resource (str "http_actions/" file-name))))))
+
+(defn load-request-discount!
+  "Load the HTTP action of [[request-discount-entity]] as an import does, returning its row."
   []
-  (yaml/parse-string @request-discount-yaml))
+  (first (serialization/load :model/Action [(request-discount-entity)])))
 
 (defn import-unchecked!
   "Import, without the data apps feature that checks them, an HTTP action modelled on [[request-discount]] whose URL
@@ -139,6 +148,22 @@
   [user action params opts]
   (mt/with-test-user user
     (actions/execute-action! action params opts)))
+
+(defmacro with-app-grant
+  "Run `body` with every request granted as a data app's, [[app-grant]]."
+  [& body]
+  `(mt/with-dynamic-fn-redefs [data-apps/http-action-grant (fn [_request# _action#] app-grant)]
+     ~@body))
+
+(defn call!
+  "Run `action` through the execute endpoint as `user` under [[app-grant]], expecting `status`, and return the full
+  response, with `params` or valid ones."
+  ([user status action]
+   (call! user status action {"deal_id" 5 "discount_pct" 10}))
+  ([user status action params]
+   (with-app-grant
+     (mt/user-http-request-full-response user :post status (format "action/%d/execute" (:id action))
+                                         {:parameters params}))))
 
 (defn thrown
   "The ex-data of what `thunk` throws, with its `:message`, or nil when it returns."

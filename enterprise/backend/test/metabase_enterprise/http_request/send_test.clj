@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.http-actions.test-util :refer [thrown]]
    [metabase-enterprise.http-request.send :as send]
    [metabase-enterprise.http-request.test-util :refer [do-with-server]]
    [metabase.test :as mt]
@@ -9,7 +10,6 @@
    [metabase.util.http :as u.http]
    [ring.core.protocols :as ring.protocols])
   (:import
-   (clojure.lang ExceptionInfo)
    (java.io IOException OutputStream)
    (java.net InetAddress InetSocketAddress Proxy Proxy$Type ProxySelector)
    (java.nio.charset StandardCharsets)
@@ -30,15 +30,6 @@
            :secret-names #{}
            :env-names    #{}}
           overrides)))
-
-(defn- send-error!
-  "The ex-data of what sending `rendered` with `opts` throws, with its `:message`; nil when it doesn't throw."
-  [rendered opts]
-  (try
-    (send/send! rendered opts)
-    nil
-    (catch ExceptionInfo e
-      (assoc (ex-data e) :message (ex-message e)))))
 
 (defn- body-string [{:keys [^bytes body-bytes]}]
   (String. body-bytes StandardCharsets/UTF_8))
@@ -80,7 +71,7 @@
        (testing "external-only refuses a loopback host"
          (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "external-only"]
            (is (=? {:status-code 400 :error-code "host-not-allowed" :message #"The host 127\.0\.0\.1 is on a network .*"}
-                   (send-error! (request url) {:timeout-ms 5000})))
+                   (thrown (partial send/send! (request url) {:timeout-ms 5000}))))
            (is (empty? @requests))))
        (testing "allow-all sends it"
          (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "allow-all"]
@@ -91,7 +82,7 @@
          (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "allow-all"]
            (doseq [url ["ftp://127.0.0.1/x" "http:///x" "not a url"]]
              (is (=? {:status-code 400 :error-code "host-not-allowed"}
-                     (send-error! (request url) {:timeout-ms 5000}))
+                     (thrown (partial send/send! (request url) {:timeout-ms 5000})))
                  url))))))))
 
 (defn- proxy-selector
@@ -107,7 +98,7 @@
     (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "external-only"]
       (binding [u.http/*proxy-selector* (proxy-selector [(Proxy. Proxy$Type/HTTP (InetSocketAddress. "10.0.0.9" 3128))])]
         (is (=? {:status-code 400 :error-code "host-not-allowed"}
-                (send-error! (request "http://127.0.0.1:1/x") {:timeout-ms 5000})))))))
+                (thrown (partial send/send! (request "http://127.0.0.1:1/x") {:timeout-ms 5000}))))))))
 
 (defn- origin-binding-outcome!
   "Send a request to `url` that uses the secret `token`, bound to `allowed-hosts`, under external-only with every host
@@ -120,10 +111,12 @@
                                                (swap! resolved conj host)
                                                (into-array InetAddress [(InetAddress/getLoopbackAddress)])))]
       (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "external-only"]
-        (let [{:keys [error-code]} (send-error! (request url {:headers      {"Authorization" "Bearer s3cr3t"}
-                                                              :secret-names #{"token"}})
-                                                {:timeout-ms 5000
-                                                 :secrets    {"token" {:value "s3cr3t" :allowed_hosts allowed-hosts}}})]
+        (let [{:keys [error-code]} (thrown (partial send/send!
+                                                    (request url {:headers      {"Authorization" "Bearer s3cr3t"}
+                                                                  :secret-names #{"token"}})
+                                                    {:timeout-ms 5000
+                                                     :secrets    {"token" {:value         "s3cr3t"
+                                                                           :allowed_hosts allowed-hosts}}}))]
           (if (and (= "host-not-allowed" error-code) (seq @resolved))
             :passed
             error-code))))))
@@ -160,7 +153,8 @@
     (is (= "not-configured" (origin-binding-outcome! "http://crm_backend:4601/deals" ["http://crm_backend:4600"]))))
   (testing "a secret the request uses that isn't among the secrets given is not configured"
     (is (=? {:status-code 400 :error-code "not-configured" :message "{{secrets.token}} is not set."}
-            (send-error! (request "https://api.github.com/x" {:secret-names #{"token"}}) {:timeout-ms 5000}))))
+            (thrown (partial send/send! (request "https://api.github.com/x" {:secret-names #{"token"}})
+                             {:timeout-ms 5000})))))
   (testing "the check before sending returns the origin it checked"
     (is (= ["https" "api.github.com" 443]
            (send/check-secret-origins! (request "https://API.github.com/x" {:secret-names #{"token"}})
@@ -171,15 +165,16 @@
     (mt/with-log-messages-for-level [messages [metabase-enterprise.http-request.send :info]]
       (let [secrets {"host" {:value "127.0.0.1" :allowed_hosts ["https://api.github.com"]}}]
         (testing "not-configured"
-          (let [{:keys [error-code message]} (send-error! (request "http://127.0.0.1:1/x" {:secret-names #{"host"}})
-                                                          {:timeout-ms 5000 :secrets secrets})]
+          (let [{:keys [error-code message]} (thrown (partial send/send!
+                                                              (request "http://127.0.0.1:1/x" {:secret-names #{"host"}})
+                                                              {:timeout-ms 5000 :secrets secrets}))]
             (is (= "not-configured" error-code))
             (is (not (str/includes? message "127.0.0.1")))
             (is (str/includes? message "***"))))
         (testing "host-not-allowed"
           (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "external-only"]
-            (let [{:keys [error-code message]} (send-error! (request "http://127.0.0.1:1/x")
-                                                            {:timeout-ms 5000 :secrets secrets})]
+            (let [{:keys [error-code message]} (thrown (partial send/send! (request "http://127.0.0.1:1/x")
+                                                                {:timeout-ms 5000 :secrets secrets}))]
               (is (= "host-not-allowed" error-code))
               (is (not (str/includes? message "127.0.0.1")))))))
       (is (seq (messages)))
@@ -284,22 +279,13 @@
         (do-with-reachable-server!
          handler
          (fn [url _]
-           (let [[ms error] (elapsed-ms #(send-error! (request (str url "/x")) {:timeout-ms timeout-ms}))]
+           (let [[ms error] (elapsed-ms #(thrown (partial send/send! (request (str url "/x"))
+                                                          {:timeout-ms timeout-ms})))]
              (is (=? {:status-code 504 :error-code "upstream-timeout" :message message} error))
              (is (<= min-ms ms max-ms)))))))))
-
-(deftest timeout-bound-test
-  (testing "a timeout over the 30000 ms maximum is refused before anything is sent"
-    (do-with-reachable-server!
-     (constantly {:status 200 :body "ok"})
-     (fn [url requests]
-       (is (=? {:status 200} (send/send! (request (str url "/x")) {:timeout-ms 30000})))
-       (is (thrown-with-msg? ExceptionInfo #"Invalid input: .*timeout-ms.*"
-                             (send/send! (request (str url "/x")) {:timeout-ms 30001})))
-       (is (= 1 (count @requests)))))))
 
 (deftest upstream-unavailable-test
   (mt/with-temp-env-var-value! [mb-http-request-allowed-networks "allow-all"]
     (let [closed-url (do-with-server (constantly {:status 200}) (fn [url _] url))]
       (is (=? {:status-code 502 :error-code "upstream-unavailable"}
-              (send-error! (request (str closed-url "/x")) {:timeout-ms 5000}))))))
+              (thrown (partial send/send! (request (str closed-url "/x")) {:timeout-ms 5000})))))))

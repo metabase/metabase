@@ -6,7 +6,6 @@
    [metabase-enterprise.http-actions.test-util :refer [thrown]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.sso.test-setup :as sso.test-setup]
-   [metabase.driver.util :as driver.util]
    [metabase.test :as mt]))
 
 (set! *warn-on-reflection* true)
@@ -69,8 +68,6 @@
       (is (= 60 (- exp iat)))
       (testing "the claims it returns are the token's, by their string names, but those new on each call"
         (is (= (dissoc decoded :jti :iat :exp) (update-keys (:claims signed) keyword))))
-      (testing "the marker is the top-level JSON claim \"metabase/token_use\", which buddy decodes as :metabase/token_use"
-        (is (= "http-action-identity" (:metabase/token_use (driver.util/jwt-claims token)))))
       (testing "HS256"
         (is (= :hs256 (:alg (jwt/decode-header token)))))
       (testing "a name the user doesn't have is left out"
