@@ -19,6 +19,8 @@
    [metabase.mcp.v2.test-util :as v2.tu]
    [metabase.measures.test-util :as measures.tu]
    [metabase.native-query-snippets.models.native-query-snippet :as native-query-snippet]
+   [metabase.notification.task.send :as task.notification]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
@@ -26,6 +28,7 @@
    [metabase.queries.models.card :as queries.card]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.revisions.test-util :as revisions.tu]
+   [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
@@ -1048,3 +1051,107 @@
                                 (sandboxes/create-sandboxes! [{:group_id group-id
                                                                :table_id (mt/id :venues)
                                                                :card_id  card-id}]))))))))
+
+;;; ------------------------------------- Deleting a Dashboard or Document holding a policy Card -------------------------------------
+
+(defn- put-policy-card-in!
+  "Move the Card of the sandbox of the group `group-id`, the policy Card, into the container `container-key`
+  (`:dashboard_id` or `:document_id`) `container-id`, as an admin."
+  [group-id container-key container-id]
+  (let [card-id (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :venues) :group_id group-id)]
+    (mt/with-test-user :crowberto
+      (t2/update! :model/Card :id card-id {container-key container-id}))
+    card-id))
+
+(defn- container-delete-message [container-word card-id]
+  (format "This %s contains a question used for row and column security: %s. Ask an admin to delete it."
+          container-word (t2/select-one-fn :name :model/Card :id card-id)))
+
+(deftest non-admin-cannot-delete-a-dashboard-holding-a-policy-card-test
+  (testing "a non-admin who curates a Dashboard cannot hard-delete it while it holds a policy Card"
+    (mt/with-premium-features #{:sandboxes}
+      (mt/with-temp [:model/Dashboard dashboard {}
+                     :model/Dashboard other     {}
+                     :model/Card      plain     {:dataset_query (mt/mbql-query venues), :dashboard_id (:id dashboard)}
+                     :model/Revision  _         {:model "Card", :model_id (:id plain)
+                                                 :user_id (mt/user->id :crowberto), :object {}}]
+        (met/with-gtaps! {:gtaps {:venues {:query (sbx.tu/restricted-column-query (mt/id))}}}
+          (perms/grant-collection-readwrite-permissions! (:id &group) collection/root-collection)
+          (let [card-id (put-policy-card-in! (:id &group) :dashboard_id (:id dashboard))]
+            (is (= (container-delete-message "dashboard" card-id)
+                   (mt/user-http-request :rasta :delete 403 (str "dashboard/" (:id dashboard)))))
+            (testing "the refused delete changed nothing"
+              (is (t2/exists? :model/Dashboard :id (:id dashboard)))
+              (is (t2/exists? :model/Card :id card-id))
+              (is (t2/exists? :model/Sandbox :card_id card-id))
+              (is (t2/exists? :model/Card :id (:id plain)))
+              (is (t2/exists? :model/Revision :model "Card" :model_id (:id plain)))
+              (is (= ["ID" "NAME" "CATEGORY_ID"] (sandboxed-venues-field-names))))
+            (testing "an unrelated Dashboard may still be deleted"
+              (mt/user-http-request :rasta :delete 204 (str "dashboard/" (:id other))))
+            (testing "an admin may delete it"
+              (mt/user-http-request :crowberto :delete 204 (str "dashboard/" (:id dashboard)))
+              (is (not (t2/exists? :model/Dashboard :id (:id dashboard))))
+              (is (not (t2/exists? :model/Card :id card-id))))))))))
+
+(deftest non-admin-cannot-delete-a-document-holding-a-policy-card-test
+  (testing "a non-admin who curates an archived Document cannot hard-delete it while it holds a policy Card"
+    (mt/with-premium-features #{:sandboxes}
+      (mt/with-temp [:model/Document document {:archived true}
+                     :model/Card     plain    {:dataset_query (mt/mbql-query venues), :document_id (:id document)}
+                     :model/Revision _        {:model "Card", :model_id (:id plain)
+                                               :user_id (mt/user->id :crowberto), :object {}}]
+        (met/with-gtaps! {:gtaps {:venues {:query (sbx.tu/restricted-column-query (mt/id))}}}
+          (perms/grant-collection-readwrite-permissions! (:id &group) collection/root-collection)
+          (let [card-id (put-policy-card-in! (:id &group) :document_id (:id document))]
+            (is (= (container-delete-message "document" card-id)
+                   (mt/user-http-request :rasta :delete 403 (str "document/" (:id document)))))
+            (testing "the refused delete changed nothing"
+              (is (t2/exists? :model/Document :id (:id document)))
+              (is (t2/exists? :model/Card :id card-id))
+              (is (t2/exists? :model/Sandbox :card_id card-id))
+              (is (t2/exists? :model/Card :id (:id plain)))
+              (is (t2/exists? :model/Revision :model "Card" :model_id (:id plain)))
+              (is (= ["ID" "NAME" "CATEGORY_ID"] (sandboxed-venues-field-names))))
+            (testing "an admin may delete it"
+              (mt/user-http-request :crowberto :delete 204 (str "document/" (:id document)))
+              (is (not (t2/exists? :model/Document :id (:id document))))
+              (is (not (t2/exists? :model/Card :id card-id))))))))))
+
+(deftest refused-container-delete-keeps-alerts-of-its-other-cards-test
+  (testing "a refused Dashboard delete leaves the trigger of an alert on an older Card of the Dashboard in place"
+    (mt/with-premium-features #{:sandboxes}
+      (mt/with-temp-scheduler!
+        (task/init! ::task.notification/SendNotifications)
+        (mt/with-temp [:model/Dashboard dashboard {}]
+          ;; the alerted Card is created before the policy Card, so it has the lower id
+          (notification.tu/with-card-notification
+            [notification {:card          {:dashboard_id (:id dashboard)}
+                           :subscriptions [{:type            :notification-subscription/cron
+                                            :cron_schedule   "0 0 8 * * ? *"
+                                            :ui_display_type :cron/builder}]}]
+            (met/with-gtaps! {:gtaps {:venues {:query (sbx.tu/restricted-column-query (mt/id))}}}
+              (perms/grant-collection-readwrite-permissions! (:id &group) collection/root-collection)
+              (let [card-id  (put-policy-card-in! (:id &group) :dashboard_id (:id dashboard))
+                    triggers (vec (notification.tu/notification-triggers (:id notification)))]
+                (is (< (-> notification :payload :card_id) card-id))
+                (is (= 1 (count triggers)))
+                (mt/user-http-request :rasta :delete 403 (str "dashboard/" (:id dashboard)))
+                (is (t2/exists? :model/Notification :id (:id notification)))
+                (is (= triggers (vec (notification.tu/notification-triggers (:id notification)))))))))))))
+
+(deftest sandbox-protected-cards-statement-count-does-not-grow-with-cards-test
+  (testing "finding the Cards a non-admin may not delete reads the sandbox dependency set once"
+    (mt/with-premium-features #{:sandboxes}
+      (met/with-gtaps! {:gtaps {:venues {:query (sbx.tu/restricted-column-query (mt/id))}}}
+        (let [policy-id (t2/select-one-fn :card_id :model/Sandbox :table_id (mt/id :venues) :group_id (:id &group))
+              counted   (fn [n]
+                          (let [cards (cons {:id policy-id :name "policy"}
+                                            (map (fn [i] {:id (- (inc i)) :name (str "other " i)}) (range n)))]
+                            (mt/with-test-user :rasta
+                              (events.tu/statement-count! #(queries/sandbox-protected-cards cards)))))]
+          (counted 1)
+          (is (= (counted 2) (counted 6)))
+          (mt/with-test-user :rasta
+            (is (= [{:id policy-id :name "policy"}]
+                   (queries/sandbox-protected-cards [{:id policy-id :name "policy"} {:id -1 :name "other"}])))))))))

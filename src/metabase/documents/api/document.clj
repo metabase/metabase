@@ -157,6 +157,11 @@
     (when-not (:archived document)
       (let [msg (tru "Document must be archived before it can be deleted.")]
         (throw (ex-info msg {:status-code 400, :errors {:archived msg}}))))
+    (when-let [{card-name :name} (first (queries.card/sandbox-protected-cards
+                                         (m.document/cards-of-documents [document-id])))]
+      (throw (ex-info (tru "This document contains a question used for row and column security: {0}. Ask an admin to delete it."
+                           card-name)
+                      {:status-code 403})))
     (m.document/delete-documents! [document-id])
     api/generic-204-no-content))
 

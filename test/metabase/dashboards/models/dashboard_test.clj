@@ -10,6 +10,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
+   [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.pulse.models.pulse :as models.pulse]
@@ -19,6 +20,7 @@
    [metabase.serialization.core :as serialization]
    [metabase.stale-test :as stale-test]
    [metabase.staleness.core :as staleness]
+   [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.data.users :as test.users]
    [metabase.test.util :as tu]
@@ -204,6 +206,40 @@
          (dashboard/delete-dashboards! [dash-id])
          (is (nil? (t2/select-one :model/Pulse :id pulse-id)))
          (is (= #{} (pulse-channel-test/send-pulse-triggers pulse-id))))))))
+
+(def ^:private hourly-alert-subscription
+  {:type            :notification-subscription/cron
+   :cron_schedule   "0 0 8 * * ? *"
+   :ui_display_type :cron/builder})
+
+(deftest delete-dashboard-deletes-its-questions-through-the-card-model-test
+  (testing "hard deleting a Dashboard deletes the revisions and alert triggers of the questions saved in it"
+    (mt/with-temp-scheduler!
+      (task/init! ::task.notification/SendNotifications)
+      (mt/with-temp [:model/Dashboard {dash-id :id} {}]
+        (notification.tu/with-card-notification
+          [notification {:card          {:dashboard_id dash-id}
+                         :subscriptions [hourly-alert-subscription]}]
+          (let [card-id (-> notification :payload :card_id)]
+            (mt/with-temp [:model/Revision _ {:model "Card", :model_id card-id, :user_id (mt/user->id :crowberto)
+                                              :object {}}]
+              (is (= 1 (count (notification.tu/notification-triggers (:id notification)))))
+              (dashboard/delete-dashboards! [dash-id])
+              (is (not (t2/exists? :model/Card :id card-id)))
+              (is (not (t2/exists? :model/Revision :model "Card" :model_id card-id)))
+              (is (not (t2/exists? :model/Notification :id (:id notification))))
+              (is (empty? (notification.tu/notification-triggers (:id notification)))))))))))
+
+(deftest delete-dashboard-statement-count-does-not-grow-with-its-questions-test
+  (testing "hard deleting a Dashboard runs as many statements for 6 questions as for 2"
+    (mt/with-model-cleanup [:model/Dashboard :model/Card]
+      (let [counted (fn [n]
+                      (let [[{dash-id :id}] (dashboard/create-dashboards! [{:name "Questions" :creator_id (mt/user->id :rasta)}])]
+                        (dotimes [_ n]
+                          (t2/insert! :model/Card (assoc (mt/with-temp-defaults :model/Card) :dashboard_id dash-id)))
+                        (events.tu/statement-count! #(dashboard/delete-dashboards! [dash-id]))))]
+        (counted 1)
+        (is (= (counted 2) (counted 6)))))))
 
 (deftest delete-collection-deletes-trashed-dashboard-subscriptions-test
   (testing "hard deleting a Collection holding a directly trashed Dashboard deletes its Pulse and SendPulse triggers"
