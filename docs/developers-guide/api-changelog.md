@@ -12,8 +12,10 @@ summary: Breaking changes to the Metabase API, listed by release.
 - Search endpoints no longer accept `ids` or `display_type`. Requests that include either parameter return
   `400 Bad Request` with an instruction to remove it.
 
-- The `verified=true` filter on `GET /api/search` requires the Content Management premium feature. Instances with
-  only Official Collections receive `402 Payment Required`.
+- Search endpoints accept `curated=true` to include verified items, official-collection content, and qualifying
+  Library content. The legacy `verified=true` parameter is an alias for this broader filter. Content Verification
+  is no longer required to use the filter. Deprecated in-place search retains its curation approximation, which
+  does not check Library ancestry for card-like models.
 
 - `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
   `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:

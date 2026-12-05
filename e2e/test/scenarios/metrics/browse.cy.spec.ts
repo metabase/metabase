@@ -211,13 +211,13 @@ describe("scenarios > browse > metrics", () => {
     });
   });
 
-  describe("verified metrics", () => {
+  describe("curated metrics", () => {
     beforeEach(() => {
       cy.signInAsAdmin();
       H.activateToken("pro-self-hosted");
     });
 
-    it("should show the verified metrics filter when there are verified metrics, and persist its user setting", () => {
+    it("should filter curated metrics and persist its user setting", () => {
       cy.intercept(
         "PUT",
         "/api/setting/browse-filter-only-verified-metrics",
@@ -228,15 +228,15 @@ describe("scenarios > browse > metrics", () => {
 
       findMetric(ORDERS_SCALAR_METRIC.name).should("be.visible");
       findMetric(ORDERS_SCALAR_MODEL_METRIC.name).should("be.visible");
-      cy.findByLabelText(/show.*verified.*metrics/i).should("not.exist");
+      cy.findByLabelText(/show.*curated.*metrics/i).should("not.exist");
 
       verifyMetric(ORDERS_SCALAR_METRIC);
 
-      verifiedMetricsSwitch().should("have.attr", "aria-selected", "true");
+      curatedMetricsSwitch().should("have.attr", "aria-selected", "true");
       findMetric(ORDERS_SCALAR_METRIC.name).should("be.visible");
       findMetric(ORDERS_SCALAR_MODEL_METRIC.name).should("not.exist");
 
-      verifiedMetricsSwitch().click();
+      curatedMetricsSwitch().click();
       cy.wait("@setSetting")
         .its("request.body")
         .should("deep.equal", { value: false });
@@ -246,7 +246,7 @@ describe("scenarios > browse > metrics", () => {
 
       cy.log("the setting survives a reload");
       cy.reload();
-      verifiedMetricsSwitch().should("have.attr", "aria-selected", "false");
+      curatedMetricsSwitch().should("have.attr", "aria-selected", "false");
       findMetric(ORDERS_SCALAR_METRIC.name).should("be.visible");
       findMetric(ORDERS_SCALAR_MODEL_METRIC.name).should("be.visible");
 
@@ -254,7 +254,7 @@ describe("scenarios > browse > metrics", () => {
       unverifyMetric(ORDERS_SCALAR_METRIC);
       findMetric(ORDERS_SCALAR_METRIC.name).should("be.visible");
       findMetric(ORDERS_SCALAR_MODEL_METRIC.name).should("be.visible");
-      cy.findByLabelText(/show.*verified.*metrics/i).should("not.exist");
+      cy.findByLabelText(/show.*curated.*metrics/i).should("not.exist");
     });
   });
 });
@@ -305,8 +305,8 @@ function unverifyMetric(metric: StructuredQuestionDetailsWithName) {
     .click();
 }
 
-function verifiedMetricsSwitch() {
-  return cy.findByRole("switch", { name: /show.*verified.*metrics/i });
+function curatedMetricsSwitch() {
+  return cy.findByRole("switch", { name: /show.*curated.*metrics/i });
 }
 
 function createMetrics(metrics: StructuredQuestionDetailsWithName[]) {

@@ -8,13 +8,13 @@ import type {
 import type { State } from "metabase/redux/store";
 import { getSetting, useUserSetting } from "metabase/settings";
 
-import { VerifiedToggle } from "./VerifiedFilter/VerifiedToggle";
+import { CuratedToggle } from "./CuratedFilter/CuratedToggle";
 
 const USER_SETTING_KEY = "browse-filter-only-verified-metrics";
 
 export function getDefaultMetricFilters(state: State): MetricFilterSettings {
   return {
-    verified: getSetting(state, USER_SETTING_KEY) ?? false,
+    curated: getSetting(state, USER_SETTING_KEY) ?? false,
   };
 }
 
@@ -30,22 +30,22 @@ export const MetricFilterControls = ({
 }: MetricFilterControlsProps) => {
   const [_userSetting, setUserSetting] = useUserSetting(USER_SETTING_KEY);
 
-  const handleVerifiedFilterChange = useCallback(
-    function (verified: boolean) {
-      setMetricFilters({ ...metricFilters, verified });
-      setUserSetting(verified);
+  const handleCuratedFilterChange = useCallback(
+    function (curated: boolean) {
+      setMetricFilters({ ...metricFilters, curated });
+      setUserSetting(curated);
     },
     [metricFilters, setMetricFilters, setUserSetting],
   );
 
-  const { verified } = metricFilters;
+  const { curated } = metricFilters;
 
   return (
-    <VerifiedToggle
-      verified={verified}
-      handleVerifiedFilterChange={handleVerifiedFilterChange}
-      labelWhenOn={t`Show unverified metrics, too`}
-      labelWhenOff={t`Only show verified metrics`}
+    <CuratedToggle
+      curated={curated}
+      handleCuratedFilterChange={handleCuratedFilterChange}
+      labelWhenOn={t`Show uncurated metrics, too`}
+      labelWhenOff={t`Only show curated metrics`}
     />
   );
 };

@@ -17,7 +17,7 @@ type SearchRequestFilter = Pick<
   | "created_at"
   | "last_edited_at"
   | "last_edited_by"
-  | "verified"
+  | "curated"
   | "search_native_query"
   | "context"
   | "models"
@@ -45,7 +45,8 @@ const trackSearchRequest = (
       creation_date: !!searchRequest.created_at,
       last_edit_date: !!searchRequest.last_edited_at,
       last_editor: !!searchRequest.last_edited_by,
-      verified_items: !!searchRequest.verified,
+      // The event schema retains the historical name for the curated filter.
+      verified_items: !!searchRequest.curated,
       search_native_queries: !!searchRequest.search_native_query,
       search_archived: !!searchRequest.archived,
       context: toSnowplowContext(searchRequest.context),

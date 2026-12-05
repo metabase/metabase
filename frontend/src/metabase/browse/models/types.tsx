@@ -1,7 +1,7 @@
 export type { ModelResult, RecentModel } from "metabase-types/api";
 
 export type ModelFilterSettings = {
-  verified?: boolean;
+  curated?: boolean;
 };
 
 export type ModelFilterControlsProps = {

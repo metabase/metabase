@@ -106,6 +106,16 @@ const ROBERT = createMockUserListResult({
 const TWO_USERS = [BOBBY, ROBERT];
 const TEST_COLLECTION = createMockCollection();
 
+interface SetupOpts {
+  searchText: string;
+  searchFilters?: SearchFilters;
+  searchItems?: SearchResult[];
+  users?: UserListResult[];
+  hasContentVerification?: boolean;
+  nativeQueryContents?: ReadonlyMap<SearchResult["id"], string>;
+  initialRoute?: string;
+}
+
 const setup = async ({
   searchText,
   searchFilters = {},
@@ -113,14 +123,8 @@ const setup = async ({
   users = TEST_USER_LIST,
   hasContentVerification = false,
   nativeQueryContents,
-}: {
-  searchText: string;
-  searchFilters?: SearchFilters;
-  searchItems?: SearchResult[];
-  users?: UserListResult[];
-  hasContentVerification?: boolean;
-  nativeQueryContents?: ReadonlyMap<SearchResult["id"], string>;
-}) => {
+  initialRoute,
+}: SetupOpts) => {
   const settings = mockSettings({
     "token-features": createMockTokenFeatures({
       content_verification: hasContentVerification,
@@ -154,7 +158,7 @@ const setup = async ({
   });
   const searchParams = urlSearchParams.toString();
 
-  const initialRoute = searchParams ? `/search?${searchParams}` : `/search`;
+  const defaultRoute = searchParams ? `/search?${searchParams}` : `/search`;
 
   const { router } = renderWithProviders(
     <>
@@ -163,7 +167,7 @@ const setup = async ({
     </>,
     {
       withRouter: true,
-      initialRoute,
+      initialRoute: initialRoute ?? defaultRoute,
       storeInitialState: createMockState({ settings }),
     },
   );
@@ -690,24 +694,53 @@ describe("SearchApp", () => {
       await waitFor(() => expectLastSearchRequestParam("offset", ["0"]));
     });
   });
-  describe("verified filter", () => {
-    it("should hydrate the verified filter from the URL and turn it off", async () => {
+  describe("curated filter", () => {
+    it.each([
+      { query: "curated=false", enabled: false },
+      { query: "verified=false", enabled: false },
+      { query: "verified=true&curated=false", enabled: false },
+      { query: "curated=false&curated=false", enabled: false },
+      { query: "verified=false&verified=false", enabled: false },
+      { query: "verified=true&curated=invalid", enabled: false },
+      { query: "verified=false&curated=true", enabled: true },
+      { query: "verified=true", enabled: true },
+    ])(
+      "honors the curated URL $query in API requests",
+      async ({ query, enabled }) => {
+        await setup({
+          searchText: "e",
+          initialRoute: `/search?q=e&${query}`,
+          hasContentVerification: true,
+        });
+
+        const requests = getSearchRequestUrls();
+        expect(requests).toHaveLength(1);
+        expectLastSearchRequestParam("curated", enabled ? ["true"] : []);
+        expectLastSearchRequestParam("verified", []);
+        expect(screen.getByText('Results for "e"')).toBeInTheDocument();
+        expect(
+          getFilter("curated").getByRole("switch", { checked: enabled }),
+        ).toBeInTheDocument();
+      },
+    );
+
+    it("should hydrate the curated filter from the URL and turn it off", async () => {
       const { router } = await setup({
         searchText: "e",
-        searchFilters: { verified: true },
+        searchFilters: { curated: true },
         hasContentVerification: true,
       });
-      const getVerifiedSwitch = () => getFilter("verified").getByRole("switch");
+      const getCuratedSwitch = () => getFilter("curated").getByRole("switch");
 
-      expect(getVerifiedSwitch()).toBeChecked();
-      expectLastSearchRequestParam("verified", ["true"]);
+      expect(getCuratedSwitch()).toBeChecked();
+      expectLastSearchRequestParam("curated", ["true"]);
       expect(screen.getByText('Results for "e"')).toBeInTheDocument();
 
-      await userEvent.click(getVerifiedSwitch());
+      await userEvent.click(getCuratedSwitch());
 
-      expectLocationParam(router, "verified", []);
-      await waitFor(() => expectLastSearchRequestParam("verified", []));
-      expect(getVerifiedSwitch()).not.toBeChecked();
+      expectLocationParam(router, "curated", []);
+      await waitFor(() => expectLastSearchRequestParam("curated", []));
+      expect(getCuratedSwitch()).not.toBeChecked();
     });
   });
 });

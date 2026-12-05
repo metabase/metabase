@@ -13,7 +13,6 @@ import {
   createMockModelResult,
   createMockRecentModel,
 } from "metabase/browse/models/test-utils";
-import type { RecentCollectionItem } from "metabase-types/api";
 import {
   createMockCollection,
   createMockDatabase,
@@ -27,10 +26,9 @@ const setup = (modelCount: number, recentModelCount = 5) => {
   // Add some instance analytics models to ensure they don't affect the page
   models.push(...mockInstanceAnalyticsModels);
 
-  const mockRecentModels = mockModels.slice(0, recentModelCount).map((model) =>
-    // Unjustified type cast. FIXME
-    createMockRecentModel(model as unknown as RecentCollectionItem),
-  );
+  const mockRecentModels = mockModels
+    .slice(0, recentModelCount)
+    .map((model) => createMockRecentModel({ id: model.id, name: model.name }));
   setupRecentViewsEndpoints(mockRecentModels);
   setupDatabasesEndpoints(databases);
   setupSearchEndpoints(models);

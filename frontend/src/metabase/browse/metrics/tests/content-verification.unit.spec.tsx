@@ -11,7 +11,7 @@ import type { MetricResult } from "../types";
 
 import { type SetupOpts, setup as baseSetup } from "./setup";
 
-const VERIFIED_SWITCH_NAME = /show.*verified.*metrics/i;
+const CURATED_SWITCH_NAME = /show.*curated.*metrics/i;
 
 function createMetrics({ verified }: { verified: boolean }): MetricResult[] {
   const collection = createMockCollection({
@@ -56,7 +56,7 @@ function getLastMetricsRequestParams() {
 }
 
 describe("BrowseMetrics (EE with content verification)", () => {
-  it("does not show the verified metrics filter when no metric is verified", async () => {
+  it("does not show the curated metrics filter when no metric is verified", async () => {
     setupVerification({
       metrics: createMetrics({ verified: false }),
       verifiedMetricsFilter: true,
@@ -65,24 +65,24 @@ describe("BrowseMetrics (EE with content verification)", () => {
     expect(await screen.findByText("Orders model metric")).toBeInTheDocument();
     expect(screen.getByText("Count of orders")).toBeInTheDocument();
     expect(
-      screen.queryByRole("switch", { name: VERIFIED_SWITCH_NAME }),
+      screen.queryByRole("switch", { name: CURATED_SWITCH_NAME }),
     ).not.toBeInTheDocument();
-    expect(getLastMetricsRequestParams()?.has("verified")).toBe(false);
+    expect(getLastMetricsRequestParams()?.has("curated")).toBe(false);
   });
 
-  it("shows only verified metrics when the filter setting is on, and every metric after turning it off", async () => {
+  it("shows only curated metrics when the filter setting is on, and every metric after turning it off", async () => {
     setupVerification({
       metrics: createMetrics({ verified: true }),
       verifiedMetricsFilter: true,
     });
 
     const verifiedSwitch = await screen.findByRole("switch", {
-      name: VERIFIED_SWITCH_NAME,
+      name: CURATED_SWITCH_NAME,
     });
     expect(verifiedSwitch).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText("Count of orders")).toBeInTheDocument();
     expect(screen.queryByText("Orders model metric")).not.toBeInTheDocument();
-    expect(getLastMetricsRequestParams()?.get("verified")).toBe("true");
+    expect(getLastMetricsRequestParams()?.get("curated")).toBe("true");
 
     await userEvent.click(verifiedSwitch);
 
@@ -90,18 +90,18 @@ describe("BrowseMetrics (EE with content verification)", () => {
     expect(await screen.findByText("Orders model metric")).toBeInTheDocument();
     expect(screen.getByText("Count of orders")).toBeInTheDocument();
     expect(
-      screen.getByRole("switch", { name: VERIFIED_SWITCH_NAME }),
+      screen.getByRole("switch", { name: CURATED_SWITCH_NAME }),
     ).toHaveAttribute("aria-selected", "false");
   });
 
-  it("shows every metric when the filter setting is off, and only verified metrics after turning it on", async () => {
+  it("shows every metric when the filter setting is off, and only curated metrics after turning it on", async () => {
     setupVerification({
       metrics: createMetrics({ verified: true }),
       verifiedMetricsFilter: false,
     });
 
     const verifiedSwitch = await screen.findByRole("switch", {
-      name: VERIFIED_SWITCH_NAME,
+      name: CURATED_SWITCH_NAME,
     });
     expect(verifiedSwitch).toHaveAttribute("aria-selected", "false");
     expect(await screen.findByText("Orders model metric")).toBeInTheDocument();
@@ -115,8 +115,8 @@ describe("BrowseMetrics (EE with content verification)", () => {
     );
     expect(screen.getByText("Count of orders")).toBeInTheDocument();
     expect(
-      screen.getByRole("switch", { name: VERIFIED_SWITCH_NAME }),
+      screen.getByRole("switch", { name: CURATED_SWITCH_NAME }),
     ).toHaveAttribute("aria-selected", "true");
-    expect(getLastMetricsRequestParams()?.get("verified")).toBe("true");
+    expect(getLastMetricsRequestParams()?.get("curated")).toBe("true");
   });
 });

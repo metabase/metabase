@@ -56,7 +56,7 @@
   [filter-key]
   (case filter-key
     ;; Boolean filters
-    (:archived :native-query :verified :curated) true
+    (:archived :native-query :curated) true
     ;; Collection filters (sets/sequences)
     (:creator-id :last-editor-id :id) #{1}
     :display-type #{"table"}
@@ -109,7 +109,6 @@
                                     :database-id    231
                                     :last-editor-id [321]
                                     :last-edited-at "2024-10-02"
-                                    :verified       true
                                     :curated        true
                                     :id             [1 2 3 4]
                                     :display-type   ["line"]}})
@@ -148,7 +147,6 @@
                 [:= :search_index.archived true]
                 [:= :search_index.curated true]
                 [:= :search_index.database_id 231]
-                [:= :search_index.verified true]
                 [:= nil :search_index.exploration_id]
                 [:>= [:cast :search_index.last_edited_at :date] #t "2024-10-02"]
                 [:>= [:cast :search_index.model_created_at :date] #t "2024-10-01"]

@@ -43,8 +43,6 @@
   metabase.queries.models.card, metabase.dashboards.models.dashboard, metabase.warehouse-schema.models.table
   (and metabase.search.spec attr-types), and reaches existing rows only on reindex / via the migration above."
   [{:keys [model verified official_collection is_published root_collection_type data_layer]}]
-  ;; No feature gate: a signal can only be set while its feature is present, so the flag is already
-  ;; feature-correct and self-heals on the next reindex after any feature change.
   (boolean
    (or (as-bool verified)
        (as-bool official_collection)

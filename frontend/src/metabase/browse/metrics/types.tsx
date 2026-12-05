@@ -10,7 +10,7 @@ export interface RecentMetric extends RecentCollectionItem {
 }
 
 export type MetricFilterSettings = {
-  verified?: boolean;
+  curated?: boolean;
 };
 
 export type MetricFilterControlsProps = {

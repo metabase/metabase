@@ -461,25 +461,22 @@
 
 (deftest search-option-context-consistency-test
   (mt/with-dynamic-fn-redefs [search.impl/parse-engine #(keyword "search.engine" %)]
-    (doseq [engine ["appdb" "in-place" "semantic"]]
-      (testing engine
-        (let [params {:current-user-id       1
-                      :is-superuser?         true
-                      :is-impersonated-user? false
-                      :is-sandboxed-user?    false
-                      :is-routed-user?       false
-                      :models                #{"card"
-                                               "collection"
-                                               "dashboard"
-                                               "table"}
-                      :search-string         "x"
-                      :search-engine         engine}]
-          (is (= (search.impl/search-context params)
-                 (search.impl/search-context (assoc params :search-native-query false))))
-          (mt/with-premium-features #{:content-verification}
-            (is (= #{"card" "dashboard"}
-                   (:models (search.impl/search-context (assoc-in params [:filters :verified] true))))))
-          (doseq [features [#{} #{:official-collections}]]
-            (mt/with-premium-features features
-              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Content Management is a paid feature"
-                                    (search.impl/search-context (assoc-in params [:filters :verified] true)))))))))))
+    (doseq [engine ["appdb" "in-place" "semantic"]
+            features [#{} #{:content-verification} #{:official-collections} #{:library}]]
+      (testing (str engine " " features)
+        (mt/with-premium-features features
+          (let [params {:current-user-id       1
+                        :is-superuser?         true
+                        :is-impersonated-user? false
+                        :is-sandboxed-user?    false
+                        :is-routed-user?       false
+                        :models                #{"card"
+                                                 "collection"
+                                                 "dashboard"
+                                                 "table"}
+                        :search-string         "x"
+                        :search-engine         engine}]
+            (is (= (search.impl/search-context params)
+                   (search.impl/search-context (assoc params :search-native-query false))))
+            (is (= #{"card" "dashboard" "table"}
+                   (:models (search.impl/search-context (assoc-in params [:filters :curated] true)))))))))))

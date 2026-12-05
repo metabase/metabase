@@ -1,0 +1,50 @@
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
+import {
+  setupRecentViewsEndpoints,
+  setupSearchEndpoints,
+  setupSettingsEndpoints,
+} from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
+import { renderWithProviders, screen, within } from "__support__/ui";
+import {
+  createMockModelResult,
+  createMockRecentModel,
+  createMockTokenFeatures,
+} from "metabase-types/api/mocks";
+
+it("keeps a curated recent outside the first search page and excludes an uncurated recent", async () => {
+  const settings = mockSettings({
+    "token-features": createMockTokenFeatures({ library: true }),
+    "browse-filter-only-verified-models": true,
+  });
+  setupEnterpriseOnlyPlugin("content_verification");
+  const { BrowseModels } = await import("./BrowseModels");
+  setupSearchEndpoints(
+    Array.from({ length: 50 }, (_, id) =>
+      createMockModelResult({ id, name: `Curated model ${id}` }),
+    ),
+  );
+  setupRecentViewsEndpoints([
+    createMockRecentModel({
+      id: 999,
+      name: "Recent curated model",
+      curated: true,
+    }),
+    createMockRecentModel({
+      id: 1000,
+      name: "Recent uncurated model",
+      curated: false,
+    }),
+  ]);
+  setupSettingsEndpoints([]);
+  renderWithProviders(<BrowseModels />, {
+    storeInitialState: createMockState({ settings }),
+  });
+
+  const recents = await screen.findByRole("grid", { name: "Recents" });
+  expect(within(recents).getByText("Recent curated model")).toBeInTheDocument();
+  expect(
+    within(recents).queryByText("Recent uncurated model"),
+  ).not.toBeInTheDocument();
+});

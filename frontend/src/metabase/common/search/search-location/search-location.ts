@@ -20,10 +20,14 @@ export function getFiltersFromLocation(
   location: Location,
 ): URLSearchFilterQueryParams {
   if (isSearchPageLocation(location)) {
-    return _.pick(
-      parseSearchQuery(location.search),
-      Object.values(SearchFilterKeys),
-    );
+    const query = parseSearchQuery(location.search);
+    if (query.curated === undefined && query.verified !== undefined) {
+      query.curated = query.verified;
+    }
+    if (query.curated !== "true") {
+      delete query.curated;
+    }
+    return _.pick(query, Object.values(SearchFilterKeys));
   }
   return {};
 }

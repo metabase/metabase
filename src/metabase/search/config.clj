@@ -251,7 +251,6 @@
     :last-edited-at {:type :date-range, :schema ms/NonBlankString}
     :last-editor-id {:type :list, :schema [:set ms/PositiveInt]}
     :native-query   {:type :native-query, :schema true?}
-    :verified       {:type :single-value, :schema true?, :supported-value? #{true}}
     :curated        {:type :single-value, :schema true?, :supported-value? #{true}}
     :display-type   {:type :list, :schema [:set ms/NonBlankString]}}))
 

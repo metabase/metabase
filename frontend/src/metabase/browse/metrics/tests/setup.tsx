@@ -325,7 +325,7 @@ function setupStatefulMetricsEndpoints(metrics: MetricResult[]) {
       const isMetricSearch =
         params.getAll("models").length === 1 &&
         params.get("models") === "metric";
-      const verifiedOnly = params.get("verified") === "true";
+      const verifiedOnly = params.get("curated") === "true";
       const limit = Number(params.get("limit") ?? 50);
       const matching = isMetricSearch
         ? metrics.filter(

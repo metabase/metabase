@@ -8,13 +8,13 @@ import type {
 import type { State } from "metabase/redux/store";
 import { getSetting, useUserSetting } from "metabase/settings";
 
-import { VerifiedToggle } from "./VerifiedFilter/VerifiedToggle";
+import { CuratedToggle } from "./CuratedFilter/CuratedToggle";
 
 const USER_SETTING_KEY = "browse-filter-only-verified-models";
 
 export function getDefaultModelFilters(state: State): ModelFilterSettings {
   return {
-    verified: getSetting(state, USER_SETTING_KEY) ?? false,
+    curated: getSetting(state, USER_SETTING_KEY) ?? false,
   };
 }
 
@@ -30,21 +30,21 @@ export const ModelFilterControls = ({
 }: ModelFilterControlsProps) => {
   const [_userSetting, setUserSetting] = useUserSetting(USER_SETTING_KEY);
 
-  const handleVerifiedFilterChange = useCallback(
-    function (verified: boolean) {
-      setModelFilters({ ...modelFilters, verified });
-      setUserSetting(verified);
+  const handleCuratedFilterChange = useCallback(
+    function (curated: boolean) {
+      setModelFilters({ ...modelFilters, curated });
+      setUserSetting(curated);
     },
     [modelFilters, setModelFilters, setUserSetting],
   );
 
-  const { verified } = modelFilters;
+  const { curated } = modelFilters;
   return (
-    <VerifiedToggle
-      verified={verified}
-      handleVerifiedFilterChange={handleVerifiedFilterChange}
-      labelWhenOn={t`Show unverified models, too`}
-      labelWhenOff={t`Only show verified models`}
+    <CuratedToggle
+      curated={curated}
+      handleCuratedFilterChange={handleCuratedFilterChange}
+      labelWhenOn={t`Show uncurated models, too`}
+      labelWhenOff={t`Only show curated models`}
     />
   );
 };
