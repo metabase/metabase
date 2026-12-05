@@ -78,7 +78,9 @@
       (let [channel-messages (atom {})]
         (with-redefs [channel/send! (fn [channel message]
                                       (swap! channel-messages update (:type channel) u/conjv message))]
-          (thunk)
+          ;; a notification skips its email handlers while email is not set up, so set it up for the capture
+          (mt/with-temporary-setting-values [email-smtp-host "fake_smtp_host"]
+            (thunk))
           @channel-messages)))))
 
 (defmacro with-captured-channel-send!

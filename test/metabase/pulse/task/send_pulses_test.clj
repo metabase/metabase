@@ -168,25 +168,27 @@
   job queues each channel send for a worker; here each send runs on the job's thread instead, so the run sees the
   sends end before the `send-pulse` row does."
   [render!]
-  (notification.tu/with-notification-testing-setup!
-    (mt/with-temp [:model/Dashboard    {dash-id :id}  {}
-                   :model/Pulse        {pulse-id :id} {:dashboard_id dash-id}
-                   :model/PulseChannel {email-id :id} (merge {:pulse_id     pulse-id
-                                                              :channel_type :email
-                                                              :details      {:emails ["foo@metabase.com"]}}
-                                                             daily-at-1am)
-                   :model/PulseChannel {slack-id :id} (merge {:pulse_id     pulse-id
-                                                              :channel_type :slack
-                                                              :details      {:channel "#general"}}
-                                                             daily-at-1am)]
-      (with-redefs [notification.send/send-notification-async! #'notification.send/send-notification-sync!
-                    channel/render-notification                 render!
-                    channel/send!                               (constantly nil)]
-        (#'task.send-pulses/send-pulse! pulse-id #{email-id slack-id}))
-      (let [run (t2/select-one :model/TaskRun :entity_type :dashboard :entity_id dash-id)]
-        {:run    (:status run)
-         :sends  (frequencies (t2/select-fn-vec :status :model/TaskHistory :run_id (:id run) :task "notification-send"))
-         :ended? (some? (:ended_at run))}))))
+  ;; set up email, or the send skips the email channel instead of failing on it
+  (mt/with-temporary-setting-values [email-smtp-host "fake_smtp_host"]
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-temp [:model/Dashboard    {dash-id :id}  {}
+                     :model/Pulse        {pulse-id :id} {:dashboard_id dash-id}
+                     :model/PulseChannel {email-id :id} (merge {:pulse_id     pulse-id
+                                                                :channel_type :email
+                                                                :details      {:emails ["foo@metabase.com"]}}
+                                                               daily-at-1am)
+                     :model/PulseChannel {slack-id :id} (merge {:pulse_id     pulse-id
+                                                                :channel_type :slack
+                                                                :details      {:channel "#general"}}
+                                                               daily-at-1am)]
+        (with-redefs [notification.send/send-notification-async! #'notification.send/send-notification-sync!
+                      channel/render-notification                 render!
+                      channel/send!                               (constantly nil)]
+          (#'task.send-pulses/send-pulse! pulse-id #{email-id slack-id}))
+        (let [run (t2/select-one :model/TaskRun :entity_type :dashboard :entity_id dash-id)]
+          {:run    (:status run)
+           :sends  (frequencies (t2/select-fn-vec :status :model/TaskHistory :run_id (:id run) :task "notification-send"))
+           :ended? (some? (:ended_at run))})))))
 
 (deftest scheduled-send-run-status-test
   (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]

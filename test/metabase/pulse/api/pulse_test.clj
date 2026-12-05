@@ -1357,28 +1357,30 @@
           (mt/user-http-request :rasta :get 200 (str "pulse/" (u/the-id pulse))))))))
 
 (deftest send-test-pulse-delivery-failure-test
-  (testing "POST /api/pulse/test answers 502 when the channel does not deliver (GDGT-3144)"
-    (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Daily Sad Toucans"}
-                   :model/Card      card              {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
-      (mt/with-dynamic-fn-redefs [notification.send/should-skip-retry? (constantly true)]
-        (with-redefs [channel/send! (fn [& _] (throw (ex-info "SMTP is down" {})))]
-          (let [response (mt/user-http-request :crowberto :post 502 "pulse/test"
-                                               {:name         (mt/random-name)
-                                                :dashboard_id dashboard-id
-                                                :cards        [{:id                (:id card)
-                                                                :include_csv       false
-                                                                :include_xls       false
-                                                                :dashboard_card_id nil}]
-                                                :channels     [{:enabled       true
-                                                                :channel_type  "email"
-                                                                :schedule_type "daily"
-                                                                :schedule_hour 12
-                                                                :schedule_day  nil
-                                                                :recipients    [(mt/fetch-user :rasta)]}]})]
-            (is (=? {:message         "Failed to deliver to channel/email"
-                     :error-code      "notification/delivery-failed"
-                     :failed-handlers [{:channel_type "channel/email"}]} response))
-            (is (not-any? :message (:failed-handlers response)))))))))
+  ;; set up email, or the send skips the email channel instead of failing on it
+  (mt/with-temporary-setting-values [email-smtp-host "fake_smtp_host"]
+    (testing "POST /api/pulse/test answers 502 when the channel does not deliver (GDGT-3144)"
+      (mt/with-temp [:model/Dashboard {dashboard-id :id} {:name "Daily Sad Toucans"}
+                     :model/Card      card              {:dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
+        (mt/with-dynamic-fn-redefs [notification.send/should-skip-retry? (constantly true)]
+          (with-redefs [channel/send! (fn [& _] (throw (ex-info "SMTP is down" {})))]
+            (let [response (mt/user-http-request :crowberto :post 502 "pulse/test"
+                                                 {:name         (mt/random-name)
+                                                  :dashboard_id dashboard-id
+                                                  :cards        [{:id                (:id card)
+                                                                  :include_csv       false
+                                                                  :include_xls       false
+                                                                  :dashboard_card_id nil}]
+                                                  :channels     [{:enabled       true
+                                                                  :channel_type  "email"
+                                                                  :schedule_type "daily"
+                                                                  :schedule_hour 12
+                                                                  :schedule_day  nil
+                                                                  :recipients    [(mt/fetch-user :rasta)]}]})]
+              (is (=? {:message         "Failed to deliver to channel/email"
+                       :error-code      "notification/delivery-failed"
+                       :failed-handlers [{:channel_type "channel/email"}]} response))
+              (is (not-any? :message (:failed-handlers response))))))))))
 
 (deftest send-test-pulse-test
   ;; see [[metabase-enterprise.advanced-config.api.pulse-test/test-pulse-endpoint-should-respect-email-domain-allow-list-test]]
