@@ -63,6 +63,7 @@ import {
   getCard,
   getIsResultDirty,
   getIsShowingRawTable,
+  getLastRunCard,
   getOriginalQuestion,
   getParameters,
   getQuestion,
@@ -131,6 +132,11 @@ export const setCardAndRun = (
     // clone
     const card = clone(nextCard);
 
+    const lastRunCard = getLastRunCard(getState());
+    if (lastRunCard == null || !cardQueryIsEquivalent(lastRunCard, card)) {
+      dispatch(clearQueryResult());
+    }
+
     const originalCard = card.original_card_id
       ? // If the original card id is present, dynamically load its information for showing lineage
         await loadCard(
@@ -198,10 +204,6 @@ export const navigateToNewCardInsideQB = createThunkAction(
           dispatch(openUrl(url));
         } else {
           dispatch(onCloseSidebars());
-          if (!cardQueryIsEquivalent(previousCard, adjustedNextCard)) {
-            // clear the query result so we don't try to display the new visualization before running the new query
-            dispatch(clearQueryResult());
-          }
           // When the dataset query changes, we should change the type,
           // to start building a new ad-hoc question based on a dataset
           dispatch(setCardAndRun({ ...cardAfterClick, type: "question" }));
