@@ -26,9 +26,11 @@
     - `:when` nests children only in the rows of this model `pred` accepts: a row it refuses exports without the key,
       and its entity is invalid when it holds the key, and loads no children under it. `pred` gets a row, not an
       entity: on export the row of the store, on import the row the entity deserializes to, normalized by `:schema`,
-      so a keyword column like a `type` that YAML holds as a string is a keyword both ways. Two limits:
+      so a keyword column like a `type` that YAML holds as a string is a keyword both ways. Three limits:
       - `:before-load` must not change a column `pred` reads: the key check judges the row before it, the load after.
       - `pred` must not read a key of the load's `circular-keys`: on a pass that strips them, they are nil in `:row`.
+      - `pred` must read only columns the spec copies: the dependency analysis, which leaves out the children under a
+        refused key, runs before references resolve and gives it no others.
     - `:value k` exports each child as the value of `k` in its entity, so the key holds a flat list, and loads each
       value `x` of the list as the child entity `{k x}`.
     - `:omit-empty?` leaves the key out of an entity whose row has no children, so an entity that lacks the key has

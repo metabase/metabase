@@ -145,6 +145,7 @@
      formatter
      funnysql
      geojson
+     http-request
      indexed-entities
      interestingness
      lib.types

@@ -1,0 +1,154 @@
+(ns metabase-enterprise.http-request.schema
+  "Malli schemas for the http-request module."
+  (:require
+   [malli.core :as mc]
+   [malli.util :as mut]
+   [metabase-enterprise.http-request.path :as path]
+   [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.util :as u]
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]))
+
+(mr/def ::name
+  "The name a template refers to a secret or an env value by, as `{{secrets.<name>}}` or `{{env.<name>}}`."
+  [:and
+   [:string {:max 254}]
+   ;; `(?![\s\S])` rather than `$`, which also matches before a trailing newline, or `\z`, which JSON Schema lacks
+   [:re {:error/message "must start with a letter and hold only letters, digits and underscores"}
+    #"^[A-Za-z][A-Za-z0-9_]*(?![\s\S])"]])
+
+(mr/def ::origin
+  "An origin, `scheme://host[:port]`, with scheme http or https and no path."
+  [:re {:error/message "must be an origin, scheme://host[:port], with scheme http or https and no path"}
+   #"(?i)\Ahttps?://[^/\s:?#@]+(?::\d{1,5})?\z"])
+
+(mr/def ::allowed-hosts
+  "The origins a secret may be sent to, at least one."
+  [:sequential {:min 1} ::origin])
+
+(mr/def ::secret.update
+  "An HttpRequestSecret by its `id` with the columns to change, each optional."
+  [:map {:closed true}
+   [:id            ms/PositiveInt]
+   [:name          {:optional true} ::name]
+   [:value         {:optional true} ms/NonBlankString]
+   [:allowed_hosts {:optional true} ::allowed-hosts]
+   [:creator_id    {:optional true} [:maybe ::lib.schema.id/user]]
+   [:created_at    {:optional true} ms/TemporalInstant]
+   [:updated_at    {:optional true} ms/TemporalInstant]])
+
+(mr/def ::secret.create
+  "What creating an HttpRequestSecret takes: the columns of an update without the `id` and the timestamps, and its name,
+  value and allowed hosts."
+  [:merge
+   (reduce mut/dissoc ::secret.update [:id :created_at :updated_at])
+   [:map {:closed true}
+    [:name          ::name]
+    [:value         ms/NonBlankString]
+    [:allowed_hosts ::allowed-hosts]]])
+
+(mr/def ::secret
+  "An HttpRequestSecret as selected from the app DB: every column but the value, which only
+  [[metabase-enterprise.http-request.core/secret-values]] reads."
+  (mut/dissoc ::secret.update :value))
+
+(mr/def ::env.update
+  "An HttpRequestEnv by its `id` with the columns to change, each optional."
+  [:map {:closed true}
+   [:id         ms/PositiveInt]
+   [:name       {:optional true} ::name]
+   [:value      {:optional true} :string]
+   [:creator_id {:optional true} [:maybe ::lib.schema.id/user]]
+   [:created_at {:optional true} ms/TemporalInstant]
+   [:updated_at {:optional true} ms/TemporalInstant]])
+
+(mr/def ::env.create
+  "What creating an HttpRequestEnv takes: the columns of an update without the `id` and the timestamps, and its name and
+  value."
+  [:merge
+   (reduce mut/dissoc ::env.update [:id :created_at :updated_at])
+   [:map {:closed true}
+    [:name  ::name]
+    [:value :string]]])
+
+(mr/def ::env
+  "An HttpRequestEnv as selected from the app DB: every column of `:http_request_env`."
+  ::env.update)
+
+(mr/def ::template-key
+  "A key of a map of an HTTP request template, as JSON decodes it."
+  [:or :keyword :string])
+
+(mr/def ::body
+  "The body of an HTTP request template, by `type`: `json` with any JSON value but null as its `content`, `form` with a
+  map of name to template, `text` with one template, or `none`."
+  [:multi {:dispatch (fn [body] (some-> (when (map? body) (:type body)) u/qualified-name))}
+   ["json" [:map {:closed true}
+            [:type    [:= "json"]]
+            [:content [:and [:fn {:error/message "a json body needs content"} some?] ::lib.schema.common/open-json]]]]
+   ["form" [:map {:closed true}
+            [:type    [:= "form"]]
+            [:content [:map-of ::template-key :string]]]]
+   ["text" [:map {:closed true}
+            [:type    [:= "text"]]
+            [:content :string]]]
+   ["none" [:map {:closed true}
+            [:type [:= "none"]]]]
+   [::mc/default [:fn {:error/message "a body needs a type: json, form, text or none" :json-schema {:not {}}}
+                  (constantly false)]]])
+
+(mr/def ::request-template
+  "The `request` of an HTTP action: its method and URL, and its optional headers, query, body, timeout in milliseconds
+  and whether it sends the user's identity. The `url`, header and query values, and the strings of the body are
+  templates, which the renderer fills in."
+  [:map {:closed true}
+   [:method        [:enum "GET" "POST" "PUT" "PATCH" "DELETE"]]
+   [:url           ms/NonBlankString]
+   [:headers       {:optional true} [:map-of ::template-key :string]]
+   [:query         {:optional true} [:map-of ::template-key :string]]
+   [:body          {:optional true} ::body]
+   [:timeout_ms    {:optional true} [:int {:min 1 :max 30000}]]
+   [:sign_identity {:optional true} :boolean]])
+
+(def ^:private result-scalar-types
+  ["string" "integer" "number" "boolean" "json"])
+
+(mr/def ::result-field
+  "A field of the `result` of a response: its type alone, which reads the top-level field of the result field's name,
+  or `{type, path?}`, `path` being where in the response body to read it; an `enum` has its `values`."
+  [:multi {:dispatch (fn [field]
+                       (if (string? field)
+                         ::type-alone
+                         (some-> (when (map? field) (:type field)) u/qualified-name)))}
+   [::type-alone (into [:enum] result-scalar-types)]
+   ["enum"       [:map {:closed true}
+                  [:type   [:= "enum"]]
+                  [:path   {:optional true} ::path/path]
+                  [:values [:sequential {:min 1} :string]]]]
+   [::mc/default [:map {:closed true}
+                  [:type (into [:enum] result-scalar-types)]
+                  [:path {:optional true} ::path/path]]]])
+
+(mr/def ::response
+  "The `response` of an HTTP action: the statuses that count as success (any 2xx by default), the path of the error
+  message in an error body, and the `result` fields that reach the caller, by name."
+  [:map {:closed true}
+   [:success_status {:optional true} [:sequential {:min 1} [:int {:min 100 :max 599}]]]
+   [:error_message  {:optional true} ::path/path]
+   [:result         {:optional true} [:map-of ::template-key ::result-field]]])
+
+(mr/def ::identity-request
+  "What [[metabase-enterprise.http-request.core/sign-identity]] signs: the user, and the request their identity goes with."
+  [:map {:closed true}
+   [:user       [:map {:closed true}
+                 [:id         ::lib.schema.id/user]
+                 [:email      ms/NonBlankString]
+                 [:first_name {:optional true} [:maybe :string]]
+                 [:last_name  {:optional true} [:maybe :string]]
+                 [:groups     {:description "the names of the user's Metabase groups"} [:sequential :string]]]]
+   [:method     :keyword]
+   [:url        :string]
+   [:app        {:optional true :description "the slug of the data app that sends the request"} [:maybe :string]]
+   [:action     {:optional true :description "the entity id of the action"} [:maybe :string]]
+   [:request-id :string]])

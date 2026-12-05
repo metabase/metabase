@@ -84,12 +84,23 @@
     :value-schema       execute-parameter-value
     :message            execute-parameter-values-message}))
 
+(def http-types
+  "The types of HTTP actions: `http_action`, whose request the action defines, and `http_action_provider`, which
+  configures a template that Metabase ships."
+  #{:http_action :http_action_provider})
+
+(def http-type-names
+  "The [[http-types]], as the `type` column of an Action stores them."
+  (mapv name http-types))
+
 (mr/def ::type
   [:enum
    {:decode/normalize keyword
     :description      (deferred-tru "Unsupported action type")}
    :implicit
-   :query])
+   :query
+   :http_action
+   :http_action_provider])
 
 (mr/def ::implicit-action.kind
   [:enum
@@ -144,6 +155,12 @@
 (mr/def ::action.parameters
   [:sequential [:ref ::action.parameter]])
 
+(def ^:private http-action-entries
+  "The definitions of an HTTP action, as JSON objects: the Action write functions check them, with the data apps
+  feature, and say where they are wrong."
+  [[:http_action          {:optional true} [:maybe ::lib.schema.common/open-json.object]]
+   [:http_action_provider {:optional true} [:maybe ::lib.schema.common/open-json.object]]])
+
 (mu/defn- action-columns [schema-type :- [:enum :select :update :insert]
                           request?    :- :boolean]
   ;; `required-for-insert` = you have to specify this when you insert a row
@@ -174,6 +191,9 @@
                                [:parameters             {:optional true}    [:maybe [:sequential ::action.parameter]]]
                                [:parameter_mappings     {:optional true}    [:maybe ::parameters.schema/parameter-mappings]]
                                [:visualization_settings {:optional true}    [:maybe ::lib.schema.visualization/visualization-settings]]]
+                              ;; a selected row has the definition columns whatever its type
+                              (when (= :select schema-type)
+                                http-action-entries)
                               (when-not request?
                                 [[:database_id        {:optional true} [:maybe ::lib.schema.id/database]]
                                  [:created_at         {:optional true} (ms/InstanceOfClass java.time.temporal.Temporal)]
@@ -190,6 +210,14 @@
   "The columns of an Action selected from the app DB that every type of Action has."
   (action-columns :select false))
 
+(defn- action-entries-type
+  "Which entries of its type `action` has: `:implicit`, `:query`, `:http` for both HTTP types, or nil."
+  [action]
+  (let [action-type (some-> (:type action) keyword)]
+    (cond
+      (contains? http-types action-type)          :http
+      (contains? #{:implicit :query} action-type) action-type)))
+
 (mu/defn- action-schema [schema-type :- [:enum :select :update :insert]
                          request?    :- :boolean]
   (let [query-entries (cond->> query-action-entries
@@ -204,11 +232,12 @@
     [:merge
      (action-columns schema-type request?)
      [:multi {:decode/normalize lib.schema.common/normalize-map-no-kebab-case
-              :dispatch         (comp #{:implicit :query} keyword :type)}
+              :dispatch         action-entries-type}
       [:implicit (into [:map {:closed true}] implicit-action-entries)]
       [:query    (into [:map {:closed true}] query-entries)]
+      [:http     (into [:map {:closed true}] http-action-entries)]
       ;; a partial update need not repeat `:type`; accept every type's keys rather than dropping them
-      [nil       (into [:map {:closed true}] cat [implicit-action-entries query-entries])]]]))
+      [nil       (into [:map {:closed true}] cat [implicit-action-entries query-entries http-action-entries])]]]))
 
 (mr/def ::action
   "An Action as it should appear when we `SELECT` it from the app DB."
@@ -257,12 +286,14 @@
    [:updated_at             {:optional true} (ms/InstanceOfClass java.time.temporal.Temporal)]])
 
 (def ^:private action-detail-entries
-  "The columns of the QueryAction or ImplicitAction of an Action that a caller gives with the Action."
-  [[:dataset_query {:optional true} ::query-action.dataset-query]
-   [:database_id   {:optional true} [:maybe ::lib.schema.id/database]]
-   [:legacy_query  {:optional true} [:maybe :string]]
-   [:kind          {:optional true} ::implicit-action.kind]
-   [:table_id      {:optional true} [:maybe ::lib.schema.id/table]]])
+  "The columns of the QueryAction or ImplicitAction of an Action, or the definitions of an HTTP action, that a caller
+  gives with the Action."
+  (into [[:dataset_query {:optional true} ::query-action.dataset-query]
+         [:database_id   {:optional true} [:maybe ::lib.schema.id/database]]
+         [:legacy_query  {:optional true} [:maybe :string]]
+         [:kind          {:optional true} ::implicit-action.kind]
+         [:table_id      {:optional true} [:maybe ::lib.schema.id/table]]]
+        http-action-entries))
 
 (mr/def ::action.update
   "An Action by its `id` with the columns to change: those of the Action and those of its QueryAction or
@@ -351,9 +382,12 @@
                                     :creator_id :made_public_by_id :collection_id :model_id :parameters
                                     :parameter_mappings :visualization_settings]]
     [:map {:closed true}
-     [:serdes/meta {:optional true} ::models.schema/external-meta]
-     [:query       {:optional true} [:maybe [:sequential [:ref ::external-query-action]]]]
-     [:implicit    {:optional true} [:maybe [:sequential [:ref ::external-implicit-action]]]]]]])
+     [:serdes/meta          {:optional true} ::models.schema/external-meta]
+     [:query                {:optional true} [:maybe [:sequential [:ref ::external-query-action]]]]
+     [:implicit             {:optional true} [:maybe [:sequential [:ref ::external-implicit-action]]]]
+     ;; checked by the write functions, which store them unchecked on an import without the data apps feature
+     [:http_action          {:optional true} [:maybe ::lib.schema.common/open-json.object]]
+     [:http_action_provider {:optional true} [:maybe ::lib.schema.common/open-json.object]]]]])
 
 (mr/def ::external-query-action
   "A QueryAction as serialization writes it, with portable references in place of ids."

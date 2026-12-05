@@ -223,11 +223,14 @@
 
 (defn child-entities
   "The `[child-model entity]` of each child entity that `entity`, an entity of `model`, nests (see
-  [[metabase.serialization.spec]]), with its `:serdes/meta`."
+  [[metabase.serialization.spec]]), with its `:serdes/meta`, but those under the key of a child whose `:when` refuses
+  the [[serialization.entity/copied-row]] of `entity`: its import fails on that key, not on what they depend on."
   [model entity]
-  (for [[k {child-model :model :as child}] (serialization.spec/children model)
-        x (serialization.entity/nested-entities entity k child)]
-    [child-model (assoc x :serdes/meta (serialization.entity/meta-of child-model))]))
+  (let [row (delay (serialization.entity/copied-row model entity))]
+    (for [[k {child-model :model applies? :when :as child}] (serialization.spec/children model)
+          :when (or (nil? applies?) (not (contains? entity k)) (applies? @row))
+          x (serialization.entity/nested-entities entity k child)]
+      [child-model (assoc x :serdes/meta (serialization.entity/meta-of child-model))])))
 
 (defn child-keys
   "The `[model entity-id]` keys of the child entities that `entity`, an entity of `model`, nests."

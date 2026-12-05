@@ -263,6 +263,8 @@
            :model/ContentDiagnosticsFinding
            :model/CustomVizPlugin
            :model/DataTestRun
+           :model/HttpRequestEnv
+           :model/HttpRequestSecret
            :model/MetabotGroupLimit
            :model/MetabotInstanceLimit
            :model/Sandbox

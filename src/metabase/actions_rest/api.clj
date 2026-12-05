@@ -14,6 +14,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
+   [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.public-sharing.validation :as public-sharing.validation]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
@@ -24,18 +25,25 @@
 (api.macros/defendpoint :get "/" :- [:sequential ::actions.schema/action]
   "Returns the actions the current user can read, unarchived unless `?archived=true`. Pass optional
   `?model-id=<model-id>` to limit to the actions of a particular model, and optional `?type=<type>` to limit to actions
-  of that type."
+  of that type. HTTP actions are listed only by their type, and never to a data app."
   {:scope api-scope/data-app}
   [_route-params
    {:keys [model-id archived]
     action-type :type} :- [:map {:closed true}
                            [:model-id {:optional true} [:maybe ::lib.schema.id/card]]
                            [:type     {:optional true} [:maybe ::actions.schema/type]]
-                           [:archived {:default false} :boolean]]]
+                           [:archived {:default false} :boolean]]
+   _body
+   request]
   (when model-id
     (api/read-check :model/Card model-id))
-  (let [action-ids (actions-rest.db/action-ids-visible-to-user
-                    {:type action-type, :model-id model-id, :archived archived})
+  (when (actions/http-type? action-type)
+    (actions/check-enabled))
+  (let [action-ids (when-not (and (actions/http-type? action-type) (data-apps/data-app-request? request))
+                     (actions-rest.db/action-ids-visible-to-user
+                      (cond-> {:model-id model-id, :archived archived}
+                        action-type       (assoc :type action-type)
+                        (nil? action-type) (assoc :excluded-types (vec actions.schema/http-types)))))
         actions    (when (seq action-ids)
                      (actions/select-actions-for-ids action-ids))]
     (t2/hydrate (mi/readable actions) :creator :can_write)))
@@ -48,19 +56,30 @@
   (actions-rest.db/public-actions))
 
 (api.macros/defendpoint :get "/:action-id" :- ::actions.schema/action
-  "Fetch an Action."
+  "Fetch an Action. A data app never reads an HTTP action, whose definition names the hosts, secrets and env values it
+  uses."
   {:scope api-scope/data-app}
   [{:keys [action-id]} :- [:map {:closed true}
-                           [:action-id ms/PositiveInt]]]
-  (-> (actions/select-action :id action-id :archived false)
-      (t2/hydrate :creator :can_write)
-      api/read-check))
+                           [:action-id ms/PositiveInt]]
+   _query-params
+   _body
+   request]
+  (let [action (-> (actions/select-action :id action-id :archived false)
+                   (t2/hydrate :creator :can_write)
+                   api/read-check)]
+    (when (actions/http-type? action)
+      (when (data-apps/data-app-request? request)
+        (api/throw-403))
+      (actions/check-enabled))
+    action))
 
 (api.macros/defendpoint :delete "/:action-id" :- ::api/generic-204-no-content
   "Delete an Action."
   [{:keys [action-id]} :- [:map {:closed true}
                            [:action-id ms/PositiveInt]]]
   (let [action (api/write-check :model/Action action-id)]
+    (when (actions/http-type? action)
+      (actions/check-enabled))
     (analytics/track-event! :snowplow/action
                             {:event     :action-deleted
                              :type      (:type action)
@@ -76,6 +95,8 @@
     action-type :type
     :as action} :- ::actions.schema/action.create-request]
   (api/create-check :model/Action action)
+  (when (actions/http-type? action)
+    (actions/check-enabled))
   (actions/check-implicit-actions-supported action)
   (actions/check-implicit-action-table-pk action)
   (actions/check-action-databases-enabled action)
@@ -99,6 +120,8 @@
    action :- ::actions.schema/action.update-request]
   (let [existing-action (api/write-check :model/Action id)
         action          (api/updates-without-collection-when-archiving existing-action action)]
+    (when (actions/http-type? existing-action)
+      (actions/check-enabled))
     (api/update-check existing-action action)
     (api/check-400 (not (and (:archived action) (get action :model_id (:model_id existing-action))))
                    (tru "A model''s action can''t be archived. Delete it instead."))
@@ -131,6 +154,7 @@
   (api/check-superuser)
   (public-sharing.validation/check-public-sharing-enabled)
   (let [action (api/read-check :model/Action id :archived false)]
+    (api/check-400 (not (actions/http-type? action)) (tru "An HTTP action can''t be made public."))
     (actions/check-actions-enabled action)
     {:uuid (or (:public_uuid action)
                (let [uuid (str (random-uuid))]
@@ -204,9 +228,20 @@
                                    [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]
    request]
   (api/check-superuser)
+  (when (actions/http-type? action)
+    (let [message (tru "An HTTP action can''t be run ad hoc; save it first.")]
+      (throw (ex-info message {:status-code 400 :error-code "invalid-parameters" :message message
+                               :errors {:action message}}))))
   (some-> (data-apps/request-data-app request) (data-apps/check-adhoc-action action))
   (let [action (actions/adhoc-action action)]
     (actions/execute-action! action (remap-parameter-keys action (update-keys parameters name)))))
+
+(defenterprise execute-http-action!
+  "Run the HTTP `action` with `parameters` for `request` and return the Ring response. Throws a 402 without the data
+  apps feature."
+  metabase-enterprise.http-actions.api
+  [_request _action _parameters]
+  (throw (premium-features/ee-feature-error (tru "HTTP actions"))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -223,14 +258,19 @@
    {:keys [parameters], :as _body} :- [:maybe [:map {:closed true}
                                                [:parameters {:optional true} [:maybe ::actions.schema/execute-parameter-values]]]]
    request]
-  (let [resolved-id (eid-translation/->id-or-404 :action id)
-        _           (some-> (data-apps/request-data-app request) (data-apps/check-action resolved-id))
-        {:keys [type] :as action} (api/read-check (actions/select-action :id resolved-id :archived false))]
-    (analytics/track-event! :snowplow/action
-                            {:event     :action-executed
-                             :source    :model_detail
-                             :type      type
-                             :action_id resolved-id})
-    (actions/execute-action! action
-                             (remap-parameter-keys action
-                                                   (update-keys parameters name)))))
+  (let [data-app    (data-apps/request-data-app request)
+        resolved-id (eid-translation/->id-or-404 :action id)
+        ;; archived ones too, so the type decides who checks it
+        action      (api/check-404 (actions/select-action :id resolved-id))]
+    (if (actions/http-type? action)
+      (execute-http-action! request action (update-keys parameters name))
+      (let [_                         (some-> data-app (data-apps/check-action resolved-id))
+            {:keys [type] :as action} (api/read-check (when-not (:archived action) action))]
+        (analytics/track-event! :snowplow/action
+                                {:event     :action-executed
+                                 :source    :model_detail
+                                 :type      type
+                                 :action_id resolved-id})
+        (actions/execute-action! action
+                                 (remap-parameter-keys action
+                                                       (update-keys parameters name)))))))

@@ -72,6 +72,7 @@
   load
   load-all
   load-error
+  load-error-in-file
   load-error?
   load-order
   loaded-entities

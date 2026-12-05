@@ -1,0 +1,14 @@
+name: fileBugReport
+description: Open an issue through the built-in GitHub template; the instance's github_api_url points it at the mock
+entity_id: j6IrggZQ45BQ5XHii-ugP
+type: http_action_provider
+http_action_provider:
+  template: github/create_issue
+  config:
+    owner: metabase
+    repo: support
+  secrets: { github_token: github_token }
+  parameters:
+    title: { max_length: 120 }
+serdes/meta:
+  - model: Action
