@@ -209,7 +209,7 @@ describe("scenarios > admin > permissions > preview access", () => {
     });
 
     openPreviewAccessTab();
-    cy.findByRole("radio", { name: "Group" }).click({ force: true });
+    cy.findByRole("tab", { name: "Groups" }).click();
     cy.findByRole("button", { name: "collection" }).click();
     cy.wait("@startPreview")
       .its("request.body")
