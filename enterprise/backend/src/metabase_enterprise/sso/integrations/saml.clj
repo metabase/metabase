@@ -51,7 +51,10 @@
    [metabase.util.i18n :refer [trs tru]]
    [metabase.util.log :as log]
    [ring.util.response :as response]
-   [saml20-clj.core :as saml]))
+   [saml20-clj.coerce :as saml.coerce]
+   [saml20-clj.core :as saml])
+  (:import
+   (org.opensaml.saml.saml2.core LogoutResponse)))
 
 (set! *warn-on-reflection* true)
 
@@ -229,6 +232,14 @@
         (throw (ex-info (tru "Unable to log in: SAML response validation failed")
                         {:status-code 401}
                         e))))))
+
+(defn logout-response?
+  "Whether the `SAMLResponse` of `request` is a LogoutResponse rather than a login Response."
+  [request]
+  (and (some? (get-in request [:params :SAMLResponse]))
+       (instance? LogoutResponse
+                  (u/ignore-exceptions
+                    (.getMessage (saml.coerce/ring-request->MessageContext request))))))
 
 (defmethod sso.i/sso-handle-slo :saml
   [{:keys [cookies] :as req}]
