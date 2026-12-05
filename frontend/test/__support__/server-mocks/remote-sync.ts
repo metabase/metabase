@@ -60,6 +60,10 @@ export function setupRemoteSyncBranchesEndpoint(
   fetchMock.get("path:/api/ee/remote-sync/branches", response);
 }
 
+export function setupRemoteSyncBranchesEndpointError() {
+  fetchMock.get("path:/api/ee/remote-sync/branches", 500);
+}
+
 export function setupRemoteSyncDirtyEndpoint(
   dirty: RemoteSyncDirtyItem[] = [],
 ) {
