@@ -7,6 +7,9 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- The `verified=true` filter on `GET /api/search` requires the Content Management premium feature. Instances with
+  only Official Collections receive `402 Payment Required`.
+
 - `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
   `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
   uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain
@@ -88,6 +91,7 @@ summary: Breaking changes to the Metabase API, listed by release.
   upgrade. To turn the Agent API on, use the opt-in described above, the setting `deprecated-agent-api-enabled?`.
   The old setting stays defined as a stub, so that a client, a config file or a serialization export that still
   holds it does not fail.
+
   - `GET /api/session/properties` and `GET /api/setting` no longer return `agent-api-enabled?`.
   - `PUT /api/setting/:key` with the key `agent-api-enabled?`, and `PUT /api/setting` with that key, still answer
     an admin with `204 No Content`. They store nothing, and the server log says to use
@@ -202,6 +206,7 @@ summary: Breaking changes to the Metabase API, listed by release.
   these checks. `PUT` accepted a new `collection_position`.
 
 - The `collection_preview` card property has been removed.
+
   - The following endpoints no longer return `collection_preview` in response objects:
     - `GET /api/card`
     - `GET /api/card/:id`

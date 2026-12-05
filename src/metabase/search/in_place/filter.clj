@@ -16,7 +16,6 @@
    [metabase.audit-app.core :as audit]
    [metabase.collections.models.collection :as collection]
    [metabase.premium-features.core :as premium-features]
-   [metabase.query-processor.parameters.dates :as params.dates]
    [metabase.revisions.sql :as revisions.sql]
    [metabase.search.config :as search.config :refer [SearchableModel SearchContext]]
    [metabase.search.filter :as search.filter]
@@ -24,12 +23,8 @@
    [metabase.search.in-place.util :as search.util]
    [metabase.search.permissions :as search.permissions]
    [metabase.search.spec :as search.spec]
-   [metabase.util.date-2 :as u.date]
-   [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
-   [toucan2.core :as t2])
-  (:import
-   (java.time LocalDate)))
+   [toucan2.core :as t2]))
 
 (def ^:private true-clause [:= [:inline 1] [:inline 1]])
 (def ^:private false-clause [:= [:inline 0] [:inline 1]])
@@ -252,35 +247,11 @@
 
 ;; Created at filters
 
-(defn- date-range-filter-clause
-  [dt-col dt-val]
-  (let [date-range (try
-                     (params.dates/date-string->range dt-val {:inclusive-end? false})
-                     (catch Exception _e
-                       (throw (ex-info (tru "Failed to parse datetime value: {0}" dt-val) {:status-code 400}))))
-        start      (some-> (:start date-range) u.date/parse)
-        end        (some-> (:end date-range) u.date/parse)
-        dt-col     (if (some #(instance? LocalDate %) [start end])
-                     [:cast dt-col :date]
-                     dt-col)]
-    (cond
-      (= start end)
-      [:= dt-col start]
-
-      (nil? start)
-      [:< dt-col end]
-
-      (nil? end)
-      [:> dt-col start]
-
-      :else
-      [:and [:>= dt-col start] [:< dt-col end]])))
-
 (doseq [model ["collection" "database" "table" "dashboard" "card" "dataset" "metric" "action" "document"
                "transform" "measure" "exploration" "data-app"]]
   (defmethod build-optional-filter-query [:created-at model]
     [_filter model query created-at]
-    (sql.helpers/where query (date-range-filter-clause
+    (sql.helpers/where query (search.filter/date-range-filter-clause
                               (search.config/column-with-model-alias model :created_at)
                               created-at))))
 
@@ -324,12 +295,12 @@
       ;; on UI we showed the the last edit info from revision.timestamp
       ;; not the model.updated_at column
       ;; to be consistent we use revision.timestamp to do the filtering
-      (sql.helpers/where (date-range-filter-clause :rev.timestamp last-edited-at)))))
+      (sql.helpers/where (search.filter/date-range-filter-clause :rev.timestamp last-edited-at)))))
 
 ;; TODO: once we record revision for actions, we should update this to use the same approach with dashboard/card
 (defmethod build-optional-filter-query [:last-edited-at "action"]
   [_filter model query last-edited-at]
-  (sql.helpers/where query (date-range-filter-clause
+  (sql.helpers/where query (search.filter/date-range-filter-clause
                             (search.config/column-with-model-alias model :updated_at)
                             last-edited-at)))
 

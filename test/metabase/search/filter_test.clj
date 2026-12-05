@@ -134,17 +134,16 @@
       (is (= {:select [:some :stuff],
               :from :somewhere,
               :where
-              #{[:in :search_index.last_editor_id [321]]
-                [:in :search_index.creator_id [123]]
-                [:or [:= :search_index.collection_id 5] [:like :collection.location "%/5/%"]]
-                [:not= :search_index.model "table"]
+              #{:and
+                [:< [:cast :search_index.last_edited_at :date] #t "2024-10-03"]
+                [:< [:cast :search_index.model_created_at :date] #t "2024-10-02"]
                 [:= :search_index.archived true]
                 [:= :search_index.curated true]
-                [:in :search_index.model ["card" "dataset" "metric" "dashboard" "action" "data-app"]]
-                [:or
-                 [:= nil :search_index.dashboard_id]
-                 [:not= [:inline 0] [:coalesce :search_index.dashboardcard_count [:inline 0]]]]
+                [:= :search_index.database_id 231]
+                [:= :search_index.verified true]
                 [:= nil :search_index.exploration_id]
+                [:>= [:cast :search_index.last_edited_at :date] #t "2024-10-02"]
+                [:>= [:cast :search_index.model_created_at :date] #t "2024-10-01"]
                 [:in
                  :search_index.model
                  (cond-> #{"dashboard"
@@ -161,14 +160,16 @@
                            "metric"
                            "card"}
                    config/ee-available? (conj "data-app"))]
-                [:< [:cast :search_index.model_created_at :date] #t "2024-10-02"]
-                [:in :search_index.model_id ["1" "2" "3" "4"]]
-                [:< [:cast :search_index.last_edited_at :date] #t "2024-10-03"]
-                [:>= [:cast :search_index.model_created_at :date] #t "2024-10-01"]
-                :and
-                [:= :search_index.database_id 231]
+                [:in :search_index.creator_id [123]]
                 [:in :search_index.display_type ["line"]]
-                [:>= [:cast :search_index.last_edited_at :date] #t "2024-10-02"]}}
+                [:in :search_index.last_editor_id [321]]
+                [:in :search_index.model ["card" "dataset" "metric" "dashboard" "action" "data-app"]]
+                [:in :search_index.model_id ["1" "2" "3" "4"]]
+                [:not= :search_index.model "table"]
+                [:or
+                 [:= nil :search_index.dashboard_id]
+                 [:not= [:inline 0] [:coalesce :search_index.dashboardcard_count [:inline 0]]]]
+                [:or [:= :search_index.collection_id 5] [:like :collection.location "%/5/%"]]}}
              (-> (search.filter/with-filters kitchen-sink-filter-context {:select [:some :stuff], :from :somewhere})
                  (update :where set)))))))
 
@@ -243,3 +244,42 @@
                          (search.tu/search-results "inplace" {:search-engine "in-place"
                                                               :models        #{"measure" "segment"}
                                                               :curated       true}))))))))))
+
+(deftest date-range-filter-clause-test
+  (mt/with-clock #t "2023-05-04T10:02:05Z[UTC]"
+    (are [created-at expected-where]
+         (= expected-where (#'search.filter/date-range-filter-clause :card.created_at created-at))
+      ;; absolute datetime
+      "Q1-2023"                                 [:and [:>= [:cast :card.created_at :date] #t "2023-01-01"]
+                                                 [:< [:cast :card.created_at :date]  #t "2023-04-01"]]
+      "2016-04-18~2016-04-23"                   [:and [:>= [:cast :card.created_at :date] #t "2016-04-18"]
+                                                 [:< [:cast :card.created_at :date]  #t "2016-04-24"]]
+      "2016-04-18"                              [:and [:>= [:cast :card.created_at :date] #t "2016-04-18"]
+                                                 [:< [:cast :card.created_at :date]  #t "2016-04-19"]]
+      "2023-05-04~"                             [:> [:cast :card.created_at :date]  #t "2023-05-04"]
+      "~2023-05-04"                             [:< [:cast :card.created_at :date]  #t "2023-05-05"]
+      "2016-04-18T10:30:00~2016-04-23T11:30:00" [:and [:>= :card.created_at #t "2016-04-18T10:30"]
+                                                 [:< :card.created_at #t "2016-04-23T11:31:00"]]
+      "2016-04-23T10:00:00"                     [:and [:>= :card.created_at #t "2016-04-23T10:00"]
+                                                 [:< :card.created_at  #t "2016-04-23T10:01"]]
+      "2016-04-18T10:30:00~"                    [:> :card.created_at #t "2016-04-18T10:30"]
+      "~2016-04-18T10:30:00"                    [:< :card.created_at #t "2016-04-18T10:31"]
+      ;; relative datetime
+      "past3days"                               [:and [:>= [:cast :card.created_at :date] #t "2023-05-01"]
+                                                 [:< [:cast :card.created_at :date]  #t "2023-05-04"]]
+      "past3days~"                              [:and [:>= [:cast :card.created_at :date] #t "2023-05-01"]
+                                                 [:< [:cast :card.created_at :date] #t "2023-05-05"]]
+      "past3hours~"                             [:and [:>= :card.created_at #t "2023-05-04T07:00"]
+                                                 [:< :card.created_at #t "2023-05-04T11:00"]]
+      "next3days"                               [:and [:>= [:cast :card.created_at :date] #t "2023-05-05"]
+                                                 [:< [:cast :card.created_at :date]  #t "2023-05-08"]]
+      "thisminute"                              [:and [:>= :card.created_at #t "2023-05-04T10:02"]
+                                                 [:< :card.created_at #t "2023-05-04T10:03"]]
+      "lasthour"                                [:and [:>= :card.created_at #t "2023-05-04T09:00"]
+                                                 [:< :card.created_at #t "2023-05-04T10:00"]]
+      "past1months-from-36months"               [:and [:>= [:cast :card.created_at :date] #t "2020-04-01"]
+                                                 [:< [:cast :card.created_at :date]  #t "2020-05-01"]]
+      "today"                                   [:and [:>= [:cast :card.created_at :date] #t "2023-05-04"]
+                                                 [:< [:cast :card.created_at :date] #t "2023-05-05"]]
+      "yesterday"                               [:and [:>= [:cast :card.created_at :date] #t "2023-05-03"]
+                                                 [:< [:cast :card.created_at :date] #t "2023-05-04"]])))
