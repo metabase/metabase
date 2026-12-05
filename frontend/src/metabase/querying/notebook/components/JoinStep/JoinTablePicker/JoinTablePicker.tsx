@@ -23,7 +23,10 @@ interface JoinTablePickerProps {
   color: ColorName;
   isReadOnly: boolean;
   columnPicker: ReactNode;
-  onChange: (table: Lib.Joinable) => void;
+  onChange: (
+    table: Lib.Joinable,
+    metadataProvider: Lib.MetadataProvider,
+  ) => void;
 }
 
 export function JoinTablePicker({
