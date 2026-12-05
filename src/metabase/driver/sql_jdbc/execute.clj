@@ -846,7 +846,7 @@
     (boolean (download-contexts context))))
 
 (def ^:private drivers-exempt-from-cancelation
-  "Drivers whose statements [[execute-reducible-query]] never cancels.
+  "Drivers whose statements [[execute-reducible-query]] and [[reducible-query]] never cancel.
   TODO: vertica is here only to find out whether it flakes because of cancelations. It should be removed afterwards!"
   #{:vertica})
 
@@ -879,6 +879,13 @@
     (catch Throwable e
       (log/infof "Statement cancelation failed: %s" (ex-message e))
       false)))
+
+(defn- cancel-unless-exhausted!
+  "Cancel `stmt` unless its ResultSet ran out of rows or `driver` is exempt from cancelation. Returns whether a
+  cancelation was actually issued."
+  [driver stmt exhausted?]
+  (boolean (when-not (or exhausted? (drivers-exempt-from-cancelation driver))
+             (cancel-statement! driver stmt))))
 
 (defn- query-error
   "An `:invalid-query` error for `e`, which the database raised while running `sql`."
@@ -970,8 +977,7 @@
                       ;; It also handles situation where query is canceled through [[driver-api/canceled-chan]] (#41448).
                       ;; An exhausted ResultSet has nothing left to cancel.
                       (finally
-                        (when-not (or @exhausted? (drivers-exempt-from-cancelation driver))
-                          (vreset! canceled? (cancel-statement! driver stmt)))))))
+                        (vreset! canceled? (cancel-unless-exhausted! driver stmt @exhausted?))))))
              (catch SQLException e
                (throw (ex-info (ex-message e) {:type driver-api/qp.error-type.qp} e)))
              ;; `with-open` has closed the ResultSet and Statement by the time this runs, which is required: on
@@ -982,10 +988,30 @@
                (when (and @canceled? (cancelation-poisons-connection? driver))
                  (sql-jdbc.conn/discard-pooled-connection! conn))))))))))
 
+(defn- reduce-result-set
+  "Reduce the rows of `rs` with `rf` from `init`, keywordizing column names. Sets `exhausted?` once the rows ran out:
+  that is when the reduction returns without having stopped with `reduced`."
+  [rf init ^ResultSet rs exhausted?]
+  (let [stopped? (volatile! false)
+        ;; TODO - we should probably be using [[reducible-rows]] instead to convert to the correct types
+        result   (reduce (fn [acc row]
+                           (let [acc (rf acc row)]
+                             (when (reduced? acc)
+                               (vreset! stopped? true))
+                             acc))
+                         init
+                         (jdbc/reducible-result-set rs {}))]
+    (vreset! exhausted? (not @stopped?))
+    result))
+
 (defn reducible-query
   "Returns a reducible collection of rows as maps from `db` and a given SQL query. This is similar to [[jdbc/reducible-query]] but reuses the
   driver-specific configuration for the Connection and Statement/PreparedStatement. This is slightly different from [[execute-reducible-query]]
-  in that it is not intended to be used as part of middleware. Keywordizes column names. "
+  in that it is not intended to be used as part of middleware. Keywordizes column names.
+
+  A reduction that stops before the ResultSet runs out of rows, with `reduced` or an exception, cancels the Statement,
+  as [[execute-reducible-query]] does. On a driver whose [[cancelation-poisons-connection?]] is true, the pooled
+  Connection is then discarded. A Connection that the caller passes in as `(:connection db)` is never canceled."
   {:added "0.49.0", :arglists '([db [sql & params]])}
   [db [sql & params]]
   (let [driver (:engine db)]
@@ -996,18 +1022,31 @@
          db
          {:stream? true}
          (fn [^Connection conn]
-           (with-open [stmt          (statement-or-prepared-statement driver conn sql params nil)
-                       ^ResultSet rs (try
-                                       (let [max-rows 0] ; 0 means no limit
-                                         (execute-statement-or-prepared-statement! driver stmt max-rows params sql))
-                                       (catch Throwable e
-                                         (throw (ex-info (tru "Error executing query: {0}" (ex-message e))
-                                                         {:driver driver
-                                                          :sql    (str/split-lines (driver/prettify-native-form driver sql))
-                                                          :params params}
-                                                         e))))]
-             ;; TODO - we should probably be using [[reducible-rows]] instead to convert to the correct types
-             (reduce rf init (jdbc/reducible-result-set rs {})))))))))
+           ;; a Connection that the caller owns may be in the caller's transaction, and it can't be discarded
+           (let [caller-connection? (some? (:connection db))
+                 canceled?          (volatile! false)]
+             (try
+               (with-open [stmt          (statement-or-prepared-statement driver conn sql params nil)
+                           ^ResultSet rs (try
+                                           (let [max-rows 0] ; 0 means no limit
+                                             (execute-statement-or-prepared-statement! driver stmt max-rows params sql))
+                                           (catch Throwable e
+                                             (throw (ex-info (tru "Error executing query: {0}" (ex-message e))
+                                                             {:driver driver
+                                                              :sql    (str/split-lines
+                                                                       (driver/prettify-native-form driver sql))
+                                                              :params params}
+                                                             e))))]
+                 (let [exhausted? (volatile! false)]
+                   (try
+                     (reduce-result-set rf init rs exhausted?)
+                     (finally
+                       (when-not caller-connection?
+                         (vreset! canceled? (cancel-unless-exhausted! driver stmt @exhausted?)))))))
+               ;; as in [[execute-reducible-query]], `with-open` has closed the ResultSet and Statement by now
+               (finally
+                 (when (and @canceled? (cancelation-poisons-connection? driver))
+                   (sql-jdbc.conn/discard-pooled-connection! conn)))))))))))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                 Actions Stuff                                                  |
