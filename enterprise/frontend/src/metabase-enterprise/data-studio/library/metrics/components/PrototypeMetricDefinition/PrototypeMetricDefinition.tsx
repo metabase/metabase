@@ -1,0 +1,71 @@
+import type { ReactNode } from "react";
+
+import {
+  type DefinitionVariant,
+  V5Context,
+} from "metabase/common/metrics/definition-prototype";
+import type { MetricPageParams } from "metabase/common/metrics/types";
+import { MetricPageCard } from "metabase/metrics/components/MetricPageCard";
+import { MetricPageShell } from "metabase/metrics/components/MetricPageShell";
+import { useChosenExample } from "metabase/prototypes/metrics/definition_variants/exampleChoice";
+import { ExtendedMappingDefinition } from "metabase/prototypes/metrics/extended_mapping/MetricCreationPrototype";
+import { FiltersInPillDefinition } from "metabase/prototypes/metrics/pill_filters_v3/MetricEditorPrototype";
+import { useParams } from "metabase/router";
+
+import { dataStudioMetricUrls } from "../../urls";
+import { DataStudioMetricBreadcrumbs } from "../DataStudioMetricBreadcrumbs";
+
+type PrototypeVariant = Exclude<DefinitionVariant, "current">;
+
+/**
+ * A metric's Definition or Dimensions tab as one of the definition
+ * prototypes, under the real metric header. Nothing is saved to the backend.
+ */
+export function PrototypeMetricDefinition({
+  variant,
+  tab,
+}: {
+  variant: PrototypeVariant;
+  tab: "Definition" | "Dimensions";
+}) {
+  const { cardId } = useParams<MetricPageParams>();
+  const [exampleId] = useChosenExample(variant, cardId ?? "");
+
+  return (
+    <MetricPageCard cardId={cardId}>
+      {(card) => {
+        const sessionKey = `${variant}:${card.id}:${exampleId ?? ""}`;
+        const renderHeader = (actions: ReactNode) => (
+          <MetricPageShell
+            card={card}
+            urls={dataStudioMetricUrls}
+            actions={actions}
+            renderBreadcrumbs={(metric) => (
+              <DataStudioMetricBreadcrumbs card={metric} />
+            )}
+            showAppSwitcher
+            showDataStudioLink={false}
+          />
+        );
+        return variant === "extended-mapping" ? (
+          <ExtendedMappingDefinition
+            card={card}
+            exampleId={exampleId}
+            sessionKey={sessionKey}
+            renderHeader={renderHeader}
+          />
+        ) : (
+          <V5Context.Provider value={variant === "v5"}>
+            <FiltersInPillDefinition
+              card={card}
+              exampleId={exampleId}
+              sessionKey={sessionKey}
+              tab={tab}
+              renderHeader={renderHeader}
+            />
+          </V5Context.Provider>
+        );
+      }}
+    </MetricPageCard>
+  );
+}

@@ -1,0 +1,36 @@
+.titleIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex: none;
+  border-radius: 0.75rem;
+}
+
+.measure {
+  color: var(--mb-color-core-summarize);
+  background: var(--mb-color-background_surface-success);
+}
+
+.segment {
+  color: var(--mb-color-text-filter);
+  background: var(--mb-color-background_page-filter);
+}
+
+.field {
+  --input-height: 2.5rem;
+
+  height: 2.5rem;
+  min-height: 2.5rem;
+}
+
+.fieldMulti {
+  min-height: 6rem;
+  align-items: flex-start;
+  cursor: text;
+}
+
+.fieldMulti > * {
+  align-items: flex-start;
+}

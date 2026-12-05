@@ -7,6 +7,8 @@ export const dataStudioMetricUrls: MetricUrls = {
   query: Urls.dataStudioMetricQuery,
   dimensions: Urls.dataStudioMetricDimensions,
   dependencies: Urls.dataStudioMetricDependencies,
+  metricTree: Urls.dataStudioMetricTree,
+  hasDefinitionPrototypes: true,
   history: Urls.dataStudioMetricHistory,
   database: (databaseId) => Urls.dataStudioData({ databaseId }),
   table: (_databaseId, tableId) => Urls.dataStudioTable(tableId),
