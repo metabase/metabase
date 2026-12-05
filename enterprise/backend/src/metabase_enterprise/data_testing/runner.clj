@@ -43,6 +43,7 @@
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.subject.action]
    [metabase-enterprise.data-testing.subject.card]
+   [metabase-enterprise.data-testing.subject.measure]
    [metabase-enterprise.data-testing.subject.segment]
    [metabase-enterprise.data-testing.subject.transform]
    [metabase-enterprise.data-testing.util :as data-testing.u]
@@ -75,6 +76,7 @@
   metabase-enterprise.data-testing.expectations.equals/keep-me
   metabase-enterprise.data-testing.subject.action/keep-me
   metabase-enterprise.data-testing.subject.card/keep-me
+  metabase-enterprise.data-testing.subject.measure/keep-me
   metabase-enterprise.data-testing.subject.segment/keep-me
   metabase-enterprise.data-testing.subject.transform/keep-me)
 

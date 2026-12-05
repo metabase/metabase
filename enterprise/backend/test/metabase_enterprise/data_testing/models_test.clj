@@ -8,6 +8,7 @@
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.action-test :as data-testing.models.action-test]
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
+   [metabase-enterprise.data-testing.models.measure-test :as data-testing.models.measure-test]
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
@@ -398,7 +399,7 @@
             (is (= [create-2 delete-2] [create-6 delete-6]))
             (is (= update-2 update-6))))))))
 
-(deftest card-and-segment-test-write-statement-counts-do-not-grow-with-rows-test
+(deftest card-segment-and-measure-test-write-statement-counts-do-not-grow-with-rows-test
   (mt/with-temp [:model/Card    {c1 :id} {}
                  :model/Card    {c2 :id} {}
                  :model/Card    {c3 :id} {}
@@ -410,7 +411,13 @@
                  :model/Segment {s3 :id} {}
                  :model/Segment {s4 :id} {}
                  :model/Segment {s5 :id} {}
-                 :model/Segment {s6 :id} {}]
+                 :model/Segment {s6 :id} {}
+                 :model/Measure {m1 :id} {}
+                 :model/Measure {m2 :id} {}
+                 :model/Measure {m3 :id} {}
+                 :model/Measure {m4 :id} {}
+                 :model/Measure {m5 :id} {}
+                 :model/Measure {m6 :id} {}]
     (let [row-of  (fn [subject-key id i]
                     (cond-> {subject-key id :creator_id (mt/user->id :rasta) :name "a test" :inputs [] :expectations []}
                       (even? i) (assoc :description "same")))
@@ -433,8 +440,13 @@
                             data-testing.models.segment-test/create-segment-tests!
                             data-testing.models.segment-test/update-segment-tests!
                             data-testing.models.segment-test/delete-segment-tests!
-                            data-testing.models.segment-test/delete-segment-tests-for-segments!)]
-      (doseq [[test-name measured] [["card tests" cards] ["segment tests" segments]]]
+                            data-testing.models.segment-test/delete-segment-tests-for-segments!)
+          measures (measure :measure_id [m1 m2 m3 m4 m5 m6]
+                            data-testing.models.measure-test/create-measure-tests!
+                            data-testing.models.measure-test/update-measure-tests!
+                            data-testing.models.measure-test/delete-measure-tests!
+                            data-testing.models.measure-test/delete-measure-tests-for-measures!)]
+      (doseq [[test-name measured] [["card tests" cards] ["segment tests" segments] ["measure tests" measures]]]
         (testing test-name
           (measured 1)
           (let [[create-2 update-2 delete-2 by-subject-2] (measured 2)
@@ -716,6 +728,11 @@
   (let [segment (t2/select-one :model/Segment :id segment_id)]
     (single-row-subject-allows? segment (:definition segment))))
 
+(defn- single-row-can-run-measure-test?
+  [{:keys [measure_id]}]
+  (let [measure (t2/select-one :model/Measure :id measure_id)]
+    (single-row-subject-allows? measure (:definition measure))))
+
 (defn- check-can-query
   "Assert that the `:can_query` of `tests`, hydrated together, is what `single-row` answers for each, and is `expected`."
   [tests single-row expected]
@@ -744,19 +761,23 @@
                            :model/Card      {card-b :id}    (native-card readable db-b)
                            :model/Card      {card-c :id}    (native-card readable db-c)
                            :model/Card      {hidden-b :id}  (native-card unreadable db-b)
-                           :model/Segment   {segment-a :id} (data-testing.test-util/from-google-segment)]
+                           :model/Segment   {segment-a :id} (data-testing.test-util/from-google-segment)
+                           :model/Measure   {measure-a :id} (data-testing.test-util/from-google-measure)]
               (let [transform-tests (mapv #(t2/instance :model/TransformTest {:id %1 :transform_id %2})
                                           (range) [tr-a tr-b tr-c Integer/MAX_VALUE])
                     card-tests      (mapv #(t2/instance :model/CardTest {:id %1 :card_id %2})
                                           (range) [card-a card-b card-c hidden-b Integer/MAX_VALUE])
                     segment-tests   (mapv #(t2/instance :model/SegmentTest {:id %1 :segment_id %2})
-                                          (range) [segment-a Integer/MAX_VALUE])]
+                                          (range) [segment-a Integer/MAX_VALUE])
+                    measure-tests   (mapv #(t2/instance :model/MeasureTest {:id %1 :measure_id %2})
+                                          (range) [measure-a Integer/MAX_VALUE])]
                 (testing "data analyst: sandboxed Database, native, query builder only, deleted subject"
                   (mt/with-data-analyst-role! (mt/user->id :lucky)
                     (mt/with-current-user (mt/user->id :lucky)
                       (check-can-query transform-tests single-row-can-run-transform-test? [false true false false])
                       (check-can-query card-tests single-row-can-run-card-test? [false true false false false])
-                      (check-can-query segment-tests single-row-can-run-segment-test? [false false]))))
+                      (check-can-query segment-tests single-row-can-run-segment-test? [false false])
+                      (check-can-query measure-tests single-row-can-run-measure-test? [false false]))))
                 (testing "user who reads no transform, with native queries on one Database"
                   (mt/with-current-user (mt/user->id :lucky)
                     (check-can-query transform-tests single-row-can-run-transform-test? [false false false false])
@@ -765,7 +786,8 @@
                   (mt/with-current-user (mt/user->id :crowberto)
                     (check-can-query transform-tests single-row-can-run-transform-test? [true true true false])
                     (check-can-query card-tests single-row-can-run-card-test? [true true true true false])
-                    (check-can-query segment-tests single-row-can-run-segment-test? [true false])))))))))))
+                    (check-can-query segment-tests single-row-can-run-segment-test? [true false])
+                    (check-can-query measure-tests single-row-can-run-measure-test? [true false])))))))))))
 
 (deftest can-query-of-an-impersonated-user-test
   (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
