@@ -6,11 +6,17 @@
    [metabase.driver.impl :as driver.impl]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.options :as lib.options]
+   [metabase.lib.pivot :as lib.pivot]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
+   [metabase.query-processor.middleware.add-remaps :as qp.add-remaps]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.util.add-alias-info :as add]
-   [metabase.query-processor.util.transformations.nest-breakouts :as nest-breakouts]))
+   [metabase.query-processor.util.transformations.nest-breakouts :as nest-breakouts]
+   [metabase.test.fixtures :as fixtures]))
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (deftest ^:parallel cumulative-aggregation-with-filter-and-temporal-bucketed-breakout-test
   (binding [add/*escape-alias-fn* (fn [_ s] (driver.impl/truncate-alias s 30))]
@@ -188,3 +194,35 @@
                      (max-id (lib/query meta/metadata-provider (meta/table-metadata :orders)))
                      query]]
         (is (= query (nest-breakouts/nest-single-row-aggregation query)))))))
+
+(deftest ^:parallel nest-pivot-nested-field-breakouts-test
+  (let [mp      (lib.tu/remap-metadata-provider lib.tu/metadata-provider-with-nfc-path
+                                                (meta/id :orders :user-id)
+                                                (meta/id :people :name))
+        query   (-> (lib/query mp (lib.metadata/table mp (meta/id :orders)))
+                    (lib/breakout (lib.metadata/field mp (meta/id :orders :product-id)))
+                    (lib/breakout (lib.metadata/field mp (meta/id :orders :user-id)))
+                    (lib/aggregate (lib/count)))
+        uuids   (mapv lib.options/uuid (lib/breakouts query))
+        pivot-q (-> (lib.pivot/with-pivot query {:rows               [(first uuids)]
+                                                 :columns            [(second uuids)]
+                                                 :show-row-totals    true
+                                                 :show-column-totals true})
+                    qp.add-remaps/add-remapped-columns)
+        nested  (nest-breakouts/nest-pivot-nested-field-breakouts pivot-q)]
+    (testing "A pivot stage with a nested-field breakout is split so that the second stage breaks out by first-stage columns"
+      (is (=? {:stages [{:source-table (meta/id :orders)
+                         :fields       [[:field {} (meta/id :orders :product-id)]
+                                        [:field {:source-field (meta/id :orders :user-id)} (meta/id :people :name)]
+                                        [:field {} (meta/id :orders :user-id)]]}
+                        {:breakout [[:field {} "PRODUCT_ID"]
+                                    [:field {::qp.add-remaps/new-field-dimension-id some?} "PEOPLE__via__USER_ID__NAME"]
+                                    [:field {::qp.add-remaps/original-field-dimension-id some?} "USER_ID"]]}]}
+              nested))
+      (let [[product-id _people-name user-id] (mapv lib.options/uuid (lib/breakouts nested))]
+        (is (=? {:rows [product-id] :columns [user-id]}
+                (lib.pivot/pivot nested)))))
+    (testing "A pivot stage whose nested-field breakouts come from a previous stage is not split again"
+      (is (= nested (nest-breakouts/nest-pivot-nested-field-breakouts nested))))
+    (testing "A stage without a pivot is not split"
+      (is (= query (nest-breakouts/nest-pivot-nested-field-breakouts query))))))

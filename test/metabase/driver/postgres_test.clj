@@ -48,9 +48,9 @@
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.error-type :as qp.error-type]
    [metabase.query-processor.middleware.catch-exceptions :as catch-exceptions]
-   [metabase.query-processor.middleware.nest-for-pivot :as nest-for-pivot]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.pivot :as qp.pivot]
+   [metabase.query-processor.pivot.test-util :as qp.pivot.test-util]
    [metabase.query-processor.preprocess :as qp.preprocess]
    [metabase.query-processor.reducible :as qp.reducible]
    ;; binds mock metadata providers via the ambient store, which the code under test reads
@@ -715,41 +715,31 @@
                         :show-row-totals    true
                         :show-column-totals true})]
         (qp.store/with-metadata-provider mp
-          (let [sql (:query (qp.compile/compile (nest-for-pivot/wrap-nested-field-breakouts pivot-q)))]
+          (let [sql (:query (qp.compile/compile pivot-q))]
             (is (= ["WITH \"__mb_stage_0\" AS ("
                     "  SELECT"
                     "    (\"json_table\".\"payload\" #>> (array [ ? ] :: text [ ])) :: text AS \"category\","
-                    "    \"json_table\".\"region\" AS \"region\","
-                    "    (\"json_table\".\"payload\" #>> (array [ ? ] :: text [ ])) :: text AS \"__mb_pivot_nfc\""
+                    "    \"json_table\".\"region\" AS \"region\""
                     "  FROM"
                     "    \"json_table\""
                     ")"
                     "SELECT"
-                    "  \"__mb_source\".\"__mb_pivot_nfc\" AS \"__mb_pivot_nfc\","
+                    "  \"__mb_source\".\"category\" AS \"category\","
                     "  \"__mb_source\".\"region\" AS \"region\","
-                    "  GROUPING("
-                    "    \"__mb_source\".\"region\","
-                    "    \"__mb_source\".\"__mb_pivot_nfc\""
-                    "  ) AS \"pivot-grouping\","
+                    "  GROUPING(\"__mb_source\".\"region\", \"__mb_source\".\"category\") AS \"pivot-grouping\","
                     "  COUNT(*) AS \"count\""
                     "FROM"
                     "  \"__mb_stage_0\" AS \"__mb_source\""
                     "GROUP BY"
                     "  GROUPING SETS ("
-                    "    ("
-                    "      \"__mb_source\".\"__mb_pivot_nfc\","
-                    "      \"__mb_source\".\"region\""
-                    "    ),"
+                    "    (\"__mb_source\".\"category\", \"__mb_source\".\"region\"),"
                     "    (\"__mb_source\".\"region\"),"
-                    "    (\"__mb_source\".\"__mb_pivot_nfc\"),"
+                    "    (\"__mb_source\".\"category\"),"
                     "    ()"
                     "  )"
                     "ORDER BY"
-                    "  GROUPING("
-                    "    \"__mb_source\".\"region\","
-                    "    \"__mb_source\".\"__mb_pivot_nfc\""
-                    "  ) DESC,"
-                    "  \"__mb_source\".\"__mb_pivot_nfc\" ASC,"
+                    "  GROUPING(\"__mb_source\".\"region\", \"__mb_source\".\"category\") DESC,"
+                    "  \"__mb_source\".\"category\" ASC,"
                     "  \"__mb_source\".\"region\" ASC"]
                    (str/split-lines (driver/prettify-native-form :postgres sql))))))))))
 
@@ -795,7 +785,11 @@
                      [nil    nil 3 5]}
                    (set rows)))
             (is (= (sort pgs) pgs)
-                "rows should appear in non-decreasing pivot-grouping order")))))))
+                "rows should appear in non-decreasing pivot-grouping order")
+            (testing "the single-query pivot names the nested-field column as the multi-query pivot does (#88161)"
+              (let [names (fn [results] (mapv (juxt :name :display_name) (mt/cols results)))]
+                (is (= (names (qp.pivot.test-util/with-multi-query-pivot! (qp.pivot/run-pivot-query pivot-q)))
+                       (names (qp.pivot.test-util/with-single-query-pivot! (qp.pivot/run-pivot-query pivot-q)))))))))))))
 
 (defn- set-standard-conforming-strings!
   "Sets `standard_conforming_strings` to `value` on `conn`, and returns whether the server accepted it.
