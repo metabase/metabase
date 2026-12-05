@@ -1348,6 +1348,10 @@
 
 (defmethod sql-jdbc.sync/describe-fks-sql :mysql
   [driver & {:keys [table-names]}]
+  ;; Deliberately no join with information_schema.table_constraints here: MariaDB leaves that table empty for
+  ;; users with only SELECT privileges, which would make every foreign key invisible (#89085). In
+  ;; key_column_usage itself, only foreign key rows have REFERENCED_TABLE_SCHEMA/REFERENCED_TABLE_NAME set,
+  ;; so filtering on referenced_table_schema is both necessary and sufficient.
   (sql/format {:select [[nil :pk-table-schema]
                         [:a.referenced_table_name :pk-table-name]
                         [:a.referenced_column_name :pk-column-name]
@@ -1355,9 +1359,7 @@
                         [:a.table_name :fk-table-name]
                         [:a.column_name :fk-column-name]]
                :from [[:information_schema.key_column_usage :a]]
-               :join [[:information_schema.table_constraints :b] [:using :constraint_schema :constraint_name :table_name]]
-               :where [:and [:= :b.constraint_type [:inline "FOREIGN KEY"]]
-                       [:!= :a.referenced_table_schema nil]
+               :where [:and [:!= :a.referenced_table_schema nil]
                        (when (seq table-names) [:in :a.table_name table-names])]
                :order-by [:a.table_name]}
               :dialect (sql.qp/quote-style driver)))
