@@ -14,7 +14,6 @@ describe("quoteString", () => {
     });
 
     it("should escape some special characters in a single-quoted string", () => {
-      expect(sq(`\b`)).toEqual(`'\\b'`);
       expect(sq(`Tab: \t`)).toEqual(`'Tab: \\t'`);
       expect(sq(`CR: \r`)).toEqual(`'CR: \\r'`);
       expect(sq(`LF: \n`)).toEqual(`'LF: \\n'`);
@@ -39,7 +38,6 @@ describe("quoteString", () => {
     });
 
     it("should escape some special characters in a double-quoted string", () => {
-      expect(dq(`\b`)).toEqual(`"\\b"`);
       expect(dq(`Tab: \t`)).toEqual(`"Tab: \\t"`);
       expect(dq(`CR: \r`)).toEqual(`"CR: \\r"`);
       expect(dq(`LF: \n`)).toEqual(`"LF: \\n"`);
@@ -64,7 +62,6 @@ describe("quoteString", () => {
     });
 
     it("should escape some special characters in a double-quoted string", () => {
-      expect(bq(`\b`)).toEqual(`[\\b]`);
       expect(bq(`Tab: \t`)).toEqual(`[Tab: \\t]`);
       expect(bq(`CR: \r`)).toEqual(`[CR: \\r]`);
       expect(bq(`LF: \n`)).toEqual(`[LF: \\n]`);
@@ -93,6 +90,7 @@ describe("unquoteString", () => {
     expect(unquoteString(`"[]"`)).toEqual(`[]`);
     expect(unquoteString(`"\\[\\]"`)).toEqual(`\\[\\]`);
     expect(unquoteString(`"a\\\\b"`)).toEqual(`a\\\\b`);
+    expect(unquoteString(`"\\bHudson\\b"`)).toEqual(`\\bHudson\\b`);
     expect(unquoteString(`"\n"`)).toEqual(`\n`);
     expect(unquoteString(`"unfinished`)).toEqual(`unfinished`);
   });
@@ -107,6 +105,7 @@ describe("unquoteString", () => {
     expect(unquoteString(`'[]'`)).toEqual(`[]`);
     expect(unquoteString(`'\\[\\]'`)).toEqual(`\\[\\]`);
     expect(unquoteString(`'a\\\\b'`)).toEqual(`a\\\\b`);
+    expect(unquoteString(`'\\bHudson\\b'`)).toEqual(`\\bHudson\\b`);
     expect(unquoteString(`'\n'`)).toEqual(`\n`);
     expect(unquoteString(`'unfinished`)).toEqual(`unfinished`);
   });
@@ -120,6 +119,7 @@ describe("unquoteString", () => {
     expect(unquoteString(`["]`)).toEqual(`"`);
     expect(unquoteString(`[a\\[\\]b]`)).toEqual(`a[]b`);
     expect(unquoteString(`[\\\\]`)).toEqual(`\\\\`);
+    expect(unquoteString(`[C:\\bin]`)).toEqual(`C:\\bin`);
     expect(unquoteString(`[\n]`)).toEqual(`\n`);
     expect(unquoteString(`[unfinished`)).toEqual(`unfinished`);
   });
@@ -135,6 +135,7 @@ describe("unquoteString", () => {
       expect(rt(`XYZ`)).toEqual(`XYZ`);
       expect(rt(`foo bar`)).toEqual(`foo bar`);
       expect(rt(`\b`)).toEqual(`\b`);
+      expect(rt(`\\bHudson\\b`)).toEqual(`\\bHudson\\b`);
       expect(rt(`Tab: \t`)).toEqual(`Tab: \t`);
       expect(rt(`CR: \r`)).toEqual(`CR: \r`);
       expect(rt(`LF: \n`)).toEqual(`LF: \n`);
