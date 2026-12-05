@@ -638,6 +638,26 @@
                   "  \"__mb_stage_0\" AS \"__mb_source\""]
                  (str/split-lines (driver/prettify-native-form :postgres (:query nested))))))))))
 
+(deftest json-breakout-next-to-breakout-named-like-joined-column-test
+  (mt/test-driver :postgres
+    (testing "A breakout named like a column of a joined table still runs next to a JSON breakout (#87606)"
+      (mt/dataset json
+        (let [mp    (mt/metadata-provider)
+              bloop (lib.metadata/field mp (mt/id :json :bloop))
+              doop  (m/find-first #(= "json_bit → doop" (:name %)) (lib.metadata/fields mp (mt/id :json)))
+              query (-> (lib/query mp (lib.metadata/table mp (mt/id :json)))
+                        (lib/join (lib/join-clause (lib.metadata/table mp (mt/id :big_json))
+                                                   [(lib/= bloop (lib.metadata/field mp (mt/id :big_json :bloop)))]))
+                        (lib/aggregate (lib/count))
+                        (lib/breakout bloop)
+                        (lib/breakout doop))]
+          (is (= [["doopdoopy" "boop" 1]
+                  ["doopyboop" nil    1]
+                  ["moopywoop" "boop" 1]
+                  ["woopywoop" "boop" 1]
+                  ["zoopyzoop" "boop" 1]]
+                 (mt/rows (qp/process-query query)))))))))
+
 (deftest ^:parallel multi-stage-join-source-stage-ctes-test
   (testing "Stage CTEs of a multi-stage join source go in the top-level WITH, not inside the JOIN (#87571)"
     (let [mp       (lib.tu/mock-metadata-provider
