@@ -23,7 +23,7 @@ import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { useSetting } from "metabase/settings";
 import { Box, Divider, Group, Tooltip } from "metabase/ui";
-import { getScheduleExplanation } from "metabase/utils/cron";
+import { getScheduleExplanation, useCronLibraries } from "metabase/utils/cron";
 import { isResourceNotFoundError } from "metabase/utils/errors";
 import type {
   RemoteSyncWorktree,
@@ -93,6 +93,7 @@ const DEFAULT_SETTINGS: ScheduleBuilderValue = {
 };
 
 function ScheduleWidget({ job, onChangeSchedule }: ScheduleWidgetProps) {
+  useCronLibraries();
   const verb = c("A verb in the imperative mood").t`Run`;
   const timezone = useSetting("report-timezone-long");
 
