@@ -403,7 +403,8 @@
   the sidecar's `workspace:` section loader translates into settings. Returns nil when the workspace does not
   exist. Throws a 409 `ex-info` when a workspace database is not `:provisioned`.
   Retry while a database is `:provisioning` or `:deprovisioning`. In any other
-  status, waiting does not clear the 409; delete the workspace. Throws a 422 when
+  status, waiting does not clear the 409; remove that database or delete the workspace.
+  Throws a 422 when
   only an admin can clear the cause: its `:additional-options` set a login (`check-additional-options!`),
   it uses SSL client-certificate auth, an inlined secret in use can't ship
   (`inlined-secret-entries`), an emitted string contains a template form
