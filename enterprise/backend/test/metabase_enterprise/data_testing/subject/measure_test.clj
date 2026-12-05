@@ -122,6 +122,20 @@
           (is (= ::data-testing.errors/uncompilable-subject error-type))
           (is (re-find #"^The query under test could not be compiled to SQL: " (str message)) message))))))
 
+(deftest saveable-measure-refuses-an-unsaveable-definition-test
+  (mt/test-driver :postgres
+    (testing "control: a definition of a plain count is accepted"
+      (let [measure {:name "Count" :table_id (mt/id :orders) :definition (lib/aggregate (orders-query) (lib/count))}]
+        (is (= measure (data-testing.test-util/saveable-measure measure)))))
+    (testing "a definition with a filter is refused, as no user could save it"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No user could save this Measure definition"
+                            (data-testing.test-util/saveable-measure
+                             {:name       "Filtered"
+                              :table_id   (mt/id :orders)
+                              :definition (-> (orders-query)
+                                              (lib/filter (lib/> (orders-total) 0))
+                                              (lib/aggregate (lib/count)))}))))))
+
 (deftest measure-on-a-database-without-testing-is-refused-test
   (mt/test-driver :postgres
     (mt/with-temp [:model/Measure {measure-id :id} (orders-measure "Revenue" (lib/count))]
