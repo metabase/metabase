@@ -437,6 +437,7 @@
     :model/OAuthRefreshToken
     :model/OsiAiContext
     :model/ParameterCard
+    :model/PermissionPreviewSession
     :model/Permissions
     :model/PermissionsRevision
     :model/PersistedInfo

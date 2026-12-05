@@ -5992,3 +5992,26 @@
           (is (thrown? Exception (t2/count :metabot_prompt_snapshot)))
           (is (not (contains? (message) :system_prompt_hash)))
           (is (true? (:finished (message)))))))))
+
+(deftest usage-analytics-blanks-stand-in-email-test
+  (impl/test-migrations ["lgpyhk"] [migrate!]
+    (let [user!  (fn [user-type]
+                   (t2/insert-returning-pk! :core_user {:first_name    "Usage"
+                                                        :last_name     "Analytics"
+                                                        :email         (str (mt/random-name) "@test.com")
+                                                        :type          user-type
+                                                        :entity_id     (u/generate-nano-id)
+                                                        :date_joined   [:now]
+                                                        :password      "password"
+                                                        :password_salt "salt"}))
+          person   (user! "personal")
+          api-key  (user! "api-key")
+          stand-in (user! "permission-preview")
+          email    (fn [user-id] (t2/select-one-fn :email :v_users :user_id user-id))]
+      (testing "before, v_users shows a stand-in's email"
+        (is (some? (email stand-in))))
+      (migrate!)
+      (testing "a stand-in's email is blank, as an API key user's is, and a person's shows"
+        (is (nil? (email stand-in)))
+        (is (nil? (email api-key)))
+        (is (= (t2/select-one-fn :email :core_user :id person) (email person)))))))

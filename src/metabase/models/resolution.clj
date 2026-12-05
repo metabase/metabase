@@ -118,6 +118,7 @@
     :model/NotificationRecipient             metabase.notification.models
     :model/NotificationSubscription          metabase.notification.models
     :model/ParameterCard                     metabase.queries.models.parameter-card
+    :model/PermissionPreviewSession          metabase.session.models.permission-preview-session
     :model/Permissions                       metabase.permissions.models.permissions
     :model/PermissionsGroup                  metabase.permissions.models.permissions-group
     :model/PermissionsGroupMembership        metabase.permissions.models.permissions-group-membership

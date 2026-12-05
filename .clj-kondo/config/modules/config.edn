@@ -2973,7 +2973,7 @@
            users
            util
            util.config}
-   :model-imports #{:model/ApiKey :model/PermissionsGroupMembership :model/User}}
+   :model-imports #{:model/ApiKey :model/User}}
 
   session
   {:team "Security"
@@ -3003,7 +3003,10 @@
            util
            util.config}
    :model-exports #{:model/Session}
-   :model-imports #{:model/AuthIdentity :model/User}}
+   :model-imports #{:model/AuthIdentity
+                    :model/PermissionsGroup
+                    :model/PermissionsGroupMembership
+                    :model/User}}
 
   session.login-history
   {:team "Security"
@@ -4719,17 +4722,34 @@
    :api #{metabase-enterprise.permission-debug.api}
    :uses #{api
            app-db
+           audit-app
+           collections
            lib
            lib.schema
            models
            permissions
            query-processor
            request
+           session
+           settings
+           users
+           users.schema
            util}
    :model-imports #{:model/Card
+                    :model/Collection
+                    :model/ConnectionImpersonation
+                    :model/Dashboard
+                    :model/DashboardCard
+                    :model/DashboardCardSeries
                     :model/Database
+                    :model/DatabaseRouter
+                    :model/Field
+                    :model/Permissions
                     :model/PermissionsGroup
+                    :model/PermissionsGroupMembership
+                    :model/Sandbox
                     :model/Table
+                    :model/Tenant
                     :model/User}}
 
   enterprise/permissions.impersonation
