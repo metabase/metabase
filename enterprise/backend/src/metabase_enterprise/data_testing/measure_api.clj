@@ -127,9 +127,10 @@
 
   A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started
   and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was
-  refused and nothing ran. A refusal carries the `:error-code` naming which refusal it was, including the 403 for a
-  user whose connection to the database is impersonated, except a missing test (404), missing read, run or native query
-  permission (403), or missing feature (402), which carries none.
+  refused and nothing ran. A refusal carries the `:error-code` naming which refusal it was, including the two 403s: the
+  one for a user whose connection to the database is impersonated, and `measure-test.unreadable-fixture`, for an input
+  that names a test fixture when the user may not read test fixtures. A missing test (404), missing read, run or
+  native query permission (403), or missing feature (402) carries none.
 
   A run of a test whose measure is archived is refused. A run of a test of a measure whose definition names no table,
   names a table that no longer exists, or has other than one aggregation is refused as one whose query cannot be

@@ -131,7 +131,8 @@
                          :creator_id serialization/user-transform
                          :now        data-testing.models/now-transform}
    :storage-paths       data-testing.serialization/measure-test-storage-paths
-   :import-dependencies data-testing.serialization/measure-test-import-dependencies})
+   :import-dependencies data-testing.serialization/measure-test-import-dependencies
+   :export-dependencies data-testing.serialization/saved-test-export-dependencies})
 
 (defmethod remote-sync/spec :model/MeasureTest
   [_model]
