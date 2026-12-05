@@ -1,9 +1,11 @@
-/* eslint-disable @typescript-eslint/no-unsafe-argument, @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access -- FIXME: any-typed values */
+import type { ThunkDispatch, UnknownAction } from "@reduxjs/toolkit";
 import _ from "underscore";
 
+import { metabotApi } from "metabase/metabot/api";
 import { createThunkAction } from "metabase/redux";
-import type { Dispatch } from "metabase/redux/store";
+import type { Dispatch, State } from "metabase/redux/store";
 import type { Action, Location } from "metabase/router";
+import { isObject, isQuestionCard } from "metabase-types/guards";
 
 import { resetUIControls } from "../store/actions";
 import {
@@ -25,16 +27,20 @@ import { zoomInRow } from "./zoom";
 export const POP_STATE = "metabase/qb/POP_STATE";
 export const popState = createThunkAction(
   POP_STATE,
-  (location: Location) => async (dispatch, getState) => {
+  (location: Location<unknown>) => async (dispatch, getState) => {
     dispatch(cancelQuery());
 
+    const state = isObject(location.state) ? location.state : {};
+    const objectId =
+      typeof state.objectId === "number" || typeof state.objectId === "string"
+        ? state.objectId
+        : undefined;
     const zoomedObjectId = getZoomedObjectId(getState());
     if (zoomedObjectId) {
       // The POP has already committed, so `location` is the entry we navigated
       // to; its state/search hold the object we were previously zoomed into.
       const previouslyZoomedObjectId =
-        location.state?.objectId ||
-        new URLSearchParams(location.search).get("objectId");
+        objectId || new URLSearchParams(location.search).get("objectId");
 
       if (
         previouslyZoomedObjectId &&
@@ -47,10 +53,16 @@ export const popState = createThunkAction(
       return;
     }
 
-    const card = getCard(getState());
-    if (location.state && location.state.card) {
-      if (!_.isEqual(card, location.state.card)) {
-        const isEmptyQuery = !location.state.card.dataset_query.database;
+    if (isQuestionCard(state.card)) {
+      const historyState = {
+        card: state.card,
+        cardId: typeof state.cardId === "number" ? state.cardId : undefined,
+        visitId: typeof state.visitId === "string" ? state.visitId : undefined,
+        objectId,
+      };
+      const card = getCard(getState());
+      if (!_.isEqual(card, historyState.card)) {
+        const isEmptyQuery = !historyState.card.dataset_query.database;
 
         if (isEmptyQuery) {
           // We are being navigated back to empty notebook editor without data source selected.
@@ -58,12 +70,23 @@ export const popState = createThunkAction(
           // Do not run the question as the query without data source is invalid.
           await dispatch(initializeQB(location, {}));
         } else {
+          const previousVisitId = getState().qb.currentState?.visitId;
+
           await dispatch(
-            setCardAndRun(location.state.card, { shouldUpdateUrl: false }),
+            setCardAndRun(historyState.card, { shouldUpdateUrl: false }),
           );
-          await dispatch(setCurrentState(location.state));
-          await dispatch(resetUIControls());
+          await dispatch(setCurrentState(historyState));
+
+          const isSameVisit =
+            previousVisitId !== undefined &&
+            previousVisitId === historyState.visitId;
+          const isArchived = getCard(getState())?.archived;
+          await dispatch(
+            resetUIControls({ keepSummarySidebar: isSameVisit && !isArchived }),
+          );
         }
+      } else {
+        await dispatch(setCurrentState(historyState));
       }
     }
 
@@ -86,8 +109,8 @@ export const popState = createThunkAction(
       );
     }
 
-    if (location.state?.objectId) {
-      await dispatch(zoomInRow({ objectId: location.state.objectId }));
+    if (objectId) {
+      await dispatch(zoomInRow({ objectId }));
     }
   },
 );
@@ -119,6 +142,7 @@ export const locationChanged =
         getURL(nextLocation, { includeMode: true }) !==
         getURL(location, { includeMode: true });
       if (navigationType === "POP") {
+        dispatch(cancelSummaryFormulaRequests());
         if (urlChanged) {
           // the browser forward/back button was pressed
           dispatch(popState(nextLocation));
@@ -140,3 +164,9 @@ export const locationChanged =
       }
     }
   };
+
+const cancelSummaryFormulaRequests =
+  () => (dispatch: ThunkDispatch<State, unknown, UnknownAction>) =>
+    dispatch(metabotApi.util.getRunningMutationsThunk())
+      .filter(({ arg }) => arg.endpointName === "generateCustomExpression")
+      .forEach((request) => request.abort());

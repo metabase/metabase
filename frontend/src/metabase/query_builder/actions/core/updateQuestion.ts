@@ -225,7 +225,12 @@ export const setArchivedQuestion = createThunkAction(
       );
 
       if (archived) {
-        dispatch(setUIControls({ isNativeEditorOpen: false }));
+        dispatch(
+          setUIControls({
+            isNativeEditorOpen: false,
+            isShowingSummarySidebar: false,
+          }),
+        );
       }
     };
   },
