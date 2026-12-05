@@ -488,7 +488,8 @@
            :qp.pivot/num-remapped-cols        num-remapped-cols
            :qp.pivot/num-unremapped-breakouts num-unremapped-breakouts
            :qp.pivot/num-remapped-breakouts   num-remapped-breakouts
-           :qp.pivot/remapped-indexes         remap)))
+           :qp.pivot/remapped-indexes         remap
+           :qp.pivot/internal-remap-indexes   (qp.add-remaps/internally-remapped-indexes remapped-query remapped-cols))))
 
 (defn- pivot-query-max-rows
   "Calculate the per-sub-query row limit for the multi-query pivot path:
