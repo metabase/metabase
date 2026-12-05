@@ -181,8 +181,6 @@
     "metabase_enterprise.dependencies.task.remote_sync_object.RefreshRemoteSyncObjects"
     "metabase_enterprise.dependencies.task.remote_sync_object.UpdateRemoteSyncObjects"
     "metabase_enterprise.dependencies.task.result_metadata.UpdateResultMetadata"
-    "metabase_enterprise.dependencies.task.status_sweep.DeleteOrphanedDependencyStatuses"
-    "metabase_enterprise.dependencies.task.status_sweep.InsertMissingDependencyStatuses"
     "metabase_enterprise.entity_retrieval.task.sync.OsiAiContextSync"
     "metabase_enterprise.impersonation.task.query_cache_cleanup.ImpersonationQueryCacheCleanup"
     "metabase_enterprise.mcp.task.mcp_usage_trimmer.McpUsageTrimmer"

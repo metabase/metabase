@@ -151,30 +151,43 @@
     (lib/query mp (lib.metadata/table mp (mt/id :venues)))))
 
 (deftest ^:synchronized runners-on-different-nodes-claim-the-same-entity-test
-  (testing "two runners on nodes that share the app DB but no JVM lock both take the same pending status, and both
-           compute the entity without failing"
+  (testing "two runners on nodes that share the app DB but no JVM lock both read an entity without a status before
+           either inserts one, and both claim it without failing"
     (mt/with-premium-features #{:dependencies}
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (venues-query)}]
         (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
-          (dependencies.db/insert-stale-statuses! :model/DependencyStatus {:card #{card-id}})
-          (let [pending-statuses (mt/original-fn #'dependencies.db/pending-statuses)
-                both-read        (CountDownLatch. 2)
-                read-together    (fn [entity-type & args]
-                                   (let [statuses (filterv #(and (= :card entity-type) (= card-id (:entity_id %)))
-                                                           (apply pending-statuses entity-type args))]
-                                     (when (and (seq statuses) (pos? (.getCount both-read)))
-                                       (.countDown both-read)
-                                       (.await both-read 30 TimeUnit/SECONDS))
-                                     statuses))
-                run-in-place!    #(try
-                                    (task.util/run-batch-in-place! @#'task.dependency/job {})
-                                    (catch Throwable e e))]
-            (mt/with-dynamic-fn-redefs [task.util/batch-lock             (fn [_job] (ReentrantLock. true))
-                                        dependencies.db/pending-statuses read-together]
+          (let [pending-statuses   (mt/original-fn #'dependencies.db/pending-statuses)
+                ids-without-status (mt/original-fn #'dependencies.db/entity-ids-without-status)
+                both-read          (CountDownLatch. 2)
+                arrivals           (atom 0)
+                has-status?        #(t2/exists? :model/DependencyStatus :entity_type "card" :entity_id card-id)
+                card?              (fn [entity-type id] (and (= :card entity-type) (= card-id id)))
+                read-pending       (fn [status-model entity-type & args]
+                                     (filterv #(card? entity-type (:entity_id %))
+                                              (apply pending-statuses status-model entity-type args)))
+                read-together      (fn [status-model entity-type & args]
+                                     ;; only this test's card, so each runner reads it as missing
+                                     (let [ids (filterv #(card? entity-type %)
+                                                        (apply ids-without-status status-model entity-type args))]
+                                       (when (and (seq ids) (pos? (.getCount both-read)))
+                                         (.countDown both-read)
+                                         (.await both-read 30 TimeUnit/SECONDS)
+                                         ;; the second runner to get here inserts only once the first one's status
+                                         ;; exists, so its insert always meets it
+                                         (when (= 2 (swap! arrivals inc))
+                                           (u/poll {:thunk has-status? :done? true? :timeout-ms 30000 :interval-ms 5})))
+                                       ids))
+                run-in-place!      #(try
+                                      (task.util/run-batch-in-place! @#'task.dependency/job {})
+                                      (catch Throwable e e))]
+            (mt/with-dynamic-fn-redefs [;; each node has a lock of its own
+                                        task.util/batch-lock                       (fn [_job] (ReentrantLock. true))
+                                        dependencies.db/pending-statuses           read-pending
+                                        dependencies.db/entity-ids-without-status  read-together]
               (let [runs (doall (repeatedly 2 #(future (run-in-place!))))]
                 (is (= [:worked :worked] (map #(deref % 60000 ::timed-out) runs))
                     "both runners take the card without failing or hanging")
-                (is (= 0 (.getCount both-read)) "both runners read the card's status before either cleared it"))
+                (is (= 0 (.getCount both-read)) "both runners read the card before either inserted its status"))
               (testing "later batches compute the card until its count is clear"
                 (is (= :drained (task.util/drain! [run-in-place!])))))
             (is (= [{:stale 0 :fail_count 0}]

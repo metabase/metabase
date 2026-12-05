@@ -8,7 +8,6 @@
    [metabase-enterprise.dependencies.remote-sync-object :as deps.remote-sync-object]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
    [metabase-enterprise.dependencies.task.remote-sync-object :as task.remote-sync-object]
-   [metabase-enterprise.dependencies.task.status-sweep :as task.status-sweep]
    [metabase-enterprise.dependencies.task.util :as task.util]
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
@@ -31,12 +30,10 @@
 (use-fixtures :once (fixtures/initialize :db))
 
 (defn- stored-yaml!
-  "The YAML the RemoteSyncObject of the row of `model` with `id` holds after the jobs drain, once the hourly task gave
-  the rows created without an event their RemoteSyncObjects."
+  "The YAML the RemoteSyncObject of the row of `model` with `id` holds after the jobs drain."
   [model id]
-  (task.status-sweep/insert-missing-statuses!)
   (task.remote-sync-object/drain!)
-  (t2/select-one-fn :yaml :model/RemoteSyncObject :entity_type model :entity_id id))
+  (t2/select-one-fn :yaml :model/RemoteSyncObject :entity_type (name model) :entity_id id))
 
 (deftest writes-reach-stored-yaml-test
   (mt/with-premium-features #{:remote-sync}
@@ -96,12 +93,12 @@
                    :model/Collection unsynced {:name "Unsynced" :location "/"}
                    :model/Card       question {:name "Question" :collection_id (:id synced)}
                    :model/Card       other    {:name "Other" :collection_id (:id unsynced)}]
-      (t2/delete! :model/RemoteSyncObject :entity_type :model/Card :entity_id [:in [(:id question) (:id other)]])
+      (t2/delete! :model/RemoteSyncObject :entity_type "Card" :entity_id [:in [(:id question) (:id other)]])
       (card/update-cards! [{:id (:id question) :name "Renamed question"}
                            {:id (:id other) :name "Renamed other"}])
       (is (=? {:stale pos-int? :yaml nil}
-              (t2/select-one :model/RemoteSyncObject :entity_type :model/Card :entity_id (:id question))))
-      (is (not (t2/exists? :model/RemoteSyncObject :entity_type :model/Card :entity_id (:id other)))))))
+              (t2/select-one :model/RemoteSyncObject :entity_type "Card" :entity_id (:id question))))
+      (is (not (t2/exists? :model/RemoteSyncObject :entity_type "Card" :entity_id (:id other)))))))
 
 (deftest pinning-card-marks-dashboards-it-shifts-test
   (mt/with-premium-features #{:remote-sync}
@@ -125,7 +122,6 @@
                                                               :type                 :category
                                                               :values_source_type   :card
                                                               :values_source_config {:card_id (:id source)}}]}]
-      (task.status-sweep/insert-missing-statuses!)
       (task.util/drain! [#(task.dependency/run-batch-in-place! {})])
       (is (str/includes? (stored-yaml! :model/Dashboard (:id dashboard)) (:entity_id source)))
       (card/delete-cards! [(:id source)])
@@ -152,22 +148,6 @@
           (finally
             (card/delete-cards! [(:id question)])))))))
 
-(deftest export-batch-deletes-objects-of-rows-it-does-not-export-test
-  (mt/with-premium-features #{:remote-sync}
-    (mt/with-model-cleanup [:model/RemoteSyncObject]
-      (mt/with-temp [:model/Collection synced   {:name "Synced" :is_remote_synced true :location "/"}
-                     :model/Card       question {:name "Question" :collection_id (:id synced)}
-                     :model/Card       unsynced {:name "Unsynced"}]
-        (let [ids [(:id question) (:id unsynced) 999999]]
-          (models.remote-sync-object/insert-remote-sync-objects! :model/Card (set ids))
-          (models.remote-sync-object/insert-remote-sync-objects! :model/NotExported #{1})
-          (deps.remote-sync-object/export-remote-sync-objects! 100)
-          (testing "a batch keeps the object of the synced row and deletes those of the unsynced and deleted rows"
-            (is (= #{(:id question)}
-                   (t2/select-fn-set :entity_id :model/RemoteSyncObject :entity_type :model/Card :entity_id [:in ids]))))
-          (testing "a batch deletes the objects of a model that remote sync does not export"
-            (is (not (t2/exists? :model/RemoteSyncObject :entity_type :model/NotExported)))))))))
-
 (deftest drain-stops-at-time-limit-test
   (with-redefs-fn {#'task.util/drain-millis 50}
     (fn []
@@ -188,7 +168,7 @@
                                       (store! model id->columns id->stale))]
           (task.remote-sync-object/drain!)))
       (is (=? {:terminal true :stale pos-int?}
-              (t2/select-one :model/RemoteSyncObject :entity_type :model/Card :entity_id (:id refused))))
+              (t2/select-one :model/RemoteSyncObject :entity_type "Card" :entity_id (:id refused))))
       (is (str/includes? (stored-yaml! :model/Card (:id stored)) "Stored again")))))
 
 (deftest remote-sync-object-store-batches-bound-size-test
@@ -208,17 +188,17 @@
                    :model/RemoteSyncWorktree {worktree :id} {:branch "other" :is_default false :creator_id (mt/user->id :rasta)}]
       (let [stale (fn [worktree-id]
                     (mdb/with-worktree-scope worktree-id
-                      (t2/select-one-fn :stale :model/RemoteSyncObject :entity_type :model/Card :entity_id 999999)))]
+                      (t2/select-one-fn :stale :model/RemoteSyncObject :entity_type "Card" :entity_id 999999)))]
         (try
           (doseq [worktree-id [1 worktree]]
             (mdb/with-worktree-scope worktree-id
-              (t2/insert! :model/RemoteSyncObject {:entity_type :model/Card :entity_id 999999 :stale 0 :yaml "name: x"
+              (t2/insert! :model/RemoteSyncObject {:entity_type "Card" :entity_id 999999 :stale 0 :yaml "name: x"
                                                    :blob_id "0" :version "x"})))
           (database/update-databases! [{:id (:id database) :name "After"}])
           (is (= [1 1] (mapv stale [1 worktree])))
           (finally
             (mdb/with-all-worktrees-scope
-              (t2/delete! :model/RemoteSyncObject :entity_type :model/Card :entity_id 999999))))))))
+              (t2/delete! :model/RemoteSyncObject :entity_type "Card" :entity_id 999999))))))))
 
 (deftest write-during-export-keeps-row-stale-test
   (mt/with-premium-features #{:remote-sync}
@@ -234,7 +214,7 @@
                                         rows))]
           (deps.remote-sync-object/export-remote-sync-objects! 100)))
       (testing "export that a write overtakes keeps the row stale, so the next export stores the write"
-        (is (pos? (t2/select-one-fn :stale :model/RemoteSyncObject :entity_type :model/Card :entity_id (:id question))))
+        (is (pos? (t2/select-one-fn :stale :model/RemoteSyncObject :entity_type "Card" :entity_id (:id question))))
         (is (str/includes? (stored-yaml! :model/Card (:id question)) "name: Second"))))))
 
 (deftest failing-export-gives-up-until-write-test
@@ -244,7 +224,7 @@
       (task.remote-sync-object/drain!)
       (card/update-cards! [{:id (:id question) :name "Renamed"}])
       (let [status #(t2/select-one [:model/RemoteSyncObject :fail_count :terminal]
-                                   :entity_type :model/Card :entity_id (:id question))]
+                                   :entity_type "Card" :entity_id (:id question))]
         (mt/with-dynamic-fn-redefs [serialization/export-batch (fn [_model rows] (mapv (fn [_] (ex-info "boom" {})) rows))]
           (dotimes [_ 5] (deps.remote-sync-object/export-remote-sync-objects! 100))
           (testing "export that keeps failing is given up"
@@ -261,7 +241,7 @@
       (with-redefs [env/env (assoc env/env :mb-dependency-remote-sync-object-batch-size "0")]
         (task.remote-sync-object/drain!)
         (testing "row the disabled job did not export is exported in place"
-          (is (nil? (t2/select-one :model/RemoteSyncObject :entity_type :model/Card :entity_id (:id question))))
+          (is (nil? (t2/select-one :model/RemoteSyncObject :entity_type "Card" :entity_id (:id question))))
           (is (str/includes? (some #(when (= (:id question) (:id (:row %))) (:yaml %))
                                    (deps.remote-sync-object/remote-sync-objects :model/Card []))
                              "name: Question")))))))

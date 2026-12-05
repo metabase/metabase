@@ -16,7 +16,6 @@
    [metabase.task-history.core :as task-history]
    [metabase.task.core :as task]
    [metabase.tracing.core :as tracing]
-   [metabase.util.cron :as u.cron]
    [metabase.util.log :as log]
    [metabase.view-log.core :as view-log.core]
    [metabase.view-log.models.view-log :as view-log]
@@ -90,6 +89,13 @@
 
 (def ^:private truncate-audit-tables-job-key "metabase.task.truncate-audit-tables.job")
 (def ^:private truncate-audit-tables-trigger-key "metabase.task.truncate-audit-tables.trigger")
+(defn- truncate-audit-tables-cron
+  "Run every 12 hours, at a random hour/minute offset to spread load across instances."
+  []
+  (let [hour   (rand-int 12)
+        minute (rand-int 60)]
+    (format "0 %d %d,%d * * ? *" minute hour (+ hour 12))))
+
 (defmethod task/init! ::TruncateAuditTables [_]
   (let [job     (jobs/build
                  (jobs/of-type TruncateAuditTables)
@@ -99,6 +105,6 @@
                  (triggers/start-now)
                  (triggers/with-schedule
                   (cron/schedule
-                   (cron/cron-schedule (u.cron/randomized-cron-string 12))
+                   (cron/cron-schedule (truncate-audit-tables-cron))
                    (cron/with-misfire-handling-instruction-do-nothing))))]
     (task/schedule-task! job trigger)))

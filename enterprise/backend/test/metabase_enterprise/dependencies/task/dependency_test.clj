@@ -13,7 +13,6 @@
    [metabase-enterprise.dependencies.models.dependency-status :as deps.dependency-status]
    [metabase-enterprise.dependencies.settings :as deps.settings]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
-   [metabase-enterprise.dependencies.task.status-sweep :as task.status-sweep]
    [metabase-enterprise.dependencies.task.util :as task.util]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase-enterprise.sandbox.models.sandbox :as sandbox]
@@ -58,17 +57,14 @@
   (deps.test/synchronously-run-dependency-job!))
 
 (defn- backfill-dependencies-single-trigger!
-  "Run one batch of the dependency job, after inserting the statuses of the entities created without an event, as the
-  hourly task does."
   []
   (mt/with-premium-features #{:dependencies}
-    (task.status-sweep/insert-missing-statuses!)
     (#'task.dependency/update-dependencies! {})))
 
-(defn- mark-pending!
-  "Count a write in the dependency status of an entity, so the dependency job computes its dependencies again."
+(defn- forget-status!
+  "Delete the dependency status of an entity, so the dependency job computes its dependencies again."
   [entity-type entity-id]
-  (dependencies.db/insert-stale-statuses! :model/DependencyStatus {entity-type #{entity-id}}))
+  (dependencies.db/delete-dependency-statuses! entity-type [entity-id]))
 
 (def ^:private pending? deps.test/dependency-pending?)
 
@@ -103,9 +99,9 @@
           (mt/with-temp [:model/Card {card1-id :id} {:dataset_query query}
                          :model/Card {card2-id :id} {:dataset_query query}
                          :model/Card {card3-id :id} {:dataset_query query}]
-            (mark-pending! :card card1-id)
-            (mark-pending! :card card2-id)
-            (mark-pending! :card card3-id)
+            (forget-status! :card card1-id)
+            (forget-status! :card card2-id)
+            (forget-status! :card card3-id)
             (let [pending-count (fn [] (count (filter #(pending? :card %) [card1-id card2-id card3-id])))]
               (is (= 3 (pending-count)))
               ;; first run, should process 2 cards
@@ -129,8 +125,8 @@
                                                                      :query (let [mp (lib-be/application-database-metadata-provider (mt/id))]
                                                                               (lib/query mp (lib.metadata/card mp card-id)))}
                                                             :target {:type "table" :name (mt/random-name)}}]
-          (mark-pending! :card card-id)
-          (mark-pending! :transform transform-id)
+          (forget-status! :card card-id)
+          (forget-status! :transform transform-id)
           (is (false? (t2/exists? :model/Dependency :from_entity_type :card      :from_entity_id card-id)))
           (is (false? (t2/exists? :model/Dependency :from_entity_type :transform :from_entity_id transform-id)))
           (backfill-dependencies-single-trigger!)
@@ -161,8 +157,8 @@
                                                                              :type :snippet
                                                                              :snippet-name "my_snippet"
                                                                              :snippet-id snippet-id}}}}}]
-          (mark-pending! :card card-id)
-          (mark-pending! :snippet snippet-id)
+          (forget-status! :card card-id)
+          (forget-status! :snippet snippet-id)
           (is (false? (t2/exists? :model/Dependency
                                   :from_entity_type :card :from_entity_id card-id
                                   :to_entity_type :snippet :to_entity_id snippet-id)))
@@ -186,8 +182,8 @@
                                                                                                       :type         :snippet
                                                                                                       :snippet-name "inner_snip"
                                                                                                       :snippet-id   inner-id}}}]
-        (mark-pending! :snippet inner-id)
-        (mark-pending! :snippet outer-id)
+        (forget-status! :snippet inner-id)
+        (forget-status! :snippet outer-id)
         (is (false? (t2/exists? :model/Dependency
                                 :from_entity_type :snippet :from_entity_id outer-id
                                 :to_entity_type :snippet :to_entity_id inner-id)))
@@ -210,8 +206,8 @@
                                                                                                     :display-name (str "#" card-id)
                                                                                                     :type         :card
                                                                                                     :card-id      card-id}}}]
-        (mark-pending! :card card-id)
-        (mark-pending! :snippet snippet-id)
+        (forget-status! :card card-id)
+        (forget-status! :snippet snippet-id)
         (is (false? (t2/exists? :model/Dependency
                                 :from_entity_type :snippet :from_entity_id snippet-id
                                 :to_entity_type :card :to_entity_id card-id)))
@@ -227,7 +223,7 @@
     (with-redefs [env/env (assoc env/env :mb-dependency-backfill-batch-size "1")]
       (mt/with-premium-features #{}
         (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query orders)}]
-          (mark-pending! :card card-id)
+          (forget-status! :card card-id)
           (is (false? (t2/exists? :model/Dependency :from_entity_type :card :from_entity_id card-id
                                   :to_entity_type :table :to_entity_id (mt/id :orders))))
           ;; First run
@@ -261,8 +257,8 @@
             (mt/with-premium-features #{}
               (mt/with-temp [:model/Card {card1-id :id} card-data
                              :model/Card {card2-id :id} card-data]
-                (mark-pending! :card card1-id)
-                (mark-pending! :card card2-id)
+                (forget-status! :card card1-id)
+                (forget-status! :card card2-id)
                 (let [both-processed? #(every? (partial processed? :card) [card1-id card2-id])]
                   (is (not (both-processed?)))
                   (mt/with-premium-features #{:dependencies}
@@ -307,7 +303,7 @@
     (backfill-all-existing-entities!)
     (mt/with-premium-features #{}
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query orders)}]
-        (mark-pending! :card card-id)
+        (forget-status! :card card-id)
         (with-redefs [env/env (assoc env/env
                                      :mb-dependency-backfill-delay-minutes "0"
                                      :mb-dependency-backfill-variance-minutes "0")
@@ -323,8 +319,8 @@
     (mt/with-premium-features #{}
       (mt/with-temp [:model/Card {good-card-id :id} {:dataset_query (mt/mbql-query orders)}
                      :model/Card {bad-card-id :id} {:dataset_query (mt/mbql-query products)}]
-        (mark-pending! :card good-card-id)
-        (mark-pending! :card bad-card-id)
+        (forget-status! :card good-card-id)
+        (forget-status! :card bad-card-id)
         (let [original-calculate-deps deps.calculation/calculate-deps]
           (with-redefs [env/env (assoc env/env
                                        :mb-dependency-backfill-delay-minutes "0"
@@ -345,14 +341,14 @@
     (backfill-all-existing-entities!)
     (mt/with-premium-features #{}
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query orders)}]
-        (mark-pending! :card card-id)
+        (forget-status! :card card-id)
         (mt/with-dynamic-fn-redefs [deps.calculation/calculate-deps
                                     (fn [_ _] (throw (ex-info "Simulated computation error" {:card-id card-id})))]
           (dotimes [_ (deps.settings/dependency-max-failures)]
             (backfill-dependencies-single-trigger!)))
         (is (not (pending? :card card-id)))
         (is (empty? (t2/select :model/Dependency :from_entity_type :card :from_entity_id card-id)))
-        (mark-pending! :card card-id)
+        (forget-status! :card card-id)
         (backfill-dependencies-single-trigger!)
         (assert-processed :card card-id)))))
 
@@ -361,7 +357,7 @@
     (backfill-all-existing-entities!)
     (mt/with-premium-features #{:dependencies :audit-app}
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query orders)}]
-        (mark-pending! :card card-id)
+        (forget-status! :card card-id)
         (let [revision-count-before (t2/count :model/Revision :model "Card" :model_id card-id)
               deps-before (t2/count :model/Dependency :from_entity_type :card :from_entity_id card-id)]
           (is (= 0 revision-count-before))
@@ -381,9 +377,9 @@
         (mt/with-temp [:model/Card {card1-id :id} {:dataset_query query}
                        :model/Card {card2-id :id} {:dataset_query query}
                        :model/Card {card3-id :id} {:dataset_query query}]
-          (mark-pending! :card card1-id)
-          (mark-pending! :card card2-id)
-          (mark-pending! :card card3-id)
+          (forget-status! :card card1-id)
+          (forget-status! :card card2-id)
+          (forget-status! :card card3-id)
           ;; token update triggers the async job, not synchronous processing
           (events/publish-event! :event/premium-token-update {})
           (is (every? #(pending? :card %) [card1-id card2-id card3-id]))
@@ -404,7 +400,7 @@
                         :to_entity_type :table :to_entity_id (mt/id :orders)))))))
 
 (deftest ^:synchronized backfill-no-status-row-test
-  (testing "an entity created without an event is processed once the hourly task gives it a status"
+  (testing "Entities with no dependency_status row yet get picked up and processed by the backfill"
     (backfill-all-existing-entities!)
     (mt/with-premium-features #{}
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query orders)}]
@@ -415,19 +411,18 @@
         (is (t2/exists? :model/Dependency :from_entity_type :card :from_entity_id card-id
                         :to_entity_type :table :to_entity_id (mt/id :orders)))))))
 
-(deftest ^:synchronized has-pending-entities?-counts-status-rows-test
+(deftest ^:synchronized has-pending-entities?-counts-no-status-row-test
   (testing "has-pending-entities? (backing /backfill-status) stays consistent with what the dependency job processes"
     (backfill-all-existing-entities!)
     (mt/with-premium-features #{}
+      ;; Clean slate: nothing left to process.
       (is (false? (deps.dependency-status/has-pending-entities?))
           "Expected no pending work after backfilling all existing entities")
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query orders)}]
-        (is (false? (deps.dependency-status/has-pending-entities?))
-            "Expected no pending work for a card created without an event, which has no status yet")
-        (mt/with-premium-features #{:dependencies}
-          (task.status-sweep/insert-missing-statuses!))
+        ;; A card with no status row is pending work, even though no DependencyStatus row exists.
+        (is (not (t2/exists? :model/DependencyStatus :entity_type :card :entity_id card-id)))
         (is (true? (deps.dependency-status/has-pending-entities?))
-            "Expected pending work once the hourly task gave the card a status")
+            "Expected pending work: a card with no status row still needs calculation")
         (backfill-dependencies-single-trigger!)
         (assert-processed :card card-id)
         (is (false? (deps.dependency-status/has-pending-entities?))
@@ -463,8 +458,8 @@
       (mt/with-premium-features #{}
         (mt/with-temp [:model/Card {card1-id :id} {:dataset_query (native-card "select id from orders")}
                        :model/Card {card2-id :id} {:dataset_query (native-card "select id from products")}]
-          (mark-pending! :card card1-id)
-          (mark-pending! :card card2-id)
+          (forget-status! :card card1-id)
+          (forget-status! :card card2-id)
           (mt/with-dynamic-fn-redefs [deps.calculation/calculate-deps
                                       (fn [entity-type entity]
                                         (when-let [mp (:lib/metadata (:dataset_query entity))]
@@ -484,7 +479,7 @@
     (backfill-all-existing-entities!)
     (mt/with-premium-features #{}
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query orders)}]
-        (mark-pending! :card card-id)
+        (forget-status! :card card-id)
         (mt/with-dynamic-fn-redefs [deps.calculation/calculate-deps (fn [& _] (throw (Error. "simulated fatal error")))]
           (dotimes [run (deps.settings/dependency-max-failures)]
             (testing (str "run " (inc run) ": the Error propagates instead of being swallowed")
@@ -502,7 +497,7 @@
     (mt/with-premium-features #{}
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query orders)}]
         (is (not (t2/exists? :model/DependencyStatus :entity_type :card :entity_id card-id))
-            "test setup: the card starts without a status, which the hourly task inserts")
+            "test setup: the card must have no status row, which is what makes it eligible")
         (mt/with-dynamic-fn-redefs [deps.calculation/calculate-deps (fn [& _] (throw (ex-info "boom" {})))]
           (backfill-dependencies-single-trigger!)
           (is (pending? :card card-id))
@@ -1212,20 +1207,6 @@
          (is (= {:dependencies #{}, :statuses #{}}
                 (action-dependency-rows [implicit-id query-id]))))))))
 
-(deftest ^:synchronized deleted-entity-removed-by-batch-test
-  (testing "a batch of the dependency job deletes the pending status and the dependencies of a card deleted without
-           an event"
-    (backfill-all-existing-entities!)
-    (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
-      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query orders)}]
-        (backfill-dependencies-single-trigger!)
-        (is (t2/exists? :model/Dependency :from_entity_type "card" :from_entity_id card-id))
-        (mark-pending! :card card-id)
-        (t2/delete! :model/Card :id card-id)
-        (backfill-dependencies-single-trigger!)
-        (is (not (t2/exists? :model/DependencyStatus :entity_type "card" :entity_id card-id)))
-        (is (not (t2/exists? :model/Dependency :from_entity_type "card" :from_entity_id card-id)))))))
-
 (deftest database-delete-removes-dependency-rows-of-its-models-actions-test
   (deps.test/run-with-dependencies-setup!
    (fn [_mp]
@@ -1245,9 +1226,9 @@
            (testing "the actions of the database's model have status rows"
              (is (= #{implicit-id query-id}
                     (:statuses (action-dependency-rows [implicit-id query-id])))))
-           (testing "the daily task removes the dependency rows of the actions of a deleted database's models"
+           (testing "deleting the database removes the dependency rows of the actions of its models"
              (t2/delete! :model/Database :id db-id)
-             (task.status-sweep/delete-orphaned-statuses!)
+             (deps.test/synchronously-run-dependency-job!)
              (is (= {:dependencies #{}, :statuses #{}}
                     (action-dependency-rows [implicit-id query-id]))))
            (is (some? table-id))))))))
@@ -1454,7 +1435,6 @@
                                  :model/Card
                                  (for [_ (range n)]
                                    (merge (mt/with-temp-defaults :model/Card) {:dataset_query query})))]
-                        (dependencies.db/insert-stale-statuses! :model/DependencyStatus {:card (set ids)})
                         (try
                           {:count (events.tu/real-statement-count! #(#'task.dependency/update-entity-batch! :card 100 {}))
                            :edges (t2/count :model/Dependency :from_entity_type "card" :from_entity_id [:in ids]
@@ -1483,7 +1463,7 @@
                                        (lib/query mp (lib.metadata/table mp (mt/id table)))))
             ids            (into source-ids (card-ids (map deps.test/card-query source-ids)))
             run!           (fn [opts]
-                             (dependencies.db/insert-stale-statuses! :model/DependencyStatus {:card (set ids)})
+                             (dependencies.db/delete-dependency-statuses! :card ids)
                              (t2/delete! :model/Dependency :from_entity_type "card" :from_entity_id [:in ids])
                              (let [threads (atom #{})]
                                (mt/with-dynamic-fn-redefs [deps.calculation/calculate-deps

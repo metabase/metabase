@@ -1,17 +1,13 @@
 (ns metabase-enterprise.dependencies.task.util
-  "What the dependencies module's self-rescheduling jobs share: their scheduling, each job described by a map of its
+  "The scheduling the dependencies module's self-rescheduling jobs share, each job described by a map of its
   `:job-type`, `:job-key`, `:trigger-key` and `:job-name`, the getters of its `:batch-size`, `:delay-minutes` and
   `:variance-minutes` settings, and `:run-batch!`, which processes a batch with a `::dependencies.schema/job-opts` map
-  and returns how many seconds from now to run again, or nil to stop; the reading of the entities of a batch, one at a
-  time when reading them together fails; and the rethrowing of a failure while the app DB is unreachable."
+  and returns how many seconds from now to run again, or nil to stop."
   (:require
-   [clojure.set :as set]
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.triggers :as triggers]
    [com.climate.claypoole :as cp]
    [java-time.api :as t]
-   [metabase-enterprise.dependencies.db :as dependencies.db]
-   [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
    [metabase-enterprise.dependencies.settings :as deps.settings]
    [metabase.app-db.core :as mdb]
@@ -202,6 +198,41 @@
             ;; a call outliving the batch would overlap the next batch of its job
             (.awaitTermination ^ExecutorService pool Long/MAX_VALUE TimeUnit/NANOSECONDS)))))))
 
+(def ^:private sweep-batch-size
+  "The most ids that one read of [[sweep!]] returns."
+  1000)
+
+(mu/defn- sweep! :- ms/IntGreaterThanOrEqualToZero
+  "Call `write!` with each batch of ids that `read` returns given the largest id of the batch before, 0 at first, and
+  [[sweep-batch-size]], until `read` returns none, returning how many ids there were."
+  [read   :- [:fn {:error/message "a function"} ifn?]
+   write! :- [:fn {:error/message "a function"} ifn?]]
+  (loop [after-id 0
+         total    0]
+    (let [ids (read after-id sweep-batch-size)]
+      (if (seq ids)
+        (do (write! ids)
+            (recur (long (apply max ids)) (+ total (count ids))))
+        total))))
+
+(mu/defn take-pending! :- [:map {:closed true}
+                           [:statuses [:sequential ::dependencies.schema/pending-status]]
+                           [:removed  ms/IntGreaterThanOrEqualToZero]]
+  "Up to `batch-size` statuses that a job is to process, those counting a write first and the outdated ones last, and,
+  when the ones counting a write are fewer than `batch-size`, first delete the statuses of every deleted entity and give
+  every entity that `missing` returns a status counting a write, so that the job processes it with them, returning the
+  statuses and how many deleted entities it removed."
+  [{:keys [written outdated deleted delete! missing insert!]} :- ::dependencies.schema/status-access
+   batch-size                                               :- ms/PositiveInt]
+  (let [taken (written batch-size)]
+    (if (= (count taken) batch-size)
+      {:statuses taken :removed 0}
+      (let [removed (sweep! deleted delete!)
+            taken   (if (pos? (sweep! missing insert!)) (written batch-size) taken)]
+        {:statuses (into taken (when (< (count taken) batch-size)
+                                 (outdated (- batch-size (count taken)))))
+         :removed  removed}))))
+
 (mu/defn trigger-run! :- :any
   "Schedule a run of `job` a second from now, unless a batch size that isn't positive disables it."
   [{:keys [batch-size] :as job} :- Job]
@@ -215,40 +246,3 @@
   (if (pos? (batch-size))
     (schedule-run! (task/scheduler) job (rand-int (.toSeconds (t/duration (variance-minutes) :minutes))))
     (log/info "The batch size of job" job-name "is not positive; the job is disabled")))
-
-(mu/defn throw-unless-app-db-reachable! :- :nil
-  "Rethrow `e` while the app DB is unreachable, so that the failure counts against no entity."
-  [e :- (ms/InstanceOfClass Throwable)]
-  (when-not (dependencies.db/app-db-reachable?)
-    (throw e)))
-
-(mu/defn readable-entities :- [:sequential [:map [:id ::deps.dependency-types/entity-id]]]
-  "The entities that `read-entities` returns for `ids`, read one id at a time when reading them together fails, calling
-  `on-unreadable` with the id and exception of each id whose read fails, calling `on-missing` with the set of the other
-  ids that no entity was returned for, those of deleted entities, and rethrowing a failure while the app DB is
-  unreachable."
-  [read-entities :- [:fn {:error/message "a function"} ifn?]
-   ids           :- [:set ::deps.dependency-types/entity-id]
-   on-unreadable :- [:fn {:error/message "a function"} ifn?]
-   on-missing    :- [:fn {:error/message "a function"} ifn?]]
-  (let [unreadable (volatile! #{})
-        entities   (try
-                     (vec (read-entities ids))
-                     (catch Exception e
-                       (throw-unless-app-db-reachable! e)
-                       (log/warnf "Reading %s entities together failed, reading each on its own: %s"
-                                  (count ids) (ex-message e))
-                       (into []
-                             (mapcat (fn [id]
-                                       (try
-                                         (vec (read-entities #{id}))
-                                         (catch Exception e
-                                           (throw-unless-app-db-reachable! e)
-                                           (vswap! unreadable conj id)
-                                           (on-unreadable id e)
-                                           nil))))
-                             ids)))
-        missing    (set/difference ids (set (map :id entities)) @unreadable)]
-    (when (seq missing)
-      (on-missing missing))
-    entities))

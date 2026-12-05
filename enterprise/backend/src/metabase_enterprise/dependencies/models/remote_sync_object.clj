@@ -2,7 +2,6 @@
   "The RemoteSyncObject model: the YAML each row remote sync syncs serializes to, which the remote sync object job
   exports again once a write marks it stale."
   (:require
-   [clojure.set :as set]
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.config.core :as config]
@@ -34,15 +33,6 @@
     (not config/is-prod?) (str " " (u/now-epoch-ms))))
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
-
-(mu/defn pending-remote-sync-objects :- [:sequential [:map {:closed true}
-                                                      [:entity_type :keyword]
-                                                      [:entity_id   ms/PositiveInt]
-                                                      [:stale       ms/IntGreaterThanOrEqualToZero]]]
-  "Up to `batch-size` RemoteSyncObjects that count a write or were exported by another version, outdated ones last,
-  with the `stale` count the job clears afterwards."
-  [batch-size :- ms/PositiveInt]
-  (dependencies.db/pending-remote-sync-objects batch-size current-version))
 
 (mu/defn insert-remote-sync-objects!
   "Insert a RemoteSyncObject counting one write for each of the rows of `model` with `ids`, or count one more write in
@@ -80,17 +70,9 @@
   (dependencies.db/delete-unexported-remote-sync-objects! models))
 
 (mu/defn mark-remote-sync-objects-stale!
-  "Count one more write, with fresh attempts, in the RemoteSyncObjects of the rows `model->ids`, and insert the missing
-  ones of the rows that remote sync syncs, so that the job exports the synced rows again and deletes the
-  RemoteSyncObjects of the others."
+  "Mark the RemoteSyncObjects of the rows `model->ids` stale, so the job exports them again."
   [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]]
-  (doseq [[model ids] model->ids
-          :let        [synced   (dependencies.db/synced-remote-sync-object-ids model ids)
-                       unsynced (set/difference ids synced)]]
-    (when (seq synced)
-      (dependencies.db/upsert-remote-sync-objects-stale! model synced))
-    (when (seq unsynced)
-      (dependencies.db/mark-remote-sync-objects-stale! model unsynced))))
+  (dependencies.db/mark-remote-sync-objects-stale! model->ids))
 
 (mu/defn mark-all-remote-sync-objects-stale!
   "Mark every RemoteSyncObject stale, so the job exports every row again."

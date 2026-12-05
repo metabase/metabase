@@ -10,7 +10,6 @@
    [metabase-enterprise.dependencies.events]
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
-   [metabase-enterprise.dependencies.task.status-sweep :as task.status-sweep]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase.actions.models :as action]
    [metabase.app-db.core :as mdb]
@@ -3268,7 +3267,6 @@
                      :model/Dashboard     {dashboard-id :id} {}
                      :model/DashboardCard _                  {:dashboard_id dashboard-id :card_id card-id}]
         (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
-          (task.status-sweep/insert-missing-statuses!)
           (tu/do-with-unstarted-temp-scheduler!
            (fn []
              (let [graph      #(-> (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph"

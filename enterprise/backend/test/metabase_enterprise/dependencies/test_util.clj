@@ -6,7 +6,6 @@
    [metabase-enterprise.dependencies.models.result-metadata-status :as models.result-metadata-status]
    [metabase-enterprise.dependencies.task.analysis-finding :as task.analysis-finding]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
-   [metabase-enterprise.dependencies.task.status-sweep :as task.status-sweep]
    [metabase.app-db.core :as mdb]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -29,17 +28,15 @@
 
 (defn synchronously-run-dependency-job!
   "Run the dependency job synchronously, processing every changed or outdated entity until there is nothing left to
-  process, after inserting the statuses of the entities created without an event, as the hourly task does."
+  process. Use this in tests after writes and before asserting on dependency data."
   []
   (mt/with-premium-features #{:dependencies}
-    (task.status-sweep/insert-missing-statuses!)
     (while (#'task.dependency/update-dependencies! {}))))
 
 (defn run-analysis-finding-job!
-  "Run batches of the analysis finding job until one takes nothing, or up to 20 of them, after inserting the statuses
-  of the entities created without an event, as the hourly task does, returning whether the last batch took anything."
+  "Run batches of the analysis finding job until one takes nothing, or up to 20 of them, returning whether the last one
+  took anything."
   []
-  (task.status-sweep/insert-missing-statuses!)
   (loop [runs 1]
     (let [took? (some? (#'task.analysis-finding/run-batch! {}))]
       (if (and took? (< runs 20))
@@ -75,8 +72,8 @@
     (t2/insert! model {:entity_type entity-type :entity_id entity-id :stale 0 :analysis_version version})))
 
 (defn dependency-pending?
-  "Whether the entity `entity-type` `entity-id` has no DependencyStatus, or one that counts a write and that the
-  dependency job has not given up on."
+  "Whether the dependency job is to compute the dependencies of the entity `entity-type` `entity-id`: it has no
+  status, or one that counts a write."
   [entity-type entity-id]
   (status-pending? :model/DependencyStatus entity-type entity-id))
 
@@ -88,8 +85,8 @@
                             models.dependency/current-dependency-analysis-version))
 
 (defn result-metadata-pending?
-  "Whether the Card with `card-id` has no ResultMetadataStatus, or one that counts a write and that the result
-  metadata job has not given up on."
+  "Whether the result metadata job is to re-derive the Card with `card-id`: it has no status, or one that counts a
+  write."
   [card-id]
   (status-pending? :model/ResultMetadataStatus :card card-id))
 
@@ -101,8 +98,8 @@
                             models.result-metadata-status/current-result-metadata-version))
 
 (defn analysis-finding-pending?
-  "Whether the entity `entity-type` `entity-id` has no AnalysisFindingStatus, or one that counts a write and that the
-  analysis job has not given up on."
+  "Whether the analysis job is to analyze the entity `entity-type` `entity-id`: it has no status, or one that counts a
+  write."
   [entity-type entity-id]
   (status-pending? :model/AnalysisFindingStatus entity-type entity-id))
 

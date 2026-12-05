@@ -4,12 +4,7 @@
    logic is right."
   (:require
    [clojure.test :refer :all]
-   [metabase.util.cron :as u.cron])
-  (:import
-   (java.util Date TimeZone)
-   (org.quartz CronExpression)))
-
-(set! *warn-on-reflection* true)
+   [metabase.util.cron :as u.cron]))
 
 (deftest ^:parallel schedule-map->cron-string-test
   (testing "basic schedule"
@@ -63,18 +58,6 @@
             {:schedule_day   "tue"
              :schedule_hour  16
              :schedule_type  "weekly"})))))
-
-(deftest ^:parallel randomized-cron-string-test
-  (testing "a randomized schedule fires every `every-hours` hours"
-    (doseq [every-hours [1 2 3 4 6 8 12 24]]
-      (testing every-hours
-        (let [expression (doto (CronExpression. ^String (u.cron/randomized-cron-string every-hours))
-                           (.setTimeZone (TimeZone/getTimeZone "UTC")))
-              fire-times (take 50 (iterate #(.getNextValidTimeAfter expression ^Date %) (Date.)))]
-          (is (= #{(* every-hours 60 60 1000)}
-                 (set (map (fn [^Date a ^Date b] (- (.getTime b) (.getTime a)))
-                           (rest fire-times)
-                           (drop 2 fire-times))))))))))
 
 (deftest cron-string->schedule-map-test
   (is (= {:schedule_day    nil

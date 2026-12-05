@@ -3,7 +3,6 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.dependencies.task.remote-sync-object :as task.remote-sync-object]
-   [metabase-enterprise.dependencies.task.status-sweep :as task.status-sweep]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.remote-sync.sync :as sync]
@@ -227,7 +226,6 @@
                      :model/Card       card   {:name "Synced card" :collection_id (:id synced)}
                      :model/Card       other  {:name "Other card" :collection_id (:id synced)}
                      :model/Card       _      {:name "Unchanged card" :collection_id (:id synced)}]
-        (task.status-sweep/insert-missing-statuses!)
         (let [{v1 :version} (remote-sync.tu/push! url nil)
               card-yaml     (remote-sync.tu/read-file! url "main" (remote-sync.tu/entity-path! url "main" card))
               other-path    (remote-sync.tu/entity-path! url "main" other)

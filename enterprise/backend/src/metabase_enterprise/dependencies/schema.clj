@@ -58,6 +58,19 @@
    [:depended-on-only? {:optional true} :boolean]
    [:synced-only?      {:optional true} :boolean]])
 
+(mr/def ::status-access
+  "How a job reads and writes the statuses of one entity type: `written` and `outdated` return, given a limit, the
+  statuses counting a write and the outdated ones; `deleted` and `missing` return, given an id and a limit, in order, up
+  to that many ids above that id of the deleted entities that have a status and of the entities without one;
+  `delete!` deletes the statuses of deleted entities, and `insert!` gives entities a status counting a write."
+  [:map {:closed true}
+   [:written  [:fn {:error/message "a function"} ifn?]]
+   [:outdated [:fn {:error/message "a function"} ifn?]]
+   [:deleted  [:fn {:error/message "a function"} ifn?]]
+   [:delete!  [:fn {:error/message "a function"} ifn?]]
+   [:missing  [:fn {:error/message "a function"} ifn?]]
+   [:insert!  [:fn {:error/message "a function"} ifn?]]])
+
 (mr/def ::findings-opts
   "Options of a drain and of the findings it makes current: `synced-only?` narrows them to the entities remote sync
   syncs."

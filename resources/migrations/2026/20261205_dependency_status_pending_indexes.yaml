@@ -65,6 +65,8 @@ databaseChangeLog:
               - column:
                   name: worktree_id
               - column:
+                  name: entity_type
+              - column:
                   name: stale
               - column:
                   name: version

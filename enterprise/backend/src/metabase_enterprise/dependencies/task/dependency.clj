@@ -1,6 +1,6 @@
 (ns metabase-enterprise.dependencies.task.dependency
-  "The job that computes the dependencies of the entities whose dependency_status counts a write or records an older
-  analysis_version, clearing each count afterwards unless a write raised it meanwhile."
+  "The job that computes the dependencies of the entities whose dependency_status counts a write, records an older
+  analysis_version or is missing, clearing each count afterwards unless a write raised it meanwhile."
   (:require
    [clojurewerkz.quartzite.scheduler :as qs]
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
@@ -88,6 +88,27 @@
       (drop-stale-dependents! entity-type (mapv first entities+deps)))
     nil))
 
+(mu/defn- remove-deleted-entities! :- :nil
+  "Drop the dependencies and statuses of the deleted entities of `entity-type` with `entity-ids`."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   entity-ids  :- [:sequential ms/PositiveInt]]
+  (t2/with-transaction [_]
+    (models.dependency/delete-dependencies-for-entities! entity-type entity-ids)
+    (models.dependency-status/delete-dependency-statuses! entity-type entity-ids))
+  nil)
+
+(mu/defn- status-access :- ::deps.schema/status-access
+  "How [[task.util/take-pending!]] reads and writes the DependencyStatuses of `entity-type`, narrowed by `opts`."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   opts        :- ::deps.schema/job-opts]
+  (let [version models.dependency/current-dependency-analysis-version]
+    {:written  #(dependencies.db/pending-statuses :model/DependencyStatus entity-type :written version % opts)
+     :outdated #(dependencies.db/pending-statuses :model/DependencyStatus entity-type :outdated version % opts)
+     :deleted  #(dependencies.db/deleted-entity-ids-with-status :model/DependencyStatus entity-type %1 %2)
+     :delete!  #(remove-deleted-entities! entity-type %)
+     :missing  #(dependencies.db/entity-ids-without-status :model/DependencyStatus entity-type %1 %2 opts)
+     :insert!  #(dependencies.db/insert-stale-statuses! :model/DependencyStatus {entity-type (set %)})}))
+
 (mu/defn- record-failure! :- :nil
   "Count a failure `e` to compute the dependencies of `entity-type` `entity-id`. The analysis only runs on current
   dependencies, so an analyzable entity the job gives up on gets `e` as its finding, and is marked stale so the
@@ -108,19 +129,10 @@
   [entity-type :- ::deps.dependency-types/dependency-types
    entity-id   :- ms/PositiveInt
    e           :- (ms/InstanceOfClass Throwable)]
-  (task.util/throw-unless-app-db-reachable! e)
+  (dependencies.db/throw-unless-app-db-reachable! e)
   (record-failure! entity-type entity-id e)
   (when-not (instance? Exception e) ;; re-throw Errors
     (throw e)))
-
-(mu/defn delete-deleted-entities! :- :nil
-  "Delete the dependencies and DependencyStatuses of the deleted entities of `entity-type` with `entity-ids`."
-  [entity-type :- ::deps.dependency-types/dependency-types
-   entity-ids  :- [:sequential ms/PositiveInt]]
-  (t2/with-transaction [_conn]
-    (models.dependency/delete-dependencies-for-entities! entity-type entity-ids)
-    (models.dependency-status/delete-dependency-statuses! entity-type entity-ids))
-  nil)
 
 (mu/defn- store-and-clear! :- :nil
   "Store the dependencies `entities+deps`, then clear the `stale` count of their entities."
@@ -134,16 +146,15 @@
 
 (mu/defn- update-entity-batch! :- ms/IntGreaterThanOrEqualToZero
   "Compute the dependencies of up to `batch-size` pending entities of `entity-type`, clearing each one's `stale` count
-  unless a write raised it meanwhile, or counting its failure, and deleting the statuses and dependencies of the
-  deleted entities it takes, returning how many it took, the dependencies stored together, or for each entity when that
-  fails."
+  unless a write raised it meanwhile, or counting its failure, returning how many it took and how many deleted entities
+  it removed, the dependencies stored together, or for each entity when that fails."
   [entity-type :- ::deps.dependency-types/dependency-types
    batch-size  :- ms/PositiveInt
    opts        :- ::deps.schema/job-opts]
   (lib-be/with-metadata-provider-cache
     (let [type-name (name entity-type)
-          statuses  (models.dependency-status/take-pending-statuses! entity-type batch-size opts)
-          stale     (into {} (map (juxt :entity_id :stale)) statuses)]
+          {:keys [statuses removed]} (task.util/take-pending! (status-access entity-type opts) batch-size)
+          stale                      (into {} (map (juxt :entity_id :stale)) statuses)]
       (when (seq statuses)
         (log/debugf "Processing a batch of %s %s(s)..." (count statuses) type-name))
       (let [computed (task.util/keep-in-parallel
@@ -156,10 +167,9 @@
                             (handle-failure! entity-type (:id entity) e)
                             nil)))
                       (when (seq statuses)
-                        (task.util/readable-entities #(hydrated-entities entity-type %)
-                                                     (set (keys stale))
-                                                     #(record-failure! entity-type %1 %2)
-                                                     #(delete-deleted-entities! entity-type (vec %)))))]
+                        (dependencies.db/readable-entities #(hydrated-entities entity-type %)
+                                                           (set (keys stale))
+                                                           #(record-failure! entity-type %1 %2))))]
         (when (seq computed)
           (try
             (store-and-clear! entity-type stale computed)
@@ -171,7 +181,7 @@
                   (store-and-clear! entity-type stale [pair])
                   (catch Throwable e
                     (handle-failure! entity-type (:id (first pair)) e))))))))
-      (count statuses))))
+      (+ removed (count statuses)))))
 
 (mu/defn- update-dependencies! :- [:maybe :boolean]
   "Update the dependencies of up to a batch of entities, triggering the jobs that read them, and return whether the

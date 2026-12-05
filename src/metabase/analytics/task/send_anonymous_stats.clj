@@ -7,7 +7,6 @@
    [metabase.analytics.core :as analytics]
    [metabase.analytics.settings :as analytics.settings]
    [metabase.task.core :as task]
-   [metabase.util.cron :as u.cron]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
@@ -33,7 +32,11 @@
   (let [job      (jobs/build
                   (jobs/of-type SendAnonymousUsageStats)
                   (jobs/with-identity (jobs/key job-key)))
-        schedule (cron/cron-schedule (u.cron/randomized-cron-string 24))
+        ;; run at a random hour/minute
+        schedule (cron/cron-schedule
+                  (format "0 %d %d * * ? *"
+                          (rand-int 60)
+                          (rand-int 24)))
         trigger  (triggers/build
                   (triggers/with-identity (triggers/key trigger-key))
                   (triggers/start-now)

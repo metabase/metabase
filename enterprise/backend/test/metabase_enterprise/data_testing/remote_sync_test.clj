@@ -6,7 +6,6 @@
    [java-time.api :as t]
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.card-test :as card-test]
-   [metabase-enterprise.dependencies.task.status-sweep :as task.status-sweep]
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.stats :as remote-sync.stats]
@@ -431,7 +430,6 @@
                        :model/CardTest   t-1    {:card_id (:id card-1) :name "First test"}
                        :model/CardTest   t-2    {:card_id (:id card-2) :name "Second test"}
                        :model/CardTest   t-3    {:card_id (:id card-3) :name "Third test"}]
-          (task.status-sweep/insert-missing-statuses!)
           (push-through-api!)
           (card-test/update-card-tests! [{:id (:id t-1) :description "changed"}])
           (let [one-changed (dirty-list-call-count)]

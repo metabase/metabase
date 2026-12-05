@@ -14,7 +14,6 @@
    [metabase.cloud-migration.core :as cloud-migration]
    [metabase.premium-features.core :as premium-features]
    [metabase.task.core :as task]
-   [metabase.util.cron :as u.cron]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms])
@@ -34,9 +33,7 @@
         1))))
 
 (task/defjob UpdateRemoteSyncObjects
-  "Export, in each remote sync worktree, the rows that remote sync syncs and whose RemoteSyncObject counts a write or is
-  outdated, and delete each RemoteSyncObject it takes that belongs to a deleted row, to a row that remote sync no
-  longer syncs or to a model that remote sync no longer exports."
+  "Export the rows remote sync syncs whose RemoteSyncObject is missing or not current, and delete those of other rows."
   {:saved-class    "metabase_enterprise.dependencies.task.remote_sync_object.UpdateRemoteSyncObjects"
    :concurrent?    false
    :worktree-scope :each}
@@ -103,4 +100,4 @@
    (triggers/build
     (triggers/with-identity (triggers/key "metabase.dependencies.task.remote-sync-object-refresh.trigger"))
     (triggers/start-now)
-    (triggers/with-schedule (cron/cron-schedule (u.cron/randomized-cron-string 24))))))
+    (triggers/with-schedule (cron/cron-schedule (format "0 %d %d * * ? *" (rand-int 60) (rand-int 24)))))))

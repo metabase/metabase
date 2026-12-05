@@ -23,22 +23,16 @@
 
 (mu/defn has-pending-entities? :- :boolean
   "Returns true if there are any entities whose dependencies are stale, not computed yet or computed by an older
-  analysis."
+  analysis, or deleted entities whose status the dependency job has yet to clean up."
   []
   (boolean
-   (some #(dependencies.db/dependency-pending? % models.dependency/current-dependency-analysis-version)
+   (some (fn [entity-type]
+           (or (dependencies.db/dependency-pending?
+                entity-type models.dependency/current-dependency-analysis-version)
+               (seq (dependencies.db/deleted-entity-ids-with-status :model/DependencyStatus entity-type 0 1))))
          (deps.calculation/computed-types))))
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
-
-(mu/defn take-pending-statuses! :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `batch-size` entities of `entity-type` whose dependencies a write changed, are not computed yet, or were
-  computed by an older analysis, those last, with the `stale` count the job clears afterwards."
-  [entity-type :- ::deps.dependency-types/dependency-types
-   batch-size  :- ms/PositiveInt
-   opts        :- ::dependencies.schema/job-opts]
-  (dependencies.db/take-pending-dependency-statuses!
-   entity-type batch-size models.dependency/current-dependency-analysis-version opts))
 
 (mu/defn clear-statuses!
   "Record that the dependency job computed the dependencies of the entities `entity-type` whose ids are the keys of
@@ -46,12 +40,6 @@
   [entity-type :- ::deps.dependency-types/dependency-types
    id->stale   :- [:map-of ms/PositiveInt ms/IntGreaterThanOrEqualToZero]]
   (dependencies.db/clear-dependency-statuses! entity-type id->stale models.dependency/current-dependency-analysis-version))
-
-(mu/defn insert-dependency-statuses!
-  "Insert a DependencyStatus counting one write for each of the entities `type->ids`, or count one more write in the
-  one it has."
-  [type->ids :- ::dependencies.schema/type->ids]
-  (dependencies.db/insert-stale-statuses! :model/DependencyStatus type->ids))
 
 (mu/defn mark-dependency-statuses-stale!
   "Mark the DependencyStatuses of the entities `type->ids` stale, so the dependency job computes their dependencies

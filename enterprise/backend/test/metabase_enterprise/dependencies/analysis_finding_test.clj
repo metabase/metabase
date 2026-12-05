@@ -781,7 +781,7 @@
             source-ids     (card-ids (map deps.test/table-query [:orders :products :people :venues]))
             ids            (into source-ids (card-ids (map deps.test/card-query source-ids)))
             run!           (fn [opts]
-                             (dependencies.db/insert-stale-statuses! :model/AnalysisFindingStatus {:card (set ids)})
+                             (dependencies.db/delete-analysis-finding-statuses! :card ids)
                              (t2/delete! :model/AnalysisFinding :entity_type :card :entity_id [:in ids])
                              (let [threads (atom #{})]
                                (mt/with-dynamic-fn-redefs [deps.analysis-finding/analyze-entity
