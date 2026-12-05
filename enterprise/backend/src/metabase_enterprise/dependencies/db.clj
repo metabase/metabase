@@ -765,11 +765,12 @@
 
 (mu/defn- pending-statuses :- [:sequential ::dependencies.schema/pending-status]
   "Up to `limit` statuses in `status-model` of existing entities of `entity-type` that the job has not given up on and
-  that count a write and record a version of the job's logic of at least `current-version`, for `:written`, or record a
-  version below it, for `:outdated`, each with its `stale` count, narrowed by `opts`."
+  that count a write and record a version of the job's logic of at least `current-version`, for `:written`, count a
+  write and record a version below it, for `:written-outdated`, or count none and record a version below it, for
+  `:outdated`, each with its `stale` count, narrowed by `opts`."
   [status-model    :- StatusModel
    entity-type     :- ::deps.dependency-types/dependency-types
-   pending         :- [:enum :written :outdated]
+   pending         :- [:enum :written :written-outdated :outdated]
    current-version :- ms/PositiveInt
    limit           :- ms/PositiveInt
    opts            :- PendingStatusesOpts]
@@ -782,10 +783,15 @@
                                   [:= :status.entity_type (name entity-type)]
                                   [:= :status.terminal false]
                                   (case pending
-                                    :written  [:and
-                                               [:> :status.stale 0]
-                                               [:>= :status.analysis_version current-version]]
-                                    :outdated [:< :status.analysis_version current-version])]
+                                    :written          [:and
+                                                       [:> :status.stale 0]
+                                                       [:>= :status.analysis_version current-version]]
+                                    :written-outdated [:and
+                                                       [:> :status.stale 0]
+                                                       [:< :status.analysis_version current-version]]
+                                    :outdated         [:and
+                                                       [:= :status.stale 0]
+                                                       [:< :status.analysis_version current-version]])]
                                  (narrowing-clauses entity-type :entity opts))
                     :limit limit})))
 
@@ -817,18 +823,25 @@
    batch-size      :- ms/PositiveInt
    current-version :- ms/PositiveInt
    opts            :- PendingStatusesOpts]
-  (let [written  (pending-statuses status-model entity-type :written current-version batch-size opts)
-        missing  (when (< (count written) batch-size)
-                   (sort (entity-ids-without-status status-model entity-type (- batch-size (count written)) opts)))
-        taken    (+ (count written) (count missing))
-        outdated (when (< taken batch-size)
-                   (pending-statuses status-model entity-type :outdated current-version (- batch-size taken) opts))]
+  (let [written          (pending-statuses status-model entity-type :written current-version batch-size opts)
+        missing          (when (< (count written) batch-size)
+                           (sort (entity-ids-without-status status-model entity-type
+                                                            (- batch-size (count written)) opts)))
+        taken            (+ (count written) (count missing))
+        written-outdated (when (< taken batch-size)
+                           (pending-statuses status-model entity-type :written-outdated current-version
+                                             (- batch-size taken) opts))
+        taken            (+ taken (count written-outdated))
+        outdated         (when (< taken batch-size)
+                           (pending-statuses status-model entity-type :outdated current-version
+                                             (- batch-size taken) opts))]
     ;; an upsert, since another node's runner can insert the status between the read and here; counting its write
     ;; again only makes a job process the entity once more
     (doseq [batch (partition-all mdb/create-partition-size missing)]
       (t2/query (upsert-stale-query (mdb/db-type) status-model (name entity-type) {:analysis_version 0} batch)))
     (-> written
         (into (map (fn [id] {:entity_id id :stale 1})) missing)
+        (into written-outdated)
         (into outdated))))
 
 (mu/defn- deleted-entity-ids-with-status :- [:sequential ms/PositiveInt]
@@ -1145,13 +1158,15 @@
 
 (mu/defn- pending-remote-sync-objects :- [:sequential ::dependencies.schema/pending-status]
   "Up to `limit` RemoteSyncObjects of the rows of `model` that remote sync syncs, that the job has not given up on and
-  that count a write and were exported by `current-version`, for `:written`, or were exported by another version or
-  never, for `:outdated`, each with its `stale` count."
+  that count a write and were exported by `current-version`, for `:written`, count a write and were exported by another
+  version or never, for `:written-outdated`, or count none and were exported by another version or never, for
+  `:outdated`, each with its `stale` count."
   [model           :- :keyword
-   pending         :- [:enum :written :outdated]
+   pending         :- [:enum :written :written-outdated :outdated]
    current-version :- :string
    limit           :- ms/PositiveInt]
-  (let [pk (u/qualified-key :entity (first (t2/primary-keys model)))]
+  (let [pk          (u/qualified-key :entity (first (t2/primary-keys model)))
+        not-current [:or [:= :se.version nil] [:< :se.version current-version] [:> :se.version current-version]]]
     (mapv #(select-keys % [:entity_id :stale])
           (t2/select [:model/RemoteSyncObject :se.entity_id :se.stale]
                      {:from  [[(t2/table-name :model/RemoteSyncObject) :se]]
@@ -1160,11 +1175,9 @@
                               [:= :se.entity_type (name model)]
                               [:= :se.terminal false]
                               (case pending
-                                :written  [:and [:> :se.stale 0] [:= :se.version current-version]]
-                                :outdated [:or
-                                           [:= :se.version nil]
-                                           [:< :se.version current-version]
-                                           [:> :se.version current-version]])
+                                :written          [:and [:> :se.stale 0] [:= :se.version current-version]]
+                                :written-outdated [:and [:> :se.stale 0] not-current]
+                                :outdated         [:and [:= :se.stale 0] not-current])
                               (remote-sync/synced-filter-clause model :entity nil)]
                       :limit limit}))))
 
@@ -1192,15 +1205,20 @@
   [model           :- :keyword
    batch-size      :- ms/PositiveInt
    current-version :- :string]
-  (let [written  (pending-remote-sync-objects model :written current-version batch-size)
-        outdated (when (< (count written) batch-size)
-                   (pending-remote-sync-objects model :outdated current-version (- batch-size (count written))))
-        taken    (+ (count written) (count outdated))
-        missing  (when (< taken batch-size)
-                   (set (synced-ids-without-remote-sync-object model (- batch-size taken))))]
+  (let [written          (pending-remote-sync-objects model :written current-version batch-size)
+        written-outdated (when (< (count written) batch-size)
+                           (pending-remote-sync-objects model :written-outdated current-version
+                                                        (- batch-size (count written))))
+        taken            (+ (count written) (count written-outdated))
+        outdated         (when (< taken batch-size)
+                           (pending-remote-sync-objects model :outdated current-version (- batch-size taken)))
+        taken            (+ taken (count outdated))
+        missing          (when (< taken batch-size)
+                           (set (synced-ids-without-remote-sync-object model (- batch-size taken))))]
     (when (seq missing)
       (upsert-remote-sync-objects-stale! model missing))
     (-> written
+        (into written-outdated)
         (into outdated)
         (into (map (fn [id] {:entity_id id :stale 1})) missing))))
 
