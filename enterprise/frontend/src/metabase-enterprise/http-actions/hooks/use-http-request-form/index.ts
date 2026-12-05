@@ -1,5 +1,7 @@
 export type {
   BodyType,
+  FailureKind,
+  FailureRow,
   HttpRequestFormValues,
   ParameterItem,
   RequestValues,
@@ -15,6 +17,7 @@ export {
   keepStored,
   scanRequestPlaceholders,
   setMethod,
+  toFailureRow,
   toFormValues,
 } from "./values";
 export {

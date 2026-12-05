@@ -59,6 +59,13 @@
                                      [env-name default]))))
                          env-slots)}))
 
+(defn- with-response-defaults
+  "`definition`, an `http_action` definition, with the response [[http-request/effective-response]] gives it."
+  [{:keys [request response] :as definition}]
+  (if-let [response (http-request/effective-response request response)]
+    (assoc definition :response response)
+    definition))
+
 (defn- not-configured
   "A 400 `not-configured` with `message`, whose data carries `errors`, the refusal [[validate!]] answers with, and
   `more`."
@@ -91,15 +98,16 @@
                        (catch ExceptionInfo e
                          (throw (unresolved {:http_action_provider.config (ex-message e)}))))]
         (check-resolves! (definition/own-problems path (:definition resolved)))
-        resolved))))
+        (update resolved :definition with-response-defaults)))))
 
 (defn resolve-action
-  "What the HTTP `action` resolves to, `{:definition :env-defaults}`: for an `http_action` its own definition and no
-  env defaults; for a template action, as [[resolve-template]] says. Throws a 400 `not-configured` for an action whose
-  row holds no definition, which only a write past the write functions leaves; for an `http_action` whose definition
-  [[validate!]] would refuse, which an import without the data apps feature stores unchecked; and for a template action
-  whose template is unknown or doesn't resolve to a valid definition. The data of the error holds the errors by the key
-  of their path as `:definition-errors`, and `:unknown-template` for an unknown template."
+  "What the HTTP `action` resolves to, `{:definition :env-defaults}`: for an `http_action` its own definition with the
+  defaults of its response's body, as [[http-request/effective-response]] says, and no env defaults; for a template
+  action, as [[resolve-template]] says. Throws a 400 `not-configured` for an action whose row holds no definition,
+  which only a write past the write functions leaves; for an `http_action` whose definition [[validate!]] would
+  refuse, which an import without the data apps feature stores unchecked; and for a template action whose template
+  is unknown or doesn't resolve to a valid definition. The data of the error holds the errors by the key of their
+  path as `:definition-errors`, and `:unknown-template` for an unknown template."
   [action]
   (let [k          (definition/definition-key action)
         definition (get action k)]
@@ -114,7 +122,7 @@
           (throw (not-configured (tru "The definition of this HTTP action is invalid: {0}" (errors-summary errors))
                                  errors
                                  nil)))
-        {:definition definition :env-defaults {}})
+        {:definition (with-response-defaults definition) :env-defaults {}})
 
       :else
       (resolve-template-action definition))))
@@ -132,8 +140,8 @@
 
 (defn resolve-definition
   "The effective `http_action` definition of the HTTP `action`, which running it, testing it and a data app's schema
-  read: an `http_action`'s own, or the one a template action's template resolves to. Throws what [[resolve-action]]
-  throws."
+  read: an `http_action`'s own, or the one a template action's template resolves to, its response with the defaults of
+  its body. Throws what [[resolve-action]] throws."
   [action]
   (:definition (resolve-action action)))
 

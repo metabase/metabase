@@ -9,16 +9,22 @@ import { isIdentifier, parseJsonBody } from "../../utils";
 
 import type {
   BodyValues,
+  FailureRow,
   HttpRequestFormValues,
   RequestValues,
   ResultRow,
   Row,
 } from "./types";
+import { parseConditionValue, parseGraphqlVariables } from "./values";
 
 const BODY_KEY = "http_action.request.body";
 export const FORM_KEY = `${BODY_KEY}.form`;
+const FAILURE_WHEN_KEY = "http_action.response.failure_when";
 
-/** What the values don't have yet: a name, which only a save needs, then a URL, which a test and a resolve need too. */
+/**
+ * What the values don't have yet: a name, which only a save needs, then a URL and a GraphQL query, which a test and a
+ * resolve need too.
+ */
 export function getMissing({ name, http_action }: HttpRequestFormValues) {
   const test = getMissingRequestMessage(http_action.request);
   return { save: getMissingNameMessage(name) ?? test, test };
@@ -28,11 +34,16 @@ export function getMissingNameMessage(name: string): string | undefined {
   return name.trim() === "" ? t`The action needs a name.` : undefined;
 }
 
-function getMissingRequestMessage({ url }: RequestValues): string | undefined {
+function getMissingRequestMessage({
+  url,
+  body,
+}: RequestValues): string | undefined {
   if (url.trim() === "") {
     return t`The request needs a URL.`;
   }
-  return undefined;
+  return body.type === "graphql" && body.query.trim() === ""
+    ? t`The GraphQL body needs a query.`
+    : undefined;
 }
 
 type RowList = {
@@ -68,13 +79,13 @@ const ROW_LISTS: RowList[] = [
 
 /**
  * What a save of `values` would lose, or what no server sees, keyed by the form path of its part: an invalid name, a
- * JSON body that doesn't parse, a row that would be lost or that repeats a name, and a number input's text that isn't
- * a number. The server checks the rest when the draft is resolved.
+ * JSON body, GraphQL variables or a condition's value that doesn't parse, a row that would be lost or that repeats a
+ * name, and a number input's text that isn't a number. The server checks the rest when the draft is resolved.
  */
 export function getRequestClientErrors(
   values: HttpRequestFormValues,
 ): FormErrors {
-  const { request } = values.http_action;
+  const { request, response } = values.http_action;
   return {
     ...getHttpActionNameErrors(values.name),
     ...getBodyErrors(request.body),
@@ -84,6 +95,7 @@ export function getRequestClientErrors(
         getRowErrors(key, getRows(values), duplicateMessage),
       ),
     ),
+    ...getFailureConditionErrors(response.failure_when ?? []),
     ...getNotNumberErrors(values.http_action, "http_action"),
   };
 }
@@ -102,7 +114,18 @@ function getBodyErrors(body: BodyValues): FormErrors {
       ? {}
       : { [BODY_KEY]: t`The body isn't valid JSON.` };
   }
-  return {};
+  if (body.type !== "graphql") {
+    return {};
+  }
+  const variables = parseGraphqlVariables(body.variables);
+  if (variables.isValid) {
+    return {};
+  }
+  return {
+    [`${BODY_KEY}.variables`]: variables.isJson
+      ? t`The variables must be a JSON object.`
+      : t`The variables aren't valid JSON.`,
+  };
 }
 
 /** A repeated name, at the list, and a row without a name that has something else, which a save would lose, at the row. */
@@ -132,4 +155,21 @@ function hasRowValue(row: Row | ResultRow): boolean {
   return "value" in row
     ? row.value !== ""
     : row.path.trim() !== "" || row.values.length > 0;
+}
+
+function getFailureConditionErrors(rows: FailureRow[]): FormErrors {
+  return Object.fromEntries(
+    rows.flatMap(({ kind, value }, index): [string, string][] =>
+      kind === "equals" && parseConditionValue(value) === undefined
+        ? [[`${FAILURE_WHEN_KEY}[${index}].equals`, getEqualsMessage(value)]]
+        : [],
+    ),
+  );
+}
+
+function getEqualsMessage(value: string): string {
+  const parsed = parseJsonBody(value);
+  return parsed.isValid && parsed.content === null
+    ? t`A condition can't equal null. Choose is missing or null instead.`
+    : t`Enter a JSON value, such as false, 0 or "failed".`;
 }

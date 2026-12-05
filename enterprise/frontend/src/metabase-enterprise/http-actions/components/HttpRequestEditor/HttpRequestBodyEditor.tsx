@@ -1,23 +1,23 @@
-import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorState, type Extension } from "@codemirror/state";
 import { useMemo } from "react";
 import { useLatest } from "react-use";
 import { match } from "ts-pattern";
 import { t } from "ttag";
-import _ from "underscore";
 
-import { CodeEditor } from "metabase/common/components/CodeEditor";
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
-import { Card, Select, Stack, Text } from "metabase/ui";
+import { Stack, Text } from "metabase/ui";
 
 import {
-  type HttpActionBodyType,
-  type HttpActionErrors,
-  type HttpRequestDraft,
-  getErrorMessages,
-  isErrorKeyIn,
-} from "../../hooks/use-http-action-draft";
-import { HttpActionErrorList } from "../HttpActionErrorList";
+  type BodyType,
+  FORM_KEY,
+  type RequestValues,
+} from "../../hooks/use-http-request-form";
+import {
+  CodeField,
+  ErrorList,
+  SelectField,
+  useFormReadOnly,
+} from "../HttpActionForm";
 
 import { AddEntryButton, HttpRequestEntryList } from "./HttpRequestEntryList";
 import { getPlaceholderCompletionSource } from "./utils";
@@ -33,125 +33,90 @@ const VARIABLES_KEY = `${BODY_KEY}.variables`;
 const ESCAPED_OPEN_BRACES = "\\{{";
 
 type HttpRequestBodyEditorProps = {
-  request: HttpRequestDraft;
+  request: RequestValues;
   placeholderOptions: readonly string[];
-  errors: HttpActionErrors;
-  readOnly: boolean;
-  onChange: (request: HttpRequestDraft) => void;
 };
 
 export function HttpRequestBodyEditor({
-  request,
+  request: { method, body },
   placeholderOptions,
-  errors,
-  readOnly,
-  onChange,
 }: HttpRequestBodyEditorProps) {
-  const isGet = request.method === "GET";
-  const canAddFormField = !readOnly && request.bodyType === "form";
-  // the query's and the variables' errors show under their editors
-  const sectionErrors = _.omit(
-    errors,
-    (_message, key) =>
-      isErrorKeyIn(key, QUERY_KEY) || isErrorKeyIn(key, VARIABLES_KEY),
-  );
+  const readOnly = useFormReadOnly();
+  const completion = usePlaceholderCompletion(placeholderOptions);
+  const isGet = method === "GET";
 
   return (
     <TitleSection
       label={t`Body`}
       withCard={false}
       asRegion
-      description={getBodyDescription(request.bodyType)}
+      description={getBodyDescription(body.type)}
       actions={
         <>
-          {canAddFormField && (
-            <AddEntryButton
-              label={t`Add form field`}
-              entries={request.formBody}
-              onChange={(formBody) => onChange({ ...request, formBody })}
-            />
+          {!readOnly && body.type === "form" && (
+            <AddEntryButton name={FORM_KEY} label={t`Add form field`} />
           )}
-          <Select
+          <SelectField
+            name={`${BODY_KEY}.type`}
             w="8rem"
             data={getBodyTypeOptions()}
-            value={request.bodyType}
-            disabled={readOnly || isGet}
+            disabled={isGet}
             allowDeselect={false}
             aria-label={t`Body type`}
-            onChange={(bodyType) => onChange({ ...request, bodyType })}
           />
         </>
       }
     >
-      {match(request.bodyType)
+      {match(body.type)
         .with("json", () => (
-          <BodyCodeEditor
-            value={request.jsonBody}
+          <CodeField
+            name={`${BODY_KEY}.json`}
             label={t`JSON body`}
             language="json"
             placeholder={JSON_BODY_PLACEHOLDER}
-            placeholderOptions={placeholderOptions}
-            readOnly={readOnly}
-            onChange={(jsonBody) => onChange({ ...request, jsonBody })}
+            extensions={completion}
           />
         ))
         .with("form", () => (
           <HttpRequestEntryList
-            entries={request.formBody}
-            errorKey={BODY_KEY}
-            errors={errors}
+            name={FORM_KEY}
             nameLabel={t`Form field name`}
             valueLabel={t`Form field value`}
             namePlaceholder="note"
             valuePlaceholder="{{params.note}}"
             emptyMessage={t`No form fields`}
             placeholderOptions={placeholderOptions}
-            readOnly={readOnly}
-            onChange={(formBody) => onChange({ ...request, formBody })}
           />
         ))
         .with("text", () => (
-          <BodyCodeEditor
-            value={request.textBody}
+          <CodeField
+            name={`${BODY_KEY}.text`}
             label={t`Text body`}
-            placeholderOptions={placeholderOptions}
-            readOnly={readOnly}
-            onChange={(textBody) => onChange({ ...request, textBody })}
+            language="text"
+            extensions={completion}
           />
         ))
         .with("graphql", () => (
           <Stack gap="md">
             <Stack gap="xs">
               <Text fw="bold">{t`Query`}</Text>
-              <BodyCodeEditor
-                value={request.graphqlQuery}
+              <CodeField
+                name={QUERY_KEY}
                 label={t`GraphQL query`}
+                language="graphql"
                 placeholder={GRAPHQL_QUERY_PLACEHOLDER}
-                readOnly={readOnly}
-                onChange={(graphqlQuery) =>
-                  onChange({ ...request, graphqlQuery })
-                }
-              />
-              <HttpActionErrorList
-                messages={getErrorMessages(errors, QUERY_KEY)}
               />
             </Stack>
             <Stack gap="xs">
               <Text fw="bold">{t`Variables`}</Text>
-              <BodyCodeEditor
-                value={request.graphqlVariables}
+              <CodeField
+                name={VARIABLES_KEY}
                 label={t`GraphQL variables`}
                 language="json"
                 placeholder={GRAPHQL_VARIABLES_PLACEHOLDER}
-                placeholderOptions={placeholderOptions}
-                readOnly={readOnly}
-                onChange={(graphqlVariables) =>
-                  onChange({ ...request, graphqlVariables })
-                }
+                extensions={completion}
               />
-              <HttpActionErrorList
-                messages={getErrorMessages(errors, VARIABLES_KEY)}
-              />
+              <ErrorList prefix={VARIABLES_KEY} fieldKeys={[VARIABLES_KEY]} />
             </Stack>
           </Stack>
         ))
@@ -161,16 +126,36 @@ export function HttpRequestBodyEditor({
           </Text>
         ))
         .exhaustive()}
-      <HttpActionErrorList
-        messages={getErrorMessages(sectionErrors, BODY_KEY, {
-          withRows: false,
-        })}
+      <ErrorList
+        prefix={BODY_KEY}
+        withRows={false}
+        fieldKeys={[QUERY_KEY]}
+        except={[FORM_KEY, VARIABLES_KEY]}
       />
     </TitleSection>
   );
 }
 
-function getBodyTypeOptions(): { value: HttpActionBodyType; label: string }[] {
+/** A completion of the placeholders being typed, which reads the options when it's asked, so new ones don't reset the editor. */
+function usePlaceholderCompletion(
+  placeholderOptions: readonly string[],
+): Extension[] {
+  const placeholderOptionsRef = useLatest(placeholderOptions);
+  return useMemo(
+    () => [
+      EditorState.languageData.of(() => [
+        {
+          autocomplete: getPlaceholderCompletionSource(
+            () => placeholderOptionsRef.current,
+          ),
+        },
+      ]),
+    ],
+    [placeholderOptionsRef],
+  );
+}
+
+function getBodyTypeOptions(): { value: BodyType; label: string }[] {
   return [
     { value: "json", label: t`JSON` },
     { value: "form", label: t`Form` },
@@ -180,7 +165,7 @@ function getBodyTypeOptions(): { value: HttpActionBodyType; label: string }[] {
   ];
 }
 
-function getBodyDescription(bodyType: HttpActionBodyType) {
+function getBodyDescription(bodyType: BodyType) {
   const escapeHelp = t`Write ${ESCAPED_OPEN_BRACES} for a literal {{.`;
   return match(bodyType)
     .with(
@@ -197,62 +182,4 @@ function getBodyDescription(bodyType: HttpActionBodyType) {
     )
     .with("none", () => undefined)
     .exhaustive();
-}
-
-type BodyCodeEditorProps = {
-  value: string;
-  label: string;
-  language?: "json";
-  placeholder?: string;
-  /** The placeholders the text completes to; undefined for text that isn't a template, which completes none. */
-  placeholderOptions?: readonly string[];
-  readOnly: boolean;
-  onChange: (value: string) => void;
-};
-
-function BodyCodeEditor({
-  value,
-  label,
-  language,
-  placeholder,
-  placeholderOptions,
-  readOnly,
-  onChange,
-}: BodyCodeEditorProps) {
-  // read when a completion is asked for, so new options don't reconfigure the editor
-  const placeholderOptionsRef = useLatest(placeholderOptions);
-  const isTemplate = placeholderOptions !== undefined;
-  const extensions = useMemo(
-    () => [
-      EditorView.theme({ "&": { minHeight: "8rem" } }),
-      EditorView.contentAttributes.of({ "aria-label": label }),
-      ...(isTemplate
-        ? [
-            EditorState.languageData.of(() => [
-              {
-                autocomplete: getPlaceholderCompletionSource(
-                  () => placeholderOptionsRef.current ?? [],
-                ),
-              },
-            ]),
-          ]
-        : []),
-    ],
-    [label, isTemplate, placeholderOptionsRef],
-  );
-
-  return (
-    <Card p={0} shadow="none" withBorder>
-      <CodeEditor
-        value={value}
-        // the content attribute labels the editable element, this one the editor as a whole
-        aria-label={label}
-        placeholder={placeholder}
-        language={language}
-        extensions={extensions}
-        readOnly={readOnly}
-        onChange={onChange}
-      />
-    </Card>
-  );
 }

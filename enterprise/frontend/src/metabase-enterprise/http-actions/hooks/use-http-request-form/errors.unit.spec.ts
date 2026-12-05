@@ -27,6 +27,17 @@ describe("getRequestClientErrors", () => {
   it("finds nothing wrong in valid values, or in what is only missing", () => {
     expect(getRequestClientErrors(VALUES)).toEqual({});
     expect(getRequestClientErrors(toFormValues(""))).toEqual({});
+    expect(
+      getRequestClientErrors(
+        edited((values) => {
+          values.http_action.request.body = {
+            ...values.http_action.request.body,
+            type: "graphql",
+            query: " ",
+          };
+        }),
+      ),
+    ).toEqual({});
   });
 
   it.each(["1st", "request discount", "request-discount"])(
@@ -45,6 +56,26 @@ describe("getRequestClientErrors", () => {
         request.body = { ...request.body, type: "json", json: "{" };
       },
       { "http_action.request.body": "The body isn't valid JSON." },
+    ],
+    [
+      "GraphQL variables that aren't a JSON object",
+      ({ http_action: { request } }) => {
+        request.body = { ...request.body, type: "graphql", variables: '"id"' };
+      },
+      {
+        "http_action.request.body.variables":
+          "The variables must be a JSON object.",
+      },
+    ],
+    [
+      "GraphQL variables that don't parse",
+      ({ http_action: { request } }) => {
+        request.body = { ...request.body, type: "graphql", variables: "{" };
+      },
+      {
+        "http_action.request.body.variables":
+          "The variables aren't valid JSON.",
+      },
     ],
     [
       "repeated names, at their list",
@@ -100,6 +131,26 @@ describe("getRequestClientErrors", () => {
       },
     ],
     [
+      "an equals that isn't JSON, or is null, but not a condition without a path",
+      ({ http_action: { response } }) => {
+        response.failure_when = [
+          { path: "", kind: "has-value", value: "" },
+          { path: "ok", kind: "equals", value: "fals" },
+          { path: "ok", kind: "equals", value: "null" },
+          { path: "ok", kind: "equals", value: " " },
+          { path: "ok", kind: "equals", value: "false" },
+        ];
+      },
+      {
+        "http_action.response.failure_when[1].equals":
+          'Enter a JSON value, such as false, 0 or "failed".',
+        "http_action.response.failure_when[2].equals":
+          "A condition can't equal null. Choose is missing or null instead.",
+        "http_action.response.failure_when[3].equals":
+          'Enter a JSON value, such as false, 0 or "failed".',
+      },
+    ],
+    [
       "a number input's text that isn't a number, wherever it is",
       ({ http_action }) => {
         http_action.request.timeout_ms = NaN;
@@ -143,6 +194,16 @@ describe("getMissing", () => {
         http_action.request.url = " ";
       },
       { save: "The request needs a URL.", test: "The request needs a URL." },
+    ],
+    [
+      "a GraphQL query",
+      ({ http_action: { request } }) => {
+        request.body = { ...request.body, type: "graphql", query: "" };
+      },
+      {
+        save: "The GraphQL body needs a query.",
+        test: "The GraphQL body needs a query.",
+      },
     ],
   ])("says what's missing: %s", (_title, edit, missing) => {
     expect(getMissing(edited(edit))).toEqual(missing);

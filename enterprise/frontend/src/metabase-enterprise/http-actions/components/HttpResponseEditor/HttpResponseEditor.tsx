@@ -1,3 +1,4 @@
+import { useFormikContext } from "formik";
 import { useMemo } from "react";
 import { t } from "ttag";
 
@@ -9,72 +10,63 @@ import {
   Card,
   Group,
   Icon,
-  Select,
   Stack,
-  TagsInput,
   Text,
-  TextInput,
 } from "metabase/ui";
 import type { ActionTestResult } from "metabase-types/api";
 
-import {
-  type HttpActionErrors,
-  type HttpResponseDraft,
-  type HttpResultFieldDraft,
-  type HttpResultFieldDraftType,
-  getErrorMessages,
-} from "../../hooks/use-http-action-draft";
+import type {
+  HttpRequestFormValues,
+  ResultFieldType,
+  ResultRow,
+} from "../../hooks/use-http-request-form";
 import { GRAPHQL_DEFAULT_ERROR_MESSAGE, SHORT_INPUT_WIDTH } from "../../utils";
-import { HttpActionErrorList } from "../HttpActionErrorList";
+import {
+  ErrorList,
+  SelectField,
+  TagsField,
+  TextField,
+  useFormReadOnly,
+  useRows,
+} from "../HttpActionForm";
 
 import { HttpFailureWhenSection } from "./HttpFailureWhenSection";
 import { HttpResponsePathPicker } from "./HttpResponsePathPicker";
-import {
-  type PickableResponse,
-  acceptPartialData,
-  getPickableResponse,
-} from "./utils";
+import { type PickableResponse, getPickableResponse } from "./utils";
 
 const MIN_STATUS = 100;
 const MAX_STATUS = 599;
 
-const EMPTY_RESULT_FIELD: HttpResultFieldDraft = {
+const EMPTY_RESULT_ROW: ResultRow = {
   name: "",
   path: "",
   type: "string",
   values: [],
 };
 
-const RESULT_KEY = "http_action.response.result";
+const RESPONSE_KEY = "http_action.response";
+const SUCCESS_STATUS_KEY = `${RESPONSE_KEY}.success_status`;
+const RESULT_KEY = `${RESPONSE_KEY}.result`;
 
 const PATH_EXAMPLES = "error.message, errors[0].text, error['detail.text']";
 
 type HttpResponseEditorProps = {
-  response: HttpResponseDraft;
-  /** Whether the request has a GraphQL body, whose defaults apply to what the response doesn't set. */
-  isGraphqlBody: boolean;
   /** The last test that ran, whose response a result field's path can be picked from. */
   testRun: ActionTestResult | undefined;
   isTestRunStale: boolean;
-  errors: HttpActionErrors;
-  readOnly: boolean;
-  onChange: (response: HttpResponseDraft) => void;
 };
 
+/** The response of the `http_action` of the form it's in, whose request's GraphQL body sets defaults it doesn't. */
 export function HttpResponseEditor({
-  response,
-  isGraphqlBody,
   testRun,
   isTestRunStale,
-  errors,
-  readOnly,
-  onChange,
 }: HttpResponseEditorProps) {
+  const { values } = useFormikContext<HttpRequestFormValues>();
+  const { request, response } = values.http_action;
+  const readOnly = useFormReadOnly();
+  const { add } = useRows<ResultRow>(RESULT_KEY);
+  const isGraphqlBody = request.body.type === "graphql";
   const testResponse = useMemo(() => getPickableResponse(testRun), [testRun]);
-  const handleSuccessStatusChange = (values: string[]) => {
-    const statuses = values.map(Number).filter(isStatus);
-    onChange({ ...response, successStatus: statuses });
-  };
 
   return (
     <Stack gap="2.5rem" data-testid="http-response-editor">
@@ -84,19 +76,18 @@ export function HttpResponseEditor({
         label={t`Success statuses`}
         description={t`The statuses that count as success. With none, any 2xx does.`}
       >
-        <TagsInput
+        <TagsField<number>
+          name={SUCCESS_STATUS_KEY}
           maw={SHORT_INPUT_WIDTH}
-          value={response.successStatus.map(String)}
-          placeholder={response.successStatus.length === 0 ? t`Any 2xx` : ""}
-          disabled={readOnly}
+          placeholder={
+            (response.success_status ?? []).length === 0 ? t`Any 2xx` : ""
+          }
+          parse={parseStatus}
           aria-label={t`Success statuses`}
-          onChange={handleSuccessStatusChange}
         />
-        <HttpActionErrorList
-          messages={getErrorMessages(
-            errors,
-            "http_action.response.success_status",
-          )}
+        <ErrorList
+          prefix={SUCCESS_STATUS_KEY}
+          fieldKeys={[SUCCESS_STATUS_KEY]}
         />
       </TitleSection>
       <TitleSection
@@ -109,23 +100,13 @@ export function HttpResponseEditor({
             : t`Where the message is in an error response, which the app shows: ${PATH_EXAMPLES}. Without one, a short text response is shown as it is.`
         }
       >
-        <TextInput
+        <TextField
+          name={`${RESPONSE_KEY}.error_message`}
           maw={SHORT_INPUT_WIDTH}
-          value={response.errorMessage}
           placeholder={
             isGraphqlBody ? GRAPHQL_DEFAULT_ERROR_MESSAGE : "error.message"
           }
-          disabled={readOnly}
           aria-label={t`Error message path`}
-          onChange={(event) =>
-            onChange({ ...response, errorMessage: event.target.value })
-          }
-        />
-        <HttpActionErrorList
-          messages={getErrorMessages(
-            errors,
-            "http_action.response.error_message",
-          )}
         />
       </TitleSection>
       <TitleSection
@@ -137,52 +118,39 @@ export function HttpResponseEditor({
           !readOnly && (
             <Button
               leftSection={<Icon name="add" />}
-              onClick={() =>
-                onChange({
-                  ...response,
-                  result: [...response.result, EMPTY_RESULT_FIELD],
-                })
-              }
+              onClick={() => add(EMPTY_RESULT_ROW)}
             >
               {t`Add field`}
             </Button>
           )
         }
       >
-        <HttpResultFieldList
-          fields={response.result}
+        <ResultRowList
           testResponse={testResponse}
           isTestRunStale={isTestRunStale}
-          errors={errors}
-          readOnly={readOnly}
-          onChange={(result) => onChange({ ...response, result })}
         />
-        <HttpActionErrorList
-          messages={getErrorMessages(errors, RESULT_KEY, { withRows: false })}
-        />
+        <ErrorList prefix={RESULT_KEY} withRows={false} />
       </TitleSection>
       <HttpFailureWhenSection
-        conditions={response.failureWhen}
         isGraphqlBody={isGraphqlBody}
         testResponse={testResponse}
         isTestRunStale={isTestRunStale}
-        errors={errors}
-        readOnly={readOnly}
-        onChange={(failureWhen) => onChange({ ...response, failureWhen })}
-        onAcceptPartialData={() => onChange(acceptPartialData(response))}
       />
     </Stack>
   );
 }
 
-function isStatus(value: number) {
-  return Number.isInteger(value) && value >= MIN_STATUS && value <= MAX_STATUS;
+/** The status a tag's text stands for: a whole number from 100 to 599. */
+function parseStatus(text: string): number | undefined {
+  const status = Number(text);
+  return Number.isInteger(status) &&
+    status >= MIN_STATUS &&
+    status <= MAX_STATUS
+    ? status
+    : undefined;
 }
 
-function getResultTypeOptions(): {
-  value: HttpResultFieldDraftType;
-  label: string;
-}[] {
+function getResultTypeOptions(): { value: ResultFieldType; label: string }[] {
   return [
     { value: "string", label: t`String` },
     { value: "integer", label: t`Integer` },
@@ -193,28 +161,17 @@ function getResultTypeOptions(): {
   ];
 }
 
-type HttpResultFieldListProps = {
-  fields: HttpResultFieldDraft[];
+type ResultRowListProps = {
   testResponse: PickableResponse;
   isTestRunStale: boolean;
-  errors: HttpActionErrors;
-  readOnly: boolean;
-  onChange: (fields: HttpResultFieldDraft[]) => void;
 };
 
-function HttpResultFieldList({
-  fields,
-  testResponse,
-  isTestRunStale,
-  errors,
-  readOnly,
-  onChange,
-}: HttpResultFieldListProps) {
-  const handleFieldChange = (index: number, field: HttpResultFieldDraft) => {
-    onChange(fields.map((other, i) => (i === index ? field : other)));
-  };
+function ResultRowList({ testResponse, isTestRunStale }: ResultRowListProps) {
+  const { rows, remove } = useRows<ResultRow>(RESULT_KEY);
+  const { setFieldValue } = useFormikContext<HttpRequestFormValues>();
+  const readOnly = useFormReadOnly();
 
-  if (fields.length === 0) {
+  if (rows.length === 0) {
     return (
       <Card p={0} shadow="none" withBorder>
         <ListEmptyState
@@ -231,75 +188,60 @@ function HttpResultFieldList({
         <Text flex={1} fw="bold">{t`Path`}</Text>
         <Text w="10rem" fw="bold">{t`Type`}</Text>
       </Group>
-      {fields.map((field, index) => (
-        <Stack key={index} gap="xs">
-          <Group gap="sm" wrap="nowrap" align="flex-start">
-            <TextInput
-              flex={1}
-              value={field.name}
-              placeholder="request_id"
-              error={errors[`${RESULT_KEY}[${index}]`]}
-              disabled={readOnly}
-              aria-label={t`Field name`}
-              onChange={(event) =>
-                handleFieldChange(index, { ...field, name: event.target.value })
-              }
-            />
-            <TextInput
-              flex={1}
-              value={field.path}
-              placeholder={field.name || "data.id"}
-              disabled={readOnly}
-              aria-label={t`Field path`}
-              rightSectionPointerEvents="all"
-              rightSection={
-                <HttpResponsePathPicker
-                  response={testResponse}
-                  isStale={isTestRunStale}
-                  disabled={readOnly}
-                  onPick={(path) =>
-                    handleFieldChange(index, { ...field, path })
-                  }
-                />
-              }
-              onChange={(event) =>
-                handleFieldChange(index, { ...field, path: event.target.value })
-              }
-            />
-            <Select
-              w="10rem"
-              data={getResultTypeOptions()}
-              value={field.type}
-              allowDeselect={false}
-              disabled={readOnly}
-              aria-label={t`Field type`}
-              onChange={(type) => handleFieldChange(index, { ...field, type })}
-            />
-            {!readOnly && (
-              <ActionIcon
-                variant="subtle"
-                aria-label={t`Remove`}
-                onClick={() =>
-                  onChange(fields.filter((_field, i) => i !== index))
+      {rows.map((row, index) => {
+        const key = `${RESULT_KEY}[${index}]`;
+        return (
+          <Stack key={index} gap="xs">
+            <Group gap="sm" wrap="nowrap" align="flex-start">
+              <TextField
+                name={`${key}.name`}
+                errorKey={key}
+                flex={1}
+                placeholder="request_id"
+                aria-label={t`Field name`}
+              />
+              <TextField
+                name={`${key}.path`}
+                flex={1}
+                placeholder={row.name || "data.id"}
+                aria-label={t`Field path`}
+                rightSectionPointerEvents="all"
+                rightSection={
+                  <HttpResponsePathPicker
+                    response={testResponse}
+                    isStale={isTestRunStale}
+                    disabled={readOnly}
+                    onPick={(path) => setFieldValue(`${key}.path`, path)}
+                  />
                 }
-              >
-                <Icon name="close" />
-              </ActionIcon>
+              />
+              <SelectField
+                name={`${key}.type`}
+                w="10rem"
+                data={getResultTypeOptions()}
+                allowDeselect={false}
+                aria-label={t`Field type`}
+              />
+              {!readOnly && (
+                <ActionIcon
+                  variant="subtle"
+                  aria-label={t`Remove`}
+                  onClick={() => remove(index)}
+                >
+                  <Icon name="close" />
+                </ActionIcon>
+              )}
+            </Group>
+            {row.type === "enum" && (
+              <TagsField
+                name={`${key}.values`}
+                placeholder={t`Values`}
+                aria-label={t`Field values`}
+              />
             )}
-          </Group>
-          {field.type === "enum" && (
-            <TagsInput
-              value={field.values}
-              placeholder={t`Values`}
-              disabled={readOnly}
-              aria-label={t`Field values`}
-              onChange={(values) =>
-                handleFieldChange(index, { ...field, values })
-              }
-            />
-          )}
-        </Stack>
-      ))}
+          </Stack>
+        );
+      })}
     </Stack>
   );
 }

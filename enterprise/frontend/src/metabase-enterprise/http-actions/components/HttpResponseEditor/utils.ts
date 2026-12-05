@@ -3,7 +3,7 @@ import { t } from "ttag";
 import type { ActionTestResult } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
-import type { HttpResponseDraft } from "../../hooks/use-http-action-draft";
+import type { ResponseValues } from "../../hooks/use-http-request-form";
 import { parseJsonBody } from "../../utils";
 
 const ERRORS_FIELD_NAME = "errors";
@@ -68,15 +68,13 @@ export function formatResponsePath(keys: readonly ResponsePathKey[]): string {
  * `response` as a GraphQL action that takes partial data has it: failing only when no data came, with the response's
  * `errors` as a result field, so the app sees what failed, unless a field of that name is there already.
  */
-export function acceptPartialData(
-  response: HttpResponseDraft,
-): HttpResponseDraft {
+export function acceptPartialData(response: ResponseValues): ResponseValues {
   const hasErrorsField = response.result.some(
     ({ name }) => name.trim() === ERRORS_FIELD_NAME,
   );
   return {
     ...response,
-    failureWhen: [{ path: "data", kind: "absent", value: "" }],
+    failure_when: [{ path: "data", kind: "absent", value: "" }],
     result: hasErrorsField
       ? response.result
       : [

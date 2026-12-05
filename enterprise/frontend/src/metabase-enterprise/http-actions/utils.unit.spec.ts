@@ -1,13 +1,12 @@
 import { createMockActionProvider } from "metabase-types/api/mocks";
 
 import {
-  getPlaceholderNames,
-  getPlaceholderNamesOutsideOptionalBlocks,
   getPlaceholderOptions,
   getPlaceholderSuggestions,
   getProviderIconName,
   getUrlTemplateHost,
   getUrlWithoutScheme,
+  scanPlaceholders,
 } from "./utils";
 
 describe("getUrlTemplateHost", () => {
@@ -49,13 +48,13 @@ describe("getProviderIconName", () => {
   });
 });
 
-describe("getPlaceholderNames", () => {
+describe("scanPlaceholders", () => {
   it("finds each parameter, secret and env name once, in order", () => {
     expect(
-      getPlaceholderNames([
+      scanPlaceholders([
         "{{env.crm_url}}/deals/{{params.deal_id}}[[?note={{ params.note }}]]",
         "Bearer {{secrets.crm_token}}",
-        "{{params.deal_id}} by {{user.email}} as {{request.id}}",
+        "{{params.deal_id}} by {{user.email}} as {{ request.id }}",
       ]),
     ).toEqual({
       params: ["deal_id", "note"],
@@ -65,38 +64,46 @@ describe("getPlaceholderNames", () => {
   });
 
   it("ignores a placeholder that isn't closed", () => {
-    expect(getPlaceholderNames(["{{params.deal_id"])).toEqual({
+    expect(scanPlaceholders(["{{params.deal_id"])).toEqual({
       params: [],
       secrets: [],
       env: [],
     });
   });
 
-  it("reads an odd run of backslashes before a pair as making it text, and two backslashes as one", () => {
-    expect(
-      getPlaceholderNames([
+  it.each([
+    {
+      title:
+        "an odd run of backslashes before a pair makes it text, and two backslashes are one",
+      templates: [
         "\\{{params.escaped}} \\\\{{params.after_backslash}}",
         "\\\\\\{{params.escaped_after_backslash}} \\{{{params.braces}}",
-        "{{params.closed\\}}",
-      ]).params,
-    ).toEqual(["after_backslash"]);
-  });
-});
-
-describe("getPlaceholderNamesOutsideOptionalBlocks", () => {
-  it("reads an escaped pair inside or around a block as text", () => {
+        "{{params.closed\\}} \\{{request.id}}",
+      ],
+      params: ["after_backslash"],
+    },
+    {
+      title: "an escaped pair inside or around a block is text",
+      templates: ["\\[[{{params.required}}]] [[a \\]] {{params.optional}}]]"],
+      outsideOptionalBlocks: true,
+      params: ["required"],
+    },
+    {
+      title:
+        "a run of backslashes is read once, so six are three and the pair after them is live",
+      templates: ["\\\\\\\\\\\\{{params.live}}"],
+      outsideOptionalBlocks: true,
+      params: ["live"],
+    },
+    {
+      title: "a block hides its placeholders only when asked to",
+      templates: ["[[?key={{request.id}}&id={{params.id}}]]"],
+      params: ["id"],
+    },
+  ])("$title", ({ templates, outsideOptionalBlocks, params }) => {
     expect(
-      getPlaceholderNamesOutsideOptionalBlocks([
-        "\\[[{{params.required}}]] [[a \\]] {{params.optional}}]]",
-      ]).params,
-    ).toEqual(["required"]);
-  });
-
-  it("reads a run of backslashes once, so six are three and the pair after them is live", () => {
-    expect(
-      getPlaceholderNamesOutsideOptionalBlocks(["\\\\\\\\\\\\{{params.live}}"])
-        .params,
-    ).toEqual(["live"]);
+      scanPlaceholders(templates, { outsideOptionalBlocks }),
+    ).toMatchObject({ params });
   });
 });
 

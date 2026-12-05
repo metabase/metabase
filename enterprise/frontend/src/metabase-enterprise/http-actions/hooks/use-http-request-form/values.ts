@@ -5,6 +5,7 @@ import type {
   HttpActionBody,
   HttpActionDefinition,
   HttpActionDraft,
+  HttpActionFailureCondition,
   HttpActionParameter,
   HttpActionRequestTemplate,
   HttpActionResponse,
@@ -18,6 +19,7 @@ import { parseJsonBody, scanPlaceholders } from "../../utils";
 import type {
   BodyType,
   BodyValues,
+  FailureRow,
   HttpRequestFormValues,
   ParameterItem,
   RequestValues,
@@ -46,7 +48,7 @@ export function toFormValues(
     ...rest
   }: HttpActionDefinition = definition ?? { request: NEW_REQUEST };
   const { query, headers, body, ...requestRest } = request;
-  const { result = {}, ...responseRest } = response;
+  const { failure_when, result = {}, ...responseRest } = response;
   return {
     name,
     http_action: {
@@ -64,6 +66,9 @@ export function toFormValues(
       },
       response: {
         ...responseRest,
+        ...(failure_when !== undefined
+          ? { failure_when: failure_when.map(toFailureRow) }
+          : {}),
         result: Object.entries(result).map(([name, field]) =>
           toResultRow(name, field),
         ),
@@ -85,7 +90,25 @@ function toBodyValues(
     json: body?.type === "json" ? JSON.stringify(body.content, null, 2) : "",
     form: body?.type === "form" ? toRows(body.content) : [],
     text: body?.type === "text" ? body.content : "",
+    query: body?.type === "graphql" ? body.query : "",
+    variables:
+      body?.type === "graphql" && body.variables !== undefined
+        ? JSON.stringify(body.variables, null, 2)
+        : "",
   };
+}
+
+export function toFailureRow(
+  condition: HttpActionFailureCondition,
+): FailureRow {
+  const { path } = condition;
+  if ("absent" in condition) {
+    return { path, kind: "absent", value: "" };
+  }
+  if ("equals" in condition) {
+    return { path, kind: "equals", value: JSON.stringify(condition.equals) };
+  }
+  return { path, kind: "has-value", value: "" };
 }
 
 function toResultRow(name: string, field: HttpActionResultField): ResultRow {
@@ -122,16 +145,24 @@ function hasBodyContent(body: BodyValues): boolean {
     .with("json", () => body.json.trim() !== "")
     .with("form", () => body.form.length > 0)
     .with("text", () => body.text !== "")
+    .with(
+      "graphql",
+      () => body.query.trim() !== "" || body.variables.trim() !== "",
+    )
     .with("none", () => false)
     .exhaustive();
 }
 
-/** The templates of `request` that can hold placeholders: its URL, query and header values, and its body. */
+/**
+ * The templates of `request` that can hold placeholders: its URL, query and header values, and its body, which for a
+ * GraphQL body is its variables, as its query is sent as written.
+ */
 function getRequestTemplates({ url, query, headers, body }: RequestValues) {
   const bodyTemplates = match(body.type)
     .with("json", () => getJsonTemplates(body.json))
     .with("form", () => body.form.map(({ value }) => value))
     .with("text", () => [body.text])
+    .with("graphql", () => getJsonTemplates(body.variables))
     .with("none", () => [])
     .exhaustive();
   return [
@@ -190,10 +221,42 @@ export function getParameterItems(
   }));
 }
 
+type ParsedGraphqlVariables =
+  | { isValid: true; variables?: Record<string, unknown> }
+  | { isValid: false; isJson: boolean };
+
+/** The GraphQL variables in `text`: none for blank text, and not valid for text that isn't a JSON object. */
+export function parseGraphqlVariables(text: string): ParsedGraphqlVariables {
+  const parsed = parseJsonBody(text);
+  if (!parsed.isValid) {
+    return { isValid: false, isJson: false };
+  }
+  const { content } = parsed;
+  if (content === undefined) {
+    return { isValid: true };
+  }
+  return isObject(content) && !Array.isArray(content)
+    ? { isValid: true, variables: content }
+    : { isValid: false, isJson: true };
+}
+
+/** The JSON value in `text` that an `equals` compares with; undefined for text that isn't JSON, or is null. */
+export function parseConditionValue(
+  text: string,
+): { value: unknown } | undefined {
+  const parsed = parseJsonBody(text);
+  return parsed.isValid &&
+    parsed.content !== undefined &&
+    parsed.content !== null
+    ? { value: parsed.content }
+    : undefined;
+}
+
 /**
  * What a save, test and resolve of `values` send, with each part that means what the same part of `savedValues` means
  * written as it is in `stored`, the saved definition, which is exported to git as it's sent: a save that rewrote parts
- * it didn't change would conflict with edits made there. Undefined while the JSON body doesn't parse.
+ * it didn't change would conflict with edits made there. Undefined while the JSON body, the GraphQL variables or a
+ * condition's value don't parse.
  */
 export function toRequestDraft(
   values: HttpRequestFormValues,
@@ -227,13 +290,14 @@ function build(
     ...rest
   } = values.http_action;
   const body = buildBody(request.body);
-  if (body === undefined) {
+  const failureWhen = buildFailureWhen(response.failure_when);
+  if (body === undefined || failureWhen === undefined) {
     return undefined;
   }
   const builtParameters = getParameterItems(values).map(({ parameter }) =>
     getParameterMeaning(parameter),
   );
-  const builtResponse = buildResponse(response);
+  const builtResponse = buildResponse(response, failureWhen.failure_when);
   return {
     ...rest,
     ...nonEmpty({ parameters: builtParameters, secrets, env }),
@@ -254,17 +318,23 @@ function buildRequest(
   };
 }
 
-function buildResponse({
-  result,
-  error_message = "",
-  success_status,
-  ...rest
-}: ResponseValues): HttpActionResponse | undefined {
+function buildResponse(
+  {
+    failure_when: _failureWhen,
+    result,
+    error_message = "",
+    success_status,
+    ...rest
+  }: ResponseValues,
+  failureWhen: HttpActionFailureCondition[] | undefined,
+): HttpActionResponse | undefined {
   const errorMessage = error_message.trim();
   const built: HttpActionResponse = {
     ...rest,
     ...nonEmpty({ success_status, result: buildResult(result) }),
     ...(errorMessage !== "" ? { error_message: errorMessage } : {}),
+    // an empty list replaces a GraphQL body's default, so it's sent
+    ...(failureWhen !== undefined ? { failure_when: failureWhen } : {}),
   };
   return _.isEmpty(built) ? undefined : built;
 }
@@ -287,6 +357,21 @@ function buildBody(body: BodyValues): { body?: HttpActionBody } | undefined {
     .with("text", () => ({
       body: { type: "text" as const, content: body.text },
     }))
+    .with("graphql", () => {
+      const parsed = parseGraphqlVariables(body.variables);
+      if (!parsed.isValid) {
+        return undefined;
+      }
+      return {
+        body: {
+          type: "graphql" as const,
+          query: body.query,
+          ...(parsed.variables !== undefined
+            ? { variables: parsed.variables }
+            : {}),
+        },
+      };
+    })
     .with("none", () => ({}))
     .exhaustive();
 }
@@ -297,6 +382,33 @@ function toTemplates(rows: Row[]): Record<string, string> {
       .filter(({ name }) => name.trim() !== "")
       .map(({ name, value }) => [name.trim(), value]),
   );
+}
+
+/** The conditions `rows` save; undefined while one is an `equals` whose value it can't compare with. */
+function buildFailureWhen(
+  rows: FailureRow[] | undefined,
+): { failure_when?: HttpActionFailureCondition[] } | undefined {
+  if (rows === undefined) {
+    return {};
+  }
+  const conditions = rows.map(
+    ({ path, kind, value }): HttpActionFailureCondition | undefined => {
+      const trimmedPath = path.trim();
+      return match(kind)
+        .with("has-value", () => ({ path: trimmedPath }))
+        .with("equals", () => {
+          const equals = parseConditionValue(value);
+          return equals !== undefined
+            ? { path: trimmedPath, equals: equals.value }
+            : undefined;
+        })
+        .with("absent", () => ({ path: trimmedPath, absent: true as const }))
+        .exhaustive();
+    },
+  );
+  return conditions.every((condition) => condition !== undefined)
+    ? { failure_when: conditions }
+    : undefined;
 }
 
 function buildResult(rows: ResultRow[]): Record<string, HttpActionResultField> {

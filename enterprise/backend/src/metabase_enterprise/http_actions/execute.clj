@@ -163,8 +163,9 @@
 (mu/defn test-http-action! :- ::http-actions.schema/http-action.test-run
   "Run the HTTP `action`, saved or a draft without an `:id`, with `request-parameters`, and show what happened on the
   wire: the request as sent, the raw response when one arrived, and the `result` fields, or the `error`, `{message,
-  error-code}`, when the request failed once rendered. Every value of a secret it uses, and the identity it sends, is
-  masked.
+  error-code, failure-condition?}`, when the request failed once rendered, `failure-condition` being the `{index path}`
+  of the response's `failure_when` condition that a success status matched. Every value of a secret it uses, and the
+  identity it sends, is masked.
 
   It backs the test of an action in its editor, which needs the upstream's real status, headers and body to write the
   response paths. [[execute!]], and [[metabase.actions.execution/execute-action!]] above it, return only the result,
@@ -189,6 +190,8 @@
                   {:result (execute-traced! action request-parameters opts trace)}
                   (catch ExceptionInfo e
                     (if (and (:rendered @trace) (:error-code (ex-data e)))
-                      {:error (select-keys (ex-data e) [:message :error-code])}
+                      ;; the condition is only on the cause, as [[client-error]] keeps only what an app gets
+                      {:error (merge (select-keys (ex-data e) [:message :error-code])
+                                     (select-keys (ex-data (ex-cause e)) [:failure-condition]))}
                       (throw e))))]
     (traced-run @trace outcome)))
