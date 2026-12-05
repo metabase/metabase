@@ -135,15 +135,16 @@
 
 (defn- load-items!
   "Writes the load `items` of `model`, loads their child entities (see [[metabase.serialization.spec]]), but not those
-  under a key whose `:when` refuses the `:row` of the item, calls the `:update!` of `model` with the rows `{pk id}` of
-  the items whose children it inserted, updated or deleted, and passes the items to [[after-load]], in `store` with
-  `opts`. Returns the loaded items, each with whether it or a child of it was `:written?`."
+  under the [[serialization.entity/refused-child-keys]] of its entity, calls the `:update!` of `model` with the rows
+  `{pk id}` of the items whose children it inserted, updated or deleted, and passes the items to [[after-load]], in
+  `store` with `opts`. Returns the loaded items, each with whether it or a child of it was `:written?`."
   [model store items opts]
   (let [pk      (serialization.spec/primary-key model)
         items   (write! model items)
+        refused (mapv (comp (serialization.entity/refused-child-keys model) :entity) items)
         changed (into #{}
-                      (mapcat (fn [[k {applies? :when :as child}]]
-                                (load-children! child store (cond->> items applies? (filter (comp applies? :row)))
+                      (mapcat (fn [[k child]]
+                                (load-children! child store (keep-indexed #(when-not (contains? (refused %1) k) %2) items)
                                                 k opts)))
                       (serialization.spec/children model))]
     (when (seq changed)
@@ -227,11 +228,12 @@
               all      (serialization.dependencies/import-dependencies-with-children model entities)
               stripped (when strip
                          (serialization.dependencies/import-dependencies-with-children
-                          model (mapv #(apply dissoc % strip) entities)))]
+                          model (mapv #(apply dissoc % strip) entities)))
+              children (serialization.dependencies/child-keys model entities)]
         [i k] (map-indexed vector ks)]
     [k {:all      (cond-> (nth all i) (not strip) (disj k))
         :stripped (when strip (disj (nth stripped i) k))
-        :children (serialization.dependencies/child-keys model (nth entities i))}]))
+        :children (nth children i)}]))
 
 (defn- prerequisites
   "The map from each of `ks`, the `[model ref]` keys of entities, to `{:all keys :stripped keys}`: the keys among them
