@@ -153,7 +153,6 @@ export type SearchRequest = {
   archived?: boolean;
   table_db_id?: DatabaseId;
   models?: SearchModel[];
-  ids?: SearchResultId[];
   filter_items_in_personal_collection?:
     | "all"
     | "only"
@@ -170,7 +169,6 @@ export type SearchRequest = {
   include_dashboard_questions?: boolean | null;
   include_metadata?: boolean | null;
   search_engine?: "appdb" | "in-place" | "semantic" | null;
-  display_type?: string[] | null;
 
   // this should be in ListCollectionItemsRequest but legacy code expects them here
   collection?: CollectionId;

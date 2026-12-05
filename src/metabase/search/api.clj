@@ -214,7 +214,6 @@
    [:filter_items_in_personal_collection {:optional true} [:maybe [:enum "all" "only" "only-mine" "exclude" "exclude-others"]]]
    [:created_at                          {:optional true} [:maybe ms/NonBlankString]]
    [:created_by                          {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
-   [:display_type                        {:optional true} [:maybe (ms/QueryVectorOf ms/NonBlankString)]]
    [:last_edited_at                      {:optional true} [:maybe ms/NonBlankString]]
    [:last_edited_by                      {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
    [:search_engine                       {:optional true} [:maybe string?]]
@@ -226,7 +225,6 @@
    [:vector_search_explain               {:optional true, :openapi/hidden true} [:maybe :boolean]]
    [:search_native_query                 {:optional true} [:maybe :boolean]]
    [:verified                            {:optional true} [:maybe true?]]
-   [:ids                                 {:optional true} [:maybe (ms/QueryVectorOf ms/PositiveInt)]]
    [:calculate_available_models          {:optional true} [:maybe true?]]
    [:include_dashboard_questions         {:default false} [:maybe :boolean]]
    [:include_metadata                    {:default false} [:maybe :boolean]]])
@@ -247,7 +245,6 @@
    :table_db_id                 [:filters :database-id]
    :created_by                  [:filters :creator-id]
    :last_edited_by              [:filters :last-editor-id]
-   :ids                         [:filters :id]
    :search_native_query         [:search-native-query]
    :calculate_available_models  [:calculate-available-models?]
    :include_dashboard_questions [:include-dashboard-questions?]
@@ -291,6 +288,13 @@
                :offset-int            (request/offset)}
               params)))
 
+(defn- check-removed-parameters! [query-params]
+  ;; Endpoint decoding drops undeclared keys. Check the original request to avoid returning unfiltered results.
+  (doseq [param ["ids" "display_type"]
+          :when (contains? query-params param)]
+    (throw (ex-info (tru "The search parameter {0} is no longer supported. Remove it from your request." param)
+                    {:status-code 400}))))
+
 #_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
                       :metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/"
@@ -311,13 +315,14 @@
   - `last_edited_by`: search for items last edited by a specific user
   - `search_native_query`: set to true to search the content of native queries
   - `verified`: set to true to search for verified items only (requires the Content Management premium feature)
-  - `ids`: search for items with those ids, works iff single value passed to `models`
-  - `display_type`: search for cards/models with specific display types
 
   Supported item types vary by filter."
   {:scope api-scope/data-app}
   [_route-params
-   query-params :- search-request-schema]
+   query-params :- search-request-schema
+   _body-params :- nil
+   raw-request]
+  (check-removed-parameters! (:query-params raw-request))
   (api/check-valid-page-params (request/limit) (request/offset))
   ;; tuning/diagnostic knobs are admin-only: explain re-executes the vector scan and counts the whole index
   ;; table per request, and the scan-budget knobs let a request inflate its own cost
@@ -349,8 +354,11 @@
    {expected-result-type :expected_result_type
     expected-result-id   :expected_result_id
     for-user-id          :for_user_id
-    :as                  query-params} :- search-debug-request-schema]
+    :as                  query-params} :- search-debug-request-schema
+   _body-params :- nil
+   raw-request]
   (api/check-superuser)
+  (check-removed-parameters! (:query-params raw-request))
   (api/check-valid-page-params (request/limit) (request/offset))
   (when (= "indexed-entity" expected-result-type)
     (throw (ex-info (tru "Search debug is not supported for the indexed-entity model.") {:status-code 400})))
