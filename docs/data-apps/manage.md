@@ -99,6 +99,8 @@ People don't go to the second address themselves. They still open apps at your S
 
 [What an app can read and write](./build.md#what-a-data-app-can-read-and-write) in Metabase stays the same. But requests to the [sites in `allowed_hosts`](./build.md#let-an-app-fetch-data-from-other-sites) go directly from the frame, so they come from the second address instead of your Site URL. If a site's [CORS](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS) rules permit only your Site URL, add the second address to those rules. Otherwise, the browser blocks the app from reading the site's responses.
 
+Pin and grid maps in an app load their background tiles from the frame too. If your [map tile server URL](../configuring-metabase/custom-maps.md#map-tile-server) is a relative path, like `/tiles/{z}/{x}/{y}.png`, the browser requests the tiles from the second address. The second address doesn't serve them, so the maps show no background imagery. Use the full URL instead, like `https://metabase.example.com/tiles/{z}/{x}/{y}.png`.
+
 Once you set up a second address, apps open only at your Site URL. If people can also reach your Metabase at other addresses, like an internal host name, the app page there shows an **Open data app** button that takes them to your Site URL.
 
 Embedded data apps don't use the second address.
