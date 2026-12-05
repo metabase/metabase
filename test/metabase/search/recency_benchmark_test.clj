@@ -7,6 +7,7 @@
    [clojure.test :refer [deftest is]]
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
+   [metabase.collections.models.collection :as collection]
    [metabase.lib.core :as lib]
    [metabase.permissions.core :as perms]
    [metabase.search.appdb.core :as appdb]
@@ -16,9 +17,11 @@
    [metabase.search.config :as config]
    [metabase.search.db :as db]
    [metabase.search.engine :as engine]
+   [metabase.search.filter :as search.filter]
    [metabase.search.impl :as impl]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
+   [metabase.users.models.user :as user]
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
@@ -58,13 +61,17 @@
          (revision-functions! base-ref 'metabase.search.appdb.core "src/metabase/search/appdb/core.clj"
                               #{'query-index})
          (revision-functions! base-ref 'metabase.search.db "src/metabase/search/db.clj"
-                              #{'scored-search-rows})))
+                              #{'scored-search-rows})
+         (revision-functions! base-ref 'metabase.search.filter "src/metabase/search/filter.clj"
+                              #{'personal-collections-where-clause})))
 
 (defn- with-variant [functions thunk]
   (mt/with-dynamic-fn-redefs [scoring/base-scorers  (:base-scorers functions)
                               scoring/with-scores   (:with-scores functions)
                               appdb/query-index     (:query-index functions)
-                              db/scored-search-rows (:scored-search-rows functions)]
+                              db/scored-search-rows (:scored-search-rows functions)
+                              search.filter/personal-collections-where-clause
+                              (:personal-collections-where-clause functions)]
     (thunk)))
 
 (defn- summary [samples]
@@ -180,17 +187,56 @@
                   :updated_at (t/minus now (t/minutes i))
                   :view_count (mod i 101))))))
 
+(defn- count-personal-roots [user-ids]
+  (mdb/sum-batched mdb/select-partition-size
+                   #(t2/count :model/Collection :personal_owner_id [:in %] :location "/")
+                   user-ids))
+
+(defn- delete-fixture-ids! [model column ids]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! model column [:in %]) ids))
+
+(deftest fixture-id-batches-test
+  (let [ids (vec (range 1 65537))
+        counted (atom [])
+        deleted (atom [])]
+    (mt/with-dynamic-fn-redefs [t2/count (fn [_model _column [_ batch] & _]
+                                           (is (<= (count batch) mdb/select-partition-size))
+                                           (when (> (count batch) 65535)
+                                             (throw (ex-info "Too many JDBC parameters" {})))
+                                           (swap! counted into batch)
+                                           (count batch))
+                                t2/delete! (fn [model column [_ batch]]
+                                             (is (<= (count batch) mdb/delete-partition-size))
+                                             (when (> (count batch) 65535)
+                                               (throw (ex-info "Too many JDBC parameters" {})))
+                                             (swap! deleted conj [model column batch])
+                                             (count batch))]
+      (is (= (count ids) (count-personal-roots ids)))
+      (is (= ids @counted))
+      (doseq [[model column] [[:model/Collection :personal_owner_id] [:model/User :id] [:model/Collection :id]]]
+        (is (= (count ids) (delete-fixture-ids! model column ids)))
+        (is (= ids (into [] (mapcat #(nth % 2)) (filter #(= [model column] (subvec % 0 2)) @deleted)))))
+      (reset! counted [])
+      (reset! deleted [])
+      (is (zero? (count-personal-roots [])))
+      (is (zero? (delete-fixture-ids! :model/User :id [])))
+      (is (empty? @counted))
+      (is (empty? @deleted)))))
+
 (defn benchmark!
   "Compare appdb searches against `base-ref` on a test app DB.
-  Accepts `:cards` (default 10000), `:repeats` (default 7), and `:output-dir` for plans and results.
+  Accepts `:cards` (default 10000), `:repeats` (default 7), and `:output-dir`.
+  Optional `:extra-collections` and `:extra-personal-collections` default to zero.
   Refreshes PostgreSQL statistics before measurement unless `:analyze?` is false.
   MySQL samples use a fixed session clock."
-  [{:keys [base-ref cards repeats output-dir analyze?]
-    :or   {cards      10000
-           repeats    7
-           output-dir "/tmp/search-recency-benchmark"
-           analyze?   true}}]
-  (assert (and base-ref (<= 20 cards) (pos? repeats)))
+  [{:keys [base-ref cards extra-collections extra-personal-collections repeats output-dir analyze?]
+    :or   {cards                      10000
+           extra-collections          0
+           extra-personal-collections 0
+           repeats                    7
+           output-dir                 "/tmp/search-recency-benchmark"
+           analyze?                   true}}]
+  (assert (and base-ref (<= 20 cards) (nat-int? extra-collections) (nat-int? extra-personal-collections) (pos? repeats)))
   (mt/initialize-if-needed! :db :test-users)
   (assert (contains? #{:postgres :mysql :h2} (mdb/db-type)))
   (let [analyze? (and analyze? (= :postgres (mdb/db-type)))]
@@ -202,16 +248,37 @@
                                               :collection_id collection-id
                                               :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}]
           (perms/grant-collection-read-permissions! (perms/all-users-group) collection-id)
-          (let [now       (t/offset-date-time)
-                card-rows (seed-cards! prototype cards collection-id now)
-                all-cards (into [prototype] card-rows)
-                functions {:before (baseline-functions! base-ref)
-                           :after  {:base-scorers       (mt/original-fn #'scoring/base-scorers)
-                                    :with-scores        (mt/original-fn #'scoring/with-scores)
-                                    :query-index        (mt/original-fn #'appdb/query-index)
-                                    :scored-search-rows (mt/original-fn #'db/scored-search-rows)}}
-                view-ids  (atom [])]
+          (let [now            (t/offset-date-time)
+                card-rows      (seed-cards! prototype cards collection-id now)
+                all-cards      (into [prototype] card-rows)
+                functions      {:before (baseline-functions! base-ref)
+                                :after  {:base-scorers                      (mt/original-fn #'scoring/base-scorers)
+                                         :with-scores                       (mt/original-fn #'scoring/with-scores)
+                                         :query-index                       (mt/original-fn #'appdb/query-index)
+                                         :scored-search-rows                (mt/original-fn #'db/scored-search-rows)
+                                         :personal-collections-where-clause (mt/original-fn #'search.filter/personal-collections-where-clause)}}
+                collection-ids (atom [])
+                user-ids       (atom [])
+                view-ids       (atom [])]
             (try
+              (doseq [batch (partition-all mdb/create-partition-size
+                                           (map (fn [i] {:name (str "benchmark extra " i), :location "/"})
+                                                (range extra-collections)))]
+                (swap! collection-ids into (t2/insert-returning-pks! :model/Collection batch)))
+              (when (pos? extra-personal-collections)
+                ;; Inactive fixture users add real personal roots without consuming active-user seats.
+                (let [suffix (random-uuid)]
+                  (doseq [batch (partition-all mdb/create-partition-size
+                                               (map (fn [i]
+                                                      {:email      (str "search-benchmark-" suffix "-" i "@example.test")
+                                                       :first_name "Benchmark"
+                                                       :last_name  (str i)
+                                                       :is_active  false})
+                                                    (range extra-personal-collections)))]
+                    (swap! user-ids into (mapv :id (user/create-users! batch))))
+                  (collection/create-personal-collections! @user-ids)
+                  (assert (= extra-personal-collections
+                             (count-personal-roots @user-ids)))))
               (doseq [user [:crowberto :rasta]]
                 (swap! view-ids into (t2/insert-returning-pks! :model/RecentViews
                                                                (recent-views all-cards (mt/user->id user) now))))
@@ -219,16 +286,23 @@
               (when analyze?
                 (t2/query "ANALYZE"))
               (mt/with-prometheus-system! [_ _system]
-                (let [report {:base-ref           base-ref
-                              :app-db-type        (mdb/db-type)
-                              :cards              cards
-                              :repeats            repeats
-                              :analyzed?          analyze?
-                              :view-rows-per-user 200
-                              :results            (with-fixed-now #(run-scenarios! functions collection-id output-dir repeats))}]
+                (let [report {:base-ref                   base-ref
+                              :app-db-type                (mdb/db-type)
+                              :cards                      cards
+                              :extra-collections          extra-collections
+                              :extra-personal-collections extra-personal-collections
+                              :personal-root-count        (t2/count :model/Collection
+                                                                    {:where [:and [:not= :personal_owner_id nil]
+                                                                             [:= :location "/"]]})
+                              :repeats                    repeats
+                              :analyzed?                  analyze?
+                              :view-rows-per-user         200
+                              :results                    (with-fixed-now #(run-scenarios! functions collection-id output-dir repeats))}]
                   (spit (io/file output-dir "results.edn") (pr-str report))
                   report))
               (finally
-                (when (seq @view-ids)
-                  (t2/delete! :model/RecentViews :id [:in @view-ids]))
-                (t2/delete! :model/Card :collection_id collection-id)))))))))
+                (delete-fixture-ids! :model/RecentViews :id @view-ids)
+                (t2/delete! :model/Card :collection_id collection-id)
+                (delete-fixture-ids! :model/Collection :personal_owner_id @user-ids)
+                (delete-fixture-ids! :model/User :id @user-ids)
+                (delete-fixture-ids! :model/Collection :id @collection-ids)))))))))
