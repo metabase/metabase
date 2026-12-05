@@ -90,3 +90,32 @@ export function acceptPartialData(
         ],
   };
 }
+
+const CACHE_CONTROL_HEADER = "cache-control";
+const OVERRIDDEN_DIRECTIVES = ["no-store", "private"];
+const MAX_AGE_DIRECTIVE = /^max-age\s*=\s*"?(\d+)"?$/i;
+
+/**
+ * The directive of the `Cache-Control` header of `run`'s response that a result cache of `ttlSeconds` overrides, as it's
+ * written: `no-store`, `private`, or a `max-age` below the seconds. Undefined when the header has none.
+ */
+export function getOverriddenCacheDirective(
+  run: ActionTestResult | undefined,
+  ttlSeconds: number,
+): string | undefined {
+  const header = Object.entries(run?.response?.headers ?? {}).find(
+    ([name]) => name.toLowerCase() === CACHE_CONTROL_HEADER,
+  )?.[1];
+  const values = Array.isArray(header) ? header : [header];
+  const directives = values
+    .flatMap((value) => (typeof value === "string" ? value.split(",") : []))
+    .map((directive) => directive.trim());
+  return directives.find((directive) => {
+    const name = directive.split("=")[0].trim().toLowerCase();
+    const maxAge = MAX_AGE_DIRECTIVE.exec(directive);
+    return (
+      OVERRIDDEN_DIRECTIVES.includes(name) ||
+      (maxAge !== null && Number(maxAge[1]) < ttlSeconds)
+    );
+  });
+}

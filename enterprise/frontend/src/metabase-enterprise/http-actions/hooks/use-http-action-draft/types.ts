@@ -59,6 +59,8 @@ export type HttpResponseDraft = {
   /** Undefined while the action has no conditions of its own, so a GraphQL body's default applies. */
   failureWhen: HttpFailureConditionDraft[] | undefined;
   result: HttpResultFieldDraft[];
+  /** How long a successful result is reused, in seconds; undefined keeps none. */
+  cacheTtlSeconds: number | undefined;
 };
 
 /** An `http_action` as its editor changes it, with its name. */

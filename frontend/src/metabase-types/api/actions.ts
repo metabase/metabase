@@ -223,8 +223,6 @@ export interface GetActionRequest {
 export interface ExecuteActionRequest {
   id: WritebackActionId | BaseEntityId;
   parameters: ParametersForActionExecution;
-  /** Sent as `X-Metabase-Request-Id`, the key an HTTP action's upstream deduplicates a submission by. */
-  requestId?: string;
 }
 
 export interface ExecuteUnsavedActionRequest {

@@ -32,6 +32,10 @@ import type {
 } from "metabase-types/api";
 
 import type { HttpActionArchiveChange } from "../../components/HttpActionArchiveModal";
+import {
+  HttpActionCacheClearButton,
+  useHttpActionCacheOffConfirmation,
+} from "../../components/HttpActionCache";
 import { HttpActionErrorList } from "../../components/HttpActionErrorList";
 import {
   HttpActionTestPanel,
@@ -150,6 +154,15 @@ export function HttpProviderActionPage({
     [testBlocker, definition],
   );
 
+  // a template without a cache keeps no result, whatever the action's `cache` says
+  const templateCache = found?.template.response.cache;
+  const isSavedActionCaching =
+    templateCache !== undefined &&
+    action !== undefined &&
+    action.http_action_provider.cache !== false;
+  const isTurningCacheOff =
+    isSavedActionCaching && definition.cache === false && apps.length > 0;
+
   const actionId = action?.id;
   const newTemplateRef = action === undefined ? templateRef : undefined;
   const tabs = action === undefined ? NEW_ACTION_TABS : SAVED_ACTION_TABS;
@@ -218,6 +231,12 @@ export function HttpProviderActionPage({
       );
     }
   };
+
+  const { save, cacheOffModal } = useHttpActionCacheOffConfirmation({
+    isTurningCacheOff,
+    apps,
+    onSave: handleSave,
+  });
 
   const handleCancel = () => {
     if (action === undefined) {
@@ -299,7 +318,7 @@ export function HttpProviderActionPage({
                 isDirty={isDirty || action === undefined}
                 isSaving={isCreating || isUpdating}
                 alwaysVisible={action === undefined}
-                onSave={handleSave}
+                onSave={save}
                 onCancel={handleCancel}
               />
             )
@@ -337,6 +356,15 @@ export function HttpProviderActionPage({
                 resolveBlocker={testBlocker}
                 errors={errors}
                 readOnly={readOnly}
+                cacheActions={
+                  action !== undefined &&
+                  isSavedActionCaching && (
+                    <HttpActionCacheClearButton
+                      actionId={action.id}
+                      invalidatedAt={action.cache_invalidated_at}
+                    />
+                  )
+                }
                 detach={
                   action !== undefined && !readOnly
                     ? {
@@ -377,6 +405,9 @@ export function HttpProviderActionPage({
                   found?.template.response.failure_when,
                 )}
                 blocker={testBlocker}
+                isCaching={
+                  templateCache !== undefined && definition.cache !== false
+                }
                 state={testState}
                 onStateChange={setTestState}
               />
@@ -389,6 +420,7 @@ export function HttpProviderActionPage({
           ))}
       </PageContainer>
       {archiveModal}
+      {cacheOffModal}
       {action !== undefined && detachingResolved !== undefined && (
         <TemplateActionDetachModal
           action={action}

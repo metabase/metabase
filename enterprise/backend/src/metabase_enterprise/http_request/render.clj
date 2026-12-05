@@ -39,6 +39,54 @@
   sent as written, so such text would reach the service as braces."
   #"\{\{\s*(?:params|user|env|secrets|request|app|action|config)\.[^{}]*\}\}")
 
+(def ^:private graphql-write-keywords #{"mutation" "subscription"})
+
+(defn- graphql-name-char? [c]
+  (or (= \_ c) (<= (int \0) (int c) (int \9)) (<= (int \A) (int c) (int \Z)) (<= (int \a) (int c) (int \z))))
+
+(defn- graphql-name-end
+  "The index in `query` where the run of GraphQL name characters that starts at `start` ends."
+  ^long [^String query ^long start]
+  (loop [i (inc start)]
+    (if (and (< i (.length query)) (graphql-name-char? (.charAt query i)))
+      (recur (inc i))
+      i)))
+
+(defn graphql-writes?
+  "Whether the GraphQL document `query` holds a write: a name `mutation` or `subscription` outside every brace. One pass
+  over the text skips whitespace, commas, `#` comments and strings, `\"...\"` with its `\\` escapes and
+  `\"\"\"...\"\"\"`, and counts braces. Operation keywords stand only outside braces, so this finds the type of every
+  operation, whatever definition comes first. A field such as `mutationLog` is inside braces and a word in a string is
+  skipped, so the only false positive is a definition, variable or type named exactly `mutation` or `subscription`."
+  [^String query]
+  (let [n (.length query)]
+    (loop [i 0, depth 0, state :code]
+      (if (>= i n)
+        false
+        (let [c (.charAt query i)]
+          (case state
+            :comment (recur (inc i) depth (if (or (= \newline c) (= \return c)) :code :comment))
+            :string  (case c
+                       \\ (recur (+ i 2) depth :string)
+                       \" (recur (inc i) depth :code)
+                       (recur (inc i) depth :string))
+            :block   (cond
+                       (.startsWith query "\\\"\"\"" i) (recur (+ i 4) depth :block)
+                       (.startsWith query "\"\"\"" i)   (recur (+ i 3) depth :code)
+                       :else                            (recur (inc i) depth :block))
+            :code    (cond
+                       (= \# c)                       (recur (inc i) depth :comment)
+                       (.startsWith query "\"\"\"" i) (recur (+ i 3) depth :block)
+                       (= \" c)                       (recur (inc i) depth :string)
+                       (= \{ c)                       (recur (inc i) (inc depth) :code)
+                       (= \} c)                       (recur (inc i) (dec depth) :code)
+                       (graphql-name-char? c)         (let [end (graphql-name-end query i)]
+                                                        (if (and (not (pos? depth))
+                                                                 (contains? graphql-write-keywords (subs query i end)))
+                                                          true
+                                                          (recur end depth :code)))
+                       :else                          (recur (inc i) depth :code))))))))
+
 (defn- invalid-parameters
   ([message]
    (invalid-parameters message nil))
@@ -209,22 +257,37 @@
 (defn- header-line-break-message [k]
   (tru "The value of the header {0} can''t contain a line break." (u/qualified-name k)))
 
+(defn- same-name-errors
+  "The errors of the names of `headers` that are equal ignoring case, by the path of each. The order of lines of one
+  name is significant (RFC 9110, section 5.3), and the result cache sorts names lower-cased, which would merge them."
+  [headers]
+  (into {}
+        (mapcat (fn [ks]
+                  (when (next ks)
+                    (let [message (tru "Header names can''t differ only in case: {0}."
+                                       (str/join ", " (sort (map u/qualified-name ks))))]
+                      (map (fn [k] [[:headers k] message]) ks)))))
+        (vals (group-by (comp u/lower-case-en u/qualified-name) (keys headers)))))
+
 (defn- header-errors
-  "The errors of `headers`, a map of header name to template, by path: a name that isn't an HTTP token (RFC 9110), and a
-  template with a CR or LF."
+  "The errors of `headers`, a map of header name to template, by path: a name that isn't an HTTP token (RFC 9110),
+  names equal ignoring case, and a template with a CR or LF."
   [headers]
   ;; every name, those whose value is missing included: the HTTP client writes names as they are, so a CR or LF in one
   ;; would add headers of its own, and `Host ` would get past the sender's drop of `Host`
-  (into {}
-        (keep (fn [[k template]]
-                (let [header-name (u/qualified-name k)]
-                  (cond
-                    (not (re-matches #"[!#$%&'*+.^_`|~0-9A-Za-z-]+" header-name))
-                    [[:headers k] (tru "The header name {0} isn''t an HTTP token." (pr-str header-name))]
+  (merge-with
+   #(str %1 " " %2)
+   (into {}
+         (keep (fn [[k template]]
+                 (let [header-name (u/qualified-name k)]
+                   (cond
+                     (not (re-matches #"[!#$%&'*+.^_`|~0-9A-Za-z-]+" header-name))
+                     [[:headers k] (tru "The header name {0} isn''t an HTTP token." (pr-str header-name))]
 
-                    (and (string? template) (re-find #"[\r\n]" template))
-                    [[:headers k] (header-line-break-message k)]))))
-        headers))
+                     (and (string? template) (re-find #"[\r\n]" template))
+                     [[:headers k] (header-line-break-message k)]))))
+         headers)
+   (same-name-errors headers)))
 
 (defn- render-headers [headers ctx]
   (into {}
@@ -441,8 +504,9 @@
   "What [[render-request]] refuses in `request-template` whatever the values, as a map of the path of each refused
   part, its keys in `request-template`, to the message; nil when it refuses nothing. That is a template that doesn't
   parse or names an unknown placeholder, a GET with a body, a `graphql` query that [[known-placeholder-pattern]]
-  matches, a header name that isn't an HTTP token (RFC 9110), a header template with a CR or LF, a URL that fails
-  [[host-placeholders-ok?]], and a URL whose scheme and host, when literal, aren't those of an http or https URL."
+  matches, a header name that isn't an HTTP token (RFC 9110), header names equal ignoring case, a header template with
+  a CR or LF, a URL that fails [[host-placeholders-ok?]], and a URL whose scheme and host, when literal, aren't those
+  of an http or https URL."
   [{:keys [method url headers body] :as request-template}]
   (let [template-errors (template-errors (template-entries request-template))
         body-type       (keyword (name (or (:type body) :none)))]

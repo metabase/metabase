@@ -4512,7 +4512,9 @@
    :api #{metabase-enterprise.http-actions.api metabase-enterprise.http-actions.core metabase-enterprise.http-actions.init}
    :uses #{actions
            analytics
+           analytics.interface
            api
+           api.eid-translation
            data-apps
            global-system
            lib.schema

@@ -159,16 +159,28 @@ export function getPlaceholderNamesOutsideOptionalBlocks(
   );
 }
 
-/** [[getPlaceholderNames]] of `templates` whose escaped pairs [[hideEscapedPairs]] has already hidden. */
-function getUnescapedPlaceholderNames(
-  templates: readonly string[],
-): PlaceholderNames {
-  const placeholders = templates.flatMap((template) =>
+/** Whether a placeholder of `templates` names the request, as `{{request.id}}` does; an escaped one is text. */
+export function hasRequestPlaceholder(templates: readonly string[]): boolean {
+  return getPlaceholders(templates.map(hideEscapedPairs)).some(
+    ({ namespace }) => namespace === "request",
+  );
+}
+
+/** The placeholders of `templates`, whose escaped pairs [[hideEscapedPairs]] has already hidden. */
+function getPlaceholders(templates: readonly string[]) {
+  return templates.flatMap((template) =>
     Array.from(template.matchAll(PLACEHOLDER), ([, namespace, name]) => ({
       namespace,
       name,
     })),
   );
+}
+
+/** [[getPlaceholderNames]] of `templates` whose escaped pairs [[hideEscapedPairs]] has already hidden. */
+function getUnescapedPlaceholderNames(
+  templates: readonly string[],
+): PlaceholderNames {
+  const placeholders = getPlaceholders(templates);
   const namesIn = (namespace: string) =>
     _.uniq(
       placeholders

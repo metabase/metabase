@@ -7,6 +7,7 @@
 
 (p/import-vars
  [impl
+  cache-ttl-seconds
   request-id
   resolve-definition])
 

@@ -83,6 +83,20 @@ describe("getHttpProviderActionDefinition", () => {
     ).toEqual(STORED);
   });
 
+  it.each([{ ttl_seconds: 60 }, false as const])(
+    "keeps a cache set in git, %j, when another field changes",
+    (cache) => {
+      const stored = { ...STORED, cache };
+
+      expect(
+        getHttpProviderActionDefinition(
+          { name: "x", definition: setConfigValue(stored, "project", "app") },
+          stored,
+        ),
+      ).toEqual({ ...stored, config: { project: "app" } });
+    },
+  );
+
   it("leaves out the parts an edit cleared", () => {
     expect(
       getHttpProviderActionDefinition(

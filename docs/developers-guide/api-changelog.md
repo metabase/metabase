@@ -46,7 +46,25 @@ summary: Breaking changes to the Metabase API, listed by release.
     `not-configured` and `host-not-allowed` (`400`),
     `upstream-rejected` (`400`), `upstream-unavailable`, `upstream-response-too-large` and
     `upstream-invalid-response` (`502`), `upstream-timeout` (`504`), and `too-many-requests` (`429`, with
-    `Retry-After`) for a user who runs HTTP actions more than 60 times a minute.
+    `Retry-After`). A `429` answers a user who runs HTTP actions more than 120 times a minute, or whose calls that
+    reach the third-party service, the ones not answered from a stored result, pass 60 a minute. It also answers a
+    call that reached the service when the service answered `429`: then it has `upstream-status` and the service's
+    `Retry-After`, at most 300 seconds, or 30 when it sent none. For that long, every call of the action, by any
+    user, that the same Metabase node gets is answered `429` with the seconds left in `Retry-After`, and isn't sent.
+    An upstream `503` with `Retry-After` stays `502` `upstream-unavailable`, has the header too, and holds the action
+    back the same way.
+  - `POST /api/action/:id/execute` answers an HTTP action whose `response` declares `cache: {ttl_seconds}` from the
+    result that a call with the same request stored on the same Metabase node, for up to `ttl_seconds`. Such an
+    action's success answers `X-Metabase-Result-Age`, the seconds, rounded up, since the stored result's request was
+    sent to the third-party service, `0` when this call sent it or got the result of a call made at the same time,
+    `X-Metabase-Result-TTL`, the action's `ttl_seconds`, and `Cache-Status` (RFC 9211),
+    for the cache `metabase-http-action`: `hit; ttl=<seconds left>`, or `fwd=miss` (`fwd=request` for a superuser's
+    `fresh`) with `stored; ttl=<ttl_seconds>` unless the result is over 1 MiB, and `collapsed` for a call that got the
+    result of another call made at the same time. An action without a cache answers none of them. The body takes two
+    more keys, which other actions ignore: `fresh: true` skips the stored result and stores a new one when a
+    superuser calls, and is ignored for anyone else; `read: true` marks a read hook's call, which is answered `400`
+    with the `error-code` `not-cacheable` when the action doesn't cache, before anything runs. Errors are never
+    stored. A call answered from a stored result has `cache_hit` true in its `query_execution` row.
   - `POST /api/action/execute` answers an ad-hoc HTTP action with `400` and the `error-code` `invalid-parameters`, and
     `POST /api/action/:id/public_link` answers an HTTP action with `400`.
   - The new `POST /api/ee/http-action/test` runs an HTTP action for a superuser: the saved one with `action_id`, or a
@@ -75,6 +93,13 @@ summary: Breaking changes to the Metabase API, listed by release.
     slots that it relies on, by env name after the action's bindings. A draft that a save would refuse, including an
     unknown template, is a `400` with `errors` by the key of their path. A data app can't call it: it answers
     `403`. Without the data apps feature it answers `402`, for a non-superuser too.
+  - The new `POST /api/ee/http-action/:id/cache/invalidate` clears, for superusers only, the result cache of the HTTP
+    action with `id`, its id or entity id, on every node, and answers `{cache_invalidated_at}`: a result stored before
+    that time isn't served again. An action that doesn't cache has nothing to clear and is answered the same way. Any
+    other action, or one that doesn't exist, is a `404`. It works on an instance where remote sync keeps HTTP actions
+    read-only. A data app can't call it: it answers `403`. Without the data apps feature it answers `402`, for a
+    non-superuser too. The actions of `GET /api/action`, `GET /api/action/:id`, `POST /api/action` and
+    `PUT /api/action/:id` have `cache_invalidated_at`, `null` until the action's cache is first cleared.
   - A dashcard can't hold an HTTP action: `PUT /api/dashboard/:id` answers a dashcard with the `action_id` of one with
     `400`, and a serialization import refuses it. The dashcards of `GET /api/dashboard/:id` have no `action` for one.
   - The new `/api/ee/http-request/secret` and `/api/ee/http-request/env` endpoints manage, for superusers only, the

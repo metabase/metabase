@@ -27,6 +27,7 @@ export const createMockHttpRequestAction = ({
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
   can_write: true,
+  cache_invalidated_at: null,
   http_action: {
     request: { method: "POST", url: "https://crm.acme.com/discounts" },
   },
@@ -50,6 +51,7 @@ export const createMockHttpProviderAction = ({
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
   can_write: true,
+  cache_invalidated_at: null,
   http_action_provider: {
     template: "slack/post_message",
     config: { channel: "C0123456789" },

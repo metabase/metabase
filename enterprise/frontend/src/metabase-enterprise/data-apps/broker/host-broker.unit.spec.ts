@@ -127,6 +127,37 @@ describe("handleBrokerRequest", () => {
     expect(res.headers["x-metabase-anti-csrf-token"]).toBeUndefined();
   });
 
+  it("passes the result cache headers and Retry-After to the app", async () => {
+    fetchMock.post("path:/api/action/linearProjects0000001/execute", {
+      status: 200,
+      body: { nodes: [] },
+      headers: {
+        "content-type": "application/json",
+        "X-Metabase-Result-Age": "20",
+        "X-Metabase-Result-TTL": "120",
+        "Cache-Status": "metabase-http-action; hit; ttl=100",
+        "Retry-After": "540",
+      },
+    });
+
+    const res = httpResponse(
+      await handleBrokerRequest(
+        request({
+          method: "POST",
+          url: "/api/action/linearProjects0000001/execute",
+          body: encode("{}"),
+        }),
+      ),
+    );
+
+    expect(res.headers).toMatchObject({
+      "x-metabase-result-age": "20",
+      "x-metabase-result-ttl": "120",
+      "cache-status": "metabase-http-action; hit; ttl=100",
+      "retry-after": "540",
+    });
+  });
+
   it("stamps the data-app client marker, ignoring one the app supplies", async () => {
     fetchMock.post("path:/api/dataset", { status: 200, body: {} });
 

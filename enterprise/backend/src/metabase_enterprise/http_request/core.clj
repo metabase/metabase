@@ -19,6 +19,7 @@
  [metabase-enterprise.http-request.render
   config-value-error
   fill-config
+  graphql-writes?
   host-placeholders-ok?
   literal-text
   path-parameter-names
@@ -27,9 +28,11 @@
   template-names]
  [metabase-enterprise.http-request.response
   effective-response
-  map-response]
+  map-response
+  max-retry-after-seconds]
  [metabase-enterprise.http-request.send
   allowed-origin?
+  check-secret-origins!
   origin
   origin-string
   request-headers

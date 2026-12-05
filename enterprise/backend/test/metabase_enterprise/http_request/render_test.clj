@@ -256,6 +256,44 @@
              (error-code {:method "POST" :url "https://h/graphql" :body {:type "graphql" :query "{{params.x}}"}}
                          {"x" 1}))))))
 
+(def ^:private graphql-writes-cases
+  "Whether each GraphQL query writes, as [[render/graphql-writes?]] says."
+  [;; an operation that writes, wherever it comes
+   ["mutation M { a }"                                                 true]
+   ["# reads\n  mutation { a }"                                        true]
+   ["fragment F on Issue { id } mutation { issueCreate { ...F } }"     true]
+   ["query Q { a } mutation W { b }"                                   true]
+   ["subscription { s }"                                               true]
+   ["mutation"                                                         true]
+   ["query Q { a },mutation { b }"                                     true]
+   ["query Q { a }\r# x\rmutation { b }"                               true]
+   ["query Q { a(b: \"\\\"\") } mutation { b }"                        true]
+   ["query Q { a(b: \"\"\"x \\\"\"\" y\"\"\") } mutation { b }"        true]
+   ;; the false positive: a definition, variable or type named exactly that
+   ["query Q($mutation: Int) { a }"                                    true]
+   ;; reads: the word below depth 0, in a string or a comment, or part of a longer name, or in another case
+   ["query Q { issue(note: \"mutation\") { id } }"                     false]
+   ["{ mutationLog { id } }"                                           false]
+   ["query Q { issue(note: \"\"\"mutation\"\"\") { id } }"             false]
+   ["query Q { a } # mutation"                                         false]
+   ["{ a }"                                                            false]
+   ["query mutationLog { a }"                                          false]
+   ["query Mutation { a }"                                             false]
+   ["query Q { a } fragment mutationFields on M { b }"                 false]
+   ["query Q($n: String = \"mutation\") { a }"                         false]
+   ["query Q($n: String = \"\"\"mutation\"\"\") { a }"                 false]
+   ["query Q($n: String = \"a \\\" mutation\") { a }"                  false]
+   ["query Q($n: String = \"\"\"a \\\"\"\" mutation\"\"\") { a }"      false]
+   ;; a brace in a string or a comment doesn't close the operation
+   ["{ a(b: \"}\") mutation }"                                         false]
+   ["{ a # }\n mutation }"                                             false]
+   [graphql-query                                                      false]])
+
+(deftest ^:parallel graphql-writes-cases-test
+  (doseq [[query writes?] graphql-writes-cases]
+    (testing (pr-str query)
+      (is (= writes? (render/graphql-writes? query))))))
+
 (deftest ^:parallel query-merge-test
   (doseq [[url query expected]
           [["https://h/search?v=2" {"q" "{{params.q}}"} "https://h/search?v=2&q=a+b"]

@@ -416,6 +416,56 @@
       (is (=? {:http_action_provider.parameters.body #".*fixes.*"}
               (errors {:body {:hidden false}}))))))
 
+(def ^:private catalog
+  "A provider whose template reads an item and caches its result for 300 seconds."
+  {:id        "catalog"
+   :name      "Catalog"
+   :icon      "list"
+   :secrets   [{:slot          "catalog_token"
+                :name          "Catalog token"
+                :description   "An API key"
+                :allowed_hosts ["https://catalog.example.com"]}]
+   :templates [{:id          "get_item"
+                :name        "Get an item"
+                :description "An item by its id"
+                :parameters  [{:slug "item_id" :type "integer" :required true}]
+                :request     {:method  "GET"
+                              :url     "https://catalog.example.com/items/{{params.item_id}}"
+                              :headers {:Authorization "Bearer {{secrets.catalog_token}}"}}
+                :response    {:result {:name "string"} :cache {:ttl_seconds 300}}}]})
+
+(deftest provider-cache-refused-test
+  (testing "a template that writes or sends {{request.id}} can't cache its result"
+    (is (nil? (http-actions.impl/provider-errors catalog)))
+    (doseq [[path value message] [[[:method] "PUT" #".*\bPUT\b.*"]
+                                  [[:headers :X-Idempotency-Key] "{{request.id}}" #".*\{\{request\.id\}\}.*"]]]
+      (is (=? {(keyword "templates[0].response.cache") message}
+              (http-actions.impl/provider-errors (assoc-in catalog (into [:templates 0 :request] path) value)))))))
+
+(deftest template-cache-narrowing-test
+  (with-redefs [providers/extra-providers [catalog]]
+    (let [get-item   #(update (template-action "catalog/get_item" %) :type keyword)
+          definition #(http-actions.impl/resolve-definition (get-item %))]
+      (testing "a template action keeps its template's cache, or lowers it, or turns it off"
+        (is (= 300 (http-actions.impl/cache-ttl-seconds (definition {}))))
+        (is (= 300 (http-actions.impl/cache-ttl-seconds (definition {:cache {:ttl_seconds 300}}))))
+        (is (= {:ttl_seconds 60} (:cache (:response (definition {:cache {:ttl_seconds 60}})))))
+        (is (= {:result {:name "string"}} (:response (definition {:cache false}))))
+        (is (nil? (http-actions.impl/cache-ttl-seconds (definition {:cache false})))))
+      (testing "it can't raise it"
+        (is (=? {:errors {:http_action_provider.cache #".*can only lower the template's 300.*"}}
+                (create! (template-action "catalog/get_item" {:cache {:ttl_seconds 600}}) 400))))
+      (testing "it can't add one to a template that doesn't cache"
+        (is (=? {:errors {:http_action_provider.cache #".*doesn't cache.*"}}
+                (create! (template-action "slack/post_message" {:config {:channel "C0123456789"}
+                                                                :cache  {:ttl_seconds 60}})
+                         400))))
+      (testing "turning off a cache that the template doesn't have changes nothing"
+        (create! (template-action "slack/post_message" {:config {:channel "C0123456789"} :cache false})))
+      (testing "a cache is false or a TTL"
+        (is (contains? (error-keys! (template-action "catalog/get_item" {:cache true}))
+                       :http_action_provider.cache))))))
+
 (deftest unknown-template-refused-test
   (testing "outside an import, an unknown template is refused, naming the template"
     (is (=? {:errors {:http_action_provider.template #".*github/no_such_template.*"}}

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { t } from "ttag";
 
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
@@ -19,6 +19,7 @@ import type { ActionTestResult } from "metabase-types/api";
 
 import {
   type HttpActionErrors,
+  type HttpRequestDraft,
   type HttpResponseDraft,
   type HttpResultFieldDraft,
   type HttpResultFieldDraftType,
@@ -27,6 +28,7 @@ import {
 import { GRAPHQL_DEFAULT_ERROR_MESSAGE, SHORT_INPUT_WIDTH } from "../../utils";
 import { HttpActionErrorList } from "../HttpActionErrorList";
 
+import { HttpCacheSection } from "./HttpCacheSection";
 import { HttpFailureWhenSection } from "./HttpFailureWhenSection";
 import { HttpResponsePathPicker } from "./HttpResponsePathPicker";
 import {
@@ -51,25 +53,29 @@ const PATH_EXAMPLES = "error.message, errors[0].text, error['detail.text']";
 
 type HttpResponseEditorProps = {
   response: HttpResponseDraft;
-  /** Whether the request has a GraphQL body, whose defaults apply to what the response doesn't set. */
-  isGraphqlBody: boolean;
+  /** The request, whose GraphQL body's defaults apply to what the response doesn't set, and which may refuse a cache. */
+  request: HttpRequestDraft;
   /** The last test that ran, whose response a result field's path can be picked from. */
   testRun: ActionTestResult | undefined;
   isTestRunStale: boolean;
   errors: HttpActionErrors;
   readOnly: boolean;
+  /** Shown beside the Cache field: what can be done with the saved action's cache. */
+  cacheActions?: ReactNode;
   onChange: (response: HttpResponseDraft) => void;
 };
 
 export function HttpResponseEditor({
   response,
-  isGraphqlBody,
+  request,
   testRun,
   isTestRunStale,
   errors,
   readOnly,
+  cacheActions,
   onChange,
 }: HttpResponseEditorProps) {
+  const isGraphqlBody = request.bodyType === "graphql";
   const testResponse = useMemo(() => getPickableResponse(testRun), [testRun]);
   const handleSuccessStatusChange = (values: string[]) => {
     const statuses = values.map(Number).filter(isStatus);
@@ -170,6 +176,17 @@ export function HttpResponseEditor({
         readOnly={readOnly}
         onChange={(failureWhen) => onChange({ ...response, failureWhen })}
         onAcceptPartialData={() => onChange(acceptPartialData(response))}
+      />
+      <HttpCacheSection
+        ttlSeconds={response.cacheTtlSeconds}
+        request={request}
+        testRun={testRun}
+        errors={errors}
+        readOnly={readOnly}
+        cacheActions={cacheActions}
+        onChange={(cacheTtlSeconds) =>
+          onChange({ ...response, cacheTtlSeconds })
+        }
       />
     </Stack>
   );

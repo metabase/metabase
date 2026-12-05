@@ -8,6 +8,7 @@ import {
   getProviderIconName,
   getUrlTemplateHost,
   getUrlWithoutScheme,
+  hasRequestPlaceholder,
 } from "./utils";
 
 describe("getUrlTemplateHost", () => {
@@ -97,6 +98,18 @@ describe("getPlaceholderNamesOutsideOptionalBlocks", () => {
       getPlaceholderNamesOutsideOptionalBlocks(["\\\\\\\\\\\\{{params.live}}"])
         .params,
     ).toEqual(["live"]);
+  });
+});
+
+describe("hasRequestPlaceholder", () => {
+  it("finds {{request.id}} anywhere, an optional block included, but not escaped", () => {
+    expect(hasRequestPlaceholder(["https://x.test", "{{ request.id }}"])).toBe(
+      true,
+    );
+    expect(hasRequestPlaceholder(["[[?key={{request.id}}]]"])).toBe(true);
+    expect(hasRequestPlaceholder(["\\{{request.id}}", "{{params.id}}"])).toBe(
+      false,
+    );
   });
 });
 

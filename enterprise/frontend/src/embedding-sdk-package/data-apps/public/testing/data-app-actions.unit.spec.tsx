@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
 import { useDataAppAction } from "embedding-sdk-package/hooks/public/use-action";
+import { useActionInfiniteQuery } from "embedding-sdk-package/hooks/public/use-action-infinite-query";
+import { useActionQuery } from "embedding-sdk-package/hooks/public/use-action-query";
 import { defineAction } from "embedding-sdk-package/hooks/public/use-action/define-action";
 import {
   type MetabaseTestOptions,
@@ -48,6 +50,92 @@ const REFUND_ORDER = defineAction({
   kind: "row/update",
   table: ORDERS_TABLE,
 });
+
+// The data app schema's entries for HTTP actions, as the schema generator writes them.
+const REQUEST_DISCOUNT = {
+  type: "http-action",
+  entityId: "requestDiscount000001",
+  name: "requestDiscount",
+  parameters: {
+    deal_id: { type: "integer", jsType: "number", required: true },
+  },
+  result: {
+    status: { type: "enum", jsType: "string", values: ["pending", "granted"] },
+  },
+} as const;
+
+const LINEAR_PROJECTS = {
+  type: "http-action",
+  entityId: "linearProjects0000001",
+  name: "linearProjects",
+  parameters: {
+    first: { type: "integer", jsType: "number", required: true },
+    after: { type: "string", jsType: "string" },
+  },
+  result: {
+    end_cursor: { type: "string", jsType: "string" },
+    has_next_page: { type: "boolean", jsType: "boolean" },
+  },
+  cache: { ttlSeconds: 300 },
+} as const;
+
+function DiscountButton({ parameters }: { parameters: { deal_id: number } }) {
+  const { execute, result } = useDataAppAction(REQUEST_DISCOUNT);
+
+  return (
+    <div>
+      <button onClick={() => execute(parameters)}>Request</button>
+      {result && <p>Discount {result.status}</p>}
+    </div>
+  );
+}
+
+function ProjectsReader({
+  parameters,
+}: {
+  parameters: { first: number; after?: string };
+}) {
+  const { data, error, fetchedAt } = useActionQuery(
+    LINEAR_PROJECTS,
+    parameters,
+  );
+
+  return (
+    <div>
+      {data && <p>Cursor {data.end_cursor}</p>}
+      {fetchedAt !== null && <p>Fetched</p>}
+      {error && (
+        <p>
+          {error.data.message}
+          {error.data.errorCode &&
+            ` (${error.data.errorCode}, upstream ${error.data.upstreamStatus}, retry after ${error.retryAfter} s)`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ProjectsPager() {
+  const { pages, hasNextPage, fetchNextPage } = useActionInfiniteQuery(
+    LINEAR_PROJECTS,
+    {
+      params: { first: 50 },
+      getNextParams: (lastPage) =>
+        lastPage.has_next_page === true && lastPage.end_cursor !== undefined
+          ? { first: 50, after: lastPage.end_cursor }
+          : null,
+    },
+  );
+
+  return (
+    <div>
+      <p>Cursors {pages.map((page) => page.end_cursor).join(", ")}</p>
+      {hasNextPage && (
+        <button onClick={() => fetchNextPage()}>Next page</button>
+      )}
+    </div>
+  );
+}
 
 function RefundButton({ parameters }: RefundButtonProps) {
   const { execute, result, error } = useDataAppAction(REFUND_ORDER);
@@ -134,6 +222,117 @@ describe("mockDataAppAction", () => {
       await screen.findByText(/"note" is not a column of the action's table/),
     ).toBeInTheDocument();
     expect(refund.calls()).toHaveLength(0);
+  });
+});
+
+describe("mockDataAppAction with an HTTP action", () => {
+  it("resolves useAction's execute with the mocked result", async () => {
+    const requestDiscount = mockDataAppAction(REQUEST_DISCOUNT, {
+      status: "pending",
+    });
+    render(
+      <MetabaseTestProvider dataAppActions={[requestDiscount]}>
+        <DiscountButton parameters={{ deal_id: 7 }} />
+      </MetabaseTestProvider>,
+    );
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Request" }),
+    );
+
+    expect(await screen.findByText("Discount pending")).toBeInTheDocument();
+    expect(requestDiscount.calls()).toEqual([{ parameters: { deal_id: 7 } }]);
+  });
+
+  it("answers useActionQuery with the result for its parameters", async () => {
+    const linearProjects = mockDataAppAction(LINEAR_PROJECTS, ({ after }) => ({
+      end_cursor: after === undefined ? "c-1" : `${after}-next`,
+    }));
+    render(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsReader parameters={{ first: 50, after: "c-4" }} />
+      </MetabaseTestProvider>,
+    );
+
+    expect(await screen.findByText("Cursor c-4-next")).toBeInTheDocument();
+    expect(screen.getByText("Fetched")).toBeInTheDocument();
+    expect(linearProjects.lastCall()).toEqual({
+      parameters: { first: 50, after: "c-4" },
+    });
+  });
+
+  it("answers useActionInfiniteQuery with a page for each parameters", async () => {
+    const linearProjects = mockDataAppAction(LINEAR_PROJECTS, ({ after }) =>
+      after === undefined
+        ? { end_cursor: "c-1", has_next_page: true }
+        : { end_cursor: "c-2", has_next_page: false },
+    );
+    render(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsPager />
+      </MetabaseTestProvider>,
+    );
+    expect(await screen.findByText("Cursors c-1")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+
+    expect(await screen.findByText("Cursors c-1, c-2")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Next page" }),
+    ).not.toBeInTheDocument();
+    expect(linearProjects.calls()).toEqual([
+      { parameters: { first: 50 } },
+      { parameters: { first: 50, after: "c-1" } },
+    ]);
+  });
+
+  it.each<[string, Record<string, unknown>, RegExp]>([
+    ["a missing required one", { after: "c-1" }, /"first" is required/],
+    [
+      "an unknown one",
+      { first: 50, cursor: "c-1" },
+      /"cursor" is not a parameter of the action/,
+    ],
+    ["a mistyped one", { first: "50" }, /"first" must be a number value/],
+  ])("rejects %s of the parameters", async (_name, parameters, message) => {
+    const linearProjects = mockDataAppAction(LINEAR_PROJECTS, {
+      end_cursor: "c-1",
+    });
+    render(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsReader
+          // @ts-expect-error the mock checks the parameters at runtime too
+          parameters={parameters}
+        />
+      </MetabaseTestProvider>,
+    );
+
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(linearProjects.calls()).toHaveLength(0);
+  });
+});
+
+describe("mockDataAppActionError with an HTTP action", () => {
+  it("rejects useActionQuery with the error code, upstream status and Retry-After", async () => {
+    const linearProjects = mockDataAppActionError(LINEAR_PROJECTS, {
+      status: 429,
+      message: "Too many requests",
+      errorCode: "too-many-requests",
+      upstreamStatus: 429,
+      retryAfter: 540,
+    });
+    render(
+      <MetabaseTestProvider dataAppActions={[linearProjects]}>
+        <ProjectsReader parameters={{ first: 50 }} />
+      </MetabaseTestProvider>,
+    );
+
+    expect(
+      await screen.findByText(
+        "Too many requests (too-many-requests, upstream 429, retry after 540 s)",
+      ),
+    ).toBeInTheDocument();
+    expect(linearProjects.lastCall()).toEqual({ parameters: { first: 50 } });
   });
 });
 

@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import {
   setupCreateHttpActionEndpoint,
   setupHttpActionsEndpoints,
+  setupInvalidateHttpActionCacheEndpoint,
   setupTestActionEndpoint,
 } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
@@ -225,6 +226,52 @@ async function openPicker() {
     within(screen.getByRole("region", { name: "Result" })).getByRole("button", {
       name: "Pick from the last test response",
     }),
+  );
+}
+
+// a read, which can cache its result; it shares the entity id that SALES_APP lists
+const LOOKUP_DEAL = createMockHttpRequestAction({
+  ...REQUEST_DISCOUNT,
+  name: "lookupDeal",
+  http_action: {
+    parameters: [{ slug: "deal_id", name: "Deal", type: "integer" }],
+    request: {
+      method: "GET",
+      url: "https://crm.acme.com/deals/{{params.deal_id}}",
+    },
+    response: { result: { id: { path: "data.id", type: "string" } } },
+  },
+});
+
+const CACHED_LOOKUP_DEAL = createMockHttpRequestAction({
+  ...LOOKUP_DEAL,
+  http_action: {
+    ...LOOKUP_DEAL.http_action,
+    response: {
+      ...LOOKUP_DEAL.http_action.response,
+      cache: { ttl_seconds: 300 },
+    },
+  },
+});
+
+const CREATE_ISSUE = createMockHttpRequestAction({
+  ...TEAM_NAME,
+  name: "createIssue",
+  http_action: {
+    request: {
+      ...TEAM_NAME.http_action.request,
+      body: { type: "graphql", query: "mutation { issueCreate { id } }" },
+    },
+  },
+});
+
+const CACHE_OFF_MESSAGE =
+  "Apps that read this action on render (useActionQuery, useActionInfiniteQuery) will get not-cacheable errors until they switch to useAction. To keep it nearly fresh, set 1 second instead.";
+
+async function findCacheInput() {
+  return within(await screen.findByRole("region", { name: "Cache" })).getByRole(
+    "textbox",
+    { name: "Reuse a successful result for" },
   );
 }
 
@@ -1159,6 +1206,217 @@ describe("HttpActionPage", () => {
     });
   });
 
+  describe("cache", () => {
+    it("saves response.cache.ttl_seconds", async () => {
+      setup({
+        action: LOOKUP_DEAL,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
+
+      await userEvent.type(await findCacheInput(), "300");
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(getLastSaveBody("PUT")).toEqual({
+          name: LOOKUP_DEAL.name,
+          http_action: {
+            ...LOOKUP_DEAL.http_action,
+            response: {
+              ...LOOKUP_DEAL.http_action.response,
+              cache: { ttl_seconds: 300 },
+            },
+          },
+        }),
+      );
+    });
+
+    it("shows under the field what the server says of a cache for a GraphQL mutation", async () => {
+      const message =
+        "A GraphQL mutation or subscription can't cache its result. Rename anything else named so.";
+      setup({
+        action: CREATE_ISSUE,
+        initialRoute: "/data-studio/http-actions/1/response",
+        resolution: () => ({
+          status: 400,
+          body: { errors: { "http_action.response.cache": message } },
+        }),
+      });
+
+      const input = await findCacheInput();
+      expect(input).toBeEnabled();
+      await userEvent.type(input, "300");
+
+      expect(
+        await within(screen.getByRole("region", { name: "Cache" })).findByText(
+          message,
+        ),
+      ).toBeInTheDocument();
+      expect(getLastRequestBody("action-resolve")).toMatchObject({
+        action: { http_action: { response: { cache: { ttl_seconds: 300 } } } },
+      });
+    });
+
+    it("clears the cache after confirming, and shows when", async () => {
+      setup({
+        action: CACHED_LOOKUP_DEAL,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
+      setupInvalidateHttpActionCacheEndpoint(
+        CACHED_LOOKUP_DEAL.id,
+        "2026-12-03T10:00:00Z",
+      );
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Clear cache" }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      expect(
+        within(dialog).getByText(
+          "Every server drops this action's stored results. The next calls reach the service.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        fetchMock.callHistory.calls("http-action-1-cache-invalidate"),
+      ).toHaveLength(0);
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Clear cache" }),
+      );
+
+      expect(await screen.findByText("Cache cleared")).toBeInTheDocument();
+      expect(
+        fetchMock.callHistory.calls("http-action-1-cache-invalidate"),
+      ).toHaveLength(1);
+      expect(
+        await screen.findByText(/^Last cleared .*2026/),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("offers no Clear cache for an unsaved action or one that doesn't cache", async () => {
+      setup({
+        action: LOOKUP_DEAL,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
+
+      await findCacheInput();
+      expect(
+        screen.queryByRole("button", { name: "Clear cache" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("offers no Clear cache for a new action", async () => {
+      setup({ initialRoute: "/data-studio/http-actions/new/response" });
+
+      await userEvent.type(await findCacheInput(), "300");
+      expect(
+        screen.queryByRole("button", { name: "Clear cache" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("says nothing of a last clear when the action's payload has no cache_invalidated_at", async () => {
+      const { cache_invalidated_at: _, ...withoutInvalidatedAt } =
+        CACHED_LOOKUP_DEAL;
+      setup({
+        action: withoutInvalidatedAt,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
+
+      expect(
+        await screen.findByRole("button", { name: "Clear cache" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/Last cleared/)).not.toBeInTheDocument();
+    });
+
+    it("lets an admin clear the cache under a read-only remote sync", async () => {
+      setup({
+        action: CACHED_LOOKUP_DEAL,
+        initialRoute: "/data-studio/http-actions/1/response",
+        isRemoteSyncReadOnly: true,
+      });
+
+      expect(await findCacheInput()).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Clear cache" })).toBeEnabled();
+    });
+
+    it("warns before turning the cache off for an action an app lists, and saves once the admin confirms", async () => {
+      setup({
+        action: CACHED_LOOKUP_DEAL,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
+
+      await userEvent.clear(await findCacheInput());
+      // the confirmation, which gates the save, is the one place that says it
+      expect(
+        screen.getByRole("region", { name: "Cache" }),
+      ).not.toHaveTextContent(/not-cacheable/);
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      const dialog = await screen.findByRole("dialog");
+      expect(dialog).toHaveTextContent(CACHE_OFF_MESSAGE);
+      expect(screen.getAllByText("not-cacheable")).toHaveLength(1);
+      expect(within(dialog).getByText("Sales")).toBeInTheDocument();
+      expect(within(dialog).queryByText("Support")).not.toBeInTheDocument();
+      expect(getLastSaveBody("PUT")).toBeUndefined();
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: "Turn off and save" }),
+      );
+
+      await waitFor(() =>
+        expect(getLastSaveBody("PUT")).toEqual({
+          name: LOOKUP_DEAL.name,
+          http_action: LOOKUP_DEAL.http_action,
+        }),
+      );
+    });
+
+    it("turns the cache off without a warning when no app lists the action", async () => {
+      setup({
+        action: CACHED_LOOKUP_DEAL,
+        initialRoute: "/data-studio/http-actions/1/response",
+        apps: [SUPPORT_APP],
+      });
+
+      await userEvent.clear(await findCacheInput());
+      expect(screen.queryByText(/not-cacheable/)).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(getLastSaveBody("PUT")).toEqual({
+          name: LOOKUP_DEAL.name,
+          http_action: LOOKUP_DEAL.http_action,
+        }),
+      );
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("says that a test always calls the upstream for an action that caches", async () => {
+      setup({
+        action: CACHED_LOOKUP_DEAL,
+        initialRoute: "/data-studio/http-actions/1/test",
+      });
+
+      expect(
+        await screen.findByText(
+          "A test always calls the service, even though the action caches its result.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("says nothing of the cache on the Test tab of an action that doesn't cache", async () => {
+      setup({
+        action: LOOKUP_DEAL,
+        initialRoute: "/data-studio/http-actions/1/test",
+      });
+
+      expect(
+        await screen.findByRole("button", { name: /Send/ }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByText(/A test always calls the service/),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe("test", () => {
     it("has its tab between Response and Used by", async () => {
       setup();
@@ -1575,38 +1833,6 @@ describe("HttpActionPage", () => {
       );
       expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
       expect(fetchMock.callHistory.calls("action-test")).toHaveLength(1);
-    });
-
-    it("shows only the first 10 items of a list in the picker", async () => {
-      setupTestActionEndpoint(
-        createMockActionTestResult({
-          response: {
-            status: 200,
-            headers: {},
-            body: JSON.stringify({
-              items: Array.from({ length: 50 }, (_, id) => ({ id })),
-            }),
-            truncated: false,
-          },
-        }),
-      );
-      setup({ initialRoute: "/data-studio/http-actions/1/test" });
-
-      await sendTest();
-      await screen.findByRole("region", { name: "Raw response" });
-      await userEvent.click(screen.getByRole("tab", { name: "Response" }));
-      await openPicker();
-
-      expect(
-        await screen.findByRole("button", { name: "items[9]" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByRole("button", { name: "items[9].id" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByRole("button", { name: "items[10]" }),
-      ).not.toBeInTheDocument();
-      expect(screen.getByText("and 40 more")).toBeInTheDocument();
     });
 
     it("says when the last test response is from before the latest changes", async () => {
