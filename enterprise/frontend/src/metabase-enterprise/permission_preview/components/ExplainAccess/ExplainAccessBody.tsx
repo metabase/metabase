@@ -2,7 +2,7 @@ import { Fragment, type ReactNode } from "react";
 import { jt, msgid, ngettext, t } from "ttag";
 
 import { skipToken, useListDatabasesQuery } from "metabase/api";
-import { Code, Flex, Stack } from "metabase/ui";
+import { Code, Flex, Stack, type StackProps } from "metabase/ui";
 import {
   DataPermissionValue,
   type DatabaseId,
@@ -310,7 +310,7 @@ function FoldedRows({
       name={table.name}
       database={table["db-name"]}
       detail={getSourceText(table["view-data"].groups)}
-      note={<ConnectionNotes table={table} reasons={reasons} />}
+      note={<ConnectionNotes table={table} reasons={reasons} mt="sm" />}
       hasChevronSlot={rows.length === 1 && hasChevronSlot}
     >
       <TableStatusButton
@@ -404,17 +404,22 @@ function TableRules({ table, reasons }: TableRulesProps) {
 interface ConnectionNotesProps {
   table: PermissionDebugTable;
   reasons: PermissionDebugReasons;
+  mt?: StackProps["mt"];
 }
 
 /** How a table's database connects for this person: routing and impersonation */
-function ConnectionNotes({ table, reasons }: ConnectionNotesProps) {
+function ConnectionNotes({ table, reasons, mt }: ConnectionNotesProps) {
   const routes = (reasons.routes ?? []).filter(
     (route) => route["db-id"] === table["db-id"],
   );
   const impersonations = getImpersonations(table, reasons);
 
+  if (routes.length === 0 && impersonations.length === 0) {
+    return null;
+  }
+
   return (
-    <>
+    <Stack gap="sm" mt={mt} data-testid="connection-notes">
       {routes.map((route) => (
         <BodyText key={`route-${route["db-id"]}`}>
           <RouteSentence route={route} />
@@ -425,7 +430,7 @@ function ConnectionNotes({ table, reasons }: ConnectionNotesProps) {
           <ImpersonationSentence impersonation={impersonation} />
         </BodyText>
       ))}
-    </>
+    </Stack>
   );
 }
 

@@ -9,7 +9,7 @@ import {
   setupDatabaseListEndpoint,
   setupPermissionDebugEndpoints,
 } from "__support__/server-mocks";
-import { renderWithProviders, screen } from "__support__/ui";
+import { renderWithProviders, screen, within } from "__support__/ui";
 import { defer } from "metabase/utils/promise";
 import type {
   PermissionDebugAction,
@@ -287,6 +287,24 @@ describe("ExplainAccess", () => {
     setup({ answers: { "card/query": withTables(reasons) } });
 
     expect(await screen.findByText(sentence(text))).toBeInTheDocument();
+  });
+
+  it("leaves 8px between a routed table's row and its routing line, as between an impersonated table's row and its rules", async () => {
+    setup({
+      answers: { "card/query": withTables({ routes: [createRoute()] }) },
+    });
+
+    const notes = await screen.findByTestId("connection-notes");
+    expect(
+      within(notes).getByText(
+        sentence(
+          "Database routing: queries go to East warehouse, picked by region = east.",
+        ),
+      ),
+    ).toBeInTheDocument();
+    expect(notes).toHaveStyle({
+      marginTop: "var(--mantine-spacing-sm)",
+    });
   });
 
   it.each<{ line: string; reasons: PermissionDebugReasons; text: string }>([
