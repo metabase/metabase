@@ -356,46 +356,74 @@
                     (.resetMeta {:instrument/always true}))]
             (is (true? (mu.fn/instrument-ns? n)))))))))
 
-(defn- define-in-fresh-ns!
-  "Evaluate `(mu/defn f :- :int [x :- :int] (str x))` in a new namespace with `ns-meta`, and return `f`. Instrumentation
-  is decided when the macro expands, so the run mode has to be redefined around this call."
-  [ns-meta]
+(defn- eval-in-fresh-ns!
+  "Evaluate `forms` in a new namespace with `ns-meta`, and return a map of the symbols in `syms` to their values.
+  Instrumentation is decided when the macros expand, so the run mode has to be redefined around this call."
+  [ns-meta forms syms]
   (let [n (doto ^clojure.lang.Namespace (create-ns (symbol (mt/random-name)))
             (.resetMeta ns-meta))]
     (binding [*ns* n]
       (refer-clojure)
-      (require '[metabase.util.malli :as mu])
-      (eval '(mu/defn f :- :int [x :- :int] (str x))))
-    @(ns-resolve n 'f)))
+      (require '[metabase.util.malli :as mu] '[metabase.util.malli.fn :as mu.fn])
+      (doseq [form forms] (eval form)))
+    (into {} (map (fn [sym] [sym @(ns-resolve n sym)])) syms)))
+
+(def ^:private args-only-probes
+  "One fn of each kind whose return value breaks its schema, and a `mu/defn` whose failures could leak the value
+  through [[me/humanize]]: a `:map-of` key, and an `:error/fn` message built from the value."
+  '[(mu/defn f :- :int [x :- :int] (str x))
+    (mu/defn f2 :- :int ([x :- :int] (str x)) ([x :- :int _y :- :int] (str x)))
+    (def anon (mu.fn/fn :- :int [x :- :int] (str x)))
+    (defmulti mm (fn [k _x] k))
+    (mu/defmethod mm :k :- :int [_k x :- :int] (str x))
+    (mu/defn leaky [m :- [:map-of :keyword :int]
+                    s :- [:string {:error/fn (fn [{:keys [value]} _] (str value " is bad"))}]]
+      [m s])])
 
 (deftest instrument-args-only-in-prod-test
   (with-redefs [config/is-prod? true
                 config/is-dev?  false
                 config/is-test? false]
-    (testing "in prod, a namespace with :instrument/args checks arguments only"
+    (testing "outside dev and test, a namespace with :instrument/args checks arguments only"
       (is (= :args-only (mu.fn/instrumentation (doto ^clojure.lang.Namespace (create-ns (symbol (mt/random-name)))
                                                  (.resetMeta {:instrument/args true})))))
-      (let [f (define-in-fresh-ns! {:instrument/args true})]
-        (testing "the return value is not checked"
-          (is (= "1" (f 1))))
-        (testing "by default, a failed argument check logs a warning and the call proceeds"
-          (mt/with-log-messages-for-level [messages [metabase.util.malli.fn :warn]]
-            (is (= "not-an-int" (f "not-an-int")))
-            (is (some #(re-find #"Invalid input" (:message %)) (messages)))))
-        (testing "with MB_ARG_CHECK_FAILURES=throw, a failed argument check throws and leaves the value out"
+      (let [{:syms [f f2 anon mm leaky]} (eval-in-fresh-ns! {:instrument/args true} args-only-probes
+                                                            '[f f2 anon mm leaky])
+            calls {"mu/defn"             #(f %)
+                   "mu/defn, 2nd arity"  #(f2 % 1)
+                   "mu.fn/fn"            #(anon %)
+                   "mu/defmethod"        #(mm :k %)}]
+        (doseq [[kind call] calls]
+          (testing kind
+            (testing "the return value is not checked"
+              (is (= "1" (call 1))))
+            (testing "by default, a failed argument check logs a warning without the value, and the call proceeds"
+              (mt/with-log-messages-for-level [messages [metabase.util.malli.fn :warn]]
+                (is (= "secret-value" (call "secret-value")))
+                (is (some #(re-find #"Invalid input.* at schema paths" (str (:message %))) (messages)))
+                (is (not-any? #(re-find #"secret-value" (str (:message %))) (messages)))))
+            (testing "with MB_ARG_CHECK_FAILURES=throw, a failed argument check throws without the value"
+              (with-redefs [mu.fn/throw-args-only-failures? true]
+                (is (= "1" (call 1)) "the return value is still not checked, so its schema can't throw")
+                (let [e (try (call "secret-value") nil (catch clojure.lang.ExceptionInfo e e))]
+                  (is (=? {:type ::mu.fn/invalid-input} (ex-data e)))
+                  (is (not (contains? (ex-data e) :value)))
+                  (is (not (re-find #"secret-value" (ex-message e)))))))))
+        (testing "nothing a caller sent reaches the message: not a :map-of key, not an :error/fn text built from the value"
           (with-redefs [mu.fn/throw-args-only-failures? true]
-            (is (= "1" (f 1)) "the return value is still not checked, so its schema can't throw")
-            (let [e (try (f "secret-value") nil (catch clojure.lang.ExceptionInfo e e))]
-              (is (=? {:type ::mu.fn/invalid-input} (ex-data e)))
-              (is (not (contains? (ex-data e) :value)))
-              (is (not (re-find #"secret-value" (ex-message e)))))))))
-    (testing "in prod, a namespace without :instrument/args or :instrument/always is not instrumented"
+            (doseq [args [[{:SECRET-KEY "x"} "ok"] [{} :SECRET-SCALAR]]]
+              (let [e (try (apply leaky args) nil (catch clojure.lang.ExceptionInfo e e))]
+                (is (some? e))
+                (is (not (re-find #"SECRET-KEY|SECRET-SCALAR" (pr-str [(ex-message e) (ex-data e)]))))))))))
+    (testing "outside dev and test, a namespace without :instrument/args or :instrument/always is not instrumented"
       (is (nil? (mu.fn/instrumentation (create-ns (symbol (mt/random-name))))))
-      (is (= "not-an-int" ((define-in-fresh-ns! {}) "not-an-int")))))
+      (let [{:syms [f]} (eval-in-fresh-ns! {} args-only-probes '[f])]
+        (is (= "not-an-int" (f "not-an-int"))))))
   (testing "in tests, :instrument/args changes nothing: arguments and the return value are checked, and failures throw"
-    (let [f (define-in-fresh-ns! {:instrument/args true})]
+    (let [{:syms [f mm]} (eval-in-fresh-ns! {:instrument/args true} args-only-probes '[f mm])]
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid output" (f 1)))
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid input" (f "x"))))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid input" (f "x")))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid output" (mm :k 1))))))
 
 (deftest ^:parallel instrumentation-can-be-omitted
   (testing "omission in macroexpansion"
