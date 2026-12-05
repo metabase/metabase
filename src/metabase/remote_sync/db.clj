@@ -47,9 +47,4 @@
    column :- :keyword
    model  :- :keyword
    opts   :- ::remote-sync.schema/synced-filter-opts]
-  (let [column (u/qualified-key alias column)]
-    (if-let [synced-ids (:synced-ids (remote-sync.spec/spec model))]
-      (if-let [ids (seq (synced-ids opts))]
-        [:in column (mapv (fn [id] [:inline id]) ids)]
-        [:= 1 0])
-      [:in column (synced-ids-clause model opts)])))
+  [:in (u/qualified-key alias column) (synced-ids-clause model opts)])

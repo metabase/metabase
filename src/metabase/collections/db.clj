@@ -30,13 +30,6 @@
       [:= (column :is_remote_synced) true]
       [:in (column :namespace) (mapv name always-synced)]]]))
 
-(mu/defn synced-collection-ids :- [:sequential ::lib.schema.id/collection]
-  "The ids of the collections remote sync syncs."
-  [always-synced :- [:sequential :keyword]
-   opts          :- ::remote-sync.schema/synced-filter-opts]
-  (let [table (t2/table-name :model/Collection)]
-    (vec (t2/select-fn-vec :id [:model/Collection :id] {:where (synced-collections-clause always-synced table opts)}))))
-
 (mu/defn collection
   "The ::collections.schema/collection with `collection-id`, or nil."
   [collection-id :- ::lib.schema.id/collection]
