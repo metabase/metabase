@@ -1244,3 +1244,100 @@
                :table-id (symbol "nil #_\"key is not present.\"")}
               persisted-col)
           "the wrapped Field's ID must not leak into persisted result metadata"))))
+
+(deftest ^:parallel link-templates-name-columns-of-same-table-and-join-test
+  (testing "Link templates in Field settings name the result columns of the Field's own table and join (#57471)"
+    (let [mp               (lib.tu/merged-mock-metadata-provider
+                            meta/metadata-provider
+                            {:fields [{:id       (meta/id :products :id)
+                                       :settings {:view_as   "link"
+                                                  :link_url  "https://example.com/products/{{id}}"
+                                                  :link_text "{{column:ID}} {{user:ID}}"}}
+                                      {:id       (meta/id :orders :total)
+                                       :settings {:view_as "link", :link_url "https://example.com/orders/{{id}}"}}
+                                      {:id       (meta/id :orders :created-at)
+                                       :settings {:view_as "link", :link_url "https://example.com/{{CREATED_AT}}"}}
+                                      {:id                 (meta/id :orders :user-id)
+                                       :fk-target-field-id (meta/id :products :id)}]})
+          orders           (lib.metadata/table mp (meta/id :orders))
+          products         (lib.metadata/table mp (meta/id :products))
+          join-products    (fn [query product-id]
+                             (lib/join query (lib/join-clause products
+                                                              [(lib/= product-id
+                                                                      (lib.metadata/field mp (meta/id :products :id)))])))
+          products-join    (join-products (lib/query mp orders) (lib.metadata/field mp (meta/id :orders :product-id)))
+          link-settings    (fn [query]
+                             (into {}
+                                   (keep (fn [{col-name :name, :keys [settings]}]
+                                           (when (:view_as settings)
+                                             [col-name (select-keys settings [:link_url :link_text])])))
+                                   (result-metadata/returned-columns query)))
+          product-id-links (fn [query]
+                             (for [col   (result-metadata/returned-columns query)
+                                   :when (= (:id col) (meta/id :products :id))]
+                               [(str "https://example.com/products/{{" (:name col) "}}")
+                                (get-in col [:settings :link_url])]))]
+      (testing "for a joined table"
+        (is (= {"TOTAL"      {:link_url "https://example.com/orders/{{id}}"}
+                "CREATED_AT" {:link_url "https://example.com/{{CREATED_AT}}"}
+                "ID_2"       {:link_url  "https://example.com/products/{{ID_2}}"
+                              :link_text "{{column:ID_2}} {{user:ID}}"}}
+               (link-settings products-join))))
+      (testing "for a table joined again in a later stage"
+        (let [stage-2 (lib/append-stage products-join)
+              links   (product-id-links
+                       (join-products stage-2 (m/find-first #(= (:id %) (meta/id :orders :product-id))
+                                                            (lib/visible-columns stage-2))))]
+          (is (= 2 (count links)))
+          (is (= (map first links) (map second links)))))
+      (testing "for a joined card that joins two tables"
+        (let [card-mp (lib.tu/metadata-provider-with-card-from-query mp 1 products-join)
+              card    (lib.metadata/card card-mp 1)
+              cols    (filter :lib/join-alias
+                              (result-metadata/returned-columns
+                               (lib/join (lib/query card-mp orders)
+                                         (lib/join-clause card
+                                                          [(lib/= (lib.metadata/field card-mp (meta/id :orders :id))
+                                                                  (m/find-first #(= (:id %) (meta/id :orders :id))
+                                                                                (lib/returned-columns (lib/query card-mp card))))]))))
+              col     (fn [field-id] (m/find-first #(= (:id %) field-id) cols))]
+          (is (= (str "https://example.com/orders/{{" (:name (col (meta/id :orders :id))) "}}")
+                 (get-in (col (meta/id :orders :total)) [:settings :link_url])))
+          (is (= (str "https://example.com/products/{{" (:name (col (meta/id :products :id))) "}}")
+                 (get-in (col (meta/id :products :id)) [:settings :link_url])))))
+      (testing "for a table joined to itself"
+        (let [query    (-> (lib/query mp orders)
+                           (lib/join (lib/join-clause orders
+                                                      [(lib/= (lib.metadata/field mp (meta/id :orders :id))
+                                                              (lib.metadata/field mp (meta/id :orders :id)))])))
+              expected {"TOTAL"        {:link_url "https://example.com/orders/{{id}}"}
+                        "CREATED_AT"   {:link_url "https://example.com/{{CREATED_AT}}"}
+                        "TOTAL_2"      {:link_url "https://example.com/orders/{{ID_2}}"}
+                        "CREATED_AT_2" {:link_url "https://example.com/{{CREATED_AT_2}}"}}]
+          (is (= expected
+                 (link-settings query)))
+          (testing "in a later stage"
+            (is (= expected
+                   (link-settings (lib/append-stage query)))))))
+      (testing "for a table implicitly joined through two foreign keys, and through a joined table"
+        (let [self-join (lib/join (lib/query mp orders)
+                                  (-> (lib/join-clause orders
+                                                       [(lib/= (lib.metadata/field mp (meta/id :orders :id))
+                                                               (lib.metadata/field mp (meta/id :orders :id)))])
+                                      (lib/with-join-fields :none)))
+              query     (lib/with-fields self-join (cons (lib.metadata/field mp (meta/id :orders :id))
+                                                         (filter #(and (:fk-field-id %)
+                                                                       (= (:id %) (meta/id :products :id)))
+                                                                 (lib/visible-columns self-join))))]
+          (is (= 4 (count (product-id-links query))))
+          (doseq [query [query (lib/append-stage query)]
+                  :let  [links (product-id-links query)]]
+            (is (= (map first links) (map second links))))))
+      (testing "for the same column broken out twice, the name resolves to the first one"
+        (let [created-at (lib.metadata/field mp (meta/id :orders :created-at))]
+          (is (= {"CREATED_AT"   {:link_url "https://example.com/{{CREATED_AT}}"}
+                  "CREATED_AT_2" {:link_url "https://example.com/{{CREATED_AT}}"}}
+                 (link-settings (-> (lib/query mp orders)
+                                    (lib/aggregate (lib/count))
+                                    (lib/breakout (lib/with-temporal-bucket created-at :year))
+                                    (lib/breakout (lib/with-temporal-bucket created-at :month)))))))))))
