@@ -12,6 +12,7 @@
    [metabase.metabot.curation :as curation]
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.query-export :as query-export]
+   [metabase.metabot.scope :as scope]
    [metabase.metabot.tmpl :as te]
    [metabase.metabot.tools.entity-details :as entity-details]
    [metabase.metabot.tools.resources :as resources-tools]
@@ -133,6 +134,16 @@
   (log/warn "Unknown viewing context type:" (:type entity))
   "")
 
+(def ^:private sql-not-shared
+  "The line that stands in for the user's SQL and its errors when the current user has no SQL generation."
+  "The user's SQL and its errors are not shared with you, as SQL generation is off for the user.")
+
+(defn- without-native-query
+  "Entity `details` without the saved query when it is native and the current user has no SQL generation."
+  [details]
+  (cond-> details
+    (query-export/sql-hidden? (:query_json details)) (dissoc :query_json)))
+
 ;; For saved entities (table, model, question, metric, dashboard), the frontend only sends
 ;; type + id. We fetch full details from the DB using entity-details and render them via
 ;; llm-shape (the output-side XML formatters), mirroring what the Python AI service did
@@ -144,7 +155,7 @@
   (try
     (let [{:keys [structured-output]} (details-fn)]
       (if structured-output
-        (te/lines preamble (format-fn structured-output))
+        (te/lines preamble (format-fn (without-native-query structured-output)))
         (format-simple-entity entity)))
     (catch Exception e
       (let [status-code (:status-code (ex-data e))]
@@ -197,9 +208,12 @@
                                                                     :with-segments? true}))
                             llm-shape/model->xml)
           (te/lines (te/field "Query ID" (:query_id entity))
-                    (te/field "Current SQL query" (te/code (metabot.u/extract-sql-content (:query entity)) "sql"))
-                    (when-some [error (:error entity)]
-                      (te/field "Query error" (quoting/quoted error))))))
+                    (if (scope/sql-generation-allowed?)
+                      [(te/field "Current SQL query" (te/code (metabot.u/extract-sql-content (:query entity)) "sql"))
+                       (when-some [error (:error entity)]
+                         (te/field "Query error" (quoting/quoted error)))]
+                      (when (native-query-item? entity)
+                        sql-not-shared)))))
 
 (defn- format-chart-config-ids
   "Format chart config IDs for a viewing context item.
@@ -222,7 +236,8 @@
   looking at rather than an editor they are in."
   [item]
   (let [{:keys [database-id query-str]} (native-query-details (:query item))
-        question? (= "question" (effective-context-type item))]
+        question?  (= "question" (effective-context-type item))
+        sql-shown? (scope/sql-generation-allowed?)]
     (te/lines
      (if (:in_host_app item)
        "The user is currently looking at a SQL query."
@@ -232,10 +247,12 @@
      ;; The `:id` of a saved question is its card ID. Its query has a different ID, which
      ;; `metabase.metabot.agent.core/assign-context-ids` sets as `:query_id`.
      (te/field "Query ID" (if question? (:query_id item) (:id item)))
-     (te/field "Current SQL query" (te/code query-str "sql"))
+     (if sql-shown?
+       (te/field "Current SQL query" (te/code query-str "sql"))
+       sql-not-shared)
      (te/field "Database ID" database-id)
      (te/field "Database SQL engine" (:sql_engine item))
-     (when-some [error (:error item)]
+     (when-some [error (when sql-shown? (:error item))]
        (te/field "Query error" (quoting/quoted error)))
      (when-let [config-ids (format-chart-config-ids item)]
        (te/field "Chart Config IDs (for analyze_chart tool)" config-ids))
@@ -574,7 +591,9 @@
                  (when-let [{:keys [start end text]} selection]
                    (te/lines
                     (te/field "Selected lines" (str (:line start) "-" (:line end)))
-                    (te/field "Selected text" text))))))))
+                    (if (scope/sql-generation-allowed?)
+                      (te/field "Selected text" text)
+                      sql-not-shared))))))))
 
 (defn format-viewing-context
   "Format user's current viewing context.

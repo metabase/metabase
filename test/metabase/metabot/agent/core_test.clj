@@ -515,6 +515,31 @@
    :finish-reason (:finish-reason (last parts))
    :text          (str/join (keep #(when (= :text (:type %)) (:text %)) parts))})
 
+(deftest sql-editor-requests-follow-sql-generation-test
+  (testing "the LLM gets the SQL and the query error of the SQL editor, in the context and from read_resource, only
+           when the user has SQL generation"
+    (let [context {:user_is_viewing [{:type       "adhoc"
+                                      :id         "q-editor"
+                                      :query      (lib/native-query (mt/metadata-provider)
+                                                                    "SELECT TOTAL, 'sql-marker' AS NOTE FROM ORDERS")
+                                      :sql_engine "h2"
+                                      :error      "error-marker"}]}]
+      (doseq [[sql-generation shown?] [[:yes true] [:no false]]]
+        (testing (str "SQL generation " sql-generation)
+          (mt/with-current-user (mt/user->id :rasta)
+            (binding [scope/*current-user-metabot-permissions*
+                      (assoc scope/all-yes-permissions :permission/metabot-sql-generation sql-generation)]
+              (let [{[first-request second-request] :requests}
+                    (run-tool-call-turn! :internal context "read_resource" {:uris ["metabase://query/q-editor"]})
+                    context-block (:content (first (:input first-request)))
+                    tool-output   (some #(when (= :tool-output (:type %)) (get-in % [:result :output]))
+                                        (:input second-request))]
+                (is (str/includes? context-block "Database SQL engine: h2"))
+                (is (= shown? (str/includes? context-block "sql-marker")))
+                (is (= shown? (str/includes? context-block "error-marker")))
+                (is (str/includes? tool-output "conversation-query"))
+                (is (= shown? (str/includes? tool-output "sql-marker")))))))))))
+
 (deftest missing-sql-editor-ends-a-forced-tool-call-turn-test
   (testing "the SQL profile ends the turn when no SQL editor is open, and tells the user why"
     (mt/with-temp [:model/Database {db-id :id} {:engine :h2}]

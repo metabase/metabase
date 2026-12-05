@@ -304,6 +304,11 @@
    always-granted-scopes
    (or perms perm-type-defaults)))
 
+(defn sql-generation-allowed?
+  "Whether the current user has Metabot's SQL generation permission, which also lets the model see the user's SQL."
+  []
+  (= :yes (:permission/metabot-sql-generation (or *current-user-metabot-permissions* perm-type-defaults))))
+
 (defn sql-execution-allowed?
   "Whether Metabot may run SQL for the current user: SQL execution is on, the user has Metabot's SQL
   generation permission, and the request's scope satisfies `agent:sql:run`, the scope MCP's `execute_sql` requires.
@@ -312,5 +317,5 @@
   []
   (boolean
    (and (metabot.settings/metabot-sql-execution-enabled?)
-        (= :yes (:permission/metabot-sql-generation (or *current-user-metabot-permissions* perm-type-defaults)))
+        (sql-generation-allowed?)
         (api-scope/scope-matches? *current-user-scope* agent-sql-run))))
