@@ -42,6 +42,7 @@
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.honey-sql-2 :as h2x]
+   [metabase.warehouse-schema.field-values.distinct-batch :as distinct-batch]
    [next.jdbc]
    [toucan2.core :as t2]))
 
@@ -1249,6 +1250,25 @@
                                                    [["state" (driver/type->database-type :sqlserver :type/Text)]])]
       (is (re-find #"(?i)nvarchar\(max\)" ddl))
       (is (not (re-find #"(?i)\bn?text\b" ddl))))))
+
+(deftest ^:parallel cast-to-text-test
+  (testing "cast-to-text casts to nvarchar(256) so non-Latin Unicode values are preserved under non-UTF-8 collations (#88830)"
+    (let [col (h2x/identifier :field "customer")]
+      (is (= ["CAST(\"customer\" AS nvarchar(256))"]
+             (sql.qp/format-honeysql :sqlserver (sql.qp/->honeysql :sqlserver [::sql.qp/cast-to-text {} col]))))
+      (is (= ["CAST(\"customer\" AS nvarchar(256))"]
+             (sql.qp/format-honeysql :sqlserver (sql.qp/->honeysql :sqlserver [:text {} col]))))))
+  (testing "batched field-values distinct scan casts columns to nvarchar(256) (#88830)"
+    (let [[sql] (sql.qp/format-honeysql
+                 :sqlserver
+                 (#'distinct-batch/build-union :sqlserver {:schema "dbo" :name "Orders"}
+                                               [{:name "customer" :base_type :type/Text}]))]
+      (is (= (str "SELECT * FROM ("
+                  "SELECT TOP(1000) 0 AS \"field_idx\", CAST(\"customer\" AS nvarchar(256)) AS \"value_out\" "
+                  "FROM \"dbo\".\"Orders\" "
+                  "GROUP BY CAST(\"customer\" AS nvarchar(256))"
+                  ") AS \"_arm\"")
+             sql)))))
 
 (deftest ^:parallel insert-boolean-values-test
   (testing "SQL Server has no boolean literal -- a bare TRUE/FALSE token parses as an unquoted identifier

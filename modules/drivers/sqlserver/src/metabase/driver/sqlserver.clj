@@ -1026,9 +1026,11 @@
                          args)]
         ((get-method sql.qp/->honeysql [:sql op]) driver clause)))))
 
+;; Use `nvarchar(256)` rather than `varchar(256)` so non-Latin Unicode values are not coerced to `?`
+;; under non-UTF-8 database collations (#88830).
 (defmethod sql.qp/->honeysql [:sqlserver ::sql.qp/cast-to-text]
   [driver [_ _opts expr]]
-  (sql.qp/->honeysql driver [::sql.qp/cast {} expr "varchar(256)"]))
+  (sql.qp/->honeysql driver [::sql.qp/cast {} expr "nvarchar(256)"]))
 ;; This is used to wrap comparison expressions (e.g. [:> field1 field2]) in a case statement as
 ;; SQL server does not have a boolean data type. See #53805 for more details.
 (defmethod sql.qp/->honeysql [:sqlserver ::sql.qp/wrap-in-case]
