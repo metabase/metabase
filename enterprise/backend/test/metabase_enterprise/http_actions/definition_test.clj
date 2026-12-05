@@ -87,6 +87,36 @@
         (mt/with-user-locale "es"
           (is (= "Falta un valor." (get (errors-of! action) (keyword "http_action.parameters[3]")))))))))
 
+(deftest list-parameter-validation-test
+  (let [ids  {:slug "ids" :type "list" :items {:type "integer" :min 1}}
+        with (fn [parameter] (update-in (request-discount) [:http_action :parameters] conj parameter))]
+    (testing "a list parameter is accepted"
+      (doseq [parameter [ids
+                         (assoc ids :max_items 50)
+                         (assoc ids :default [1 2])
+                         {:slug "kinds" :type "list" :items {:type "enum" :values ["a" "b"]}}]]
+        (testing (pr-str parameter)
+          (is (nil? (http-actions.resolve/validate! (with parameter) false))))))
+    (testing "each rule refuses the parameter, naming where"
+      (doseq [[k message parameter]
+              [["http_action.parameters[5].default" "Item 2: This value must be an integer."
+                (assoc ids :default [1 "x"])]
+               ["http_action.parameters[5].min_items" "min_items can't be more than max_items."
+                (assoc ids :min_items 5 :max_items 2)]
+               ["http_action.parameters[5].min_items" "min_items can't be more than 100 without max_items."
+                (assoc ids :min_items 150)]]]
+        (is (= message (get (errors-of! (with parameter)) (keyword k))))))
+    (testing "a parameter the schema refuses is keyed under the parameter"
+      (doseq [parameter [(assoc ids :items {:type "boolean"})
+                         (assoc ids :items {:type "list" :items {:type "string"}})
+                         (dissoc ids :items)
+                         (assoc ids :items {:type "integer" :slug "x"})
+                         (assoc ids :max_items 1001)
+                         (assoc ids :min_items -1)
+                         (assoc ids :default "a")]]
+        (testing (pr-str parameter)
+          (is (refuses! "http_action.parameters[5]" (with parameter))))))))
+
 (deftest failure-when-schema-test
   (let [with-conditions #(assoc-in (request-discount) [:http_action :response :failure_when] %)]
     (testing "each form of condition, and none, is accepted"
@@ -204,6 +234,29 @@
     (is (= {:http_action_provider.env.slack_api_url "The provider has no variable slot slack_api_url."}
            (errors-of! (template-action "github/create_issue" {:config github-config :env {:slack_api_url "x"}}))))))
 
+(def ^:private tagged
+  "A provider whose template takes a list of strings of at most 50 characters, 20 at most."
+  {:id        "tagged"
+   :name      "Tagged"
+   :icon      "document"
+   :templates [{:id          "add_tags"
+                :name        "Add tags"
+                :description "Tags on an entry"
+                :parameters  [{:slug "ids" :type "list" :items {:type "string" :max_length 50} :max_items 20}
+                              {:slug "more" :type "list" :items {:type "integer"} :min_items 2}
+                              {:slug "nums" :type "list" :items {:type "integer" :min 1 :max 10}}
+                              {:slug "kinds" :type "list" :items {:type "enum" :values ["a" "b" "c"]}}
+                              {:slug "plain" :type "string"}]
+                :request     {:method "POST"
+                              :url    "https://tags.example.com/tags"
+                              :body   {:type    "json"
+                                       :content {:ids   "{{params.ids}}"
+                                                 :more  "{{params.more}}"
+                                                 :nums  "{{params.nums}}"
+                                                 :kinds "{{params.kinds}}"
+                                                 :plain "{{params.plain}}"}}}
+                :response    {}}]})
+
 (def ^:private stamped
   "A provider whose template hides a parameter, which fixes its value."
   {:id        "stamped"
@@ -238,11 +291,46 @@
                               :headers {:Authorization "Bearer {{secrets.catalog_token}}"}}
                 :response    {:result {:name "string"} :cache {:ttl_seconds 300}}}]})
 
+(deftest list-narrowing-test
+  (is (nil? (http-actions.definition/provider-errors tagged)))
+  (with-redefs [providers/extra-providers [tagged]]
+    (testing "overrides that narrow are accepted, and merge into the template's items"
+      (let [ids    {:max_items 10 :min_items 1 :items {:max_length 10}}
+            action (template-action "tagged/add_tags" {:parameters {:ids ids}})]
+        (is (nil? (http-actions.resolve/validate! action false)))
+        (is (=? {:parameters [(assoc ids :slug "ids" :type "list" :items {:type "string" :max_length 10})
+                              {:slug "more"} {:slug "nums"} {:slug "kinds"} {:slug "plain"}]}
+                (http-actions.resolve/resolve-definition (update action :type keyword))))))
+    (testing "each override that loosens or doesn't fit is refused with its message"
+      (doseq [[message parameter override]
+              [["max_items can only lower the template's 20." :ids {:max_items 30}]
+               ["min_items can only raise the template's 2." :more {:min_items 1}]
+               ["items.max_length can only lower the template's 50." :ids {:items {:max_length 60}}]
+               ["items.min can only raise the template's 1." :nums {:items {:min 0}}]
+               ["items.max can only lower the template's 10." :nums {:items {:max 11}}]
+               ["items.values can only keep some of the template's: a, b, c." :kinds {:items {:values ["a" "d"]}}]
+               ["max_items doesn't apply to a parameter of type string." :plain {:max_items 5}]
+               ;; without a max_items on the template, a list can't be raised above 100
+               ["max_items can only lower the template's 100." :more {:max_items 101}]]]
+        (is (= message (get (errors-of! (template-action "tagged/add_tags" {:parameters {parameter override}}))
+                            (keyword (str "http_action_provider.parameters." (name parameter))))))))
+    (testing "a min_items above the template's max_items is refused under its slug, and a default it refuses too"
+      (is (= {:http_action_provider.parameters.ids.min_items "min_items can't be more than max_items."}
+             (errors-of! (template-action "tagged/add_tags" {:parameters {:ids {:min_items 30}}}))))
+      (is (= {:http_action_provider.parameters.ids.min_items "min_items can't be more than max_items."
+              :http_action_provider.parameters.ids.default   "This list must hold at least 30 items."}
+             (errors-of! (template-action "tagged/add_tags" {:parameters {:ids {:min_items 30 :default ["a"]}}})))))
+    (testing "an items map can't change the item type"
+      (is (contains? (errors-of! (template-action "tagged/add_tags" {:parameters {:ids {:items {:type "integer"}}}}))
+                     :http_action_provider.parameters.ids.items.type)))
+    (is (nil? (http-actions.resolve/validate!
+               (template-action "tagged/add_tags" {:parameters {:more {:max_items 100}}}) false)))))
+
 (deftest hidden-parameter-fixed-test
   (is (nil? (http-actions.definition/provider-errors stamped)))
   (with-redefs [providers/extra-providers [stamped]]
-    (testing "a parameter the template hides, which fixes its value, can't be shown"
-      (doseq [override [{:hidden false} {:hidden false :default "ops"}]]
+    (testing "a parameter the template hides, which fixes its value, can't be shown or given another default"
+      (doseq [override [{:default "ops"} {:default "metabase"} {:hidden false} {:hidden false :default "ops"}]]
         (testing (pr-str override)
           (is (= "The template hides this parameter, which fixes its value."
                  (get (errors-of! (template-action "stamped/add_entry" {:parameters {:source override}}))

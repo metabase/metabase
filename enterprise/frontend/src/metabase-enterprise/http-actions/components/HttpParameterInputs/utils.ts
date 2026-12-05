@@ -5,7 +5,6 @@ import type { TextInputProps } from "metabase/ui";
 import type {
   HttpActionListItems,
   HttpActionParameter,
-  HttpActionScalarParameter,
 } from "metabase-types/api";
 
 /** For inputs in a row: a description goes under its input, so the inputs line up whichever of them has one. */
@@ -23,8 +22,6 @@ export const DEFAULT_MAX_STRING_LENGTH = 65536;
 export const DEFAULT_MAX_LIST_ITEMS = 100;
 
 export type HttpParameterType = HttpActionParameter["type"];
-
-export type HttpParameterScalarType = HttpActionScalarParameter["type"];
 
 export type HttpParameterValue = string | number | boolean;
 

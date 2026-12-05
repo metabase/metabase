@@ -195,7 +195,8 @@
   - a response with a cache has a request that sends no `{{request.id}}` and doesn't write: not a PUT, PATCH or
     DELETE, and no GraphQL mutation or subscription, as [[metabase-enterprise.http-request.core/write-reason]] says
   - a template action whose template is known only narrows the template's parameters (limits only tighten, enum
-    values only shrink, a required parameter stays required, a hidden one has a default), gives a value to each
+    values only shrink, a required parameter stays required, a hidden one has a default, and one the template hides
+    keeps the template's), gives a value to each
     required config entry and only literals and `{{env.*}}` placeholders in config values, binds only the provider's
     slots, only lowers the template's cache or turns it off, and resolves to a definition an `http_action` may have
 

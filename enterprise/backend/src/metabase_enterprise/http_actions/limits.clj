@@ -50,23 +50,25 @@
 
 (defn- charge!
   "Count a call against the current user's throttle `tier`, `:calls` or `:upstream`, and throw a 429 with `:retry-after`
-  once it is spent."
-  [tier]
+  once it is spent, with the message `message-fn` makes of the seconds to wait."
+  [tier message-fn]
   (try
     (u.throttle/check-per-key (tier @limits) api/*current-user-id*)
     (catch ExceptionInfo e
-      (throw (too-many-requests (ex-message e) (u.throttle/retry-after-seconds e))))))
+      (let [seconds (u.throttle/retry-after-seconds e)]
+        (throw (too-many-requests (message-fn seconds) seconds))))))
 
 (defn check-call!
   "Count a call of an HTTP action, whatever answers it, against the current user's calls a minute."
   []
-  (charge! :calls))
+  (charge! :calls #(tru "You made more than 120 calls of HTTP actions in a minute. Try again in {0} seconds." %)))
 
 (defn charge-upstream!
   "Count a call that the upstream answers, one not answered from a stored entry, against the current user's upstream
   calls a minute."
   []
-  (charge! :upstream))
+  (charge! :upstream
+           #(tru "You made more than 60 calls in a minute that reach the services HTTP actions call. Try again in {0} seconds." %)))
 
 (defn check-hold!
   "Throw a 429 with the seconds left as `:retry-after` while the HTTP action with `action-id` is held back because its

@@ -41,7 +41,7 @@ describe("toTemplateActionDraft", () => {
         {
           ...STORED,
           env: {},
-          parameters: { ...STORED.parameters, ids: {} },
+          parameters: { ...STORED.parameters, ids: { items: {} } },
         },
         STORED,
       ),
@@ -63,6 +63,17 @@ describe("toTemplateActionDraft", () => {
       edited: { ...STORED, config: {}, parameters: { note: {}, title: {} } },
       sent: { ...STORED, config: undefined, parameters: { note: {} } },
     },
+    {
+      change: "a change of a list's items keeps the other overrides",
+      edited: {
+        ...STORED,
+        parameters: { ...STORED.parameters, ids: { items: { min: 1 } } },
+      },
+      sent: {
+        ...STORED,
+        parameters: { ...STORED.parameters, ids: { items: { min: 1 } } },
+      },
+    },
   ])("writes back what an edit doesn't change: $change", ({ edited, sent }) => {
     expect(getDraftDefinition(edited, STORED)).toEqual(sent);
   });
@@ -83,7 +94,7 @@ describe("toTemplateActionDraft", () => {
         {
           template: "tracker/create_ticket",
           config: {},
-          parameters: { ids: {} },
+          parameters: { ids: { items: {} } },
           cache: false,
         },
         undefined,
@@ -125,8 +136,30 @@ describe("narrowParameter", () => {
         required: true,
       },
     },
+    {
+      parameter: {
+        slug: "labels",
+        type: "list" as const,
+        items: { type: "string" as const },
+      },
+      override: { items: { max_length: 10 } },
+      narrowed: {
+        slug: "labels",
+        type: "list",
+        items: { type: "string", max_length: 10 },
+      },
+    },
+    {
+      parameter: {
+        slug: "labels",
+        type: "list" as const,
+        items: { type: "string" as const },
+      },
+      override: undefined,
+      narrowed: { slug: "labels", type: "list", items: { type: "string" } },
+    },
   ])(
-    "narrows $parameter.type by $override",
+    "narrows $parameter.type by $override, keeping a list's item type",
     ({ parameter, override, narrowed }) => {
       expect(narrowParameter(parameter, override)).toEqual(narrowed);
     },
@@ -151,6 +184,11 @@ describe("getTemplateHints", () => {
       hints: { max_length: "Template: 65536" },
     },
     {
+      template: { type: "list" },
+      override: { max_items: 5, min_items: 1 },
+      hints: { max_items: "Template: 100", min_items: "Template: none" },
+    },
+    {
       template: { type: "integer", min: 0 },
       override: { min: 1, default: 3 },
       hints: { min: "Template: 0", default: "Template: none" },
@@ -159,6 +197,11 @@ describe("getTemplateHints", () => {
       template: { type: "boolean", default: false },
       override: { default: true },
       hints: { default: "Template: False" },
+    },
+    {
+      template: { type: "list", default: [] },
+      override: { default: ["a"] },
+      hints: { default: "Template: empty list" },
     },
     {
       template: { type: "enum", values: ["bug", "task"] },

@@ -1,13 +1,12 @@
-import { parseJson } from "metabase/utils/json-parse";
 import type {
-  HttpAction,
+  HttpActionParameter,
   HttpProviderAction,
   HttpRequestAction,
 } from "metabase-types/api";
 
 const { H } = cy;
 
-const APP_NAME = "Discounts";
+const APP_NAME = "Deal desk";
 
 const TAG_DEAL_NAME = "tagDeal";
 const TAG_DEAL_URL = "{{env.crm_base_url}}/echo/deals/{{params.deal_id}}";
@@ -67,9 +66,7 @@ describe("scenarios > data studio > HTTP actions", () => {
     cy.findByTestId("http-actions-page")
       .findByRole("button", { name: /New/ })
       .click();
-    H.popover()
-      .findByRole("menuitem", { name: /From scratch/ })
-      .click();
+    pickMenuItem(/From scratch/);
     cy.findByTestId("http-action-header")
       .findByPlaceholderText("Name")
       .type(TAG_DEAL_NAME)
@@ -158,13 +155,9 @@ describe("scenarios > data studio > HTTP actions", () => {
       path: "/echo/deals/42",
     }).then((calls) => {
       expect(calls).to.have.length(1);
-      const [call] = calls;
-      expect(call.headers.authorization).to.eq(
-        `Bearer ${H.HTTP_ACTIONS_CRM_API_TOKEN}`,
-      );
-      expect(parseJson(call.body)).to.deep.eq({
-        contact_ids: [7, 12],
-        source: "data-studio",
+      expect(calls[0]).to.deep.nested.include({
+        "headers.authorization": `Bearer ${H.HTTP_ACTIONS_CRM_API_TOKEN}`,
+        body: { contact_ids: [7, 12], source: "data-studio" },
       });
     });
 
@@ -180,40 +173,32 @@ describe("scenarios > data studio > HTTP actions", () => {
           `/data-studio/http-actions/${actionId}/test`,
         );
         cy.request<HttpRequestAction>(`/api/action/${actionId}`)
-          .its("body")
-          .then(({ http_action }) => {
-            const {
-              request,
-              parameters = [],
-              secrets,
-              env,
-              response,
-            } = http_action;
-            expect(request).to.deep.include({
-              method: "PUT",
-              url: TAG_DEAL_URL,
-              headers: { Authorization: TAG_DEAL_AUTHORIZATION },
-              body: {
-                type: "json",
-                content: {
-                  contact_ids: "{{params.contact_ids}}",
-                  source: "data-studio",
-                },
+          .its("body.http_action")
+          .should("deep.nested.include", {
+            "request.method": "PUT",
+            "request.url": TAG_DEAL_URL,
+            "request.headers": { Authorization: TAG_DEAL_AUTHORIZATION },
+            "request.body": {
+              type: "json",
+              content: {
+                contact_ids: "{{params.contact_ids}}",
+                source: "data-studio",
               },
-            });
-            expect(
-              parameters.find(({ slug }) => slug === "contact_ids"),
-            ).to.deep.include({
-              type: "list",
-              items: { type: "integer" },
-              default: [7],
-            });
-            expect(secrets).to.deep.eq(["crm_api_token"]);
-            expect(env).to.deep.eq(["crm_base_url"]);
-            expect(response?.result?.deal_path).to.deep.include({
-              path: "path",
-              type: "string",
-            });
+            },
+            secrets: ["crm_api_token"],
+            env: ["crm_base_url"],
+            "response.result.deal_path.path": "path",
+            "response.result.deal_path.type": "string",
+          })
+          .its("parameters")
+          .invoke(
+            "find",
+            ({ slug }: HttpActionParameter) => slug === "contact_ids",
+          )
+          .should("deep.include", {
+            type: "list",
+            items: { type: "integer" },
+            default: [7],
           });
       });
 
@@ -235,9 +220,7 @@ describe("scenarios > data studio > HTTP actions", () => {
     cy.findByTestId("http-actions-page")
       .findByRole("button", { name: /New/ })
       .click();
-    H.popover()
-      .findByRole("menuitem", { name: /From template/ })
-      .click();
+    pickMenuItem(/From template/);
     H.modal().within(() => {
       cy.findByRole("tab", { name: /Slack/ }).click();
       cy.findByRole("link", { name: /Post a message/ }).click();
@@ -362,28 +345,27 @@ describe("scenarios > data studio > HTTP actions", () => {
         });
         cy.request<HttpRequestAction>(`/api/action/${actionId}`)
           .its("body")
-          .then(({ type, http_action }) => {
-            expect(type).to.eq("http_action");
-            const { parameters = [], secrets, env } = http_action;
-            expect(
-              parameters.find(({ slug }) => slug === "text"),
-            ).to.deep.include({ type: "string", max_length: 100 });
-            expect(secrets).to.deep.eq(["slack_bot_token"]);
-            expect(env).to.deep.eq(["slack_echo_url"]);
-          });
+          .should("deep.nested.include", {
+            type: "http_action",
+            "http_action.secrets": ["slack_bot_token"],
+            "http_action.env": ["slack_echo_url"],
+          })
+          .its("http_action.parameters")
+          .invoke("find", ({ slug }: HttpActionParameter) => slug === "text")
+          .should("deep.include", { type: "string", max_length: 100 });
       });
   });
 
   it("names the apps that list an action when it's archived, and shows it missing there until it's restored", () => {
-    H.syncHttpActionsRepositories({
-      message: "Add the Discounts app and the HTTP actions",
+    H.syncHttpActionsRepository({
+      message: "Add the Deal desk app and the HTTP actions",
       syncType: "read-write",
     });
 
     cy.log("the action is used by the app, which lists it");
-    findHttpActionId(H.REQUEST_DISCOUNT_ENTITY_ID).then((actionId) =>
-      cy.visit(`/data-studio/http-actions/${actionId}/used-by`),
-    );
+    cy.visit("/data-studio/http-actions");
+    cy.findByRole("row", { name: /requestDiscount/ }).click();
+    cy.findByRole("tab", { name: "Used by" }).click();
     cy.findByTestId("http-action-used-by")
       .findByRole("link", { name: APP_NAME })
       .click();
@@ -395,9 +377,7 @@ describe("scenarios > data studio > HTTP actions", () => {
 
     cy.log("archiving it warns that the app stops opening");
     cy.findByRole("button", { name: "Action options" }).click();
-    H.popover()
-      .findByRole("menuitem", { name: /Archive/ })
-      .click();
+    pickMenuItem(/Archive/);
     H.modal().within(() => {
       cy.findByText("These apps list it and will stop opening:").should(
         "be.visible",
@@ -413,9 +393,7 @@ describe("scenarios > data studio > HTTP actions", () => {
 
     cy.log("the app shows the archived action as missing");
     cy.findByRole("button", { name: "HTTP action options" }).click();
-    H.popover()
-      .findByRole("menuitem", { name: /View archived HTTP actions/ })
-      .click();
+    pickMenuItem(/View archived HTTP actions/);
     cy.findByTestId("archived-http-actions-page")
       .findByRole("row", { name: /requestDiscount/ })
       .should("contain", "1 app")
@@ -435,15 +413,11 @@ describe("scenarios > data studio > HTTP actions", () => {
     cy.log("restoring it brings it back to the app");
     H.DataStudio.nav().findByRole("link", { name: "HTTP actions" }).click();
     cy.findByRole("button", { name: "HTTP action options" }).click();
-    H.popover()
-      .findByRole("menuitem", { name: /View archived HTTP actions/ })
-      .click();
+    pickMenuItem(/View archived HTTP actions/);
     cy.findByTestId("archived-http-actions-page")
       .findByRole("button", { name: "requestDiscount options" })
       .click();
-    H.popover()
-      .findByRole("menuitem", { name: /Restore/ })
-      .click();
+    pickMenuItem(/Restore/);
     H.modal().within(() => {
       cy.findByText("These apps list it and can use it again:").should(
         "be.visible",
@@ -467,19 +441,12 @@ describe("scenarios > data studio > HTTP actions", () => {
   });
 });
 
-function findHttpActionId(entityId: string): Cypress.Chainable<number> {
-  return cy
-    .request<HttpAction[]>({ url: "/api/action", qs: { type: "http_action" } })
-    .then(({ body: actions }) => {
-      const action = actions.find((action) => action.entity_id === entityId);
-      if (action === undefined) {
-        throw new Error(`No HTTP action has the entity id ${entityId}.`);
-      }
-      return action.id;
-    });
-}
-
 /** Picks `name` in the open dropdown of a select. */
 function pickOption(name: string) {
   H.popover().findByRole("option", { name }).click();
+}
+
+/** Picks `name` in the open menu. */
+function pickMenuItem(name: RegExp) {
+  H.popover().findByRole("menuitem", { name }).click();
 }

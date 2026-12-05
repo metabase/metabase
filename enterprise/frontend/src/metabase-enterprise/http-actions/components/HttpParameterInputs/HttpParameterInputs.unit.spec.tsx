@@ -21,12 +21,16 @@ import {
   type ParameterValueFieldProps,
 } from "./index";
 
-type SetupValueFieldOpts = Pick<ParameterValueFieldProps, "parameter"> & {
+type SetupValueFieldOpts = Pick<
+  ParameterValueFieldProps,
+  "parameter" | "withEmptyListCheckbox"
+> & {
   value?: ParameterValue;
 };
 
 function setupValueField({
   parameter,
+  withEmptyListCheckbox,
   value: initialValue,
 }: SetupValueFieldOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 1000 });
@@ -40,6 +44,7 @@ function setupValueField({
         value={value}
         label="Default"
         placeholder="No default"
+        withEmptyListCheckbox={withEmptyListCheckbox}
         onChange={(nextValue) => {
           setValue(nextValue);
           onChange(nextValue);
@@ -84,6 +89,42 @@ describe("ParameterValueField", () => {
       screen.getByText("As an ISO 8601 date: 2026-01-31."),
     ).toBeInTheDocument();
   });
+
+  it("keeps a list item that isn't a number of an integer list as its text, and reports undefined once the last goes", async () => {
+    const { onChange } = setupValueField({
+      parameter: { type: "list", items: { type: "integer" } },
+    });
+    const input = screen.getByRole("textbox", { name: "Default" });
+
+    await userEvent.type(input, "5{enter}1,5{enter}");
+    expect(onChange).toHaveBeenLastCalledWith([5, "1,5"]);
+
+    await userEvent.type(input, "{backspace}{backspace}");
+    expect(onChange).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it("offers a list default an empty list while it has no items", async () => {
+    const { onChange } = setupValueField({
+      parameter: { type: "list", items: { type: "string" } },
+      withEmptyListCheckbox: true,
+    });
+    const checkbox = screen.getByRole("checkbox", {
+      name: "Default to an empty list",
+    });
+
+    await userEvent.click(checkbox);
+    expect(onChange).toHaveBeenLastCalledWith([]);
+    expect(screen.getByPlaceholderText("Empty list")).toBeInTheDocument();
+
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Default" }),
+      "a{enter}",
+    );
+    expect(onChange).toHaveBeenLastCalledWith(["a"]);
+    expect(
+      screen.queryByRole("checkbox", { name: "Default to an empty list" }),
+    ).not.toBeInTheDocument();
+  });
 });
 
 type SetupFormOpts = {
@@ -117,7 +158,7 @@ function getValues(): unknown {
 }
 
 describe("FormParameterValueField", () => {
-  it("writes false as a value, and removes a value once cleared", async () => {
+  it("writes false and an empty list as values, and removes a value once cleared", async () => {
     setupForm(
       { initialValues: { config: { team: "sales" } } },
       <>
@@ -131,14 +172,26 @@ describe("FormParameterValueField", () => {
           parameter={{ type: "boolean" }}
           label="Notify"
         />
+        <FormParameterValueField
+          name="parameters.tags.default"
+          parameter={{ type: "list", items: { type: "string" } }}
+          label="Tags"
+          withEmptyListCheckbox
+        />
       </>,
     );
 
     await userEvent.click(screen.getByLabelText("Notify"));
     await userEvent.click(await screen.findByRole("option", { name: "False" }));
+    await userEvent.click(
+      screen.getByRole("checkbox", { name: "Default to an empty list" }),
+    );
     await userEvent.clear(screen.getByLabelText("Team"));
 
-    expect(getValues()).toEqual({ config: { notify: false } });
+    expect(getValues()).toEqual({
+      config: { notify: false },
+      parameters: { tags: { default: [] } },
+    });
   });
 
   it("shows its error and is disabled while the form is read-only", () => {
@@ -165,6 +218,7 @@ describe("ParameterLimitInputs", () => {
   it.each([
     { type: "integer", labels: ["Minimum", "Maximum"] },
     { type: "string", labels: ["Maximum length"] },
+    { type: "list", labels: ["Minimum items", "Maximum items"] },
     { type: "boolean", labels: [] },
   ] as const)("offers the limits of a $type parameter", ({ type, labels }) => {
     renderWithProviders(

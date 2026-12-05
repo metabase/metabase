@@ -160,12 +160,14 @@ describe("getRequestClientErrors", () => {
         http_action.response.cache = { ttl_seconds: NaN };
         http_action.parameters = [
           { slug: "deal_id", type: "integer", default: NaN },
+          { slug: "ids", type: "list", items: { type: "integer", min: NaN } },
         ];
       },
       {
         "http_action.request.timeout_ms": "Enter a number.",
         "http_action.response.cache.ttl_seconds": "Enter a number.",
         "http_action.parameters[0].default": "Enter a number.",
+        "http_action.parameters[1].items.min": "Enter a number.",
       },
     ],
     [

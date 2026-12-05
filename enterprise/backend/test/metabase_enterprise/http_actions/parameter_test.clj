@@ -27,13 +27,17 @@
              (request-values [{:slug "flag" :type "boolean"} {:slug "day" :type "date"}
                               {:slug "at" :type "datetime"} {:slug "n" :type "number" :min 1}]
                              {"flag" false "day" "2026-12-02" "at" "2026-12-02T10:15:00Z" "n" 1.5}))))
-    (testing "a string without max_length takes 65536 characters"
+    (testing "a string without max_length takes 65536 characters, an empty list is a value, a hidden list is its default"
       (is (= {"reason" (str/join (repeat 65536 "x"))}
-             (request-values [{:slug "reason" :type "string"}] {"reason" (str/join (repeat 65536 "x"))}))))))
+             (request-values [{:slug "reason" :type "string"}] {"reason" (str/join (repeat 65536 "x"))})))
+      (is (= {"ids" []} (request-values [{:slug "ids" :type "list" :items {:type "integer"}}] {"ids" []})))
+      (is (= {"tags" [3 4]}
+             (request-values [{:slug "tags" :type "list" :items {:type "integer"} :hidden true :default [3 4]}] {}))))))
 
 (deftest invalid-values-test
   (let [ok   {"deal_id" 5 "discount_pct" 10}
-        path [{:slug "note" :type "string" :required true}]]
+        ids  [{:slug "ids" :type "list" :items {:type "integer"} :required true}]
+        path [{:slug "note" :type "string" :required true} {:slug "tags" :type "list" :items {:type "string"}}]]
     (doseq [[desc parameters sent path-slugs errors]
             [["a value over its max" discount-parameters (assoc ok "discount_pct" 60) nil {"discount_pct" string?}]
              ["a value of the wrong type" discount-parameters {"deal_id" "5" "discount_pct" 10 "reason" 7 "priority" "urgent"} nil
@@ -49,8 +53,21 @@
               {"flag" string? "day" string? "at" string? "n" string?}]
              ["a string over 65536 characters" [{:slug "reason" :type "string"}] {"reason" (str/join (repeat 65537 "x"))} nil
               {"reason" string?}]
+             ["a null item of a list" ids {"ids" [1 nil]} nil {"ids" "Item 2: This value must be an integer."}]
+             ["a list over the cap of 100 without max_items" ids {"ids" (vec (range 101))} nil
+              {"ids" "This list can hold at most 100 items."}]
+             ["a value that isn't a list" ids {"ids" 1} nil {"ids" "This value must be a list."}]
+             ["a list under its min_items" [(assoc (first ids) :min_items 2)] {"ids" [1]} nil
+              {"ids" "This list must hold at least 2 items."}]
+             ["a hidden list with another value"
+              [{:slug "tags" :type "list" :items {:type "integer"} :hidden true :default [3 4]}] {"tags" [5]} nil
+              {"tags" string?}]
              ["an empty string in the URL's path" path {"note" ""} #{"note"}
-              {"note" "This value can't be empty, as it goes in the URL's path."}]]]
+              {"note" "This value can't be empty, as it goes in the URL's path."}]
+             ["an empty list in the URL's path" path {"note" "n" "tags" []} #{"tags"}
+              {"tags" "This value can't be empty, as it goes in the URL's path."}]
+             ["a list of an empty string in the URL's path" path {"note" "n" "tags" [""]} #{"tags"}
+              {"tags" "This value can't be empty, as it goes in the URL's path."}]]]
       (testing desc
         (is (=? {:status-code 400 :error-code "invalid-parameters" :errors errors}
                 (thrown #(request-values parameters sent path-slugs))))))))

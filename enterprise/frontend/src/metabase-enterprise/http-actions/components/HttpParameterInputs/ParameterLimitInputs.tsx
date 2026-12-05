@@ -12,6 +12,7 @@ import {
 } from "../HttpActionForm";
 
 import {
+  DEFAULT_MAX_LIST_ITEMS,
   DEFAULT_MAX_STRING_LENGTH,
   type HttpParameterLimitField,
   type HttpParameterLimits,
@@ -22,13 +23,13 @@ import {
 type LimitTexts = Partial<Record<HttpParameterLimitField, string>>;
 
 export type ParameterLimitInputsProps = {
-  /** The type of the parameter. */
+  /** The type of the parameter, or of a list's items. */
   type: HttpParameterType;
   limits: HttpParameterLimits;
   /** Called with the limit that changed, undefined when it's cleared. */
   onChange: (changes: HttpParameterLimits) => void;
   getError: (field: HttpParameterLimitField) => string | undefined;
-  /** What an empty input means, by limit: by default no limit, or the server's cap on a length. */
+  /** What an empty input means, by limit: by default no limit, or the server's cap on a length or a count. */
   placeholders?: LimitTexts;
   descriptions?: LimitTexts;
   readOnly?: boolean;
@@ -45,8 +46,8 @@ type LimitInput = {
 };
 
 /**
- * The limits a parameter of `type` can have: a minimum and a maximum for a number, and a maximum length for a string.
- * Nothing for a type without limits.
+ * The limits a parameter of `type` can have: a minimum and a maximum for a number, a maximum length for a string, and a
+ * minimum and a maximum number of items for a list. Nothing for a type without limits.
  */
 export function ParameterLimitInputs({
   type,
@@ -88,7 +89,7 @@ type FormParameterLimitInputsProps = Omit<
   ParameterLimitInputsProps,
   "limits" | "onChange" | "getError" | "readOnly"
 > & {
-  /** The Formik path of what holds the limits, such as a parameter's override. */
+  /** The Formik path of what holds the limits, such as a parameter's override or its `items`. */
   name: string;
 };
 
@@ -138,6 +139,22 @@ function getLimitInputs(type: HttpParameterType): LimitInput[] {
         label: t`Maximum length`,
         placeholder: String(DEFAULT_MAX_STRING_LENGTH),
         min: 1,
+        allowDecimal: false,
+      },
+    ])
+    .with("list", (): LimitInput[] => [
+      {
+        field: "min_items",
+        label: t`Minimum items`,
+        placeholder: t`No minimum`,
+        min: 0,
+        allowDecimal: false,
+      },
+      {
+        field: "max_items",
+        label: t`Maximum items`,
+        placeholder: String(DEFAULT_MAX_LIST_ITEMS),
+        min: 0,
         allowDecimal: false,
       },
     ])

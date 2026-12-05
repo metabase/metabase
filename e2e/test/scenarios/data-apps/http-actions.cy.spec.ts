@@ -1,29 +1,25 @@
 import { USERS } from "e2e/support/cypress_data";
 import { enableJwtAuth } from "e2e/support/helpers/e2e-jwt-helpers";
-import { parseJson } from "metabase/utils/json-parse";
 
 const { H } = cy;
 
-const APP_SLUG = "discounts";
-const APP_NAME = "Discounts";
+const APP_SLUG = "deal-desk";
+const APP_NAME = "Deal desk";
 
-// The deal the apps read and ask a discount for.
+// The deal the app works on.
 const DEAL_ID = 42;
 
-const DEAL_DESK_SLUG = "deal-desk";
-const DEAL_DESK_NAME = "Deal desk";
-const DEAL_DESK_REPOSITORY = `${Cypress.config("projectRoot")}/e2e/support/assets/data-apps-http-actions-deal-desk`;
 const GET_DEAL_ENTITY_ID = "ZhmIVEVyR2enkh6OGxWIf";
 const LIST_DEAL_ACTIVITY_ENTITY_ID = "5qArm5qgPsmgkiR2ut_Ee";
 const POST_DEAL_UPDATE_ENTITY_ID = "2lXHVJYT93B2XGiuHJn3X";
 const ADD_DEAL_TAGS_ENTITY_ID = "cjKVq_da8civVM5GaJJaT";
-// What the Deal desk app sends, and where the echo endpoint gets it.
+// What the app sends, and where the echo endpoint gets it.
 const DEAL_ACTIVITY_PATH = `/echo/deals/${DEAL_ID}/activity`;
 const DEAL_UPDATE = "Deal 42 is ready for review";
 const DEAL_TAGS = ["renewal", "enterprise"];
 
 // The iframe loads the SDK and the app's bundle, and logs in, before the app
-// renders and reads.
+// renders.
 const APP_LOAD_TIMEOUT = 30000;
 
 const UUID_PATTERN =
@@ -43,15 +39,12 @@ describe("scenarios > data apps > HTTP actions", () => {
     ]);
     H.createHttpActionsCrmValues();
 
-    cy.log(
-      "import the apps, Discounts listing requestDiscount and Deal desk the rest, and the actions",
-    );
-    H.syncHttpActionsRepositories({
-      repositories: [H.HTTP_ACTIONS_DISCOUNTS_REPOSITORY, DEAL_DESK_REPOSITORY],
-      message: "Add the data apps and their HTTP actions",
+    cy.log("import the app and the actions it lists");
+    H.syncHttpActionsRepository({
+      message: "Add the Deal desk app and its HTTP actions",
     });
 
-    cy.log("share the apps with Finance, whose members approve discounts");
+    cy.log("share the app with Finance, whose members approve discounts");
     cy.request<{ id: number }>("POST", "/api/permissions/group", {
       name: "Finance",
     }).then(({ body: group }) => {
@@ -59,12 +52,7 @@ describe("scenarios > data apps > HTTP actions", () => {
       cy.request("POST", `/api/ee/apps/${APP_SLUG}/groups`, {
         group_ids: [group.id],
       });
-      cy.request("POST", `/api/ee/apps/${DEAL_DESK_SLUG}/groups`, {
-        group_ids: [group.id],
-      });
     });
-
-    cy.intercept("POST", "/api/action/*/execute").as("execute");
   });
 
   afterEach(() => {
@@ -72,31 +60,36 @@ describe("scenarios > data apps > HTTP actions", () => {
   });
 
   it("sends the viewer's identity and one key per submission, and shows the upstream's refusal", () => {
+    // This action's calls only, since every action of the app goes to the
+    // same endpoint.
+    cy.intercept(
+      "POST",
+      `/api/action/${H.REQUEST_DISCOUNT_ENTITY_ID}/execute`,
+    ).as("requestDiscount");
+
     cy.log("an admin isn't in Finance, so a 20% discount waits for approval");
-    openApp(APP_SLUG, APP_NAME);
+    openApp();
     requestDiscount(20);
-    H.dataAppIframe(APP_NAME)
+    app()
       .findByLabelText("Discount status")
       .should("have.text", "pending_approval");
 
     cy.log("a member of Finance gets the same discount approved");
     cy.signInAsNormalUser();
-    openApp(APP_SLUG, APP_NAME);
+    openApp();
     requestDiscount(20);
-    H.dataAppIframe(APP_NAME).within(() => {
+    app().within(() => {
       cy.findByLabelText("Discount status").should("have.text", "approved");
       cy.findByLabelText("Approved by").should("have.text", USERS.normal.email);
     });
 
     cy.log("the CRM refuses 60%, and a retry is the same submission");
     requestDiscount(60);
-    H.dataAppIframe(APP_NAME)
+    app()
       .findByRole("alert")
       .should("have.text", "Discounts over 50% aren't allowed.");
-    H.dataAppIframe(APP_NAME)
-      .findByRole("button", { name: "Request discount" })
-      .click();
-    cy.wait("@execute");
+    app().findByRole("button", { name: "Request discount" }).click();
+    cy.wait("@requestDiscount");
 
     cy.log("the CRM got who asked, and one idempotency key per submission");
     H.getHttpActionsTestBackendRequests({
@@ -123,10 +116,8 @@ describe("scenarios > data apps > HTTP actions", () => {
     cy.log(
       "clear the results an earlier run kept: the server's cache outlives H.restore()",
     );
-    cy.request("POST", `/api/action/${GET_DEAL_ENTITY_ID}/cache/invalidate`);
-    cy.request(
-      "POST",
-      `/api/action/${LIST_DEAL_ACTIVITY_ENTITY_ID}/cache/invalidate`,
+    [GET_DEAL_ENTITY_ID, LIST_DEAL_ACTIVITY_ENTITY_ID].forEach((entityId) =>
+      cy.request("POST", `/api/ee/http-action/${entityId}/cache/invalidate`),
     );
     cy.intercept("POST", `/api/action/${GET_DEAL_ENTITY_ID}/execute`).as(
       "readDeal",
@@ -139,31 +130,23 @@ describe("scenarios > data apps > HTTP actions", () => {
     cy.log(
       "the first read of the deal reaches the CRM, and the server keeps it",
     );
-    openApp(DEAL_DESK_SLUG, DEAL_DESK_NAME);
+    openApp();
     shouldShowDealName();
-    H.dataAppIframe(DEAL_DESK_NAME)
-      .findByLabelText("Deal amount")
-      .should("have.text", "42000");
+    app().findByLabelText("Deal amount").should("have.text", "42000");
     cy.wait("@readDeal");
 
     cy.log("the activity shows its first page, then each next one on demand");
     shouldShowActivityPages(["Page 1"]);
-    H.dataAppIframe(DEAL_DESK_NAME)
-      .findByRole("button", { name: "Load more" })
-      .click();
+    loadMoreActivity();
     shouldShowActivityPages(["Page 1", "Page 2"]);
-    H.dataAppIframe(DEAL_DESK_NAME)
-      .findByRole("button", { name: "Load more" })
-      .click();
+    loadMoreActivity();
     shouldShowActivityPages(["Page 1", "Page 2", "Page 3"]);
-    H.dataAppIframe(DEAL_DESK_NAME)
-      .findByRole("button", { name: "Load more" })
-      .should("not.exist");
+    app().findByRole("button", { name: "Load more" }).should("not.exist");
     cy.get("@readActivity.all").should("have.length", 3);
 
     cy.log("a member of Finance opening the app gets the kept deal");
     cy.signInAsNormalUser();
-    openApp(DEAL_DESK_SLUG, DEAL_DESK_NAME);
+    openApp();
     shouldShowDealName();
     cy.wait("@readDeal");
     shouldShowActivityPages(["Page 1"]);
@@ -210,20 +193,14 @@ describe("scenarios > data apps > HTTP actions", () => {
     );
 
     cy.log("post the deal's update to Slack, then tag the deal");
-    openApp(DEAL_DESK_SLUG, DEAL_DESK_NAME);
-    H.dataAppIframe(DEAL_DESK_NAME)
-      .findByRole("button", { name: "Post to Slack" })
-      .click();
+    openApp();
+    app().findByRole("button", { name: "Post to Slack" }).click();
     cy.wait("@postDealUpdate");
-    H.dataAppIframe(DEAL_DESK_NAME)
-      .findByLabelText("Slack post")
-      .should("have.text", "Posted");
+    app().findByLabelText("Slack post").should("have.text", "Posted");
 
-    H.dataAppIframe(DEAL_DESK_NAME)
-      .findByRole("button", { name: "Tag deal" })
-      .click();
+    app().findByRole("button", { name: "Tag deal" }).click();
     cy.wait("@addDealTags");
-    H.dataAppIframe(DEAL_DESK_NAME).within(() => {
+    app().within(() => {
       cy.findByLabelText("Sent query").should(
         "have.text",
         "?tag=renewal&tag=enterprise",
@@ -240,35 +217,43 @@ describe("scenarios > data apps > HTTP actions", () => {
       path: "/echo/chat.postMessage",
     }).then((posts) => {
       expect(posts).to.have.length(1);
-      const [post] = posts;
-      expect(post.headers.authorization).to.eq(
-        `Bearer ${H.HTTP_ACTIONS_SLACK_BOT_TOKEN}`,
-      );
-      expect(parseJson(post.body)).to.deep.eq({
-        channel: H.HTTP_ACTIONS_SLACK_CHANNEL,
-        text: DEAL_UPDATE,
+      expect(posts[0]).to.deep.nested.include({
+        "headers.authorization": `Bearer ${H.HTTP_ACTIONS_SLACK_BOT_TOKEN}`,
+        body: { channel: H.HTTP_ACTIONS_SLACK_CHANNEL, text: DEAL_UPDATE },
       });
     });
   });
 });
 
-function openApp(slug: string, name: string) {
-  H.openDataApp(slug);
-  H.dataAppIframe(name)
-    .findByRole("heading", { name, timeout: APP_LOAD_TIMEOUT })
+function app() {
+  return H.dataAppIframe(APP_NAME);
+}
+
+function openApp() {
+  H.openDataApp(APP_SLUG);
+  app()
+    .findByRole("heading", { name: APP_NAME, timeout: APP_LOAD_TIMEOUT })
     .should("be.visible");
+}
+
+function requestDiscount(discount: number) {
+  app().within(() => {
+    cy.findByLabelText("Discount").clear().type(String(discount));
+    cy.findByRole("button", { name: "Request discount" }).click();
+  });
+  cy.wait("@requestDiscount");
 }
 
 // The app reads the deal once the SDK has logged in, which can be well after
 // its heading shows.
 function shouldShowDealName() {
-  H.dataAppIframe(DEAL_DESK_NAME)
+  app()
     .findByLabelText("Deal name", { timeout: APP_LOAD_TIMEOUT })
     .should("have.text", `Deal ${DEAL_ID}`);
 }
 
 function shouldShowActivityPages(pages: string[]) {
-  H.dataAppIframe(DEAL_DESK_NAME)
+  app()
     .findByRole("list", { name: "Activity" })
     .findAllByRole("listitem")
     .should(($items) => {
@@ -278,10 +263,6 @@ function shouldShowActivityPages(pages: string[]) {
     });
 }
 
-function requestDiscount(discount: number) {
-  H.dataAppIframe(APP_NAME).within(() => {
-    cy.findByLabelText("Discount").clear().type(String(discount));
-    cy.findByRole("button", { name: "Request discount" }).click();
-  });
-  cy.wait("@execute");
+function loadMoreActivity() {
+  app().findByRole("button", { name: "Load more" }).click();
 }

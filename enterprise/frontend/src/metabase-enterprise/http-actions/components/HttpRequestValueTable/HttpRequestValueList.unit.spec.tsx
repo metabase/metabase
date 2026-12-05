@@ -231,6 +231,7 @@ const PAGES = [
     stored: CRM_API_TOKEN,
     columns: ["Name", "Allowed origins", "Status", "Used by", "Created by"],
     storedCells: ["https://crm.acme.com", "Set", "2 actions", "Ann Admin"],
+    usedByLabel: "2 actions",
     usedBy: [
       { name: "requestDiscount", href: "/data-studio/http-actions/1" },
       { name: "lookupDeal", href: "/data-studio/http-actions/3" },
@@ -258,12 +259,14 @@ const PAGES = [
   {
     page: "variables",
     stored: CRM_BASE_URL,
-    columns: ["Name", "Value", "Used by"],
+    columns: ["Name", "Value", "Status", "Used by"],
     storedCells: [
       "https://crm.acme.com",
       "Use it as {{env.crm_base_url}}",
+      "Set",
       "1 action",
     ],
+    usedByLabel: "1 action",
     usedBy: [{ name: "lookupDeal", href: "/data-studio/http-actions/3" }],
     unset: ERP_URL,
     createDialog: "Create variable",
@@ -303,6 +306,21 @@ describe("HttpRequestValueList", () => {
       ).toEqual(kind.columns);
       kind.storedCells.forEach((text) =>
         expect(within(row).getByText(text)).toBeInTheDocument(),
+      );
+    });
+
+    it("links to each action that uses a value on hovering its action count", async () => {
+      setup({ page: kind.page });
+
+      const row = await findRow(kind.stored.name);
+      await userEvent.hover(within(row).getByText(kind.usedByLabel));
+
+      const list = await screen.findByRole("list", { name: "Used by" });
+      kind.usedBy.forEach(({ name, href }) =>
+        expect(within(list).getByRole("link", { name })).toHaveAttribute(
+          "href",
+          href,
+        ),
       );
     });
 
@@ -696,10 +714,16 @@ describe("HttpRequestValueList", () => {
   });
 
   describe("variables", () => {
-    it("shows the default every action using a variable has, or that it isn't set", async () => {
+    it("shows whether each variable is set, falls back to the default every action using it has, or isn't set", async () => {
       setup({ page: "variables" });
 
+      const setRow = await findRow("crm_base_url");
+      expect(within(setRow).getByText("Set")).toBeInTheDocument();
+
       const defaultRow = await findRow("slack_api_url");
+      expect(
+        within(defaultRow).getByText("Default in use"),
+      ).toBeInTheDocument();
       expect(
         within(defaultRow).getByText("Default: slack.com/api"),
       ).toBeInTheDocument();
@@ -712,6 +736,10 @@ describe("HttpRequestValueList", () => {
       const partialRow = await findRow("shared_api_url");
       expect(within(partialRow).getByText("Not set")).toBeInTheDocument();
       expect(within(partialRow).queryByText(/Default/)).not.toBeInTheDocument();
+
+      expect(
+        within(await findRow("erp_url")).getAllByText("Not set"),
+      ).toHaveLength(1);
     });
 
     it("edits a variable's value", async () => {

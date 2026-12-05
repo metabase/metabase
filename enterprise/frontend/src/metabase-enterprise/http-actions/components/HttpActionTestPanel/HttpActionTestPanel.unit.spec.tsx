@@ -46,6 +46,16 @@ const EVERY_PARAMETER_TYPE: HttpActionTestParameter[] = [
   },
 ];
 
+const LIST_PARAMETERS: HttpActionTestParameter[] = [
+  { slug: "deal_ids", name: "Deals", type: "list", items: { type: "integer" } },
+  {
+    slug: "tiers",
+    name: "Tiers",
+    type: "list",
+    items: { type: "enum", values: ["gold", "silver"] },
+  },
+];
+
 const TARGET: HttpActionTestTarget = { action_id: 1 };
 
 // a big integer and a decimal that JSON.parse would rewrite, so that a body shown as it arrived can be told apart
@@ -193,10 +203,40 @@ describe("HttpActionTestPanel", () => {
     );
   });
 
-  it.each([{ field: /^Deal\b/, text: "-", message: "Enter a number." }])(
-    "doesn't send while a number field's text isn't a number: $message",
+  it("sends a list, and leaves out an empty one", async () => {
+    setup({ parameters: LIST_PARAMETERS });
+
+    await userEvent.type(
+      within(getForm()).getByLabelText("Deals"),
+      "1{enter}2{enter}",
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Send/ }));
+    await waitFor(() =>
+      expect(getSentParameters()).toEqual({ deal_ids: [1, 2] }),
+    );
+
+    await userEvent.click(within(getForm()).getByLabelText("Tiers"));
+    await userEvent.click(await screen.findByRole("option", { name: "gold" }));
+    await userEvent.click(screen.getByRole("button", { name: /Send/ }));
+    await waitFor(() =>
+      expect(getSentParameters()).toEqual({
+        deal_ids: [1, 2],
+        tiers: ["gold"],
+      }),
+    );
+  });
+
+  it.each([
+    { field: /^Deal\b/, text: "-", message: "Enter a number." },
+    {
+      field: "Deals",
+      text: "1{enter}abc{enter}",
+      message: "Item 2: Enter a whole number.",
+    },
+  ])(
+    "doesn't send while a number field's or a list item's text isn't a number: $message",
     async ({ field, text, message }) => {
-      setup({ parameters: [DEAL] });
+      setup({ parameters: [DEAL, ...LIST_PARAMETERS] });
 
       await userEvent.type(
         within(getForm()).getByRole("textbox", { name: field }),

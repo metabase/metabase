@@ -102,17 +102,11 @@ describe("useActionInfiniteQuery", () => {
     setup(<ProjectsPager />, { upstream: byCursor(THREE_PAGES) });
 
     expect(getPager().getByTestId("status")).toHaveTextContent("loading");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
+    await waitForPages(["c-1"]);
     expect(getPager().getByTestId("status")).toHaveTextContent("idle");
     expect(getPager().getByTestId("has-next")).toHaveTextContent("true");
 
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
-
-    await clickPager("next");
-    await waitFor(() =>
-      expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]'),
-    );
+    await loadPages(["c-1", "c-2", "c-3"]);
     expect(getRequestBodies()).toEqual([
       { parameters: { first: 50 }, read: true },
       { parameters: { first: 50, after: "c-1" }, read: true },
@@ -132,15 +126,7 @@ describe("useActionInfiniteQuery", () => {
         />,
         { upstream: byCursor(THREE_PAGES) },
       );
-      await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-      await clickPager("next");
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","c-2"]'),
-      );
-      await clickPager("next");
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]'),
-      );
+      await loadPages(["c-1", "c-2", "c-3"]);
 
       expect(getPager().getByTestId("has-next")).toHaveTextContent("false");
       await clickPager("next");
@@ -156,9 +142,7 @@ describe("useActionInfiniteQuery", () => {
     setup(<ProjectsPager getNextParams={getNextParams} />, {
       upstream: byCursor(THREE_PAGES),
     });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
+    await loadPages(["c-1", "c-2"]);
 
     expect(getNextParams).toHaveBeenLastCalledWith(
       { end_cursor: "c-2", has_next_page: true },
@@ -173,11 +157,7 @@ describe("useActionInfiniteQuery", () => {
     const { rerender } = setup(<ProjectsPager label="first" />, {
       upstream: byCursor(THREE_PAGES),
     });
-    await waitFor(() => expect(getPages("first")).toHaveTextContent('["c-1"]'));
-    await clickPager("next", "first");
-    await waitFor(() =>
-      expect(getPages("first")).toHaveTextContent('["c-1","c-2"]'),
-    );
+    await loadPages(["c-1", "c-2"], "first");
 
     rerender(
       <>
@@ -185,14 +165,8 @@ describe("useActionInfiniteQuery", () => {
         <ProjectsPager label="second" params={{ first: 50 }} />
       </>,
     );
-    await waitFor(() =>
-      expect(getPages("second")).toHaveTextContent('["c-1"]'),
-    );
-    await clickPager("next", "second");
+    await loadPages(["c-1", "c-2"], "second");
 
-    await waitFor(() =>
-      expect(getPages("second")).toHaveTextContent('["c-1","c-2"]'),
-    );
     expect(getRequestCount()).toBe(2);
   });
 
@@ -202,7 +176,7 @@ describe("useActionInfiniteQuery", () => {
       upstream: ({ after = "" }) =>
         after === "c-1" ? secondPage.promise : THREE_PAGES[after],
     });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
+    await waitForPages(["c-1"]);
 
     await clickPager("next twice");
     await waitFor(() => expect(getRequestCount()).toBe(2));
@@ -210,7 +184,7 @@ describe("useActionInfiniteQuery", () => {
     await clickPager("next");
     secondPage.resolve(THREE_PAGES["c-1"]);
 
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
+    await waitForPages(["c-1", "c-2"]);
     expect(getPager().getByTestId("fetching")).toHaveTextContent("idle");
     expect(getRequestCount()).toBe(2);
   });
@@ -227,9 +201,7 @@ describe("useActionInfiniteQuery", () => {
       upstream: ({ after = "" }) =>
         after === "c-2" ? notCacheable : THREE_PAGES[after],
     });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
+    await loadPages(["c-1", "c-2"]);
 
     await clickPager("next");
 
@@ -251,9 +223,7 @@ describe("useActionInfiniteQuery", () => {
           ? (secondPages.shift() ?? noResponse())
           : THREE_PAGES[after],
     });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
+    await loadPages(["c-1", "c-2"]);
     secondPages.push(TOO_MANY_REQUESTS, secondPage.promise);
     await clickPager("refetch");
     await waitFor(() =>
@@ -283,9 +253,7 @@ describe("useActionInfiniteQuery", () => {
 
     await clickPager("next");
 
-    await waitFor(() =>
-      expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]'),
-    );
+    await waitForPages(["c-1", "c-2", "c-3"]);
     expect(getRequestBodies().slice(4)).toEqual([
       { parameters: { first: 50, after: "c-1" }, read: true },
       { parameters: { first: 50, after: "c-2" }, read: true },
@@ -301,20 +269,14 @@ describe("useActionInfiniteQuery", () => {
           ? (firstPages.shift() ?? noResponse())
           : THREE_PAGES[after],
     });
-    await waitFor(() => expect(getPages("first")).toHaveTextContent('["c-1"]'));
-    await clickPager("next", "first");
-    await waitFor(() =>
-      expect(getPages("first")).toHaveTextContent('["c-1","c-2"]'),
-    );
+    await loadPages(["c-1", "c-2"], "first");
     rerender(
       <>
         <ProjectsPager label="first" />
         <ProjectsPager label="second" />
       </>,
     );
-    await waitFor(() =>
-      expect(getPages("second")).toHaveTextContent('["c-1"]'),
-    );
+    await waitForPages(["c-1"], "second");
 
     firstPages.push(firstPageAgain.promise);
     await clickPager("refetch", "second");
@@ -325,9 +287,7 @@ describe("useActionInfiniteQuery", () => {
     );
     await clickPager("next", "first");
 
-    await waitFor(() =>
-      expect(getPages("first")).toHaveTextContent('["c-1","c-2","c-3"]'),
-    );
+    await waitForPages(["c-1", "c-2", "c-3"], "first");
     firstPageAgain.resolve(THREE_PAGES[""]);
     await waitForRequestsToSettle();
     expect(getRequestBodies()).toEqual([
@@ -343,9 +303,7 @@ describe("useActionInfiniteQuery", () => {
     setup(<ProjectsPager />, {
       upstream: ({ after = "" }) => byCursor(pages)({ first: 50, after }),
     });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
+    await loadPages(["c-1", "c-2"]);
 
     pages = {
       "": cachedResult({ end_cursor: "d-1", has_next_page: true }),
@@ -353,7 +311,7 @@ describe("useActionInfiniteQuery", () => {
     };
     await clickPager("refetch");
 
-    await waitFor(() => expect(getPages()).toHaveTextContent('["d-1","d-2"]'));
+    await waitForPages(["d-1", "d-2"]);
     expect(getPager().getByTestId("fetching")).toHaveTextContent("idle");
     expect(getRequestBodies().slice(2)).toEqual([
       { parameters: { first: 50 }, read: true },
@@ -370,9 +328,7 @@ describe("useActionInfiniteQuery", () => {
           ? (secondPages.shift() ?? noResponse())
           : THREE_PAGES[after],
     });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
+    await loadPages(["c-1", "c-2"]);
 
     await clickPager("refetch");
     await waitFor(() => expect(getRequestCount()).toBe(4));
@@ -384,9 +340,7 @@ describe("useActionInfiniteQuery", () => {
       cachedResult({ end_cursor: "c-2-refreshed", has_next_page: false }),
     );
 
-    await waitFor(() =>
-      expect(getPages()).toHaveTextContent('["c-1","c-2-refreshed"]'),
-    );
+    await waitForPages(["c-1", "c-2-refreshed"]);
     expect(getPager().getByTestId("fetching")).toHaveTextContent("idle");
     expect(getPager().getByTestId("has-next")).toHaveTextContent("false");
   });
@@ -396,13 +350,7 @@ describe("useActionInfiniteQuery", () => {
     setup(<ProjectsPager />, {
       upstream: ({ after = "" }) => byCursor(pages)({ first: 50, after }),
     });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
-    await clickPager("next");
-    await waitFor(() =>
-      expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]'),
-    );
+    await loadPages(["c-1", "c-2", "c-3"]);
 
     pages = {
       "": cachedResult({ end_cursor: "d-1", has_next_page: true }),
@@ -421,9 +369,7 @@ describe("useActionInfiniteQuery", () => {
 
   it("refetch({ fresh: true }) sends fresh: true for every page", async () => {
     setup(<ProjectsPager />, { upstream: byCursor(THREE_PAGES) });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
+    await loadPages(["c-1", "c-2"]);
 
     await clickPager("refetch fresh");
 
@@ -439,48 +385,20 @@ describe("useActionInfiniteQuery", () => {
 
   // With fetchAllPages, a pager reads the third page by itself, and a refetch reads all three again.
   const PAGING_MODES = [
-    { fetchAllPages: false, shownPages: '["c-1","c-2"]', pageCount: 2 },
-    { fetchAllPages: true, shownPages: '["c-1","c-2","c-3"]', pageCount: 3 },
+    { fetchAllPages: false, shownPages: ["c-1", "c-2"] },
+    { fetchAllPages: true, shownPages: ["c-1", "c-2", "c-3"] },
   ];
 
   it.each(PAGING_MODES)(
-    "keeps refetch the same across a refetch that reads the same pages, so an effect keyed on it reads once, with fetchAllPages $fetchAllPages",
-    async ({ fetchAllPages, shownPages, pageCount }) => {
-      const refetches: unknown[] = [];
-      setup(
-        <StaleProjectsPager
-          refetches={refetches}
-          fetchAllPages={fetchAllPages}
-        />,
-        { upstream: byCursor(THREE_PAGES) },
-      );
-      await waitFor(() => expect(getPages()).toHaveTextContent('"c-1"'));
-      await clickPager("next");
-      await waitFor(() => expect(getPages()).toHaveTextContent(shownPages));
-      const refetch = refetches.at(-1);
-
-      await clickPager("stale");
-
-      await waitFor(() => expect(getRequestCount()).toBe(2 * pageCount));
-      await waitFor(() =>
-        expect(getPager().getByTestId("fetching")).toHaveTextContent("idle"),
-      );
-      expect(refetches.at(-1)).toBe(refetch);
-      expect(getRequestCount()).toBe(2 * pageCount);
-    },
-  );
-
-  it.each(PAGING_MODES)(
     "keeps refetch and fetchNextPage the same across renders with an inline getNextParams and params, so an effect keyed on refetch reads once, with fetchAllPages $fetchAllPages",
-    async ({ fetchAllPages, shownPages, pageCount }) => {
+    async ({ fetchAllPages, shownPages }) => {
       const renders: PagerRender[] = [];
-      setup(
-        <InlineProjectsPager renders={renders} fetchAllPages={fetchAllPages} />,
-        { upstream: byCursor(THREE_PAGES) },
-      );
+      setup(<ProjectsPager renders={renders} fetchAllPages={fetchAllPages} />, {
+        upstream: byCursor(THREE_PAGES),
+      });
       await waitFor(() => expect(getPages()).toHaveTextContent('"c-1"'));
       await clickPager("next");
-      await waitFor(() => expect(getPages()).toHaveTextContent(shownPages));
+      await waitForPages(shownPages);
       const firstRender = renders.at(-1);
 
       await clickPager("render again");
@@ -489,45 +407,46 @@ describe("useActionInfiniteQuery", () => {
       expect(renders.at(-1)?.pages).toBe(firstRender?.pages);
       await clickPager("stale");
 
-      await waitFor(() => expect(getRequestCount()).toBe(2 * pageCount));
+      await waitFor(() =>
+        expect(getRequestCount()).toBe(2 * shownPages.length),
+      );
       await waitFor(() =>
         expect(getPager().getByTestId("fetching")).toHaveTextContent("idle"),
       );
       expect(renders.at(-1)?.refetch).toBe(firstRender?.refetch);
       expect(renders.at(-1)?.fetchNextPage).toBe(firstRender?.fetchNextPage);
-      expect(getRequestCount()).toBe(2 * pageCount);
+      expect(getRequestCount()).toBe(2 * shownPages.length);
     },
   );
 
   it.each(PAGING_MODES)(
     "refetches with the getNextParams of the last render, with fetchAllPages $fetchAllPages",
-    async ({ fetchAllPages, shownPages, pageCount }) => {
-      setup(
-        <InlineProjectsPager renders={[]} fetchAllPages={fetchAllPages} />,
-        { upstream: byCursor(THREE_PAGES) },
-      );
+    async ({ fetchAllPages, shownPages }) => {
+      setup(<ProjectsPager fetchAllPages={fetchAllPages} />, {
+        upstream: byCursor(THREE_PAGES),
+      });
       await waitFor(() => expect(getPages()).toHaveTextContent('"c-1"'));
       await clickPager("next");
-      await waitFor(() => expect(getPages()).toHaveTextContent(shownPages));
+      await waitForPages(shownPages);
 
       await clickPager("end the list");
       await clickPager("refetch");
 
-      await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-      expect(getRequestBodies().slice(pageCount)).toEqual([
+      await waitForPages(["c-1"]);
+      expect(getRequestBodies().slice(shownPages.length)).toEqual([
         { parameters: { first: 50 }, read: true },
       ]);
     },
   );
 
   it("reads a failed page once from an effect keyed on fetchNextPage, with an inline getNextParams", async () => {
-    setup(<InlineProjectsPager renders={[]} />, {
+    setup(<ProjectsPager />, {
       upstream: ({ after = "" }) =>
         after === "c-1"
           ? { status: 500, body: { message: "Upstream down" } }
           : THREE_PAGES[after],
     });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
+    await waitForPages(["c-1"]);
 
     await clickPager("in view");
 
@@ -543,7 +462,7 @@ describe("useActionInfiniteQuery", () => {
   });
 
   it("reads a page that failed while it read every page once more from an effect keyed on fetchNextPage, with an inline getNextParams", async () => {
-    setup(<InlineProjectsPager renders={[]} fetchAllPages />, {
+    setup(<ProjectsPager fetchAllPages />, {
       upstream: ({ after = "" }) =>
         after === "c-1"
           ? { status: 500, body: { message: "Upstream down" } }
@@ -580,9 +499,7 @@ describe("useActionInfiniteQuery", () => {
         ),
       }),
     });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
+    await loadPages(["c-1", "c-2"]);
     const receivedBy = Date.now();
 
     const fetchedAt = Number(getPager().getByTestId("fetched-at").textContent);
@@ -598,22 +515,16 @@ describe("useActionInfiniteQuery", () => {
         upstream: byCursor({
           "": cachedResult(
             { end_cursor: "c-1", has_next_page: true },
-            {
-              ttl: 3600,
-            },
+            { ttl: 3600 },
           ),
           "c-1": cachedResult(
             { end_cursor: "c-2", has_next_page: false },
-            {
-              ttl: 3600,
-            },
+            { ttl: 3600 },
           ),
         }),
       },
     );
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
+    await loadPages(["c-1", "c-2"]);
     await clickPager("refetch");
     await waitFor(() => expect(getRequestCount()).toBe(4));
     await waitFor(() =>
@@ -636,12 +547,10 @@ describe("useActionInfiniteQuery", () => {
           ? cachedResult({ end_cursor: "e-1", has_next_page: false })
           : THREE_PAGES[after],
     });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
+    await loadPages(["c-1", "c-2"]);
 
     rerender(<ProjectsPager params={{ first: 10 }} />);
-    await waitFor(() => expect(getPages()).toHaveTextContent('["e-1"]'));
+    await waitForPages(["e-1"]);
     act(() => jest.advanceTimersByTime(301_000));
 
     expect(getReadEntries(store)).toHaveLength(1);
@@ -652,13 +561,7 @@ describe("useActionInfiniteQuery", () => {
     setup(<ProjectsPager />, {
       upstream: ({ after = "" }) => byCursor(pages)({ first: 50, after }),
     });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
-    await clickPager("next");
-    await waitFor(() =>
-      expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]'),
-    );
+    await loadPages(["c-1", "c-2", "c-3"]);
 
     pages = {
       "": cachedResult({ end_cursor: "c-1", has_next_page: true }),
@@ -666,7 +569,7 @@ describe("useActionInfiniteQuery", () => {
     };
     await clickPager("refetch");
 
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-1"]'));
+    await waitForPages(["c-1", "c-1"]);
     await waitForRequestsToSettle();
     expect(getPager().getByTestId("fetching")).toHaveTextContent("idle");
     expect(getPager().getByTestId("has-next")).toHaveTextContent("false");
@@ -689,7 +592,7 @@ describe("useActionInfiniteQuery", () => {
     rerender(<ProjectsPager enabled />);
 
     expect(getPager().getByTestId("status")).toHaveTextContent("loading");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
+    await waitForPages(["c-1"]);
     expect(getRequestBodies()).toEqual([
       { parameters: { first: 50 }, read: true },
     ]);
@@ -732,7 +635,7 @@ describe("useActionInfiniteQuery", () => {
         setup(<ProjectsPager fetchAllPages={fetchAllPages} />, {
           upstream: byCursor(THREE_PAGES),
         });
-        await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
+        await waitForPages(["c-1"]);
         await waitForRequestsToSettle();
 
         expect(getPages()).toHaveTextContent('["c-1"]');
@@ -753,9 +656,7 @@ describe("useActionInfiniteQuery", () => {
       expect(getPager().getByTestId("fetching")).toHaveTextContent("fetching");
       secondPage.resolve(THREE_PAGES["c-1"]);
 
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]'),
-      );
+      await waitForPages(["c-1", "c-2", "c-3"]);
       await waitForRequestsToSettle();
       expect(getPager().getByTestId("has-next")).toHaveTextContent("false");
       expect(getPager().getByTestId("fetching")).toHaveTextContent("idle");
@@ -788,9 +689,7 @@ describe("useActionInfiniteQuery", () => {
 
       await clickPager("next");
 
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]'),
-      );
+      await waitForPages(["c-1", "c-2", "c-3"]);
       expect(getPager().getByTestId("error")).toHaveTextContent("null");
       expect(getRequestBodies()).toEqual([
         { parameters: { first: 50 }, read: true },
@@ -805,18 +704,14 @@ describe("useActionInfiniteQuery", () => {
         upstream: byCursor(FOUR_PAGES),
       });
 
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","c-2"]'),
-      );
+      await waitForPages(["c-1", "c-2"]);
       await waitForRequestsToSettle();
       expect(getPager().getByTestId("has-next")).toHaveTextContent("true");
       expect(getRequestCount()).toBe(2);
 
       await clickPager("next");
 
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]'),
-      );
+      await waitForPages(["c-1", "c-2", "c-3"]);
       await waitForRequestsToSettle();
       expect(getPager().getByTestId("has-next")).toHaveTextContent("true");
       expect(getRequestCount()).toBe(3);
@@ -829,9 +724,7 @@ describe("useActionInfiniteQuery", () => {
       );
       setup(<ProjectsPager fetchAllPages />, { upstream: endlessPages });
 
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent(JSON.stringify(twentyCursors)),
-      );
+      await waitForPages(twentyCursors);
       await waitForRequestsToSettle();
       expect(getPages()).toHaveTextContent(JSON.stringify(twentyCursors));
       expect(getPager().getByTestId("has-next")).toHaveTextContent("true");
@@ -857,9 +750,7 @@ describe("useActionInfiniteQuery", () => {
       setup(<ProjectsPager fetchAllPages />, {
         upstream: ({ after = "" }) => byCursor(pages)({ first: 50, after }),
       });
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]'),
-      );
+      await waitForPages(["c-1", "c-2", "c-3"]);
 
       pages = {
         "": cachedResult({ end_cursor: "d-1", has_next_page: true }),
@@ -869,9 +760,7 @@ describe("useActionInfiniteQuery", () => {
       };
       await clickPager("refetch");
 
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["d-1","d-2","d-3","d-4"]'),
-      );
+      await waitForPages(["d-1", "d-2", "d-3", "d-4"]);
       await waitForRequestsToSettle();
       expect(getRequestBodies().slice(3)).toEqual([
         { parameters: { first: 50 }, read: true },
@@ -892,15 +781,11 @@ describe("useActionInfiniteQuery", () => {
             ? cachedResult({ end_cursor: "e-1", has_next_page: true })
             : byCursor(pagesByCursor)({ first, after }),
       });
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]'),
-      );
+      await waitForPages(["c-1", "c-2", "c-3"]);
 
       rerender(<ProjectsPager fetchAllPages params={{ first: 10 }} />);
 
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["e-1","e-2"]'),
-      );
+      await waitForPages(["e-1", "e-2"]);
       await waitForRequestsToSettle();
       expect(getRequestBodies().slice(3)).toEqual([
         { parameters: { first: 10 }, read: true },
@@ -918,9 +803,7 @@ describe("useActionInfiniteQuery", () => {
         { upstream: byCursor(CYCLING_PAGES) },
       );
 
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","c-0"]'),
-      );
+      await waitForPages(["c-1", "c-0"]);
       await waitForRequestsToSettle();
       expect(getPages()).toHaveTextContent('["c-1","c-0"]');
       expect(getPager().getByTestId("has-next")).toHaveTextContent("false");
@@ -936,12 +819,8 @@ describe("useActionInfiniteQuery", () => {
         { upstream: byCursor(THREE_PAGES) },
       );
 
-      await waitFor(() =>
-        expect(getPages("first")).toHaveTextContent('["c-1","c-2","c-3"]'),
-      );
-      await waitFor(() =>
-        expect(getPages("second")).toHaveTextContent('["c-1","c-2","c-3"]'),
-      );
+      await waitForPages(["c-1", "c-2", "c-3"], "first");
+      await waitForPages(["c-1", "c-2", "c-3"], "second");
       await waitForRequestsToSettle();
       expect(getRequestBodies()).toEqual([
         { parameters: { first: 50 }, read: true },
@@ -962,9 +841,7 @@ describe("useActionInfiniteQuery", () => {
             ? (secondPages.shift() ?? noResponse())
             : byCursor(pagesByCursor)({ first: 50, after }),
       });
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]'),
-      );
+      await waitForPages(["c-1", "c-2", "c-3"]);
 
       secondPages.push(
         TOO_MANY_REQUESTS,
@@ -982,9 +859,7 @@ describe("useActionInfiniteQuery", () => {
 
       await clickPager("next");
 
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","d-2","d-3"]'),
-      );
+      await waitForPages(["c-1", "d-2", "d-3"]);
       await waitForRequestsToSettle();
       expect(getPager().getByTestId("error")).toHaveTextContent("null");
       expect(getPager().getByTestId("has-next")).toHaveTextContent("false");
@@ -1021,17 +896,13 @@ describe("useActionInfiniteQuery", () => {
 
       rerender(<ProjectsPager fetchAllPages enabled={false} />);
       secondPage.resolve(THREE_PAGES["c-1"]);
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","c-2"]'),
-      );
+      await waitForPages(["c-1", "c-2"]);
       await waitForRequestsToSettle();
       expect(getRequestCount()).toBe(2);
 
       rerender(<ProjectsPager fetchAllPages enabled />);
 
-      await waitFor(() =>
-        expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]'),
-      );
+      await waitForPages(["c-1", "c-2", "c-3"]);
       await waitForRequestsToSettle();
       expect(getRequestBodies()).toEqual([
         { parameters: { first: 50 }, read: true },
@@ -1041,6 +912,8 @@ describe("useActionInfiniteQuery", () => {
     });
   });
 });
+
+type PagerRender = { refetch: unknown; fetchNextPage: unknown; pages: unknown };
 
 type ProjectsPagerProps = {
   label?: string;
@@ -1056,8 +929,15 @@ type ProjectsPagerProps = {
   fetchAllPages?: UseActionInfiniteQueryOptions<
     typeof LINEAR_PROJECTS
   >["fetchAllPages"];
+  renders?: PagerRender[];
 };
 
+/**
+ * Passes `params` and `getNextParams` inline, as apps write them, and lists the `refetch`, `fetchNextPage` and
+ * `pages` of each render in `renders`. Once "stale" is clicked it refetches, and once "in view" is clicked it reads
+ * the next page, each in an effect keyed on the function, as exhaustive-deps asks. "end the list" makes
+ * `getNextParams` give no next page.
+ */
 function ProjectsPager({
   label = "pager",
   definition = LINEAR_PROJECTS,
@@ -1065,7 +945,12 @@ function ProjectsPager({
   getNextParams = getNextCursor,
   enabled,
   fetchAllPages,
+  renders,
 }: ProjectsPagerProps) {
+  const [isStale, setIsStale] = useState(false);
+  const [isInView, setIsInView] = useState(false);
+  const [isListEnded, setIsListEnded] = useState(false);
+  const [, setRenderCount] = useState(0);
   const {
     pages,
     hasNextPage,
@@ -1077,10 +962,25 @@ function ProjectsPager({
     fetchedAt,
   } = useActionInfiniteQuery(definition, {
     params,
-    getNextParams,
+    getNextParams: (lastPage, allPages) =>
+      isListEnded ? null : getNextParams(lastPage, allPages),
     enabled,
     fetchAllPages,
   });
+
+  useEffect(() => {
+    renders?.push({ refetch, fetchNextPage, pages });
+  });
+  useEffect(() => {
+    if (isStale) {
+      void refetch();
+    }
+  }, [isStale, refetch]);
+  useEffect(() => {
+    if (isInView) {
+      void fetchNextPage();
+    }
+  }, [isInView, fetchNextPage]);
 
   function fetchNextPageTwice() {
     fetchNextPage();
@@ -1093,6 +993,12 @@ function ProjectsPager({
       <button onClick={fetchNextPageTwice}>next twice</button>
       <button onClick={() => refetch()}>refetch</button>
       <button onClick={() => refetch({ fresh: true })}>refetch fresh</button>
+      <button onClick={() => setRenderCount((count) => count + 1)}>
+        render again
+      </button>
+      <button onClick={() => setIsStale(true)}>stale</button>
+      <button onClick={() => setIsInView(true)}>in view</button>
+      <button onClick={() => setIsListEnded(true)}>end the list</button>
       <div data-testid="pages">
         {JSON.stringify(pages.map((page) => page.end_cursor))}
       </div>
@@ -1111,106 +1017,6 @@ function ProjectsPager({
   );
 }
 
-/** Refetches once "stale" is clicked, in an effect keyed on `refetch` as exhaustive-deps asks, and lists each `refetch`. */
-function StaleProjectsPager({
-  refetches,
-  fetchAllPages,
-}: {
-  refetches: unknown[];
-  fetchAllPages?: boolean;
-}) {
-  const [isStale, setIsStale] = useState(false);
-  const { pages, fetchNextPage, isFetching, refetch } = useActionInfiniteQuery(
-    LINEAR_PROJECTS,
-    { params: { first: 50 }, getNextParams: getNextCursor, fetchAllPages },
-  );
-
-  useEffect(() => {
-    refetches.push(refetch);
-  });
-  useEffect(() => {
-    if (isStale) {
-      void refetch();
-    }
-  }, [isStale, refetch]);
-
-  return (
-    <section aria-label="pager">
-      <button onClick={() => fetchNextPage()}>next</button>
-      <button onClick={() => setIsStale(true)}>stale</button>
-      <div data-testid="pages">
-        {JSON.stringify(pages.map((page) => page.end_cursor))}
-      </div>
-      <div data-testid="fetching">{isFetching ? "fetching" : "idle"}</div>
-    </section>
-  );
-}
-
-type PagerRender = { refetch: unknown; fetchNextPage: unknown; pages: unknown };
-
-/**
- * Passes `params` and `getNextParams` inline, as apps write them, and lists the `refetch` and `fetchNextPage` of
- * each render. Once "stale" is clicked it refetches, and once "in view" is clicked it reads the next page, each in an
- * effect keyed on the function, as exhaustive-deps asks. "end the list" makes `getNextParams` give no next page.
- */
-function InlineProjectsPager({
-  renders,
-  fetchAllPages,
-}: {
-  renders: PagerRender[];
-  fetchAllPages?: boolean;
-}) {
-  const [isStale, setIsStale] = useState(false);
-  const [isInView, setIsInView] = useState(false);
-  const [, setRenderCount] = useState(0);
-  const [isListEnded, setIsListEnded] = useState(false);
-  const { pages, isFetching, error, refetch, fetchNextPage } =
-    useActionInfiniteQuery(LINEAR_PROJECTS, {
-      params: { first: 50 },
-      getNextParams: (lastPage) =>
-        !isListEnded &&
-        lastPage.has_next_page === true &&
-        lastPage.end_cursor !== undefined
-          ? { first: 50, after: lastPage.end_cursor }
-          : null,
-      fetchAllPages,
-    });
-
-  useEffect(() => {
-    renders.push({ refetch, fetchNextPage, pages });
-  });
-  useEffect(() => {
-    if (isStale) {
-      void refetch();
-    }
-  }, [isStale, refetch]);
-  useEffect(() => {
-    if (isInView) {
-      void fetchNextPage();
-    }
-  }, [isInView, fetchNextPage]);
-
-  return (
-    <section aria-label="pager">
-      <button onClick={() => fetchNextPage()}>next</button>
-      <button onClick={() => setRenderCount((count) => count + 1)}>
-        render again
-      </button>
-      <button onClick={() => setIsStale(true)}>stale</button>
-      <button onClick={() => setIsInView(true)}>in view</button>
-      <button onClick={() => setIsListEnded(true)}>end the list</button>
-      <button onClick={() => refetch()}>refetch</button>
-      <div data-testid="pages">
-        {JSON.stringify(pages.map((page) => page.end_cursor))}
-      </div>
-      <div data-testid="fetching">{isFetching ? "fetching" : "idle"}</div>
-      <div data-testid="error">
-        {error === null ? "null" : error.data.message}
-      </div>
-    </section>
-  );
-}
-
 const getPager = (label = "pager") =>
   within(screen.getByRole("region", { name: label }));
 
@@ -1218,6 +1024,20 @@ const getPages = (label?: string) => getPager(label).getByTestId("pages");
 
 const clickPager = (name: string, label?: string) =>
   userEvent.click(getPager(label).getByRole("button", { name }));
+
+const waitForPages = (cursors: string[], label?: string) =>
+  waitFor(() =>
+    expect(getPages(label)).toHaveTextContent(JSON.stringify(cursors)),
+  );
+
+/** Waits for the first page, then clicks "next" for each page after it, until the pager shows `cursors`. */
+async function loadPages(cursors: string[], label?: string) {
+  await waitForPages(cursors.slice(0, 1), label);
+  for (let count = 2; count <= cursors.length; count++) {
+    await clickPager("next", label);
+    await waitForPages(cursors.slice(0, count), label);
+  }
+}
 
 function noResponse(): never {
   throw new Error("No response left for the HTTP action");
