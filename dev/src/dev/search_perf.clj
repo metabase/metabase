@@ -36,6 +36,7 @@
   - The sawtooth pattern seen in bench-ingestion-profile! output is expected and correct for
     streaming pipelines. A flat or gently-rising post-GC floor is the sign that streaming works."
   (:require
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [dev.add-load :as add-load]
    [metabase.api.common :as api]
@@ -43,12 +44,12 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.logger.core :as logger]
    [metabase.permissions.core :as perms]
-   [metabase.permissions.util :as perms-util]
    [metabase.request.core :as request]
    [metabase.search.config :as search.config]
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.ingestion.query :as search.ingestion.query]
    [metabase.search.spec :as search.spec]
    [metabase.util :as u]
    [metabase.util.random :as u.random]
@@ -586,14 +587,13 @@
     (search.impl/search-context
      {:current-user-id       api/*current-user-id*
       :is-superuser?         api/*is-superuser?*
-      :is-data-analyst       api/*is-data-analyst?*
-      :is-impersonated-user? (perms-util/impersonated-user?)
-      :is-sandboxed-user?    (perms-util/impersonated-user?)
-      :archived              false
+      :is-impersonated-user? (perms/impersonated-user?)
+      :is-sandboxed-user?    (perms/sandboxed-user?)
+      :is-routed-user?       (perms/routed-user?)
+      :archived?             false
       :context               :default
       :search-string         search-string
-      :models                models
-      :model-ancestors?      false})))
+      :models                models})))
 
 (defn search!
   "Execute a search and return the results.
@@ -999,7 +999,7 @@
    (println (format "  Model: %s" model))
    (println (format "  Query fn: %s" (if compare-streaming? "streaming vs non-streaming" query-fn)))
    (println "============================================================")
-   (let [query     (#'search.ingestion/spec-index-query model)
+   (let [query     (search.ingestion.query/spec-index-query model)
          streaming mdb/streaming-reducible-query
          non-streaming t2/reducible-query
 
@@ -1138,7 +1138,7 @@
          pid    (first (str/split pid #"@"))
          ^Process result (-> (Runtime/getRuntime)
                              (.exec ^"[Ljava.lang.String;" (into-array String ["jcmd" pid "GC.class_histogram"])))]
-     (with-open [rdr (clojure.java.io/reader (.getInputStream result))]
+     (with-open [rdr (io/reader (.getInputStream result))]
        (let [lines (vec (line-seq rdr))
              ;; Skip header lines (first 3), take top N
              data-lines (take n (drop 3 lines))]

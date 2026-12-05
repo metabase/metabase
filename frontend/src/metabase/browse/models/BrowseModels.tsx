@@ -184,7 +184,6 @@ function useHasVerifiedModels() {
     contentVerificationEnabled
       ? {
           filter_items_in_personal_collection: "exclude",
-          model_ancestors: false,
           limit: 0,
           verified: true,
         }
@@ -218,7 +217,6 @@ function useFilteredModels(modelFilters: ModelFilterSettings) {
       ? skipToken
       : {
           filter_items_in_personal_collection: "exclude",
-          model_ancestors: false,
           ...filters,
         },
   );

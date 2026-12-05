@@ -114,7 +114,7 @@
                            :use_verified_content true}]
               (mt/with-dynamic-fn-redefs [search-core/ranked-results (fn [context]
                                                                        ;; use_verified_content now drives the curated filter, not :verified
-                                                                       (is (true? (:curated? context)))
+                                                                       (is (true? (get-in context [:filters :curated])))
                                                                        [dashboard])]
                 (let [results (search/search {:term-queries ["test"]
                                               :metabot metabot

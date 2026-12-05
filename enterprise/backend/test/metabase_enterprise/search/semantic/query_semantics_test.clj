@@ -36,10 +36,10 @@
 
 (defn- search-context
   [query]
-  {:search-string          query
-   :models                 #{"card"}
-   :archived?              false
-   :vector-search-strategy :brute-force})
+  {:search-string query
+   :models        #{"card"}
+   :archived?     false
+   :vector-search {:strategy :brute-force}})
 
 (defn- sql-arm-hits!
   "Labels returned by one arm of the semantic search query, `:keyword` or `:vector`, before the union."

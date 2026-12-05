@@ -160,7 +160,8 @@
                     (is (not @appdb-called?) "AppDB search should not be called when overridden")))))))))))
 
 (def ^:private search-context
-  {:search-string "test" :search-engine :search.engine/semantic})
+  {:search-string "test"
+   :search-engine :search.engine/semantic})
 
 (defn- with-search-engine-mocks!
   "Sets up search engine mocks for the semantic & appdb backends for testing fallback behavior.

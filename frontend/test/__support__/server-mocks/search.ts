@@ -96,9 +96,11 @@ function isInCollection(
       : "";
   return (
     String(collection.id) === collectionId ||
-    (collection.effective_ancestors ?? []).some(
-      (ancestor) => String(ancestor.id) === collectionId,
-    ) ||
+    ("effective_ancestors" in collection &&
+      Array.isArray(collection.effective_ancestors) &&
+      collection.effective_ancestors.some(
+        (ancestor) => String(ancestor.id) === collectionId,
+      )) ||
     location.split("/").includes(collectionId)
   );
 }

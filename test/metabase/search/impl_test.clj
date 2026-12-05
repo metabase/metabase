@@ -19,7 +19,6 @@
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
-   [metabase.transforms.feature-gating :as transforms.gating]
    [toucan2.core :as t2]))
 
 (deftest ^:parallel parse-engine-test
@@ -34,7 +33,7 @@
       (is (= :search.engine/appdb (#'search.impl/parse-engine "appdb"))))
     (testing "Legacy engine name"
       (when (search/supports-index?)
-        (is (= :search.engine/fulltext (#'search.impl/parse-engine "fulltext"))))))
+        (is (= :search.engine/appdb (#'search.impl/parse-engine "fulltext"))))))
   ;; We don't currently leverage subclasses.
   #_(when (search/supports-index?)
       (testing "Subclasses"
@@ -52,8 +51,7 @@
                                          :is-routed-user?       false
                                          :models                nil
                                          :search-string         "x"})]
-    (is (not-any? ctx [:vector-search-strategy :vector-search-ef-search :vector-search-max-scan-tuples
-                       :vector-search-explain? :vector-search-force-index? :vector-search-allow-missing-index?]))))
+    (is (not (contains? ctx :vector-search)))))
 
 (deftest ^:parallel order-clause-test
   (testing "it includes all columns and normalizes the query"
@@ -105,22 +103,20 @@
         (mt/with-current-user (mt/user->id :crowberto)
           (let [counted (fn [search-string]
                           (binding [config/*request-id* (random-uuid)]
-                            (t2/with-call-count [call-count]
-                              (let [results (search.impl/search {:search-string               search-string
-                                                                 :search-engine               :search.engine/in-place
-                                                                 :archived?                   false
-                                                                 :models                      search.config/all-models
-                                                                 :current-user-id             (mt/user->id :crowberto)
-                                                                 :is-superuser?               true
-                                                                 :is-impersonated-user?       false
-                                                                 :is-sandboxed-user?          false
-                                                                 :is-routed-user?             false
-                                                                 :is-data-analyst?            false
-                                                                 :model-ancestors?            false
-                                                                 :limit-int                   100
-                                                                 :calculate-available-models? false
-                                                                 :enabled-transform-source-types (transforms.gating/enabled-source-types)})]
-                                [(count (:data results)) (call-count)]))))]
+                            (let [ctx (search.impl/search-context
+                                       {:search-string         search-string
+                                        :search-engine         :search.engine/in-place
+                                        :archived?             false
+                                        :models                search.config/all-models
+                                        :current-user-id       (mt/user->id :crowberto)
+                                        :is-superuser?         true
+                                        :is-impersonated-user? false
+                                        :is-sandboxed-user?    false
+                                        :is-routed-user?       false
+                                        :limit-int             100})]
+                              (t2/with-call-count [call-count]
+                                (let [results (search.impl/search ctx)]
+                                  [(count (:data results)) (call-count)])))))]
             (search/init-index!)
             (counted small)
             (counted large)
@@ -185,16 +181,16 @@
                               (mt/with-current-user (mt/user->id :crowberto)
                                 (is (= expected
                                        (->> (search.impl/search (search.impl/search-context
-                                                                 {:search-string      search-term
-                                                                  :search-engine      "in-place"
-                                                                  :archived           false
-                                                                  :models             search.config/all-models
-                                                                  :created-at         created-at
-                                                                  :current-user-id    (mt/user->id :crowberto)
-                                                                  :is-superuser?      true
+                                                                 {:search-string         search-term
+                                                                  :search-engine         "in-place"
+                                                                  :archived?             false
+                                                                  :models                search.config/all-models
+                                                                  :current-user-id       (mt/user->id :crowberto)
+                                                                  :is-superuser?         true
                                                                   :is-impersonated-user? false
-                                                                  :is-sandboxed-user? false
-                                                                  :is-routed-user?    false}))
+                                                                  :is-sandboxed-user?    false
+                                                                  :is-routed-user?       false
+                                                                  :filters               {:created-at created-at}}))
                                             :data
                                             (map (juxt :model :id))
                                             set))))))
@@ -273,23 +269,24 @@
                               (mt/with-current-user (mt/user->id :crowberto)
                                 (is (= expected
                                        (->> (search.impl/search (search.impl/search-context
-                                                                 {:search-string      search-term
-                                                                  :search-engine      "in-place"
-                                                                  :archived           false
-                                                                  :models             search.config/all-models
-                                                                  :last-edited-at     last-edited-at
-                                                                  :current-user-id    (mt/user->id :crowberto)
-                                                                  :is-superuser?      true
+                                                                 {:search-string         search-term
+                                                                  :search-engine         "in-place"
+                                                                  :archived?             false
+                                                                  :models                search.config/all-models
+                                                                  :current-user-id       (mt/user->id :crowberto)
+                                                                  :is-superuser?         true
                                                                   :is-impersonated-user? false
-                                                                  :is-sandboxed-user? false
-                                                                  :is-routed-user?    false}))
+                                                                  :is-sandboxed-user?    false
+                                                                  :is-routed-user?       false
+                                                                  :filters
+                                                                  {:last-edited-at last-edited-at}}))
                                             :data
                                             (map (juxt :model :id))
                                             set))))))
               new-result  #{["action"    action-new]
                             ["card"      card-new]
-                            ["dataset"   model-new]
                             ["dashboard" dashboard-new]
+                            ["dataset"   model-new]
                             ["metric"    metric-new]}
               old-result  #{["action"    action-old]
                             ["card"      card-old]
@@ -327,15 +324,15 @@
                 (testing "Initially finds the question"
                   (is (= #{["card" card-id]}
                          (->> (search.impl/search (search.impl/search-context
-                                                   {:search-string      search-term
-                                                    :search-engine      "appdb"
-                                                    :archived           false
-                                                    :models             search.config/all-models
-                                                    :current-user-id    (mt/user->id :crowberto)
-                                                    :is-superuser?      true
+                                                   {:search-string         search-term
+                                                    :search-engine         "appdb"
+                                                    :archived?             false
+                                                    :models                search.config/all-models
+                                                    :current-user-id       (mt/user->id :crowberto)
+                                                    :is-superuser?         true
                                                     :is-impersonated-user? false
-                                                    :is-sandboxed-user? false
-                                                    :is-routed-user?    false}))
+                                                    :is-sandboxed-user?    false
+                                                    :is-routed-user?       false}))
                               :data
                               (map (juxt :model :id))
                               set))))
@@ -343,15 +340,15 @@
                   (api.card/update-card! card-id {:type :model} true)
                   (is (= #{["dataset" card-id]}
                          (->> (search.impl/search (search.impl/search-context
-                                                   {:search-string      search-term
-                                                    :search-engine      "appdb"
-                                                    :archived           false
-                                                    :models             search.config/all-models
-                                                    :current-user-id    (mt/user->id :crowberto)
-                                                    :is-superuser?      true
+                                                   {:search-string         search-term
+                                                    :search-engine         "appdb"
+                                                    :archived?             false
+                                                    :models                search.config/all-models
+                                                    :current-user-id       (mt/user->id :crowberto)
+                                                    :is-superuser?         true
                                                     :is-impersonated-user? false
-                                                    :is-sandboxed-user? false
-                                                    :is-routed-user?    false}))
+                                                    :is-sandboxed-user?    false
+                                                    :is-routed-user?       false}))
                               :data
                               (map (juxt :model :id))
                               set))))))))))))
@@ -380,16 +377,16 @@
                                                                                 (and (= "card" (:model search-result))
                                                                                      (= 0 (mod (:id search-result) 2))))]
             (let [result (->> (search.impl/search (search.impl/search-context
-                                                   {:search-string      search-term
-                                                    :limit              4
-                                                    :search-engine      "in-place"
-                                                    :archived           false
-                                                    :models             search.config/all-models
-                                                    :current-user-id    (mt/user->id :crowberto)
-                                                    :is-superuser?      true
+                                                   {:search-string         search-term
+                                                    :limit-int             4
+                                                    :search-engine         "in-place"
+                                                    :archived?             false
+                                                    :models                search.config/all-models
+                                                    :current-user-id       (mt/user->id :crowberto)
+                                                    :is-superuser?         true
                                                     :is-impersonated-user? false
-                                                    :is-sandboxed-user? false
-                                                    :is-routed-user?    false}))
+                                                    :is-sandboxed-user?    false
+                                                    :is-routed-user?       false}))
                               :data
                               (map (juxt :model :id))
                               set)]
@@ -402,7 +399,11 @@
   (testing "An indexed entity that `hydrate-checks` did not tag is denied, and the denial is logged"
     (mt/with-log-messages-for-level [messages [metabase.search.impl :warn]]
       (is (false? (#'search.impl/check-permissions-for-model
-                   {:current-user-id (mt/user->id :crowberto), :is-superuser? true}
+                   {:current-user-id       (mt/user->id :crowberto)
+                    :is-superuser?         true
+                    :is-impersonated-user? false
+                    :is-sandboxed-user?    false
+                    :is-routed-user?       false}
                    {:model "indexed-entity", :id 1, :database_id (mt/id)})))
       (is (=? [{:message #"Denying an indexed entity search result that was not tagged by hydrate-checks"}]
               (messages))))))
@@ -410,7 +411,11 @@
 (deftest indexed-entity-without-database-is-denied-quietly-test
   (testing "An indexed entity with no database is tagged by `hydrate-checks`, so its denial is not logged"
     (mt/with-log-messages-for-level [messages [metabase.search.impl :warn]]
-      (let [search-ctx {:current-user-id (mt/user->id :crowberto), :is-superuser? true}
+      (let [search-ctx {:current-user-id       (mt/user->id :crowberto)
+                        :is-superuser?         true
+                        :is-impersonated-user? false
+                        :is-sandboxed-user?    false
+                        :is-routed-user?       false}
             [row]      (#'search.impl/hydrate-checks search-ctx :read [{:model "indexed-entity", :id 1, :database_id nil}])]
         (is (false? (#'search.impl/check-permissions-for-model search-ctx row)))
         (is (= [] (messages)))))))
@@ -430,7 +435,7 @@
                        (->> (search.impl/search (search.impl/search-context
                                                  {:search-string         search-term
                                                   :search-engine         "appdb"
-                                                  :archived              false
+                                                  :archived?             false
                                                   :models                #{"card"}
                                                   :current-user-id       (mt/user->id :crowberto)
                                                   :is-superuser?         true
@@ -444,15 +449,15 @@
 
 (deftest vector-search-missing-index-override-test
   (doseq [allow-missing? [false true]]
-    (let [ctx (search.impl/search-context {:current-user-id                    1
-                                           :is-superuser?                      true
-                                           :is-impersonated-user?              false
-                                           :is-sandboxed-user?                 false
-                                           :is-routed-user?                    false
-                                           :models                             nil
-                                           :search-string                      "x"
-                                           :vector-search-allow-missing-index? allow-missing?})]
-      (is (= allow-missing? (:vector-search-allow-missing-index? ctx))))))
+    (let [ctx (search.impl/search-context {:current-user-id       1
+                                           :is-superuser?         true
+                                           :is-impersonated-user? false
+                                           :is-sandboxed-user?    false
+                                           :is-routed-user?       false
+                                           :models                nil
+                                           :search-string         "x"
+                                           :vector-search         {:allow-missing-index? allow-missing?}})]
+      (is (= allow-missing? (get-in ctx [:vector-search :allow-missing-index?]))))))
 
 (deftest search-option-context-consistency-test
   (mt/with-dynamic-fn-redefs [search.impl/parse-engine #(keyword "search.engine" %)]
@@ -473,8 +478,8 @@
                  (search.impl/search-context (assoc params :search-native-query false))))
           (mt/with-premium-features #{:content-verification}
             (is (= #{"card" "dashboard"}
-                   (:models (search.impl/search-context (assoc params :verified true))))))
+                   (:models (search.impl/search-context (assoc-in params [:filters :verified] true))))))
           (doseq [features [#{} #{:official-collections}]]
             (mt/with-premium-features features
               (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Content Management is a paid feature"
-                                    (search.impl/search-context (assoc params :verified true)))))))))))
+                                    (search.impl/search-context (assoc-in params [:filters :verified] true)))))))))))

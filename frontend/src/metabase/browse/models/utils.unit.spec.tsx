@@ -7,31 +7,23 @@ import { getMaxRecentModelCount, sortModels } from "./utils";
 describe("sortModels", () => {
   let id = 0;
   const modelMap: Record<string, ModelResult> = {
-    "model named A, with collection path X / Y / Z": createMockModelResult({
+    "model named A, in collection Z": createMockModelResult({
       id: id++,
       name: "A",
       collection: createMockCollection({
         name: "Z",
-        effective_ancestors: [
-          createMockCollection({ name: "X" }),
-          createMockCollection({ name: "Y" }),
-        ],
       }),
     }),
-    "model named C, with collection path Y": createMockModelResult({
+    "model named C, in collection Y": createMockModelResult({
       id: id++,
       name: "C",
       collection: createMockCollection({ name: "Y" }),
     }),
-    "model named B, with collection path D / E / F": createMockModelResult({
+    "model named B, in collection F": createMockModelResult({
       id: id++,
       name: "B",
       collection: createMockCollection({
         name: "F",
-        effective_ancestors: [
-          createMockCollection({ name: "D" }),
-          createMockCollection({ name: "E" }),
-        ],
       }),
     }),
   };
@@ -55,69 +47,64 @@ describe("sortModels", () => {
     expect(sorted?.map((model) => model.name)).toEqual(["C", "B", "A"]);
   });
 
-  it("can sort by collection path in ascending order", () => {
+  it("can sort by collection name in ascending order", () => {
     const sortingOptions = {
       sort_column: "collection",
       sort_direction: "asc",
     } as const;
     const sorted = sortModels(mockSearchResults, sortingOptions);
-    expect(sorted?.map((model) => model.name)).toEqual(["B", "A", "C"]);
+    expect(sorted?.map((model) => model.name)).toEqual(["B", "C", "A"]);
   });
 
-  it("can sort by collection path in descending order", () => {
+  it("can sort by collection name in descending order", () => {
     const sortingOptions = {
       sort_column: "collection",
       sort_direction: "desc",
     } as const;
     const sorted = sortModels(mockSearchResults, sortingOptions);
-    expect(sorted?.map((model) => model.name)).toEqual(["C", "A", "B"]);
+    expect(sorted?.map((model) => model.name)).toEqual(["A", "C", "B"]);
   });
 
   describe("secondary sort", () => {
-    modelMap["model named C, with collection path Z"] = createMockModelResult({
+    modelMap["model named C, in collection Z"] = createMockModelResult({
       name: "C",
       collection: createMockCollection({ name: "Z" }),
     });
-    modelMap["model named Bz, with collection path D / E / F"] =
-      createMockModelResult({
-        name: "Bz",
-        collection: createMockCollection({
-          name: "F",
-          effective_ancestors: [
-            createMockCollection({ name: "D" }),
-            createMockCollection({ name: "E" }),
-          ],
-        }),
-      });
+    modelMap["model named Bz, in collection F"] = createMockModelResult({
+      name: "Bz",
+      collection: createMockCollection({
+        name: "F",
+      }),
+    });
     const mockSearchResults = Object.values(modelMap);
 
-    it("can sort by collection path, ascending, and then does a secondary sort by name", () => {
+    it("can sort by collection name, ascending, and then does a secondary sort by name", () => {
       const sortingOptions = {
         sort_column: "collection",
         sort_direction: "asc",
       } as const;
       const sorted = sortModels(mockSearchResults, sortingOptions);
       expect(sorted).toEqual([
-        modelMap["model named B, with collection path D / E / F"],
-        modelMap["model named Bz, with collection path D / E / F"],
-        modelMap["model named A, with collection path X / Y / Z"],
-        modelMap["model named C, with collection path Y"],
-        modelMap["model named C, with collection path Z"],
+        modelMap["model named B, in collection F"],
+        modelMap["model named Bz, in collection F"],
+        modelMap["model named C, in collection Y"],
+        modelMap["model named A, in collection Z"],
+        modelMap["model named C, in collection Z"],
       ]);
     });
 
-    it("can sort by collection path, descending, and then does a secondary sort by name", () => {
+    it("can sort by collection name, descending, and then does a secondary sort by name", () => {
       const sortingOptions = {
         sort_column: "collection",
         sort_direction: "desc",
       } as const;
       const sorted = sortModels(mockSearchResults, sortingOptions);
       expect(sorted).toEqual([
-        modelMap["model named C, with collection path Z"],
-        modelMap["model named C, with collection path Y"],
-        modelMap["model named A, with collection path X / Y / Z"],
-        modelMap["model named Bz, with collection path D / E / F"],
-        modelMap["model named B, with collection path D / E / F"],
+        modelMap["model named C, in collection Z"],
+        modelMap["model named A, in collection Z"],
+        modelMap["model named C, in collection Y"],
+        modelMap["model named Bz, in collection F"],
+        modelMap["model named B, in collection F"],
       ]);
     });
   });

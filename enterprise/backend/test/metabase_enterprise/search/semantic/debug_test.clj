@@ -30,7 +30,8 @@
                     (diagnose-row! (assoc all :search-string "zzzznomatchzzz") "card" card-id))))
           (testing "excluded by a structural filter, attributed to the specific filter"
             (is (=? {:type :filtered :details {:excluded-by :models}}
-                    (diagnose-row! {:models ["dashboard"] :search-string "puppy"} "card" card-id))))
+                    (diagnose-row! {:models        ["dashboard"]
+                                    :search-string "puppy"} "card" card-id))))
           (testing "absent from the index is missing-from-index"
             (is (=? {:type :missing-from-index}
                     (diagnose-row! (assoc all :search-string "puppy") "card" Integer/MAX_VALUE)))))))))
@@ -58,10 +59,10 @@
           (mt/with-temporary-setting-values [semantic.settings/semantic-search-results-limit 1]
             (let [dog-id  (t2/select-one-pk :model/Card :name "Dog Training Guide")
                   bird-id (t2/select-one-pk :model/Card :name "Bird Watching Tips")
-                  context {:models                 ["card"]
-                           :archived?              false
-                           :search-string          "puppy"
-                           :vector-search-strategy :brute-force}
+                  context {:models        ["card"]
+                           :archived?     false
+                           :search-string "puppy"
+                           :vector-search {:strategy :brute-force}}
                   [first-id second-id] (sort-by str [dog-id bird-id])]
               (is (=? {:vector-rank 1, :vector-arm-rank 1, :vector-results-limit 1}
                       (:details (diagnose-row! context "card" first-id))))

@@ -6,15 +6,21 @@
    [metabase.util.malli :as mu]))
 
 (defn sandboxed-impersonated-or-routed-user?
-  "Is the current user's view of warehouse data narrowed by a lens -- sandboxing, connection impersonation, or database
-  routing? Content captured under the unrestricted lens (e.g. indexed entity values) must not be shown to such a user.
-  The three flags are computed once, when the search context is built, see [[metabase.search.impl/search-context]].
-  Fails closed: a flag the caller left unset (nil) counts as restricted rather than unrestricted, so we don't depend
-  on the `SearchContext` schema being enforced."
-  [{:keys [is-impersonated-user? is-sandboxed-user? is-routed-user?] :as _search-ctx}]
+  "Whether sandboxing, impersonation, or routing restricts the context's data access. Missing flags count as restricted."
+  [{:keys [is-impersonated-user? is-sandboxed-user? is-routed-user?]}]
   (not (and (false? is-impersonated-user?)
             (false? is-sandboxed-user?)
             (false? is-routed-user?))))
+
+(mu/defn user-info :- [:map {:closed true}
+                       [:user-id pos-int?]
+                       [:is-superuser? :boolean]
+                       [:is-data-analyst? :boolean]]
+  "Permission inputs for the user of a search context."
+  [{:keys [current-user-id is-superuser?]} :- SearchContext]
+  ;; Search excludes the transforms namespace and requires query access, so the analyst role adds no SQL rights.
+  ;; The post-query checks still use the current user's real role.
+  {:user-id current-user-id, :is-superuser? (boolean is-superuser?), :is-data-analyst? false})
 
 (defn- analytics-cards-clause
   "Clause dropping cards in the `analytics` namespace, or nil when `context` is one of
@@ -36,15 +42,13 @@
   The clause requires write access for archived content.
   The model expression identifies the search model of each row.
   The clause excludes analytics cards outside [[search.config/analytics-card-contexts]]."
-  [{:keys [context current-user-id is-superuser? is-data-analyst?], :as search-ctx} :- SearchContext
+  [{:keys [context] :as search-ctx} :- SearchContext
    collection-id-col :- :keyword
    model-expr        :- [:or :keyword vector?]]
   [:and
    (perms/visible-collections-filter-clause
     collection-id-col
-    {:user-id          current-user-id
-     :is-superuser?    (boolean is-superuser?)
-     :is-data-analyst? (boolean is-data-analyst?)}
+    (user-info search-ctx)
     {:include-archived-items    :all
      :include-trash-collection? true
      :permission-level          (permission-level search-ctx)
@@ -58,12 +62,10 @@
 
 (mu/defn permitted-tables-clause
   "The WHERE clause keeping the Tables the user of `search-ctx` can query, by `table-id-col`."
-  [{:keys [current-user-id is-superuser? is-data-analyst?]} :- SearchContext table-id-col :- [:or :keyword vector?]]
+  [search-ctx :- SearchContext table-id-col :- [:or :keyword vector?]]
   (perms/visible-tables-filter-clause
    table-id-col
-   {:user-id          current-user-id
-    :is-superuser?    is-superuser?
-    :is-data-analyst? is-data-analyst?}
+   (user-info search-ctx)
    {:perms/view-data      :unrestricted
     :perms/create-queries :query-builder}
    {:active-only? true, :include-published-via-collection? true}))

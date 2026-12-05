@@ -4,6 +4,7 @@ import type {
   CollectionAuthorityLevelConfig,
   CollectionInstanceAnaltyicsConfig,
 } from "metabase/common/collections/types";
+import { getCollectionPath } from "metabase/common/collections/utils";
 import type { IconData, ObjectWithModel } from "metabase/common/utils/icon";
 import { useGetIconBase } from "metabase/hooks/use-icon";
 import { type ItemWithCollection, PLUGIN_LIBRARY } from "metabase/plugins";
@@ -124,8 +125,7 @@ export const filterOutItemsFromInstanceAnalytics = <
     if (cache.has(item.collection.id)) {
       return false;
     }
-    const ancestors = item.collection.effective_ancestors || [];
-    const path = [item.collection, ...ancestors];
+    const path = getCollectionPath(item.collection);
     if (path.some(isInstanceAnalyticsCollection)) {
       path.map((c) => c.id).forEach((id) => cache.add(id));
       return false;

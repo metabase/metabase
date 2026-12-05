@@ -492,16 +492,14 @@
                               :vector_search_ef_search 100
                               :vector_search_max_scan_tuples 50000
                               :vector_search_explain true)
-        (is (=? {:vector-search-strategy        :hnsw-iterative-strict
-                 :vector-search-ef-search       100
-                 :vector-search-max-scan-tuples 50000
-                 :vector-search-explain?        true}
+        (is (=? {:vector-search {:strategy        :hnsw-iterative-strict
+                                 :ef-search       100
+                                 :max-scan-tuples 50000
+                                 :explain?        true}}
                 @captured))
         (testing "absent knobs stay absent, so the semantic engine falls back to its setting defaults"
           (mt/user-http-request :crowberto :get 200 "search" :q "x")
-          (is (not-any? @captured [:vector-search-strategy :vector-search-ef-search
-                                   :vector-search-max-scan-tuples :vector-search-explain?
-                                   :vector-search-force-index?]))))))
+          (is (not (contains? @captured :vector-search)))))))
   (testing "values outside pgvector's GUC ranges are rejected up front"
     (is (=? {:errors {:vector_search_ef_search some?}}
             (mt/user-http-request :crowberto :get 400 "search" :q "x" :vector_search_ef_search 2000)))))
@@ -2212,90 +2210,6 @@
                         (filter #(#{card-1-id card-2-id card-3-id} (:id %)))
                         (map :name))))))))))
 
-(deftest model-ancestors-gets-ancestor-collections
-  (testing "Collection names are correct"
-    (mt/with-model-cleanup [:model/Card :model/Collection]
-      (let [[{top-col-id :id}] (collection/create-collections! [{:name "top level col" :location "/"}])
-            [{mid-col-id :id}] (collection/create-collections! [{:name "middle level col" :location (str "/" top-col-id "/")}])
-            [{leaf-card-id :id} {top-card-id :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                                                         :database_id (mt/id)
-                                                                         :display :table
-                                                                         :visualization_settings {}
-                                                                         :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                                         :type :model :collection_id mid-col-id :name "leaf model"} {:creator_id (mt/user->id :rasta)
-                                                                                                                                     :database_id (mt/id)
-                                                                                                                                     :display :table
-                                                                                                                                     :visualization_settings {}
-                                                                                                                                     :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                                                                                                     :type :model :collection_id top-col-id :name "top model"}])]
-        (is (= #{[leaf-card-id [{:name "top level col" :type nil :id top-col-id}]]
-                 [top-card-id []]}
-               (->> (mt/user-http-request :rasta :get 200 "search" :model_ancestors true :q "model" :models ["dataset"])
-                    :data
-                    (map (juxt :id #(get-in % [:collection :effective_ancestors])))
-                    (into #{}))))))))
-
-(deftest model-ancestors-gets-ancestor-collections-2
-  (testing "Collection names are correct"
-    (mt/with-model-cleanup [:model/Card :model/Collection]
-      (let [[{top-col-id :id}] (collection/create-collections! [{:name "top level col" :location "/"}])
-            [{mid-col-id :id}] (collection/create-collections! [{:name "middle level col" :location (str "/" top-col-id "/")}])
-            [{leaf-card-id :id} {top-card-id :id}] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                                                         :database_id (mt/id)
-                                                                         :display :table
-                                                                         :visualization_settings {}
-                                                                         :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                                         :type :model :collection_id mid-col-id :name "leaf model"} {:creator_id (mt/user->id :rasta)
-                                                                                                                                     :database_id (mt/id)
-                                                                                                                                     :display :table
-                                                                                                                                     :visualization_settings {}
-                                                                                                                                     :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                                                                                                     :type :model :collection_id top-col-id :name "top model"}])]
-        (is (= #{[leaf-card-id [{:name "top level col" :type nil :id top-col-id}]]
-                 [top-card-id []]}
-               (->> (mt/user-http-request :rasta :get 200 "search" :model_ancestors true :q "model" :models ["dataset"])
-                    :data
-                    (map (juxt :id #(get-in % [:collection :effective_ancestors])))
-                    (into #{}))))))))
-
-(deftest model-ancestors-gets-ancestor-collections-3
-  (testing "Non-models don't get collection_ancestors"
-    (mt/with-model-cleanup [:model/Card]
-      (let [[_] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                      :database_id (mt/id)
-                                      :display :table
-                                      :visualization_settings {}
-                                      :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                      :name "question"
-                                      :collection_id nil}])]
-        (is (not (contains? (->> (mt/user-http-request :rasta :get 200 "search" :model_ancestors true :q "question" :models ["dataset" "card"])
-                                 :data
-                                 (filter #(= (:name %) "question"))
-                                 first
-                                 :collection)
-                            :effective_ancestors)))))))
-
-(deftest model-ancestors-gets-ancestor-collections-4
-  (testing "If `model_parents` is not passed, it doesn't get populated"
-    (mt/with-model-cleanup [:model/Card :model/Collection]
-      (let [[{top-col-id :id}] (collection/create-collections! [{:name "top level col" :location "/"}])
-            [{mid-col-id :id}] (collection/create-collections! [{:name "middle level col" :location (str "/" top-col-id "/")}])
-            [_ _] (card/create-cards! [{:creator_id (mt/user->id :rasta)
-                                        :database_id (mt/id)
-                                        :display :table
-                                        :visualization_settings {}
-                                        :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                        :type :model :collection_id mid-col-id :name "leaf model"} {:creator_id (mt/user->id :rasta)
-                                                                                                    :database_id (mt/id)
-                                                                                                    :display :table
-                                                                                                    :visualization_settings {}
-                                                                                                    :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
-                                                                                                    :type :model :collection_id top-col-id :name "top model"}])]
-        (is (= [nil nil]
-               (->> (mt/user-http-request :rasta :get 200 "search" :model_ancestors false :q "model" :models ["dataset"])
-                    :data
-                    (map #(get-in % [:collection :effective_ancestors])))))))))
-
 (deftest collection-type-is-returned
   (testing "Users without perms for a collection can't see search results that were trashed from that collection"
     (let [search-name (random-uuid)
@@ -2329,7 +2243,7 @@
                                           :data
                                           (keep :type)
                                           set))))))
-      (testing "Type is on both `item.collection.type` and `item.collection.effective_ancestors`"
+      (testing "Type is on the containing collection"
         (mt/with-model-cleanup [:model/Card :model/Collection]
           (let [[{top-col-id :id}] (collection/create-collections! [{:name "top level col" :location "/" :type "library-dashboards"}])
                 [{mid-col-id :id}] (collection/create-collections! [{:name "middle level col" :type "library-dashboards" :location (str "/" top-col-id "/")}])
@@ -2339,17 +2253,14 @@
                                                            :visualization_settings {}
                                                            :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")
                                                            :type :model :collection_id mid-col-id :name "leaf model"}])
-                leaf-card-response (->> (mt/user-http-request :rasta :get 200 "search" :model_ancestors true :q "model" :models ["dataset"])
+                leaf-card-response (->> (mt/user-http-request :rasta :get 200 "search" :q "model" :models ["dataset"])
                                         :data
                                         (filter #(= (:id %) leaf-card-id))
                                         first)]
-            (is (= {:id mid-col-id
-                    :name "middle level col"
-                    :type "library-dashboards"
-                    :authority_level nil
-                    :effective_ancestors [{:id top-col-id
-                                           :name "top level col"
-                                           :type "library-dashboards"}]}
+            (is (= {:id              mid-col-id
+                    :name            "middle level col"
+                    :type            "library-dashboards"
+                    :authority_level nil}
                    (:collection leaf-card-response)))))))))
 
 (deftest ^:synchronized force-reindex-test
@@ -3019,3 +2930,22 @@
       (is (some #{"q"} (map :name (:parameters operation))))
       (is (not-any? #(str/starts-with? (:name %) "vector_search_") (:parameters operation)))
       (is (not (str/includes? (:description operation) "vector_search_"))))))
+
+(deftest http-parameter-coverage-test
+  (let [context-keys (set (map first (drop 2 search.config/SearchContext)))
+        vector-keys  #{:allow-missing-index?
+                       :ef-search
+                       :explain?
+                       :force-index?
+                       :max-scan-tuples
+                       :strategy}]
+    (doseq [[param] (drop 2 @#'search.api/search-debug-request-schema)]
+      (testing (str param)
+        (if (@#'search.api/http-only-params param)
+          (is (contains? #{:expected_result_type :expected_result_id :for_user_id} param))
+          (let [[k nested :as path] (#'search.api/http-param->context-path param)]
+            (is (contains? context-keys k))
+            (case k
+              :filters (is (contains? search.config/filters nested))
+              :vector-search (is (contains? vector-keys nested))
+              (is (= 1 (count path))))))))))
