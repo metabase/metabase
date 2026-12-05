@@ -1,13 +1,14 @@
 import { c, t } from "ttag";
 
 import { ExternalLink } from "metabase/common/components/ExternalLink";
+import { useSelector } from "metabase/redux";
+import { getShowMetabaseLinks } from "metabase/selectors/whitelabel";
 import { Anchor } from "metabase/ui";
 
 import { WarningBanner } from "../WarningBanner/WarningBanner";
 import S from "../WarningBanner/WarningBanner.module.css";
 
 const UPGRADE_DOCS_URL =
-  // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- This component only renders inside the admin-only Security Center page.
   "https://www.metabase.com/docs/latest/installation-and-operation/upgrading-metabase";
 
 interface UpgradeBannerProps {
@@ -15,6 +16,8 @@ interface UpgradeBannerProps {
 }
 
 export function UpgradeBanner({ targetVersion }: UpgradeBannerProps) {
+  const showMetabaseLinks = useSelector(getShowMetabaseLinks);
+
   if (!targetVersion) {
     return null;
   }
@@ -27,15 +30,17 @@ export function UpgradeBanner({ targetVersion }: UpgradeBannerProps) {
       message={message}
       data-testid="upgrade-banner"
       rightContent={
-        <Anchor
-          component={ExternalLink}
-          href={UPGRADE_DOCS_URL}
-          className={S.link}
-          fw="bold"
-          size="md"
-        >
-          {t`View upgrade instructions`}
-        </Anchor>
+        showMetabaseLinks && (
+          <Anchor
+            component={ExternalLink}
+            href={UPGRADE_DOCS_URL}
+            className={S.link}
+            fw="bold"
+            size="md"
+          >
+            {t`View upgrade instructions`}
+          </Anchor>
+        )
       }
     />
   );
