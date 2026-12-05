@@ -67,12 +67,14 @@
 
 (defn after-dependencies
   "The tables among the `dependents` of `transform` that are no longer its target: missing ones, and those of another
-  name, schema or database."
-  [{:keys [target] :as transform} {table-ids :table}]
+  name, schema or database, a target without a schema taking the schema of the table its last run wrote."
+  [{:keys [target target_table_id] :as transform} {table-ids :table}]
   (let [db-id    (transforms-base.u/transform-source-database transform)
         tables   (when (seq table-ids) (transforms.db/tables (set table-ids)))
+        schema   (or (:schema target)
+                     (some #(when (= target_table_id (:id %)) (:schema %)) tables))
         target?  (fn [table]
-                   (and (= (:schema table) (:schema target))
+                   (and (= (:schema table) schema)
                         (= (:name table) (:name target))
                         (or (not db-id) (= db-id (:db_id table)))))
         current  (into #{} (comp (filter target?) (map :id)) tables)]
