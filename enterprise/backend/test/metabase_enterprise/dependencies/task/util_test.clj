@@ -156,7 +156,7 @@
     (mt/with-premium-features #{:dependencies}
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (venues-query)}]
         (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
-          (dependencies.db/insert-dependency-statuses! {:card #{card-id}})
+          (dependencies.db/insert-stale-statuses! :model/DependencyStatus {:card #{card-id}})
           (let [pending-statuses (mt/original-fn #'dependencies.db/pending-statuses)
                 both-read        (CountDownLatch. 2)
                 read-together    (fn [entity-type & args]

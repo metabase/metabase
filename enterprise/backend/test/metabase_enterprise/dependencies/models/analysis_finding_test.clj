@@ -36,7 +36,7 @@
                                  :card 100000 version models.dependency/current-dependency-analysis-version {}))]
             (doseq [card-id (disj ids blocked)]
               (deps.test/record-dependencies-computed! :card card-id))
-            (dependencies.db/insert-analysis-finding-statuses! {:card #{unanalyzed blocked}})
+            (dependencies.db/insert-stale-statuses! :model/AnalysisFindingStatus {:card #{unanalyzed blocked}})
             (doseq [card-id [current changed]]
               (deps.test/record-status-processed! :model/AnalysisFindingStatus :card card-id version))
             (deps.test/record-status-processed! :model/AnalysisFindingStatus :card outdated (dec version))

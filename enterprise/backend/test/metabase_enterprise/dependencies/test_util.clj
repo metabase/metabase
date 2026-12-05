@@ -29,8 +29,7 @@
 
 (defn synchronously-run-dependency-job!
   "Run the dependency job synchronously, processing every changed or outdated entity until there is nothing left to
-  process, after inserting the statuses of the entities created without an event, as the hourly task does. Use this in
-  tests after writes and before asserting on dependency data."
+  process, after inserting the statuses of the entities created without an event, as the hourly task does."
   []
   (mt/with-premium-features #{:dependencies}
     (task.status-sweep/insert-missing-statuses!)
@@ -76,8 +75,8 @@
     (t2/insert! model {:entity_type entity-type :entity_id entity-id :stale 0 :analysis_version version})))
 
 (defn dependency-pending?
-  "Whether the dependency job is to compute the dependencies of the entity `entity-type` `entity-id`: it has no
-  status, or one that counts a write."
+  "Whether the entity `entity-type` `entity-id` has no DependencyStatus, or one that counts a write and that the
+  dependency job has not given up on."
   [entity-type entity-id]
   (status-pending? :model/DependencyStatus entity-type entity-id))
 
@@ -89,8 +88,8 @@
                             models.dependency/current-dependency-analysis-version))
 
 (defn result-metadata-pending?
-  "Whether the result metadata job is to re-derive the Card with `card-id`: it has no status, or one that counts a
-  write."
+  "Whether the Card with `card-id` has no ResultMetadataStatus, or one that counts a write and that the result
+  metadata job has not given up on."
   [card-id]
   (status-pending? :model/ResultMetadataStatus :card card-id))
 
@@ -102,8 +101,8 @@
                             models.result-metadata-status/current-result-metadata-version))
 
 (defn analysis-finding-pending?
-  "Whether the analysis job is to analyze the entity `entity-type` `entity-id`: it has no status, or one that counts a
-  write."
+  "Whether the entity `entity-type` `entity-id` has no AnalysisFindingStatus, or one that counts a write and that the
+  analysis job has not given up on."
   [entity-type entity-id]
   (status-pending? :model/AnalysisFindingStatus entity-type entity-id))
 

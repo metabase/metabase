@@ -73,8 +73,8 @@
             (record-failure! model id e)))))))
 
 (defn- export-model!
-  "Export the rows of `model` whose RemoteSyncObjects `statuses` took, deleting the RemoteSyncObjects of those that are
-  deleted or no longer synced, which its read of the rows does not return."
+  "Export the rows of `model` named by `statuses`, the RemoteSyncObjects that the job took, and delete the
+  RemoteSyncObjects of those rows that are deleted or no longer synced."
   [model statuses]
   (let [stale   (into {} (map (juxt :entity_id :stale)) statuses)
         rows    (dependencies.db/remote-sync-object-export-rows model (vec (keys stale)))

@@ -114,8 +114,7 @@
     (throw e)))
 
 (mu/defn delete-deleted-entities! :- :nil
-  "Delete the dependencies and DependencyStatuses of the deleted entities of `entity-type` with `entity-ids`, which a
-  delete publishing no lifecycle event leaves."
+  "Delete the dependencies and DependencyStatuses of the deleted entities of `entity-type` with `entity-ids`."
   [entity-type :- ::deps.dependency-types/dependency-types
    entity-ids  :- [:sequential ms/PositiveInt]]
   (t2/with-transaction [_conn]
@@ -135,9 +134,9 @@
 
 (mu/defn- update-entity-batch! :- ms/IntGreaterThanOrEqualToZero
   "Compute the dependencies of up to `batch-size` pending entities of `entity-type`, clearing each one's `stale` count
-  unless a write raised it meanwhile, or counting its failure, returning how many it took, the dependencies stored
-  together, or for each entity when that fails. Deletes the statuses and dependencies of the deleted entities it
-  takes."
+  unless a write raised it meanwhile, or counting its failure, and deleting the statuses and dependencies of the
+  deleted entities it takes, returning how many it took, the dependencies stored together, or for each entity when that
+  fails."
   [entity-type :- ::deps.dependency-types/dependency-types
    batch-size  :- ms/PositiveInt
    opts        :- ::deps.schema/job-opts]

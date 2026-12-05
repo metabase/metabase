@@ -18,7 +18,7 @@
 
 (mu/defn synced-collections-clause :- [:fn vector?]
   "The clause over the Collection table aliased `alias` selecting the collections remote sync syncs: those flagged
-  `is_remote_synced`, as every descendant of a synced top-level one is, and those of the `always-synced` namespaces."
+  `is_remote_synced` and those of the `always-synced` namespaces."
   [always-synced :- [:sequential :keyword]
    alias         :- :keyword
    opts          :- ::remote-sync.schema/synced-filter-opts]

@@ -42,8 +42,7 @@
 
 (mu/defn synced-fk-clause :- [:fn vector?]
   "The HoneySQL where-clause holding when `column` of the table aliased `alias` references a row of `model` remote sync
-  syncs, with `opts`: one of the primary keys that the `:synced-ids` of the model's spec reads, inlined, or else one
-  that [[synced-ids-clause]] selects."
+  syncs, with `opts`."
   [alias  :- :keyword
    column :- :keyword
    model  :- :keyword

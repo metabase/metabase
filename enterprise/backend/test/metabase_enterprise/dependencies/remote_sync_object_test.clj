@@ -162,10 +162,10 @@
           (models.remote-sync-object/insert-remote-sync-objects! :model/Card (set ids))
           (models.remote-sync-object/insert-remote-sync-objects! :model/NotExported #{1})
           (deps.remote-sync-object/export-remote-sync-objects! 100)
-          (testing "batch keeps the object of the synced row and deletes those of the unsynced and deleted rows"
+          (testing "a batch keeps the object of the synced row and deletes those of the unsynced and deleted rows"
             (is (= #{(:id question)}
                    (t2/select-fn-set :entity_id :model/RemoteSyncObject :entity_type :model/Card :entity_id [:in ids]))))
-          (testing "batch deletes the objects of a model remote sync does not export"
+          (testing "a batch deletes the objects of a model that remote sync does not export"
             (is (not (t2/exists? :model/RemoteSyncObject :entity_type :model/NotExported)))))))))
 
 (deftest drain-stops-at-time-limit-test

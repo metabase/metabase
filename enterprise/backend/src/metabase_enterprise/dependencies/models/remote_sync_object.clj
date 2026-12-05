@@ -2,6 +2,7 @@
   "The RemoteSyncObject model: the YAML each row remote sync syncs serializes to, which the remote sync object job
   exports again once a write marks it stale."
   (:require
+   [clojure.set :as set]
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.config.core :as config]
@@ -79,13 +80,17 @@
   (dependencies.db/delete-unexported-remote-sync-objects! models))
 
 (mu/defn mark-remote-sync-objects-stale!
-  "Count one more write in the RemoteSyncObjects of those of the rows `model->ids` that remote sync syncs, with fresh
-  attempts, inserting those missing, so the job exports them again."
+  "Count one more write, with fresh attempts, in the RemoteSyncObjects of the rows `model->ids`, and insert the missing
+  ones of the rows that remote sync syncs, so that the job exports the synced rows again and deletes the
+  RemoteSyncObjects of the others."
   [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]]
   (doseq [[model ids] model->ids
-          :let        [synced (dependencies.db/synced-remote-sync-object-ids model ids)]
-          :when       (seq synced)]
-    (dependencies.db/upsert-remote-sync-objects-stale! model synced)))
+          :let        [synced   (dependencies.db/synced-remote-sync-object-ids model ids)
+                       unsynced (set/difference ids synced)]]
+    (when (seq synced)
+      (dependencies.db/upsert-remote-sync-objects-stale! model synced))
+    (when (seq unsynced)
+      (dependencies.db/mark-remote-sync-objects-stale! model unsynced))))
 
 (mu/defn mark-all-remote-sync-objects-stale!
   "Mark every RemoteSyncObject stale, so the job exports every row again."

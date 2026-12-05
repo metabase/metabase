@@ -182,10 +182,10 @@
   (record-failure! card-id))
 
 (mu/defn update-result-metadata! :- nat-int?
-  "Re-derive up to `batch-size` cards whose ResultMetadataStatus counts a write or is outdated, clearing each one's
-  `stale` count unless a write raised it meanwhile, or counting its failure, returning how many statuses it took, the
-  re-derived metadata stored together, or for each card when that fails. Clears the counts of native cards and cards
-  Metabase created itself without re-deriving them, and deletes the statuses of the deleted cards it takes."
+  "Re-derive up to `batch-size` cards whose ResultMetadataStatus counts a write or is outdated, except native cards and
+  cards that Metabase created itself, clearing the `stale` count of each card it takes unless a write raised it
+  meanwhile, or counting its failure, and deleting the statuses of the deleted cards it takes, returning how many
+  statuses it took, the re-derived metadata stored together, or for each card when that fails."
   [batch-size :- ms/PositiveInt
    opts       :- ::dependencies.schema/job-opts]
   (let [statuses (models.result-metadata-status/take-pending-result-metadata-statuses!

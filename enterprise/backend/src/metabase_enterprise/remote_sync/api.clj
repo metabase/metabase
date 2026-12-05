@@ -316,7 +316,8 @@
     (events/publish-event! :event/remote-sync-settings-update
                            {:details {:remote-sync-type (:remote-sync-type settings)}
                             :user-id api/*current-user-id*})
-    (if (and (= :read-only (remote-sync.settings/remote-sync-type))
+    (if (and (remote-sync.settings/remote-sync-enabled)
+             (= :read-only (remote-sync.settings/remote-sync-type))
              (or (nil? (tasks/base-version)) (not= source (pull-source))))
       (let [branch (remote-sync.settings/remote-sync-branch)
             task   (tasks/start! {:type "import" :branch branch :user-id api/*current-user-id*}
@@ -339,8 +340,9 @@
       (throw (ex-info (tasks/error-message e) {:status-code 400} e)))))
 
 (api.macros/defendpoint :post "/stash" :- ::remote-sync.schema/stash-response
-  "Push the synced content of the worktree the request works in or the main app to the new branch `new_branch`, created
-  at the version of the last sync, which stays the version it syncs, as its branch stays the one it syncs."
+  "Push the synced content of the worktree the request works in, or of the main app, to `new_branch`, a new branch
+  created at the version of the last sync; the worktree or the main app still syncs the same branch, from the same
+  version."
   [_route
    _query
    {new-branch :new_branch message :message} :- [:map {:closed true}

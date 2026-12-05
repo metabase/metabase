@@ -1,6 +1,7 @@
 (ns metabase-enterprise.dependencies.events
-  "Handlers of the lifecycle events that mark the statuses their writes make stale, once per event inside its
-  transaction, and trigger the background jobs once it commits."
+  "Handlers that, once per lifecycle event and inside its transaction, insert the statuses of new entities, count a
+  write in the statuses that the event's writes make stale and delete the statuses and dependencies of deleted
+  entities, then trigger the background jobs once the transaction commits."
   (:require
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
    [metabase-enterprise.dependencies.calculation :as deps.calculation]
@@ -303,10 +304,9 @@
       (models.result-metadata-status/delete-result-metadata-statuses! ids))))
 
 (defn- flush-marks!
-  "Mark, with a number of statements that does not grow with the writes of the batch, the statuses that `marks`
-  hold: the new entities' statuses inserted, the entities' own, the transitive dependents of the measures and
-  snippets, the dependents, the data apps of the resource collections, the remapped Tables and the remap targets, and
-  the deleted entities' statuses and dependencies deleted."
+  "Apply `marks`, the marks of a batch, with a number of statements that does not grow with its writes: insert the
+  statuses of the `:created` entities, count a write in the statuses that the entries under the other keys make stale,
+  and delete the statuses and dependencies of the `:deleted` entities."
   [{:keys [created deleted dependency analysis transitive dependents data-app-collections remapped-tables
            remap-targets]}]
   (when (seq created)
@@ -339,7 +339,8 @@
     (delete-statuses! deleted)))
 
 (mu/defn- mark-insert!
-  "Mark what inserting `row` of `model` changes, a new entity getting the statuses that have the jobs process it."
+  "Mark what inserting `row` of `model` changes, such as the entity that `row` is a part of, and mark `row`, when it is
+  an entity, as created, so that it gets a status in each job that processes its type."
   [batched :- Marks
    lookups :- Lookups
    model   :- :keyword
@@ -356,8 +357,8 @@
     nil))
 
 (mu/defn- mark-delete!
-  "Mark what deleting `row` of `model` changes, the entity it is a part of and what reads a deleted entity, whose
-  statuses and dependencies go with it."
+  "Mark what deleting `row` of `model` changes, such as the entity that `row` is a part of and the entities that read
+  `row`, and mark the statuses and dependencies of `row`, when it is an entity, for deletion."
   [batched :- Marks
    lookups :- Lookups
    model   :- :keyword

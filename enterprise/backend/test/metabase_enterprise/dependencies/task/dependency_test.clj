@@ -68,7 +68,7 @@
 (defn- mark-pending!
   "Count a write in the dependency status of an entity, so the dependency job computes its dependencies again."
   [entity-type entity-id]
-  (dependencies.db/insert-dependency-statuses! {entity-type #{entity-id}}))
+  (dependencies.db/insert-stale-statuses! :model/DependencyStatus {entity-type #{entity-id}}))
 
 (def ^:private pending? deps.test/dependency-pending?)
 
@@ -1212,9 +1212,9 @@
          (is (= {:dependencies #{}, :statuses #{}}
                 (action-dependency-rows [implicit-id query-id]))))))))
 
-(deftest ^:synchronized deleted-entity-removed-on-drain-test
-  (testing "the dependency job deletes the pending status and the dependencies of a card deleted without an event,
-           which its read of the batch's cards does not return, and counts no failure"
+(deftest ^:synchronized deleted-entity-removed-by-batch-test
+  (testing "a batch of the dependency job deletes the pending status and the dependencies of a card deleted without
+           an event"
     (backfill-all-existing-entities!)
     (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query orders)}]
@@ -1454,7 +1454,7 @@
                                  :model/Card
                                  (for [_ (range n)]
                                    (merge (mt/with-temp-defaults :model/Card) {:dataset_query query})))]
-                        (dependencies.db/insert-dependency-statuses! {:card (set ids)})
+                        (dependencies.db/insert-stale-statuses! :model/DependencyStatus {:card (set ids)})
                         (try
                           {:count (events.tu/real-statement-count! #(#'task.dependency/update-entity-batch! :card 100 {}))
                            :edges (t2/count :model/Dependency :from_entity_type "card" :from_entity_id [:in ids]
@@ -1483,7 +1483,7 @@
                                        (lib/query mp (lib.metadata/table mp (mt/id table)))))
             ids            (into source-ids (card-ids (map deps.test/card-query source-ids)))
             run!           (fn [opts]
-                             (dependencies.db/insert-dependency-statuses! {:card (set ids)})
+                             (dependencies.db/insert-stale-statuses! :model/DependencyStatus {:card (set ids)})
                              (t2/delete! :model/Dependency :from_entity_type "card" :from_entity_id [:in ids])
                              (let [threads (atom #{})]
                                (mt/with-dynamic-fn-redefs [deps.calculation/calculate-deps

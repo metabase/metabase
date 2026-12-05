@@ -1,8 +1,9 @@
 (ns metabase-enterprise.dependencies.task.util
-  "The scheduling the dependencies module's self-rescheduling jobs share, each job described by a map of its
+  "What the dependencies module's self-rescheduling jobs share: their scheduling, each job described by a map of its
   `:job-type`, `:job-key`, `:trigger-key` and `:job-name`, the getters of its `:batch-size`, `:delay-minutes` and
   `:variance-minutes` settings, and `:run-batch!`, which processes a batch with a `::dependencies.schema/job-opts` map
-  and returns how many seconds from now to run again, or nil to stop."
+  and returns how many seconds from now to run again, or nil to stop; the reading of the entities of a batch, one at a
+  time when reading them together fails; and the rethrowing of a failure while the app DB is unreachable."
   (:require
    [clojure.set :as set]
    [clojurewerkz.quartzite.jobs :as jobs]
@@ -216,17 +217,16 @@
     (log/info "The batch size of job" job-name "is not positive; the job is disabled")))
 
 (mu/defn throw-unless-app-db-reachable! :- :nil
-  "Rethrows `e` while the app DB is unreachable. A failure then says nothing about the entity it happened on, so it
-  mustn't count against it."
+  "Rethrow `e` while the app DB is unreachable, so that the failure counts against no entity."
   [e :- (ms/InstanceOfClass Throwable)]
   (when-not (dependencies.db/app-db-reachable?)
     (throw e)))
 
 (mu/defn readable-entities :- [:sequential [:map [:id ::deps.dependency-types/entity-id]]]
-  "The entities `read-entities` returns for `ids`, calling `on-missing` with the set of the ids it returns no entity
-  for, those of deleted entities. When the read fails, reads each id alone, calling `on-unreadable` with the id and
-  exception of each that fails, so one unreadable row doesn't block the rest. Rethrows instead while the app DB is
-  unreachable: that failure isn't about any row."
+  "The entities that `read-entities` returns for `ids`, read one id at a time when reading them together fails, calling
+  `on-unreadable` with the id and exception of each id whose read fails, calling `on-missing` with the set of the other
+  ids that no entity was returned for, those of deleted entities, and rethrowing a failure while the app DB is
+  unreachable."
   [read-entities :- [:fn {:error/message "a function"} ifn?]
    ids           :- [:set ::deps.dependency-types/entity-id]
    on-unreadable :- [:fn {:error/message "a function"} ifn?]

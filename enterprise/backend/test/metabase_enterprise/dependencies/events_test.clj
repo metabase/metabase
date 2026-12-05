@@ -406,7 +406,7 @@
               (is (=? one-update? (marks #(card/delete-cards! [(:id card)])))))))))))
 
 (deftest card-create-inserts-statuses-test
-  (testing "creating a card inserts the status of each job counting one write, which the jobs read"
+  (testing "creating a card inserts the status of each job, counting one write"
     (mt/with-premium-features #{:dependencies}
       (mt/with-model-cleanup [:model/Card]
         (let [[{card-id :id}] (card/create-cards! [{:name                   "inserted"
@@ -426,9 +426,9 @@
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (table-query :products)}]
         (t2/insert! :model/Dependency {:from_entity_type "card" :from_entity_id card-id
                                        :to_entity_type "table" :to_entity_id (mt/id :products)})
-        (dependencies.db/insert-dependency-statuses! {:card #{card-id}})
-        (dependencies.db/insert-result-metadata-statuses! #{card-id})
-        (dependencies.db/insert-analysis-finding-statuses! {:card #{card-id}})
+        (dependencies.db/insert-stale-statuses! :model/DependencyStatus {:card #{card-id}})
+        (dependencies.db/insert-stale-statuses! :model/ResultMetadataStatus {:card #{card-id}})
+        (dependencies.db/insert-stale-statuses! :model/AnalysisFindingStatus {:card #{card-id}})
         (card/delete-cards! [card-id])
         (is (not (t2/exists? :model/Dependency :from_entity_type "card" :from_entity_id card-id)))
         (doseq [model status-models]

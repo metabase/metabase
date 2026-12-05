@@ -1,5 +1,5 @@
 (ns metabase-enterprise.dependencies.task.analysis-finding
-  "The job that runs the analysis of the entities whose AnalysisFindingStatus is stale, missing or outdated."
+  "The job that runs the analysis of the entities whose AnalysisFindingStatus counts a write or is outdated."
   (:require
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]

@@ -1,5 +1,5 @@
 (ns metabase-enterprise.dependencies.models.result-metadata-status
-  "The ResultMetadataStatus model: one status per MBQL card, marked stale by the writes its result metadata reads."
+  "The ResultMetadataStatus model: one status per card, marked stale by the writes its result metadata reads."
   (:require
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
@@ -43,7 +43,7 @@
   "Insert a ResultMetadataStatus counting one write for each of the Cards with `card-ids`, or count one more write in
   the one it has."
   [card-ids :- [:set ::lib.schema.id/card]]
-  (dependencies.db/insert-result-metadata-statuses! card-ids))
+  (dependencies.db/insert-stale-statuses! :model/ResultMetadataStatus {:card card-ids}))
 
 (mu/defn mark-result-metadata-statuses-stale!
   "Mark the ResultMetadataStatuses of the entities `type->ids` stale, so the result metadata job re-derives them."

@@ -34,8 +34,9 @@
         1))))
 
 (task/defjob UpdateRemoteSyncObjects
-  "Export the rows remote sync syncs whose RemoteSyncObject counts a write or is outdated, and delete those of the rows
-  it finds deleted or no longer synced."
+  "Export, in each remote sync worktree, the rows that remote sync syncs and whose RemoteSyncObject counts a write or is
+  outdated, and delete each RemoteSyncObject it takes that belongs to a deleted row, to a row that remote sync no
+  longer syncs or to a model that it no longer exports."
   {:saved-class    "metabase_enterprise.dependencies.task.remote_sync_object.UpdateRemoteSyncObjects"
    :concurrent?    false
    :worktree-scope :each}

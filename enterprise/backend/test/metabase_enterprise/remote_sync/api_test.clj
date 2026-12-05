@@ -818,7 +818,7 @@
               (is (re-find #"Delete the worktrees before publishing from Git"
                            (mt/user-http-request :crowberto :put 400 "ee/remote-sync/settings"
                                                  {:remote-sync-type :read-only}))))
-            (testing "protecting synced branch of read-write instance pulls nothing"
+            (testing "protecting the synced branch of a read-write instance pulls nothing"
               (is (= {:success true}
                      (mt/user-http-request :crowberto :put 200 "ee/remote-sync/settings"
                                            {:remote-sync-branch-read-only true}))))

@@ -1,8 +1,8 @@
 (ns metabase-enterprise.dependencies.task.status-sweep
-  "Implements the tasks that keep the statuses of the dependency jobs, and the RemoteSyncObjects of the remote sync
-  object job, in step with writes that publish no lifecycle event: an hourly one inserting those of the entities that
-  have none, and a daily one deleting those of the deleted entities, with their dependencies, and the RemoteSyncObjects
-  of the rows remote sync no longer syncs."
+  "Implements the tasks that keep the statuses of the dependency jobs and the RemoteSyncObjects of the remote sync
+  object job in step with writes that publish no lifecycle event: an hourly one that inserts the missing statuses and
+  RemoteSyncObjects, and a daily one that deletes the statuses and dependencies of deleted entities and the
+  RemoteSyncObjects of deleted rows, of rows that remote sync no longer syncs and of models that it no longer exports."
   (:require
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.schedule.cron :as cron]
@@ -28,49 +28,54 @@
 (set! *warn-on-reflection* true)
 
 (def ^:private batch-size
-  "How many entities one read or write of the sweep takes."
+  "The most ids that one batch of [[sweep-batches!]] reads and writes."
   1000)
 
 (defn- sweeps
-  "The sweeps of the statuses of each job and entity type it processes: `:deleted` reads up to a number of deleted
-  entities with a status, which `:delete!` deletes, and `:missing` reads up to a number of entities without a status,
-  which `:insert!` inserts."
+  "The sweeps of the jobs' statuses, one per job and entity type, and of the dependencies of deleted entities:
+  `:deleted`, given an id and a limit, returns in order up to that many ids above it of deleted entities that a job
+  still holds rows of, which `:delete!` deletes, and `:missing` returns those of entities without a status, for which
+  `:insert!` inserts one."
   []
   (concat
+   (for [entity-type (deps.calculation/computed-types)
+         deleted     [#(dependencies.db/deleted-entity-ids-with-status :model/DependencyStatus entity-type %1 %2)
+                      #(dependencies.db/deleted-entity-ids-with-dependencies entity-type %1 %2)]]
+     {:deleted deleted
+      :delete! #(task.dependency/delete-deleted-entities! entity-type %)})
    (for [entity-type (deps.calculation/computed-types)]
-     {:deleted #(dependencies.db/dependency-deleted-entity-ids entity-type %)
-      :delete! #(task.dependency/delete-deleted-entities! entity-type %)
-      :missing #(dependencies.db/dependency-entity-ids-without-status entity-type %)
+     {:missing #(dependencies.db/entity-ids-without-status :model/DependencyStatus entity-type %1 %2)
       :insert! #(models.dependency-status/insert-dependency-statuses! {entity-type (set %)})})
    (for [entity-type (deps.analysis-finding/analyzed-types)]
-     {:deleted #(dependencies.db/analysis-finding-deleted-entity-ids entity-type %)
+     {:deleted #(dependencies.db/deleted-entity-ids-with-status :model/AnalysisFindingStatus entity-type %1 %2)
       :delete! #(models.analysis-finding-status/delete-analysis-finding-statuses! entity-type %)
-      :missing #(dependencies.db/analysis-finding-entity-ids-without-status entity-type %)
+      :missing #(dependencies.db/entity-ids-without-status :model/AnalysisFindingStatus entity-type %1 %2)
       :insert! #(models.analysis-finding-status/insert-analysis-finding-statuses! {entity-type (set %)})})
-   [{:deleted dependencies.db/result-metadata-deleted-card-ids
+   [{:deleted #(dependencies.db/deleted-entity-ids-with-status :model/ResultMetadataStatus :card %1 %2)
      :delete! models.result-metadata-status/delete-result-metadata-statuses!
-     :missing dependencies.db/result-metadata-card-ids-without-status
+     :missing #(dependencies.db/entity-ids-without-status :model/ResultMetadataStatus :card %1 %2)
      :insert! #(models.result-metadata-status/insert-result-metadata-statuses! (set %))}]))
 
 (mu/defn- sweep-batches! :- nat-int?
-  "Call `write!` with each batch of ids that `read` returns for [[batch-size]] until it returns none, returning how many
-  ids there were."
+  "Call `write!` with each batch of ids that `read` returns given the largest id of the batch before, 0 at first, and
+  [[batch-size]], until `read` returns none, returning how many ids there were."
   [read   :- fn?
    write! :- fn?]
-  (loop [total 0]
-    (let [ids (read batch-size)]
+  (loop [after-id 0
+         total    0]
+    (let [ids (read after-id batch-size)]
       (if (seq ids)
         (do (write! ids)
-            (recur (+ total (count ids))))
+            (recur (long (apply max ids)) (+ total (count ids))))
         total))))
 
 (mu/defn insert-missing-statuses! :- :nil
-  "Insert the statuses of the entities without one, which an insert publishing no lifecycle event leaves, and the
-  RemoteSyncObjects of the synced rows without one, which also a row that becomes synced without a write of its own
-  leaves, triggering the jobs when it inserted any."
+  "Insert the missing statuses of the entities that each job processes and the missing RemoteSyncObjects of the synced
+  rows, then trigger the dependency, analysis and result metadata jobs if a status was inserted, and the remote sync
+  object job if a RemoteSyncObject was inserted."
   []
   (when (premium-features/has-feature? :dependencies)
-    (let [inserted (reduce + (map (fn [{:keys [missing insert!]}] (sweep-batches! missing insert!)) (sweeps)))]
+    (let [inserted (reduce + (keep (fn [{:keys [missing insert!]}] (some-> missing (sweep-batches! insert!))) (sweeps)))]
       (log/debugf "Inserted %d missing statuses" inserted)
       (when (pos? inserted)
         (task.dependency/trigger-dependency-job!)
@@ -78,7 +83,7 @@
         (task.result-metadata/trigger-result-metadata-job!))))
   (when (premium-features/has-feature? :remote-sync)
     (let [inserted (reduce + (for [model (remote-sync/exported-models)]
-                               (sweep-batches! #(dependencies.db/synced-ids-without-remote-sync-object model %)
+                               (sweep-batches! #(dependencies.db/synced-ids-without-remote-sync-object model %1 %2)
                                                #(models.remote-sync-object/insert-remote-sync-objects! model (set %)))))]
       (log/debugf "Inserted %d missing remote sync objects" inserted)
       (when (pos? inserted)
@@ -86,25 +91,26 @@
   nil)
 
 (mu/defn delete-orphaned-statuses! :- :nil
-  "Delete the statuses and dependencies of the deleted entities, which a delete publishing no lifecycle event leaves
-  and the jobs never take when their statuses are neither pending nor given up on, and the RemoteSyncObjects of the
-  rows remote sync no longer syncs or exports."
+  "Delete the statuses and dependencies of deleted entities, and the RemoteSyncObjects of deleted rows, of rows that
+  remote sync no longer syncs and of models that it no longer exports."
   []
   (when (premium-features/has-feature? :dependencies)
-    (let [deleted (reduce + (map (fn [{:keys [deleted delete!]}] (sweep-batches! deleted delete!)) (sweeps)))]
+    (let [deleted (reduce + (keep (fn [{:keys [deleted delete!]}] (some-> deleted (sweep-batches! delete!))) (sweeps)))]
       (log/debugf "Deleted the statuses of %d deleted entities" deleted)))
   (when (premium-features/has-feature? :remote-sync)
     (let [models (remote-sync/exported-models)]
       (models.remote-sync-object/delete-unexported-remote-sync-objects! models)
       (doseq [model models
-              :let  [synced   (dependencies.db/synced-ids model)
-                     unsynced (into [] (remove synced) (dependencies.db/remote-sync-object-entity-ids model))]
+              :let  [ids      (dependencies.db/remote-sync-object-entity-ids model)
+                     synced   (dependencies.db/synced-remote-sync-object-ids model (set ids))
+                     unsynced (into [] (remove synced) ids)]
               :when (seq unsynced)]
         (models.remote-sync-object/delete-remote-sync-objects! model unsynced))))
   nil)
 
 (task/defjob InsertMissingDependencyStatuses
-  "Insert the statuses of the entities without one in each remote sync worktree, see [[insert-missing-statuses!]]."
+  "Insert, in each remote sync worktree, the missing statuses of the entities that each job processes and the missing
+  RemoteSyncObjects of the synced rows, and trigger the jobs that process what was inserted."
   {:saved-class    "metabase_enterprise.dependencies.task.status_sweep.InsertMissingDependencyStatuses"
    :concurrent?    false
    :worktree-scope :each}
@@ -112,8 +118,8 @@
   (insert-missing-statuses!))
 
 (task/defjob DeleteOrphanedDependencyStatuses
-  "Delete the statuses and dependencies of the deleted entities in each remote sync worktree, see
-  [[delete-orphaned-statuses!]]."
+  "Delete, in each remote sync worktree, the statuses and dependencies of deleted entities, and the RemoteSyncObjects
+  of deleted rows, of rows that remote sync no longer syncs and of models that it no longer exports."
   {:saved-class    "metabase_enterprise.dependencies.task.status_sweep.DeleteOrphanedDependencyStatuses"
    :concurrent?    false
    :worktree-scope :each}

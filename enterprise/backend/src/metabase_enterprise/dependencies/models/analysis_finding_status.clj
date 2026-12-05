@@ -37,7 +37,7 @@
   "Insert an AnalysisFindingStatus counting one write for each of the entities `type->ids`, or count one more write in
   the one it has."
   [type->ids :- ::dependencies.schema/type->ids]
-  (dependencies.db/insert-analysis-finding-statuses! type->ids))
+  (dependencies.db/insert-stale-statuses! :model/AnalysisFindingStatus type->ids))
 
 (mu/defn mark-analysis-finding-statuses-stale!
   "Mark the AnalysisFindingStatuses of the entities `type->ids` stale, so the analysis job analyzes them again."

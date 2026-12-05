@@ -79,7 +79,7 @@
   "Have the result metadata job process the Cards with `card-ids` again, counting a write in their statuses as if they
   changed."
   [& card-ids]
-  (dependencies.db/insert-result-metadata-statuses! (set card-ids)))
+  (dependencies.db/insert-stale-statuses! :model/ResultMetadataStatus {:card (set card-ids)}))
 
 (defn- rederive!
   "Run one batch of the result metadata job."

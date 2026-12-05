@@ -120,9 +120,9 @@
 
 (mu/defn analyze-batch! :- nat-int?
   "Analyze up to `batch-size` analyzable entities whose AnalysisFindingStatus counts a write or is outdated, clearing
-  each one's `stale` count unless a write raised it meanwhile, or counting its failure, returning how many it took, the
-  findings of each type stored together, or for each entity when that fails. Deletes the statuses of the deleted
-  entities it takes."
+  each one's `stale` count unless a write raised it meanwhile, or counting its failure, and deleting the statuses of the
+  deleted entities it takes, returning how many it took, the findings of each type stored together, or for each entity
+  when that fails."
   [batch-size :- pos-int?
    opts       :- ::dependencies.schema/job-opts]
   ;; The cache spans the select too: reading an entity attaches a `MetadataProvider` to its query

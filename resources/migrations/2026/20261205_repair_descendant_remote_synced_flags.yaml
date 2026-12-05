@@ -1,0 +1,35 @@
+databaseChangeLog:
+  - changeSet:
+      id: u3oa33
+      author: ranquild
+      comment: Give each collection under a top-level collection the is_remote_synced of that top-level collection
+      changes:
+        - sql:
+            dbms: postgresql
+            sql: >-
+              UPDATE collection c
+              SET is_remote_synced = r.is_remote_synced
+              FROM collection r
+              WHERE r.id = CAST(NULLIF(split_part(c.location, '/', 2), '') AS INTEGER)
+                AND c.is_remote_synced <> r.is_remote_synced
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              UPDATE collection c
+              JOIN collection r
+                ON r.id = CAST(NULLIF(SUBSTRING_INDEX(SUBSTRING_INDEX(c.location, '/', 2), '/', -1), '') AS UNSIGNED)
+              SET c.is_remote_synced = r.is_remote_synced
+              WHERE c.is_remote_synced <> r.is_remote_synced
+        - sql:
+            dbms: h2
+            sql: >-
+              UPDATE collection c
+              SET is_remote_synced = NOT is_remote_synced
+              WHERE c.location <> '/'
+                AND EXISTS (SELECT 1
+                            FROM collection r
+                            WHERE r.id = CASE WHEN c.location <> '/'
+                                              THEN CAST(SUBSTRING(c.location, 2, LOCATE('/', c.location, 2) - 2) AS INTEGER)
+                                         END
+                              AND r.is_remote_synced <> c.is_remote_synced)
+      rollback: # nothing to undo: the flags it repairs were inconsistent
