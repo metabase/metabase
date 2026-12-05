@@ -1,7 +1,7 @@
 (ns metabase.query-processor.middleware.add-implicit-joins
   "Middleware that creates corresponding `:joins` for Tables referred to by `:field` clauses with `:source-field` info
   in the options and adds `:join-alias` info to those `:field` clauses."
-  (:refer-clojure :exclude [mapv some empty? not-empty get-in])
+  (:refer-clojure :exclude [mapv some empty? not-empty get-in select-keys every?])
   (:require
    [clojure.set :as set]
    [medley.core :as m]
@@ -23,7 +23,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
-   [metabase.util.performance :refer [mapv some empty? not-empty get-in]]))
+   [metabase.util.performance :refer [mapv some empty? not-empty get-in select-keys every?]]))
 
 (defn- implicitly-joined-fields
   "Find fields that come from implicit join in form `x`, presumably a query.
@@ -200,17 +200,42 @@
             (lib/normalize ::lib.schema/stage stage'))))
       stage))
 
+(mu/defn- fields-for-join :- [:sequential :mbql.clause/field]
+  "The fields of `fields` with a Field ID that `join` is for."
+  [query  :- ::lib.schema/query
+   join   :- ::join
+   fields :- [:sequential :mbql.clause/field]]
+  (let [fk-field-info (select-keys join [:fk-field-id :fk-field-name :fk-join-alias])]
+    (filterv #(and (lib/field-ref-id %)
+                   (= fk-field-info (field-opts->fk-field-info query (lib/options %))))
+             fields)))
+
+(mu/defn- can-return-fields? :- :boolean
+  "Whether the stage at `path` returns a column for each of `fields`, or can return it because it does not summarize."
+  [query  :- ::lib.schema/query
+   path   :- ::lib.walk/path
+   stage  :- ::lib.schema/stage
+   fields :- [:sequential :mbql.clause/field]]
+  (or (and (empty? (:aggregation stage)) (empty? (:breakout stage)))
+      (let [returned-ids (into #{}
+                               (keep :id)
+                               (lib.walk/apply-f-for-stage-at-path lib/returned-columns query path))]
+        (every? #(contains? returned-ids (lib/field-ref-id %)) fields))))
+
 (mu/defn- already-has-join?
-  "Whether the current query level already has a join with the same alias."
+  "Whether the current query level already has a join with the same alias, or a previous stage has one that `fields`,
+  the fields `join` is for, can still reach."
   [query                       :- ::lib.schema/query
    path                        :- ::lib.walk/path
    {:keys [joins], :as _stage} :- ::lib.schema/stage
-   join                        :- ::join]
+   join                        :- ::join
+   fields                      :- [:sequential :mbql.clause/field]]
   (or (some #(= (lib/current-join-alias %) (:alias join))
             joins)
       (when-let [previous-path (lib.walk/previous-path path)]
         (let [previous-stage (get-in query previous-path)]
-          (recur query previous-path previous-stage join)))))
+          (when (can-return-fields? query previous-path previous-stage fields)
+            (recur query previous-path previous-stage join fields))))))
 
 (mu/defn- add-condition-fields-from-next-stage :- ::lib.schema/stage
   "Add any fields that are needed for newly-added join conditions in the next stage if they're not already present in
@@ -351,7 +376,9 @@
    stage :- ::lib.schema/stage]
   (let [implicitly-joined-fields (implicitly-joined-fields stage)
         new-joins                (implicitly-joined-fields->joins query implicitly-joined-fields)
-        required-joins           (remove #(already-has-join? query path stage %) new-joins)
+        required-joins           (remove #(already-has-join? query path stage %
+                                                             (fields-for-join query % implicitly-joined-fields))
+                                         new-joins)
         reused-join-aliases      (into #{} (map :alias) (set/difference (set new-joins) (set required-joins)))]
     (-> stage
         (cond-> (seq required-joins) (update :joins (fn [existing-joins]

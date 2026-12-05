@@ -1305,3 +1305,70 @@
                ;; `:source-field-name`
                ]
               (get-in (qp.preprocess/preprocess q) [:stages 0 :fields]))))))
+
+(deftest ^:parallel implicit-join-after-summarizing-stage-with-same-join-test
+  (testing "A stage after a breakout on a remapped FK joins the FK target again for a column the breakout drops (#85572)"
+    (let [mp        (lib.tu/remap-metadata-provider meta/metadata-provider
+                                                    (meta/id :orders :user-id)
+                                                    (meta/id :people :name))
+          query     (-> (lib/query mp (meta/table-metadata :orders))
+                        (lib/aggregate (lib/count))
+                        (lib/breakout (meta/field-metadata :orders :user-id))
+                        (lib/append-stage))
+          filter-on (fn [field value]
+                      (qp.preprocess/preprocess
+                       (lib/filter query (lib/= (m/find-first #(= (:id %) (meta/id :people field))
+                                                              (lib/filterable-columns query))
+                                                value))))]
+      (testing "City is not returned by the first stage, so the second stage joins People itself"
+        (let [preprocessed (filter-on :city "Wood River")]
+          (testing "sanity check: the first stage joins People for the remap"
+            (is (=? [{:alias "PEOPLE__via__USER_ID", :fk-field-id (meta/id :orders :user-id)}]
+                    (get-in preprocessed [:stages 0 :joins]))))
+          (is (=? {:joins   [{:alias       "PEOPLE__via__USER_ID"
+                              :fk-field-id (meta/id :orders :user-id)
+                              :conditions  [[:=
+                                             {}
+                                             [:field {} (meta/id :orders :user-id)]
+                                             [:field {:join-alias "PEOPLE__via__USER_ID"} (meta/id :people :id)]]]}]
+                   :filters [[:=
+                              {}
+                              [:field {:join-alias "PEOPLE__via__USER_ID"} (meta/id :people :city)]
+                              [:value {} "Wood River"]]]}
+                  (get-in preprocessed [:stages 1])))))
+      (testing "Name is returned by the first stage as the remapped User ID, so the second stage reuses its join"
+        (is (=? {:joins   (symbol "nil #_\"key is not present.\"")
+                 :filters [[:=
+                            {}
+                            [:field {:join-alias "PEOPLE__via__USER_ID"} (meta/id :people :name)]
+                            [:value {} "Hudson Borer"]]]}
+                (get-in (filter-on :name "Hudson Borer") [:stages 1])))))))
+
+(deftest ^:parallel implicit-join-after-remapped-breakout-e2e-test
+  (testing "A custom column on an implicitly joined column runs after a breakout on a remapped FK (#85572)"
+    (let [mp              (mt/metadata-provider)
+          orders-per-user (fn [mp]
+                            (let [user-id (lib.metadata/field mp (mt/id :orders :user_id))]
+                              (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                                  (lib/filter (lib/< user-id 5))
+                                  (lib/aggregate (lib/count))
+                                  (lib/breakout user-id)
+                                  (lib/append-stage)
+                                  (as-> $ (lib/expression $ "City" (m/find-first #(= (:id %) (mt/id :people :city))
+                                                                                 (lib/expressionable-columns $ -1 nil)))))))
+          rows            (fn [query]
+                            (sort-by first (mt/rows (qp/process-query query))))
+          people-id       (lib.metadata/field mp (mt/id :people :id))
+          id->name        (into {} (rows (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                                             (lib/with-fields [people-id (lib.metadata/field mp (mt/id :people :name))])
+                                             (lib/filter (lib/< people-id 5)))))
+          cities          (rows (orders-per-user mp))]
+      (testing "sanity check: without the remap the query returns users with names"
+        (is (seq cities))
+        (is (every? id->name (map first cities))))
+      (is (= (map (fn [[user-id order-count city]]
+                    [user-id order-count city (id->name user-id)])
+                  cities)
+             (rows (orders-per-user (lib.tu/remap-metadata-provider mp
+                                                                    (mt/id :orders :user_id)
+                                                                    (mt/id :people :name)))))))))
