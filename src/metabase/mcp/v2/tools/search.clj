@@ -428,9 +428,9 @@
 ;;; ------------------------------------------------ Search mode ---------------------------------------------------
 
 (defn- engine-results
-  "Run the shared metabot search pipeline and return `{:rows [...] :total <int>}`. Rows are the
-   postprocessed+enriched results with `:collection_path` attached; `total` is the engine's match
-   count for the (fused) result set."
+  "Return the shared Metabot search results in `:rows`, with `:collection_path` added.
+  `:total` counts all fused matches and `:strong-total` counts strong matches before pagination.
+  An empty `entity-types` returns empty rows and zero total."
   [{:keys [term_queries semantic_queries created_by archived]} entity-types collection-id limit offset]
   ;; The tool redirects query-less listings to browse_*, so engine-results only ever runs with a
   ;; query present — no :filters-only? branch to trip.
