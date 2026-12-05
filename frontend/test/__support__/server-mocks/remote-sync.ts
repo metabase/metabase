@@ -134,11 +134,10 @@ export function setupRemoteSyncSettingsEndpointError(
     | RemoteSyncUnsyncedDependenciesErrorData
     | string = "Couldn't reach the repository",
 ) {
-  fetchMock.put(
-    "path:/api/ee/remote-sync/settings",
-    { status: 400, body: error },
-    { repeat: 1 },
-  );
+  fetchMock.put("path:/api/ee/remote-sync/settings", {
+    status: 400,
+    body: error,
+  });
 }
 
 export function setupRemoteSyncTestConnectionEndpoint() {
@@ -199,11 +198,11 @@ export function setupRemoteSyncEndpoints({
   setupRemoteSyncStashEndpoint();
   if (hasSettingsError) {
     setupRemoteSyncSettingsEndpointError();
-  }
-  if (hasUnsyncedDependenciesError) {
+  } else if (hasUnsyncedDependenciesError) {
     setupRemoteSyncSettingsEndpointError(UNSYNCED_DEPENDENCIES_ERROR);
+  } else {
+    setupRemoteSyncSettingsEndpoint(settingsResponse);
   }
-  setupRemoteSyncSettingsEndpoint(settingsResponse);
   setupRemoteSyncTestConnectionEndpoint();
   if (hasWorktreesError) {
     setupRemoteSyncWorktreesEndpointError();

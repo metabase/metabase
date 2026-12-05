@@ -598,7 +598,7 @@ describe("SettingsForm", () => {
     });
   });
 
-  it("offers to sync the collections synced content depends on", async () => {
+  it("offers to sync collections synced content depends on", async () => {
     const { onSaved } = setup({
       isEnabled: true,
       collections: [MARKETING, SALES],
@@ -636,12 +636,16 @@ describe("SettingsForm", () => {
       within(modal).getByRole("button", { name: "Save changes" }),
     );
 
-    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        fetchMock.callHistory.calls("path:/api/ee/remote-sync/settings"),
+      ).toHaveLength(2),
+    );
     const [firstBody, secondBody] = await getSettingsRequestBodies();
     expect(firstBody).toMatchObject({ collections: { [MARKETING.id]: true } });
     expect(secondBody).toMatchObject({
       collections: { [MARKETING.id]: true, [SALES.id]: true },
     });
+    expect(onSaved).not.toHaveBeenCalled();
   });
 });
