@@ -91,26 +91,50 @@
     [:cast column :text]))
 
 (defn user-recency-expr
-  "Expression to select the `:user-recency` timestamp for the `current-user-id`."
-  [{:keys [current-user-id]}]
-  (let [one-day-ago [:date-add [:now] -1 :day]]
-    ^:allow-subquery
-    {:select [[[:case
-                ;; Transforms get a hardcoded 1-day last_viewed_at because we don't track views on them
-                [:= :search_index.model "transform"]
-                one-day-ago
-                :else
-                [:max (u/qualified-key (t2/table-name :model/RecentViews) :timestamp)]]
-               :last_viewed_at]]
-     :from   [(t2/table-name :model/RecentViews)]
-     :where  [:and
-              [:= (u/qualified-key (t2/table-name :model/RecentViews) :user_id) current-user-id]
-              [:= (cast-to-text (u/qualified-key (t2/table-name :model/RecentViews) :model_id)) :search_index.model_id]
-              [:= (u/qualified-key (t2/table-name :model/RecentViews) :model)
-               [:case
-                [:= :search_index.model "dataset"] "card"
-                [:= :search_index.model "metric"] "card"
-                :else :search_index.model]]]}))
+  "Expression for the current user's latest view, or yesterday for transforms.
+  The optional timestamp expression replaces the correlated lookup."
+  ([{:keys [current-user-id]}]
+   (let [one-day-ago [:date-add [:now] -1 :day]]
+     ^:allow-subquery
+     {:select [[[:case
+                 ;; Transforms get a hardcoded 1-day last_viewed_at because we don't track views on them
+                 [:= :search_index.model "transform"]
+                 one-day-ago
+                 :else
+                 [:max (u/qualified-key (t2/table-name :model/RecentViews) :timestamp)]]
+                :last_viewed_at]]
+      :from   [(t2/table-name :model/RecentViews)]
+      :where  [:and
+               [:= (u/qualified-key (t2/table-name :model/RecentViews) :user_id) current-user-id]
+               [:= (cast-to-text (u/qualified-key (t2/table-name :model/RecentViews) :model_id)) :search_index.model_id]
+               [:= (u/qualified-key (t2/table-name :model/RecentViews) :model)
+                [:case
+                 [:= :search_index.model "dataset"] "card"
+                 [:= :search_index.model "metric"] "card"
+                 :else :search_index.model]]]}))
+  ([_search-ctx timestamp-expr]
+   [:case
+    [:= :search_index.model "transform"] [:date-add [:now] -1 :day]
+    :else timestamp-expr]))
+
+(defn join-user-recency
+  "Join each candidate to its latest view by `user-id`, across view contexts."
+  [query user-id]
+  (sql.helpers/left-join
+   query
+   [^:allow-subquery
+    {:select   [:model [(cast-to-text :model_id) :model_id] [[:max :timestamp] :viewed_at]]
+     :from     [(t2/table-name :model/RecentViews)]
+     :where    [:= :user_id user-id]
+     :group-by [:model :model_id]}
+    :user_recency]
+   [:and
+    [:= :user_recency.model_id :search_index.model_id]
+    [:= :user_recency.model
+     [:case
+      [:= :search_index.model "dataset"] "card"
+      [:= :search_index.model "metric"] "card"
+      :else :search_index.model]]]))
 
 (defn library-score-expr
   "Score expression: 1 when `:root_collection_type` is one of the library collection types, else 0."
