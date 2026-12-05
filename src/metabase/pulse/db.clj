@@ -539,24 +539,24 @@
   (app-db/select-batched-map #(t2/select-pk->fn (fn [user] (dissoc user :id)) [:model/User :id :first_name :last_name :email] :id [:in %])
                              user-ids))
 
-(defn pulses-with-ids
+(mu/defn pulses-with-ids
   "The Pulses whose ids are in `pulse-ids`, archived or not."
-  [pulse-ids]
+  [pulse-ids :- [:sequential ::lib.schema.id/pulse]]
   (app-db/select-batched #(t2/select :model/Pulse :id [:in %]) pulse-ids))
 
-(defn dashboard-parameters
+(mu/defn dashboard-parameters
   "The id and parameters of the Dashboard with `dashboard-id`, or nil."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-one [:model/Dashboard :id :parameters] :id dashboard-id))
 
-(defn dashboard-name-description-creator
+(mu/defn dashboard-name-description-creator
   "The name, description, and creator id of the Dashboard with `dashboard-id`, or nil."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-one [:model/Dashboard :name :description :creator_id] :id dashboard-id))
 
-(defn unarchived-pulses-for-dashboard
+(mu/defn unarchived-pulses-for-dashboard
   "The unarchived Pulses of the Dashboard with `dashboard-id`, in id order."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select :model/Pulse :dashboard_id dashboard-id :archived false {:order-by [[:id :asc]]}))
 
 (mu/defn collection-pulse-items :- [:maybe :map]

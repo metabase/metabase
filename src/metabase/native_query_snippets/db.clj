@@ -8,7 +8,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.native-query-snippets.schema :as native-query-snippets.schema]
    [metabase.permissions.core :as perms]
-   [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.premium-features.core :refer [defenterprise-schema]]
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
@@ -101,11 +101,12 @@
                          (when-not include-personal-collections?
                            (collections.listing/outside-personal-collections-clause :snippet :collection))])})))
 
-(defenterprise snippets-collection-children-query
+(defenterprise-schema snippets-collection-children-query :- :map
   "Collection children query for snippets on OSS. Returns all snippets regardless of collection, because snippet
   collections are an EE feature."
   metabase-enterprise.snippet-collections.api.native-query-snippet
-  [_collection {:keys [archived?]}]
+  [_collection         :- :map
+   {:keys [archived?]} :- :map]
   {:select [:id :name :entity_id [[:literal "snippet"] :model]]
    :from   [[(t2/table-name :model/NativeQuerySnippet) :nqs]]
    :where  [:= :archived (boolean archived?)]})
