@@ -779,6 +779,55 @@ describe("editing a custom column from its header", () => {
     const [clause] = onEditSummaryFormula.mock.calls[0];
     expect(Lib.isSameClause(clause, expression)).toBe(true);
   });
+
+  it("renames a Group by formula to the title set in its header formatting once the popover closes", async () => {
+    const title = "Excited category";
+    const question = new Question(
+      createMockUnsavedCard({
+        dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+          stages: [
+            {
+              source: { type: "table", id: PRODUCTS_ID },
+              expressions: [getCustomColumnSpec(GENERATED_NAME)],
+              aggregations: [{ type: "operator", operator: "count" }],
+              breakouts: [{ type: "column", name: GENERATED_NAME }],
+            },
+          ],
+        }),
+      }),
+      metadata,
+    );
+    const { onQuestionChange } = setup({
+      question,
+      columns: [createCustomColumn(GENERATED_NAME, "breakout")],
+      rows: [["Gizmo!"]],
+    });
+
+    const actions = await openHeaderActions(GENERATED_NAME);
+    await userEvent.click(
+      within(actions).getByRole("button", { name: /gear icon/i }),
+    );
+    const titleInput = within(
+      await screen.findByTestId("column-formatting-settings"),
+    ).getByDisplayValue(GENERATED_NAME);
+    await userEvent.clear(titleInput);
+    await userEvent.type(titleInput, title);
+    await userEvent.tab();
+    expect(onQuestionChange).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Escape}");
+
+    await waitFor(() => expect(onQuestionChange).toHaveBeenCalledTimes(1));
+    const [nextQuestion, change] = onQuestionChange.mock.calls[0];
+    expect(change).toEqual({
+      isNewColumn: false,
+      renamedFormula: { stageIndex: 0, name: GENERATED_NAME, nextName: title },
+    });
+    const nextQuery = nextQuestion.query();
+    const [breakout] = Lib.breakouts(nextQuery, -1);
+    expect(Lib.displayInfo(nextQuery, -1, breakout).displayName).toBe(title);
+    expect(nextQuestion.settings().column_settings).toEqual({});
+  });
 });
 
 function setupTracking() {
