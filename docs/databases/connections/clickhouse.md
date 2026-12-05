@@ -85,7 +85,7 @@ You can limit the number of HTTP connections in the JDBC driver used to connect 
 
 ### Allow unfolding of JSON columns
 
-Metabase can unfold `JSON` columns into their component fields, so each JSON key becomes a column. JSON unfolding is on by default. For existing ClickHouse connections, Metabase unfolds `JSON` columns at the next sync.
+Metabase can unfold `JSON` columns into their component fields, so each JSON key becomes a column. JSON unfolding is on by default. 
 
 If you notice a hit to performance, [turn off JSON unfolding](../../data-modeling/metadata/json-unfolding.md#toggling-json-unfolding-for-a-database). You can also [turn off unfolding for individual columns](../../data-modeling/metadata/json-unfolding.md#toggling-json-unfolding-for-a-specific-column).
 
