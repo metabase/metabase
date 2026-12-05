@@ -6,7 +6,7 @@ import {
   useDeleteHttpActionMutation,
   useUpdateHttpActionMutation,
 } from "metabase-enterprise/api";
-import type { DataApp, HttpAction } from "metabase-types/api";
+import type { DataApp, HttpAction, IconName } from "metabase-types/api";
 
 import { ChangeConfirmModal } from "../ChangeConfirmModal";
 
@@ -34,7 +34,7 @@ export function HttpActionArchiveModal({
 }: HttpActionArchiveModalProps) {
   const [updateHttpAction] = useUpdateHttpActionMutation();
   const [deleteHttpAction] = useDeleteHttpActionMutation();
-  const copy = getCopy(change, action.name);
+  const copy = getConfirmationCopy(change, action.name);
 
   const applyChange = () =>
     change === "delete"
@@ -54,7 +54,7 @@ export function HttpActionArchiveModal({
         ) : undefined
       }
       message={copy.message}
-      confirmButtonText={copy.confirm}
+      confirmButtonText={getHttpActionChangeLabel(change).label}
       confirmButtonProps={change === "restore" ? { color: "brand" } : undefined}
       successMessage={copy.success}
       onConfirm={applyChange}
@@ -64,27 +64,35 @@ export function HttpActionArchiveModal({
   );
 }
 
-function getCopy(change: HttpActionArchiveChange, name: string) {
+/** How a menu item and the confirm button name `change`. */
+export function getHttpActionChangeLabel(change: HttpActionArchiveChange) {
+  return match(change)
+    .returnType<{ icon: IconName; label: string }>()
+    .with("archive", () => ({ icon: "archive", label: t`Archive` }))
+    .with("restore", () => ({ icon: "unarchive", label: t`Restore` }))
+    .with("delete", () => ({ icon: "trash", label: t`Delete permanently` }))
+    .exhaustive();
+}
+
+/** How the confirmation of `change` names the action called `name`. */
+function getConfirmationCopy(change: HttpActionArchiveChange, name: string) {
   return match(change)
     .with("archive", () => ({
       title: t`Archive ${name}?`,
       message: t`Apps can't run it while it's archived.`,
       appsMessage: t`These apps list it and will stop opening:`,
-      confirm: t`Archive`,
       success: t`${name} archived`,
     }))
     .with("restore", () => ({
       title: t`Restore ${name}?`,
       message: t`Apps that list it can run it again.`,
       appsMessage: t`These apps list it and can use it again:`,
-      confirm: t`Restore`,
       success: t`${name} restored`,
     }))
     .with("delete", () => ({
       title: t`Delete ${name} permanently?`,
       message: t`This can't be undone.`,
       appsMessage: t`These apps list it and won't open until it's removed from their allowed actions:`,
-      confirm: t`Delete permanently`,
       success: t`${name} deleted`,
     }))
     .exhaustive();

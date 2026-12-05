@@ -113,16 +113,22 @@ export type PlaceholderNames = {
 
 /**
  * The names the `{{params.*}}`, `{{secrets.*}}` and `{{env.*}}` placeholders of `templates` use, each once, in order.
+ * `outsideOptionalBlocks` leaves out those inside `[[...]]` blocks, which the request leaves out when a value is
+ * missing.
  */
-export function getPlaceholderNames(
+export function scanPlaceholders(
   templates: readonly string[],
+  { outsideOptionalBlocks = false } = {},
 ): PlaceholderNames {
-  const placeholders = templates.flatMap((template) =>
-    Array.from(template.matchAll(PLACEHOLDER), ([, namespace, name]) => ({
+  const placeholders = templates.flatMap((template) => {
+    const scanned = outsideOptionalBlocks
+      ? template.replace(OPTIONAL_BLOCK, "")
+      : template;
+    return Array.from(scanned.matchAll(PLACEHOLDER), ([, namespace, name]) => ({
       namespace,
       name,
-    })),
-  );
+    }));
+  });
   const namesIn = (namespace: string) =>
     _.uniq(
       placeholders
@@ -135,18 +141,6 @@ export function getPlaceholderNames(
     secrets: namesIn("secrets"),
     env: namesIn("env"),
   };
-}
-
-/**
- * [[getPlaceholderNames]] without the placeholders inside `[[...]]` blocks, which the request leaves out when a value
- * is missing.
- */
-export function getPlaceholderNamesOutsideOptionalBlocks(
-  templates: readonly string[],
-): PlaceholderNames {
-  return getPlaceholderNames(
-    templates.map((template) => template.replace(OPTIONAL_BLOCK, "")),
-  );
 }
 
 /** Every placeholder an HTTP action with `names` can use, without its braces: `params.deal_id`, `request.id`. */

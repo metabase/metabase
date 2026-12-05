@@ -1,12 +1,21 @@
-import type { ReactNode } from "react";
 import { match } from "ts-pattern";
 import { c, msgid, ngettext, t } from "ttag";
 
-import { Ellipsified, type TreeTableColumnDef } from "metabase/ui";
+import {
+  Ellipsified,
+  FixedSizeIcon,
+  Menu,
+  type TreeTableColumnDef,
+} from "metabase/ui";
 import type { ActionProvider, HttpAction } from "metabase-types/api";
 
 import type { HttpActionUsages } from "../../hooks/use-http-action-usages";
 import { findProviderTemplate, getUrlTemplateHost } from "../../utils";
+import {
+  type HttpActionArchiveChange,
+  getHttpActionChangeLabel,
+} from "../HttpActionArchiveModal";
+import { HttpListRowMenu } from "../HttpListTable";
 
 import { HttpActionStatusBadge } from "./HttpActionStatusBadge";
 import type { HttpActionRow } from "./types";
@@ -55,11 +64,14 @@ export function getTypeAndRequestLabels(
 }
 
 type GetColumnsOpts = {
-  renderRowMenu?: (row: HttpActionRow) => ReactNode;
+  /** What each row's menu offers; nothing leaves the menu out. */
+  changes: readonly HttpActionArchiveChange[];
+  onChange: (row: HttpActionRow, change: HttpActionArchiveChange) => void;
 };
 
 export function getColumns({
-  renderRowMenu,
+  changes,
+  onChange,
 }: GetColumnsOpts): TreeTableColumnDef<HttpActionRow>[] {
   const columns: TreeTableColumnDef<HttpActionRow>[] = [
     {
@@ -106,7 +118,7 @@ export function getColumns({
     },
   ];
 
-  if (renderRowMenu === undefined) {
+  if (changes.length === 0) {
     return columns;
   }
   return [
@@ -115,7 +127,22 @@ export function getColumns({
       id: "menu",
       header: "",
       width: MENU_COLUMN_WIDTH,
-      cell: ({ row }) => renderRowMenu(row.original),
+      cell: ({ row }) => (
+        <HttpListRowMenu name={row.original.name}>
+          {changes.map((change) => {
+            const { icon, label } = getHttpActionChangeLabel(change);
+            return (
+              <Menu.Item
+                key={change}
+                leftSection={<FixedSizeIcon name={icon} />}
+                onClick={() => onChange(row.original, change)}
+              >
+                {label}
+              </Menu.Item>
+            );
+          })}
+        </HttpListRowMenu>
+      ),
     },
   ];
 }

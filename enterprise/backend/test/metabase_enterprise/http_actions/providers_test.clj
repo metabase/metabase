@@ -2,7 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.definition :as http-actions.definition]
    [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-request.core :as http-request]
@@ -18,7 +18,7 @@
   (testing "each provider is one its schema accepts, and each of its templates is checked like an http_action"
     (doseq [provider (providers/all)]
       (testing (:id provider)
-        (is (= nil (http-actions.impl/provider-errors provider)))))))
+        (is (= nil (http-actions.definition/provider-errors provider)))))))
 
 (defn- github
   "The GitHub fixture provider, which only tests have."
@@ -28,9 +28,9 @@
 (deftest provider-errors-test
   (let [broken (fn [f & args] (apply update-in (github) [:templates 0] f args))]
     (testing "the fixture itself is valid"
-      (is (= nil (http-actions.impl/provider-errors (github)))))
+      (is (= nil (http-actions.definition/provider-errors (github)))))
     (testing "each rule refuses the provider, naming where"
-      (are [k provider] (contains? (http-actions.impl/provider-errors provider) k)
+      (are [k provider] (contains? (http-actions.definition/provider-errors provider) k)
         :templates
         (update (github) :templates conj (first (:templates (github))))
 
@@ -75,8 +75,11 @@
 
         :id
         (assoc (github) :id "GitHub")))
+    (testing "a slot named twice is named as Data Studio names it"
+      (is (= "Each variable slot needs its own name: github_api_url."
+             (:env (http-actions.definition/provider-errors (update (github) :env conj (first (:env (github)))))))))
     (testing "a template's own timeout and identity, which an action may override, are accepted"
-      (is (= nil (http-actions.impl/provider-errors (broken assoc :timeout_ms 5000 :sign_identity false)))))))
+      (is (= nil (http-actions.definition/provider-errors (broken assoc :timeout_ms 5000 :sign_identity false)))))))
 
 (deftest slots-prefixed-test
   (doseq [{provider-id :id :keys [secrets env]} (providers/all)

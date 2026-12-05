@@ -14,6 +14,7 @@ import {
 } from "metabase/ui";
 
 import { getPlaceholderSuggestions } from "../../utils";
+import { useHttpActionField } from "../HttpActionForm";
 
 const PLACEHOLDER_END = /^\s*\}\}/;
 
@@ -89,5 +90,32 @@ export function PlaceholderInput({
         </Combobox.Options>
       </Combobox.Dropdown>
     </Combobox>
+  );
+}
+
+type PlaceholderFieldProps = Omit<
+  PlaceholderInputProps,
+  "value" | "onChange" | "error"
+> & {
+  name: string;
+};
+
+/** [[PlaceholderInput]] bound to the text at `name`, which is always there, so a cleared one holds `""`. */
+export function PlaceholderField({
+  name,
+  ...inputProps
+}: PlaceholderFieldProps) {
+  const { value, setValue, error, readOnly } = useHttpActionField<string>(
+    name,
+    { keepBlank: true },
+  );
+  return (
+    <PlaceholderInput
+      {...inputProps}
+      value={value ?? ""}
+      error={error}
+      disabled={readOnly}
+      onChange={setValue}
+    />
   );
 }

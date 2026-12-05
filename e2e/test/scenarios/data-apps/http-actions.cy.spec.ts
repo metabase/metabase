@@ -3,13 +3,14 @@ import { enableJwtAuth } from "e2e/support/helpers/e2e-jwt-helpers";
 
 const { H } = cy;
 
-const APP_SLUG = "discounts";
-const APP_NAME = "Discounts";
+const APP_SLUG = "deal-desk";
+const APP_NAME = "Deal desk";
 
-// The deal the app asks a discount for.
+// The deal the app works on.
 const DEAL_ID = 42;
 
-// The iframe loads the SDK and the app's bundle before the app renders.
+// The iframe loads the SDK and the app's bundle, and logs in, before the app
+// renders.
 const APP_LOAD_TIMEOUT = 30000;
 
 const UUID_PATTERN =
@@ -29,9 +30,9 @@ describe("scenarios > data apps > HTTP actions", () => {
     ]);
     H.createHttpActionsCrmValues();
 
-    cy.log("import the app, which lists requestDiscount, and the actions");
-    H.syncHttpActionsRepositories({
-      message: "Add the discounts app and its HTTP actions",
+    cy.log("import the app and the actions it lists");
+    H.syncHttpActionsRepository({
+      message: "Add the Deal desk app and its HTTP actions",
     });
 
     cy.log("share the app with Finance, whose members approve discounts");
@@ -43,8 +44,6 @@ describe("scenarios > data apps > HTTP actions", () => {
         group_ids: [group.id],
       });
     });
-
-    cy.intercept("POST", "/api/action/*/execute").as("execute");
   });
 
   afterEach(() => {
@@ -52,31 +51,36 @@ describe("scenarios > data apps > HTTP actions", () => {
   });
 
   it("sends the viewer's identity and one key per submission, and shows the upstream's refusal", () => {
+    // This action's calls only, since every action of the app goes to the
+    // same endpoint.
+    cy.intercept(
+      "POST",
+      `/api/action/${H.REQUEST_DISCOUNT_ENTITY_ID}/execute`,
+    ).as("requestDiscount");
+
     cy.log("an admin isn't in Finance, so a 20% discount waits for approval");
-    openDiscountsApp();
+    openApp();
     requestDiscount(20);
-    H.dataAppIframe(APP_NAME)
+    app()
       .findByLabelText("Discount status")
       .should("have.text", "pending_approval");
 
     cy.log("a member of Finance gets the same discount approved");
     cy.signInAsNormalUser();
-    openDiscountsApp();
+    openApp();
     requestDiscount(20);
-    H.dataAppIframe(APP_NAME).within(() => {
+    app().within(() => {
       cy.findByLabelText("Discount status").should("have.text", "approved");
       cy.findByLabelText("Approved by").should("have.text", USERS.normal.email);
     });
 
     cy.log("the CRM refuses 60%, and a retry is the same submission");
     requestDiscount(60);
-    H.dataAppIframe(APP_NAME)
+    app()
       .findByRole("alert")
       .should("have.text", "Discounts over 50% aren't allowed.");
-    H.dataAppIframe(APP_NAME)
-      .findByRole("button", { name: "Request discount" })
-      .click();
-    cy.wait("@execute");
+    app().findByRole("button", { name: "Request discount" }).click();
+    cy.wait("@requestDiscount");
 
     cy.log("the CRM got who asked, and one idempotency key per submission");
     H.getHttpActionsTestBackendRequests({
@@ -100,17 +104,21 @@ describe("scenarios > data apps > HTTP actions", () => {
   });
 });
 
-function openDiscountsApp() {
+function app() {
+  return H.dataAppIframe(APP_NAME);
+}
+
+function openApp() {
   H.openDataApp(APP_SLUG);
-  H.dataAppIframe(APP_NAME)
+  app()
     .findByRole("heading", { name: APP_NAME, timeout: APP_LOAD_TIMEOUT })
     .should("be.visible");
 }
 
 function requestDiscount(discount: number) {
-  H.dataAppIframe(APP_NAME).within(() => {
+  app().within(() => {
     cy.findByLabelText("Discount").clear().type(String(discount));
     cy.findByRole("button", { name: "Request discount" }).click();
   });
-  cy.wait("@execute");
+  cy.wait("@requestDiscount");
 }

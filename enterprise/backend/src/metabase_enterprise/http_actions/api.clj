@@ -5,6 +5,7 @@
    [metabase-enterprise.http-actions.execute :as execute]
    [metabase-enterprise.http-actions.limits :as limits]
    [metabase-enterprise.http-actions.providers :as providers]
+   [metabase-enterprise.http-actions.resolve :as resolve]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase.actions.core :as actions]
    [metabase.actions.schema :as actions.schema]
@@ -118,7 +119,7 @@
                         [:action ::http-actions.schema/http-action.draft]]
    request]
   (check-http-action-admin-request request)
-  (impl/resolve-draft action))
+  (resolve/resolve-draft action))
 
 (def routes
   "`/api/ee/http-action` routes."

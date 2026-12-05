@@ -133,10 +133,6 @@ export function dataStudioArchivedHttpActions() {
   return `${dataStudioHttpActions()}/archived`;
 }
 
-export function newDataStudioHttpAction() {
-  return `${dataStudioHttpActions()}/new`;
-}
-
 /** The tabs of an HTTP action's page besides its definition, by their URL segment. */
 export type DataStudioHttpActionTab =
   | "parameters"
@@ -144,31 +140,29 @@ export type DataStudioHttpActionTab =
   | "test"
   | "used-by";
 
-export function newDataStudioHttpActionTab(tab: DataStudioHttpActionTab) {
-  return `${newDataStudioHttpAction()}/${tab}`;
+function withHttpActionTab(url: string, tab?: DataStudioHttpActionTab) {
+  return tab === undefined ? url : `${url}/${tab}`;
 }
 
-/** The page of a new action from the template that `templateRef`, `provider/template`, names. */
-export function newDataStudioHttpActionFromTemplate(templateRef: string) {
-  return `${newDataStudioHttpAction()}/template/${templateRef}`;
-}
-
-export function newDataStudioHttpActionFromTemplateTab(
-  templateRef: string,
-  tab: DataStudioHttpActionTab,
-) {
-  return `${newDataStudioHttpActionFromTemplate(templateRef)}/${tab}`;
-}
-
-export function dataStudioHttpAction(actionId: WritebackActionId) {
-  return `${dataStudioHttpActions()}/${actionId}`;
-}
-
-export function dataStudioHttpActionTab(
+export function dataStudioHttpAction(
   actionId: WritebackActionId,
-  tab: DataStudioHttpActionTab,
+  tab?: DataStudioHttpActionTab,
 ) {
-  return `${dataStudioHttpAction(actionId)}/${tab}`;
+  return withHttpActionTab(`${dataStudioHttpActions()}/${actionId}`, tab);
+}
+
+type NewDataStudioHttpActionParams = {
+  /** The template the action starts from, as `provider/template`. */
+  templateRef?: string;
+  tab?: DataStudioHttpActionTab;
+};
+
+export function newDataStudioHttpAction({
+  templateRef,
+  tab,
+}: NewDataStudioHttpActionParams = {}) {
+  const template = templateRef === undefined ? "" : `/template/${templateRef}`;
+  return withHttpActionTab(`${dataStudioHttpActions()}/new${template}`, tab);
 }
 
 export function dataStudioWorktrees() {

@@ -212,27 +212,22 @@ describe("Data Studio HTTP actions route", () => {
     reinitialize();
   });
 
-  it("shows the HTTP actions upsell to admins without the http-actions plugin", async () => {
-    setupHttpActionsRoute();
+  it.each([
+    { without: "the http-actions plugin", opts: {} },
+    { without: "the data-apps feature", opts: { hasHttpActionsPlugin: true } },
+  ])(
+    "shows the HTTP actions upsell to admins without $without",
+    async ({ opts }) => {
+      setupHttpActionsRoute(opts);
 
-    expect(
-      await screen.findByRole("heading", {
-        name: "Call your APIs from data apps",
-      }),
-    ).toBeInTheDocument();
-    expect(screen.queryByTestId("http-actions-page")).not.toBeInTheDocument();
-  });
-
-  it("shows the HTTP actions upsell to admins without the data-apps feature", async () => {
-    setupHttpActionsRoute({ hasHttpActionsPlugin: true });
-
-    expect(
-      await screen.findByRole("heading", {
-        name: "Call your APIs from data apps",
-      }),
-    ).toBeInTheDocument();
-    expect(screen.queryByTestId("http-actions-page")).not.toBeInTheDocument();
-  });
+      expect(
+        await screen.findByRole("heading", {
+          name: "Call your APIs from data apps",
+        }),
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId("http-actions-page")).not.toBeInTheDocument();
+    },
+  );
 
   it("routes /data-studio/http-actions to the section with the data-apps feature", async () => {
     setupHttpActionsRoute({

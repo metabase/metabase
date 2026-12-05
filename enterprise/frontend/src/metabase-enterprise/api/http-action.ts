@@ -36,7 +36,7 @@ export const httpActionApi = EnterpriseApi.injectEndpoints({
       {
         // The list serves one type at a time, and an HTTP action has one of two.
         queryFn: async (params, _api, _extra, fetchWithBQ) => {
-          const [requests, providers] = await Promise.all(
+          const results = await Promise.all(
             HTTP_ACTION_TYPES.map((type) =>
               fetchWithBQ({
                 method: "GET",
@@ -45,15 +45,14 @@ export const httpActionApi = EnterpriseApi.injectEndpoints({
               }),
             ),
           );
-          if (requests.error) {
-            return { error: requests.error };
-          }
-          if (providers.error) {
-            return { error: providers.error };
+          const error = results.find(
+            (result) => result.error !== undefined,
+          )?.error;
+          if (error !== undefined) {
+            return { error };
           }
           // fetchWithBQ does not type its data
-          const lists = [requests.data, providers.data] as HttpAction[][];
-          return { data: lists.flat() };
+          return { data: results.flatMap(({ data }) => data as HttpAction[]) };
         },
         providesTags: (actions = []) => provideHttpActionListTags(actions),
       },

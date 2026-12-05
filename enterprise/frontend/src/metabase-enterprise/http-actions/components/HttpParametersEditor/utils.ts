@@ -1,12 +1,20 @@
 import { match } from "ts-pattern";
 import { t } from "ttag";
+import _ from "underscore";
 
 import type { HttpActionParameter } from "metabase-types/api";
 
 export type HttpActionParameterType = HttpActionParameter["type"];
 
+type HttpActionLimitFields = {
+  min?: number;
+  max?: number;
+  max_length?: number;
+  values?: string[];
+};
+
 /** Every field a parameter of any type can have. */
-export type HttpActionParameterFields = {
+export type HttpActionParameterFields = HttpActionLimitFields & {
   slug: string;
   type: HttpActionParameterType;
   name?: string;
@@ -14,11 +22,20 @@ export type HttpActionParameterFields = {
   required?: boolean;
   hidden?: boolean;
   default?: string | number | boolean;
-  min?: number;
-  max?: number;
-  max_length?: number;
-  values?: string[];
 };
+
+/** The keys a parameter of each type has besides those of every parameter and its default. */
+const TYPE_KEYS: Record<HttpActionParameterType, readonly string[]> = {
+  string: ["max_length"],
+  integer: ["min", "max"],
+  number: ["min", "max"],
+  boolean: [],
+  date: [],
+  datetime: [],
+  enum: ["values"],
+};
+
+const SHARED_KEYS = ["slug", "name", "description", "required", "hidden"];
 
 /**
  * `parameter` with `changes`, as a parameter of its new type: without the fields that type doesn't have or a default
@@ -30,58 +47,47 @@ export function updateHttpActionParameter(
   changes: Partial<HttpActionParameterFields>,
 ): HttpActionParameter {
   const fields: HttpActionParameterFields = { ...parameter, ...changes };
-  const { slug, name, description, required, hidden } = fields;
   const value = fields.default;
-  const base = {
-    slug,
-    ...(name !== undefined ? { name } : {}),
-    ...(description !== undefined ? { description } : {}),
-    ...(required !== undefined ? { required } : {}),
-    ...(hidden !== undefined ? { hidden } : {}),
-  };
-  const limits = {
-    ...(fields.min !== undefined ? { min: fields.min } : {}),
-    ...(fields.max !== undefined ? { max: fields.max } : {}),
-  };
-  const stringDefault = typeof value === "string" ? { default: value } : {};
+  const isDefaultKept = isScalarOfType(value, fields.type);
+  // the table keeps exactly the keys of `fields.type`, which TypeScript can't follow through a lookup
+  return {
+    ...pickTypeKeys(fields, SHARED_KEYS),
+    ...(isDefaultKept ? { default: value } : {}),
+  } as HttpActionParameter;
+}
 
-  return match(fields.type)
-    .with("string", (type) => ({
-      ...base,
-      type,
-      ...stringDefault,
-      ...(fields.max_length !== undefined
-        ? { max_length: fields.max_length }
-        : {}),
-    }))
-    .with("integer", (type) => ({
-      ...base,
-      type,
-      // NaN stands for text that isn't a number yet, which the errors refuse
-      ...(typeof value === "number" &&
-      (Number.isInteger(value) || Number.isNaN(value))
-        ? { default: value }
-        : {}),
-      ...limits,
-    }))
-    .with("number", (type) => ({
-      ...base,
-      type,
-      ...(typeof value === "number" ? { default: value } : {}),
-      ...limits,
-    }))
-    .with("boolean", (type) => ({
-      ...base,
-      type,
-      ...(typeof value === "boolean" ? { default: value } : {}),
-    }))
-    .with("date", "datetime", (type) => ({ ...base, type, ...stringDefault }))
-    .with("enum", (type) => ({
-      ...base,
-      type,
-      values: fields.values ?? [],
-      ...stringDefault,
-    }))
+/** Its type and the defined fields of `fields` that the type has, and `sharedKeys`; an enum always has values. */
+function pickTypeKeys<T extends { type: HttpActionParameterType }>(
+  fields: T,
+  sharedKeys: readonly string[] = [],
+) {
+  const keys = [...sharedKeys, ...TYPE_KEYS[fields.type]];
+  const picked = _.pick(
+    fields,
+    (value, key) => value !== undefined && keys.includes(key),
+  );
+  return {
+    ...(fields.type === "enum" ? { values: [] } : {}),
+    ...picked,
+    type: fields.type,
+  };
+}
+
+/** Whether `value` is a default of a scalar of `type`. NaN stands for text that isn't a number yet, which the errors refuse. */
+function isScalarOfType(
+  value: HttpActionParameterFields["default"],
+  type: HttpActionParameterType,
+): boolean {
+  return match(type)
+    .with("string", "date", "datetime", "enum", () => typeof value === "string")
+    .with(
+      "integer",
+      () =>
+        typeof value === "number" &&
+        (Number.isInteger(value) || Number.isNaN(value)),
+    )
+    .with("number", () => typeof value === "number")
+    .with("boolean", () => typeof value === "boolean")
     .exhaustive();
 }
 

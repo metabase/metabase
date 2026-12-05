@@ -4,16 +4,7 @@ import { t } from "ttag";
 import _ from "underscore";
 import * as Yup from "yup";
 
-import { useMetadataToasts } from "metabase/common/hooks";
-import {
-  Form,
-  FormErrorMessage,
-  FormProvider,
-  FormSubmitButton,
-  FormTextInput,
-  FormTextarea,
-} from "metabase/forms";
-import { Button, Modal, Stack } from "metabase/ui";
+import { FormTextInput, FormTextarea } from "metabase/forms";
 import * as Errors from "metabase/utils/errors";
 import {
   useCreateHttpRequestSecretMutation,
@@ -22,6 +13,7 @@ import {
 import type { StoredHttpRequestSecret } from "metabase-types/api";
 
 import { getHttpRequestNameSchema, parseOrigins } from "../../utils";
+import { HttpRequestValueModal } from "../HttpRequestValueTable";
 
 /**
  * Whether saving `allowedHostsText` as the origins of a secret that has `storedAllowedHosts`, none for a new one, needs
@@ -89,17 +81,11 @@ export function HttpRequestSecretModal({
 }: HttpRequestSecretModalProps) {
   const [createSecret] = useCreateHttpRequestSecretMutation();
   const [updateSecret] = useUpdateHttpRequestSecretMutation();
-  const { sendSuccessToast } = useMetadataToasts();
   const storedAllowedHosts = secret?.allowed_hosts;
   const validationSchema = useMemo(
     () => getValidationSchema(storedAllowedHosts),
     [storedAllowedHosts],
   );
-  const initialValues: HttpRequestSecretValues = {
-    name: secret?.name ?? initialName,
-    value: "",
-    allowed_hosts: (storedAllowedHosts ?? initialAllowedHosts).join("\n"),
-  };
 
   const handleSubmit = async ({
     name,
@@ -113,7 +99,6 @@ export function HttpRequestSecretModal({
         value,
         allowed_hosts: allowedHosts,
       }).unwrap();
-      sendSuccessToast(t`Secret created`);
       onCreate?.(created);
     } else {
       await updateSecret({
@@ -123,52 +108,30 @@ export function HttpRequestSecretModal({
         // an emptied field is undefined, and a blank value would keep the stored one anyway
         ...(value !== undefined && value.trim() !== "" ? { value } : {}),
       }).unwrap();
-      sendSuccessToast(t`Secret updated`);
     }
-    onClose();
   };
 
   return (
-    <Modal
-      title={secret === undefined ? t`Create secret` : t`Edit secret`}
-      opened
+    <HttpRequestValueModal<HttpRequestSecretValues>
+      kind="secret"
+      isEditing={secret !== undefined}
+      initialValues={{
+        name: secret?.name ?? initialName,
+        value: "",
+        allowed_hosts: (storedAllowedHosts ?? initialAllowedHosts).join("\n"),
+      }}
+      validationSchema={validationSchema}
+      onSubmit={handleSubmit}
       onClose={onClose}
     >
-      <FormProvider
-        initialValues={initialValues}
-        validationSchema={validationSchema}
-        onSubmit={handleSubmit}
-      >
-        <Form>
-          <Stack gap="lg" mt="sm">
-            <FormTextInput
-              name="name"
-              label={t`Name`}
-              description={
-                secret === undefined
-                  ? t`Use it in a request as {{secrets.name}}.`
-                  : t`Renaming it breaks the actions that use the old name.`
-              }
-            />
-            <SecretValueInput storedAllowedHosts={storedAllowedHosts} />
-            <FormTextarea
-              name="allowed_hosts"
-              label={t`Allowed origins`}
-              description={t`One per line, such as https://api.example.com. The secret is only sent to these origins.`}
-              minRows={3}
-            />
-          </Stack>
-          <Modal.Footer>
-            <FormErrorMessage flex={1} />
-            <Button onClick={onClose}>{t`Cancel`}</Button>
-            <FormSubmitButton
-              label={secret === undefined ? t`Create` : t`Save`}
-              variant="filled"
-            />
-          </Modal.Footer>
-        </Form>
-      </FormProvider>
-    </Modal>
+      <SecretValueInput storedAllowedHosts={storedAllowedHosts} />
+      <FormTextarea
+        name="allowed_hosts"
+        label={t`Allowed origins`}
+        description={t`One per line, such as https://api.example.com. The secret is only sent to these origins.`}
+        minRows={3}
+      />
+    </HttpRequestValueModal>
   );
 }
 

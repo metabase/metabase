@@ -191,6 +191,17 @@
   (when-let [errors (not-empty (dissoc (action-errors draft false) :name))]
     (throw (invalid-action (tru "The HTTP action is invalid: {0}" (errors-summary errors)) errors))))
 
+(defn resolve-draft
+  "What `draft`, an HTTP action that isn't saved or a saved one's map, resolves to, for the editor's resolved request and
+  its detaching: `{:http_action definition :env_defaults {env-name default}}`. `:http_action` is the definition an
+  `http_action` may have, and `:env_defaults` the defaults of the provider's env slots that it relies on, by the env
+  name after the action's bindings, which an `http_action` has no slots for. Reads no secret or env value.
+  Throws what [[validate!]] throws for `draft`, but for its name, which a draft needn't have."
+  [draft]
+  (check-draft draft)
+  (let [{:keys [definition env-defaults]} (resolve-action draft)]
+    {:http_action definition :env_defaults env-defaults}))
+
 (defn action-parameters
   "The parameters of the HTTP `action`, computed as [[parameter/computed-parameters]] does from the definition it
   resolves to; none for a template action that doesn't resolve."
@@ -254,23 +265,30 @@
 ;;; --------------------------------------------------- Usages -----------------------------------------------------
 
 (defn- used-names
-  "The names of the secrets and env values the HTTP action `action` uses, `{:secrets names :env names}`: those its
-  resolved definition declares, or for a template action that doesn't resolve, the names it binds slots to."
+  "The names of the secrets and env values the HTTP action `action` uses, `{:secrets names :env names}`, with the
+  `:env-defaults` of its template: those its resolved definition declares, or for a template action that doesn't
+  resolve, the names it binds slots to."
   [{:keys [http_action_provider] :as action}]
-  (let [{:keys [definition]} (try-resolve action)]
+  (let [{:keys [definition env-defaults]} (try-resolve action)]
     (if definition
-      (select-keys definition [:secrets :env])
-      {:secrets (vals (:secrets http_action_provider))
-       :env     (vals (:env http_action_provider))})))
+      (assoc (select-keys definition [:secrets :env]) :env-defaults env-defaults)
+      {:secrets      (vals (:secrets http_action_provider))
+       :env          (vals (:env http_action_provider))
+       :env-defaults {}})))
 
 (defmethod http-request/usages :actions
   [_consumer]
   (reduce (fn [usages {:keys [id] action-name :name :as action}]
-            (reduce-kv (fn [usages kind names]
-                         (reduce #(update-in %1 [kind %2] (fnil conj []) {:id id :name action-name})
-                                 usages
-                                 (distinct names)))
-                       usages
-                       (used-names action)))
+            (let [{:keys [env-defaults] :as names} (used-names action)
+                  item                             (fn [kind used-name]
+                                                     (let [default (when (= :env kind) (get env-defaults used-name))]
+                                                       (cond-> {:id id :name action-name}
+                                                         default (assoc :default default))))]
+              (reduce-kv (fn [usages kind names]
+                           (reduce #(update-in %1 [kind %2] (fnil conj []) (item kind %2))
+                                   usages
+                                   (distinct names)))
+                         usages
+                         (select-keys names [:secrets :env]))))
           {:secrets {} :env {}}
           (actions/unarchived-http-actions)))

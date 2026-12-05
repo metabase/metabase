@@ -1,12 +1,12 @@
 import { createMockActionProvider } from "metabase-types/api/mocks";
 
 import {
-  getPlaceholderNames,
   getPlaceholderOptions,
   getPlaceholderSuggestions,
   getProviderIconName,
   getUrlTemplateHost,
   getUrlWithoutScheme,
+  scanPlaceholders,
 } from "./utils";
 
 describe("getUrlTemplateHost", () => {
@@ -48,13 +48,13 @@ describe("getProviderIconName", () => {
   });
 });
 
-describe("getPlaceholderNames", () => {
+describe("scanPlaceholders", () => {
   it("finds each parameter, secret and env name once, in order", () => {
     expect(
-      getPlaceholderNames([
+      scanPlaceholders([
         "{{env.crm_url}}/deals/{{params.deal_id}}[[?note={{ params.note }}]]",
         "Bearer {{secrets.crm_token}}",
-        "{{params.deal_id}} by {{user.email}} as {{request.id}}",
+        "{{params.deal_id}} by {{user.email}} as {{ request.id }}",
       ]),
     ).toEqual({
       params: ["deal_id", "note"],
@@ -64,11 +64,21 @@ describe("getPlaceholderNames", () => {
   });
 
   it("ignores a placeholder that isn't closed", () => {
-    expect(getPlaceholderNames(["{{params.deal_id"])).toEqual({
+    expect(scanPlaceholders(["{{params.deal_id"])).toEqual({
       params: [],
       secrets: [],
       env: [],
     });
+  });
+
+  it.each([
+    {
+      title: "a block hides its placeholders only when asked to",
+      templates: ["[[?key={{request.id}}&id={{params.id}}]]"],
+      params: ["id"],
+    },
+  ])("$title", ({ templates, params }) => {
+    expect(scanPlaceholders(templates)).toMatchObject({ params });
   });
 });
 

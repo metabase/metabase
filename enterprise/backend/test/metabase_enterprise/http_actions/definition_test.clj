@@ -1,7 +1,8 @@
-(ns metabase-enterprise.http-actions.definition-test
+(ns ^:synchronized metabase-enterprise.http-actions.definition-test
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.definition :as http-actions.definition]
+   [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
    [metabase-enterprise.http-actions.test-util
@@ -11,6 +12,8 @@
    (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once provider-tu/do-with-fixture-providers!)
 
 (defn- errors-of! [action]
   (:errors (thrown #(http-actions.resolve/validate! action false))))
@@ -145,7 +148,7 @@
 
 (deftest hidden-parameter-fixed-test
   (is (nil? (http-actions.definition/provider-errors stamped)))
-  (mt/with-dynamic-fn-redefs [providers/all (constantly [stamped])]
+  (with-redefs [providers/extra-providers [stamped]]
     (testing "a parameter the template hides, which fixes its value, can't be shown"
       (doseq [override [{:hidden false} {:hidden false :default "ops"}]]
         (testing (pr-str override)
@@ -180,7 +183,7 @@
                 :response    {}}]})
 
 (deftest config-value-literal-text-test
-  (mt/with-dynamic-fn-redefs [providers/all (constantly [notes])]
+  (with-redefs [providers/extra-providers [notes]]
     (let [errors (fn [template-ref config]
                    (errors-of! {:name                 "addNote"
                                :type                 :http_action_provider
@@ -200,7 +203,7 @@
                     :type                 :http_action_provider
                     :http_action_provider {:template "notes/add_note" :config config}})
         config   {:label "l" :dir "d" :tag "t"}]
-    (mt/with-dynamic-fn-redefs [providers/all (constantly [notes])]
+    (with-redefs [providers/extra-providers [notes]]
       (testing "a block whose only placeholder is a config one is its text when the value is set, and saves"
         (let [action (add-note (assoc config :labels "bug,ui"))]
           (is (= "https://notes.example.com/notes?labels=bug%2Cui"

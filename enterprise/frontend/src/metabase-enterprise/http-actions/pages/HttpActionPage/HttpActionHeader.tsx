@@ -20,8 +20,9 @@ import type {
 import {
   type HttpActionArchiveChange,
   HttpActionArchiveModal,
+  getHttpActionChangeLabel,
 } from "../../components/HttpActionArchiveModal";
-import type { HttpActionErrors } from "../../hooks/use-http-action-draft";
+import type { FormErrors } from "../../components/HttpActionForm";
 
 import {
   type HttpActionPageTab,
@@ -38,7 +39,7 @@ type HttpActionHeaderProps = {
   breadcrumb: string;
   title: ReactNode;
   tabs: readonly HttpActionPageTab[];
-  errors?: HttpActionErrors;
+  errors?: FormErrors;
   /** The number of apps that list the action, shown on its Used by tab. */
   appCount?: number;
   menu?: ReactNode;
@@ -91,14 +92,15 @@ type HttpActionMoreMenuProps = {
 };
 
 export function HttpActionMoreMenu({ onArchive }: HttpActionMoreMenuProps) {
+  const { icon, label } = getHttpActionChangeLabel("archive");
   return (
     <Menu position="bottom-start">
       <Menu.Target>
         <MoreMenuButton aria-label={t`Action options`} />
       </Menu.Target>
       <Menu.Dropdown>
-        <Menu.Item leftSection={<Icon name="archive" />} onClick={onArchive}>
-          {t`Archive`}
+        <Menu.Item leftSection={<Icon name={icon} />} onClick={onArchive}>
+          {label}
         </Menu.Item>
       </Menu.Dropdown>
     </Menu>
@@ -125,9 +127,11 @@ export function HttpActionArchivedBanner({
         <Text>{t`Apps can't run it until it's restored.`}</Text>
         {canChange && (
           <Group gap="sm">
-            <Button onClick={() => onChange("restore")}>{t`Restore`}</Button>
+            <Button onClick={() => onChange("restore")}>
+              {getHttpActionChangeLabel("restore").label}
+            </Button>
             <Button color="negative" onClick={() => onChange("delete")}>
-              {t`Delete permanently`}
+              {getHttpActionChangeLabel("delete").label}
             </Button>
           </Group>
         )}

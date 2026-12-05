@@ -4,8 +4,7 @@ import fetchMock from "fetch-mock";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupActionProvidersEndpoint,
-  setupHttpRequestEnvsEndpoint,
-  setupHttpRequestSecretsEndpoint,
+  setupHttpRequestItemsEndpoints,
   setupListDataAppsEndpoint,
   setupResolveHttpActionEndpoint,
 } from "__support__/server-mocks";
@@ -41,7 +40,7 @@ export type SetupHttpActionPageOpts = {
   isRemoteSyncReadOnly?: boolean;
 };
 
-/** Renders the HTTP action routes for an admin, with every endpoint the action pages read but the actions' own. */
+/** Renders the HTTP action routes for an admin, with every endpoint the action pages call but the actions' own. */
 export function setupHttpActionPage({
   initialRoute,
   providers,
@@ -54,8 +53,8 @@ export function setupHttpActionPage({
 }: SetupHttpActionPageOpts) {
   mockGetBoundingClientRect({ width: 1000, height: 1000 });
   setupActionProvidersEndpoint(providers, { delay: providersDelayMs });
-  setupHttpRequestSecretsEndpoint(secrets);
-  setupHttpRequestEnvsEndpoint(envs);
+  setupHttpRequestItemsEndpoints("secret", secrets);
+  setupHttpRequestItemsEndpoints("env", envs);
   setupResolveHttpActionEndpoint(resolution);
   setupListDataAppsEndpoint(apps);
   // the plugin reads the token features that `mockSettings` sets

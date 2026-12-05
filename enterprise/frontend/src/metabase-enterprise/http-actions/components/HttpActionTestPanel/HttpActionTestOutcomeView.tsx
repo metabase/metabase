@@ -1,169 +1,139 @@
-import { match } from "ts-pattern";
+import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { Alert, Code, Group, Icon, Stack, Text } from "metabase/ui";
-import type { ActionTestResult } from "metabase-types/api";
 
 import type { HttpActionTestOutcome } from "./types";
 import { getRefusedTestError } from "./utils";
 
-const BODY_MAX_HEIGHT = "30rem";
-
-type HttpActionTestOutcomeViewProps = {
-  outcome: HttpActionTestOutcome;
-};
-
 export function HttpActionTestOutcomeView({
   outcome,
-}: HttpActionTestOutcomeViewProps) {
-  return match(outcome)
-    .with({ type: "run" }, ({ run }) => <HttpActionTestRunView run={run} />)
-    .with({ type: "refused" }, ({ error }) => (
-      <HttpActionTestJsonSection
+}: {
+  outcome: HttpActionTestOutcome;
+}) {
+  if (outcome.type === "refused") {
+    return (
+      <OutcomeSection
         label={t`Error`}
         description={t`The test endpoint refused the test.`}
-        content={getRefusedTestError(error)}
-      />
-    ))
-    .exhaustive();
-}
-
-type HttpActionTestRunViewProps = {
-  run: ActionTestResult;
-};
-
-function HttpActionTestRunView({
-  run: { request, response, result, error },
-}: HttpActionTestRunViewProps) {
+      >
+        <BodyCode>{toJson(getRefusedTestError(outcome.error))}</BodyCode>
+      </OutcomeSection>
+    );
+  }
+  const { request, response, result, error } = outcome.run;
   return (
     <>
-      <TitleSection
-        withCard={false}
-        asRegion
+      <OutcomeSection
         label={t`Request`}
         description={t`As it was sent, with secrets masked.`}
       >
-        <Stack gap="md">
-          <Code block>{`${request.method} ${request.url}`}</Code>
-          <HttpActionTestHeaders headers={request.headers} />
-          <HttpActionTestBody body={request.body} />
-        </Stack>
-      </TitleSection>
-      <TitleSection
-        withCard={false}
-        asRegion
+        <Code block>{`${request.method} ${request.url}`}</Code>
+        <MessageParts headers={request.headers} body={request.body} />
+      </OutcomeSection>
+      <OutcomeSection
         label={t`Raw response`}
         description={t`As it arrived, with secrets masked. The app never sees it.`}
       >
         {response !== undefined ? (
-          <Stack gap="md">
+          <>
             <Group gap="sm">
               <Text fw="bold">{t`Status`}</Text>
               <Text>{response.status}</Text>
             </Group>
             {response.truncated && (
-              <Alert color="warning" icon={<Icon name="warning" />}>
-                {t`The response is over 1 MB, so only its first 1 MB shows.`}
-              </Alert>
+              <WarningAlert>{t`The response is over 1 MB, so only its first 1 MB shows.`}</WarningAlert>
             )}
-            <HttpActionTestHeaders headers={response.headers} />
-            <HttpActionTestBody body={response.body} />
-          </Stack>
+            <MessageParts headers={response.headers} body={response.body} />
+          </>
         ) : (
           <Text c="text-secondary">{t`No response arrived.`}</Text>
         )}
-      </TitleSection>
-      <HttpActionTestJsonSection
+      </OutcomeSection>
+      <OutcomeSection
         label={t`What the app gets`}
         description={
           error !== undefined
             ? t`The request failed, and the app gets this error.`
             : t`The result fields of the response.`
         }
-        content={error ?? result ?? {}}
-      />
+      >
+        <BodyCode>{toJson(error ?? result ?? {})}</BodyCode>
+      </OutcomeSection>
     </>
   );
 }
 
-type HttpActionTestJsonSectionProps = {
-  label: string;
-  description: string;
-  content: unknown;
-};
+type PartProps = { label: string; children: ReactNode };
 
-function HttpActionTestJsonSection({
-  label,
-  description,
-  content,
-}: HttpActionTestJsonSectionProps) {
-  return (
-    <TitleSection
-      withCard={false}
-      asRegion
-      label={label}
-      description={description}
-    >
-      <HttpActionTestCode>
-        {JSON.stringify(content, null, 2)}
-      </HttpActionTestCode>
-    </TitleSection>
-  );
+function OutcomeSection(props: PartProps & { description: string }) {
+  return <TitleSection {...props} withCard={false} asRegion />;
 }
 
-type HttpActionTestHeadersProps = {
+function MessageParts({
+  headers,
+  body,
+}: {
   headers: Record<string, unknown>;
-};
-
-function HttpActionTestHeaders({ headers }: HttpActionTestHeadersProps) {
-  const entries = Object.entries(headers);
-
-  return (
-    <Stack gap="xs">
-      <Text fw="bold">{t`Headers`}</Text>
-      {entries.length > 0 ? (
-        <Stack component="dl" gap="xs" m={0}>
-          {entries.map(([name, value]) => (
-            <Group key={name} gap="md" wrap="nowrap" align="flex-start">
-              <Text component="dt" w="16rem" c="text-secondary">
-                {name}
-              </Text>
-              <Text component="dd" m={0} flex={1} miw={0}>
-                {typeof value === "string" ? value : JSON.stringify(value)}
-              </Text>
-            </Group>
-          ))}
-        </Stack>
-      ) : (
-        <Text c="text-secondary">{t`No headers`}</Text>
-      )}
-    </Stack>
-  );
-}
-
-type HttpActionTestBodyProps = {
   body: string | null;
-};
+}) {
+  const entries = Object.entries(headers);
+  return (
+    <>
+      <Part label={t`Headers`}>
+        {entries.length > 0 ? (
+          <Stack component="dl" gap="xs" m={0}>
+            {entries.map(([name, value]) => (
+              <Group key={name} gap="md" wrap="nowrap" align="flex-start">
+                <Text component="dt" w="16rem" c="text-secondary">
+                  {name}
+                </Text>
+                <Text component="dd" m={0} flex={1} miw={0}>
+                  {typeof value === "string" ? value : JSON.stringify(value)}
+                </Text>
+              </Group>
+            ))}
+          </Stack>
+        ) : (
+          <Text c="text-secondary">{t`No headers`}</Text>
+        )}
+      </Part>
+      <Part label={t`Body`}>
+        {/* as it was sent or arrived: parsing it would rewrite numbers and lose big integers */}
+        {body !== null && body !== "" ? (
+          <BodyCode>{body}</BodyCode>
+        ) : (
+          <Text c="text-secondary">{t`No body`}</Text>
+        )}
+      </Part>
+    </>
+  );
+}
 
-// as it was sent or arrived: parsing it would rewrite numbers and lose big integers
-function HttpActionTestBody({ body }: HttpActionTestBodyProps) {
+function Part({ label, children }: PartProps) {
   return (
     <Stack gap="xs">
-      <Text fw="bold">{t`Body`}</Text>
-      {body !== null && body !== "" ? (
-        <HttpActionTestCode>{body}</HttpActionTestCode>
-      ) : (
-        <Text c="text-secondary">{t`No body`}</Text>
-      )}
+      <Text fw="bold">{label}</Text>
+      {children}
     </Stack>
   );
 }
 
-function HttpActionTestCode({ children }: { children: string }) {
+function WarningAlert({ children }: { children: ReactNode }) {
   return (
-    <Code block mah={BODY_MAX_HEIGHT} data-testid="http-action-test-body">
+    <Alert color="warning" icon={<Icon name="warning" />}>
+      {children}
+    </Alert>
+  );
+}
+
+function BodyCode({ children }: { children: string }) {
+  return (
+    <Code block mah="30rem" data-testid="http-action-test-body">
       {children}
     </Code>
   );
 }
+
+const toJson = (value: unknown) => JSON.stringify(value, null, 2);
