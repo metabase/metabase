@@ -56,6 +56,16 @@
 
 (set! *warn-on-reflection* true)
 
+(deftest file-path-parameters-must-be-readable-test
+  (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"]
+    (let [check #(driver.u/validate-connection-file-paths!
+                  :mysql {:host "h" :port 3306 :dbname "db" :additional-options %})]
+      (doseq [param ["keyStore" "trustStore" "serverSslCert" "localSocket"]]
+        (testing param
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
+                                (check (str param "=/etc/secret"))))
+          (is (nil? (check (str param "=/allowed-dir/ok")))))))))
+
 (deftest ssl-cert-path-must-be-readable-test
   ;; the "Server SSL certificate chain" field takes inline PEM, a `classpath:` resource, or a path to a file on the
   ;; Metabase host -- and a path has to be somewhere `readable-paths` allows

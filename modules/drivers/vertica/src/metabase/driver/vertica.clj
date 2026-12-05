@@ -41,6 +41,17 @@
   ["failonmultinodeplans" "hostnameverifier" "kerberoshostname" "maxpooledconnectionspernode" "nodedownwaittime"
    "preferredaddressfamily"])
 
+(defmethod driver/file-path-parameters :vertica
+  [_driver]
+  {"keystorepath"        :read
+   "truststorepath"      :read
+   "oauthtruststorepath" :read})
+
+(defmethod driver/non-file-path-parameters :vertica
+  [_driver]
+  ["directbatchinsert" "jaasconfigname" "kerberoshostname" "kerberosservicename" "keystorepassword" "logintimeout"
+   "loglevel" "lognamespace" "metadatacachelifetime" "oauthtruststorepassword" "truststorepassword"])
+
 (defmethod driver/disallowed-connection-parameters :vertica
   [driver]
   (into ((get-method driver/disallowed-connection-parameters :sql-jdbc) driver)

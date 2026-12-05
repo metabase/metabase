@@ -37,6 +37,22 @@
   [_]
   (alter-var-root #'timezones-test/broken-drivers conj :starburst))
 
+(deftest file-path-parameters-must-be-readable-test
+  (testing "a user-supplied file-path connection parameter has to be in the readable paths"
+    (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"]
+      (let [spec #(driver.u/validate-connection-file-paths!
+                   :starburst (merge {:host "h" :port 8080 :catalog "c" :user "u"} %))]
+        (testing "a path outside the allowed directories is refused"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
+                                (spec {:SSLKeyStorePath "/etc/secret.pem"})))
+          (doseq [param ["KerberosKeytabPath" "KerberosCredentialCachePath" "KerberosConfigPath"]]
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
+                                  (spec {:additional-options (str param "=/etc/krb5.conf")}))
+                param)))
+        (testing "a path inside one, or none at all, is allowed"
+          (is (nil? (spec {:SSLKeyStorePath "/allowed-dir/ok.pem"})))
+          (is (nil? (spec {}))))))))
+
 (deftest have-select-privilege-mixed-tables-test
   (testing "have-select-privilege? correctly handles mixed Hive/Iceberg tables (Issue #63127)"
     (testing "Returns true when DESCRIBE succeeds (compatible table type)"
