@@ -50,9 +50,7 @@ Some other features don't work with routed data:
 - Metabase doesn't [refresh caches automatically](../configuring-metabase/caching.md#some-permissions-setups-are-incompatible-with-automatic-cache-refreshing) for questions on a router database, even if you turn the setting on. Caching still works for the queries people run.
 - If routing applies to a person on any router database, that person won't see [individual records from indexed models](../data-modeling/models/models.md#surface-individual-records-in-search-by-matching-against-this-column) in search results, including models on other databases.
 
-With **guest embedding**, database queries will always be routed to the router database. This is because guest embed users don't have Metabase accounts, so there are no user attributes available to determine which destination database to route to.
-
-**Public links** will not work with database routing.
+**Public links** and **guest embeds** have no user attributes to route on. They work with a router database only if you [allow anonymous access](#allow-anonymous-access-for-public-links-and-guest-embeds), and then they always query the router database.
 
 ## How database routing works
 
@@ -68,6 +66,24 @@ With the router database set up with its destination databases, an admin can the
 2. Once connected to this initial database (the "Router database"), go to its Database routing section and toggle on **Enable database routing**.
 3. In the **User attribute to match destination database slug** dropdown, choose the user attribute you want to use to determine which database a user should be routed to. The dropdown lists the attributes your people already have, so you'll need to [add the attribute](#user-attributes-and-database-routing) to at least one person first.
 4. In the **Destination databases** section, click **Add**, then fill out the connection details. For each destination database, you'll need to specify a **slug** - this slug is the value that Metabase will use to match against the user attribute you assigned to the router database. At run time, when a user views a question built on the router database, Metabase will check the person's user attribute. If the value matches this slug, the question will query this destination database instead.
+
+## Allow anonymous access for public links and guest embeds
+
+Public links and guest embeds don't know who's viewing them, so Metabase has no user attribute to route their queries on. By default, Metabase refuses their queries on a router database, and they show the error "This database does not allow anonymous access."
+
+To let public links and guest embeds query a router database:
+
+1. Go to _Admin > Databases_, select the router database, and find its **Database routing** section.
+2. Choose a **User attribute to match destination database slug**, if you haven't already.
+3. Turn on **Allow anonymous access**.
+
+With **Allow anonymous access** on, public links, guest embeds, and guest embed previews always query the router database, never a destination database.
+
+If you turn on routing for a database that public links or guest embeds already use, Metabase lists them and asks whether to keep serving them. **Keep serving them** turns on **Allow anonymous access**. **Stop serving them** leaves it off, and those public links and guest embeds stop returning data. If you turn off **Allow anonymous access**, Metabase lists the public links and guest embeds that will stop returning data, and asks you to confirm.
+
+While **Allow anonymous access** is off, you can't create a public link for a question, dashboard, or document that uses data from the router database. In the sharing menu, **Create a public link** is grayed out, with a link to the **Allow anonymous access** setting.
+
+When you upgrade to a version of Metabase with this setting, Metabase turns on **Allow anonymous access** for each router database that has a question or dashboard with guest embedding enabled. Router databases that serve public links but no guest embeds keep the setting off, so their public links stop returning data until you turn it on.
 
 ## User attributes and database routing
 
