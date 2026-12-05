@@ -245,6 +245,23 @@
                       :data {:id (:id folder) :name "Deleted folder"}}]
                     (filter #(= "collection" (:model %)) dirty)))))))))
 
+(deftest trash-question-used-by-synced-dashboard-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask]
+        (mt/with-temp [:model/Collection    synced    {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card          card      {:name "Synced question" :collection_id (:id synced)}
+                       :model/Dashboard     dashboard {:name "Synced dashboard" :collection_id (:id synced)}
+                       :model/DashboardCard _         {:dashboard_id (:id dashboard) :card_id (:id card)}]
+          (is (=? {:status "successful"} (push!)))
+          (testing "trashing a synced question that a synced dashboard uses is accepted (#73831)"
+            (is (=? {:archived true}
+                    (mt/user-http-request :crowberto :put 200 (str "card/" (:id card)) {:archived true}))))
+          (testing "the next push is refused, naming the dashboard that uses the trashed question"
+            (is (=? {:status        "errored"
+                     :error_message #"Synced dashboard uses Card .+, which isn't synced\. Sync it too, or remove the reference\."}
+                    (push!)))))))))
+
 (deftest dimension-push-and-pull-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]
