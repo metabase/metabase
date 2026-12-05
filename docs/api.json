@@ -86862,6 +86862,7 @@
           "required" : false,
           "schema" : {
             "anyOf" : [ {
+              "const" : true,
               "type" : "boolean"
             }, {
               "type" : "null"
@@ -86898,6 +86899,7 @@
           "required" : false,
           "schema" : {
             "anyOf" : [ {
+              "const" : true,
               "type" : "boolean"
             }, {
               "type" : "null"
@@ -87112,6 +87114,7 @@
           "required" : false,
           "schema" : {
             "anyOf" : [ {
+              "const" : true,
               "type" : "boolean"
             }, {
               "type" : "null"
@@ -87148,6 +87151,7 @@
           "required" : false,
           "schema" : {
             "anyOf" : [ {
+              "const" : true,
               "type" : "boolean"
             }, {
               "type" : "null"
