@@ -336,10 +336,10 @@
                     (testing "the main app reads its own test and not the worktree's"
                       (is (= #{main-test} (mdb/with-default-worktree-scope
                                             (t2/select-pks-set :model/MeasureTest :entity_id entity-id)))))
-                    (testing "in a worktree, a test may be created of the worktree's measures and not of the main app's"
+                    (testing "in a worktree, only a measure of the worktree may get a test"
                       (is (true? (mi/can-create? :model/MeasureTest {:measure_id worktree-measure})))
                       (is (false? (mi/can-create? :model/MeasureTest {:measure_id main-measure}))))
-                    (testing "control: with every worktree in scope, the main app's measure is one a test may be created of"
+                    (testing "control: with every worktree in scope, a test may be created of the main app's measure"
                       (is (true? (mdb/with-all-worktrees-scope
                                    (mi/can-create? :model/MeasureTest {:measure_id main-measure})))))
                     (finally

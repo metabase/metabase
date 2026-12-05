@@ -5382,7 +5382,7 @@
             (is (not (t2/exists? :revision :id measure-test-revision))))
           (testing "control: rollback keeps the revisions of other models"
             (is (t2/exists? :revision :id measure-revision)))
-          (testing "rollback deletes the suite members and the runs of measure tests, which name tests no table holds after it"
+          (testing "rollback deletes the suite members and runs of measure tests, since the tests they name are gone"
             (is (not (t2/exists? :test_suite_member :id measure-member)))
             (is (not (t2/exists? :data_test_run :id measure-run))))
           (testing "control: rollback keeps the suite members and the runs of other test types"

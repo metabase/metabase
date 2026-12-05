@@ -32,7 +32,7 @@
 
 (defn count-cast-type
   "The `cast_type` of an expected `COUNT` value. ClickHouse counts as `UInt64`, which shares no type with a signed
-  integer, so comparing the count to one fails."
+  integer, so comparing the count with a signed integer fails."
   []
   (if (= :clickhouse driver/*driver*)
     "UInt64"

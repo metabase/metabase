@@ -92,8 +92,9 @@
 
 (api.macros/defendpoint :put "/:id" :- ::data-testing.schema/measure-test
   "Update a measure test. An update that sets the measure, inputs, expectations or `now`, changed or not, is refused
-  when a new test with those values would be: for example, when the current user's connection to the measure's
-  database is impersonated. Any other update is refused when it leaves the test on an archived measure."
+  when a new test with those values could not run: for example, when the current user's connection to the measure's
+  database is impersonated. An update that changes the inputs or expectations also needs native query access to the
+  measure's database. Any other update is refused when it leaves the test on an archived measure."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
