@@ -117,13 +117,17 @@
                           (macros/case
                             :clj  {:doc docstring}
                             :cljs nil))
-        instrument?      (mu.fn/instrument-ns? *ns*)]
+        level            (mu.fn/instrumentation *ns*)]
     `(def ~(vary-meta fn-name merge attr-map)
-       ~(if instrument?
+       ~(if level
           (macros/case
-            :clj  (let [error-context {:fn-name (list 'quote fn-name)}]
-                    (mu.fn/instrumented-fn-form error-context :clj parsed cosmetic-name
-                                                (symbol (str *ns*) (str fn-name))))
+            :clj  (let [args-only?    (= level :args-only)
+                        error-context (cond-> {:fn-name (list 'quote fn-name)}
+                                        args-only? (assoc ::mu.fn/args-only true))]
+                    (mu.fn/instrumented-fn-form error-context :clj parsed
+                                                {:fn-name      cosmetic-name
+                                                 :checked-name (symbol (str *ns*) (str fn-name))
+                                                 :args-only?   args-only?}))
             :cljs (mu.fn/deparameterized-fn-form :cljs parsed cosmetic-name))
           (mu.fn/deparameterized-fn-form (macros/case :clj :clj, :cljs :cljs) parsed)))))
 

@@ -205,6 +205,11 @@
   [lang parsed & [fn-name]]
   `(core/fn ~@(when fn-name [fn-name]) ~@(deparameterized-fn-tail lang parsed)))
 
+(def ^:private throw-args-only-failures?
+  "Whether a failed argument check in an `:instrument/args` namespace throws in prod instead of logging a warning. Set
+  once at startup with `MB_ARG_CHECK_FAILURES=throw`."
+  (= :throw (config/config-kw :mb-arg-check-failures)))
+
 (defn- validate [error-context schema value error-type]
   (when *enforce*
     (when-let [error (mr/explain schema value)]
@@ -218,13 +223,22 @@
                         :schema    schema
                         :value     value}
                        error-context)]
-        (if (or config/is-dev?
-                config/is-test?)
+        (cond
+          (or config/is-dev?
+              config/is-test?)
           ;; In dev and test, throw an exception.
           (throw (ex-info (case error-type
                             ::invalid-input  (i18n/tru "Invalid input: {0}" (pr-str humanized))
                             ::invalid-output (i18n/tru "Invalid output: {0}" (pr-str humanized)))
                           details))
+
+          (and (::args-only error-context) throw-args-only-failures?)
+          ;; In prod, the message and data leave out the value, as the warning below does: nothing a caller sent lands in
+          ;; a log line.
+          (throw (ex-info (format "Invalid input: %s" (pr-str (me/humanize error)))
+                          (dissoc details :value :error :humanized)))
+
+          :else
           ;; In prod, log a warning.
           (log/warn
            (case error-type
@@ -313,14 +327,15 @@
         (.setStackTrace cleaned)))
     e))
 
-(defn- instrumented-arity [error-context [_=> input-schema output-schema]]
+(defn- instrumented-arity [error-context check-output? [_=> input-schema output-schema]]
   (let [input-schema           (if (= input-schema :cat)
                                  [:cat]
                                  input-schema)
         arglist                (input-schema->arglist input-schema)
         input-validation-forms (input-schema->validation-forms error-context input-schema)
         result-form            (input-schema->application-form input-schema)
-        result-form            (if (and output-schema
+        result-form            (if (and check-output?
+                                        output-schema
                                         (not= output-schema :any))
                                  `(->> ~result-form
                                        (validate-output ~error-context ~output-schema))
@@ -332,15 +347,15 @@
         (catch Exception ~'error
           (throw (fixup-stacktrace ~'error)))))))
 
-(defn- instrumented-fn-tail [error-context [schema-type :as schema]]
+(defn- instrumented-fn-tail [error-context check-output? [schema-type :as schema]]
   (case schema-type
     :=>
-    [(instrumented-arity error-context schema)]
+    [(instrumented-arity error-context check-output? schema)]
 
     :function
     (let [[_function & schemas] schema]
       (for [schema schemas]
-        (instrumented-arity error-context schema)))))
+        (instrumented-arity error-context check-output? schema)))))
 
 (defn- should-capture-schema? [schema]
   (cond
@@ -405,8 +420,13 @@
     (mc/-instrument {:schema [:=> [:cat :int :any] :any]}
                     (fn [x y] (+ 1 2)))
 
-  With `checked-name`, the form also checks with [[mu.closed-schemas/check-args]] that no argument schema accepts a value of any shape."
-  [error-context lang parsed & [fn-name checked-name]]
+  `opts`:
+
+  * `:fn-name`: the name of the plain inner `fn`.
+  * `:checked-name`: also check with [[mu.closed-schemas/check-args]] that no argument schema accepts a value of any
+    shape.
+  * `:args-only?`: check the arguments and not the return value."
+  [error-context lang parsed {:keys [fn-name checked-name args-only?]}]
   (let [[fn-schema captured] (capture-schemas (fn-schema parsed))]
     `(let [~'&f ~(deparameterized-fn-form lang parsed fn-name)
            ~@(into [] cat captured)]
@@ -415,7 +435,7 @@
                                            ~(case (first fn-schema)
                                               :=>       [(second fn-schema)]
                                               :function (mapv second (rest fn-schema))))])
-       (core/fn ~'mufn ~@(instrumented-fn-tail error-context fn-schema)))))
+       (core/fn ~'mufn ~@(instrumented-fn-tail error-context (not args-only?) fn-schema)))))
 
 ;; ------------------------------ Skipping Namespace Enforcement in prod ------------------------------
 
@@ -425,6 +445,19 @@
   (or (true? (:instrument/always (meta namespace)))
       config/is-dev?
       config/is-test?))
+
+(defn instrumentation
+  "How `mu/defn`, `mu.fn/fn` and `mu/defmethod` in `namespace` check their schemas:
+
+  * `:full`: arguments and return value. In dev and test, and in prod for a namespace with `:instrument/always`
+    metadata.
+  * `:args-only`: arguments only, in prod, for a namespace with `:instrument/args` metadata. A failed check logs a
+    warning, or throws with `MB_ARG_CHECK_FAILURES=throw`.
+  * nil: not at all."
+  [namespace]
+  (cond
+    (instrument-ns? namespace)                  :full
+    (true? (:instrument/args (meta namespace))) :args-only))
 
 (defmacro fn
   "Malli version of [[schema.core/fn]].
@@ -482,13 +515,15 @@
   [& fn-tail]
   (let [parsed (parse-fn-tail fn-tail)
         ;; Match mu/defn behavior:
-        instrument? (macros/case
-                      :cljs false
-                      :clj (instrument-ns? *ns*))
-        lang        (macros/case :cljs :cljs, :clj :clj)]
-    (if-not instrument?
+        level (macros/case
+                :cljs nil
+                :clj (instrumentation *ns*))
+        lang  (macros/case :cljs :cljs, :clj :clj)]
+    (if-not level
       (deparameterized-fn-form lang parsed)
-      (let [error-context (if (symbol? (first fn-tail))
-                            ;; We want the quoted symbol of first fn-tail:
-                            {:fn-name (list 'quote (first fn-tail))} {})]
-        (instrumented-fn-form error-context lang parsed)))))
+      (let [args-only?    (= level :args-only)
+            error-context (cond-> (if (symbol? (first fn-tail))
+                                    ;; We want the quoted symbol of first fn-tail:
+                                    {:fn-name (list 'quote (first fn-tail))} {})
+                            args-only? (assoc ::args-only true))]
+        (instrumented-fn-form error-context lang parsed {:args-only? args-only?})))))
