@@ -1,3 +1,4 @@
+import { useField, useFormikContext } from "formik";
 import { t } from "ttag";
 
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
@@ -9,64 +10,96 @@ import {
   Card,
   Group,
   Icon,
-  Select,
   Stack,
   Text,
-  TextInput,
 } from "metabase/ui";
 import type { HttpActionFailureCondition } from "metabase-types/api";
 
 import {
-  type HttpActionErrors,
-  type HttpFailureConditionDraft,
-  type HttpFailureConditionKind,
-  getErrorMessages,
-  getFailureConditionDraft,
-} from "../../hooks/use-http-action-draft";
+  type FailureKind,
+  type FailureRow,
+  type HttpRequestFormValues,
+  toFailureRow,
+} from "../../hooks/use-http-request-form";
 import {
   GRAPHQL_DEFAULT_FAILURE_WHEN,
   SHORT_INPUT_WIDTH,
   getFailureConditionLabel,
 } from "../../utils";
-import { HttpActionErrorList } from "../HttpActionErrorList";
+import {
+  ErrorList,
+  SelectField,
+  TextField,
+  useFormReadOnly,
+} from "../HttpActionForm";
 
 import { HttpResponsePathPicker } from "./HttpResponsePathPicker";
-import type { PickableResponse } from "./utils";
+import { type PickableResponse, acceptPartialData } from "./utils";
 
-const FAILURE_WHEN_KEY = "http_action.response.failure_when";
+const RESPONSE_KEY = "http_action.response";
+const FAILURE_WHEN_KEY = `${RESPONSE_KEY}.failure_when`;
 
-const EMPTY_CONDITION: HttpFailureConditionDraft = {
-  path: "",
-  kind: "has-value",
-  value: "",
-};
+const EMPTY_ROW: FailureRow = { path: "", kind: "has-value", value: "" };
 
 type HttpFailureWhenSectionProps = {
-  /** Undefined while the action has none of its own. */
-  conditions: HttpFailureConditionDraft[] | undefined;
   isGraphqlBody: boolean;
   testResponse: PickableResponse;
   isTestRunStale: boolean;
-  errors: HttpActionErrors;
-  readOnly: boolean;
-  onChange: (conditions: HttpFailureConditionDraft[] | undefined) => void;
-  onAcceptPartialData: () => void;
 };
 
+/**
+ * The conditions that fail a success status. Without any of the action's own, a GraphQL body's default applies; only
+ * No failure conditions writes an empty list, which replaces it with none.
+ */
 export function HttpFailureWhenSection({
-  conditions,
   isGraphqlBody,
   testResponse,
   isTestRunStale,
-  errors,
-  readOnly,
-  onChange,
-  onAcceptPartialData,
 }: HttpFailureWhenSectionProps) {
-  const isGraphqlDefault = isGraphqlBody && conditions === undefined;
-  const handleRowsChange = (rows: HttpFailureConditionDraft[]) =>
-    // removing the rows of its own puts a GraphQL default back; only No failure conditions writes an empty list
-    onChange(rows.length === 0 ? undefined : rows);
+  // not the blank rule of a field: undefined and an empty list mean different things here
+  const [{ value: rows }, , { setValue }] = useField<FailureRow[] | undefined>(
+    FAILURE_WHEN_KEY,
+  );
+  const { values, setFieldValue } = useFormikContext<HttpRequestFormValues>();
+  const readOnly = useFormReadOnly();
+  const isGraphqlDefault = isGraphqlBody && rows === undefined;
+  const actions =
+    rows === undefined && isGraphqlBody ? (
+      <Group gap="sm">
+        <Button
+          onClick={() =>
+            setValue(GRAPHQL_DEFAULT_FAILURE_WHEN.map(toFailureRow))
+          }
+        >
+          {t`Customize`}
+        </Button>
+        <Button
+          onClick={() =>
+            setFieldValue(
+              RESPONSE_KEY,
+              acceptPartialData(values.http_action.response),
+            )
+          }
+        >
+          {t`Accept partial data`}
+        </Button>
+        <Button onClick={() => setValue([])}>{t`No failure conditions`}</Button>
+      </Group>
+    ) : (
+      <Group gap="sm">
+        {isGraphqlBody && (
+          <Button onClick={() => setValue(undefined)}>
+            {t`Use the GraphQL default`}
+          </Button>
+        )}
+        <Button
+          leftSection={<Icon name="add" />}
+          onClick={() => setValue([...(rows ?? []), EMPTY_ROW])}
+        >
+          {t`Add condition`}
+        </Button>
+      </Group>
+    );
 
   return (
     <TitleSection
@@ -77,16 +110,7 @@ export function HttpFailureWhenSection({
         isGraphqlBody,
         canAcceptPartialData: isGraphqlDefault && !readOnly,
       })}
-      actions={
-        !readOnly && (
-          <HttpFailureWhenActions
-            conditions={conditions}
-            isGraphqlBody={isGraphqlBody}
-            onChange={onChange}
-            onAcceptPartialData={onAcceptPartialData}
-          />
-        )
-      }
+      actions={!readOnly && actions}
     >
       {isGraphqlDefault ? (
         <Stack gap="xs">
@@ -94,21 +118,19 @@ export function HttpFailureWhenSection({
           <FailureConditionSummary conditions={GRAPHQL_DEFAULT_FAILURE_WHEN} />
         </Stack>
       ) : (
-        <HttpFailureConditionList
-          conditions={conditions ?? []}
+        <FailureRowList
+          rows={rows ?? []}
           isGraphqlBody={isGraphqlBody}
           testResponse={testResponse}
           isTestRunStale={isTestRunStale}
-          errors={errors}
-          readOnly={readOnly}
-          onChange={handleRowsChange}
+          // removing the rows of its own puts a GraphQL default back
+          onRemove={(index) => {
+            const rest = (rows ?? []).filter((_row, i) => i !== index);
+            setValue(rest.length > 0 ? rest : undefined);
+          }}
         />
       )}
-      <HttpActionErrorList
-        messages={getErrorMessages(errors, FAILURE_WHEN_KEY, {
-          withRows: false,
-        })}
-      />
+      <ErrorList prefix={FAILURE_WHEN_KEY} withRows={false} />
     </TitleSection>
   );
 }
@@ -138,53 +160,7 @@ function getFailureWhenDescription({
   ].join(" ");
 }
 
-type HttpFailureWhenActionsProps = Pick<
-  HttpFailureWhenSectionProps,
-  "conditions" | "isGraphqlBody" | "onChange" | "onAcceptPartialData"
->;
-
-function HttpFailureWhenActions({
-  conditions,
-  isGraphqlBody,
-  onChange,
-  onAcceptPartialData,
-}: HttpFailureWhenActionsProps) {
-  if (conditions === undefined && isGraphqlBody) {
-    return (
-      <Group gap="sm">
-        <Button
-          onClick={() =>
-            onChange(GRAPHQL_DEFAULT_FAILURE_WHEN.map(getFailureConditionDraft))
-          }
-        >
-          {t`Customize`}
-        </Button>
-        <Button onClick={onAcceptPartialData}>{t`Accept partial data`}</Button>
-        <Button onClick={() => onChange([])}>{t`No failure conditions`}</Button>
-      </Group>
-    );
-  }
-  return (
-    <Group gap="sm">
-      {isGraphqlBody && (
-        <Button onClick={() => onChange(undefined)}>
-          {t`Use the GraphQL default`}
-        </Button>
-      )}
-      <Button
-        leftSection={<Icon name="add" />}
-        onClick={() => onChange([...(conditions ?? []), EMPTY_CONDITION])}
-      >
-        {t`Add condition`}
-      </Button>
-    </Group>
-  );
-}
-
-function getConditionKindOptions(): {
-  value: HttpFailureConditionKind;
-  label: string;
-}[] {
+function getConditionKindOptions(): { value: FailureKind; label: string }[] {
   return [
     { value: "has-value", label: t`has a value` },
     { value: "equals", label: t`equals` },
@@ -192,32 +168,25 @@ function getConditionKindOptions(): {
   ];
 }
 
-type HttpFailureConditionListProps = {
-  conditions: HttpFailureConditionDraft[];
+type FailureRowListProps = {
+  rows: FailureRow[];
   isGraphqlBody: boolean;
   testResponse: PickableResponse;
   isTestRunStale: boolean;
-  errors: HttpActionErrors;
-  readOnly: boolean;
-  onChange: (conditions: HttpFailureConditionDraft[]) => void;
+  onRemove: (index: number) => void;
 };
 
-function HttpFailureConditionList({
-  conditions,
+function FailureRowList({
+  rows,
   isGraphqlBody,
   testResponse,
   isTestRunStale,
-  errors,
-  readOnly,
-  onChange,
-}: HttpFailureConditionListProps) {
-  const handleConditionChange = (
-    index: number,
-    condition: HttpFailureConditionDraft,
-  ) =>
-    onChange(conditions.map((other, i) => (i === index ? condition : other)));
+  onRemove,
+}: FailureRowListProps) {
+  const { setFieldValue } = useFormikContext<HttpRequestFormValues>();
+  const readOnly = useFormReadOnly();
 
-  if (conditions.length === 0) {
+  if (rows.length === 0) {
     return (
       <Stack gap="sm">
         <Card p={0} shadow="none" withBorder>
@@ -240,17 +209,15 @@ function HttpFailureConditionList({
 
   return (
     <Stack gap="sm">
-      {conditions.map((condition, index) => {
+      {rows.map((row, index) => {
         const key = `${FAILURE_WHEN_KEY}[${index}]`;
         return (
           <Group key={index} gap="sm" wrap="nowrap" align="flex-start">
-            <TextInput
+            <TextField
+              name={`${key}.path`}
               flex={1}
               maw={SHORT_INPUT_WIDTH}
-              value={condition.path}
               placeholder="ok"
-              error={errors[`${key}.path`]}
-              disabled={readOnly}
               aria-label={t`Condition path`}
               rightSectionPointerEvents="all"
               rightSection={
@@ -258,53 +225,32 @@ function HttpFailureConditionList({
                   response={testResponse}
                   isStale={isTestRunStale}
                   disabled={readOnly}
-                  onPick={(path) =>
-                    handleConditionChange(index, { ...condition, path })
-                  }
+                  onPick={(path) => setFieldValue(`${key}.path`, path)}
                 />
               }
-              onChange={(event) =>
-                handleConditionChange(index, {
-                  ...condition,
-                  path: event.target.value,
-                })
-              }
             />
-            <Select
+            <SelectField
+              name={`${key}.kind`}
               w="12rem"
               data={getConditionKindOptions()}
-              value={condition.kind}
               allowDeselect={false}
-              disabled={readOnly}
               aria-label={t`Condition type`}
-              onChange={(kind) =>
-                handleConditionChange(index, { ...condition, kind })
-              }
             />
-            {condition.kind === "equals" && (
-              <TextInput
+            {row.kind === "equals" && (
+              <TextField
+                name={`${key}.value`}
+                errorKey={`${key}.equals`}
                 flex={1}
                 maw={SHORT_INPUT_WIDTH}
-                value={condition.value}
                 placeholder="false"
-                error={errors[`${key}.equals`]}
-                disabled={readOnly}
                 aria-label={t`Condition value`}
-                onChange={(event) =>
-                  handleConditionChange(index, {
-                    ...condition,
-                    value: event.target.value,
-                  })
-                }
               />
             )}
             {!readOnly && (
               <ActionIcon
                 variant="subtle"
                 aria-label={t`Remove`}
-                onClick={() =>
-                  onChange(conditions.filter((_condition, i) => i !== index))
-                }
+                onClick={() => onRemove(index)}
               >
                 <Icon name="close" />
               </ActionIcon>

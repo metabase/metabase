@@ -4,20 +4,18 @@ import _ from "underscore";
 
 import { getErrorMessage } from "metabase/api/utils";
 import type {
-  ActionProviderTemplate,
   ActionTestResult,
   HttpActionFailureCondition,
-  HttpActionProviderDefinition,
   HttpActionTestParameters,
 } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
 import { getFailureConditionLabel } from "../../utils";
+import type { ParameterValue } from "../HttpParameterInputs";
 
 import type {
   HttpActionTestParameter,
   HttpActionTestTarget,
-  HttpActionTestValue,
   HttpActionTestValues,
 } from "./types";
 
@@ -43,29 +41,37 @@ export function isUnsettableBoolean(
 export function getTestValue(
   parameter: HttpActionTestParameter,
   values: HttpActionTestValues,
-): HttpActionTestValue | undefined {
+): ParameterValue | undefined {
   const value = _.has(values, parameter.slug)
     ? values[parameter.slug]
     : parameter.default;
-  return match(parameter.type)
-    .with("integer", "number", () =>
+  return match(parameter)
+    .with({ type: "integer" }, { type: "number" }, () =>
       typeof value === "number" ? value : undefined,
     )
-    .with("boolean", () => {
+    .with({ type: "boolean" }, () => {
       if (typeof value === "boolean") {
         return value;
       }
       return isUnsettableBoolean(parameter) ? undefined : false;
     })
-    .with("enum", () =>
-      typeof value === "string" && parameter.values?.includes(value)
+    .with({ type: "enum" }, ({ values: enumValues }) =>
+      typeof value === "string" && enumValues?.includes(value)
         ? value
         : undefined,
     )
-    .with("string", "date", "datetime", () =>
+    .with({ type: "string" }, { type: "date" }, { type: "datetime" }, () =>
       typeof value === "string" ? value : undefined,
     )
     .exhaustive();
+}
+
+/** Why `value` of `parameter` can't be sent: a number field's text that isn't a number. */
+export function getTestValueError(
+  parameter: HttpActionTestParameter,
+  value: ParameterValue | undefined,
+): string | undefined {
+  return Number.isNaN(value) ? t`Enter a number.` : undefined;
 }
 
 export function getTestRequestParameters(
@@ -73,24 +79,13 @@ export function getTestRequestParameters(
   values: HttpActionTestValues,
 ): HttpActionTestParameters {
   return Object.fromEntries(
-    parameters.flatMap((parameter): [string, HttpActionTestValue][] => {
+    parameters.flatMap((parameter): [string, ParameterValue][] => {
       const value = getTestValue(parameter, values);
       return value === undefined || value === ""
         ? []
         : [[parameter.slug, value]];
     }),
   );
-}
-
-/** The typed parameters of `template`, as the template action with `definition` narrows them. */
-export function getProviderActionTestParameters(
-  template: ActionProviderTemplate | undefined,
-  definition: HttpActionProviderDefinition,
-): HttpActionTestParameter[] {
-  return (template?.parameters ?? []).map((parameter) => ({
-    ...parameter,
-    ...definition.parameters?.[parameter.slug],
-  }));
 }
 
 /** The body of the error a test was refused with: its message, error code and errors by parameter. */

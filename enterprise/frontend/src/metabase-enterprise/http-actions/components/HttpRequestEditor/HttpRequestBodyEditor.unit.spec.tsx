@@ -5,44 +5,40 @@ import {
   type CompletionSource,
 } from "@codemirror/autocomplete";
 import { EditorView } from "@codemirror/view";
-import { useState } from "react";
+import { useFormikContext } from "formik";
 
 import { act, renderWithProviders, screen } from "__support__/ui";
+import { FormProvider } from "metabase/forms";
 import { checkNotNull } from "metabase/utils/types";
+import type { HttpActionDefinition } from "metabase-types/api";
 
 import {
-  type HttpRequestDraft,
-  getHttpActionEditorDraft,
-} from "../../hooks/use-http-action-draft";
+  type HttpRequestFormValues,
+  toFormValues,
+} from "../../hooks/use-http-request-form";
+import { HttpActionFormFields } from "../HttpActionForm";
 
 import { HttpRequestBodyEditor } from "./HttpRequestBodyEditor";
 
-type SetupOpts = {
-  request: HttpRequestDraft;
-};
-
-function setup({ request }: SetupOpts) {
+function setup(definition: HttpActionDefinition | undefined) {
   renderWithProviders(
-    <HttpRequestBodyEditorHarness initialRequest={request} />,
+    <FormProvider
+      initialValues={toFormValues("", definition)}
+      onSubmit={jest.fn()}
+    >
+      <HttpActionFormFields errors={{}} readOnly={false}>
+        <BoundBodyEditor />
+      </HttpActionFormFields>
+    </FormProvider>,
   );
 }
 
-type HttpRequestBodyEditorHarnessProps = {
-  initialRequest: HttpRequestDraft;
-};
-
-// the editor puts back its value when it re-renders, so the request has to follow its edits
-function HttpRequestBodyEditorHarness({
-  initialRequest,
-}: HttpRequestBodyEditorHarnessProps) {
-  const [request, setRequest] = useState(initialRequest);
+function BoundBodyEditor() {
+  const { values } = useFormikContext<HttpRequestFormValues>();
   return (
     <HttpRequestBodyEditor
-      request={request}
+      request={values.http_action.request}
       placeholderOptions={["params.deal_id", "user.email"]}
-      errors={{}}
-      readOnly={false}
-      onChange={setRequest}
     />
   );
 }
@@ -76,31 +72,40 @@ async function getCompletionLabels(
   );
 }
 
+const GRAPHQL: HttpActionDefinition = {
+  request: {
+    method: "POST",
+    url: "https://api.linear.app/graphql",
+    body: { type: "graphql", query: "{ viewer { id } }" },
+  },
+};
+
 describe("HttpRequestBodyEditor", () => {
-  it("completes placeholders in the variables, not in the query", async () => {
-    const { request } = getHttpActionEditorDraft("", {
-      request: {
-        method: "POST",
-        url: "https://api.linear.app/graphql",
-        body: { type: "graphql", query: "{ viewer { id } }" },
-      },
-    });
-    setup({ request });
+  it.each([
+    {
+      editor: "GraphQL query",
+      definition: GRAPHQL,
+      text: '{ a(b: "{{par',
+      labels: [],
+    },
+    {
+      editor: "GraphQL variables",
+      definition: GRAPHQL,
+      text: '{"b": "{{par',
+      labels: ["{{params.deal_id}}"],
+    },
+    {
+      editor: "JSON body",
+      definition: undefined,
+      text: '{"b": "{{us',
+      labels: ["{{user.email}}"],
+    },
+  ])(
+    "completes in the $editor: $labels",
+    async ({ editor, definition, text, labels }) => {
+      setup(definition);
 
-    expect(await getCompletionLabels("GraphQL query", '{ a(b: "{{par')).toEqual(
-      [],
-    );
-    expect(
-      await getCompletionLabels("GraphQL variables", '{"b": "{{par'),
-    ).toEqual(["{{params.deal_id}}"]);
-  });
-
-  it("completes placeholders in a JSON body", async () => {
-    const { request } = getHttpActionEditorDraft("");
-    setup({ request });
-
-    expect(await getCompletionLabels("JSON body", '{"b": "{{us')).toEqual([
-      "{{user.email}}",
-    ]);
-  });
+      expect(await getCompletionLabels(editor, text)).toEqual(labels);
+    },
+  );
 });

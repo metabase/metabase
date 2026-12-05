@@ -142,38 +142,23 @@ function hideEscapedPairs(template: string): string {
 
 /**
  * The names the `{{params.*}}`, `{{secrets.*}}` and `{{env.*}}` placeholders of `templates` use, each once, in order.
- * An escaped placeholder, as `\{{params.x}}`, is text, so it uses none.
+ * An escaped placeholder, as `\{{params.x}}`, is text, so it uses none. `outsideOptionalBlocks` leaves out those inside
+ * `[[...]]` blocks, which the request leaves out when a value is missing.
  */
-export function getPlaceholderNames(
+export function scanPlaceholders(
   templates: readonly string[],
+  { outsideOptionalBlocks = false } = {},
 ): PlaceholderNames {
-  return getUnescapedPlaceholderNames(templates.map(hideEscapedPairs));
-}
-
-/**
- * [[getPlaceholderNames]] without the placeholders inside `[[...]]` blocks, which the request leaves out when a value
- * is missing.
- */
-export function getPlaceholderNamesOutsideOptionalBlocks(
-  templates: readonly string[],
-): PlaceholderNames {
-  return getUnescapedPlaceholderNames(
-    templates.map((template) =>
-      hideEscapedPairs(template).replace(OPTIONAL_BLOCK, ""),
-    ),
-  );
-}
-
-/** [[getPlaceholderNames]] of `templates` whose escaped pairs [[hideEscapedPairs]] has already hidden. */
-function getUnescapedPlaceholderNames(
-  templates: readonly string[],
-): PlaceholderNames {
-  const placeholders = templates.flatMap((template) =>
-    Array.from(template.matchAll(PLACEHOLDER), ([, namespace, name]) => ({
+  const placeholders = templates.flatMap((template) => {
+    const text = hideEscapedPairs(template);
+    const scanned = outsideOptionalBlocks
+      ? text.replace(OPTIONAL_BLOCK, "")
+      : text;
+    return Array.from(scanned.matchAll(PLACEHOLDER), ([, namespace, name]) => ({
       namespace,
       name,
-    })),
-  );
+    }));
+  });
   const namesIn = (namespace: string) =>
     _.uniq(
       placeholders

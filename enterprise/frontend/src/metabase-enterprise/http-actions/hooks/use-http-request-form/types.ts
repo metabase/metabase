@@ -21,6 +21,19 @@ export type BodyValues = {
   json: string;
   form: Row[];
   text: string;
+  query: string;
+  /** The JSON text of the GraphQL variables, empty for none. */
+  variables: string;
+};
+
+/** What a `failure_when` condition matches at its path: a value that isn't empty, one that equals its value, or none. */
+export type FailureKind = "has-value" | "equals" | "absent";
+
+export type FailureRow = {
+  path: string;
+  kind: FailureKind;
+  /** The JSON text of the value an `equals` compares with. */
+  value: string;
 };
 
 export type ResultFieldType = HttpActionResultFieldType | "enum";
@@ -43,13 +56,18 @@ export type RequestValues = Omit<
   body: BodyValues;
 };
 
-export type ResponseValues = Omit<HttpActionResponse, "result"> & {
+export type ResponseValues = Omit<
+  HttpActionResponse,
+  "failure_when" | "result"
+> & {
+  /** Undefined while the action has none of its own, so a GraphQL body's default applies. */
+  failure_when?: FailureRow[];
   result: ResultRow[];
 };
 
 /**
  * The values of the form of an `http_action`. A part that is edited as it's stored is at its stored path, which is the
- * key of the server's errors about it. The rows of a map and the body have shapes of their own.
+ * key of the server's errors about it. The rows of a map, the body and the failure conditions have shapes of their own.
  */
 export type HttpRequestFormValues = {
   name: string;

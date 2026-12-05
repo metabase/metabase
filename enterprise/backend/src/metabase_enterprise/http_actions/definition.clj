@@ -148,7 +148,8 @@
 (defn- config-value-message
   "What is wrong with `value`, nil meaning none, as the value of the template's config `entry`, or nil: missing though
   required, holding more than text and `{{env.*}}` placeholders, holding placeholders in an entry that isn't a string,
-  or refused as a value of the entry's type."
+  or refused as a value of the entry's type. A string without placeholders is checked as the text it stands for, its
+  escapes read."
   [{:keys [required] entry-type :type :as entry} value]
   (cond
     (nil? value)

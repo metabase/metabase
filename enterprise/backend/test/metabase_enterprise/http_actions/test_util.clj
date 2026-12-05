@@ -90,6 +90,28 @@
                           :secrets    {:github_token "github_token_support"}
                           :parameters {:title {:max_length 120}}}})
 
+(def graphql-query
+  "A GraphQL query that reads."
+  "query Issues($team: String!, $first: Int) {\n  issues(team: $team, first: $first) {nodes {title}}}")
+
+(defn graphql-action
+  "An HTTP action, with a name no other action has, that sends [[graphql-query]] to the CRM test server and reads its
+  answer with `response`, or has no `response` when it is nil."
+  [response]
+  {:name        (str "a" (mt/random-name))
+   :type        "http_action"
+   :http_action (cond-> {:parameters [{:slug "team" :type "string" :required true}
+                                      {:slug "first" :type "integer"}]
+                         :secrets    ["crm_api_token"]
+                         :env        ["crm_base_url"]
+                         :request    {:method  "POST"
+                                      :url     "{{env.crm_base_url}}/graphql"
+                                      :headers {:Authorization "Bearer {{secrets.crm_api_token}}"}
+                                      :body    {:type      "graphql"
+                                                :query     graphql-query
+                                                :variables {:team "{{params.team}}" :first "{{params.first}}"}}}}
+                  response (assoc :response response))})
+
 (def request-discount-yaml
   "The text of the test backend's `actions/request_discount.yaml`, an HTTP action as git holds it, on which
   [[request-discount]] is modelled."

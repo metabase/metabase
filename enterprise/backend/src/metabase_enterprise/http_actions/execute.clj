@@ -1,16 +1,14 @@
 (ns metabase-enterprise.http-actions.execute
   "Running an HTTP action, and testing one."
   (:require
-   [buddy.core.codecs :as codecs]
+   [metabase-enterprise.http-actions.db :as http-actions.db]
    [metabase-enterprise.http-actions.parameter :as parameter]
    [metabase-enterprise.http-actions.resolve :as resolve]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase-enterprise.http-request.core :as http-request]
-   [metabase.actions.core :as actions]
+   [metabase.actions.core :as actions :refer [check-enabled]]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
-   [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.users.core :as users]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli :as mu]
@@ -33,7 +31,7 @@
     (str (UUID/nameUUIDFromBytes (.getBytes (str user-id ":" client) StandardCharsets/UTF_8)))))
 
 (defn- not-allowed []
-  (http-request/error 403 "not-allowed" (tru "This action can''t be run here.")))
+  (ex-info (tru "This action can''t be run here.") {:status-code 403 :error-code "not-allowed"}))
 
 (defn- check-grant
   "Throws a 403 `not-allowed` unless there is a current user and `opts` hold a grant: `:data-app` with a saved app, or
@@ -48,20 +46,19 @@
     (throw (not-allowed))))
 
 (defn- current-user
-  "The current user as an identity request names them, with `groups`, the names of their groups, only when `groups?`.
-  `tenant_id` comes from the user read from the app DB for this request, never from the caller."
-  [groups?]
-  (let [{:keys [id email first_name last_name tenant_id]} @api/*current-user*]
-    (cond-> {:id         id
-             :email      email
-             :first_name first_name
-             :last_name  last_name
-             :tenant_id  tenant_id}
-      groups? (assoc :groups (users/user-group-names id)))))
+  "The current user as an identity request names them: `groups` are the names of their groups."
+  []
+  (let [{:keys [id email first_name last_name]} @api/*current-user*]
+    {:id         id
+     :email      email
+     :first_name first_name
+     :last_name  last_name
+     :groups     (http-actions.db/user-group-names id)}))
 
 (defn- call!
-  "Run the call of the HTTP action that the map describes, `{:result}`, signing the identity of `user` with
-  `identity-claims`. `trace`, a volatile or nil, gets what [[http-request/prepare]] and [[http-request/call!]] record."
+  "Run the call of the HTTP action that the map describes: `{:result}`. [[http-request/prepare]] readies the call from
+  `ctx`, signing the identity of `user` with `identity-claims`. `trace`, a volatile or nil, gets what
+  [[http-request/prepare]] and [[http-request/call!]] record."
   [{:keys [definition ctx secrets user identity-claims trace]}]
   (let [{:keys [request response]} definition
         prepared (http-request/prepare request ctx (merge identity-claims {:secrets secrets :user user :trace trace}))]
@@ -90,14 +87,15 @@
 (defn- execute-traced!
   "[[execute!]], recording in `trace`, a volatile or nil, what [[call!]] records."
   [action request-parameters {:keys [http-grant data-app client-request-id] :as opts} trace]
+  (check-enabled)
   (check-grant opts)
   (try
     (let [{:keys [definition env-defaults]} (resolve/resolve-action action)
           {:keys [parameters request]}      definition
           values     (parameter/request-values parameters request-parameters (http-request/path-parameter-names request))
-          names      (http-request/template-names request)
-          user       (current-user (or (contains? (:user names) "groups") (:sign_identity request)))
+          user       (current-user)
           id         (request-id (:id user) (when (= :data-app http-grant) client-request-id))
+          names      (http-request/template-names request)
           secrets    (http-request/secret-values (:secrets names))
           supplied   (select-keys values (keys request-parameters))
           called     (actions/with-audited-execution
@@ -128,15 +126,24 @@
     (catch ExceptionInfo e
       (throw (if (:error-code (ex-data e)) (client-error e) e)))))
 
-(defenterprise execute!
-  "Run the HTTP `action` with `request-parameters` under the `:http-grant` in `opts` that its endpoint checked, and
-  return the `result` fields its response declares. Each call past its parameters records one audit row. Throws a 403
-  `not-allowed`, a 400 `invalid-parameters`, `not-configured` or `host-not-allowed` (generic for a non-admin), a 400
-  `upstream-rejected`, a 502 `upstream-unavailable`, `upstream-invalid-response` or `upstream-response-too-large`, or a
-  504 `upstream-timeout`, with `:upstream-status` or `:errors` where they apply."
-  :feature :data-apps
+(defn execute!
+  "Run the HTTP `action` with `request-parameters`, the caller's values by parameter slug, and return the `result`
+  fields its response declares, by name. `opts` are those of [[metabase.actions.execution/execute-action!]].
+
+  The call runs only under the grant in `:http-grant` that the endpoint that checked it set: `:data-app`, with the app
+  in `:data-app`, `:dev-preview` or `:admin-test`. Under `:data-app`, the `X-Metabase-Request-Id` header in
+  `:client-request-id` makes the [[request-id]]; the others get a fresh one per call. Each call that gets past its
+  parameters records one audit row.
+
+  Throws a 402 without the data apps feature, and otherwise an `ex-info` with `{:status-code :error-code}` and
+  `:upstream-status` or `:errors` where they apply: a 403 `not-allowed` without a grant, a 400 `invalid-parameters`, a
+  400 `not-configured` or `host-not-allowed`, whose message is generic for a user who isn't an admin, or an upstream
+  error of [[metabase-enterprise.http-request.core/send!]] or [[metabase-enterprise.http-request.core/map-response]]."
   [action request-parameters opts]
   (execute-traced! action request-parameters opts nil))
+
+(defn- utf-8-string ^String [^bytes body-bytes]
+  (String. body-bytes StandardCharsets/UTF_8))
 
 (defn- traced-run
   "What a test run shows of `trace` and `outcome`, its result or error: the request as sent, the raw response when one
@@ -146,17 +153,28 @@
    (cond-> (assoc outcome :request {:method  (u/upper-case-en (name (:method rendered)))
                                     :url     (:url rendered)
                                     :headers (http-request/request-headers rendered identity)
-                                    :body    (some-> (:body-bytes rendered) codecs/bytes->str)})
+                                    :body    (some-> (:body-bytes rendered) utf-8-string)})
      response (assoc :response {:status    (:status response)
                                 :headers   (:headers response)
-                                :body      (codecs/bytes->str (:body-bytes response))
+                                :body      (utf-8-string (:body-bytes response))
                                 :truncated (:truncated? response)}))
    mask-values))
 
 (mu/defn test-http-action! :- ::http-actions.schema/http-action.test-run
-  "Run the HTTP `action`, saved or a draft, as [[execute!]] does, and show what happened on the wire, for the editor's
-  test: the request as sent, the raw response, and the `result`, or the `error` once the request rendered, secrets and
-  identity masked. Only a superuser's caller passes `{:http-grant :admin-test}`; any other grant gets a 403."
+  "Run the HTTP `action`, saved or a draft without an `:id`, with `request-parameters`, and show what happened on the
+  wire: the request as sent, the raw response when one arrived, and the `result` fields, or the `error`, `{message,
+  error-code, failure-condition?}`, when the request failed once rendered, `failure-condition` being the `{index path}`
+  of the response's `failure_when` condition that a success status matched. Every value of a secret it uses, and the
+  identity it sends, is masked.
+
+  It backs the test of an action in its editor, which needs the upstream's real status, headers and body to write the
+  response paths. [[execute!]], and [[metabase.actions.execution/execute-action!]] above it, return only the result,
+  as app code calls them, so this runs the same steps, with the same grant check, and keeps what they saw.
+
+  Only a caller that has checked that the current user is a superuser passes `opts` with `{:http-grant :admin-test}`;
+  without that grant, or without a current user, it throws a 403 `not-allowed`. A draft is checked next, as
+  [[resolve/validate!]] checks a write, but for its name. Throws what [[execute!]] throws when the request can't be
+  rendered, and a 400 on a workspace instance, which runs no action."
   [action             :- [:or ::actions.schema/action ::http-actions.schema/http-action.draft]
    request-parameters :- [:maybe ::actions.schema/execute-parameter-values]
    ;; any keyword, so that another grant is refused here rather than by this schema, which production doesn't check
@@ -170,6 +188,8 @@
                   {:result (execute-traced! action request-parameters opts trace)}
                   (catch ExceptionInfo e
                     (if (and (:rendered @trace) (:error-code (ex-data e)))
-                      {:error (select-keys (ex-data e) [:message :error-code])}
+                      ;; the condition is only on the cause, as [[client-error]] keeps only what an app gets
+                      {:error (merge (select-keys (ex-data e) [:message :error-code])
+                                     (select-keys (ex-data (ex-cause e)) [:failure-condition]))}
                       (throw e))))]
     (traced-run @trace outcome)))
