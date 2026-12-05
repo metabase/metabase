@@ -62,3 +62,12 @@
       (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms
                                           (assoc labels :outcome "success")))))
       (is (zero? (:count (mt/metric-value system :metabase-search/stage-rows labels)))))))
+
+(deftest reporter-failure-preserves-search-outcome-test
+  (let [ctx     (search-context :search.engine/appdb)
+        page    {:data []}
+        failure (ex-info "Search failed" {})]
+    (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& _] (throw (ex-info "Reporter failed" {})))]
+      (is (identical? page (instrumentation/with-stage ctx :page (constantly page))))
+      (is (identical? failure (try (instrumentation/with-stage ctx :page #(throw failure))
+                                   (catch Exception e e)))))))

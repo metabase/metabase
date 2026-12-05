@@ -6,6 +6,7 @@
    [metabase.search.config :as search.config]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu]))
 
 (defn- engine-label [engine]
@@ -16,13 +17,19 @@
     :mixed "mixed"
     "unknown"))
 
+(defn- observe! [metric labels value]
+  (try
+    (analytics/observe! metric labels value)
+    (catch Exception e
+      (log/debugf e "Could not record search metric %s" metric))))
+
 (mu/defn with-stage :- :any
   "Run `thunk` and record its stage latency, including failures.
   Record successful row counts except for `:model-set`.
   The `:request` and `:page` stages return response maps; other stages return realized collections.
   Ranking includes fetching and processing; `:query` measures appdb SQL construction, execution and row decoding."
   [{:keys [search-engine telemetry-engine search-string models]} :- search.config/SearchContext
-   stage :- [:enum :request :rank :page :query :model-set]
+   stage :- [:enum :request :rank :page :enrich :query :model-set]
    thunk :- fn?]
   (let [engine  (engine-label (or telemetry-engine search-engine))
         labels  {:engine engine, :stage (name stage)}
@@ -37,12 +44,10 @@
         (let [result (thunk)]
           (when-not (= stage :model-set)
             (let [row-count (count (if (#{:request :page} stage) (:data result) result))]
-              (analytics/observe! :metabase-search/stage-rows labels row-count)
+              (observe! :metabase-search/stage-rows labels row-count)
               (tracing/add-span-attrs! :search {:search/row-count row-count})))
           (vreset! outcome "success")
           result)
         (finally
-          (analytics/observe! :metabase-search/stage-duration-ms
-                              (assoc labels :outcome @outcome)
-                              (u/since-ms started))
+          (observe! :metabase-search/stage-duration-ms (assoc labels :outcome @outcome) (u/since-ms started))
           (tracing/add-span-attrs! :search {:search/outcome @outcome}))))))

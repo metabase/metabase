@@ -541,29 +541,29 @@
         fused-ranked    (concat strong weak)
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
         ;; [offset, offset+limit), so only the returned page is hydrated.
+        page-ctx        (assoc (search/search-context (merge lens {:search-string   nil
+                                                                   :models          search-models
+                                                                   :current-user-id api/*current-user-id*
+                                                                   :is-superuser?   api/*is-superuser?*
+                                                                   :offset          (or offset 0)
+                                                                   :limit           limit}))
+                               :telemetry-engine (case (count page-engines)
+                                                   0 :unknown
+                                                   1 (first page-engines)
+                                                   :mixed))
         {:keys [data total]}
-        (search/search-results
-         (assoc (search/search-context (merge lens {:search-string   nil
-                                                    :models          search-models
-                                                    :current-user-id api/*current-user-id*
-                                                    :is-superuser?   api/*is-superuser?*
-                                                    :offset          (or offset 0)
-                                                    :limit           limit}))
-                :telemetry-engine (case (count page-engines)
-                                    0 :unknown
-                                    1 (first page-engines)
-                                    :mixed))
-         search/model-set
-         (vec fused-ranked))
+        (search/search-results page-ctx search/model-set (vec fused-ranked))
         ;; Live document validation can remove stale and unreadable hits from the ranked page.
-        visible         (->> data
-                             (map postprocess-search-result)
-                             enrich-with-collection-descriptions
-                             enrich-with-database-engines
-                             enrich-with-portable-entity-ids
-                             enrich-with-metric-sources
-                             enrich-with-measure-segment-base-tables
-                             (validate-and-enrich-documents (boolean archived)))
+        visible         (search/with-stage page-ctx :enrich
+                          #(->> data
+                                (map postprocess-search-result)
+                                enrich-with-collection-descriptions
+                                enrich-with-database-engines
+                                enrich-with-portable-entity-ids
+                                enrich-with-metric-sources
+                                enrich-with-measure-segment-base-tables
+                                (validate-and-enrich-documents (boolean archived))
+                                vec))
         strong-total    (count strong)]
     (vary-meta visible merge
                (cond-> {:total          total
