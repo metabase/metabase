@@ -1052,6 +1052,36 @@ describe("View Header | Not saved native question", () => {
       });
     },
   );
+
+  describe.each([
+    ["unclosed template tag", "SELECT * FROM ORDERS WHERE ID = {{id"],
+    ["unclosed optional clause", "SELECT * FROM ORDERS [[WHERE ID = {{id}}"],
+  ])("%s (metabase#80942)", (_label, sql) => {
+    const UNCLOSED_TAG_ERROR =
+      "Invalid query: found '[[' or '{{' with no matching ']]' or '}}'";
+
+    it("shows a disabled save button with a syntax error tooltip", async () => {
+      const { onOpenModal } = setup({
+        card: createAdHocNativeCard({
+          dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+            query: sql,
+          }),
+        }),
+        isDirty: true,
+      });
+
+      const saveButton = screen.getByTestId("qb-save-button");
+      expect(saveButton).toHaveAttribute("aria-disabled", "true");
+
+      await userEvent.hover(saveButton);
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        UNCLOSED_TAG_ERROR,
+      );
+
+      await userEvent.click(saveButton);
+      expect(onOpenModal).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("View Header | Saved native question", () => {
