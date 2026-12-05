@@ -1058,6 +1058,14 @@
                  (lib/aggregate query (lib/share (lib/< (m/find-first (comp #{"Product ID"} :display-name)
                                                                       (lib/filterable-columns query))
                                                         30))))}
+   ;; the filter of the metric goes into the aggregation that the clause wraps, next to the condition of the clause.
+   ;; The clause wraps a count, which is never NULL, as the tests below subtract the values.
+   {:operator :filtered
+    :aggregate (fn [query]
+                 (lib/aggregate query (lib/filtered (lib/count)
+                                                    (lib/< (m/find-first (comp #{"Product ID"} :display-name)
+                                                                         (lib/filterable-columns query))
+                                                           30))))}
    ;; WITH FEATURE FLAG
    ;; Computing cumulative aggregations with use of post processing middlewareware is not compatible with metrics.
    ;; For details see the https://github.com/metabase/metabase/issues/56390

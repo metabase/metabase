@@ -208,3 +208,44 @@
                       true]]
                     1]]]]
         (is (mr/validate ::lib.schema.aggregation/aggregation expr))))))
+
+(deftest ^:parallel filtered-test
+  (let [options   (fn [] {:lib/uuid (str (random-uuid))})
+        total     [:field (assoc (options) :base-type :type/Float) 1]
+        condition [:= (options) [:field (assoc (options) :base-type :type/Text) 2] "EU"]
+        sum       [:sum (options) total]
+        filtered  (fn [aggregation]
+                    [:filtered (options) aggregation condition])]
+    (testing "valid: :filtered wraps any aggregation expression, and is one itself"
+      (are [clause] (not (me/humanize (mr/explain ::lib.schema.aggregation/aggregation clause)))
+        (filtered sum)
+        (filtered [:median (options) total])
+        (filtered [:/ (options) sum [:count (options)]])
+        (filtered [:metric (options) 1])
+        (filtered [:measure (options) 1])
+        (filtered (filtered [:count (options)]))
+        [:/ (options) (filtered sum) [:count (options)]]))
+    (testing "invalid"
+      (binding [lib.schema.expression/*suppress-expression-type-check?* false]
+        (are [clause] (me/humanize (mr/explain ::lib.schema.aggregation/aggregation clause))
+          ;; no condition
+          [:filtered (options) sum]
+          ;; the condition is not a boolean expression
+          [:filtered (options) sum total]
+          ;; what it wraps is not an aggregation expression
+          (filtered [:+ (options) total 1])
+          (filtered total))))
+    (testing "its type is the type of the aggregation it wraps"
+      (are [aggregation expected] (= expected
+                                     (lib.schema.expression/type-of (filtered aggregation)))
+        sum                   :type/Float
+        [:count (options)]    :type/Integer
+        [:metric (options) 1] ::lib.schema.expression/type.unknown))
+    (testing "a window aggregation inside it is found"
+      (is (lib.schema.aggregation/window-aggregation-expression? (filtered [:cum-sum (options) total])))
+      (is (not (lib.schema.aggregation/window-aggregation-expression? (filtered sum)))))
+    (testing "the refs of the condition apply to rows; what it wraps must aggregate its refs"
+      (is (mr/validate ::lib.schema.aggregation/aggregation-with-no-unaggregated-refs
+                       (filtered sum)))
+      (is (not (mr/validate ::lib.schema.aggregation/aggregation-with-no-unaggregated-refs
+                            (filtered [:+ (options) sum total])))))))

@@ -1,5 +1,5 @@
 (ns metabase.query-processor.middleware.metrics
-  (:refer-clojure :exclude [select-keys some empty? not-empty])
+  (:refer-clojure :exclude [select-keys some not-empty])
   (:require
    [medley.core :as m]
    [metabase.analytics-interface.core :as analytics]
@@ -7,14 +7,13 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.options :as lib.options]
-   [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.util :as lib.util]
    [metabase.lib.walk :as lib.walk]
    [metabase.request.core :as request]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.match :as match]
-   [metabase.util.performance :refer [select-keys some empty? not-empty]]))
+   [metabase.util.performance :refer [select-keys some not-empty]]))
 
 (defn- filters->condition
   [filters]
@@ -24,84 +23,8 @@
        (apply lib/and filters)
        (first filters)))))
 
-(def ^:private aggregations-pred-arg
-  #{:count-where
-    :sum-where
-    :distinct-where})
-
-(def ^:private count-aggregations
-  #{:count
-    :cum-count})
-
-(def ^:private aggregations-expr-1st-arg
-  #{:avg
-    :cum-sum
-    :distinct
-    :max
-    :median
-    :min
-    :percentile
-    :stddev
-    :sum
-    :var})
-
-(defn- and-join-conditions
-  [c1 c2]
-  (let [c2-operator (first c2)
-        c2-maybe-unwrapped (cond-> c2
-                             (= :and c2-operator) (subvec 2))
-        c1-operator (first c1)]
-    (lib/fresh-uuids
-     (if (= :and c1-operator)
-       (if (= :and c2-operator)
-         (into c1 c2-maybe-unwrapped)
-         (conj c1 c2-maybe-unwrapped))
-       (if (= :and c2-operator)
-         (apply lib/and c1 c2-maybe-unwrapped)
-         (lib/and c1 c2-maybe-unwrapped))))))
-
-(defn- transform-aggregation-with-predicate
-  "For `aggregation` with predicate arg, merge the predicate with the `condition` from filter. Return aggregation with
-  merged condition."
-  [condition aggregation]
-  (assert (vector? aggregation))
-  (if (empty? condition)
-    aggregation
-    (let [predicate-arg-index (dec (count aggregation))
-          original-predicate (aggregation predicate-arg-index)
-          adjusted-predicate (and-join-conditions original-predicate condition)]
-      (assoc aggregation predicate-arg-index adjusted-predicate))))
-
-(mu/defn- transform-count-aggregation :- [:or :mbql.clause/count :mbql.clause/cum-count]
-  "Restrict a `:count` or `:cum-count` `aggregation`, with or without an argument, to the rows that pass `condition`."
-  [condition                       :- ::lib.schema.expression/boolean
-   [tag opts expr :as aggregation] :- [:or :mbql.clause/count :mbql.clause/cum-count]]
-  ;; a count of a `case` still skips the NULLs of `expr` (#88988), and is 0, not NULL, for a group in which no row
-  ;; passes, also after another condition wraps the `case` again (#88989)
-  (-> [tag opts (lib/case [[condition (if (some? expr) expr 1)]])]
-      (with-meta (meta aggregation))))
-
-(defn- transform-share-aggregation
-  [condition aggregation]
-  (let [opts (lib.options/options aggregation)
-        predicate (nth aggregation 2)]
-    (-> (lib// (lib/count-where (and-join-conditions predicate condition))
-               (lib/count-where condition))
-        (lib.options/with-options opts)
-        (with-meta (meta aggregation)))))
-
-(defn- case-wrap-metric-aggregation
-  [aggregation condition]
-  (if (seq condition)
-    (match/replace-all aggregation
-      [:share & _] (transform-share-aggregation condition &match)
-      [#'aggregations-pred-arg & _] (transform-aggregation-with-predicate condition &match)
-      [#'count-aggregations & _] (transform-count-aggregation condition &match)
-      [#'aggregations-expr-1st-arg _ arg & _] (assoc &match 2 (lib/case [[condition arg]])))
-    aggregation))
-
 (defn- metric-query-filters->aggregation
-  "Entrypoint into transformation of metric aggregation into one that has case wrapped column arg."
+  "Move the filters of `metric-query` into its aggregation, so that the aggregation can go into another query."
   [metric-query]
   (if-some [filters (not-empty (lib/filters metric-query))]
     (let [aggregation-names (select-keys (last (lib/returned-columns metric-query))
@@ -109,7 +32,7 @@
       (-> metric-query
           (lib.util/update-query-stage -1 update-in [:aggregation 0]
                                        #(-> %
-                                            (case-wrap-metric-aggregation (filters->condition filters))
+                                            (lib/filter-aggregation (filters->condition filters))
                                             (lib.options/update-options merge aggregation-names)))
           (lib.util/update-query-stage -1 dissoc :filters)))
     metric-query))

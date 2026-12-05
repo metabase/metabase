@@ -526,6 +526,30 @@
         (is (= non-null cnt-field))
         (is (< cnt-field total))))))
 
+(deftest ^:parallel distinct-count-of-column-with-nulls-test
+  (mt/test-drivers (mt/normal-drivers)
+    (testing "A distinct count does not count NULL as a value (#89016)"
+      ;; most orders have no discount, in every year
+      (let [mp              (mt/metadata-provider)
+            discount        (lib.metadata/field mp (mt/id :orders :discount))
+            created-at      (lib.metadata/field mp (mt/id :orders :created_at))
+            orders          (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+            by-year         (lib/breakout orders (lib/with-temporal-bucket created-at :year))
+            distinct-counts (fn [query row-format]
+                              (->> (lib/aggregate query (lib/distinct discount))
+                                   qp/process-query
+                                   (mt/formatted-rows row-format)
+                                   (map last)))]
+        (testing "so it is the same with and without the rows in which the column is NULL"
+          (is (= (distinct-counts (lib/filter orders (lib/not-null discount)) [int])
+                 (distinct-counts orders [int])))
+          (testing "in every group of a breakout"
+            (is (= (distinct-counts (lib/filter by-year (lib/not-null discount)) [identity int])
+                   (distinct-counts by-year [identity int])))))
+        (testing "and it is 0 when the column is NULL in every row"
+          (is (= [0]
+                 (distinct-counts (lib/filter orders (lib/is-null discount)) [int]))))))))
+
 (deftest ^:parallel distinct-case-with-breakout-and-expression-test
   (mt/test-drivers (mt/normal-drivers)
     (testing "Distinct(case(...)) with a breakout and an extra custom column executes without error (#17512)"

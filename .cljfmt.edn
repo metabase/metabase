@@ -45,6 +45,7 @@
   metabase.util.match/match-many                                         :all
   metabase.util.match/match-one                                          :all
   metabase.util.match/replace                                            :all
+  metabase.util.match/replace-all                                        :all
   metabase.util.match/replace-in                                         :all
   ;; TODO (Cam 2026-05-21) I'm not really sure about `defprotocol`, `deftype`, `defrecord`, `proxy`, `reify`, etc., I
   ;; think idiomatically these should probably not have blank lines but we can worry about that later

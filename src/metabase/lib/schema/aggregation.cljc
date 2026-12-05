@@ -105,6 +105,16 @@
 (mbql-clause/define-tuple-mbql-clause :var :- :type/Float
   #_expr [:schema [:ref ::expression/number]])
 
+;;; `aggregation` computed over only the rows that pass `condition`. `aggregation` is any aggregation expression: a
+;;; plain aggregation, arithmetic over aggregations, a `:metric` or `:measure` reference, or another `:filtered`.
+;;; Unlike a filter on the stage, the condition applies to this aggregation alone, and no group drops out of the
+;;; results because none of its rows pass.
+(mbql-clause/define-tuple-mbql-clause :filtered
+  #_aggregation [:schema [:ref ::aggregation]]
+  #_condition   [:schema [:ref ::expression/boolean]])
+
+(lib.hierarchy/derive :filtered :lib.type-of/type-is-type-of-first-arg)
+
 (doseq [tag [:aggregation
              :avg
              :count
@@ -112,6 +122,7 @@
              :count-where
              :distinct
              :distinct-where
+             :filtered
              :max
              :median
              :min
@@ -181,6 +192,11 @@
       (cond
         (#{:field :expression} tag)
         true
+
+        ;; the condition of `:filtered` applies to rows, so its refs are fine. The expression it wraps is checked like
+        ;; any other aggregation expression.
+        (= tag :filtered)
+        (has-unaggregated-ref? (first args))
 
         (lib.hierarchy/isa? tag ::aggregation-clause-tag)
         false

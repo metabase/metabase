@@ -237,6 +237,38 @@
                                     (lib.options/with-options {}))
                           "Doohickey"]]))))
 
+(deftest ^:parallel underlying-records-apply-test-filtered
+  (let [doohickey   #(lib/= (meta/field-metadata :products :category) "Doohickey")
+        big         #(lib/> (meta/field-metadata :orders :subtotal) 100)
+        ref-pattern (fn [column]
+                      (lib.options/with-options (lib/ref column) {}))
+        drill       (fn [aggregation expected-filters]
+                      (underlying-state (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                                            (lib/aggregate aggregation)
+                                            (lib/breakout (lib/with-temporal-bucket
+                                                            (meta/field-metadata :orders :created-at)
+                                                            :month)))
+                                        0 #_agg-index
+                                        42
+                                        [last-month]
+                                        (fn [_agg-dim [breakout-dim]]
+                                          (into [[:between {}
+                                                  (-> (:column-ref breakout-dim)
+                                                      (lib.options/with-options {:temporal-unit :month}))
+                                                  last-month-start
+                                                  last-month-end]]
+                                                expected-filters))))
+        doohickey-pattern [:= {} (ref-pattern (meta/field-metadata :products :category)) "Doohickey"]
+        big-pattern       [:> {} (ref-pattern (meta/field-metadata :orders :subtotal)) 100]]
+    (testing "the condition of a :filtered aggregation becomes a filter"
+      (drill (lib/filtered (lib/sum (meta/field-metadata :orders :subtotal)) (doohickey))
+             [doohickey-pattern]))
+    (testing "and so do the conditions of what it wraps"
+      (drill (lib/filtered (lib/count-where (big)) (doohickey))
+             [big-pattern doohickey-pattern])
+      (drill (lib/filtered (lib/filtered (lib/count) (big)) (doohickey))
+             [big-pattern doohickey-pattern]))))
+
 (deftest ^:parallel underlying-records-apply-test-3
   (testing "metric over time"
     (let [metric-id 101
