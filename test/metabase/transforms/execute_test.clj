@@ -618,3 +618,45 @@
                   (run-and-wait! t))
                 (is (zero? (analyzed-column-count (:name target)))
                     "a freshly materialized table has no planner stats until something analyzes it")))))))))
+
+(deftest failed-run-message-reports-position-in-transform-sql-test
+  (mt/test-driver :postgres
+    (mt/dataset transforms-dataset/transforms-test
+      (let [mp          (mt/metadata-provider)
+            schema      (transforms.tu/get-test-schema)
+            sql         "SELECT * FROM missing_table"
+            error       (str "relation \"missing_table\" does not exist\n  Position: "
+                             (inc (str/index-of sql "missing_table")))
+            run-message (fn [transform]
+                          (is (thrown? Exception (transforms.execute/execute! transform {:run-method :manual})))
+                          (t2/select-one-fn :message :model/TransformRun
+                                            :transform_id (:id transform)
+                                            {:order-by [[:id :desc]]}))]
+        (testing "an error in the SQL of a transform reports its position in that SQL"
+          (with-transform-cleanup! [target {:type "table" :schema schema :name "missing_source"}]
+            (mt/with-temp [:model/Transform transform {:source {:type  :query
+                                                                :query (lib/native-query mp sql)}
+                                                       :target target}]
+              (is (str/ends-with? (run-message transform) error))
+              (testing "when the run writes to a temporary table because the target exists"
+                (driver/execute-raw-queries! driver/*driver*
+                                             (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database mp))
+                                             [[(format "CREATE TABLE \"%s\".\"%s\" (x INTEGER)" schema (:name target))]])
+                (is (str/ends-with? (run-message transform) error))))))
+        (testing "an error in SQL that a snippet adds reports no position"
+          (mt/with-temp [:model/NativeQuerySnippet {snippet-id :id} {:name "missing source snippet" :content "FROM missing_table"}]
+            (with-transform-cleanup! [target {:type "table" :schema schema :name "missing_snippet_source"}]
+              (mt/with-temp [:model/Transform transform
+                             {:source {:type  :query
+                                       :query (-> (lib/native-query mp "SELECT *\n{{snippet: missing source snippet}}")
+                                                  (lib/with-template-tags
+                                                    {"snippet: missing source snippet"
+                                                     {:id           "snippet: missing source snippet"
+                                                      :name         "snippet: missing source snippet"
+                                                      :display-name "snippet: missing source snippet"
+                                                      :type         :snippet
+                                                      :snippet-name "missing source snippet"
+                                                      :snippet-id   snippet-id}}))}
+                              :target target}]
+                (is (str/ends-with? (run-message transform)
+                                    "relation \"missing_table\" does not exist"))))))))))
