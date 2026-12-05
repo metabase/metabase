@@ -179,6 +179,7 @@ export default class HarnessRunner {
     const testsByFile = new Map(tests.map((test) => [test.path, test]));
     const startedAt = new Map<string, number>();
     const callbacks: Promise<void>[] = [];
+    const failedFiles: FileDone[] = [];
 
     const pool = createPool({
       workers: this.#globalConfig.maxWorkers,
@@ -188,6 +189,11 @@ export default class HarnessRunner {
         callbacks.push(onStart(testOf(testsByFile, file)));
       },
       onFileDone: (done) => {
+        const isFailed =
+          done.result.failed > 0 || done.result.suiteErrors.length > 0;
+        if (process.env.CI && isFailed) {
+          failedFiles.push(done);
+        }
         const test = testOf(testsByFile, done.file);
         const start = startedAt.get(done.file) ?? Date.now() - done.durationMs;
         const brokenFile = fileError(done.result.failures);
@@ -212,6 +218,7 @@ export default class HarnessRunner {
       pool.close();
     }
     await Promise.all(callbacks);
+    failedFiles.forEach(printEarlierFiles);
   }
 
   #workerEnvironment(): NodeJS.ProcessEnv {
@@ -229,6 +236,23 @@ export default class HarnessRunner {
       ...(process.stdout.isTTY && { FORCE_COLOR: "1" }),
     };
   }
+}
+
+// A failure can come from a file that ran earlier in the same worker. The
+// list shows the files that ran before it, in order.
+function printEarlierFiles({ file, earlierFiles }: FileDone): void {
+  if (earlierFiles.length === 0) {
+    return;
+  }
+  const paths = earlierFiles.map((earlier) => path.relative(root, earlier));
+  process.stderr.write(
+    [
+      `::group::${path.relative(root, file)} ran after ${paths.length} ${paths.length === 1 ? "file" : "files"} in its worker`,
+      ...paths,
+      "::endgroup::",
+      "",
+    ].join("\n"),
+  );
 }
 
 function runOrder(files: string[], workers: number): string[] {
