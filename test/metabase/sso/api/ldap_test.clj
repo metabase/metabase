@@ -32,19 +32,19 @@
                                      (assoc (ldap-test-details) :ldap-port 5299)))))
       (testing "LDAP settings that don't match the provided schema error"
         (is (= {:specific-errors {:ldap-enabled ["should be a boolean, received: 0"]}
-                :errors {:ldap-enabled "nullable boolean"}}
+                :errors {:ldap-enabled "boolean"}}
                (mt/user-http-request :crowberto :put 400 "ldap/settings"
                                      (assoc (ldap-test-details) :ldap-enabled 0))))
         (is (= {:specific-errors {:ldap-host ["should be a string, received: 0"]}
-                :errors {:ldap-host "nullable string"}}
+                :errors {:ldap-host "string"}}
                (mt/user-http-request :crowberto :put 400 "ldap/settings"
                                      (assoc (ldap-test-details) :ldap-host 0))))
         (is (= {:specific-errors {:ldap-password ["should be a string, received: 0"]}
-                :errors {:ldap-password "nullable string"}}
+                :errors {:ldap-password "string"}}
                (mt/user-http-request :crowberto :put 400 "ldap/settings"
                                      (assoc (ldap-test-details) :ldap-password 0))))
         (is (= {:specific-errors {:ldap-port ["should be a positive int, received: 0"]}
-                :errors {:ldap-port "nullable integer greater than 0"}}
+                :errors {:ldap-port "integer greater than 0"}}
                (mt/user-http-request :crowberto :put 400 "ldap/settings"
                                      (assoc (ldap-test-details) :ldap-port "0")))))
       (testing "Valid LDAP settings can still be saved if port is a integer (#18936)"

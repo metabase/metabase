@@ -111,18 +111,22 @@
 
 (deftest ensure-channel-is-namespaced-test
   (testing "POST /api/channel return 400 if channel type is not namespaced"
-    (is (=? {:errors {:type "Must be a namespaced channel. E.g: channel/http"}}
+    (is (=? {:errors {:type "The `:type` column of a Channel: one of the registered channel types, as a keyword or its string."}
+             :specific-errors {:type ["must be a registered channel type, received: :metabase-test"]}}
             (mt/user-http-request :crowberto :post 400 "channel"
                                   (assoc default-test-channel :type "metabase-test"))))
-    (is (=? {:errors {:type "Must be a namespaced channel. E.g: channel/http"}}
+    (is (=? {:errors {:type "The `:type` column of a Channel: one of the registered channel types, as a keyword or its string."}
+             :specific-errors {:type ["must be a registered channel type, received: :metabase/metabase-test"]}}
             (mt/user-http-request :crowberto :post 400 "channel"
                                   (assoc default-test-channel :type "metabase/metabase-test")))))
   (testing "PUT /api/channel return 400 if channel type is not namespaced"
     (mt/with-temp [:model/Channel chn-1 default-test-channel]
-      (is (=? {:errors {:type "nullable Must be a namespaced channel. E.g: channel/http"}}
+      (is (=? {:errors {:type "The `:type` column of a Channel: one of the registered channel types, as a keyword or its string."}
+               :specific-errors {:type ["must be a registered channel type, received: :metabase-test"]}}
               (mt/user-http-request :crowberto :put 400 (str "channel/" (:id chn-1))
                                     (assoc chn-1 :type "metabase-test"))))
-      (is (=? {:errors {:type "nullable Must be a namespaced channel. E.g: channel/http"}}
+      (is (=? {:errors {:type "The `:type` column of a Channel: one of the registered channel types, as a keyword or its string."}
+               :specific-errors {:type ["must be a registered channel type, received: :metabase/metabase-test"]}}
               (mt/user-http-request :crowberto :put 400 (str "channel/" (:id chn-1))
                                     (assoc chn-1 :type "metabase/metabase-test")))))))
 

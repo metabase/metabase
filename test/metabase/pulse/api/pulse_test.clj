@@ -160,7 +160,7 @@
             :cards    [{:id 100, :include_csv false, :include_xls false, :dashboard_card_id nil}
                        {:id 200, :include_csv false, :include_xls false, :dashboard_card_id nil}]
             :channels ["abc"]}
-           {:errors {:channels #(str/starts-with? % "one or more map")}}}]
+           {:errors {:channels #(str/starts-with? % "map where")}}}]
     (testing (pr-str input)
       (is (=? expected-error
               (mt/user-http-request :rasta :post 400 "pulse" input))))))
@@ -744,7 +744,7 @@
 
 (def ^:private default-put-card-ref-validation-error
   {:errors
-   {:cards (str "nullable one or more value must be a map with the following keys "
+   {:cards (str "one or more value must be a map with the following keys "
                 "`(collection_id, description, display, id, include_csv, include_xls, name, dashboard_id, parameter_mappings)`, "
                 "or value must be a map with the keys `id`, `include_csv`, `include_xls`, and `dashboard_card_id`., "
                 "or value must be a map with the keys `include_csv`, `include_xls`, and `dashboard_card_id`.")}})
@@ -753,7 +753,7 @@
   (testing "PUT /api/pulse/:id"
     (doseq [[input expected-error]
             {{:name 123}
-             {:errors {:name "nullable value must be a non-blank string."},
+             {:errors {:name "value must be a non-blank string."},
               :specific-errors {:name ["should be a string, received: 123" "non-blank string, received: 123"]}}
 
              {:cards 123}
@@ -766,13 +766,13 @@
              {:errors {:cards "value must be a map with the keys `include_csv`, `include_xls`, and `dashboard_card_id`."}}
 
              {:channels 123}
-             {:errors {:channels #(str/starts-with? % "nullable one or more map")}}
+             {:errors {:channels #(str/starts-with? % "one or more map")}}
 
              {:channels "foobar"}
-             {:errors {:channels #(str/starts-with? % "nullable one or more map")}}
+             {:errors {:channels #(str/starts-with? % "one or more map")}}
 
              {:channels ["abc"]}
-             {:errors {:channels #(str/starts-with? % "nullable one or more map")}}}]
+             {:errors {:channels #(str/starts-with? % "map where")}}}]
       (testing (pr-str input)
         (is (=? expected-error
                 (mt/user-http-request :rasta :put 400 "pulse/1" input)))))))
