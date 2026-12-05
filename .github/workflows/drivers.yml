@@ -48,6 +48,7 @@ jobs:
       postgres-should-run: ${{ steps.driver-decisions.outputs.postgres-should-run }}
       presto-jdbc-should-run: ${{ steps.driver-decisions.outputs.presto-jdbc-should-run }}
       redshift-should-run: ${{ steps.driver-decisions.outputs.redshift-should-run }}
+      redshift-suite: ${{ steps.driver-decisions.outputs.redshift-suite }}
       snowflake-should-run: ${{ steps.driver-decisions.outputs.snowflake-should-run }}
       sparksql-should-run: ${{ steps.driver-decisions.outputs.sparksql-should-run }}
       sqlite-should-run: ${{ steps.driver-decisions.outputs.sqlite-should-run }}
@@ -81,6 +82,7 @@ jobs:
             --git-ref="${BASE_REF}"
             --force-run="${FORCE_RUN}"
             --pr-labels="${{ join(github.event.pull_request.labels.*.name, ',') }}"
+            --master-sha="${MASTER_SHA}"
           )
           echo "Running:"
           echo "./bin/mage -driver-decisions ${MAGE_ARGS[*]}"
@@ -95,6 +97,8 @@ jobs:
         env:
           BASE_REF: ${{ needs.gate.outputs.diff-base || github.event.pull_request.base.ref || github.ref_name }}
           FORCE_RUN: ${{ needs.gate.outputs.force-run == 'true' }}
+          # Only a push to master samples which commits run a full suite; see `./bin/mage -driver-decisions -h`.
+          MASTER_SHA: ${{ github.event_name == 'push' && github.ref_name == 'master' && github.sha || '' }}
         shell: bash
 
   be-tests-athena-ee:
@@ -1023,9 +1027,44 @@ jobs:
           :only-tags [:mb/driver-tests]
           :exclude-tags [:mb/transforms-python-test]
 
+  # `redshift-suite` is `smoke` for a PR that reaches Redshift only through QP, transforms or shared code, and for two
+  # master commits in three (sampled by SHA): `be-tests-redshift-smoke-ee` runs `metabase.driver.redshift-smoke-test`
+  # alone and `be-tests-redshift-ee` is skipped. A PR that changes the Redshift driver or asks for it with a label, the
+  # sampled master commits, and every release-branch push run the full suite instead. Running the full suite on every
+  # QP/transforms PR and every merge kept the shared clusters at 100% CPU. The choice is made per job, not per matrix
+  # leg, so the suite that doesn't run shows as skipped rather than as a passing job that did nothing. See
+  # `./bin/mage -driver-decisions -h`.
+  be-tests-redshift-smoke-ee:
+    needs: determine-driver-skips
+    if: >-
+      ${{ needs.determine-driver-skips.outputs.redshift-should-run == 'true'
+      && needs.determine-driver-skips.outputs.redshift-suite == 'smoke' }}
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 20
+    env:
+      CI: 'true'
+      DRIVERS: redshift
+      MB_REDSHIFT_TEST_USER: metabase_ci
+      MB_REDSHIFT_TEST_DB: testdb
+      MB_REDSHIFT_TEST_DB_ROUTING: dev
+      MB_REDSHIFT_TEST_HOSTS: ${{ secrets.MB_REDSHIFT_TEST_HOSTS }}
+      MB_REDSHIFT_TEST_PASSWORD: ${{ secrets.MB_REDSHIFT_TEST_PASSWORD }}
+    name: Redshift Smoke Test
+    steps:
+    - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
+    - name: Test Redshift Smoke Test
+      uses: ./.github/actions/test-driver
+      with:
+        junit-name: 'be-tests-redshift-smoke-ee'
+        test-args: >-
+          :only metabase.driver.redshift-smoke-test
+        artifact-suffix: Redshift Smoke Test
+
   be-tests-redshift-ee:
     needs: determine-driver-skips
-    if: ${{ needs.determine-driver-skips.outputs.redshift-should-run == 'true' }}
+    if: >-
+      ${{ needs.determine-driver-skips.outputs.redshift-should-run == 'true'
+      && needs.determine-driver-skips.outputs.redshift-suite != 'smoke' }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 50
     strategy:
@@ -1501,6 +1540,7 @@ jobs:
       - be-tests-postgres
       - be-tests-presto-jdbc-ee
       - be-tests-redshift-ee
+      - be-tests-redshift-smoke-ee
       - be-tests-snowflake-ee
       - be-tests-snowflake-transforms-python-ee
       - be-tests-snowflake-upload-ee
