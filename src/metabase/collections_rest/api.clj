@@ -73,14 +73,18 @@
   By default, admin users will see all collections. To hide other user's collections pass in
   `?exclude-other-user-collections=true`.
 
-  If personal-only is `true`, then return only personal collections where `personal_owner_id` is not `nil`."
+  If personal-only is `true`, then return only personal collections where `personal_owner_id` is not `nil`.
+
+  If `authority-level` is given, return only the Collections with that authority level, without the Root Collection."
   {:scope api-scope/data-app}
   [_route-params
-   {:keys [archived exclude-other-user-collections namespace personal-only]} :- [:map {:closed true}
-                                                                                 [:archived                       {:default false} [:maybe ms/BooleanValue]]
-                                                                                 [:exclude-other-user-collections {:default false} [:maybe ms/BooleanValue]]
-                                                                                 [:namespace                      {:optional true} [:maybe ms/NonBlankString]]
-                                                                                 [:personal-only                  {:default false} [:maybe ms/BooleanValue]]]]
+   {:keys [archived authority-level exclude-other-user-collections namespace personal-only]}
+   :- [:map {:closed true}
+       [:archived                       {:default false} [:maybe ms/BooleanValue]]
+       [:authority-level                {:optional true} [:maybe collection/AuthorityLevel]]
+       [:exclude-other-user-collections {:default false} [:maybe ms/BooleanValue]]
+       [:namespace                      {:optional true} [:maybe ms/NonBlankString]]
+       [:personal-only                  {:default false} [:maybe ms/BooleanValue]]]]
   (as->
    (collections.children/select-collections {:archived                       (boolean archived)
                                              :exclude-other-user-collections exclude-other-user-collections
@@ -91,11 +95,12 @@
                                                                                #{nil})
                                              :shallow                        false
                                              :personal-only                  personal-only
+                                             :authority-level                authority-level
                                              :include-library?               true}) collections
     ;; include Root Collection at beginning or results if archived or personal-only isn't `true`
     (t2/hydrate collections :can_write :is_personal :can_delete :is_remote_synced :parent_id)
-    ;; include Root Collection at beginning or results if archived or personal-only isn't `true`
-    (if (or archived personal-only)
+    ;; include Root Collection at beginning or results if archived, personal-only and authority-level aren't given
+    (if (or archived personal-only authority-level)
       collections
       (let [root (root-collection namespace)]
         (cond->> collections

@@ -12,13 +12,12 @@ import { Text } from "metabase/ui";
 
 export function OfficialCollectionsWarning() {
   const { hasOfficialCollections } = useListCollectionsQuery(
-    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled ? undefined : skipToken,
+    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled
+      ? { "authority-level": OFFICIAL_COLLECTION.type }
+      : skipToken,
     {
       selectFromResult: ({ data = [] }) => ({
-        hasOfficialCollections: data.some(
-          (collection) =>
-            collection.authority_level === OFFICIAL_COLLECTION.type,
-        ),
+        hasOfficialCollections: data.length > 0,
       }),
     },
   );
