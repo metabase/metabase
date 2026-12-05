@@ -9,6 +9,7 @@
    [metabase-enterprise.remote-sync.content :as remote-sync.content]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
+   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.measure :as lib.schema.measure]
@@ -242,12 +243,12 @@
   [{:type "empty" :name "one person from Google" :sql "SELECT * FROM {{output}} WHERE result <> 1"}])
 
 (defn measure-on
-  "Measure attributes for a measure named `measure-name` on the table `table-id`. The measure aggregates every row
-  with `aggregation`, a count by default."
+  "Measure attributes for a measure named `measure-name` on the table `table-id`, of any Database. The measure
+  aggregates every row with `aggregation`, a count by default."
   ([table-id measure-name]
    (measure-on table-id measure-name (lib/count)))
   ([table-id measure-name aggregation]
-   (let [mp (mt/metadata-provider)]
+   (let [mp (lib-be/application-database-metadata-provider (t2/select-one-fn :db_id :model/Table :id table-id))]
      (saveable-measure
       {:name       measure-name
        :definition (lib/aggregate (lib/query mp (lib.metadata/table mp table-id)) aggregation)}))))

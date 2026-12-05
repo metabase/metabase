@@ -265,6 +265,11 @@
                                                                                               (lib/> (lib.metadata/field mp field-id) 0))}
                         :model/SegmentTest   {segment-test-id :id}   {:segment_id   segment-id
                                                                       :inputs       [sql-input]
+                                                                      :expectations [output-expectation]}
+                        :model/Measure       {measure-id :id}        (assoc (data-testing.test-util/measure-on table-id "orders")
+                                                                            :table_id table-id)
+                        :model/MeasureTest   {measure-test-id :id}   {:measure_id   measure-id
+                                                                      :inputs       [sql-input]
                                                                       :expectations [output-expectation]}]
            (mt/with-db (t2/select-one :model/Database :id db-id)
              ;; As in `impersonated-user-cannot-save-or-run-a-data-test-test`, rasta's group is impersonated on the
@@ -286,6 +291,12 @@
                                    [:put (str "ee/segment-test/" segment-test-id)
                                     {:expectations [(assoc output-expectation :name "changed")]}]
                                    [:post (str "ee/segment-test/" segment-test-id "/run")]]]
+                                 ["measure-test" :model/MeasureTest
+                                  [[:post "ee/measure-test" {:measure_id measure-id :name "t" :inputs [sql-input]
+                                                             :expectations [output-expectation]}]
+                                   [:put (str "ee/measure-test/" measure-test-id)
+                                    {:inputs [(update sql-input :sql str ", 3 AS other")]}]
+                                   [:post (str "ee/measure-test/" measure-test-id "/run")]]]
                                  ["card-test" :model/CardTest
                                   [[:put (str "ee/card-test/" card-test-id)
                                     {:expectations [(assoc output-expectation :name "changed")]}]]]]
@@ -316,7 +327,7 @@
                      (finally
                        (doseq [[model id] @created]
                          (t2/delete! model :id id))
-                       (t2/delete! :model/DataTestRun :test_id [:in [card-test-id transform-test-id segment-test-id]])))))))))))))
+                       (t2/delete! :model/DataTestRun :test_id [:in [card-test-id transform-test-id segment-test-id measure-test-id]])))))))))))))
 
 (deftest impersonated-user-cannot-run-a-data-test-in-a-suite-or-revert-one-test
   (mt/with-premium-features #{:advanced-permissions :transforms-testing :transforms-basic}
@@ -486,7 +497,7 @@
                  (t2/delete! :model/DataTestRun :test_type "action" :test_id [:in (conj @created 0)])
                  (actions.models/delete-actions! [action-id]))))))))))
 
-(deftest impersonated-user-cannot-save-or-run-a-measure-test-test
+(deftest measure-test-impersonation-edge-cases-test
   (mt/with-premium-features #{:advanced-permissions :transforms-testing}
     (do-with-unreachable-postgres
      (fn [db-id]
@@ -527,20 +538,12 @@
                        (let [{:keys [result sent]} (request! :post (str path "/run"))]
                          (is (= "passed" (:status result)) (pr-str result))
                          (is (seq sent))))))
-                 ;; As in `impersonated-user-cannot-save-or-run-a-data-test-test`, rasta's group is impersonated on the
-                 ;; Database, with unrestricted view-data and native query permission.
+                 ;; The table of `impersonated-user-cannot-save-or-run-a-test-of-any-subject-test` shows that these
+                 ;; requests are refused; here only their effect on the row is checked.
                  (impersonation.util-test/with-impersonations! {:impersonations [{:db-id db-id :attribute "role_attr"}]
                                                                 :attributes     {"role_attr" "limited_role"}}
                    (mt/with-data-analyst-role! (mt/user->id :rasta)
-                     (doseq [[description method request-path request-body]
-                             [["a create" :post "ee/measure-test" body]
-                              ["an update of the inputs" :put path (update-in inputs [:inputs 0 :sql] str ", 3 AS other")]
-                              ["a run" :post (str path "/run")]]]
-                       (testing (str description " by rasta is refused with the typed 403, and nothing reaches the warehouse")
-                         (let [{:keys [result sent roles]} (request! method request-path request-body)]
-                           (is (= "measure-test.impersonated-user" (:error-code result)) (pr-str result))
-                           (is (= [] sent))
-                           (is (= [] roles)))))
+                     (request! :put path (update-in inputs [:inputs 0 :sql] str ", 3 AS other"))
                      (is (= "SELECT 2 AS id" (:sql (first (t2/select-one-fn :inputs :model/MeasureTest :id test-id))))
                          "the refused update leaves the inputs as they were")
                      (testing "a rename by rasta succeeds"
