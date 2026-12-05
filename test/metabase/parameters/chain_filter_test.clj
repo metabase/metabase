@@ -729,6 +729,15 @@
               :has_more_values false}
              (chain-filter-search venues.category_id {venues.price 4} "zzzzz"))))))
 
+(deftest uuid-search-limit-keeps-first-names-test
+  (testing "a limited search on a UUID key that matches by UUID and by name keeps the first values by name (#61153)"
+    (mt/dataset uuid-dogs
+      (mt/with-temp-vals-in-db :model/Field (mt/id :dogs :name) {:semantic_type :type/Name}
+        (binding [chain-filter/*allow-implicit-uuid-field-remapping* false]
+          (is (= {:values          [[#uuid "d6a82cf5-7dc9-48a3-a15d-61df91a6edeb" "Boss"]]
+                  :has_more_values true}
+                 (chain-filter/chain-filter-search (mt/id :dogs :id) nil "a" :limit 1))))))))
+
 ;;; ------------ Structural invariant: tight inner-stage :fields per join ------------
 ;;;
 ;;; Two failure modes the invariant rules out:

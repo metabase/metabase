@@ -4118,37 +4118,45 @@
                  (mt/$ids (mt/user-http-request :rasta :get 403 "dashboard/params/valid-filter-fields"
                                                 :filtered [%venues.price] :filtering [%categories.name])))))))))
 
-(deftest uuid-id-column-is-not-implicitly-remapped-test
+(deftest uuid-key-search-matches-uuid-or-name-test
   (mt/test-drivers
     (mt/normal-drivers-with-feature :native-parameters :uuid-type
                                     :test/uuids-in-create-table-statements
                                     :test/dynamic-dataset-loading)
-    (testing "Values for uuid fields are searched using test pattern (#59020)"
-      (mt/dataset
-        uuid-dogs
-        (mt/with-temp
-          [:model/Card          card      {:dataset_query (let [mp (mt/metadata-provider)]
-                                                            (lib/query mp (lib.metadata/table mp (mt/id :dogs))))}
-           :model/Dashboard     dashboard {:parameters [{:name      "Text"
-                                                         :slug      "text"
-                                                         :id        "_text_"
-                                                         :type      "string/="
-                                                         :sectionId "string"
-                                                         :default   ["Doohickey"]}]}
-           :model/DashboardCard _dashcard {:parameter_mappings     [{:parameter_id "_text_"
+    (mt/dataset uuid-dogs
+      (let [mp     (mt/metadata-provider)
+            target (fn [table field]
+                     [:dimension (lib.convert/->legacy-MBQL-ref (lib/ref (lib.metadata/field mp (mt/id table field))))])]
+        (mt/with-temp-vals-in-db :model/Field (mt/id :dogs :name) {:semantic_type :type/Name}
+          (mt/with-temp-vals-in-db :model/Field (mt/id :people :name) {:semantic_type :type/Name}
+            (mt/with-temp
+              [:model/Card          card      {:dataset_query (lib/query mp (lib.metadata/table mp (mt/id :dogs)))}
+               :model/Dashboard     dashboard {:parameters [{:name "Dog" :slug "dog" :id "_dog_" :type "string/="}
+                                                            {:name "Owner" :slug "owner" :id "_owner_" :type "string/="}]}
+               :model/DashboardCard _dashcard {:parameter_mappings [{:parameter_id "_dog_"
                                                                      :card_id      (:id card)
-                                                                     :target
-                                                                     [:dimension [:field (mt/id :dogs :id) nil]]}]
-                                           :card_id                (:id card)
-                                           :visualization_settings {}
-                                           :dashboard_id           (:id dashboard)}]
-          (is (=? {:values [["27e164bc-54f8-47a0-a85a-9f0e90dd7667"]
-                            ["3a0c0508-6b00-40ff-97f6-549666b2d16b"]]}
-                  (mt/user-http-request :rasta :get 200 (format "/dashboard/%d/params/%s/search/%s"
-                                                                (:id dashboard)
-                                                                "_text_"
-                                                                ;; a0 is part of first 2 rows of queried table
-                                                                "a0")))))))))
+                                                                     :target       (target :dogs :id)}
+                                                                    {:parameter_id "_owner_"
+                                                                     :card_id      (:id card)
+                                                                     :target       (target :dogs :person_id)}]
+                                               :card_id            (:id card)
+                                               :dashboard_id       (:id dashboard)}]
+              (letfn [(search [param-id query]
+                        (:values (mt/user-http-request :rasta :get 200 (format "dashboard/%d/params/%s/search/%s"
+                                                                               (:id dashboard) param-id query))))]
+                (testing "a search on a UUID primary key matches part of the UUID and returns it with its name (#59020)"
+                  (is (= [["27e164bc-54f8-47a0-a85a-9f0e90dd7667" "Ivan"]
+                          ["3a0c0508-6b00-40ff-97f6-549666b2d16b" "Zach"]]
+                         (search "_dog_" "a0"))))
+                (testing "a search on a UUID primary key matches part of the name (#61153)"
+                  (is (= [["27e164bc-54f8-47a0-a85a-9f0e90dd7667" "Ivan"]]
+                         (search "_dog_" "iva"))))
+                (testing "a search on a UUID foreign key matches part of the referenced name (#61153)"
+                  (is (= [["d6b02fa2-bf7b-4b32-80d5-060b649c9859" "Tim"]]
+                         (search "_owner_" "tim"))))
+                (testing "a search on a UUID foreign key matches part of the UUID and returns it with the referenced name"
+                  (is (= [["d39bbe77-4e2e-4b7b-8565-cce90c25c99b" "Bob"]]
+                         (search "_owner_" "d39b"))))))))))))
 
 (deftest field-filter-uuid-operator-dashboard-test
   (testing "Dashboard ID filter with operator parameter type on a UUID native field filter (#73758)"
