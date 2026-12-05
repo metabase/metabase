@@ -124,10 +124,11 @@
    search-ctx    :- search.config/SearchContext
    search-string :- [:maybe :string]
    scorers       :- [:map-of (into [:enum] search.config/known-rankers) vector?]]
-  ;; PostgreSQL can choose a slower join plan with SQL LIMIT than with a JDBC row limit.
+  ;; PostgreSQL benefits from bounding textless sorts in SQL; a limit can choose slower joins for keyword searches.
   (when (pos? search.config/*db-max-results*)
-    (mdb/query (search.scoring/with-scores search-ctx scorers
-                 (appdb.query/base-filtered-query index-table search-ctx search-string [:legacy_input]))
+    (mdb/query (cond-> (search.scoring/with-scores search-ctx scorers
+                         (appdb.query/base-filtered-query index-table search-ctx search-string [:legacy_input]))
+                 (and (nil? search-string) (= :postgres (mdb/db-type))) (assoc :limit search.config/*db-max-results*))
                :max-rows search.config/*db-max-results*)))
 
 (mu/defn distinct-model-rows

@@ -12,7 +12,6 @@
    [metabase.permissions.core :as perms]
    [metabase.search.appdb.core :as appdb]
    [metabase.search.appdb.index :as index]
-   [metabase.search.appdb.query :as query]
    [metabase.search.appdb.scoring :as scoring]
    [metabase.search.config :as config]
    [metabase.search.db :as db]
@@ -86,13 +85,63 @@
         response (impl/search ctx)]
     {:ms (u/since-ms started), :response response}))
 
+(defn- scored-query
+  "The scored search query, without executing it. Throw if no query is captured."
+  [ctx scorers]
+  (let [index-table (index/active-table)
+        captured    (volatile! nil)
+        capture     (fn [query-var]
+                      (let [execute (or (mt/dynamic-value query-var) (mt/original-fn query-var))]
+                        (fn [qry & options]
+                          (if (= (:from qry) [[index-table :search_index]])
+                            (do (vreset! captured qry) [])
+                            (apply execute qry options)))))]
+    ;; Index metadata and permission/filter lookups must keep their real results during query construction.
+    (mt/with-dynamic-fn-redefs [mdb/query                     (capture #'mdb/query)
+                                mdb/streaming-reducible-query (capture #'mdb/streaming-reducible-query)
+                                t2/query                      (capture #'t2/query)]
+      (db/scored-search-rows index-table ctx (:search-string ctx) scorers))
+    (or @captured
+        (throw (ex-info "No scored search query was captured" {:candidate-cap config/*db-max-results*})))))
+
+(deftest ^:parallel scored-query-captures-old-and-new-query-paths-test
+  (let [index-query  {:select [:index_name], :from [:search_index_metadata]}
+        filter-query {:select [:id], :from [:collection]}
+        expected     {:select [:legacy_input]
+                      :from   [[:search_benchmark :search_index]]
+                      :where  [:= :collection_id 37]
+                      :limit  37}
+        execute      (fn [qry & _options]
+                       (condp = qry
+                         index-query [{:index_name :search_benchmark}]
+                         filter-query [{:id 37}]
+                         (throw (ex-info "Search query was executed" {:query qry}))))]
+    (doseq [query-fn [(fn [qry] (mdb/query qry :max-rows 37))
+                      (fn [qry] (mdb/streaming-reducible-query qry))
+                      (fn [qry] (t2/query qry))]]
+      (mt/with-dynamic-fn-redefs [index/active-table
+                                  (fn [] (:index_name (first (mdb/query index-query))))
+                                  db/scored-search-rows
+                                  (fn [table & _]
+                                    (query-fn (assoc expected
+                                                     :from [[table :search_index]]
+                                                     :where [:= :collection_id (:id (first (t2/query filter-query)))])))
+                                  mdb/query                     execute
+                                  mdb/streaming-reducible-query execute
+                                  t2/query                      execute]
+        (is (= expected (scored-query {} {})))))))
+
+(deftest ^:parallel scored-query-requires-a-search-query-test
+  (mt/with-dynamic-fn-redefs [index/active-table    (constantly :search_benchmark)
+                              db/scored-search-rows (constantly [])]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No scored search query was captured"
+                          (scored-query {} {})))))
+
 (defn- query-plan! [ctx file]
   (let [percentiles    (when-not (zero? (:limit-int ctx))
                          (#'appdb/view-count-percentiles config/view-count-scaling-percentile))
         scorers        (scoring/scorers ctx percentiles)
-        sql-query      (scoring/with-scores ctx scorers
-                         (query/base-filtered-query (index/active-table) ctx (:search-string ctx)
-                                                    [:legacy_input]))
+        sql-query      (scored-query ctx scorers)
         [sql & params] (mdb/compile sql-query)
         db-type        (mdb/db-type)
         explain-prefix (case db-type
@@ -128,7 +177,7 @@
         (t2/query "SET timestamp = 0")))
     (thunk)))
 
-(defn- run-scenarios! [functions collection-id output-dir repeats limit]
+(defn- run-scenarios! [functions collection-id output-dir repeats limit warmups]
   (vec
    (for [user [:crowberto :rasta]
          [shape text] [["broad" "ibis"] ["specific" "pipeline"] ["empty" "unmatchedowl"] ["textless" nil]]]
@@ -145,7 +194,7 @@
                                            :collection           collection-id
                                            :limit                limit})
              samples (atom {:before [], :after []})]
-         (doseq [_ (range 2), variant [:before :after]]
+         (doseq [_ (range warmups), variant [:before :after]]
            (with-variant (functions variant) #(impl/search ctx)))
          (doseq [iteration (range repeats)
                  variant   (if (even? iteration) [:before :after] [:after :before])]
@@ -160,14 +209,15 @@
                            :responses-equivalent equivalent
                            :before               (summary (mapv :ms (:before @samples)))
                            :after                (summary (mapv :ms (:after @samples)))
-                           :plans                (into {}
-                                                       (for [variant [:before :after]]
-                                                         [variant
-                                                          (with-variant
-                                                            (functions variant)
-                                                            #(query-plan! ctx (io/file output-dir
-                                                                                       (str (name user) "-" shape "-"
-                                                                                            (name variant) ".json"))))]))}]
+                           :plans
+                           (into {}
+                                 (for [variant [:before :after]]
+                                   [variant
+                                    (with-variant
+                                      (functions variant)
+                                      #(query-plan! ctx (io/file output-dir
+                                                                 (str (name user) "-" shape "-"
+                                                                      (name variant) ".json"))))]))}]
            (when-not equivalent
              (spit (io/file output-dir (str (name user) "-" shape "-response-diff.edn"))
                    (pr-str (take 2 (data/diff (first before)
@@ -225,23 +275,26 @@
       (is (empty? @deleted)))))
 
 (defn benchmark!
-  "Compare appdb searches against `base-ref` on a test app DB.
-  Accepts `:cards` (default 10000), `:repeats` (default 7), and `:output-dir`.
+  "Compare selected appdb query and scoring functions from `base-ref` on a test app DB.
+  Accepts `:cards` (default 10000), `:repeats` (default 7), `:warmups` (default 2), and `:output-dir`.
   Optional `:extra-collections`, `:extra-personal-collections`, and `:bookmarks-per-user` default to zero.
   The optional `:limit` defaults to 20; zero measures count-only requests.
   Refreshes PostgreSQL statistics before measurement unless `:analyze?` is false.
   MySQL samples use a fixed session clock."
-  [{:keys [base-ref cards extra-collections extra-personal-collections bookmarks-per-user limit repeats output-dir analyze?]
+  [{:keys [base-ref cards extra-collections extra-personal-collections bookmarks-per-user limit repeats warmups
+           output-dir analyze?]
     :or   {cards                      10000
            extra-collections          0
            extra-personal-collections 0
            bookmarks-per-user         0
            limit                      20
            repeats                    7
+           warmups                    2
            output-dir                 "/tmp/search-recency-benchmark"
            analyze?                   true}}]
   (assert (and base-ref (<= 20 cards) (nat-int? extra-collections) (nat-int? extra-personal-collections)
-               (nat-int? bookmarks-per-user) (<= bookmarks-per-user cards) (nat-int? limit) (pos? repeats)))
+               (nat-int? bookmarks-per-user) (<= bookmarks-per-user cards) (nat-int? limit)
+               (pos? repeats) (nat-int? warmups)))
   (mt/initialize-if-needed! :db :test-users)
   (assert (contains? #{:postgres :mysql :h2} (mdb/db-type)))
   (let [analyze? (and analyze? (= :postgres (mdb/db-type)))]
@@ -261,7 +314,8 @@
                                          :with-scores                       (mt/original-fn #'scoring/with-scores)
                                          :query-index                       (mt/original-fn #'appdb/query-index)
                                          :scored-search-rows                (mt/original-fn #'db/scored-search-rows)
-                                         :personal-collections-where-clause (mt/original-fn #'search.filter/personal-collections-where-clause)}}
+                                         :personal-collections-where-clause
+                                         (mt/original-fn #'search.filter/personal-collections-where-clause)}}
                 collection-ids (atom [])
                 user-ids       (atom [])
                 view-ids       (atom [])
@@ -276,7 +330,8 @@
                 (let [suffix (random-uuid)]
                   (doseq [batch (partition-all mdb/create-partition-size
                                                (map (fn [i]
-                                                      {:email      (str "search-benchmark-" suffix "-" i "@example.test")
+                                                      {:email
+                                                       (str "search-benchmark-" suffix "-" i "@example.test")
                                                        :first_name "Benchmark"
                                                        :last_name  (str i)
                                                        :is_active  false})
@@ -310,9 +365,12 @@
                                                                     {:where [:and [:not= :personal_owner_id nil]
                                                                              [:= :location "/"]]})
                               :repeats                    repeats
+                              :warmups                    warmups
                               :analyzed?                  analyze?
                               :view-rows-per-user         200
-                              :results                    (with-fixed-now #(run-scenarios! functions collection-id output-dir repeats limit))}]
+                              :results                    (with-fixed-now
+                                                            #(run-scenarios! functions collection-id output-dir
+                                                                             repeats limit warmups))}]
                   (spit (io/file output-dir "results.edn") (pr-str report))
                   report))
               (finally
