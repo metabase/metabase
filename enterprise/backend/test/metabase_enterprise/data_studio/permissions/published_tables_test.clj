@@ -137,14 +137,19 @@
           (perms/set-table-permission! group-id plain-allowed :perms/create-queries :query-builder)
           ;; ...and pub-blocked-by-view-data, where view-data is :blocked overriding the db default
           (perms/set-table-permission! group-id pub-blocked-by-view-data :perms/view-data :blocked)
-          (let [visible (t2/select-pks-set :model/Table
-                                           {:where [:and [:= :db_id db-id]
-                                                    (perms/visible-tables-filter-clause
-                                                     :id {:user-id user-id :is-superuser? false :is-data-analyst? false}
-                                                     {:perms/view-data      :unrestricted
-                                                      :perms/create-queries :query-builder}
-                                                     {:active-only?                      false
-                                                      :include-published-via-collection? true})]})]
+          (let [visible-ids (fn [correlate?]
+                              (t2/select-pks-set :model/Table
+                                                 {:where [:and [:= :db_id db-id]
+                                                          (perms/visible-tables-filter-clause
+                                                           :metabase_table.id
+                                                           {:user-id user-id, :is-superuser? false, :is-data-analyst? false}
+                                                           {:perms/view-data      :unrestricted
+                                                            :perms/create-queries :query-builder}
+                                                           {:active-only?                      false
+                                                            :include-published-via-collection? true
+                                                            :correlate-table-id?               correlate?})]}))
+                visible     (visible-ids false)]
+            (is (= visible (visible-ids true)) "probing each Table preserves published and explicit grants")
             (testing "the data-perms grant and the published+visible-collection table pass"
               (is (= #{plain-allowed pub-allowed} visible)))
             (testing "unpublished or non-visible-collection tables do not pass via the published path"

@@ -1,5 +1,7 @@
 (ns metabase.search.permissions
   (:require
+   [clojure.string :as str]
+   [metabase.app-db.core :as mdb]
    [metabase.data-apps.core :as data-apps]
    [metabase.permissions.core :as perms]
    [metabase.search.config :as search.config :refer [SearchContext]]
@@ -49,7 +51,8 @@
 
 (mu/defn permitted-tables-clause
   "The WHERE clause keeping the Tables the user of `search-ctx` can query, by `table-id-col`."
-  [{:keys [current-user-id is-superuser? is-data-analyst?]} :- SearchContext table-id-col :- [:or :keyword vector?]]
+  [{:keys [current-user-id is-superuser? is-data-analyst? search-engine search-string]} :- SearchContext
+   table-id-col :- [:or :keyword vector?]]
   (perms/visible-tables-filter-clause
    table-id-col
    {:user-id          current-user-id
@@ -57,7 +60,13 @@
     :is-data-analyst? is-data-analyst?}
    {:perms/view-data      :unrestricted
     :perms/create-queries :query-builder}
-   {:active-only? true, :include-published-via-collection? true}))
+   ;; PostgreSQL can otherwise plan a scan of every Table and JIT-compile its permission checks
+   ;; even when the keyword matches only a few index rows.
+   {:active-only?                      true
+    :include-published-via-collection? true
+    :correlate-table-id?               (and (contains? #{:search.engine/appdb :search.engine/fulltext} search-engine)
+                                            (not (str/blank? search-string))
+                                            (= :postgres (mdb/db-type)))}))
 
 (mu/defn permitted-data-apps-clause
   "Build the WHERE clause that keeps the data apps the given user can read: none without the data apps feature."
