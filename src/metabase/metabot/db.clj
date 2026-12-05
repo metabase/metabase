@@ -666,13 +666,14 @@
              :active true
              {:order-by [[[:lower :name] :asc]]}))
 
-(mu/defn active-schemas-for-database
-  "The distinct `:schema` rows of the active Tables in the Database with `database-id`, ordered by schema."
+(mu/defn active-table-schema-rows
+  "Return `:id`, `:db_id`, and `:schema` for active Tables with a nonempty schema in `database-id`, ordered by schema."
   [database-id :- ::lib.schema.id/database]
-  (t2/query {:select-distinct [:schema]
-             :from            [(t2/table-name :model/Table)]
-             :where           [:and [:= :db_id database-id] [:= :active true]]
-             :order-by        [[:schema :asc]]}))
+  (t2/select [:model/Table :id :db_id :schema]
+             :db_id database-id
+             :active true
+             {:where    [:> [:length :schema] 0]
+              :order-by [[:schema :asc]]}))
 
 (def ^:private quoted-identifier-chars
   "Characters that quote a SQL identifier, making its match against a Table name/schema case-sensitive."
