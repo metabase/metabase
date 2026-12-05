@@ -654,3 +654,33 @@
                              [[csv]            ["multipart/mixed" "text/csv"]]]]
       (testing (mapv :type body)
         (is (= expected (mime-tree (sent-jmessage! body))))))))
+
+(deftest check-smtp-connection-test
+  (testing "throws without connecting when no SMTP host is set"
+    (let [connected? (atom false)]
+      (dynamic-redefs/with-dynamic-fn-redefs [email/smtp-connect (fn [& _] (reset! connected? true))]
+        (tu/with-temporary-setting-values [email-smtp-host nil]
+          (is (thrown-with-msg? Exception #"SMTP host is not set"
+                                (email/check-smtp-connection)))))
+      (is (false? @connected?))))
+  (testing "connects with the settings that sending uses, and sends nothing"
+    (let [connected (atom nil)
+          sent?     (atom false)]
+      (dynamic-redefs/with-dynamic-fn-redefs [email/smtp-connect (fn [settings & _] (reset! connected settings))
+                                              email/send-email!   (fn [& _] (reset! sent? true))]
+        (tu/with-temporary-setting-values [email-smtp-host     "smtp.example.com"
+                                           email-smtp-port     587
+                                           email-smtp-username "user"
+                                           email-smtp-password "pass"
+                                           email-smtp-security :starttls]
+          (email/check-smtp-connection)))
+      (is (=? {:host "smtp.example.com", :port 587, :user "user", :pass "pass", :starttls.required true}
+              @connected))
+      (is (false? @sent?))))
+  (testing "throws when the server can't be reached"
+    (tu/with-temporary-setting-values [email-smtp-host     "localhost"
+                                       ;; nothing listens on port 1
+                                       email-smtp-port     1
+                                       email-smtp-security :none]
+      (is (thrown? javax.mail.MessagingException
+                   (email/check-smtp-connection))))))
