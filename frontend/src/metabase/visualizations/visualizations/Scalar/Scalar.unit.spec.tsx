@@ -774,7 +774,7 @@ describe("Scalar value font size (#85061)", () => {
         {...mockedProps}
         series={rawSeries}
         rawSeries={rawSeries}
-        settings={{ ...settings, column: () => ({ suffix }) }}
+        settings={{ ...settings, column: () => ({ column, suffix }) }}
         visualizationIsClickable={() => false}
         width={230}
         height={150}
@@ -785,14 +785,26 @@ describe("Scalar value font size (#85061)", () => {
     return fontSize;
   };
 
-  it("keeps the card font size for a number with a long suffix", () => {
+  it("keeps card font size for number that fits card once compacted", () => {
+    expect(
+      getValueFontSize({ column: NUMBER_COLUMN, value: 1510621683050.63 }),
+    ).toBe(getValueFontSize({ column: NUMBER_COLUMN, value: 12345 }));
+  });
+
+  it("shrinks font size for number with long suffix that does not fit card (#85560)", () => {
     expect(
       getValueFontSize({
         column: NUMBER_COLUMN,
         value: 12345,
         suffix: LONG_SUFFIX,
       }),
-    ).toBe(getValueFontSize({ column: NUMBER_COLUMN, value: 12345 }));
+    ).not.toBe(getValueFontSize({ column: NUMBER_COLUMN, value: 12345 }));
+  });
+
+  it("shrinks font size for large integer that cannot be compacted (#85560)", () => {
+    expect(
+      getValueFontSize({ column: NUMBER_COLUMN, value: "9999999999999999" }),
+    ).not.toBe(getValueFontSize({ column: NUMBER_COLUMN, value: 12345 }));
   });
 
   it("shrinks the font size for a long text value", () => {

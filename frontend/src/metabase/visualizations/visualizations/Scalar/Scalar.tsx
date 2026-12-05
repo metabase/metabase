@@ -36,7 +36,6 @@ import {
   getGoalSegmentBounds,
   resolveOpenEndedGoalSegments,
 } from "metabase/viz-core";
-import { isDate, isString } from "metabase-lib/v1/types/utils/isa";
 
 import { ScalarValueContainer } from "./ScalarValueContainer";
 import {
@@ -164,16 +163,18 @@ function ScalarComponent(
     ? GOAL_WARNING_ICON_SIZE + GOAL_WARNING_GAP_PX
     : 0;
 
+  const valueWidthPx = Math.max(availableWidth - 2 * goalWarningWidthPx, 0);
   const { displayValue, fullScalarValue } = compactifyValue(
     value,
-    Math.max(availableWidth - 2 * goalWarningWidthPx, 0),
+    valueWidthPx,
     tier.valueFontSize,
     formatOptions,
   );
-  const fontSize =
-    isString(column) || isDate(column)
-      ? getScalarValueFontSize(displayValue, availableWidth, tier.valueFontSize)
-      : tier.valueFontSize;
+  const fontSize = getScalarValueFontSize(
+    displayValue,
+    valueWidthPx,
+    tier.valueFontSize,
+  );
 
   const isClickable = onVisualizationClick != null && !isMetricsViewer;
 
