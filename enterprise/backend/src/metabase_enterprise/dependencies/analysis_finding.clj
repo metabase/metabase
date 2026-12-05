@@ -44,7 +44,7 @@
           analysis (:analysis (dependencies/spec model))
           results  (try (analysis entity)
                         (catch Exception e
-                          (dependencies.db/throw-unless-app-db-reachable! e)
+                          (task.util/throw-unless-app-db-reachable! e)
                           (log/errorf "Error analyzing entity: %s" (ex-message e))
                           #{(lib/validation-exception-error (.getMessage e))}))]
       {:entity-type (dependencies/model-type model)
@@ -71,19 +71,9 @@
     (log/warnf "Giving up on analyzing %s %s until it changes" (name entity-type) entity-id))
   nil)
 
-(mu/defn- remove-deleted-statuses! :- nat-int?
-  "Delete the AnalysisFindingStatuses of up to `batch-size` deleted entities of each analyzable type, returning how
-  many it deleted."
-  [batch-size :- pos-int?]
-  (reduce + (for [entity-type (analyzed-types)
-                  :let        [ids (dependencies.db/analysis-finding-deleted-entity-ids entity-type batch-size)]]
-              (if (seq ids)
-                (models.analysis-finding-status/delete-analysis-finding-statuses! entity-type ids)
-                0))))
-
 (mu/defn- take-pending-statuses! :- [:map-of ::deps.dependency-types/dependency-types
                                      [:sequential ::dependencies.schema/pending-status]]
-  "Up to `batch-size` analyzable entities whose AnalysisFindingStatus counts a write, is missing or is outdated, as
+  "Up to `batch-size` analyzable entities whose AnalysisFindingStatus counts a write or is outdated, as
   `{entity-type statuses}`, each with the `stale` count the job clears afterwards."
   [batch-size :- pos-int?
    opts       :- ::dependencies.schema/job-opts]
@@ -104,7 +94,7 @@
   [entity-type :- ::dependencies.schema/entity-type
    entity-id   :- ms/PositiveInt
    e           :- (ms/InstanceOfClass Throwable)]
-  (dependencies.db/throw-unless-app-db-reachable! e)
+  (task.util/throw-unless-app-db-reachable! e)
   (log/errorf "Analyzing %s %s failed: %s" (name entity-type) entity-id (ex-message e))
   (record-failed-finding! entity-type entity-id e)
   (record-analysis-failure! entity-type entity-id)
@@ -129,46 +119,47 @@
   nil)
 
 (mu/defn analyze-batch! :- nat-int?
-  "Analyze up to `batch-size` analyzable entities whose AnalysisFindingStatus counts a write, is missing or is
-  outdated, clearing each one's `stale` count unless a write raised it meanwhile, or counting its failure, returning
-  how many it took, the findings of each type stored together, or for each entity when that fails."
+  "Analyze up to `batch-size` analyzable entities whose AnalysisFindingStatus counts a write or is outdated, clearing
+  each one's `stale` count unless a write raised it meanwhile, or counting its failure, returning how many it took, the
+  findings of each type stored together, or for each entity when that fails. Deletes the statuses of the deleted
+  entities it takes."
   [batch-size :- pos-int?
    opts       :- ::dependencies.schema/job-opts]
   ;; The cache spans the select too: reading an entity attaches a `MetadataProvider` to its query
   ;; (see `metabase.lib-be.models.transforms/transform-query`), so selecting outside the cache gives every entity in
   ;; the batch a private one.
-  (let [removed (remove-deleted-statuses! batch-size)]
-    (lib-be/with-metadata-provider-cache
-      (let [taken (take-pending-statuses! batch-size opts)]
-        (doseq [[entity-type statuses] taken
-                :let [stale    (into {} (map (juxt :entity_id :stale)) statuses)
-                      entities (dependencies.db/readable-entities #(dependencies.db/entities entity-type %)
-                                                                  (set (keys stale))
-                                                                  (fn [entity-id e]
-                                                                    (log/errorf "Reading %s %s failed: %s"
-                                                                                (name entity-type) entity-id (ex-message e))
-                                                                    (record-failed-finding! entity-type entity-id e)
-                                                                    (record-analysis-failure! entity-type entity-id)))
-                      analyses (into {}
-                                     (task.util/keep-in-parallel
-                                      (:threads opts 1)
-                                      (fn [entity]
-                                        (try
-                                          (let [analyzed (analyze-entity entity)]
-                                            [(:entity-id analyzed) (:analysis analyzed)])
-                                          (catch Throwable e
-                                            (handle-analysis-failure! entity-type (:id entity) e)
-                                            nil)))
-                                      entities))]
-                :when (seq analyses)]
-          (try
-            (store-analyses-and-clear! entity-type stale analyses)
-            (catch Throwable e
-              (when-not (instance? Exception e)
-                (throw e))
-              (doseq [[id analysis] analyses]
-                (try
-                  (store-analyses-and-clear! entity-type stale {id analysis})
-                  (catch Throwable e
-                    (handle-analysis-failure! entity-type id e)))))))
-        (+ removed (reduce + (map count (vals taken))))))))
+  (lib-be/with-metadata-provider-cache
+    (let [taken (take-pending-statuses! batch-size opts)]
+      (doseq [[entity-type statuses] taken
+              :let [stale    (into {} (map (juxt :entity_id :stale)) statuses)
+                    entities (task.util/readable-entities #(dependencies.db/entities entity-type %)
+                                                          (set (keys stale))
+                                                          (fn [entity-id e]
+                                                            (log/errorf "Reading %s %s failed: %s"
+                                                                        (name entity-type) entity-id (ex-message e))
+                                                            (record-failed-finding! entity-type entity-id e)
+                                                            (record-analysis-failure! entity-type entity-id))
+                                                          #(models.analysis-finding-status/delete-analysis-finding-statuses! entity-type (vec %)))
+                    analyses (into {}
+                                   (task.util/keep-in-parallel
+                                    (:threads opts 1)
+                                    (fn [entity]
+                                      (try
+                                        (let [analyzed (analyze-entity entity)]
+                                          [(:entity-id analyzed) (:analysis analyzed)])
+                                        (catch Throwable e
+                                          (handle-analysis-failure! entity-type (:id entity) e)
+                                          nil)))
+                                    entities))]
+              :when (seq analyses)]
+        (try
+          (store-analyses-and-clear! entity-type stale analyses)
+          (catch Throwable e
+            (when-not (instance? Exception e)
+              (throw e))
+            (doseq [[id analysis] analyses]
+              (try
+                (store-analyses-and-clear! entity-type stale {id analysis})
+                (catch Throwable e
+                  (handle-analysis-failure! entity-type id e)))))))
+      (reduce + (map count (vals taken))))))

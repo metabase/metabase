@@ -10,6 +10,7 @@
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
    [metabase-enterprise.dependencies.settings :as deps.settings]
    [metabase-enterprise.dependencies.task.util :as task.util]
+   [metabase.config.core :as config]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.id :as lib.schema.id]
@@ -140,18 +141,21 @@
     nil))
 
 (mu/defn- rederived-card-metadata :- [:maybe ::lib.schema.metadata/card.result-metadata]
-  "The re-derived result metadata of the Card `card`, or nil when it needs none."
-  [card :- [:maybe (ms/InstanceOf :model/Card)]]
-  (when (and card (not= :native (:query_type card)) (seq (:dataset_query card)))
+  "The re-derived result metadata of the Card `card`, or nil when it needs none: a native card, or one that Metabase
+  created itself."
+  [card :- (ms/InstanceOf :model/Card)]
+  (when (and (not= :native (:query_type card))
+             (not= config/internal-mb-user-id (:creator_id card))
+             (seq (:dataset_query card)))
     (rederived-result-metadata card)))
 
 (mu/defn- cards-with-states
-  "The `:state` and `:card` of each of the Cards `card-ids`, as Card id and map pairs."
+  "The `:id`, `:state` and `:card` of each of the Cards `card-ids` that exists."
   [card-ids :- [:set ::lib.schema.id/card]]
   (let [ids    (vec card-ids)
         states (dependencies.db/card-states ids false)
         cards  (dependencies.db/cards ids)]
-    (map (fn [id] [id {:state (get states id) :card (get cards id)}]) ids)))
+    (keep (fn [id] (when-let [card (get cards id)] {:id id :state (get states id) :card card})) ids)))
 
 (mu/defn- record-failure! :- :nil
   "Count a failure to re-derive the result metadata of the Card `card-id`."
@@ -164,7 +168,7 @@
   "Count the failure `e` to re-derive the result metadata of the Card `card-id`, rethrowing an Error."
   [card-id :- ::lib.schema.id/card
    e       :- (ms/InstanceOfClass Throwable)]
-  (dependencies.db/throw-unless-app-db-reachable! e)
+  (task.util/throw-unless-app-db-reachable! e)
   (log/warnf "Failed to re-derive the result metadata of card %s: %s" card-id (ex-message e))
   (record-failure! card-id)
   (when-not (instance? Exception e)
@@ -178,18 +182,15 @@
   (record-failure! card-id))
 
 (mu/defn update-result-metadata! :- nat-int?
-  "Delete the statuses of deleted cards, then re-derive up to `batch-size` MBQL cards whose ResultMetadataStatus
-  counts a write, is missing or is outdated, clearing each one's `stale` count unless a write raised it meanwhile, or
-  counting its failure, returning how many statuses it took, deleted ones included, the re-derived metadata stored
-  together, or for each card when that fails."
+  "Re-derive up to `batch-size` cards whose ResultMetadataStatus counts a write or is outdated, clearing each one's
+  `stale` count unless a write raised it meanwhile, or counting its failure, returning how many statuses it took, the
+  re-derived metadata stored together, or for each card when that fails. Clears the counts of native cards and cards
+  Metabase created itself without re-deriving them, and deletes the statuses of the deleted cards it takes."
   [batch-size :- ms/PositiveInt
    opts       :- ::dependencies.schema/job-opts]
-  (let [deleted-ids (dependencies.db/result-metadata-deleted-card-ids batch-size)
-        statuses    (models.result-metadata-status/take-pending-result-metadata-statuses!
-                     batch-size models.result-metadata-status/current-result-metadata-version
-                     models.dependency/current-dependency-analysis-version opts)]
-    (when (seq deleted-ids)
-      (models.result-metadata-status/delete-result-metadata-statuses! deleted-ids))
+  (let [statuses (models.result-metadata-status/take-pending-result-metadata-statuses!
+                  batch-size models.result-metadata-status/current-result-metadata-version
+                  models.dependency/current-dependency-analysis-version opts)]
     (when (seq statuses)
       (let [stale    (into {} (map (juxt :entity_id :stale)) statuses)
             ;; a card's query keeps the metadata provider it was read with, so the read shares the batch's cache too
@@ -197,15 +198,16 @@
                        (into {}
                              (task.util/keep-in-parallel
                               (:threads opts 1)
-                              (fn [[card-id {:keys [state card]}]]
+                              (fn [{card-id :id :keys [state card]}]
                                 (try
                                   [card-id {:state state :metadata (rederived-card-metadata card)}]
                                   (catch Throwable e
                                     (handle-failure! card-id e)
                                     nil)))
-                              (dependencies.db/readable-entities cards-with-states
-                                                                 (set (map :entity_id statuses))
-                                                                 handle-unreadable!))))
+                              (task.util/readable-entities cards-with-states
+                                                           (set (map :entity_id statuses))
+                                                           handle-unreadable!
+                                                           #(models.result-metadata-status/delete-result-metadata-statuses! (vec %))))))
             updates  (into {} (filter (comp (every-pred :state :metadata) val)) derived)
             stored   (if (seq updates)
                        (try
@@ -231,4 +233,4 @@
         (when (seq cleared)
           (models.result-metadata-status/clear-result-metadata-statuses!
            cleared models.result-metadata-status/current-result-metadata-version))))
-    (+ (count deleted-ids) (count statuses))))
+    (count statuses)))

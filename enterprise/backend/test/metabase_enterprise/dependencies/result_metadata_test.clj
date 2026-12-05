@@ -76,9 +76,10 @@
        ~@body)))
 
 (defn- reprocess!
-  "Have the result metadata job process the Cards with `card-ids` again, as if they changed."
+  "Have the result metadata job process the Cards with `card-ids` again, counting a write in their statuses as if they
+  changed."
   [& card-ids]
-  (dependencies.db/delete-result-metadata-statuses! (vec card-ids)))
+  (dependencies.db/insert-result-metadata-statuses! (set card-ids)))
 
 (defn- rederive!
   "Run one batch of the result metadata job."
@@ -588,9 +589,22 @@
         (run-jobs!)
         (is (nil? (column card-id "PRICE")))
         (store-run-metadata! native-id (native-run-metadata "SELECT ID, NAME, PRICE FROM VENUES"))
-        (is (pending? native-id))
+        (is (pending? card-id))
         (run-jobs!)
         (is (some? (column card-id "PRICE")))
+        (is (not (pending? card-id)))))))
+
+(deftest native-card-status-cleared-test
+  (testing "a batch taking the status of a native card clears it, and the next batch takes the MBQL card"
+    (with-dependencies-feature
+      (mt/with-temp [:model/Card {native-id :id} {:dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}
+                     :model/Card {card-id :id}   {:dataset_query (table-query :orders)}]
+        (run-jobs!)
+        (reprocess! native-id card-id)
+        (is (= 1 (deps.result-metadata/update-result-metadata! 1 {})))
+        (is (not (pending? native-id)))
+        (is (pending? card-id))
+        (is (= 1 (deps.result-metadata/update-result-metadata! 1 {})))
         (is (not (pending? card-id)))))))
 
 (deftest measured-keys-test

@@ -6,6 +6,7 @@
    [metabase-enterprise.dependencies.models.result-metadata-status :as models.result-metadata-status]
    [metabase-enterprise.dependencies.task.analysis-finding :as task.analysis-finding]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
+   [metabase-enterprise.dependencies.task.status-sweep :as task.status-sweep]
    [metabase.app-db.core :as mdb]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -28,15 +29,18 @@
 
 (defn synchronously-run-dependency-job!
   "Run the dependency job synchronously, processing every changed or outdated entity until there is nothing left to
-  process. Use this in tests after writes and before asserting on dependency data."
+  process, after inserting the statuses of the entities created without an event, as the hourly task does. Use this in
+  tests after writes and before asserting on dependency data."
   []
   (mt/with-premium-features #{:dependencies}
+    (task.status-sweep/insert-missing-statuses!)
     (while (#'task.dependency/update-dependencies! {}))))
 
 (defn run-analysis-finding-job!
-  "Run batches of the analysis finding job until one takes nothing, or up to 20 of them, returning whether the last one
-  took anything."
+  "Run batches of the analysis finding job until one takes nothing, or up to 20 of them, after inserting the statuses
+  of the entities created without an event, as the hourly task does, returning whether the last batch took anything."
   []
+  (task.status-sweep/insert-missing-statuses!)
   (loop [runs 1]
     (let [took? (some? (#'task.analysis-finding/run-batch! {}))]
       (if (and took? (< runs 20))

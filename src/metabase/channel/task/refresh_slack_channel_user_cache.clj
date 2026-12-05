@@ -8,6 +8,7 @@
    [metabase.channel.slack :as slack]
    [metabase.task.core :as task]
    [metabase.util :as u]
+   [metabase.util.cron :as u.cron]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
@@ -53,9 +54,7 @@
                  (triggers/with-identity (triggers/key trigger-key))
                  (triggers/with-schedule
                   (cron/schedule
-                   (cron/cron-schedule
-                    ;; run every 4 hours at a random minute:
-                    (format "0 %d 0/4 1/1 * ? *" (rand-int 60)))
+                   (cron/cron-schedule (u.cron/randomized-cron-string 4))
                    (cron/with-misfire-handling-instruction-do-nothing)))
                  (triggers/start-now))
         startup-job     (jobs/build

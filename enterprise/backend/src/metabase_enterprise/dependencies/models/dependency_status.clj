@@ -23,13 +23,10 @@
 
 (mu/defn has-pending-entities? :- :boolean
   "Returns true if there are any entities whose dependencies are stale, not computed yet or computed by an older
-  analysis, or deleted entities whose status the dependency job has yet to clean up."
+  analysis."
   []
   (boolean
-   (some (fn [entity-type]
-           (or (dependencies.db/dependency-pending?
-                entity-type models.dependency/current-dependency-analysis-version)
-               (seq (dependencies.db/dependency-deleted-entity-ids entity-type 1))))
+   (some #(dependencies.db/dependency-pending? % models.dependency/current-dependency-analysis-version)
          (deps.calculation/computed-types))))
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
@@ -49,6 +46,12 @@
   [entity-type :- ::deps.dependency-types/dependency-types
    id->stale   :- [:map-of ms/PositiveInt ms/IntGreaterThanOrEqualToZero]]
   (dependencies.db/clear-dependency-statuses! entity-type id->stale models.dependency/current-dependency-analysis-version))
+
+(mu/defn insert-dependency-statuses!
+  "Insert a DependencyStatus counting one write for each of the entities `type->ids`, or count one more write in the
+  one it has."
+  [type->ids :- ::dependencies.schema/type->ids]
+  (dependencies.db/insert-dependency-statuses! type->ids))
 
 (mu/defn mark-dependency-statuses-stale!
   "Mark the DependencyStatuses of the entities `type->ids` stale, so the dependency job computes their dependencies

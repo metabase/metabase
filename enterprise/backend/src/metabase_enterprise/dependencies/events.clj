@@ -2,6 +2,8 @@
   "Handlers of the lifecycle events that mark the statuses their writes make stale, once per event inside its
   transaction, and trigger the background jobs once it commits."
   (:require
+   [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
+   [metabase-enterprise.dependencies.calculation :as deps.calculation]
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.models.analysis-finding-status :as models.analysis-finding-status]
@@ -58,7 +60,8 @@
   statuses go stale, as `{entity-type #{entity-id}}`; `:transitive`, the measures and snippets whose every transitive
   dependent goes stale, as `{entity-type [entity]}`; `:dependents`, the entities whose direct dependents go stale;
   `:data-app-collections`, the resource collections of the data apps whose dependencies go stale; `:remapped-tables`
-  and `:remap-targets`."
+  and `:remap-targets`; and `:created` and `:deleted`, the entities whose statuses the batch inserts or deletes, as
+  `{entity-type #{entity-id}}`."
   [:fn {:error/message "an atom"} #(instance? clojure.lang.IAtom %)])
 
 (def ^:private Lookups
@@ -278,11 +281,36 @@
           :model/FieldValues (mark-field-values! batched lookups previous-object object)
           false))))
 
+(defn- insert-statuses!
+  "Insert the statuses of the new entities `created`, `{entity-type #{entity-id}}`, in the jobs that process their
+  types."
+  [created]
+  (let [of-types (fn [entity-types] (select-keys created entity-types))]
+    (models.dependency-status/insert-dependency-statuses! (of-types (deps.calculation/computed-types)))
+    (models.analysis-finding-status/insert-analysis-finding-statuses! (of-types (deps.analysis-finding/analyzed-types)))
+    (when-let [card-ids (:card created)]
+      (models.result-metadata-status/insert-result-metadata-statuses! card-ids))))
+
+(defn- delete-statuses!
+  "Delete the statuses of the entities `deleted`, `{entity-type #{entity-id}}`, and the dependencies they have."
+  [deleted]
+  (doseq [[entity-type ids] deleted
+          :let                [ids (vec ids)]]
+    (models.dependency/delete-dependencies-for-entities! entity-type ids)
+    (models.dependency-status/delete-dependency-statuses! entity-type ids)
+    (models.analysis-finding-status/delete-analysis-finding-statuses! entity-type ids)
+    (when (= :card entity-type)
+      (models.result-metadata-status/delete-result-metadata-statuses! ids))))
+
 (defn- flush-marks!
   "Mark, with a number of statements that does not grow with the writes of the batch, the statuses that `marks`
-  hold: the entities' own, the transitive dependents of the measures and snippets, the dependents, the data apps of the
-  resource collections, the remapped Tables and the remap targets."
-  [{:keys [dependency analysis transitive dependents data-app-collections remapped-tables remap-targets]}]
+  hold: the new entities' statuses inserted, the entities' own, the transitive dependents of the measures and
+  snippets, the dependents, the data apps of the resource collections, the remapped Tables and the remap targets, and
+  the deleted entities' statuses and dependencies deleted."
+  [{:keys [created deleted dependency analysis transitive dependents data-app-collections remapped-tables
+           remap-targets]}]
+  (when (seq created)
+    (insert-statuses! created))
   (when (seq dependency)
     (models.dependency-status/mark-dependency-statuses-stale! dependency))
   (when (seq analysis)
@@ -306,14 +334,18 @@
     (when (seq remapped)
       (let [dependents (models.dependency/transitive-dependents {:table (mapv #(hash-map :id %) remapped)})]
         (models.result-metadata-status/mark-result-metadata-statuses-stale! dependents)
-        (models.analysis-finding-status/mark-analysis-finding-statuses-stale! dependents)))))
+        (models.analysis-finding-status/mark-analysis-finding-statuses-stale! dependents))))
+  (when (seq deleted)
+    (delete-statuses! deleted)))
 
 (mu/defn- mark-insert!
-  "Mark what inserting `row` of `model` changes; a new entity has no status, which has the jobs process it."
+  "Mark what inserting `row` of `model` changes, a new entity getting the statuses that have the jobs process it."
   [batched :- Marks
    lookups :- Lookups
    model   :- :keyword
    row     :- [:map]]
+  (when-let [entity-type (dependencies/model-type model)]
+    (swap! batched update-in [:created entity-type] (fnil conj #{}) (:id row)))
   (when (:part-of (dependencies/spec model))
     (mark-part-owner! batched (part-owner lookups model row)))
   (case model
@@ -324,7 +356,8 @@
     nil))
 
 (mu/defn- mark-delete!
-  "Mark what deleting `row` of `model` changes, the entity it is a part of and what reads a deleted entity."
+  "Mark what deleting `row` of `model` changes, the entity it is a part of and what reads a deleted entity, whose
+  statuses and dependencies go with it."
   [batched :- Marks
    lookups :- Lookups
    model   :- :keyword
@@ -339,7 +372,8 @@
     :model/FieldUserSettings    (mark-remap-targets! batched #{(:field_id row)})
     nil)
   (when-let [entity-type (dependencies/model-type model)]
-    (mark-output-changed! batched entity-type row)))
+    (mark-output-changed! batched entity-type row)
+    (swap! batched update-in [:deleted entity-type] (fnil conj #{}) (:id row))))
 
 (def ^:private spec-less-models
   "The models without a dependencies spec whose writes the jobs read all the same: the remaps of Dimensions and

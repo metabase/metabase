@@ -870,10 +870,7 @@
                               :source-entity-id id
                               :dependent-types dep-types
                               :dependent-card-types card-types}))
-        nodes (map (fn [{:keys [entity_type entity_id]}]
-                     [(keyword entity_type) entity_id])
-                   broken-pairs)
-        nodes-by-type (-> (group-by first nodes)
+        nodes-by-type (-> (group-by first broken-pairs)
                           (update-vals #(map second %)))]
     (-> (into [] (cond-> (map (fn [[[entity-type entity-id] entity]]
                                 {:id entity-id

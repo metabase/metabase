@@ -1,0 +1,86 @@
+databaseChangeLog:
+  - changeSet:
+      id: pbg8m9
+      author: ranquild
+      comment: Index the dependency statuses the dependency job reads, those counting a write or outdated
+      changes:
+        - createIndex:
+            tableName: dependency_status
+            indexName: idx_dependency_status_pending
+            columns:
+              - column:
+                  name: worktree_id
+              - column:
+                  name: entity_type
+              - column:
+                  name: stale
+              - column:
+                  name: analysis_version
+
+  - changeSet:
+      id: r7ypmd
+      author: ranquild
+      comment: Index the result metadata statuses the result metadata job reads, those counting a write or outdated
+      changes:
+        - createIndex:
+            tableName: result_metadata_status
+            indexName: idx_result_metadata_status_pending
+            columns:
+              - column:
+                  name: worktree_id
+              - column:
+                  name: entity_type
+              - column:
+                  name: stale
+              - column:
+                  name: analysis_version
+
+  - changeSet:
+      id: ictw0d
+      author: ranquild
+      comment: Index the analysis finding statuses the analysis job reads, those counting a write or outdated
+      changes:
+        - createIndex:
+            tableName: analysis_finding_status
+            indexName: idx_analysis_finding_status_pending
+            columns:
+              - column:
+                  name: worktree_id
+              - column:
+                  name: entity_type
+              - column:
+                  name: stale
+              - column:
+                  name: analysis_version
+
+  - changeSet:
+      id: xx0tjk
+      author: ranquild
+      comment: Index the remote sync objects the remote sync object job reads, those counting a write or outdated
+      changes:
+        - createIndex:
+            tableName: remote_sync_object
+            indexName: idx_remote_sync_object_pending
+            columns:
+              - column:
+                  name: worktree_id
+              - column:
+                  name: stale
+              - column:
+                  name: version
+
+  - changeSet:
+      id: g3z6qb
+      author: ranquild
+      comment: Drop the index on dependency_status.stale, which idx_dependency_status_pending serves
+      changes:
+        - dropIndex:
+            tableName: dependency_status
+            indexName: idx_dependency_status_stale
+      rollback:
+        - sql:
+            dbms: postgresql
+            sql: CREATE INDEX idx_dependency_status_stale ON dependency_status(stale) WHERE stale > 0
+        - sql:
+            dbms: mysql,mariadb,h2
+            sql: CREATE INDEX idx_dependency_status_stale ON dependency_status(stale)

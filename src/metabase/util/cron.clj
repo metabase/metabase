@@ -119,6 +119,12 @@
                  :monthly (assoc (frame->cron frame day-of-week)
                                  :hours hour))))
 
+(mu/defn randomized-cron-string :- CronScheduleString
+  "The cron string of a schedule every `every-hours` hours, at a minute and an offset of hours drawn at random, so that
+  the instances running a background job don't all run it at the same time."
+  [every-hours :- [:enum 1 2 3 4 6 8 12 24]]
+  (format "0 %d %s * * ? *" (rand-int 60) (str/join "," (range (rand-int every-hours) 24 every-hours))))
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                          CRON STRING -> SCHEDULE MAP                                           |
 ;;; +----------------------------------------------------------------------------------------------------------------+

@@ -3240,6 +3240,7 @@
   [_model]
   {:synced-items         collections.db/synced-collection-items
    :synced-filter-clause (partial collections.db/synced-collections-clause (vec (sort remote-synced-namespaces)))
+   :synced-ids           (partial collections.db/synced-collection-ids (vec (sort remote-synced-namespaces)))
    :ensure-built-ins     ensure-trash-collection!})
 
 (defmethod search/spec :model/Collection

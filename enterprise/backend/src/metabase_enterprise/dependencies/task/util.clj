@@ -4,10 +4,13 @@
   `:variance-minutes` settings, and `:run-batch!`, which processes a batch with a `::dependencies.schema/job-opts` map
   and returns how many seconds from now to run again, or nil to stop."
   (:require
+   [clojure.set :as set]
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.triggers :as triggers]
    [com.climate.claypoole :as cp]
    [java-time.api :as t]
+   [metabase-enterprise.dependencies.db :as dependencies.db]
+   [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
    [metabase-enterprise.dependencies.settings :as deps.settings]
    [metabase.app-db.core :as mdb]
@@ -211,3 +214,41 @@
   (if (pos? (batch-size))
     (schedule-run! (task/scheduler) job (rand-int (.toSeconds (t/duration (variance-minutes) :minutes))))
     (log/info "The batch size of job" job-name "is not positive; the job is disabled")))
+
+(mu/defn throw-unless-app-db-reachable! :- :nil
+  "Rethrows `e` while the app DB is unreachable. A failure then says nothing about the entity it happened on, so it
+  mustn't count against it."
+  [e :- (ms/InstanceOfClass Throwable)]
+  (when-not (dependencies.db/app-db-reachable?)
+    (throw e)))
+
+(mu/defn readable-entities :- [:sequential [:map [:id ::deps.dependency-types/entity-id]]]
+  "The entities `read-entities` returns for `ids`, calling `on-missing` with the set of the ids it returns no entity
+  for, those of deleted entities. When the read fails, reads each id alone, calling `on-unreadable` with the id and
+  exception of each that fails, so one unreadable row doesn't block the rest. Rethrows instead while the app DB is
+  unreachable: that failure isn't about any row."
+  [read-entities :- [:fn {:error/message "a function"} ifn?]
+   ids           :- [:set ::deps.dependency-types/entity-id]
+   on-unreadable :- [:fn {:error/message "a function"} ifn?]
+   on-missing    :- [:fn {:error/message "a function"} ifn?]]
+  (let [unreadable (volatile! #{})
+        entities   (try
+                     (vec (read-entities ids))
+                     (catch Exception e
+                       (throw-unless-app-db-reachable! e)
+                       (log/warnf "Reading %s entities together failed, reading each on its own: %s"
+                                  (count ids) (ex-message e))
+                       (into []
+                             (mapcat (fn [id]
+                                       (try
+                                         (vec (read-entities #{id}))
+                                         (catch Exception e
+                                           (throw-unless-app-db-reachable! e)
+                                           (vswap! unreadable conj id)
+                                           (on-unreadable id e)
+                                           nil))))
+                             ids)))
+        missing    (set/difference ids (set (map :id entities)) @unreadable)]
+    (when (seq missing)
+      (on-missing missing))
+    entities))

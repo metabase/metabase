@@ -17,6 +17,7 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting]
    [metabase.task.core :as task]
+   [metabase.util.cron :as u.cron]
    [metabase.util.log :as log]))
 
 (set! *warn-on-reflection* true)
@@ -96,10 +97,7 @@
 
 (defmethod task/init! ::SyncAdvisories [_]
   (when (premium-features/security-center-enabled?)
-    (let [minute  (rand-int 60)
-          ;; Run at a random minute past 0:00, 6:00, 12:00, 18:00 UTC
-          cron-str (format "0 %d 0/6 * * ? *" minute)
-          job     (jobs/build
+    (let [job     (jobs/build
                    (jobs/of-type SyncAdvisories)
                    (jobs/with-identity (jobs/key job-key)))
           trigger (triggers/build
@@ -107,7 +105,7 @@
                    (triggers/start-now)
                    (triggers/with-schedule
                     (cron/schedule
-                     (cron/cron-schedule cron-str)
+                     (cron/cron-schedule (u.cron/randomized-cron-string 6))
                      (cron/with-misfire-handling-instruction-do-nothing))))]
       (task/schedule-task! job trigger)
       (let [tag (:tag config/mb-version-info)]

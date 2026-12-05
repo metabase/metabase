@@ -1,6 +1,6 @@
 (ns metabase-enterprise.dependencies.task.dependency
-  "The job that computes the dependencies of the entities whose dependency_status counts a write, records an older
-  analysis_version or is missing, clearing each count afterwards unless a write raised it meanwhile."
+  "The job that computes the dependencies of the entities whose dependency_status counts a write or records an older
+  analysis_version, clearing each count afterwards unless a write raised it meanwhile."
   (:require
    [clojurewerkz.quartzite.scheduler :as qs]
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
@@ -88,18 +88,6 @@
       (drop-stale-dependents! entity-type (mapv first entities+deps)))
     nil))
 
-(mu/defn- remove-deleted-entity-batch! :- ms/IntGreaterThanOrEqualToZero
-  "Drop the dependencies and status of up to `batch-size` deleted entities of `entity-type`, returning how many were
-  removed."
-  [entity-type :- ::deps.dependency-types/dependency-types
-   batch-size  :- ms/PositiveInt]
-  (let [entity-ids (dependencies.db/dependency-deleted-entity-ids entity-type batch-size)]
-    (when (seq entity-ids)
-      (t2/with-transaction [_]
-        (models.dependency/delete-dependencies-for-entities! entity-type entity-ids)
-        (models.dependency-status/delete-dependency-statuses! entity-type entity-ids)))
-    (count entity-ids)))
-
 (mu/defn- record-failure! :- :nil
   "Count a failure `e` to compute the dependencies of `entity-type` `entity-id`. The analysis only runs on current
   dependencies, so an analyzable entity the job gives up on gets `e` as its finding, and is marked stale so the
@@ -120,10 +108,20 @@
   [entity-type :- ::deps.dependency-types/dependency-types
    entity-id   :- ms/PositiveInt
    e           :- (ms/InstanceOfClass Throwable)]
-  (dependencies.db/throw-unless-app-db-reachable! e)
+  (task.util/throw-unless-app-db-reachable! e)
   (record-failure! entity-type entity-id e)
   (when-not (instance? Exception e) ;; re-throw Errors
     (throw e)))
+
+(mu/defn delete-deleted-entities! :- :nil
+  "Delete the dependencies and DependencyStatuses of the deleted entities of `entity-type` with `entity-ids`, which a
+  delete publishing no lifecycle event leaves."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   entity-ids  :- [:sequential ms/PositiveInt]]
+  (t2/with-transaction [_conn]
+    (models.dependency/delete-dependencies-for-entities! entity-type entity-ids)
+    (models.dependency-status/delete-dependency-statuses! entity-type entity-ids))
+  nil)
 
 (mu/defn- store-and-clear! :- :nil
   "Store the dependencies `entities+deps`, then clear the `stale` count of their entities."
@@ -138,7 +136,8 @@
 (mu/defn- update-entity-batch! :- ms/IntGreaterThanOrEqualToZero
   "Compute the dependencies of up to `batch-size` pending entities of `entity-type`, clearing each one's `stale` count
   unless a write raised it meanwhile, or counting its failure, returning how many it took, the dependencies stored
-  together, or for each entity when that fails."
+  together, or for each entity when that fails. Deletes the statuses and dependencies of the deleted entities it
+  takes."
   [entity-type :- ::deps.dependency-types/dependency-types
    batch-size  :- ms/PositiveInt
    opts        :- ::deps.schema/job-opts]
@@ -158,9 +157,10 @@
                             (handle-failure! entity-type (:id entity) e)
                             nil)))
                       (when (seq statuses)
-                        (dependencies.db/readable-entities #(hydrated-entities entity-type %)
-                                                           (set (keys stale))
-                                                           #(record-failure! entity-type %1 %2))))]
+                        (task.util/readable-entities #(hydrated-entities entity-type %)
+                                                     (set (keys stale))
+                                                     #(record-failure! entity-type %1 %2)
+                                                     #(delete-deleted-entities! entity-type (vec %)))))]
         (when (seq computed)
           (try
             (store-and-clear! entity-type stale computed)
@@ -183,13 +183,10 @@
           remaining  (reduce (fn [remaining entity-type]
                                (if (< remaining 1)
                                  (reduced 0)
-                                 (let [removed   (remove-deleted-entity-batch! entity-type remaining)
-                                       processed (if (< removed remaining)
-                                                   (update-entity-batch! entity-type (- remaining removed) opts)
-                                                   0)]
+                                 (let [processed (update-entity-batch! entity-type remaining opts)]
                                    (when (pos? processed)
                                      (log/debug "Updated" processed "entities."))
-                                   (- remaining removed processed))))
+                                   (- remaining processed))))
                              batch-size
                              (deps.calculation/computed-types))]
       (when (< remaining batch-size)

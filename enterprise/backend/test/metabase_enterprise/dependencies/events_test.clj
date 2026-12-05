@@ -34,8 +34,11 @@
 
 (def ^:private computed! deps.test/record-dependencies-computed!)
 
+(def ^:private status-models
+  [:model/DependencyStatus :model/ResultMetadataStatus :model/AnalysisFindingStatus])
+
 (defn- status-row-count []
-  (reduce + (map t2/count [:model/DependencyStatus :model/ResultMetadataStatus :model/AnalysisFindingStatus])))
+  (reduce + (map t2/count status-models)))
 
 (deftest card-update-adds-no-status-test
   (testing "updating a card adds no status row, and triggers the jobs once it commits"
@@ -383,7 +386,7 @@
                        :model/Card card {:dataset_query (table-query :products) :collection_id collection-id}]
           (let [marks       (fn [hook!]
                               (computed! :data-app app-id)
-                              {:statements (filterv (partial re-find #"(?i)\b(?:data_app|dependency_status)\b")
+                              {:statements (filterv (partial re-find #"(?i)\bdata_app\b")
                                                     (deps.test/app-db-statements hook!))
                                :pending?   (pending? :data-app app-id)})
                 one-update? {:statements [#"(?is)UPDATE\b.*"] :pending? true}]
@@ -402,17 +405,35 @@
             (testing "deleting a card"
               (is (=? one-update? (marks #(card/delete-cards! [(:id card)])))))))))))
 
+(deftest card-create-inserts-statuses-test
+  (testing "creating a card inserts the status of each job counting one write, which the jobs read"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-model-cleanup [:model/Card]
+        (let [[{card-id :id}] (card/create-cards! [{:name                   "inserted"
+                                                    :type                   :question
+                                                    :display                :table
+                                                    :dataset_query          (table-query :products)
+                                                    :visualization_settings {}
+                                                    :creator_id             (mt/user->id :rasta)}])]
+          (doseq [model status-models]
+            (testing model
+              (is (=? {:stale 1 :analysis_version 0}
+                      (t2/select-one model :entity_type "card" :entity_id card-id))))))))))
+
 (deftest entity-delete-test
-  (testing "the dependency job drops the dependencies and status of a deleted entity"
+  (testing "deleting an entity deletes its dependencies and the status of each job"
     (mt/with-premium-features #{:dependencies}
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (table-query :products)}]
         (t2/insert! :model/Dependency {:from_entity_type "card" :from_entity_id card-id
                                        :to_entity_type "table" :to_entity_id (mt/id :products)})
-        (computed! :card card-id)
+        (dependencies.db/insert-dependency-statuses! {:card #{card-id}})
+        (dependencies.db/insert-result-metadata-statuses! #{card-id})
+        (dependencies.db/insert-analysis-finding-statuses! {:card #{card-id}})
         (card/delete-cards! [card-id])
-        (deps.test/synchronously-run-dependency-job!)
         (is (not (t2/exists? :model/Dependency :from_entity_type "card" :from_entity_id card-id)))
-        (is (not (t2/exists? :model/DependencyStatus :entity_type "card" :entity_id card-id)))))))
+        (doseq [model status-models]
+          (testing model
+            (is (not (t2/exists? model :entity_type "card" :entity_id card-id)))))))))
 
 (deftest concurrent-saves-of-dependent-cards-commit-test
   (testing "saving a card and then its dependent in one transaction, while another request saves the dependent, commits both"
