@@ -319,10 +319,12 @@
 (mr/def ::table-filter-options
   "The options of the Table filters: with `:active-only?`, the rows of an inactive Table don't count, and with
   `:include-published-via-collection?`, a Table published into a Collection the user reads grants
-  `:perms/create-queries :query-builder` on EE."
+  `:perms/create-queries :query-builder` on EE. With `:correlate-table-id?`, the subquery probes the outer row by its
+  qualified, non-null Table ID."
   [:map {:closed true}
    [:active-only?                      :boolean]
-   [:include-published-via-collection? :boolean]])
+   [:include-published-via-collection? :boolean]
+   [:correlate-table-id? {:optional true} :boolean]])
 
 (mr/def ::permission-mapping
   "Map of permission type to the permission value the user needs, or a more permissive one."

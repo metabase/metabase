@@ -472,7 +472,7 @@
   [column-or-exp      :- ColumnOrExp
    user-info          :- ::permissions.schema/data-user-info
    permission-mapping :- ::permissions.schema/permission-mapping
-   {:keys [active-only? include-published-via-collection?]} :- ::permissions.schema/table-filter-options]
+   {:keys [active-only? include-published-via-collection? correlate-table-id?]} :- ::permissions.schema/table-filter-options]
   (if (sees-every-row? user-info permission-mapping)
     every-row-clause
     (let [user-id          (:user-id user-info)
@@ -493,7 +493,9 @@
        ^:allow-subquery
        {:select [:mt.id]
         :from   [[(t2/table-name :model/Table) :mt]]
-        :where  (into [:and (when active-only? [:= :mt.active true])]
+        :where  (into [:and
+                       (when correlate-table-id? [:= :mt.id column-or-exp])
+                       (when active-only? [:= :mt.active true])]
                       (map (fn [[perm-type level]] (grant-clause perm-type level (holds perm-type))))
                       permission-mapping)}])))
 
