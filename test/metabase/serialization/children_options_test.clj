@@ -2,7 +2,6 @@
   (:require
    [clojure.test :refer :all]
    [metabase.serialization.core :as serialization]
-   [metabase.serialization.entity :as serialization.entity]
    [metabase.serialization.load :as serialization.load]
    [metabase.serialization.protocol :as protocol]
    [metabase.serialization.spec :as serialization.spec]
@@ -41,7 +40,7 @@
    :copy     [:entity_id :kind :archived]
    :skip     []
    :defaults {:archived false}
-   :children {:parts {:model :model/SerdesTestPart :when #(and (= :with-parts (:kind %)) (false? (:archived %)))}}
+   :children {:parts {:model :model/SerdesTestPart :when #(and (= "with-parts" (name (:kind %))) (not (:archived %)))}}
    :insert!  (insert-rows! :model/SerdesTestParent)
    :update!  identity
    :delete!  (delete-rows! :model/SerdesTestParent)})
@@ -134,11 +133,6 @@
 (defn- app-entity [eid & {:as more}]
   (merge {:serdes/meta [{:model "SerdesTestApp"}] :entity_id eid} more))
 
-(defn- message-of
-  "A fn of no arguments returning the message of what `thunk` throws, or nil."
-  [thunk]
-  #(try (thunk) nil (catch clojure.lang.ExceptionInfo e (ex-message e))))
-
 (defn- writes-of
   "A fn of no arguments returning what `thunk` writes to `log`, [[inserted]] or [[deleted]]."
   [log thunk]
@@ -165,28 +159,17 @@
       (parent-entity "p2" :without-parts)
       (parent-entity "p3" :with-parts :parts [(part "c3")])
       (parent-entity "p4" :with-parts :parts [])]]
-    ["an entity holding a key :when refuses is invalid, naming the entity"
-     (message-of #(serialization/load :model/SerdesTestParent (parts-store [])
-                                      [(parent-entity "p1" "without-parts" :parts [])] {}))
-     "Invalid SerdesTestParent \"p1\": {:parts [\"disallowed key\"]}"]
-    ["the :when gets the copied columns normalized, so a kind YAML holds as a string passes, and an absent column at
-      its default"
-     #(serialization.entity/deserialize-entities :model/SerdesTestParent (parts-store [])
-                                                 [(parent-entity "p1" "with-parts" :parts [(part "c1")])] {})
-     [{:entity_id "p1" :kind :with-parts :archived false}]]
-    ["what the children under a refused key depend on is no dependency of the entity, so its import fails on the key;
-      under an accepted key, with an absent column at its default, they are"
+    ["what the children under a key depend on are dependencies of the entity, whether :when accepts it or not"
      #(serialization/import-escapes
        {:model/SerdesTestParent
         [(parent-entity "p1" "without-parts" :parts [(part "c1" :database "missing-db")])
-         (parent-entity "p2" "with-parts" :archived true :parts [(part "c2" :database "missing-db")])
          (parent-entity "p3" "with-parts" :parts [(part "c3" :database "missing-db")])]})
-     {[:model/Database "missing-db"] #{[:model/SerdesTestParent "p3"]}}]
-    ["with schema validation skipped, a parent loads without the children under a key :when refuses"
+     {[:model/Database "missing-db"] #{[:model/SerdesTestParent "p1"] [:model/SerdesTestParent "p3"]}}]
+    ["a parent loads without the children under a key :when refuses, judged on the entity as the file holds it"
      (writes-of inserted #(serialization/load :model/SerdesTestParent (parts-store [])
                                               [(parent-entity "p1" "without-parts" :parts [(part "c1")])
                                                (parent-entity "p2" "with-parts" :parts [(part "c2")])]
-                                              {:skip-schema-validation? true}))
+                                              {}))
      {:model/SerdesTestParent [{:entity_id "p1" :kind :without-parts :archived false}
                                {:entity_id "p2" :kind :with-parts :archived false}]
       :model/SerdesTestPart   [{:entity_id "c2" :parent_id 2}]}]]))

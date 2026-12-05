@@ -221,32 +221,24 @@
   [model entities]
   (serialization.spec/import-dependencies model entities))
 
-(defn- child-entities
-  "For each of `entities`, entities of `model`, the `[child-model entity]` of each child entity it nests (see
-  [[metabase.serialization.spec]]), with its `:serdes/meta`, but those under its
-  [[serialization.entity/refused-child-keys]]: its import fails on that key, not on what they depend on."
-  [model entities]
-  (let [children (serialization.spec/children model)
-        refused  (serialization.entity/refused-child-keys model)]
-    (mapv (fn [entity]
-            (let [refused (refused entity)]
-              (for [[k {child-model :model :as child}] children
-                    :when (not (contains? refused k))
-                    x (serialization.entity/nested-entities entity k child)]
-                [child-model (assoc x :serdes/meta (serialization.entity/meta-of child-model))])))
-          entities)))
+(defn child-entities
+  "The `[child-model entity]` of each child entity that `entity`, an entity of `model`, nests (see
+  [[metabase.serialization.spec]]), with its `:serdes/meta`."
+  [model entity]
+  (for [[k {child-model :model :as child}] (serialization.spec/children model)
+        x (serialization.entity/nested-entities entity k child)]
+    [child-model (assoc x :serdes/meta (serialization.entity/meta-of child-model))]))
 
 (defn child-keys
-  "For each of `entities`, entities of `model`, the `[model entity-id]` keys of the child entities it nests."
-  [model entities]
-  (mapv (fn [children] (into [] (keep (fn [[child-model x]] (some->> (:entity_id x) (vector child-model)))) children))
-        (child-entities model entities)))
+  "The `[model entity-id]` keys of the child entities that `entity`, an entity of `model`, nests."
+  [model entity]
+  (into [] (keep (fn [[child-model x]] (some->> (:entity_id x) (vector child-model)))) (child-entities model entity)))
 
 (defn import-dependencies-with-children
   "For each of `entities`, entities of `model`, the set of `[model ref]` of the entities it and its child entities
   depend on."
   [model entities]
-  (let [children   (child-entities model entities)
+  (let [children   (mapv #(child-entities model %) entities)
         child-deps (into {}
                          (for [[child-model xs] (group-by first (apply concat children))]
                            [child-model (zipmap (map second xs) (import-dependencies child-model (mapv second xs)))]))]
@@ -297,5 +289,5 @@
   (escapes entities-by-model
            (fn [model entities]
              (let [ks (mapv #(vector model (serialization.entity/entity-ref model %)) entities)]
-               {:seen (into ks cat (child-keys model entities))
+               {:seen (into ks (mapcat #(child-keys model %)) entities)
                 :deps (map vector ks (import-dependencies-with-children model entities))}))))

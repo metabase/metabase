@@ -228,12 +228,11 @@
               all      (serialization.dependencies/import-dependencies-with-children model entities)
               stripped (when strip
                          (serialization.dependencies/import-dependencies-with-children
-                          model (mapv #(apply dissoc % strip) entities)))
-              children (serialization.dependencies/child-keys model entities)]
+                          model (mapv #(apply dissoc % strip) entities)))]
         [i k] (map-indexed vector ks)]
     [k {:all      (cond-> (nth all i) (not strip) (disj k))
         :stripped (when strip (disj (nth stripped i) k))
-        :children (nth children i)}]))
+        :children (serialization.dependencies/child-keys model (nth entities i))}]))
 
 (defn- prerequisites
   "The map from each of `ks`, the `[model ref]` keys of entities, to `{:all keys :stripped keys}`: the keys among them
