@@ -96,7 +96,7 @@
    [:is-data-analyst?        {:optional true} :boolean]
    [:is-group-manager?       {:optional true} :boolean]
    ;; see `::current-user-info`; `:preview-token-refused?` means no active preview session was found for the token
-   [:previewing-admin-id     {:optional true} [:maybe :int]]
+   [:previewing-admin-id     {:optional true} [:maybe pos-int?]]
    [:preview-token-refused?  {:optional true} :boolean]
    [:user-locale             {:optional true} [:maybe :string]]
    [:embedding/auth-method   {:optional true} [:maybe :string]]
