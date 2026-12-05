@@ -101,9 +101,9 @@
             synced-only?))
 
 (mu/defn- untested-table-subjects :- [:sequential ::untested-subject]
-  "The rows of `subject-model`, each a `kind`, on the active Tables of the Databases with `database-ids` that no row
-  of `test-model` names in `subject-key`, leaving out archived ones and those whose definition is empty; with
-  `synced-only?`, only the ones remote sync syncs."
+  "The rows of `subject-model` that no row of `test-model` names in `subject-key`, each with `kind` under `:kind`, on
+  the active Tables of the Databases with `database-ids`, leaving out archived ones and those whose definition is
+  empty; with `synced-only?`, only the ones remote sync syncs."
   [subject-model                       :- :keyword
    kind                                :- :string
    test-model                          :- :keyword
@@ -122,14 +122,14 @@
             synced-only?))
 
 (mu/defn untested-segments :- [:sequential ::untested-subject]
-  "The segments of the active Tables of the Databases with `database-ids` that have no SegmentTest, leaving out archived
-  ones and those whose definition is empty; with `synced-only?`, only the ones remote sync syncs."
+  "The segments that have no SegmentTest, of the active Tables of the Databases with `database-ids`, leaving out
+  archived ones and those whose definition is empty; with `synced-only?`, only the ones remote sync syncs."
   [opts :- ::untested-opts]
   (untested-table-subjects :model/Segment "segment" :model/SegmentTest :segment_id opts))
 
 (mu/defn untested-measures :- [:sequential ::untested-subject]
-  "The measures of the active Tables of the Databases with `database-ids` that have no MeasureTest, leaving out archived
-  ones and those whose definition is empty; with `synced-only?`, only the ones remote sync syncs."
+  "The measures that have no MeasureTest, of the active Tables of the Databases with `database-ids`, leaving out
+  archived ones and those whose definition is empty; with `synced-only?`, only the ones remote sync syncs."
   [opts :- ::untested-opts]
   (untested-table-subjects :model/Measure "measure" :model/MeasureTest :measure_id opts))
 

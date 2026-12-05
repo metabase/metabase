@@ -91,9 +91,9 @@
   (first (data-testing.models.measure-test/create-measure-tests! [(assoc body :creator_id api/*current-user-id*)])))
 
 (api.macros/defendpoint :put "/:id" :- ::data-testing.schema/measure-test
-  "Update a measure test. An update that changes the measure, inputs, expectations or `now` is refused when a new test
-  with those values would be, as when the current user's connection to the measure's database is impersonated. Any
-  other update is refused when it leaves the test on an archived measure."
+  "Update a measure test. An update that sets the measure, inputs, expectations or `now`, changed or not, is refused
+  when a new test with those values would be: for example, when the current user's connection to the measure's
+  database is impersonated. Any other update is refused when it leaves the test on an archived measure."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]
    _query-params
