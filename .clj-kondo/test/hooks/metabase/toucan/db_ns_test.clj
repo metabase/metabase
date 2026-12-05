@@ -266,3 +266,26 @@
   (testing "files in a test source tree are exempt"
     (is (empty? (public-defn-findings "(defn card [id] (toucan2.core/select-one :model/Card :id id))" 'metabase.queries.db
                                       "test/metabase/queries/db.clj")))))
+
+(defn- ns-instrumentation-findings [source & [filename]]
+  (binding [clj-kondo.impl.utils/*ctx* {:config     {:linters {:metabase/db-ns-instrument-args {:level :warning}}}
+                                        :ignores    (atom nil)
+                                        :findings   (atom [])
+                                        :namespaces (atom {})}]
+    (toucan.db-ns/lint-ns-instrumentation {:node     (hooks/parse-string source)
+                                           :filename (or filename "src/metabase/queries/db.clj")
+                                           :config   {:metabase/modules nil}})
+    @(:findings clj-kondo.impl.utils/*ctx*)))
+
+(deftest ^:parallel db-ns-instrument-args-test
+  (testing "a module db namespace without :instrument/args metadata is flagged"
+    (is (=? [{:type :metabase/db-ns-instrument-args}]
+            (ns-instrumentation-findings "(ns metabase.queries.db (:require [toucan2.core :as t2]))")))
+    (is (=? [{:type :metabase/db-ns-instrument-args}]
+            (ns-instrumentation-findings "(ns ^{:instrument/always true} metabase.queries.db)"))))
+  (testing "with the metadata it is not"
+    (is (empty? (ns-instrumentation-findings "(ns ^{:instrument/args true} metabase.queries.db \"doc\")"))))
+  (testing "namespaces that are not a module's db namespace, and test files, are not checked"
+    (is (empty? (ns-instrumentation-findings "(ns metabase.queries.models.card)")))
+    (is (empty? (ns-instrumentation-findings "(ns metabase.queries.models.db)")))
+    (is (empty? (ns-instrumentation-findings "(ns metabase.queries.db)" "test/metabase/queries/db.clj")))))
