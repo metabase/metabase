@@ -198,41 +198,6 @@
             ;; a call outliving the batch would overlap the next batch of its job
             (.awaitTermination ^ExecutorService pool Long/MAX_VALUE TimeUnit/NANOSECONDS)))))))
 
-(def ^:private sweep-batch-size
-  "The most ids that one read of [[sweep!]] returns."
-  1000)
-
-(mu/defn- sweep! :- ms/IntGreaterThanOrEqualToZero
-  "Call `write!` with each batch of ids that `read` returns given the largest id of the batch before, 0 at first, and
-  [[sweep-batch-size]], until `read` returns none, returning how many ids there were."
-  [read   :- [:fn {:error/message "a function"} ifn?]
-   write! :- [:fn {:error/message "a function"} ifn?]]
-  (loop [after-id 0
-         total    0]
-    (let [ids (read after-id sweep-batch-size)]
-      (if (seq ids)
-        (do (write! ids)
-            (recur (long (apply max ids)) (+ total (count ids))))
-        total))))
-
-(mu/defn take-pending! :- [:map {:closed true}
-                           [:statuses [:sequential ::dependencies.schema/pending-status]]
-                           [:removed  ms/IntGreaterThanOrEqualToZero]]
-  "Up to `batch-size` statuses that a job is to process, those counting a write first and the outdated ones last, and,
-  when the ones counting a write are fewer than `batch-size`, first delete the statuses of every deleted entity and give
-  every entity that `missing` returns a status counting a write, so that the job processes it with them, returning the
-  statuses and how many deleted entities it removed."
-  [{:keys [written outdated deleted delete! missing insert!]} :- ::dependencies.schema/status-access
-   batch-size                                               :- ms/PositiveInt]
-  (let [taken (written batch-size)]
-    (if (= (count taken) batch-size)
-      {:statuses taken :removed 0}
-      (let [removed (sweep! deleted delete!)
-            taken   (if (pos? (sweep! missing insert!)) (written batch-size) taken)]
-        {:statuses (into taken (when (< (count taken) batch-size)
-                                 (outdated (- batch-size (count taken)))))
-         :removed  removed}))))
-
 (mu/defn trigger-run! :- :any
   "Schedule a run of `job` a second from now, unless a batch size that isn't positive disables it."
   [{:keys [batch-size] :as job} :- Job]

@@ -3,6 +3,7 @@
   exports again once a write marks it stale."
   (:require
    [metabase-enterprise.dependencies.db :as dependencies.db]
+   [metabase-enterprise.dependencies.schema :as dependencies.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.config.core :as config]
    [metabase.util :as u]
@@ -34,12 +35,12 @@
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
-(mu/defn insert-remote-sync-objects!
-  "Insert a RemoteSyncObject counting one write for each of the rows of `model` with `ids`, or count one more write in
-  the one it has."
-  [model :- :keyword
-   ids   :- [:set ms/PositiveInt]]
-  (dependencies.db/upsert-remote-sync-objects-stale! model ids))
+(mu/defn take-pending-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` rows of `model` that remote sync syncs whose RemoteSyncObject is missing, counts a write or was
+  exported by another version, outdated ones last, with the `stale` count the job clears afterwards."
+  [model      :- :keyword
+   batch-size :- ms/PositiveInt]
+  (dependencies.db/take-pending-remote-sync-objects! model batch-size current-version))
 
 (mu/defn store-remote-sync-objects!
   "Store what the job exported of the rows of `model`, `id->columns`, clearing the `stale` count `id->stale` gives each

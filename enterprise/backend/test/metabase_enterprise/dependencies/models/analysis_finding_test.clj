@@ -1,11 +1,10 @@
 (ns metabase-enterprise.dependencies.models.analysis-finding-test
   (:require
    [clojure.test :refer :all]
-   [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
    [metabase-enterprise.dependencies.models.analysis-finding-error :as models.analysis-finding-error]
-   [metabase-enterprise.dependencies.task.util :as task.util]
+   [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase.app-db.core :as mdb]
    [metabase.test :as mt]
@@ -33,8 +32,8 @@
           (let [ids      #{unanalyzed current outdated changed blocked}
                 version  models.analysis-finding/*current-analysis-finding-version*
                 selected #(into [] (filter (comp ids :entity_id))
-                                (:statuses (task.util/take-pending!
-                                            (#'deps.analysis-finding/status-access :card {}) 100000)))]
+                                (dependencies.db/take-pending-analysis-finding-statuses!
+                                 :card 100000 version models.dependency/current-dependency-analysis-version {}))]
             (doseq [card-id (disj ids blocked)]
               (deps.test/record-dependencies-computed! :card card-id))
             (doseq [card-id [current changed]]

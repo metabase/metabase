@@ -177,21 +177,6 @@
   (log/warnf "Failed to read card %s: %s" card-id (ex-message e))
   (record-failure! card-id))
 
-(mu/defn- status-access :- ::dependencies.schema/status-access
-  "How [[task.util/take-pending!]] reads and writes the ResultMetadataStatuses of the MBQL cards Metabase did not create
-  itself, narrowed by `opts` to the cards whose dependencies are current."
-  [opts :- ::dependencies.schema/job-opts]
-  (let [version models.result-metadata-status/current-result-metadata-version
-        opts    (assoc opts
-                       :user-mbql-only?    true
-                       :dependency-version models.dependency/current-dependency-analysis-version)]
-    {:written  #(dependencies.db/pending-statuses :model/ResultMetadataStatus :card :written version % opts)
-     :outdated #(dependencies.db/pending-statuses :model/ResultMetadataStatus :card :outdated version % opts)
-     :deleted  #(dependencies.db/deleted-entity-ids-with-status :model/ResultMetadataStatus :card %1 %2)
-     :delete!  models.result-metadata-status/delete-result-metadata-statuses!
-     :missing  #(dependencies.db/entity-ids-without-status :model/ResultMetadataStatus :card %1 %2 opts)
-     :insert!  #(dependencies.db/insert-stale-statuses! :model/ResultMetadataStatus {:card (set %)})}))
-
 (mu/defn update-result-metadata! :- nat-int?
   "Delete the statuses of deleted cards, then re-derive up to `batch-size` MBQL cards whose ResultMetadataStatus
   counts a write, is missing or is outdated, clearing each one's `stale` count unless a write raised it meanwhile, or
@@ -199,7 +184,12 @@
   together, or for each card when that fails."
   [batch-size :- ms/PositiveInt
    opts       :- ::dependencies.schema/job-opts]
-  (let [{:keys [statuses removed]} (task.util/take-pending! (status-access opts) batch-size)]
+  (let [deleted-ids (dependencies.db/result-metadata-deleted-card-ids batch-size)
+        statuses    (models.result-metadata-status/take-pending-result-metadata-statuses!
+                     batch-size models.result-metadata-status/current-result-metadata-version
+                     models.dependency/current-dependency-analysis-version opts)]
+    (when (seq deleted-ids)
+      (models.result-metadata-status/delete-result-metadata-statuses! deleted-ids))
     (when (seq statuses)
       (let [stale    (into {} (map (juxt :entity_id :stale)) statuses)
             ;; a card's query keeps the metadata provider it was read with, so the read shares the batch's cache too
@@ -241,4 +231,4 @@
         (when (seq cleared)
           (models.result-metadata-status/clear-result-metadata-statuses!
            cleared models.result-metadata-status/current-result-metadata-version))))
-    (+ removed (count statuses))))
+    (+ (count deleted-ids) (count statuses))))

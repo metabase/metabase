@@ -166,14 +166,11 @@
                                      (filterv #(card? entity-type (:entity_id %))
                                               (apply pending-statuses status-model entity-type args)))
                 read-together      (fn [status-model entity-type & args]
-                                     ;; only this test's card, so each runner reads it as missing
                                      (let [ids (filterv #(card? entity-type %)
                                                         (apply ids-without-status status-model entity-type args))]
                                        (when (and (seq ids) (pos? (.getCount both-read)))
                                          (.countDown both-read)
                                          (.await both-read 30 TimeUnit/SECONDS)
-                                         ;; the second runner to get here inserts only once the first one's status
-                                         ;; exists, so its insert always meets it
                                          (when (= 2 (swap! arrivals inc))
                                            (u/poll {:thunk has-status? :done? true? :timeout-ms 30000 :interval-ms 5})))
                                        ids))

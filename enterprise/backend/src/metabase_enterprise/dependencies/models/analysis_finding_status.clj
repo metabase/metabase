@@ -2,6 +2,7 @@
   "The AnalysisFindingStatus model: one status per analyzable entity, marked stale by the writes the analysis reads."
   (:require
    [metabase-enterprise.dependencies.db :as dependencies.db]
+   [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.models.interface :as mi]
@@ -19,6 +20,18 @@
   {:entity_type mi/transform-keyword})
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
+
+(mu/defn take-pending-analysis-finding-statuses! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` entities of the type `entity-type` without an AnalysisFindingStatus, or whose status counts a
+  write or records an analysis below `current-version`, and whose dependencies the analysis of `dependency-version`
+  computed, outdated ones last, with the `stale` count the job clears afterwards."
+  [entity-type        :- ::deps.dependency-types/dependency-types
+   batch-size         :- ms/PositiveInt
+   current-version    :- ms/PositiveInt
+   dependency-version :- ms/PositiveInt
+   opts               :- ::dependencies.schema/job-opts]
+  (dependencies.db/take-pending-analysis-finding-statuses! entity-type batch-size current-version dependency-version
+                                                           opts))
 
 (mu/defn mark-analysis-finding-statuses-stale!
   "Mark the AnalysisFindingStatuses of the entities `type->ids` stale, so the analysis job analyzes them again."

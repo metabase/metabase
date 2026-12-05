@@ -717,7 +717,9 @@
       [:= 1 0])))
 
 (def ^:private PendingStatusesOpts
-  "Options of [[pending-statuses]]: the job's options, and the narrowing that only some jobs ask for."
+  "The options of a status read: the job's options, `user-mbql-only?`, which keeps the MBQL cards that Metabase did not
+  create itself, and `dependency-version`, which keeps the entities whose dependencies the analysis of that version
+  computed."
   [:merge ::dependencies.schema/job-opts
    [:map {:closed true}
     [:user-mbql-only?    {:optional true} :boolean]
@@ -748,15 +750,6 @@
       depended-on-only?  (conj (depended-on-clause entity-type id-field))
       synced-only?       (conj (synced-clause entity-type table-alias)))))
 
-(mu/defn insert-stale-statuses!
-  "Insert a status counting one write in the status `model` for each of the entities `type->ids`, or count one more
-  write, with fresh attempts, in the one it has, with one statement for each `mdb/create-partition-size` of them."
-  [model     :- StatusModel
-   type->ids :- ::dependencies.schema/type->ids]
-  (doseq [[entity-type ids] type->ids
-          batch             (partition-all mdb/create-partition-size (sort ids))]
-    (t2/query (upsert-stale-query (mdb/db-type) model (name entity-type) {:analysis_version 0} batch))))
-
 (mu/defn- clear-statuses!
   "Record that a job processed the entities `entity-type` whose ids are the keys of `id->stale` with the logic of
   `current-version`, clearing each count of `stale` writes in their statuses in `model` unless a write raised it, with
@@ -770,10 +763,10 @@
     (t2/update! model :entity_type entity-type :entity_id [:in (vec batch)] :stale stale
                 {:stale 0 :fail_count 0 :analysis_version current-version})))
 
-(mu/defn pending-statuses :- [:sequential ::dependencies.schema/pending-status]
+(mu/defn- pending-statuses :- [:sequential ::dependencies.schema/pending-status]
   "Up to `limit` statuses in `status-model` of existing entities of `entity-type` that the job has not given up on and
-  that count a write, for `:written`, or count none and record a version of the job's logic below `current-version`,
-  for `:outdated`, each with its `stale` count, narrowed by `opts` as [[narrowing-clauses]] says."
+  that count a write and record a version of the job's logic of at least `current-version`, for `:written`, or record a
+  version below it, for `:outdated`, each with its `stale` count, narrowed by `opts`."
   [status-model    :- StatusModel
    entity-type     :- ::deps.dependency-types/dependency-types
    pending         :- [:enum :written :outdated]
@@ -789,26 +782,23 @@
                                   [:= :status.entity_type (name entity-type)]
                                   [:= :status.terminal false]
                                   (case pending
-                                    :written  [:> :status.stale 0]
-                                    :outdated [:and
-                                               [:= :status.stale 0]
-                                               [:< :status.analysis_version current-version]])]
+                                    :written  [:and
+                                               [:> :status.stale 0]
+                                               [:>= :status.analysis_version current-version]]
+                                    :outdated [:< :status.analysis_version current-version])]
                                  (narrowing-clauses entity-type :entity opts))
                     :limit limit})))
 
-(mu/defn entity-ids-without-status :- [:sequential ms/PositiveInt]
-  "Up to `batch-size` ids above `after-id` of entities of `entity-type` without a status in `status-model`, in order,
-  narrowed by `opts` as [[narrowing-clauses]] says."
+(mu/defn- entity-ids-without-status :- [:sequential ms/PositiveInt]
+  "Up to `batch-size` ids of entities of `entity-type` without a status in `status-model`, narrowed by `opts`."
   [status-model :- StatusModel
    entity-type  :- ::deps.dependency-types/dependency-types
-   after-id     :- ms/IntGreaterThanOrEqualToZero
    batch-size   :- ms/PositiveInt
    opts         :- PendingStatusesOpts]
   (let [model (dependencies/entity-model entity-type)]
     (vec (t2/select-fn-vec :id [model :entity.id]
                            {:from     [[(t2/table-name model) :entity]]
                             :where    (into [:and
-                                             [:> :entity.id after-id]
                                              [:not [:exists ^:allow-subquery
                                                     {:select [1]
                                                      :from   [[(t2/table-name status-model) :status]]
@@ -816,29 +806,53 @@
                                                               [:= :status.entity_type (name entity-type)]
                                                               [:= :status.entity_id :entity.id]]}]]]
                                             (narrowing-clauses entity-type :entity opts))
-                            :order-by [[:entity.id :asc]]
                             :limit    batch-size}))))
 
-(mu/defn deleted-entity-ids-with-status :- [:sequential ms/PositiveInt]
-  "Up to `batch-size` ids above `after-id` of deleted entities of `entity-type` that still have a status in
-  `status-model`, in order."
+(mu/defn- take-pending-statuses! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` statuses a job is to process, outdated ones last, each with the `stale` count it clears
+  afterwards, inserting a status counting one write for each entity without one before the job reads it, so a write
+  while it is processed counts."
+  [entity-type     :- ::deps.dependency-types/dependency-types
+   status-model    :- StatusModel
+   batch-size      :- ms/PositiveInt
+   current-version :- ms/PositiveInt
+   opts            :- PendingStatusesOpts]
+  (let [written  (pending-statuses status-model entity-type :written current-version batch-size opts)
+        missing  (when (< (count written) batch-size)
+                   (sort (entity-ids-without-status status-model entity-type (- batch-size (count written)) opts)))
+        taken    (+ (count written) (count missing))
+        outdated (when (< taken batch-size)
+                   (pending-statuses status-model entity-type :outdated current-version (- batch-size taken) opts))]
+    ;; an upsert, since another node's runner can insert the status between the read and here; counting its write
+    ;; again only makes a job process the entity once more
+    (doseq [batch (partition-all mdb/create-partition-size missing)]
+      (t2/query (upsert-stale-query (mdb/db-type) status-model (name entity-type) {:analysis_version 0} batch)))
+    (-> written
+        (into (map (fn [id] {:entity_id id :stale 1})) missing)
+        (into outdated))))
+
+(mu/defn- deleted-entity-ids-with-status :- [:sequential ms/PositiveInt]
+  "Up to `batch-size` IDs of deleted entities of `entity-type` that still have a status in `status-model`."
   [status-model :- StatusModel
    entity-type  :- ::deps.dependency-types/dependency-types
-   after-id     :- ms/IntGreaterThanOrEqualToZero
    batch-size   :- ms/PositiveInt]
   (let [table-name (t2/table-name (dependencies/entity-model entity-type))]
     (vec (t2/select-fn-vec :entity_id [status-model :status.entity_id]
                            {:from     [[(t2/table-name status-model) :status]]
                             :where    [:and
                                        [:= :status.entity_type (name entity-type)]
-                                       [:> :status.entity_id after-id]
                                        [:not [:exists ^:allow-subquery {:select [1]
                                                                         :from   [[table-name :entity]]
                                                                         :where  [:= :entity.id :status.entity_id]}]]]
-                            :order-by [[:status.entity_id :asc]]
                             :limit    batch-size}))))
 
 ;;; ---------------------------------------------- Dependency job ----------------------------------------------
+
+(mu/defn dependency-deleted-entity-ids :- [:sequential ms/PositiveInt]
+  "Up to `batch-size` IDs of deleted entities of `entity-type` that still have a DependencyStatus."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   batch-size  :- ms/PositiveInt]
+  (deleted-entity-ids-with-status :model/DependencyStatus entity-type batch-size))
 
 (mu/defn delete-dependency-statuses!
   "Delete the DependencyStatuses of the entities `entity-type` `entity-ids`, returning the number deleted."
@@ -877,9 +891,32 @@
    current-version :- ms/PositiveInt]
   (boolean (or (seq (pending-statuses :model/DependencyStatus entity-type :written current-version 1 {}))
                (seq (pending-statuses :model/DependencyStatus entity-type :outdated current-version 1 {}))
-               (seq (entity-ids-without-status :model/DependencyStatus entity-type 0 1 {})))))
+               (seq (entity-ids-without-status :model/DependencyStatus entity-type 1 {})))))
+
+(mu/defn take-pending-dependency-statuses! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` entities of the type `entity-type` without a DependencyStatus, or whose status counts a write or
+  records a version of the dependency logic below `current-version`, outdated ones last, with the `stale` count the job
+  clears afterwards."
+  [entity-type     :- ::deps.dependency-types/dependency-types
+   batch-size      :- ms/PositiveInt
+   current-version :- ms/PositiveInt
+   opts            :- ::dependencies.schema/job-opts]
+  (take-pending-statuses! entity-type :model/DependencyStatus batch-size current-version opts))
 
 ;;; ------------------------------------------- Result metadata job -------------------------------------------
+
+(mu/defn take-pending-result-metadata-statuses! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` MBQL cards Metabase did not create itself without a ResultMetadataStatus, or whose status counts a
+  write or records a version of the logic below `current-version`, and whose dependencies the dependency logic of
+  `dependency-version` computed, outdated ones last, with the `stale` count the job clears afterwards."
+  [batch-size         :- ms/PositiveInt
+   current-version    :- ms/PositiveInt
+   dependency-version :- ms/PositiveInt
+   opts               :- ::dependencies.schema/job-opts]
+  (take-pending-statuses! :card :model/ResultMetadataStatus batch-size current-version
+                          (assoc opts
+                                 :user-mbql-only?    true
+                                 :dependency-version dependency-version)))
 
 (mu/defn record-result-metadata-failure! :- :boolean
   "Record that the result metadata job failed to re-derive the Card with `card-id`, giving up on it until a write
@@ -895,6 +932,11 @@
   [id->stale       :- [:map-of ::lib.schema.id/card ms/IntGreaterThanOrEqualToZero]
    current-version :- ms/PositiveInt]
   (clear-statuses! :model/ResultMetadataStatus :card id->stale current-version))
+
+(mu/defn result-metadata-deleted-card-ids :- [:sequential ::lib.schema.id/card]
+  "Up to `batch-size` IDs of deleted Cards that still have a ResultMetadataStatus."
+  [batch-size :- ms/PositiveInt]
+  (deleted-entity-ids-with-status :model/ResultMetadataStatus :card batch-size))
 
 (mu/defn delete-result-metadata-statuses!
   "Delete the ResultMetadataStatuses of the Cards with `card-ids`, returning the number deleted."
@@ -982,6 +1024,18 @@
     (t2/query (upsert-findings-query (mdb/db-type) entity-type rows)))
   nil)
 
+(mu/defn take-pending-analysis-finding-statuses! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` entities of the type `entity-type` without an AnalysisFindingStatus, or whose status counts a
+  write or records an analysis below `current-version`, and whose dependencies the analysis of `dependency-version`
+  computed, outdated ones last, with the `stale` count the job clears afterwards."
+  [entity-type        :- ::deps.dependency-types/dependency-types
+   batch-size         :- ms/PositiveInt
+   current-version    :- ms/PositiveInt
+   dependency-version :- ms/PositiveInt
+   opts               :- ::dependencies.schema/job-opts]
+  (take-pending-statuses! entity-type :model/AnalysisFindingStatus batch-size current-version
+                          (assoc opts :dependency-version dependency-version)))
+
 (mu/defn record-analysis-finding-failure! :- :boolean
   "Record that the analysis job failed to analyze the entity `entity-type` `entity-id`, giving up on it until a write changes it once it failed
   `max-failures` times in a row, returning whether it gave up."
@@ -998,6 +1052,12 @@
    id->stale       :- [:map-of ms/PositiveInt ms/IntGreaterThanOrEqualToZero]
    current-version :- ms/PositiveInt]
   (clear-statuses! :model/AnalysisFindingStatus entity-type id->stale current-version))
+
+(mu/defn analysis-finding-deleted-entity-ids :- [:sequential ms/PositiveInt]
+  "Up to `batch-size` IDs of deleted entities of `entity-type` that still have an AnalysisFindingStatus."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   batch-size  :- ms/PositiveInt]
+  (deleted-entity-ids-with-status :model/AnalysisFindingStatus entity-type batch-size))
 
 (mu/defn delete-analysis-finding-statuses!
   "Delete the AnalysisFindingStatuses of the entities `entity-type` `entity-ids`, returning the number deleted."
@@ -1074,7 +1134,7 @@
 
 ;;; ------------------------------------------- Remote sync object job -------------------------------------------
 
-(mu/defn upsert-remote-sync-objects-stale!
+(mu/defn- upsert-remote-sync-objects-stale!
   "Count one more write, with fresh attempts, in the RemoteSyncObjects of the rows of `model` with `entity-ids`,
   inserting those missing, so a write the job's first export of a row misses still counts, with one statement for each
   `mdb/create-partition-size` of them."
@@ -1083,9 +1143,9 @@
   (doseq [batch (partition-all mdb/create-partition-size (sort entity-ids))]
     (t2/query (upsert-stale-query (mdb/db-type) :model/RemoteSyncObject (name model) {} batch))))
 
-(mu/defn pending-remote-sync-objects :- [:sequential ::dependencies.schema/pending-status]
+(mu/defn- pending-remote-sync-objects :- [:sequential ::dependencies.schema/pending-status]
   "Up to `limit` RemoteSyncObjects of the rows of `model` that remote sync syncs, that the job has not given up on and
-  that count a write, for `:written`, or count none and were exported by another version than `current-version` or
+  that count a write and were exported by `current-version`, for `:written`, or were exported by another version or
   never, for `:outdated`, each with its `stale` count."
   [model           :- :keyword
    pending         :- [:enum :written :outdated]
@@ -1100,27 +1160,22 @@
                               [:= :se.entity_type (name model)]
                               [:= :se.terminal false]
                               (case pending
-                                :written  [:> :se.stale 0]
-                                :outdated [:and
-                                           [:= :se.stale 0]
-                                           [:or
-                                            [:= :se.version nil]
-                                            [:< :se.version current-version]
-                                            [:> :se.version current-version]]])
+                                :written  [:and [:> :se.stale 0] [:= :se.version current-version]]
+                                :outdated [:or
+                                           [:= :se.version nil]
+                                           [:< :se.version current-version]
+                                           [:> :se.version current-version]])
                               (remote-sync/synced-filter-clause model :entity nil)]
                       :limit limit}))))
 
-(mu/defn synced-ids-without-remote-sync-object :- [:sequential ms/PositiveInt]
-  "Up to `batch-size` ids above `after-id` of the rows of `model` that remote sync syncs and that have no
-  RemoteSyncObject, in order."
+(mu/defn- synced-ids-without-remote-sync-object :- [:sequential ms/PositiveInt]
+  "Up to `batch-size` ids of the rows of `model` that remote sync syncs and that have no RemoteSyncObject."
   [model      :- :keyword
-   after-id   :- ms/IntGreaterThanOrEqualToZero
    batch-size :- ms/PositiveInt]
   (let [pk (u/qualified-key :entity (first (t2/primary-keys model)))]
     (vec (t2/select-fn-vec :id [model [pk :id]]
                            {:from     [[(t2/table-name model) :entity]]
                             :where    [:and
-                                       [:> pk after-id]
                                        (remote-sync/synced-filter-clause model :entity nil)
                                        [:not [:exists ^:allow-subquery
                                               {:select [1]
@@ -1128,8 +1183,26 @@
                                                :where  [:and
                                                         [:= :se.entity_type (name model)]
                                                         [:= :se.entity_id pk]]}]]]
-                            :order-by [[pk :asc]]
                             :limit    batch-size}))))
+
+(mu/defn take-pending-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
+  "The `{:entity_id :stale}` of up to `batch-size` synced rows of `model` that the job has not given up on and whose
+  RemoteSyncObject is missing, counts a write, or was exported by another version than `current-version`, those
+  exported by `current-version` first, after inserting each missing RemoteSyncObject with one write counted."
+  [model           :- :keyword
+   batch-size      :- ms/PositiveInt
+   current-version :- :string]
+  (let [written  (pending-remote-sync-objects model :written current-version batch-size)
+        outdated (when (< (count written) batch-size)
+                   (pending-remote-sync-objects model :outdated current-version (- batch-size (count written))))
+        taken    (+ (count written) (count outdated))
+        missing  (when (< taken batch-size)
+                   (set (synced-ids-without-remote-sync-object model (- batch-size taken))))]
+    (when (seq missing)
+      (upsert-remote-sync-objects-stale! model missing))
+    (-> written
+        (into outdated)
+        (into (map (fn [id] {:entity_id id :stale 1})) missing))))
 
 (def ^:private remote-sync-object-store-partition-size
   "How many exported entities one update stores at most, few since one YAML can take megabytes."
@@ -1195,25 +1268,20 @@
   (record-failure! :model/RemoteSyncObject (name model) entity-id max-failures))
 
 (mu/defn unsynced-remote-sync-object-ids :- [:sequential ms/PositiveInt]
-  "Up to `batch-size` ids above `after-id` of the rows of `model` that have a RemoteSyncObject but are deleted or no
-  longer synced, in order."
+  "Up to `batch-size` ids of rows of `model` that have a RemoteSyncObject but are deleted or no longer synced."
   [model      :- :keyword
-   after-id   :- ms/IntGreaterThanOrEqualToZero
    batch-size :- ms/PositiveInt]
-  (let [pk (u/qualified-key :entity (first (t2/primary-keys model)))]
-    (vec (t2/select-fn-vec :entity_id [:model/RemoteSyncObject :se.entity_id]
-                           {:from     [[(t2/table-name :model/RemoteSyncObject) :se]]
-                            :where    [:and
-                                       [:= :se.entity_type (name model)]
-                                       [:> :se.entity_id after-id]
-                                       [:not [:exists ^:allow-subquery
-                                              {:select [1]
-                                               :from   [[(t2/table-name model) :entity]]
-                                               :where  [:and
-                                                        [:= pk :se.entity_id]
-                                                        (remote-sync/synced-filter-clause model :entity nil)]}]]]
-                            :order-by [[:se.entity_id :asc]]
-                            :limit    batch-size}))))
+  (let [table (t2/table-name :model/RemoteSyncObject)
+        pk    (u/qualified-key :entity (first (t2/primary-keys model)))]
+    (vec (t2/select-fn-vec :entity_id [:model/RemoteSyncObject :entity_id]
+                           :entity_type (name model)
+                           {:where [:not [:exists ^:allow-subquery
+                                          {:select [1]
+                                           :from   [[(t2/table-name model) :entity]]
+                                           :where  [:and
+                                                    [:= pk (u/qualified-key table :entity_id)]
+                                                    (remote-sync/synced-filter-clause model :entity nil)]}]]
+                            :limit batch-size}))))
 
 (mu/defn delete-remote-sync-objects!
   "Delete the RemoteSyncObjects of the rows of `model` with `entity-ids`, returning the number deleted."

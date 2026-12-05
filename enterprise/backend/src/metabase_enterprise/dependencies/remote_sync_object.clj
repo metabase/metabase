@@ -5,9 +5,7 @@
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.models.remote-sync-object :as models.remote-sync-object]
-   [metabase-enterprise.dependencies.schema :as dependencies.schema]
    [metabase-enterprise.dependencies.settings :as deps.settings]
-   [metabase-enterprise.dependencies.task.util :as task.util]
    [metabase.dependencies.core :as dependencies]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
@@ -73,23 +71,14 @@
           (catch Exception e
             (record-failure! model id e)))))))
 
-(mu/defn- status-access :- ::dependencies.schema/status-access
-  "How [[task.util/take-pending!]] reads and writes the RemoteSyncObjects of the rows of `model` that remote sync
-  syncs."
-  [model :- :keyword]
-  (let [version models.remote-sync-object/current-version]
-    {:written  #(dependencies.db/pending-remote-sync-objects model :written version %)
-     :outdated #(dependencies.db/pending-remote-sync-objects model :outdated version %)
-     :deleted  #(dependencies.db/unsynced-remote-sync-object-ids model %1 %2)
-     :delete!  #(models.remote-sync-object/delete-remote-sync-objects! model %)
-     :missing  #(dependencies.db/synced-ids-without-remote-sync-object model %1 %2)
-     :insert!  #(models.remote-sync-object/insert-remote-sync-objects! model (set %))}))
-
 (defn- export-model!
   "Export up to `batch-size` pending rows of `model`, after deleting the RemoteSyncObjects of the rows it no longer
   syncs, returning how many it took."
   [model batch-size]
-  (let [{:keys [statuses removed]} (task.util/take-pending! (status-access model) batch-size)]
+  (let [unsynced (dependencies.db/unsynced-remote-sync-object-ids model batch-size)
+        statuses (models.remote-sync-object/take-pending-remote-sync-objects! model batch-size)]
+    (when (seq unsynced)
+      (models.remote-sync-object/delete-remote-sync-objects! model unsynced))
     (when (seq statuses)
       (let [stale   (into {} (map (juxt :entity_id :stale)) statuses)
             columns (into {}
@@ -100,23 +89,21 @@
                           (export-columns model (dependencies.db/remote-sync-object-export-rows model (vec (keys stale)))))]
         (when (seq columns)
           (store! model columns stale))))
-    (+ removed (count statuses))))
+    (+ (count unsynced) (count statuses))))
 
 (mu/defn export-remote-sync-objects! :- ms/IntGreaterThanOrEqualToZero
   "Export up to `batch-size` rows remote sync syncs whose RemoteSyncObject counts a write, is missing or was exported by
   another version, clearing each one's `stale` count unless a write raised it meanwhile, or counting its failure, and
   delete the RemoteSyncObjects of the rows it no longer syncs, returning how many rows it took."
   [batch-size :- ms/PositiveInt]
-  (let [models (remote-sync/exported-models)
-        taken  (reduce (fn [taken model]
-                         (if (< taken batch-size)
-                           (+ taken (export-model! model (- batch-size taken)))
-                           (reduced taken)))
-                       0
-                       models)]
-    (when (< taken batch-size)
-      (models.remote-sync-object/delete-unexported-remote-sync-objects! models))
-    taken))
+  (let [models (remote-sync/exported-models)]
+    (models.remote-sync-object/delete-unexported-remote-sync-objects! models)
+    (reduce (fn [taken model]
+              (if (< taken batch-size)
+                (+ taken (export-model! model (- batch-size taken)))
+                (reduced taken)))
+            0
+            models)))
 
 (defn- decode-paths
   "The map by path the JSON `json` of a RemoteSyncObject holds, empty for nil."

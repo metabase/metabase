@@ -29,10 +29,19 @@
    (some (fn [entity-type]
            (or (dependencies.db/dependency-pending?
                 entity-type models.dependency/current-dependency-analysis-version)
-               (seq (dependencies.db/deleted-entity-ids-with-status :model/DependencyStatus entity-type 0 1))))
+               (seq (dependencies.db/dependency-deleted-entity-ids entity-type 1))))
          (deps.calculation/computed-types))))
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
+
+(mu/defn take-pending-statuses! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` entities of `entity-type` whose dependencies a write changed, are not computed yet, or were
+  computed by an older analysis, those last, with the `stale` count the job clears afterwards."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   batch-size  :- ms/PositiveInt
+   opts        :- ::dependencies.schema/job-opts]
+  (dependencies.db/take-pending-dependency-statuses!
+   entity-type batch-size models.dependency/current-dependency-analysis-version opts))
 
 (mu/defn clear-statuses!
   "Record that the dependency job computed the dependencies of the entities `entity-type` whose ids are the keys of

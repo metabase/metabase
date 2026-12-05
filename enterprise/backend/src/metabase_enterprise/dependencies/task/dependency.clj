@@ -88,26 +88,17 @@
       (drop-stale-dependents! entity-type (mapv first entities+deps)))
     nil))
 
-(mu/defn- remove-deleted-entities! :- :nil
-  "Drop the dependencies and statuses of the deleted entities of `entity-type` with `entity-ids`."
+(mu/defn- remove-deleted-entity-batch! :- ms/IntGreaterThanOrEqualToZero
+  "Drop the dependencies and status of up to `batch-size` deleted entities of `entity-type`, returning how many were
+  removed."
   [entity-type :- ::deps.dependency-types/dependency-types
-   entity-ids  :- [:sequential ms/PositiveInt]]
-  (t2/with-transaction [_]
-    (models.dependency/delete-dependencies-for-entities! entity-type entity-ids)
-    (models.dependency-status/delete-dependency-statuses! entity-type entity-ids))
-  nil)
-
-(mu/defn- status-access :- ::deps.schema/status-access
-  "How [[task.util/take-pending!]] reads and writes the DependencyStatuses of `entity-type`, narrowed by `opts`."
-  [entity-type :- ::deps.dependency-types/dependency-types
-   opts        :- ::deps.schema/job-opts]
-  (let [version models.dependency/current-dependency-analysis-version]
-    {:written  #(dependencies.db/pending-statuses :model/DependencyStatus entity-type :written version % opts)
-     :outdated #(dependencies.db/pending-statuses :model/DependencyStatus entity-type :outdated version % opts)
-     :deleted  #(dependencies.db/deleted-entity-ids-with-status :model/DependencyStatus entity-type %1 %2)
-     :delete!  #(remove-deleted-entities! entity-type %)
-     :missing  #(dependencies.db/entity-ids-without-status :model/DependencyStatus entity-type %1 %2 opts)
-     :insert!  #(dependencies.db/insert-stale-statuses! :model/DependencyStatus {entity-type (set %)})}))
+   batch-size  :- ms/PositiveInt]
+  (let [entity-ids (dependencies.db/dependency-deleted-entity-ids entity-type batch-size)]
+    (when (seq entity-ids)
+      (t2/with-transaction [_]
+        (models.dependency/delete-dependencies-for-entities! entity-type entity-ids)
+        (models.dependency-status/delete-dependency-statuses! entity-type entity-ids)))
+    (count entity-ids)))
 
 (mu/defn- record-failure! :- :nil
   "Count a failure `e` to compute the dependencies of `entity-type` `entity-id`. The analysis only runs on current
@@ -146,15 +137,15 @@
 
 (mu/defn- update-entity-batch! :- ms/IntGreaterThanOrEqualToZero
   "Compute the dependencies of up to `batch-size` pending entities of `entity-type`, clearing each one's `stale` count
-  unless a write raised it meanwhile, or counting its failure, returning how many it took and how many deleted entities
-  it removed, the dependencies stored together, or for each entity when that fails."
+  unless a write raised it meanwhile, or counting its failure, returning how many it took, the dependencies stored
+  together, or for each entity when that fails."
   [entity-type :- ::deps.dependency-types/dependency-types
    batch-size  :- ms/PositiveInt
    opts        :- ::deps.schema/job-opts]
   (lib-be/with-metadata-provider-cache
     (let [type-name (name entity-type)
-          {:keys [statuses removed]} (task.util/take-pending! (status-access entity-type opts) batch-size)
-          stale                      (into {} (map (juxt :entity_id :stale)) statuses)]
+          statuses  (models.dependency-status/take-pending-statuses! entity-type batch-size opts)
+          stale     (into {} (map (juxt :entity_id :stale)) statuses)]
       (when (seq statuses)
         (log/debugf "Processing a batch of %s %s(s)..." (count statuses) type-name))
       (let [computed (task.util/keep-in-parallel
@@ -181,7 +172,7 @@
                   (store-and-clear! entity-type stale [pair])
                   (catch Throwable e
                     (handle-failure! entity-type (:id (first pair)) e))))))))
-      (+ removed (count statuses)))))
+      (count statuses))))
 
 (mu/defn- update-dependencies! :- [:maybe :boolean]
   "Update the dependencies of up to a batch of entities, triggering the jobs that read them, and return whether the
@@ -192,10 +183,13 @@
           remaining  (reduce (fn [remaining entity-type]
                                (if (< remaining 1)
                                  (reduced 0)
-                                 (let [processed (update-entity-batch! entity-type remaining opts)]
+                                 (let [removed   (remove-deleted-entity-batch! entity-type remaining)
+                                       processed (if (< removed remaining)
+                                                   (update-entity-batch! entity-type (- remaining removed) opts)
+                                                   0)]
                                    (when (pos? processed)
                                      (log/debug "Updated" processed "entities."))
-                                   (- remaining processed))))
+                                   (- remaining removed processed))))
                              batch-size
                              (deps.calculation/computed-types))]
       (when (< remaining batch-size)
