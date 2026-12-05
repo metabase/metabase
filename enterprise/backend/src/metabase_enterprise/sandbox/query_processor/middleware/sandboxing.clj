@@ -55,11 +55,19 @@
                                              #_attribute-name ::lib.schema.common/non-blank-string
                                              #_target         ::lib.schema.parameter/target]]]])
 
+(mu/defn- field-ref-table-ids :- [:maybe [:set ::lib.schema.id/table]]
+  "IDs of the Tables of the Fields that `query` names by ID. A ref can name a Field of a Table that is not a source of
+  the query; [[check-field-refs]] must still see that Table's Sandbox."
+  [query :- ::lib.schema/query]
+  (when-let [field-ids (not-empty (lib/all-field-ids query))]
+    (into #{} (keep :table-id) (lib.metadata/bulk-metadata query :metadata/column field-ids))))
+
 (mu/defn- query->all-table-ids :- [:maybe [:set ::lib.schema.id/table]]
   [query :- ::lib.schema/query]
-  (u/prog1 (lib/all-source-table-ids query)
-    (when (seq <>)
-      (lib.metadata/bulk-metadata-or-throw query :metadata/table <>))))
+  (let [source-table-ids (u/prog1 (lib/all-source-table-ids query)
+                           (when (seq <>)
+                             (lib.metadata/bulk-metadata-or-throw query :metadata/table <>)))]
+    (not-empty (into (set source-table-ids) (field-ref-table-ids query)))))
 
 (mu/defn assert-one-sandbox-per-table
   "Make sure all referenced Tables have at most one Sandbox."
@@ -348,8 +356,9 @@
 (defn- sandbox-exposed-field-ids
   "Set of original-table field-ids the sandbox actually returns. MBQL GTAPs' returned columns carry `:id` from the
   original table, so we take those ids directly. Native GTAPs' columns have only `:name` (no id), so bridge through
-  the original table's `:name → :id` mapping. The `:name` fallback is degenerate for tables with same-name columns —
-  those are unreachable through normal sync but we accept any matching id."
+  the original table's Fields, matched by `:name` or by `parent.child.leaf` name for nested Fields, the same way
+  [[project-only-columns-from-original-table]] matches them. The `:name` fallback is degenerate for tables with
+  same-name columns — those are unreachable through normal sync but we accept any matching id."
   [sandbox-query original-table-id]
   (let [sandbox-cols      (lib/returned-columns sandbox-query)
         direct-ids        (into #{} (keep :id) sandbox-cols)
@@ -358,39 +367,53 @@
                                 sandbox-cols)
         name-resolved-ids (when (seq unresolved-names)
                             (into #{}
-                                  (keep (fn [{col-name :name id :id}]
-                                          (when (and id (contains? unresolved-names col-name))
+                                  (keep (fn [{id :id :as table-col}]
+                                          (when (and id
+                                                     (or (contains? unresolved-names (:name table-col))
+                                                         (contains? unresolved-names
+                                                                    (lib.field.util/parent-qualified-name
+                                                                     sandbox-query table-col))))
                                             id)))
                                   (lib.metadata/fields sandbox-query original-table-id)))]
     (into direct-ids name-resolved-ids)))
 
-(defn- filter-stage-fields-to-sandbox
-  "When wrapping a sandbox subquery with a stage that carries a `:fields` clause from before the swap, drop any
-  field-id refs the sandbox no longer exposes (e.g., a native GTAP that omits a column). Field refs by string name
-  refer to the previous stage's output and are preserved. See #73339."
-  [stage sandbox-field-ids]
-  (m/update-existing stage :fields
-                     (fn [fields]
-                       (filterv (fn [field-ref]
-                                  (let [[tag _opts id-or-name] field-ref]
-                                    (or (not= tag :field)
-                                        (not (integer? id-or-name))
-                                        (contains? sandbox-field-ids id-or-name))))
-                                fields))))
+(defn- mark-join-stages-from-sandbox
+  "Mark the stages of the joins in `stage`, a stage of a Sandbox query, and of the joins in those, as `::from-sandbox?`.
+  The QP can add joins to a Sandbox stage later, e.g. for remaps; those stages are the user's and stay unmarked."
+  [stage]
+  (m/update-existing stage :joins (fn [joins]
+                                    (mapv (fn [join]
+                                            (update join :stages (fn [stages]
+                                                                   (mapv #(-> %
+                                                                              (assoc ::from-sandbox? true)
+                                                                              mark-join-stages-from-sandbox)
+                                                                         stages))))
+                                          joins))))
 
-(mu/defn- apply-sandbox-to-stage :- [:and
-                                     [:sequential {:min 1} ::lib.schema/stage]
-                                     ::lib.schema.util/unique-uuids]
-  "Apply a Sandbox to a `stage`, returning a vector of replacement stages."
+(mu/defn- projected-sandbox-query :- ::lib.schema/query
+  "The query of `sandbox`, returning only columns of its Table."
+  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
+   sandbox               :- ::sandbox]
+  (project-only-columns-from-original-table metadata-providerable
+                                            (sandbox->query metadata-providerable sandbox)
+                                            sandbox))
+
+(mu/defn- apply-sandbox-to-stage :- [:map
+                                     [:stages            [:and
+                                                          [:sequential {:min 1} ::lib.schema/stage]
+                                                          ::lib.schema.util/unique-uuids]]
+                                     [:exposed-field-ids [:sequential ::lib.schema.id/field]]]
+  "Apply a Sandbox to a `stage`. Returns the replacement `:stages`, and the sorted `:exposed-field-ids` of the sandboxed
+  Table that the Sandbox returns."
   [query                            :- ::lib.schema/query
    path                             :- ::lib.walk/path
    {:keys [source-table] :as stage} :- ::lib.schema/stage
    sandbox                          :- ::sandbox]
-  (let [sandbox-query      (sandbox->query query sandbox)
-        sandbox-query      (project-only-columns-from-original-table query sandbox-query sandbox)
+  (let [sandbox-query      (projected-sandbox-query query sandbox)
         new-source-stages  (mapv (fn [stage]
                                    (-> stage
                                        (assoc :query-permissions/sandboxed-table source-table)
+                                       mark-join-stages-from-sandbox
                                        lib/fresh-uuids))
                                  (:stages sandbox-query))
         ;; merge stage metadata in the last source stage if needed
@@ -414,18 +437,15 @@
                                 (empty? (->> (keys stage)
                                              (remove #{:source-table :fields})
                                              (remove qualified-keyword?))))
-        ;; #73339: an implicit-join sub-stage gets `:fields` populated by the post-implicit-joins
-        ;; `add-implicit-clauses` pass *from the original table's column set*, then we land here and swap
-        ;; `:source-table` for the sandbox subquery. Any field-id refs the sandbox doesn't expose (e.g., a column
-        ;; the native GTAP drops) would compile to `SELECT __mb_source.<dropped>` and fail at the DB. Filter them out.
+        ;; refs in the wrapper stage to columns the sandbox does not return (#73339) are dropped or refused by
+        ;; [[check-field-refs]], together with every other ref in the query
         wrapper-stage      (when-not skip-final-stage?
-                             (filter-stage-fields-to-sandbox
-                              (dissoc stage :source-table)
-                              (sandbox-exposed-field-ids sandbox-query source-table)))
+                             (dissoc stage :source-table))
         replacement-stages (cond-> new-source-stages
                              wrapper-stage (conj wrapper-stage))]
     (log/trace "Applied Sandbox: replaced stage with sandboxed stages")
-    replacement-stages))
+    {:stages            replacement-stages
+     :exposed-field-ids (sort (sandbox-exposed-field-ids sandbox-query source-table))}))
 
 (mr/def ::query-with-details
   "A query that has been through [[apply-sandboxing]]. Carries [[metabase.lib.schema/sandboxing.details]] under the
@@ -487,33 +507,309 @@
    table-id->sandbox :- [:map-of ::lib.schema.id/table ::sandbox]]
   ;; replace stages that have `:source-table` key and a matching entry in `table-id->sandbox`, but do not have
   ;; `::sandbox?` key
-  (-> (lib.walk/walk-stages
-       query
-       (fn [query path stage]
-         (when (and (= (:lib/type stage) :mbql.stage/mbql)
-                    (:source-table stage)
-                    (not (::sandbox? stage)))
-           (when-let [sandbox (get table-id->sandbox (:source-table stage))]
-             ;; add a `::sandbox?` key to each replacement stage that has `:source-table?` so when we do a second pass after
-             ;; adding JOINs they don't get processed again
-             (mapv (fn [stage]
-                     (cond-> stage
-                       (:source-table stage) (assoc ::sandbox? true)))
-                   (apply-sandbox-to-stage query path stage sandbox))))))
-      (attach-sandbox-details table-id->sandbox)))
+  (let [exposed-field-ids (volatile! {})]
+    (-> (lib.walk/walk-stages
+         query
+         (fn [query path stage]
+           (when (and (= (:lib/type stage) :mbql.stage/mbql)
+                      (:source-table stage)
+                      (not (::sandbox? stage)))
+             (when-let [sandbox (get table-id->sandbox (:source-table stage))]
+               (let [{:keys [stages], exposed :exposed-field-ids} (apply-sandbox-to-stage query path stage sandbox)]
+                 (vswap! exposed-field-ids assoc (:source-table stage) exposed)
+                 ;; add a `::sandbox?` key to each replacement stage that has `:source-table?` so when we do a second
+                 ;; pass after adding JOINs they don't get processed again
+                 (mapv (fn [stage]
+                         (cond-> stage
+                           (:source-table stage) (assoc ::sandbox? true)))
+                       stages))))))
+        ;; kept on the query for [[check-field-refs]] in this pass and in later ones
+        (cond-> (seq @exposed-field-ids) (update ::exposed-field-ids merge @exposed-field-ids))
+        (attach-sandbox-details table-id->sandbox))))
 
 (mu/defn- expected-cols :- [:sequential ::mbql.s/legacy-column-metadata]
   [query :- ::lib.schema/query]
   (mapv lib/lib-metadata-column->legacy-metadata-column
         (lib.metadata.result-metadata/returned-columns query)))
 
-(defn- sandboxed-query
+;;;; Field ref checks
+;;;
+;;; [[apply-sandboxes]] only swaps source Tables for Sandbox queries. Every other `:field` ref in the query still names
+;;; columns as if the original Tables were there. [[check-field-refs]] makes those refs agree with what the Sandboxes
+;;; return:
+;;;
+;;; * a ref to a column a Sandbox does not return, or one read through an implicit join on an FK a Sandbox does not
+;;;   return, is dropped from `:fields` (stage or join), the way a view would drop it, and refused anywhere else
+;;;   (filters, breakouts, aggregations, expressions, order-by, join conditions), since which rows come back would
+;;;   depend on the column's values. A `:fields` left empty is refused too: an empty `:fields` selects every column;
+;;;
+;;; * a ref that reads a sandboxed Table's column without going through its Sandbox (a Field ID of a Table that is not
+;;;   in the query, a join alias that names no join) is refused;
+;;;
+;;; * a name ref keeps the column it named before the rewrite. It never falls back to a same-named column of another
+;;;   Table.
+;;;
+;;; Refs to other Tables, e.g. columns reached through an implicit join out of the sandboxed Table, are kept. Only the
+;;; user's stages are checked: a Sandbox query, the stages of its joins included, was preprocessed as an admin.
+
+(mu/defn- stage-field-refs :- [:sequential [:tuple [:enum :fields :use] :mbql.clause/field]]
+  "`[kind field-ref]` for every `:field` ref in `stage`, including the conditions and `:fields` of its joins (which
+  are resolved in this stage). `kind` is `:fields` for refs that only select a column, `:use` otherwise."
+  [stage :- ::lib.schema/stage.mbql]
+  (letfn [(refs [kind x]
+            (map (fn [field-ref] [kind field-ref])
+                 (match/match-many x [:field (_opts :guard map?) _id-or-name] &match)))]
+    (concat
+     (refs :fields (:fields stage))
+     (mapcat #(refs :use (get stage %)) (remove #{:fields} lib.walk/stage-clause-keys))
+     (mapcat (fn [join]
+               (concat (refs :use (:conditions join))
+                       (when (sequential? (:fields join))
+                         (refs :fields (:fields join)))))
+             (:joins stage)))))
+
+(mu/defn- from-sandbox-stage? :- :boolean
+  "Whether `stage` came from a Sandbox query: one of its stages, or a stage of a join in it. A stage made from one of
+  these by a later pass of [[apply-sandboxing]] keeps the mark."
+  [stage :- ::lib.schema/stage]
+  (boolean (or (:query-permissions/sandboxed-table stage)
+               (::from-sandbox? stage))))
+
+(defn- walk-user-stages
+  "Like [[lib.walk/walk-stages]], but calls `(f stage path)` only for the MBQL stages of `query` that are not
+  [[from-sandbox-stage?]]."
+  [query f]
+  (lib.walk/walk-stages query
+                        (fn [_query path stage]
+                          (when (and (= (:lib/type stage) :mbql.stage/mbql)
+                                     (not (from-sandbox-stage? stage)))
+                            (f stage path)))))
+
+(mu/defn- user-field-refs :- [:sequential [:map
+                                           [:path      ::lib.walk/path]
+                                           [:kind      [:enum :fields :use]]
+                                           [:field-ref :mbql.clause/field]]]
+  "`{:path :kind :field-ref}` for each ref of [[stage-field-refs]] in the stages of `query` that did not come from a
+  Sandbox."
+  [query :- ::lib.schema/query]
+  (let [refs (volatile! [])]
+    (walk-user-stages query
+                      (fn [stage path]
+                        (vswap! refs into
+                                (map (fn [[kind field-ref]] {:path path, :kind kind, :field-ref field-ref}))
+                                (stage-field-refs stage))
+                        nil))
+    @refs))
+
+(mu/defn- query->exposed-field-ids :- [:map-of ::lib.schema.id/table [:set ::lib.schema.id/field]]
+  "Map of sandboxed Table ID => set of the IDs of its Fields that its Sandbox returns, for every Sandbox applied to
+  `query` so far. Every other Field of that Table, including inactive and sensitive ones, is hidden."
+  [query :- ::lib.schema/query]
+  (update-vals (::exposed-field-ids query) set))
+
+(mr/def ::ex-info
+  [:fn {:error/message "an ExceptionInfo"} #(instance? clojure.lang.ExceptionInfo %)])
+
+(mu/defn- resolve-field-ref :- [:map
+                                [:col   {:optional true} :map]
+                                [:error {:optional true} ::ex-info]]
+  "Resolve `field-ref` at the stage at `path` of `query`: `{:col col}`, or `{:error e}` if Lib cannot resolve it."
+  [query     :- ::lib.schema/query
+   path      :- ::lib.walk/path
+   field-ref :- :mbql.clause/field]
+  (try
+    {:col (lib.walk/apply-f-for-stage-at-path lib/metadata query path field-ref)}
+    (catch clojure.lang.ExceptionInfo e
+      (log/warnf e "Failed to resolve %s" (pr-str field-ref))
+      {:error e})))
+
+(mu/defn- name-ref-field-ids :- [:map-of :string ::lib.schema.id/field]
+  "Map of `:lib/uuid` => Field ID for every name ref in `query` (outside Sandbox stages) that resolves to a Field."
+  [query :- ::lib.schema/query]
+  (into {}
+        (keep (fn [{:keys [path], [_tag opts id-or-name :as field-ref] :field-ref}]
+                (when (string? id-or-name)
+                  (when-let [field-id (get-in (resolve-field-ref query path field-ref) [:col :id])]
+                    [(:lib/uuid opts) field-id]))))
+        (user-field-refs query)))
+
+(mu/defn- unreified-implicit-join-ref? :- :boolean
+  "Whether `field-ref` reads a column through an implicit join that the QP has not added yet. `add-implicit-joins` adds
+  that join to the ref's own stage, or reuses one that a previous stage already has; the second pass
+  of [[apply-sandboxing]] sandboxes it and checks the ref again, with its join alias."
+  [[_tag {:keys [source-field join-alias]} id-or-name] :- :mbql.clause/field]
+  (and (pos-int? source-field)
+       (nil? join-alias)
+       (pos-int? id-or-name)))
+
+(mu/defn- reads-around-sandbox? :- :boolean
+  "Whether `col`, resolved from `field-ref`, is read straight from its Table rather than from the Sandbox query or a
+  join that holds it: Lib could not resolve it from the query's sources and fell back to the Field's own metadata, or
+  the join alias in the ref names a join that does not hold the column."
+  [[_tag {ref-join-alias :join-alias} _id-or-name] :- :mbql.clause/field
+   col                                             :- [:maybe :map]]
+  (boolean
+   (or (nil? col)
+       (:metabase.lib.field.resolution/fallback-metadata? col)
+       (= (:lib/source col) :source/table-defaults)
+       (and ref-join-alias
+            (#{:source/joins :source/implicitly-joinable} (:lib/source col))
+            (not= ref-join-alias (:lib/join-alias col))))))
+
+(mr/def ::ref-info
+  [:map
+   [:path        ::lib.walk/path]
+   [:kind        [:enum :fields :use]]
+   [:field-ref   :mbql.clause/field]
+   [:field-id    {:optional true} [:maybe ::lib.schema.id/field]]
+   [:table-id    {:optional true} [:maybe ::lib.schema.id/table]]
+   [:fk-table-id {:optional true} [:maybe ::lib.schema.id/table]]])
+
+(mu/defn- ref-infos :- [:sequential ::ref-info]
+  "[[user-field-refs]] of `query`, each with the Field it names and that Field's Table, and the Table of the FK of an
+  implicit join. `name-ref->id` gives the Field of a name ref."
+  [query        :- ::lib.schema/query
+   name-ref->id :- [:map-of :string ::lib.schema.id/field]]
+  (let [table-id (fn [field-id] (some->> field-id (lib.metadata/field query) :table-id))]
+    (mapv (fn [{[_tag opts id-or-name] :field-ref :as ref-info}]
+            (let [field-id (if (pos-int? id-or-name)
+                             id-or-name
+                             (get name-ref->id (:lib/uuid opts)))]
+              (assoc ref-info
+                     :field-id    field-id
+                     :table-id    (table-id field-id)
+                     :fk-table-id (table-id (:source-field opts)))))
+          (user-field-refs query))))
+
+(mu/defn- implicitly-joined-exposed-field-ids :- [:map-of ::lib.schema.id/table [:set ::lib.schema.id/field]]
+  "[[query->exposed-field-ids]] for the Sandboxes not applied yet whose Tables `ref-infos` reach through an implicit
+  join. The second pass applies them; knowing their columns now lets a hidden column be dropped before the QP adds it
+  to the `:fields` of a stage that is not the user's."
+  [query             :- ::lib.schema/query
+   table-id->sandbox :- [:map-of ::lib.schema.id/table ::sandbox]
+   exposed           :- [:map-of ::lib.schema.id/table [:set ::lib.schema.id/field]]
+   ref-infos         :- [:sequential ::ref-info]]
+  (into {}
+        (comp (filter (comp unreified-implicit-join-ref? :field-ref))
+              (keep :table-id)
+              (distinct)
+              (remove exposed)
+              (keep (fn [table-id]
+                      (when-let [sandbox (get table-id->sandbox table-id)]
+                        (let [sandbox-query (projected-sandbox-query query sandbox)]
+                          [table-id (set (sandbox-exposed-field-ids sandbox-query table-id))])))))
+        ref-infos))
+
+(mr/def ::verdict
+  [:or
+   [:tuple [:enum :ok :drop :hidden]]
+   [:tuple [:= :unsandboxed] [:maybe ::ex-info]]])
+
+(mu/defn- field-ref-verdict :- ::verdict
+  "What to do with the ref of `ref-info`: `[:ok]`; `[:drop]` it from `:fields`; refuse it as `[:hidden]`, a column a
+  Sandbox does not return; or refuse it as `[:unsandboxed cause]`, a read of a sandboxed Table around its Sandbox.
+
+  `exposed` maps each sandboxed Table to the Fields its Sandbox returns, `implicit-exposed` does the same for the
+  Tables only an implicit join reaches yet, `sandboxed-tables` holds every Table with a Sandbox, and `resolve` takes
+  the ref info and returns [[resolve-field-ref]]."
+  [{:keys [exposed implicit-exposed sandboxed-tables resolve]}
+   {:keys [kind field-ref field-id table-id fk-table-id] :as ref-info} :- ::ref-info]
+  (let [[_tag {:keys [source-field]}] field-ref
+        implicit?                     (unreified-implicit-join-ref? field-ref)
+        hidden?                       (fn [exposed table-id field-id]
+                                        (when-let [ids (get exposed table-id)]
+                                          (not (contains? ids field-id))))]
+    (cond
+      (nil? field-id)
+      [:ok]
+
+      (or (hidden? exposed table-id field-id)
+          (and implicit? (hidden? implicit-exposed table-id field-id))
+          (and source-field (hidden? exposed fk-table-id source-field)))
+      [(if (= kind :fields) :drop :hidden)]
+
+      (or implicit? (not (contains? sandboxed-tables table-id)))
+      [:ok]
+
+      :else
+      (let [{:keys [col error]} (resolve ref-info)]
+        (if (or (reads-around-sandbox? field-ref col)
+                ;; a native Sandbox's columns can have no ID; then they match by name
+                (and (:id col) (not= field-id (:id col))))
+          [:unsandboxed error]
+          [:ok])))))
+
+(defn- hidden-column-error []
+  (ex-info (tru "Your query references a column you do not have permission to use.")
+           {:type               qp.error-type/missing-required-permissions
+            :permissions-error? true}))
+
+(defn- unsandboxed-ref-error [cause]
+  (ex-info (tru "Your query references a column of a sandboxed table that is not reached through its sandbox.")
+           {:type qp.error-type/invalid-query}
+           cause))
+
+(mu/defn- drop-field-refs :- ::lib.schema/query
+  "Remove the refs with a `:lib/uuid` in `uuids` from the stage and join `:fields` of every non-Sandbox stage. Throws
+  if that leaves a `:fields` empty, which would select every column."
+  [query :- ::lib.schema/query
+   uuids :- [:set :string]]
+  (letfn [(keep-ref? [[tag opts]]
+            (not (and (= tag :field)
+                      (contains? uuids (:lib/uuid opts)))))
+          (drop-refs [fields]
+            (or (not-empty (filterv keep-ref? fields))
+                (throw (hidden-column-error))))
+          (drop-in-join [join]
+            (cond-> join
+              (sequential? (:fields join)) (update :fields drop-refs)))]
+    (walk-user-stages query
+                      (fn [stage _path]
+                        (-> stage
+                            (m/update-existing :fields drop-refs)
+                            (m/update-existing :joins #(mapv drop-in-join %)))))))
+
+(mu/defn- check-field-refs :- [:map
+                               [:query   ::lib.schema/query]
+                               [:dropped [:set :string]]]
+  "Drop or refuse the refs in `query` (which has been through [[apply-sandboxes]]) that disagree with the applied
+  Sandboxes; see the comment above. Returns the new `:query` and the `:lib/uuid`s of the refs it `:dropped`.
+  `original-query` is `query` before [[apply-sandboxes]]: name refs are resolved there to learn which column they name,
+  matched by `:lib/uuid`, which the rewrite keeps."
+  [query             :- ::lib.schema/query
+   original-query    :- ::lib.schema/query
+   table-id->sandbox :- [:map-of ::lib.schema.id/table ::sandbox]]
+  (let [exposed   (query->exposed-field-ids query)
+        ;; resolving every name ref twice is only worth it once a Sandbox has been applied
+        ref-infos (ref-infos query (if (seq exposed) (name-ref-field-ids original-query) {}))
+        context   {:exposed          exposed
+                   :implicit-exposed (implicitly-joined-exposed-field-ids query table-id->sandbox exposed ref-infos)
+                   :sandboxed-tables (into (set (keys table-id->sandbox)) (keys exposed))
+                   :resolve          (fn [{:keys [path field-ref]}] (resolve-field-ref query path field-ref))}
+        dropped   (into #{}
+                        (keep (fn [ref-info]
+                                (let [[verdict cause] (field-ref-verdict context ref-info)]
+                                  (case verdict
+                                    :ok          nil
+                                    :drop        (get-in ref-info [:field-ref 1 :lib/uuid])
+                                    :hidden      (throw (hidden-column-error))
+                                    :unsandboxed (throw (unsandboxed-ref-error cause))))))
+                        ref-infos)]
+    {:query   (cond-> query
+                (seq dropped) (drop-field-refs dropped))
+     :dropped dropped}))
+
+(mu/defn- sandboxed-query :- ::query-with-details
   "Apply Sandboxes to `query` and return the updated version of `query`."
-  [original-query table-id->sandbox]
-  (let [sandboxed-query (apply-sandboxes original-query table-id->sandbox)]
+  [original-query    :- ::lib.schema/query
+   table-id->sandbox :- [:map-of ::lib.schema.id/table ::sandbox]]
+  (let [{sandboxed-query :query, :keys [dropped]} (-> (apply-sandboxes original-query table-id->sandbox)
+                                                      (check-field-refs original-query table-id->sandbox))]
     (if (= sandboxed-query original-query)
       original-query
-      (assoc sandboxed-query ::original-metadata (expected-cols original-query)))))
+      ;; computed without the dropped refs, so that no column that is returned takes a dropped column's metadata by name
+      (assoc sandboxed-query ::original-metadata (expected-cols (cond-> original-query
+                                                                  (seq dropped) (drop-field-refs dropped)))))))
 
 (mu/defn- apply-sandboxing* :- ::query-with-details
   [query :- ::lib.schema/query]
@@ -532,6 +828,47 @@
   :feature :none
   [query]
   (apply-sandboxing* query))
+
+;;;; Permission check
+
+(defn- sandbox-stage? [x]
+  (and (map? x) (some? (:query-permissions/sandboxed-table x))))
+
+(defn- source-table-stage? [x]
+  (and (map? x) (pos-int? (:source-table x))))
+
+(defn- unsandboxed-source-table-ids*
+  [x]
+  (into #{}
+        cat
+        (match/match-many x
+          (_ :guard sandbox-stage?)
+          []
+
+          (m :guard source-table-stage?)
+          (cons (:source-table m) (unsandboxed-source-table-ids* (dissoc m :source-table))))))
+
+(mu/defn- unsandboxed-source-table-ids :- [:set ::lib.schema.id/table]
+  "IDs of the Tables that `query` reads through a `:source-table` outside the stages that came from a Sandbox. Only the
+  query body is walked: keys like `:info` can hold copies of the query from before preprocessing. The permission check
+  takes any query shape, so a legacy query is read too."
+  [query :- [:map [:lib/type {:optional true} :keyword]]]
+  (unsandboxed-source-table-ids* (if (:lib/type query)
+                                   (:stages query)
+                                   (:query query))))
+
+(defenterprise check-sandboxes-applied
+  "Throw if the preprocessed `query` reads a Table with an enforced Sandbox through a stage that did not come from that
+  Sandbox, i.e. if [[apply-sandboxing]] did not replace it."
+  ;; `:feature :none` so that it still refuses when the `:sandboxes` feature is unavailable
+  :feature :none
+  [query]
+  (when (and *current-user-id* (not api/*is-superuser?*))
+    (when-let [table-ids (not-empty (unsandboxed-source-table-ids query))]
+      (when (seq (sandbox.api.util/enforced-sandboxes-for-tables table-ids))
+        (throw (ex-info (tru "You do not have permissions to run this query.")
+                        {:type               qp.error-type/missing-required-permissions
+                         :permissions-error? true}))))))
 
 ;;;; Post-processing
 

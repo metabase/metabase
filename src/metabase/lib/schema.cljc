@@ -96,6 +96,7 @@
    [:source-query/native-model? {:optional true} [:maybe :boolean]]
    [:query-permissions/sandboxed-table {:optional true} [:ref ::id/table]]
    [:metabase-enterprise.sandbox.query-processor.middleware.sandboxing/sandbox? {:optional true} :boolean]
+   [:metabase-enterprise.sandbox.query-processor.middleware.sandboxing/from-sandbox? {:optional true} :boolean]
    [:metabase.query-processor.middleware.add-remaps/remaps {:optional true} [:ref ::external-remappings]]
    [:metabase.query-processor.middleware.cumulative-aggregations/replaced-indexes {:optional true} [:set [:int {:min 0}]]]
    [:metabase.query-processor.middleware.add-implicit-joins/reused-join-aliases {:optional true} [:set [:ref ::join/alias]]]
@@ -594,6 +595,10 @@
   "Audit-log details for the sandboxes (row-level restrictions) applied to a query, keyed by the Table ID each one sandboxes. Stashed on the query by the enterprise sandboxing middleware and copied into the results metadata so the restrictions can be recorded in the QueryExecution log."
   [:map-of [:ref ::id/table] [:ref ::sandboxing.details.entry]])
 
+(mr/def ::sandboxing.exposed-field-ids
+  "For each Table whose sandbox has been applied to a query, the IDs of its Fields that the sandbox returns."
+  [:map-of [:ref ::id/table] [:sequential [:ref ::id/field]]])
+
 (mr/def ::query.snapshot
   "A whole copy of a query stashed on the query itself under one of the internal keys below: the same shape as
   [[::query]] minus the `:and`-level constraints, so validating the stashed copy does not re-run uniqueness checks
@@ -757,6 +762,9 @@
    [:metabase-enterprise.sandbox.query-processor.middleware.sandboxing/details
     {:optional true}
     [:ref ::sandboxing.details]]
+   [:metabase-enterprise.sandbox.query-processor.middleware.sandboxing/exposed-field-ids
+    {:optional true}
+    [:ref ::sandboxing.exposed-field-ids]]
    ;;
    ;; INFO
    ;;
