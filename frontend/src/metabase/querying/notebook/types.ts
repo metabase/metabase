@@ -52,6 +52,7 @@ export type NotebookDataPickerOptions = Pick<
   "shouldDisableItem"
 > & {
   getItemTooltip?: (item: OmniPickerItem) => string | undefined;
+  hasPersonalCollections?: boolean;
 };
 
 export interface NotebookStepProps {

@@ -2,6 +2,7 @@ import fetchMock from "fetch-mock";
 
 import { createMockMetadataFromState } from "__support__/metadata";
 import {
+  setupCollectionByIdEndpoint,
   setupNativeDatasetEndpoint,
   setupNativeQuerySnippetEndpoints,
   setupUpdateSettingEndpoint,
@@ -22,15 +23,26 @@ import {
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
-import type { Database } from "metabase-types/api";
-import { createMockCard } from "metabase-types/api/mocks";
+import type { Card, Collection, Database } from "metabase-types/api";
+import { createMockCard, createMockCollection } from "metabase-types/api/mocks";
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
 import { NotebookContainer } from "./NotebookContainer";
 
 // The notebook editor itself is out of scope here
 jest.mock("metabase/querying/notebook/components/Notebook", () => ({
-  Notebook: () => <div data-testid="notebook" />,
+  Notebook: ({
+    dataPickerOptions,
+  }: {
+    dataPickerOptions?: { hasPersonalCollections?: boolean };
+  }) => (
+    <div
+      data-testid="notebook"
+      data-has-personal-collections={String(
+        dataPickerOptions?.hasPersonalCollections,
+      )}
+    />
+  ),
 }));
 
 const CARD = createMockCard({
@@ -41,6 +53,8 @@ const CARD = createMockCard({
 
 interface SetupOpts {
   database: Database;
+  card?: Card;
+  collections?: Collection[];
   windowWidthPx?: number;
   sidebarWidth?: number | null;
 }
@@ -71,6 +85,8 @@ function mockWindowWidth(windowWidthPx: number) {
 
 const setup = ({
   database,
+  card = CARD,
+  collections = [],
   windowWidthPx = 1280,
   sidebarWidth = null,
 }: SetupOpts) => {
@@ -78,11 +94,12 @@ const setup = ({
   setupUpdateSettingEndpoint();
   setupNativeDatasetEndpoint();
   setupNativeQuerySnippetEndpoints();
-  setupCardDashboardsEndpoint(CARD.id, []);
+  setupCardDashboardsEndpoint(card.id, []);
+  setupCollectionByIdEndpoint({ collections });
 
   const state = createMockState({
     qb: createMockQueryBuilderState({
-      card: CARD,
+      card,
       uiControls: createMockQueryBuilderUIControlsState({
         queryBuilderMode: "notebook",
         // left open from a previous question
@@ -92,10 +109,10 @@ const setup = ({
     }),
     entities: createMockEntitiesState({
       databases: [database],
-      questions: [CARD],
+      questions: [card],
     }),
   });
-  const question = new Question(CARD, createMockMetadataFromState(state));
+  const question = new Question(card, createMockMetadataFromState(state));
 
   renderWithProviders(
     <NotebookContainer
@@ -183,6 +200,72 @@ describe("NotebookContainer", () => {
     expect(
       screen.getByTestId("notebook-native-preview-resize-handle"),
     ).toBeInTheDocument();
+  });
+
+  describe("data sources from personal collections", () => {
+    const DASHBOARD_ID = 10;
+    const REGULAR_COLLECTION = createMockCollection({
+      id: 2,
+      name: "Regular collection",
+      is_personal: false,
+    });
+    const PERSONAL_COLLECTION = createMockCollection({
+      id: 3,
+      name: "Test User's Personal Collection",
+      personal_owner_id: 1,
+      is_personal: true,
+    });
+
+    it.each([
+      {
+        title: "outside dashboards",
+        offers: "offers",
+        dashboardId: null,
+        collectionId: REGULAR_COLLECTION.id,
+        hasPersonalCollections: "true",
+      },
+      {
+        title: "of dashboard in personal collection",
+        offers: "offers",
+        dashboardId: DASHBOARD_ID,
+        collectionId: PERSONAL_COLLECTION.id,
+        hasPersonalCollections: "true",
+      },
+      {
+        title: "of dashboard in regular collection",
+        offers: "does not offer",
+        dashboardId: DASHBOARD_ID,
+        collectionId: REGULAR_COLLECTION.id,
+        hasPersonalCollections: "false",
+      },
+      {
+        title: "of dashboard in root collection",
+        offers: "does not offer",
+        dashboardId: DASHBOARD_ID,
+        collectionId: null,
+        hasPersonalCollections: "false",
+      },
+    ])(
+      "$offers personal collections in data pickers of question $title",
+      async ({ dashboardId, collectionId, hasPersonalCollections }) => {
+        setup({
+          database: createSampleDatabase(),
+          card: createMockCard({
+            ...CARD,
+            dashboard_id: dashboardId,
+            collection_id: collectionId,
+          }),
+          collections: [REGULAR_COLLECTION, PERSONAL_COLLECTION],
+        });
+
+        await waitFor(() =>
+          expect(screen.getByTestId("notebook")).toHaveAttribute(
+            "data-has-personal-collections",
+            hasPersonalCollections,
+          ),
+        );
+      },
+    );
   });
 
   describe("resizing the sidebar", () => {
