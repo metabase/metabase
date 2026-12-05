@@ -1,14 +1,16 @@
 (ns metabase-enterprise.http-actions.impl
   "Actions that send an HTTP request: of type `http_action`, whose request the action defines, and of type
-  `http_action_provider`, which configures a template that Metabase ships. The check every write of one runs, the
-  parameters computed from a definition, running one, and the secrets and env values they use."
+  `http_action_provider`, which configures a template that Metabase ships. The check every write of one runs and the
+  check of the providers of templates, the definition a template action resolves to, the parameters computed from a
+  definition, running one, whether one can run here, and the secrets and env values they use."
   (:require
    [clojure.string :as str]
    [malli.error :as me]
    [metabase-enterprise.http-actions.db :as http-actions.db]
+   [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase-enterprise.http-request.core :as http-request]
-   [metabase.actions.core :as actions :refer [check-enabled errors-summary]]
+   [metabase.actions.core :as actions :refer [check-enabled]]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.util :as u]
@@ -36,6 +38,44 @@
    "boolean"  :boolean/=
    "date"     :date/single
    "datetime" :date/single})
+
+(def ^:private max-string-length
+  "The most characters a string parameter without a `max_length` takes."
+  65536)
+
+(defn- parses? [^DateTimeFormatter formatter value]
+  (try
+    (.parse formatter ^String value)
+    true
+    (catch DateTimeParseException _
+      false)))
+
+(defn- value-error
+  "What is wrong with `value`, which isn't nil, as a value of the typed `parameter`, or nil."
+  [{param-type :type lower :min upper :max :keys [max_length values]} value]
+  (let [range-error #(cond
+                       (and lower (< value lower)) (tru "This value must be at least {0}." (str lower))
+                       (and upper (> value upper)) (tru "This value must be at most {0}." (str upper)))]
+    (case (u/qualified-name param-type)
+      "string"   (let [limit (or max_length max-string-length)]
+                   (cond
+                     (not (string? value))   (tru "This value must be a string.")
+                     (> (count value) limit) (tru "This value must be at most {0} characters long." (str limit))))
+      "integer"  (if (integer? value) (range-error) (tru "This value must be an integer."))
+      "number"   (if (number? value) (range-error) (tru "This value must be a number."))
+      "boolean"  (when-not (boolean? value) (tru "This value must be true or false."))
+      "date"     (when-not (and (string? value) (parses? DateTimeFormatter/ISO_LOCAL_DATE value))
+                   (tru "This value must be a date, as YYYY-MM-DD."))
+      "datetime" (when-not (and (string? value) (parses? DateTimeFormatter/ISO_DATE_TIME value))
+                   (tru "This value must be an ISO 8601 date and time."))
+      "enum"     (when-not (some #{value} values)
+                   (tru "This value must be one of {0}." (str/join ", " values))))))
+
+(defn- default-error
+  "What is wrong with the `default` of the typed `parameter`, as a value its own limits and values refuse, or nil."
+  [{:keys [default] :as parameter}]
+  (when (some? default)
+    (value-error parameter default)))
 
 (defn computed-parameters
   "The parameters of an Action with the `http_action` definition `http-action-map`, in the shape of the `:parameters` of
@@ -77,6 +117,11 @@
           (map (fn [error] [(path-key (into path (:in error))) (me/error-message error)]))
           (:errors explanation))))
 
+(defn- errors-summary
+  "`errors`, messages by key, as one line."
+  [errors]
+  (str/join "; " (for [[k message] (sort-by key errors)] (str (u/qualified-name k) ": " message))))
+
 (defn- undeclared-error
   "The error, by its key, of the placeholders of namespace `ns-name` that `used` names and `declared` doesn't, nil when
   there are none; `declared` is the list named `list-name` at `k`."
@@ -93,31 +138,49 @@
     (into #{} (map #(first (str/split % #"=" 2))) (str/split query-string #"&"))
     #{}))
 
+(defn- repeated
+  "The values that `values` holds more than once, sorted and joined, or nil."
+  [values]
+  (when-let [twice (seq (for [[v n] (frequencies values) :when (< 1 n)] v))]
+    (str/join ", " (sort twice))))
+
 (defn- http-action-errors
-  "The errors of `http-action`, an `http_action` definition that its schema accepts, by the key of their path."
-  [{:keys [parameters secrets env request]}]
-  (let [request-errors (http-request/request-template-errors request)
+  "The errors of `definition`, an `http_action` definition that its schema accepts, by the key of their path, `path`
+  leading to `definition`. `config` holds the slugs of the config entries of a template checked as an `http_action`,
+  which its `{{config.*}}` placeholders must name; nil for an `http_action`, which has none."
+  [path {:keys [parameters secrets env request]} config]
+  (let [k              #(path-key (into path %&))
+        request-errors (http-request/request-template-errors request)
         ;; nil when a template doesn't parse, which `request-errors` holds
         names          (try (http-request/template-names request) (catch ExceptionInfo _ nil))
         slugs          (map :slug parameters)
         both-in-query  (seq (filter (url-query-names (:url request)) (map u/qualified-name (keys (:query request)))))]
     (merge-with
      #(str %1 " " %2)
-     (update-keys request-errors #(path-key (into [:http_action :request] %)))
-     (when-let [repeated (seq (for [[slug n] (frequencies slugs) :when (< 1 n)] slug))]
-       {:http_action.parameters (tru "Each parameter needs its own slug: {0}." (str/join ", " (sort repeated)))})
+     (update-keys request-errors #(path-key (into (conj path :request) %)))
+     (when-let [twice (repeated slugs)]
+       {(k :parameters) (tru "Each parameter needs its own slug: {0}." twice)})
      (into {}
            (keep-indexed (fn [i parameter]
                            (when (and (:hidden parameter) (not (contains? parameter :default)))
-                             [(path-key [:http_action :parameters i]) (tru "A hidden parameter needs a default.")])))
+                             [(k :parameters i) (tru "A hidden parameter needs a default.")])))
            parameters)
-     (undeclared-error :http_action.parameters "params" (:params names) slugs "parameters")
-     (undeclared-error :http_action.secrets "secrets" (:secrets names) secrets "secrets")
-     (undeclared-error :http_action.env "env" (:env names) env "env")
-     (when (seq (:config names))
-       {:http_action.request (tru "Only a template uses {0} placeholders." "{{config.*}}")})
+     (into {}
+           (keep-indexed (fn [i parameter]
+                           (when-let [message (default-error parameter)]
+                             [(k :parameters i :default) message])))
+           parameters)
+     (undeclared-error (k :parameters) "params" (:params names) slugs "parameters")
+     (undeclared-error (k :secrets) "secrets" (:secrets names) secrets "secrets")
+     (undeclared-error (k :env) "env" (:env names) env "env")
+     (when-let [twice (repeated config)]
+       {(k :config) (tru "Each config entry needs its own slug: {0}." twice)})
+     (if config
+       (undeclared-error (k :config) "config" (:config names) config "config")
+       (when (seq (:config names))
+         {(k :request) (tru "Only a template uses {0} placeholders." "{{config.*}}")}))
      (when both-in-query
-       {:http_action.request.query (tru "The URL''s query string already has {0}." (str/join ", " (sort both-in-query)))}))))
+       {(k :request :query) (tru "The URL''s query string already has {0}." (str/join ", " (sort both-in-query)))}))))
 
 (defn- empty-column-errors
   "The errors of the columns that the HTTP action `action` has but leaves empty, by column."
@@ -131,25 +194,236 @@
            :parameter_mappings     computed
            :visualization_settings computed})))
 
+(defn- definition-errors
+  "The errors of `definition` as the definition of an `http_action`, by the key of their path, `path` leading to it."
+  [path definition]
+  (or (schema-errors ::http-actions.schema/http-action definition path)
+      (http-action-errors path definition nil)))
+
+;;; ------------------------------------------------- Templates ----------------------------------------------------
+
+(def ^:private limit-types
+  "The parameter types each limit an action may narrow applies to."
+  {:max_length #{"string"}
+   :min        #{"integer" "number"}
+   :max        #{"integer" "number"}
+   :values     #{"enum"}})
+
+(defn- loosening-messages
+  "What `override` does to the template's typed `parameter` besides narrowing it: a limit for another type, a limit it
+  loosens or values it adds, a required parameter made optional, a hidden one shown, or a parameter hidden without a
+  default."
+  [{param-type :type :as parameter}
+   {override-min :min override-max :max override-length :max_length override-values :values :as override}]
+  (let [param-type (u/qualified-name param-type)
+        merged     (merge parameter override)
+        length     (:max_length parameter max-string-length)]
+    (concat
+     (for [k     [:max_length :min :max :values]
+           :when (and (contains? override k) (not (contains? (limit-types k) param-type)))]
+       (tru "{0} doesn''t apply to a parameter of type {1}." (name k) param-type))
+     (remove nil?
+             [(when (and override-length (= "string" param-type) (> override-length length))
+                (tru "max_length can only lower the template''s {0}." (str length)))
+              (when (and override-min (contains? (limit-types :min) param-type) (:min parameter)
+                         (< override-min (:min parameter)))
+                (tru "min can only raise the template''s {0}." (str (:min parameter))))
+              (when (and override-max (contains? (limit-types :max) param-type) (:max parameter)
+                         (> override-max (:max parameter)))
+                (tru "max can only lower the template''s {0}." (str (:max parameter))))
+              (when (and override-values (= "enum" param-type)
+                         (not-every? (set (:values parameter)) override-values))
+                (tru "values can only keep some of the template''s: {0}." (str/join ", " (:values parameter))))
+              (when (and (:required parameter) (false? (:required override)))
+                (tru "The template requires this parameter."))
+              (when (and (:hidden parameter) (false? (:hidden override)))
+                (tru "The template hides this parameter, which fixes its value."))
+              (when (and (:hidden merged) (not (contains? merged :default)))
+                (tru "A hidden parameter needs a default."))]))))
+
+(defn- override-errors
+  "The errors of `overrides`, how a template action narrows the template's typed `parameters`, by slug, by the key of
+  their path: an override of no parameter, one that doesn't only narrow, a narrowed parameter its schema refuses, and
+  a default that the narrowed parameter's own limits or values refuse."
+  [parameters overrides]
+  (let [slug->parameter (into {} (map (juxt :slug identity)) parameters)]
+    (apply merge
+           (for [[slug override] overrides
+                 :let            [path [:http_action_provider :parameters slug]]]
+             (if-let [parameter (slug->parameter slug)]
+               (let [merged (merge parameter override)]
+                 (if-let [messages (seq (loosening-messages parameter override))]
+                   {(path-key path) (str/join " " messages)}
+                   (or (schema-errors ::http-actions.schema/http-action.parameter merged path)
+                       (some->> (default-error merged) (hash-map (path-key (conj path :default)))))))
+               {(path-key path) (tru "The template has no parameter {0}." slug)})))))
+
+(defn- config-value-message
+  "What is wrong with `value`, nil meaning none, as the value of the template's config `entry`, or nil: missing though
+  required, holding more than text and `{{env.*}}` placeholders, holding placeholders in an entry that isn't a string,
+  or refused as a value of the entry's type."
+  [{:keys [required] entry-type :type :as entry} value]
+  (if (nil? value)
+    (when required
+      (tru "This config entry needs a value."))
+    (or (http-request/config-value-error value)
+        (if (and (string? value) (str/includes? value "{{"))
+          (when-not (= "string" (u/qualified-name entry-type))
+            (tru "Only a string config entry can hold {0} placeholders." "{{env.*}}"))
+          (value-error entry value)))))
+
+(defn- config-errors
+  "The errors of `config`, a template action's config values by slug, against `entries`, the template's config, by the
+  key of their path: a value of no entry, and what [[config-value-message]] finds in the value of each entry or its
+  default."
+  [entries config]
+  (let [slugs (into #{} (map :slug) entries)]
+    (apply merge
+           (concat
+            (for [slug  (keys config)
+                  :when (not (contains? slugs slug))]
+              {(path-key [:http_action_provider :config slug]) (tru "The template has no config entry {0}." slug)})
+            (for [{:keys [slug] :as entry} entries
+                  :let  [message (config-value-message entry (get config slug (:default entry)))]
+                  :when message]
+              {(path-key [:http_action_provider :config slug]) message})))))
+
+(defn- binding-errors
+  "The errors of `bindings`, slot names to the names they read instead, at `k` of a template action, naming a slot
+  that none of `slots`, the provider's, has, with `message`, a function of the slot name."
+  [k slots bindings message]
+  (let [slot-names (into #{} (map :slot) slots)]
+    (into {}
+          (keep (fn [slot]
+                  (when-not (contains? slot-names slot)
+                    [(path-key [:http_action_provider k slot]) (message slot)])))
+          (keys bindings))))
+
+(defn- stringify-keys
+  "`m` with its keys, keywords as JSON decodes them, as strings."
+  [m]
+  (update-keys m u/qualified-name))
+
+(defn- template-errors
+  "The errors of `definition`, a template action's, against `provider` and its `template`, by the key of their path:
+  what [[override-errors]], [[config-errors]] and [[binding-errors]] find."
+  [{:keys [parameters config secrets env]} provider template]
+  (merge
+   (override-errors (:parameters template) (stringify-keys parameters))
+   (config-errors (:config template) (stringify-keys config))
+   (binding-errors :secrets (:secrets provider) (stringify-keys secrets)
+                   #(tru "The provider has no secret slot {0}." %))
+   (binding-errors :env (:env provider) (stringify-keys env)
+                   #(tru "The provider has no env slot {0}." %))))
+
+(defn- slot-names
+  "The name each of `slots`, a provider's secret or env slots, reads, by slot: the one `bindings` binds it to, else
+  its own."
+  [slots bindings]
+  (let [bindings (stringify-keys bindings)]
+    (into {} (map (fn [{:keys [slot]}] [slot (get bindings slot slot)])) slots)))
+
+(defn- resolve-template
+  "What the template action whose definition is `definition` resolves to with `provider` and its `template`, which
+  [[template-errors]] finds nothing wrong in: `{:definition :env-defaults}`. `:definition` is an `http_action`
+  definition: the template's request with the config values filled in and the slots renamed to the names they read,
+  the action's timeout and identity, else the template's, in it; the template's parameters narrowed by the action;
+  the template's response; and the secrets and env values the request names. `:env-defaults` holds the default of
+  each env slot that has one and that the request reads, by the name it reads.
+
+  Throws what [[http-request/fill-config]] throws."
+  [definition {secret-slots :secrets env-slots :env} template]
+  (let [overrides (stringify-keys (:parameters definition))
+        config    (merge (into {}
+                               (keep (fn [{:keys [slug default]}] (when (some? default) [slug default])))
+                               (:config template))
+                         (stringify-keys (:config definition)))
+        env-names (slot-names env-slots (:env definition))
+        own-value (fn [k] (if (some? (get definition k)) (get definition k) (get template k)))
+        request   (cond-> (http-request/fill-config (:request template)
+                                                    config
+                                                    {:secrets (slot-names secret-slots (:secrets definition))
+                                                     :env     env-names})
+                    (some? (own-value :timeout_ms))    (assoc :timeout_ms (own-value :timeout_ms))
+                    (some? (own-value :sign_identity)) (assoc :sign_identity (own-value :sign_identity)))
+        names     (http-request/template-names request)]
+    {:definition   {:parameters (mapv #(merge % (get overrides (:slug %))) (:parameters template))
+                    :secrets    (vec (sort (:secrets names)))
+                    :env        (vec (sort (:env names)))
+                    :request    request
+                    :response   (:response template)}
+     :env-defaults (into {}
+                         (keep (fn [{:keys [slot default]}]
+                                 (let [env-name (env-names slot)]
+                                   (when (and default (contains? (:env names) env-name))
+                                     [env-name default]))))
+                         env-slots)}))
+
+(defn- resolution
+  "What the HTTP action `action` resolves to: `{:definition :env-defaults}`, as [[resolve-template]] says, for an
+  `http_action` its own definition and no defaults; `{:invalid-definition errors}`, by the key of their path, for an
+  `http_action` whose definition [[validate!]] would refuse, which an import without the data apps feature stores
+  unchecked; `{:unknown-template template-ref}` for a template action whose template is unknown; or
+  `{:errors errors}`, by the key of their path, for one whose definition doesn't narrow its template or doesn't resolve
+  to a definition an `http_action` may have."
+  [{definition :http_action_provider :as action}]
+  (if (= :http_action (keyword (:type action)))
+    (if-let [errors (not-empty (definition-errors [:http_action] (:http_action action)))]
+      {:invalid-definition errors}
+      {:definition (:http_action action) :env-defaults {}})
+    (let [template-ref (:template definition)
+          template     (when (string? template-ref) (providers/template template-ref))]
+      (if-not template
+        {:unknown-template template-ref}
+        (let [provider (providers/provider (first (str/split template-ref #"/")))]
+          (if-let [errors (not-empty (template-errors definition provider template))]
+            {:errors errors}
+            (try
+              (let [resolved (resolve-template definition provider template)]
+                (if-let [errors (not-empty (definition-errors [:http_action_provider] (:definition resolved)))]
+                  {:errors errors}
+                  resolved))
+              (catch ExceptionInfo e
+                {:errors {:http_action_provider.config (ex-message e)}}))))))))
+
+(defn- unknown-template-message [template-ref]
+  (tru "The template {0} is unknown." template-ref))
+
+(defn- invalid-definition-message [errors]
+  (tru "The definition of this HTTP action is invalid: {0}" (errors-summary errors)))
+
+(defn- unresolved-message [errors]
+  (tru "The template action doesn''t resolve to a valid definition: {0}" (errors-summary errors)))
+
 (defn- action-errors
-  "The errors of the HTTP action `action`, by the key of their path."
-  [action]
-  (let [action-type        (keyword (:type action))
-        [own-key own-schema] (if (= :http_action action-type)
-                               [:http_action ::http-actions.schema/http-action]
-                               [:http_action_provider ::http-actions.schema/http-action-provider])
-        other-key          (if (= :http_action own-key) :http_action_provider :http_action)
-        definition         (get action own-key)]
+  "The errors of the HTTP action `action`, by the key of their path. An unknown template is one only when `import?`
+  is false."
+  [action import?]
+  (let [action-type (keyword (:type action))
+        own-key     (if (= :http_action action-type) :http_action :http_action_provider)
+        other-key   (if (= :http_action own-key) :http_action_provider :http_action)
+        definition  (get action own-key)]
     (merge
      (schema-errors ::http-actions.schema/http-action.identifier (:name action) [:name])
      (empty-column-errors action)
      (when (some? (get action other-key))
        {other-key (tru "An action of type {0} has no {1}." (name action-type) (name other-key))})
-     (if (nil? definition)
+     (cond
+       (nil? definition)
        {own-key (tru "An action of type {0} needs its {1}." (name action-type) (name own-key))}
-       (or (schema-errors own-schema definition [own-key])
-           (when (= :http_action own-key)
-             (http-action-errors definition)))))))
+
+       (= :http_action own-key)
+       (definition-errors [:http_action] definition)
+
+       :else
+       (or (schema-errors ::http-actions.schema/http-action-provider definition [own-key])
+           (let [{:keys [errors] :as resolved} (resolution action)]
+             (cond
+               errors
+               errors
+
+               (and (contains? resolved :unknown-template) (not import?))
+               {:http_action_provider.template (unknown-template-message (:unknown-template resolved))})))))))
 
 (defn- invalid-action
   "A 400 with `errors`, the messages by the key of their path, and `message`."
@@ -167,11 +441,16 @@
     a default for each hidden parameter, no `{{config.*}}` placeholder, and no query name that its URL's query string
     has too
   - its request is one [[metabase-enterprise.http-request.core/request-template-errors]] finds nothing wrong in
+  - a template action whose template is known only narrows the template's parameters (limits only tighten, enum
+    values only shrink, a required parameter stays required, a hidden one has a default), gives a value to each
+    required config entry and only literals and `{{env.*}}` placeholders in config values, binds only the provider's
+    slots, and resolves to a definition an `http_action` may have
 
-  The name being unique, and a template action's template existing and its parameters only narrowing the template's,
-  need other rows or the templates, so it doesn't check them."
-  [action]
-  (when-let [errors (not-empty (action-errors action))]
+  A template action whose template is unknown is refused unless `import?`, which only an import passes, as the file
+  may come from a newer Metabase: its [[status]] then says it is broken. The name being unique needs other rows, so
+  it doesn't check that."
+  [action import?]
+  (when-let [errors (not-empty (action-errors action import?))]
     (throw (invalid-action (tru "The HTTP action {0} is invalid: {1}" (pr-str (:name action)) (errors-summary errors))
                            errors))))
 
@@ -179,8 +458,35 @@
   "Throws what [[validate!]] throws for `draft`, an HTTP action that isn't saved, but for its name, which a draft
   needn't have."
   [draft]
-  (when-let [errors (not-empty (dissoc (action-errors draft) :name))]
+  (when-let [errors (not-empty (dissoc (action-errors draft false) :name))]
     (throw (invalid-action (tru "The HTTP action is invalid: {0}" (errors-summary errors)) errors))))
+
+(defn provider-errors
+  "The errors of `provider`, a provider of templates, by the key of their path, or nil: what its schema refuses, a slot
+  name or template id it repeats, and in each template what [[validate!]] refuses in an `http_action` with the
+  template's parameters and request that declares the provider's slots, `{{config.*}}` placeholders naming the
+  template's config entries instead of being refused. An undeclared `{{secrets.*}}` or `{{env.*}}` placeholder is keyed
+  by the template, as `templates[0].secrets`."
+  [{:keys [secrets env templates] :as provider}]
+  (or (schema-errors ::http-actions.schema/provider provider [])
+      (let [secret-slots (map :slot secrets)
+            env-slots    (map :slot env)]
+        (not-empty
+         (apply merge
+                (when-let [twice (repeated secret-slots)]
+                  {:secrets (tru "Each secret slot needs its own name: {0}." twice)})
+                (when-let [twice (repeated env-slots)]
+                  {:env (tru "Each env slot needs its own name: {0}." twice)})
+                (when-let [twice (repeated (map :id templates))]
+                  {:templates (tru "Each template needs its own id: {0}." twice)})
+                (map-indexed (fn [i {:keys [parameters request config]}]
+                               (http-action-errors [:templates i]
+                                                   {:parameters parameters
+                                                    :secrets    secret-slots
+                                                    :env        env-slots
+                                                    :request    request}
+                                                   (mapv :slug config)))
+                             templates))))))
 
 ;;; -------------------------------------------------- Execution ---------------------------------------------------
 
@@ -195,10 +501,6 @@
     (str (UUID/nameUUIDFromBytes (.getBytes (str user-id ":" client) StandardCharsets/UTF_8)))))
 
 (def ^:private default-timeout-ms 10000)
-
-(def ^:private max-string-length
-  "The most characters a string parameter without a `max_length` takes."
-  65536)
 
 (defn- not-allowed []
   (ex-info (tru "This action can''t be run here.") {:status-code 403 :error-code "not-allowed"}))
@@ -215,48 +517,31 @@
                    false))
     (throw (not-allowed))))
 
-(defn resolve-definition
-  "The effective `http_action` definition of the HTTP `action`, which both running it and a data app's schema read.
-  Throws a 400 `not-configured` for a template action, whose template is unknown, and for a definition that
-  [[validate!]] would refuse, which an import without the data apps feature stores unchecked."
+(defn- resolve!
+  "The [[resolution]] of the HTTP `action`, `{:definition :env-defaults}`. Throws a 400 `not-configured` for an
+  `http_action` whose definition is invalid, which an import without the data apps feature stores unchecked, and for a
+  template action whose template is unknown or doesn't resolve."
   [action]
-  (if (= :http_action (keyword (:type action)))
-    (let [http-action (:http_action action)]
-      (when-let [errors (not-empty (or (schema-errors ::http-actions.schema/http-action http-action [:http_action])
-                                       (http-action-errors http-action)))]
-        (throw (ex-info (tru "The definition of this HTTP action is invalid: {0}" (errors-summary errors))
-                        {:status-code 400 :error-code "not-configured"})))
-      http-action)
-    (throw (ex-info (tru "The template {0} is unknown." (get-in action [:http_action_provider :template]))
-                    {:status-code 400 :error-code "not-configured"}))))
+  (let [{:keys [invalid-definition unknown-template errors] :as resolved} (resolution action)]
+    (cond
+      invalid-definition
+      (throw (ex-info (invalid-definition-message invalid-definition) {:status-code 400 :error-code "not-configured"}))
 
-(defn- parses? [^DateTimeFormatter formatter value]
-  (try
-    (.parse formatter ^String value)
-    true
-    (catch DateTimeParseException _
-      false)))
+      (contains? resolved :unknown-template)
+      (throw (ex-info (unknown-template-message unknown-template) {:status-code 400 :error-code "not-configured"}))
 
-(defn- value-error
-  "What is wrong with `value`, which isn't nil, as a value of the typed `parameter`, or nil."
-  [{param-type :type lower :min upper :max :keys [max_length values]} value]
-  (let [range-error #(cond
-                       (and lower (< value lower)) (tru "This value must be at least {0}." (str lower))
-                       (and upper (> value upper)) (tru "This value must be at most {0}." (str upper)))]
-    (case (u/qualified-name param-type)
-      "string"   (let [limit (or max_length max-string-length)]
-                   (cond
-                     (not (string? value))   (tru "This value must be a string.")
-                     (> (count value) limit) (tru "This value must be at most {0} characters long." (str limit))))
-      "integer"  (if (integer? value) (range-error) (tru "This value must be an integer."))
-      "number"   (if (number? value) (range-error) (tru "This value must be a number."))
-      "boolean"  (when-not (boolean? value) (tru "This value must be true or false."))
-      "date"     (when-not (and (string? value) (parses? DateTimeFormatter/ISO_LOCAL_DATE value))
-                   (tru "This value must be a date, as YYYY-MM-DD."))
-      "datetime" (when-not (and (string? value) (parses? DateTimeFormatter/ISO_DATE_TIME value))
-                   (tru "This value must be an ISO 8601 date and time."))
-      "enum"     (when-not (some #{value} values)
-                   (tru "This value must be one of {0}." (str/join ", " values))))))
+      errors
+      (throw (ex-info (unresolved-message errors) {:status-code 400 :error-code "not-configured"}))
+
+      :else
+      resolved)))
+
+(defn resolve-definition
+  "The effective `http_action` definition of the HTTP `action`, which running it, testing it and a data app's schema
+  read: an `http_action`'s own, or the one a template action's template resolves to. Throws a 400 `not-configured` for
+  a template action whose template is unknown or doesn't resolve to a valid definition."
+  [action]
+  (:definition (resolve! action)))
 
 (defn- parameter-error
   "What is wrong with `value`, nil meaning none, as the value of `parameter`, or nil. `path-slugs` are the slugs of the
@@ -363,7 +648,8 @@
   (check-enabled)
   (check-grant opts)
   (try
-    (let [{:keys [parameters request response]} (resolve-definition action)
+    (let [{{:keys [parameters request response]} :definition
+           :keys                                  [env-defaults]} (resolve! action)
           values     (parameter-values parameters request request-parameters)
           user       (current-user)
           id         (request-id (:id user) (when (= :data-app http-grant) client-request-id))
@@ -371,7 +657,7 @@
           secrets    (http-request/secret-values (:secrets names))
           ctx        {:params  values
                       :user    (update-keys user u/qualified-name)
-                      :env     (http-request/env-values (:env names))
+                      :env     (merge env-defaults (http-request/env-values (:env names)))
                       :secrets (update-vals secrets :value)
                       :request {"id" id}
                       :app     {"slug" (:slug data-app) "entity_id" (:entity_id data-app)}
@@ -462,15 +748,83 @@
                       (throw e))))]
     (traced-run @trace outcome)))
 
+(defn action-parameters
+  "The parameters of the HTTP `action`, computed as [[computed-parameters]] does from the definition it resolves to;
+  none for a template action that doesn't resolve."
+  [action]
+  (computed-parameters (:definition (resolution action))))
+
+;;; --------------------------------------------------- Status -----------------------------------------------------
+
+(defn- resolution-status
+  "The status of an HTTP action whose [[resolution]] is `resolved`, as [[status]] says, `set-names` being those of the
+  names it uses that are set, as [[http-request/set-names]] answers, and `identity-errors` a delay of
+  [[http-request/identity-setup-errors]]."
+  [{:keys [definition env-defaults errors invalid-definition] :as resolved} set-names identity-errors]
+  (cond
+    invalid-definition
+    {:status :broken :reasons [(invalid-definition-message invalid-definition)]}
+
+    (contains? resolved :unknown-template)
+    {:status :broken :reasons [(unknown-template-message (:unknown-template resolved))]}
+
+    errors
+    {:status :broken :reasons [(unresolved-message errors)]}
+
+    :else
+    (let [unset-secrets (remove (:secrets set-names) (:secrets definition))
+          unset-env     (remove #(or (contains? env-defaults %) (contains? (:env set-names) %)) (:env definition))
+          reasons       (cond-> []
+                          (seq unset-secrets)
+                          (conj (tru "These secrets aren''t set: {0}." (str/join ", " unset-secrets)))
+
+                          (seq unset-env)
+                          (conj (tru "These env values aren''t set: {0}." (str/join ", " unset-env)))
+
+                          (get-in definition [:request :sign_identity])
+                          (into @identity-errors))]
+      {:status (if (seq reasons) :needs-setup :ok) :reasons reasons})))
+
+(mu/defn statuses :- [:sequential ::actions.schema/http-action.status]
+  "The [[status]] of each of the HTTP `actions`, in order. It reads which of the names they use are set once for all of
+  them, so a list of actions runs as many statements as one."
+  [actions :- [:sequential :map]]
+  (let [resolved  (mapv resolution actions)
+        used      (fn [k] (into #{} (mapcat (comp k :definition)) resolved))
+        set-names (http-request/set-names {:secrets (used :secrets) :env (used :env)})
+        identity  (delay (http-request/identity-setup-errors))]
+    (mapv #(resolution-status % set-names identity) resolved)))
+
+(mu/defn status :- ::actions.schema/http-action.status
+  "Whether the HTTP `action` can run on this instance, `{:status :reasons}`:
+
+  - `:broken` when it is a template action whose template is unknown, as one written by a newer Metabase, or that
+    doesn't resolve to a valid definition, or an `http_action` whose definition [[validate!]] would refuse, as one that
+    an import without the data apps feature stored unchecked
+  - `:needs-setup` when a secret or env value its definition names isn't set, an env slot with a default counting as
+    set, or when it signs the user's identity and [[http-request/identity-setup-errors]] says what keeps the instance
+    from it
+  - `:ok` otherwise
+
+  `:reasons` say what is wrong, one for each kind of problem, and are empty when it is ok."
+  [action :- :map]
+  (first (statuses [action])))
+
+(defn with-statuses
+  "`actions` with the [[status]] of each HTTP action among them as its `:status`, read as [[statuses]] reads them."
+  [actions]
+  (let [http-actions (filter actions/http-type? actions)
+        id->status   (zipmap (map :id http-actions) (statuses http-actions))]
+    (mapv #(cond-> % (actions/http-type? %) (assoc :status (id->status (:id %)))) actions)))
+
 ;;; --------------------------------------------------- Usages -----------------------------------------------------
 
 (defn- used-names
-  "The names of the secrets and env values the HTTP action `action` uses, as `{:secrets names :env names}`: those an
-  `http_action` declares, or those a template action binds its slots to. A template's slots read the names they have
-  unless an action binds them, which resolving the template tells."
-  [{:keys [http_action http_action_provider] :as action}]
-  (if (= :http_action (keyword (:type action)))
-    {:secrets (:secrets http_action) :env (:env http_action)}
+  "The names of the secrets and env values the HTTP action `action` uses, as `{:secrets names :env names}`: those the
+  definition it resolves to declares, or for a template action that doesn't resolve, those it binds slots to."
+  [{:keys [http_action_provider] :as action}]
+  (if-let [definition (:definition (resolution action))]
+    (select-keys definition [:secrets :env])
     {:secrets (vals (:secrets http_action_provider)) :env (vals (:env http_action_provider))}))
 
 (defmethod http-request/usages :actions

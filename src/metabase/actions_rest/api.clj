@@ -25,7 +25,7 @@
 (api.macros/defendpoint :get "/" :- [:sequential ::actions.schema/action]
   "Returns the actions the current user can read, unarchived unless `?archived=true`. Pass optional
   `?model-id=<model-id>` to limit to the actions of a particular model, and optional `?type=<type>` to limit to actions
-  of that type. HTTP actions are listed only by their type, and never to a data app."
+  of that type. HTTP actions are listed only by their type, each with its `status`, and never to a data app."
   {:scope api-scope/data-app}
   [_route-params
    {:keys [model-id archived]
@@ -46,7 +46,7 @@
                         (nil? action-type) (assoc :excluded-types (vec actions.schema/http-types)))))
         actions    (when (seq action-ids)
                      (actions/select-actions-for-ids action-ids))]
-    (t2/hydrate (mi/readable actions) :creator :can_write)))
+    (actions/with-statuses (t2/hydrate (mi/readable actions) :creator :can_write))))
 
 (api.macros/defendpoint :get "/public" :- [:sequential ::actions.schema/action]
   "Fetch a list of Actions with public UUIDs. These actions are publicly-accessible *if* public sharing is enabled."
@@ -56,8 +56,8 @@
   (actions-rest.db/public-actions))
 
 (api.macros/defendpoint :get "/:action-id" :- ::actions.schema/action
-  "Fetch an Action. A data app never reads an HTTP action, whose definition names the hosts, secrets and env values it
-  uses."
+  "Fetch an Action. An HTTP action, which only superusers read, comes with its `status`. A data app never reads one,
+  whose definition names the hosts, secrets and env values it uses."
   {:scope api-scope/data-app}
   [{:keys [action-id]} :- [:map {:closed true}
                            [:action-id ms/PositiveInt]]
@@ -71,7 +71,9 @@
       (when (data-apps/data-app-request? request)
         (api/throw-403))
       (actions/check-enabled))
-    action))
+    (if (actions/http-type? action)
+      (first (actions/with-statuses [action]))
+      action)))
 
 (api.macros/defendpoint :delete "/:action-id" :- ::api/generic-204-no-content
   "Delete an Action."

@@ -27,6 +27,12 @@
   "The origins a secret may be sent to, at least one."
   [:sequential {:min 1} ::origin])
 
+(mr/def ::root-url
+  "The root of an API, which a template appends `/<path>` to: an [[::origin]] and an optional path, with no empty
+  segment, no trailing `/`, and no query or fragment."
+  [:re {:error/message "must be scheme://host[:port][/path], with scheme http or https, no trailing slash and no query"}
+   #"(?i)\Ahttps?://[^/\s:?#@]+(?::\d{1,5})?(?:/[^/\s?#]+)*\z"])
+
 (mr/def ::secret.update
   "An HttpRequestSecret by its `id` with the columns to change, each optional."
   [:map {:closed true}

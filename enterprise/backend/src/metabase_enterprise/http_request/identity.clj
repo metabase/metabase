@@ -29,6 +29,13 @@
 (defn- not-configured [message]
   (ex-info message {:status-code 400 :error-code "not-configured"}))
 
+(defn- no-jwt-message []
+  (tru "Sending the user''s identity requires JWT authentication, which this instance doesn''t have."))
+
+(defn- shared-secret-error []
+  (when (str/blank? (sso-settings/jwt-shared-secret))
+    (tru "Sending the user''s identity requires the JWT shared secret, which isn''t set.")))
+
 (defn- check-origin
   "Throws a 400 `not-configured` unless `request-origin` is among `http-request-identity-allowed-origins`."
   [request-origin]
@@ -87,15 +94,27 @@
   isn't among `http-request-identity-allowed-origins`."
   [{:keys [user url] :as identity-request} :- ::http-request.schema/identity-request]
   (when-not (premium-features/has-feature? :sso-jwt)
-    (throw (not-configured
-            (tru "Sending the user''s identity requires JWT authentication, which this instance doesn''t have."))))
-  (let [secret         (sso-settings/jwt-shared-secret)
-        request-origin (send/origin url)]
-    (when (str/blank? secret)
-      (throw (not-configured (tru "Sending the user''s identity requires the JWT shared secret, which isn''t set."))))
+    (throw (not-configured (no-jwt-message))))
+  (let [request-origin (send/origin url)]
+    (when-let [error (shared-secret-error)]
+      (throw (not-configured error)))
     (check-origin request-origin)
     ;; string keys throughout, and the request's claims last, so an attribute setting named like one of them (`aud`)
     ;; is replaced rather than sent twice
     (jwt/sign (merge (user-claims user) (request-claims identity-request request-origin (buddy-util/now)))
-              secret
+              (sso-settings/jwt-shared-secret)
               {:alg :hs256})))
+
+(mu/defn identity-setup-errors :- [:sequential :string]
+  "What keeps this instance from signing a user's identity for any request, as [[sign-identity]] would say it: no JWT
+  authentication, no JWT shared secret, or no origin allowed to receive identity. Empty when nothing does; whether a
+  request's own origin is allowed is for [[sign-identity]] to check."
+  []
+  (if-not (premium-features/has-feature? :sso-jwt)
+    [(no-jwt-message)]
+    (into []
+          (remove nil?)
+          [(shared-secret-error)
+           (when (empty? (http-request.settings/http-request-identity-allowed-origins))
+             (tru "No origin is allowed to receive the user''s identity: add one to {0}."
+                  "http-request-identity-allowed-origins"))])))

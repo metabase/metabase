@@ -5,14 +5,14 @@
    [metabase-enterprise.http-actions.api :as http-actions.api]
    [metabase-enterprise.http-actions.impl :as http-actions.impl]
    [metabase-enterprise.http-actions.test-util
-    :refer [app-grant approved create! do-with-http-action! execute! json-response request-discount thrown]]
+    :refer [app-grant approved create! do-with-http-action! execute! import-unchecked! json-response request-discount
+                   thrown]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.actions.core :as actions]
    [metabase.data-apps.core :as data-apps]
    [metabase.global-system.mutable-component :as mc]
    [metabase.request.core :as request]
-   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -188,8 +188,8 @@
        (doseq [[desc hidden admin-message]
                [["a default that breaks its own limits"
                  {:slug "source" :type "string" :hidden true :default "metabase" :max_length 3}
-                 #".*source.*"]
-                ;; the definition check finds it, as it would have refused to save it
+                 #".*http_action\.parameters\[4\]\.default.*"]
+                ;; the definition check finds both, as it would have refused to save them
                 ["a required one without a default"
                  {:slug "source" :type "string" :hidden true :required true}
                  #".*http_action\.parameters\[4\].*"]]]
@@ -448,29 +448,12 @@
                  (thrown #(execute! :crowberto action {"deal_id" 5 "discount_pct" 10} app-grant))))))
      (is (empty? @requests)))))
 
-(deftest template-action-not-configured-test
-  (testing "a template action's template isn't resolved yet, so it is not configured"
-    (mt/with-premium-features #{:data-apps}
-      (mt/with-model-cleanup [:model/Action]
-        (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 "action"
-                                                 {:name                 (str "a" (mt/random-name))
-                                                  :type                 "http_action_provider"
-                                                  :http_action_provider {:template "github/create_issue"}})]
-          (is (=? {:status-code 400 :error-code "not-configured" :message #".*github/create_issue.*"}
-                  (thrown #(execute! :crowberto (actions/select-action :id id) {} app-grant)))))))))
-
 (deftest unchecked-import-not-configured-test
   (testing "an HTTP action that an import without the data apps feature stored unchecked is not configured"
     (do-with-http-action!
      (request-discount) approved
      (fn [action requests]
-       (let [entity   (-> (request-discount)
-                          (assoc-in [:http_action :request :url]
-                                    "http://{{params.host}}/api/v2/deals/{{params.deal_id}}/discounts")
-                          (update-in [:http_action :parameters] conj {:slug "host" :type "string" :required true})
-                          (assoc :entity_id (u/generate-nano-id) :serdes/meta [{:model "Action"}]))
-             imported (mt/with-premium-features #{}
-                        (first (serialization/load :model/Action [entity])))]
+       (let [imported (import-unchecked!)]
          (is (=? {:status-code 400 :error-code "not-configured" :message #".*http_action\.request\.url.*"}
                  (thrown #(execute! :crowberto (actions/select-action :id (:id imported))
                                     {"deal_id" 5 "discount_pct" 10 "host" "127.0.0.1"} app-grant))))
@@ -478,3 +461,20 @@
          (testing "while a valid one still runs"
            (is (= {:request_id "req-1" :status "approved"}
                   (execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant)))))))))
+
+(deftest unchecked-import-status-test
+  (testing "an HTTP action that an import without the data apps feature stored unchecked reads broken once the feature is on"
+    (do-with-http-action!
+     (request-discount) approved
+     (fn [action _requests]
+       (let [imported (import-unchecked!)
+             broken   {:status "broken" :reasons [#".*http_action\.request\.url.*"]}
+             listed   (u/index-by :id (mt/user-http-request :crowberto :get 200 "action" :type "http_action"))]
+         (testing "in the list"
+           (is (=? {:status broken} (listed (:id imported))))
+           (is (=? {:status {:status "ok" :reasons []}} (listed (:id action)))))
+         (testing "and in a single read"
+           (is (=? {:status broken}
+                   (mt/user-http-request :crowberto :get 200 (str "action/" (:id imported)))))
+           (is (=? {:status {:status "ok" :reasons []}}
+                   (mt/user-http-request :crowberto :get 200 (str "action/" (:id action)))))))))))

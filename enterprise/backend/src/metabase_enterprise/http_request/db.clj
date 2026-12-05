@@ -24,6 +24,11 @@
   [names :- [:sequential :string]]
   (mdb/select-batched #(t2/select [:model/HttpRequestSecret :name :value :allowed_hosts] :name [:in %]) names))
 
+(mu/defn secret-names :- [:sequential :string]
+  "The name of each HttpRequestSecret named one of `names`, as the app DB compares names: on MySQL, ignoring case."
+  [names :- [:sequential :string]]
+  (mdb/select-batched #(t2/select-fn-vec :name [:model/HttpRequestSecret :name] :name [:in %]) names))
+
 (mu/defn secrets-named-ignoring-case :- [:sequential [:map {:closed true} [:id ms/PositiveInt] [:name :string]]]
   "The id and name of each HttpRequestSecret whose lower-cased name is one of `lower-names`."
   [lower-names :- [:sequential :string]]
@@ -44,6 +49,11 @@
   case."
   [names :- [:sequential :string]]
   (mdb/select-batched #(t2/select [:model/HttpRequestEnv :name :value] :name [:in %]) names))
+
+(mu/defn env-names :- [:sequential :string]
+  "The name of each HttpRequestEnv named one of `names`, as the app DB compares names: on MySQL, ignoring case."
+  [names :- [:sequential :string]]
+  (mdb/select-batched #(t2/select-fn-vec :name [:model/HttpRequestEnv :name] :name [:in %]) names))
 
 (mu/defn envs-named-ignoring-case :- [:sequential [:map {:closed true} [:id ms/PositiveInt] [:name :string]]]
   "The id and name of each HttpRequestEnv whose lower-cased name is one of `lower-names`."

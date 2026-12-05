@@ -3,6 +3,7 @@
   action."
   (:require
    [metabase-enterprise.http-actions.impl :as impl]
+   [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase.actions.core :as actions]
    [metabase.actions.schema :as actions.schema]
@@ -44,6 +45,13 @@
   (when (data-apps/data-app-request? request)
     (api/throw-403))
   (actions/check-enabled))
+
+(api.macros/defendpoint :get "/template" :- [:sequential ::http-actions.schema/provider]
+  "The providers of the templates that HTTP actions of type `http_action_provider` use, each with its secret and env
+  slots and its templates. Superusers only, with the data apps feature that HTTP actions need."
+  [_route-params _query-params _body request]
+  (check-http-action-admin-request request)
+  (providers/all))
 
 (defn- track-http-action-executed!
   "Send the Snowplow event of a run of the HTTP `action`, saved or a draft, under the grant `http-grant`, which is its

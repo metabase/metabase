@@ -12,10 +12,13 @@
 
 (p/import-vars
  [metabase-enterprise.http-request.identity
+  identity-setup-errors
   sign-identity]
  [metabase-enterprise.http-request.mask
   mask]
  [metabase-enterprise.http-request.render
+  config-value-error
+  fill-config
   host-placeholders-ok?
   path-parameter-names
   render-request
@@ -63,6 +66,22 @@
                   (when (names secret-name)
                     [secret-name {:value value :allowed_hosts allowed_hosts}])))
           (http-request.db/secrets-with-values (vec names)))))
+
+(mu/defn set-names :- [:map {:closed true}
+                       [:secrets [:set :string]]
+                       [:env     [:set :string]]]
+  "Which of `names`, the names of secrets and env values as `{:secrets names :env names}`, this instance has set, in
+  the same shape, matching names exactly. Reads no value, and runs one statement for each kind it is given names of."
+  [{:keys [secrets env]} :- [:map {:closed true}
+                             [:secrets {:optional true} Names]
+                             [:env     {:optional true} Names]]]
+  (let [stored (fn [names select-names]
+                 (let [names (set names)]
+                   (if (seq names)
+                     (into #{} (filter names) (select-names (vec names)))
+                     #{})))]
+    {:secrets (stored secrets http-request.db/secret-names)
+     :env     (stored env http-request.db/env-names)}))
 
 (mu/defn env-values :- [:map-of :string :string]
   "The value of each env value named exactly one of `names`, by name."

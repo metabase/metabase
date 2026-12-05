@@ -117,24 +117,27 @@
      (is (empty? @requests)))))
 
 (defn- admin-only-routes
-  "Each admin-only route of the HTTP action endpoints, as `[method path body]`."
+  "Each admin-only route of the HTTP action endpoints, as `[method path body scope-checked-in-handler?]`: whether the
+  handler itself refuses a request confined to the data-app scope, which the header check at the edge doesn't cover."
   []
-  [[:post "ee/http-action/test" {:action (draft) :parameters params}]])
+  [[:post "ee/http-action/test" {:action (draft) :parameters params} true]
+   [:get "ee/http-action/template" {} true]])
 
 (deftest admin-only-routes-refused-test
   (actions-rest.tu/do-with-http-setup!
    actions-rest.tu/approved {}
    (fn [_base-url requests]
-     (doseq [[method path body] (admin-only-routes)]
+     (doseq [[method path body in-handler?] (admin-only-routes)]
        (testing (str method " " path)
          (testing "for a non-admin"
            (mt/user-http-request :rasta method 403 path body))
          (testing "for a request a data app sends, even an admin's"
            (mt/user-http-request :crowberto method 403 path
                                  {:request-options {:headers {"x-metabase-client" "data-app"}}} body))
-         (testing "for any request confined to the data-app scope that gets to the endpoint"
-           (mt/with-dynamic-fn-redefs [data-apps/data-app-request? (constantly true)]
-             (mt/user-http-request :crowberto method 403 path body)))
+         (when in-handler?
+           (testing "for any request confined to the data-app scope that gets to the endpoint"
+             (mt/with-dynamic-fn-redefs [data-apps/data-app-request? (constantly true)]
+               (mt/user-http-request :crowberto method 403 path body))))
          (testing "without the data apps feature"
            (mt/with-premium-features #{}
              (mt/user-http-request :crowberto method 402 path body)

@@ -242,3 +242,42 @@
                     "exported under another name and keeps its key")
         (is (str/includes? ts (str "\nexport const " export-name " = {\n")))
         (is (re-find (re-pattern (str "\n    " action-name ": " export-name "[,\n]")) ts))))))
+
+(deftest template-action-resolved-test
+  (let [action {:id                   21
+                :entity_id            "httpAction00000000021"
+                :name                 "fileBugReport"
+                :type                 :http_action_provider
+                :http_action_provider {:template   "github/create_issue"
+                                       :config     {:owner "metabase" :repo "support"}
+                                       :parameters {:title {:max_length 120}
+                                                    :body  {:hidden true :default "Reported from the Ops app"}}}}
+        ts     (typescript {:tables       []
+                            :metrics      []
+                            :http-actions [(schemas.http-action/http-action-schema action)]})]
+    (testing (str "a template action has the parameters and result its template resolves to, narrowed by the action: "
+                  "a parameter it hides isn't there")
+      (is (str/includes? ts (str "export const fileBugReport = {\n"
+                                 "  type: \"http-action\",\n"
+                                 "  entityId: \"httpAction00000000021\",\n"
+                                 "  name: \"fileBugReport\",\n"
+                                 "  parameters: {\n"
+                                 "    title: {\n"
+                                 "      type: \"string\",\n"
+                                 "      jsType: \"string\",\n"
+                                 "      required: true\n"
+                                 "    }\n"
+                                 "  },\n"
+                                 "  result: {\n"
+                                 "    number: {\n"
+                                 "      type: \"integer\",\n"
+                                 "      jsType: \"number\"\n"
+                                 "    },\n"
+                                 "    url: {\n"
+                                 "      type: \"string\",\n"
+                                 "      jsType: \"string\"\n"
+                                 "    }\n"
+                                 "  }\n"
+                                 "} as const;\n"))))
+    (testing "under `httpActions`"
+      (is (str/includes? ts "  httpActions: {\n    fileBugReport\n  }\n} as const;\n")))))

@@ -7,6 +7,7 @@
    [metabase.global-system.mutable-component :as mc]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.yaml :as yaml])
   (:import
@@ -57,6 +58,18 @@
   "Load the HTTP action of [[request-discount-entity]] as an import does, returning its row."
   []
   (first (serialization/load :model/Action [(request-discount-entity)])))
+
+(defn import-unchecked!
+  "Import, without the data apps feature that checks them, an HTTP action modelled on [[request-discount]] whose URL
+  host is a parameter, which [[metabase-enterprise.http-actions.impl/validate!]] refuses, and return its row."
+  []
+  (let [entity (-> (request-discount)
+                   (assoc-in [:http_action :request :url]
+                             "http://{{params.host}}/api/v2/deals/{{params.deal_id}}/discounts")
+                   (update-in [:http_action :parameters] conj {:slug "host" :type "string" :required true})
+                   (assoc :entity_id (u/generate-nano-id) :serdes/meta [{:model "Action"}]))]
+    (mt/with-premium-features #{}
+      (first (serialization/load :model/Action [entity])))))
 
 (defn json-response
   "A Ring response with the JSON of `body`."
