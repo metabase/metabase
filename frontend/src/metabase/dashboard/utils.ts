@@ -344,17 +344,24 @@ const hasRows = (dashcardData: Record<CardId, Dataset | EmbedDataset>) => {
   );
 };
 
+export const isHideEmptyDashCard = (dashcard: BaseDashboardCard): boolean => {
+  if (isVirtualDashCard(dashcard)) {
+    return false;
+  }
+
+  const dashcardSettings = isVisualizerDashboardCard(dashcard)
+    ? dashcard.visualization_settings?.visualization?.settings
+    : dashcard.visualization_settings;
+
+  return Boolean(dashcardSettings?.["card.hide_empty"]);
+};
+
 const shouldHideCard = (
   dashcard: BaseDashboardCard,
   dashcardData: Record<CardId, Dataset | null | undefined>,
   wasVisible: boolean,
 ) => {
-  const dashcardSettings = isVisualizerDashboardCard(dashcard)
-    ? dashcard.visualization_settings?.visualization?.settings
-    : dashcard.visualization_settings;
-  const shouldHideEmpty = dashcardSettings?.["card.hide_empty"];
-
-  if (isVirtualDashCard(dashcard) || !shouldHideEmpty) {
+  if (!isHideEmptyDashCard(dashcard)) {
     return false;
   }
 

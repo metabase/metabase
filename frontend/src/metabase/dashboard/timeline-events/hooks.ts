@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 
 import { useListTimelinesQuery } from "metabase/api";
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import {
   isPublicEmbedding,
   isStaticEmbedding,
@@ -35,7 +35,7 @@ import {
 
 // keeps the timelines loaded for the events sidebar; charts load their own
 export const useDashboardTimelines = () => {
-  const { withTimelineEvents } = useDashboardContext();
+  const { withTimelineEvents } = useDashboardStableContext();
   const hasSelectedEvents = useSelector(getHasSelectedTimelineEvents);
 
   useListTimelinesQuery(
@@ -98,7 +98,8 @@ export const useDashCardTimelineEvents = (
   dashcard: DashboardCard,
 ): DashCardTimelineEvents => {
   const dispatch = useDispatch();
-  const { withTimelineEvents = false, isFullscreen } = useDashboardContext();
+  const { withTimelineEvents = false, isFullscreen } =
+    useDashboardStableContext();
   const dashcardId: DashCardId = dashcard.id;
   const canDisplayEvents = useSelector(
     (state) => getDashCardTimeseriesXAxis(state, dashcardId) != null,

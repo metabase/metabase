@@ -8,7 +8,7 @@ import { canDownloadResults } from "metabase/common/utils/dataset";
 import { canEditQuestion } from "metabase/dashboard/components/DashCard/DashCardMenu/utils";
 import {
   type DashboardContextReturned,
-  useDashboardContext,
+  useDashboardStableContext,
 } from "metabase/dashboard/context";
 import { getParameterValuesBySlugMap } from "metabase/dashboard/selectors";
 import { transformSdkQuestion } from "metabase/embedding-sdk/lib/transform-question";
@@ -67,7 +67,7 @@ export const DashCardMenu = ({
   const uuid = useMemo(() => getDashcardUuid(dashcard), [dashcard]);
   const dashcardId = dashcard.id;
   const { dashboard, dashboardId, dashcardMenu, downloadsEnabled } =
-    useDashboardContext();
+    useDashboardStableContext();
   const [{ loading: isDownloadingData }, handleDownload] = useDownloadData({
     question,
     result,

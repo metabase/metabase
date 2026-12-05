@@ -7,8 +7,10 @@ import {
   useEffect,
   useImperativeHandle,
   useMemo,
+  useRef,
   useState,
 } from "react";
+import { shallowEqual } from "react-redux";
 import { usePrevious, useUnmount } from "react-use";
 import { isEqual, noop } from "underscore";
 
@@ -126,9 +128,37 @@ export type DashboardContextReturned = DashboardContextOwnResult &
   } & DashboardRefreshPeriodControls &
   EmbedThemeControls;
 
+export type DashboardLoadingContextKey =
+  | "slowCards"
+  | "loadingStartTime"
+  | "isRunning"
+  | "isLoadingComplete"
+  | "isLoading"
+  | "isLoadingWithoutCards";
+
+export type DashboardStableContextReturned = Omit<
+  DashboardContextReturned,
+  DashboardLoadingContextKey
+>;
+
 export const DashboardContext = createContext<
   DashboardContextReturned | undefined
 >(undefined);
+
+export const DashboardStableContext = createContext<
+  DashboardStableContextReturned | undefined
+>(undefined);
+
+const EMPTY_PARAMETER_QUERY_PARAMS: ParameterValuesMap = {};
+const DEFAULT_DOWNLOADS_ENABLED = { pdf: true, results: true };
+
+function useShallowStableObject<T extends object>(value: T): T {
+  const ref = useRef<T>(value);
+  if (!shallowEqual(ref.current, value)) {
+    ref.current = value;
+  }
+  return ref.current;
+}
 
 export type DashboardContextProviderHandle = {
   refetchDashboard: () => void;
@@ -143,7 +173,7 @@ const DashboardContextProviderInner = forwardRef(
     {
       dashboardId,
       prefetchedDashboard,
-      parameterQueryParams = {},
+      parameterQueryParams = EMPTY_PARAMETER_QUERY_PARAMS,
       onLoad,
       onLoadWithoutCards,
       onLoadingComplete,
@@ -162,7 +192,7 @@ const DashboardContextProviderInner = forwardRef(
       titled = true,
       font = null,
       hideParameters: hide_parameters = null,
-      downloadsEnabled = { pdf: true, results: true },
+      downloadsEnabled = DEFAULT_DOWNLOADS_ENABLED,
       /**
        * TODO: (Kelvin 2025-11-17) See if we could communicate better how these default values are derived from. E.g. some are passed via the SDK props
        * which already have default values and we're setting another default values here again. One thing we could do is to have a constant file that
@@ -185,6 +215,10 @@ const DashboardContextProviderInner = forwardRef(
       parameterValues,
       isLoading,
       isLoadingWithoutCards,
+      slowCards,
+      loadingStartTime,
+      isRunning,
+      isLoadingComplete,
       parameters,
       isEmbeddingIframe,
       isGuestEmbed,
@@ -414,14 +448,17 @@ const DashboardContextProviderInner = forwardRef(
       return dashboard;
     }, [dashboard, isDashcardVisible]);
 
-    const dashboardActions =
-      typeof initDashboardActions === "function"
-        ? initDashboardActions({
-            isEditing,
-            downloadsEnabled,
-            withSubscriptions,
-          })
-        : (initDashboardActions ?? null);
+    const dashboardActions = useMemo(
+      () =>
+        typeof initDashboardActions === "function"
+          ? initDashboardActions({
+              isEditing,
+              downloadsEnabled,
+              withSubscriptions,
+            })
+          : (initDashboardActions ?? null),
+      [initDashboardActions, isEditing, downloadsEnabled, withSubscriptions],
+    );
 
     // Determine if the dashboard is editable.
     // This lets us distinguish read-only dashboards (e.g. public embeds, InteractiveDashboard)
@@ -440,80 +477,102 @@ const DashboardContextProviderInner = forwardRef(
       return hasEditDashboardAction && Boolean(dashboard?.can_write);
     }, [isEditing, dashboardActions, dashboard?.can_write]);
 
+    const stableContextValue =
+      useShallowStableObject<DashboardStableContextReturned>({
+        dashboardId,
+        dashboard: dashboardWithFilteredCards,
+        parameterQueryParams,
+        onLoad,
+        onError,
+        dashcardMenu,
+        dashboardActions,
+        onNewQuestion,
+        onEditQuestion,
+        isEditableDashboard,
+
+        navigateToNewCardFromDashboard,
+        error,
+
+        isFullscreen,
+        onFullscreenChange,
+        fullscreenRef,
+        refreshPeriod,
+        setRefreshElapsedHook,
+        onRefreshPeriodChange,
+        theme,
+        background,
+        bordered,
+        titled,
+        font,
+        hideParameters,
+        downloadsEnabled,
+        withSubscriptions,
+        autoScrollToDashcardId,
+        reportAutoScrolledToDashcard,
+        cardTitled,
+        clickActionMode,
+        withFooter,
+        enableEntityNavigation,
+        withTimelineEvents:
+          withTimelineEvents &&
+          !uuid &&
+          !token &&
+          !isGuestEmbed &&
+          !isEmbedding(),
+
+        // redux selectors
+        selectedTabId,
+        isEditing,
+        isNavigatingBackToDashboard,
+        parameters,
+        parameterValues,
+        isEmbeddingIframe,
+        isGuestEmbed,
+
+        // redux actions
+        addCardToDashboard,
+        cancelFetchDashboardCardData,
+        fetchDashboard,
+        fetchDashboardCardData,
+        initialize,
+        setEditingDashboard,
+        toggleSidebar,
+        reset,
+        closeDashboard,
+
+        // `navigate` needs no dispatch, so it cannot ride in the
+        // action-creator map that `connect` binds.
+        onChangeLocation: navigate,
+        ...reduxProps,
+      });
+
+    const fullContextValue = useMemo<DashboardContextReturned>(
+      () => ({
+        ...stableContextValue,
+        isLoading,
+        isLoadingWithoutCards,
+        slowCards,
+        loadingStartTime,
+        isRunning,
+        isLoadingComplete,
+      }),
+      [
+        stableContextValue,
+        isLoading,
+        isLoadingWithoutCards,
+        slowCards,
+        loadingStartTime,
+        isRunning,
+        isLoadingComplete,
+      ],
+    );
+
     return (
-      <DashboardContext.Provider
-        value={{
-          dashboardId,
-          dashboard: dashboardWithFilteredCards,
-          parameterQueryParams,
-          onLoad,
-          onError,
-          dashcardMenu,
-          dashboardActions,
-          onNewQuestion,
-          onEditQuestion,
-          isEditableDashboard,
-
-          navigateToNewCardFromDashboard,
-          isLoading,
-          isLoadingWithoutCards,
-          error,
-
-          isFullscreen,
-          onFullscreenChange,
-          fullscreenRef,
-          refreshPeriod,
-          setRefreshElapsedHook,
-          onRefreshPeriodChange,
-          theme,
-          background,
-          bordered,
-          titled,
-          font,
-          hideParameters,
-          downloadsEnabled,
-          withSubscriptions,
-          autoScrollToDashcardId,
-          reportAutoScrolledToDashcard,
-          cardTitled,
-          clickActionMode,
-          withFooter,
-          enableEntityNavigation,
-          withTimelineEvents:
-            withTimelineEvents &&
-            !uuid &&
-            !token &&
-            !isGuestEmbed &&
-            !isEmbedding(),
-
-          // redux selectors
-          selectedTabId,
-          isEditing,
-          isNavigatingBackToDashboard,
-          parameters,
-          parameterValues,
-          isEmbeddingIframe,
-          isGuestEmbed,
-
-          // redux actions
-          addCardToDashboard,
-          cancelFetchDashboardCardData,
-          fetchDashboard,
-          fetchDashboardCardData,
-          initialize,
-          setEditingDashboard,
-          toggleSidebar,
-          reset,
-          closeDashboard,
-
-          // `navigate` needs no dispatch, so it cannot ride in the
-          // action-creator map that `connect` binds.
-          onChangeLocation: navigate,
-          ...reduxProps,
-        }}
-      >
-        {children}
-      </DashboardContext.Provider>
+      <DashboardStableContext.Provider value={stableContextValue}>
+        <DashboardContext.Provider value={fullContextValue}>
+          {children}
+        </DashboardContext.Provider>
+      </DashboardStableContext.Provider>
     );
   },
 );
@@ -530,6 +589,21 @@ export function useDashboardContext() {
     );
   }
   return context;
+}
+
+/**
+ * Returns dashboard context without fast-changing loading state (`slowCards`,
+ * `isRunning`, `isLoadingComplete`, `loadingStartTime`, `isLoading`,
+ * `isLoadingWithoutCards`), so consumers avoid re-rendering during card loading.
+ */
+export function useDashboardStableContext(): DashboardStableContextReturned {
+  const stableContext = useContext(DashboardStableContext);
+  if (stableContext === undefined) {
+    throw new Error(
+      "useDashboardStableContext must be used within a DashboardContextProvider",
+    );
+  }
+  return stableContext;
 }
 
 export function isFailedFetchDashboardResult(

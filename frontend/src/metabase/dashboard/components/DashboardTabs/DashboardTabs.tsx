@@ -9,7 +9,7 @@ import { TabButton } from "metabase/common/components/TabButton";
 import { TabRow } from "metabase/common/components/TabRow";
 import { useConfirmation } from "metabase/common/hooks/use-confirmation";
 import CS from "metabase/css/core/index.css";
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import { useRegisterShortcut } from "metabase/palette/hooks/useRegisterShortcut";
 import type { SelectedTabId } from "metabase/redux/store";
 import { ActionIcon, Flex, Icon, List, Text } from "metabase/ui";
@@ -29,7 +29,7 @@ interface DashboardTabsProps {
 export function DashboardTabs({
   hasFullBleedBorder = false,
 }: DashboardTabsProps = {}) {
-  const { isEditing = false, dashboard } = useDashboardContext();
+  const { isEditing = false, dashboard } = useDashboardStableContext();
   const { modalContent, show } = useConfirmation();
 
   const {

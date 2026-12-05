@@ -598,27 +598,38 @@ export const getDashboardHeaderValuePopulatedParameters = createSelector(
   (parameters, values) => _getValuePopulatedParameters({ parameters, values }),
 );
 
-export const getDashCardInlineValuePopulatedParameters = createSelector(
-  [
-    getDashcards,
-    getParameters,
-    getEffectiveParameterValues,
-    (_, dashcardId: number) => dashcardId,
-  ],
-  (dashcards, parameters, parameterValues, dashcardId) => {
-    const dashcard = dashcards[dashcardId];
-    if (!dashcard || !hasInlineParameters(dashcard)) {
-      return [];
+const EMPTY_INLINE_PARAMETERS: ReturnType<typeof _getValuePopulatedParameters> =
+  [];
+
+const getDashCardInlineValuePopulatedParametersMap = createSelector(
+  [getDashcards, getParameters, getEffectiveParameterValues],
+  (dashcards, parameters, parameterValues) => {
+    const result: Record<
+      DashCardId,
+      ReturnType<typeof _getValuePopulatedParameters>
+    > = {};
+    for (const dashcard of Object.values(dashcards)) {
+      if (!dashcard || !hasInlineParameters(dashcard)) {
+        continue;
+      }
+      const inlineParameters = dashcard.inline_parameters
+        .map((parameterId) => parameters.find((p) => p.id === parameterId))
+        .filter(isNotNull);
+      result[dashcard.id] = _getValuePopulatedParameters({
+        parameters: inlineParameters,
+        values: parameterValues,
+      });
     }
-    const inlineParameters = dashcard.inline_parameters
-      .map((parameterId) => parameters.find((p) => p.id === parameterId))
-      .filter(isNotNull);
-    return _getValuePopulatedParameters({
-      parameters: inlineParameters,
-      values: parameterValues,
-    });
+    return result;
   },
 );
+
+export const getDashCardInlineValuePopulatedParameters = (
+  state: State,
+  dashcardId: DashCardId,
+) =>
+  getDashCardInlineValuePopulatedParametersMap(state)[dashcardId] ??
+  EMPTY_INLINE_PARAMETERS;
 
 export const getValuePopulatedParameters = createSelector(
   [getParameters, getEffectiveParameterValues],
