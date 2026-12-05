@@ -195,6 +195,26 @@
 (def ^:private bookmark-models
   {:card :model/CardBookmark, :collection :model/CollectionBookmark, :dashboard :model/DashboardBookmark})
 
+(defn bookmark-membership-expr
+  "Score membership in the current user's bookmarks, restricted to the requested models."
+  [{:keys [current-user-id models]}]
+  (let [requested-models (some-> models seq set)
+        cases (for [model bookmarked-models
+                    :let [model-names (mapv name (get bookmarked-sub-models model [model]))
+                          table (t2/table-name (bookmark-models model))]
+                    :when (or (nil? requested-models) (some requested-models model-names))]
+                [[:and
+                  [:in :search_index.model model-names]
+                  [:in :search_index.model_id
+                   ^:allow-subquery
+                   {:select [[(cast-to-text (u/qualified-key table (str (name model) "_id"))) :model_id]]
+                    :from   [table]
+                    :where  [:= (u/qualified-key table :user_id) current-user-id]}]]
+                 [:inline 1]])]
+    (if (seq cases)
+      (into (into [:case] cat cases) [:else [:inline 0]])
+      [:inline 0])))
+
 (defn- bookmark-join [model user-id]
   (let [model-name (name model)
         alias      (keyword (str model-name "_bookmark"))]

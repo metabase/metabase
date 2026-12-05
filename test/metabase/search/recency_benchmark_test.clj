@@ -87,7 +87,8 @@
     {:ms (u/since-ms started), :response response}))
 
 (defn- query-plan! [ctx file]
-  (let [percentiles    (#'appdb/view-count-percentiles config/view-count-scaling-percentile)
+  (let [percentiles    (when-not (zero? (:limit-int ctx))
+                         (#'appdb/view-count-percentiles config/view-count-scaling-percentile))
         scorers        (scoring/scorers ctx percentiles)
         sql-query      (scoring/with-scores ctx scorers
                          (query/base-filtered-query (index/active-table) ctx (:search-string ctx)
@@ -127,7 +128,7 @@
         (t2/query "SET timestamp = 0")))
     (thunk)))
 
-(defn- run-scenarios! [functions collection-id output-dir repeats]
+(defn- run-scenarios! [functions collection-id output-dir repeats limit]
   (vec
    (for [user [:crowberto :rasta]
          [shape text] [["broad" "ibis"] ["specific" "pipeline"] ["empty" "unmatchedowl"] ["textless" nil]]]
@@ -142,7 +143,7 @@
                                            :search-string        text
                                            :context              :command-palette
                                            :collection           collection-id
-                                           :limit                20})
+                                           :limit                limit})
              samples (atom {:before [], :after []})]
          (doseq [_ (range 2), variant [:before :after]]
            (with-variant (functions variant) #(impl/search ctx)))
@@ -226,17 +227,21 @@
 (defn benchmark!
   "Compare appdb searches against `base-ref` on a test app DB.
   Accepts `:cards` (default 10000), `:repeats` (default 7), and `:output-dir`.
-  Optional `:extra-collections` and `:extra-personal-collections` default to zero.
+  Optional `:extra-collections`, `:extra-personal-collections`, and `:bookmarks-per-user` default to zero.
+  The optional `:limit` defaults to 20; zero measures count-only requests.
   Refreshes PostgreSQL statistics before measurement unless `:analyze?` is false.
   MySQL samples use a fixed session clock."
-  [{:keys [base-ref cards extra-collections extra-personal-collections repeats output-dir analyze?]
+  [{:keys [base-ref cards extra-collections extra-personal-collections bookmarks-per-user limit repeats output-dir analyze?]
     :or   {cards                      10000
            extra-collections          0
            extra-personal-collections 0
+           bookmarks-per-user         0
+           limit                      20
            repeats                    7
            output-dir                 "/tmp/search-recency-benchmark"
            analyze?                   true}}]
-  (assert (and base-ref (<= 20 cards) (nat-int? extra-collections) (nat-int? extra-personal-collections) (pos? repeats)))
+  (assert (and base-ref (<= 20 cards) (nat-int? extra-collections) (nat-int? extra-personal-collections)
+               (nat-int? bookmarks-per-user) (<= bookmarks-per-user cards) (nat-int? limit) (pos? repeats)))
   (mt/initialize-if-needed! :db :test-users)
   (assert (contains? #{:postgres :mysql :h2} (mdb/db-type)))
   (let [analyze? (and analyze? (= :postgres (mdb/db-type)))]
@@ -259,7 +264,8 @@
                                          :personal-collections-where-clause (mt/original-fn #'search.filter/personal-collections-where-clause)}}
                 collection-ids (atom [])
                 user-ids       (atom [])
-                view-ids       (atom [])]
+                view-ids       (atom [])
+                bookmark-ids   (atom [])]
             (try
               (doseq [batch (partition-all mdb/create-partition-size
                                            (map (fn [i] {:name (str "benchmark extra " i), :location "/"})
@@ -282,6 +288,12 @@
               (doseq [user [:crowberto :rasta]]
                 (swap! view-ids into (t2/insert-returning-pks! :model/RecentViews
                                                                (recent-views all-cards (mt/user->id user) now))))
+              (doseq [user [:crowberto :rasta]
+                      batch (partition-all mdb/create-partition-size
+                                           (map (fn [card] {:user_id (mt/user->id user), :card_id (:id card)})
+                                                (take bookmarks-per-user all-cards)))]
+                (swap! bookmark-ids into (t2/insert-returning-pks! :model/CardBookmark batch)))
+              (assert (= (* 2 bookmarks-per-user) (count @bookmark-ids)))
               (engine/reindex! :search.engine/appdb {:in-place? true})
               (when analyze?
                 (t2/query "ANALYZE"))
@@ -289,6 +301,9 @@
                 (let [report {:base-ref                   base-ref
                               :app-db-type                (mdb/db-type)
                               :cards                      cards
+                              :limit                      limit
+                              :bookmarks-per-user         bookmarks-per-user
+                              :bookmark-rows              (count @bookmark-ids)
                               :extra-collections          extra-collections
                               :extra-personal-collections extra-personal-collections
                               :personal-root-count        (t2/count :model/Collection
@@ -297,10 +312,11 @@
                               :repeats                    repeats
                               :analyzed?                  analyze?
                               :view-rows-per-user         200
-                              :results                    (with-fixed-now #(run-scenarios! functions collection-id output-dir repeats))}]
+                              :results                    (with-fixed-now #(run-scenarios! functions collection-id output-dir repeats limit))}]
                   (spit (io/file output-dir "results.edn") (pr-str report))
                   report))
               (finally
+                (delete-fixture-ids! :model/CardBookmark :id @bookmark-ids)
                 (delete-fixture-ids! :model/RecentViews :id @view-ids)
                 (t2/delete! :model/Card :collection_id collection-id)
                 (delete-fixture-ids! :model/Collection :personal_owner_id @user-ids)

@@ -39,7 +39,7 @@
     {:text         (specialization/text-score search-ctx)
      :view-count   (view-count-expr view-count-percentiles)
      :pinned       (search.scoring/truthy :pinned)
-     :bookmarked   search.scoring/bookmark-score-expr
+     :bookmarked   (search.scoring/bookmark-membership-expr search-ctx)
      :recency      (search.scoring/inverse-duration [:coalesce :last_viewed_at :model_updated_at] [:now] search.config/stale-time-in-days)
      :user-recency (search.scoring/inverse-duration (search.scoring/user-recency-expr search-ctx :user_recency.viewed_at) [:now] search.config/stale-time-in-days)
      :dashboard    (search.scoring/size :dashboardcard_count search.config/dashboard-count-ceiling)
@@ -68,6 +68,5 @@
   "Add a bunch of SELECT columns for the individual and total scores, and a corresponding ORDER BY."
   [{:keys [current-user-id] :as search-ctx} scorers qry]
   (-> (search.scoring/with-scores search-ctx scorers qry)
-      (search.scoring/join-bookmarks current-user-id)
       (cond-> (:user-recency scorers) (search.scoring/join-user-recency current-user-id))
       (sql.helpers/order-by [:total_score :desc])))
