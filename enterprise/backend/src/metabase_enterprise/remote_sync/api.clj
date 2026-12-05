@@ -7,6 +7,7 @@
    [metabase-enterprise.remote-sync.models.remote-sync-task :as remote-sync.task]
    [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
    [metabase-enterprise.remote-sync.protocol :as protocol]
+   [metabase-enterprise.remote-sync.protocol.git :as git]
    [metabase-enterprise.remote-sync.schema :as remote-sync.schema]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.sync :as sync]
@@ -369,6 +370,7 @@
   (check-configured)
   (let [user api/*current-user-id*]
     (check-writable)
+    (git/check-branch-name new-branch)
     (let [task (started (tasks/start! {:type "export" :branch new-branch :user-id user :event :event/remote-sync-stash}
                                       (fn [report]
                                         (with-open [repo (remote-sync.settings/repository)]
@@ -457,6 +459,7 @@
    {branch-name :name} :- [:map {:closed true} [:name ms/NonBlankString]]]
   (api/check-superuser)
   (check-configured)
+  (git/check-branch-name branch-name)
   (with-open [repo (remote-sync.settings/repository)]
     (protocol/fetch! repo)
     (let [base-branch (remote-sync.settings/remote-sync-branch)
