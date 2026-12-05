@@ -657,7 +657,7 @@ Related: [domain](#domain), [host](#host), [subdomain](#subdomain).
 
 > ⚠️ `regexExtract` is unavailable for MongoDB, SQLite, and SQL Server. For Druid, `regexExtract` is only available for the Druid-JDBC driver.
 
-Extracts matching substrings according to a regular expression.
+Extracts matching substrings according to a regular expression. When the regular expression has a capturing group, what `regexExtract` returns [depends on your database](./expressions/regexextract.md#capturing-groups-depend-on-your-database).
 
 Syntax: `regexExtract(text, regular_expression)`
 
