@@ -248,6 +248,84 @@ describe("new column shortcuts in the data view", () => {
     expect(headers[1]).toHaveAccessibleName("ID");
   });
 
+  it("renames a custom column to the title set in its header formatting once the popover closes", async () => {
+    const originalName = "1 + 1";
+    const title = "Two";
+    const card = createMockCard({
+      display: "table",
+      dataset_query: Lib.toJsQuery(
+        Lib.expression(
+          Lib.createTestQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
+          -1,
+          originalName,
+          Lib.expressionClause("+", [1, 1]),
+        ),
+      ),
+      visualization_settings: {
+        column_settings: {
+          [getColumnKey({ name: originalName })]: { prefix: "£" },
+        },
+      },
+    });
+    const dataset = (name: string) =>
+      createMockDataset({
+        data: createMockDatasetData({
+          cols: [
+            createOrdersIdDatasetColumn(),
+            createExpressionColumn(name, "type/Integer"),
+          ],
+          rows: [[1, 2]],
+        }),
+        row_count: 1,
+      });
+    const { store } = await setup({
+      card,
+      dataset: dataset(originalName),
+      database: createSampleDatabase({ auto_run_queries: true }),
+    });
+    fetchMock.modifyRoute("dataset-post", { response: dataset(title) });
+
+    expect(await screen.findByText("£2")).toBeVisible();
+    const runCount = getRunBodies().length;
+    const header = screen.getByRole("columnheader", { name: originalName });
+    const clickTarget = within(header).getByTestId("cell-data");
+    fireEvent.mouseDown(clickTarget, { clientX: 0, clientY: 0 });
+    fireEvent.mouseUp(clickTarget, { clientX: 0, clientY: 0 });
+    await userEvent.click(
+      within(await screen.findByTestId("click-actions-view")).getByRole(
+        "button",
+        { name: /gear icon/i },
+      ),
+    );
+    const titleInput = within(
+      await screen.findByTestId("column-formatting-settings"),
+    ).getByDisplayValue(originalName);
+    await userEvent.clear(titleInput);
+    await userEvent.type(titleInput, title);
+    await userEvent.tab();
+
+    expect(
+      await screen.findByRole("columnheader", { name: title }),
+    ).toBeVisible();
+    expect(getRunBodies()).toHaveLength(runCount);
+
+    await userEvent.click(screen.getByTestId("head-crumbs-container"));
+
+    await waitFor(() => expect(getRunBodies()).toHaveLength(runCount + 1));
+    expect(getRunBodies().at(-1)).toMatchObject({
+      stages: [
+        {
+          expressions: [["+", { "lib/expression-name": title }, 1, 1]],
+        },
+      ],
+    });
+    expect(await screen.findByText("£2")).toBeVisible();
+    expect(screen.getByRole("columnheader", { name: title })).toBeVisible();
+    expect(
+      store.getState().qb.card?.visualization_settings.column_settings,
+    ).toEqual({ [getColumnKey({ name: title })]: { prefix: "£" } });
+  });
+
   it("should keep the chart settings after adding columns from the data view (metabase#43294)", async () => {
     await setup({
       card: LINE_CARD,

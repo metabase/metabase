@@ -23,7 +23,11 @@ import {
   getRawSeries,
   getSummaryGeneratedExpressions,
 } from "../../store/selectors";
-import { reconcileSummaryFormulas } from "../../utils/summary-formulas";
+import {
+  type SummaryFormulaRename,
+  reconcileSummaryFormulas,
+  renameSummaryFormula,
+} from "../../utils/summary-formulas";
 import { getAdHocQuestionWithVizSettings } from "../../utils/viz-settings";
 import { runQuestionQuery } from "../querying";
 import { setQueryBuilderMode } from "../ui";
@@ -69,6 +73,8 @@ function shouldTemplateTagEditorBeVisible({
 
 export type UpdateQuestionOpts = {
   isInPlaceColumnChange?: boolean;
+  /** A generated summary formula that the change renamed, so that the summary keeps owning it. */
+  renamedFormula?: SummaryFormulaRename;
   run?: boolean;
   shouldUpdateUrl?: boolean;
   shouldStartAdHocQuestion?: boolean;
@@ -82,6 +88,7 @@ export const updateQuestion = (
   {
     run = false,
     isInPlaceColumnChange,
+    renamedFormula,
     shouldStartAdHocQuestion = true,
     shouldUpdateUrl = false,
   }: UpdateQuestionOpts = {},
@@ -137,9 +144,20 @@ export const updateQuestion = (
     const generatedExpressions = getSummaryGeneratedExpressions(getState());
     const reconciledExpressions = reconcileSummaryFormulas(
       newQuestion.query(),
-      generatedExpressions,
+      renamedFormula
+        ? renameSummaryFormula(
+            newQuestion.query(),
+            generatedExpressions,
+            renamedFormula,
+          )
+        : generatedExpressions,
     );
-    if (reconciledExpressions.length !== generatedExpressions.length) {
+    const hasChangedExpressions =
+      reconciledExpressions.length !== generatedExpressions.length ||
+      reconciledExpressions.some(
+        (expression, index) => expression !== generatedExpressions[index],
+      );
+    if (hasChangedExpressions) {
       dispatch(
         setUIControls({ summaryGeneratedExpressions: reconciledExpressions }),
       );

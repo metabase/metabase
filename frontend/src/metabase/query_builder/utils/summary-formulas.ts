@@ -28,6 +28,25 @@ export function makeSummaryFormula(
   };
 }
 
+export type SummaryFormulaRename = {
+  stageIndex: number;
+  name: string;
+  nextName: string;
+};
+
+/** Keeps a generated formula owned by the summary after a rename outside the summary sidebar. */
+export function renameSummaryFormula(
+  query: Lib.Query,
+  formulas: SummaryGeneratedExpression[],
+  { stageIndex, name, nextName }: SummaryFormulaRename,
+): SummaryGeneratedExpression[] {
+  return formulas.map((formula) =>
+    formula.stageIndex === stageIndex && formula.name === name
+      ? (makeSummaryFormula(query, stageIndex, nextName) ?? formula)
+      : formula,
+  );
+}
+
 export function reconcileSummaryFormulas(
   query: Lib.Query,
   formulas: SummaryGeneratedExpression[],
