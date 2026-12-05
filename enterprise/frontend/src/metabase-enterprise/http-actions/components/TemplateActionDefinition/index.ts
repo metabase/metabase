@@ -3,4 +3,4 @@ export {
   type TemplateActionFormValues,
   useTemplateActionForm,
 } from "./use-template-action-form";
-export { narrowParameter } from "./utils";
+export { isActionCaching, narrowParameter } from "./utils";

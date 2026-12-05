@@ -17,7 +17,7 @@
 (def ^:private max-message-length 1000)
 (def ^:private max-text-body-length 500)
 
-(def max-retry-after-seconds
+(def ^:private max-retry-after-seconds
   "The longest wait an upstream's `Retry-After` is taken for, which is also the longest an upstream holds an action
   back."
   300)
@@ -32,12 +32,6 @@
   ([status-code error-code message upstream-status more]
    (ex-info message (cond-> (merge {:status-code status-code :error-code error-code} more)
                       upstream-status (assoc :upstream-status upstream-status)))))
-
-(defn- get-key
-  "`k` in the map `m`, whether it is a keyword or a string there."
-  [m k]
-  (let [v (get m (keyword k))]
-    (if (nil? v) (get m k) v)))
 
 (defn- get-path
   "Walk `ks` through decoded JSON: strings into objects, integers into lists, nil when a step finds nothing."
@@ -121,13 +115,13 @@
 (defn- condition-matches?
   "Whether `body`, decoded JSON, matches the `failure_when` `condition`."
   [condition body]
-  (when-let [ks (path/parse-path (get-key condition "path"))]
+  (when-let [ks (path/parse-path (:path condition))]
     (let [v      (get-path body ks)
-          equals (get-key condition "equals")]
+          equals (:equals condition)]
       (cond
-        (true? (get-key condition "absent")) (nil? v)
-        (some? equals)                       (= (json-value equals) (json-value v))
-        :else                                (not (empty-value? v))))))
+        (true? (:absent condition)) (nil? v)
+        (some? equals)              (= (json-value equals) (json-value v))
+        :else                       (not (empty-value? v))))))
 
 (defn- matched-condition
   "`{:index :path}` of the first of `conditions` that `body` matches, or nil. A body that isn't JSON matches none."
@@ -135,13 +129,13 @@
   (when-not (= ::not-json body)
     (first (keep-indexed (fn [i condition]
                            (when (condition-matches? condition body)
-                             {:index i :path (get-key condition "path")}))
+                             {:index i :path (:path condition)}))
                          conditions))))
 
 (defn- result-path
   "The key vector `result-name` is read from, given its `result` spec entry."
   [result-name field-spec]
-  (let [p (when (map? field-spec) (get-key field-spec "path"))]
+  (let [p (when (map? field-spec) (:path field-spec))]
     (if (some? p)
       (path/parse-path p)
       [(name result-name)])))
@@ -173,11 +167,11 @@
   with `{:status-code :error-code :upstream-status?}` when it failed.
 
   `response-spec` has `success_status` (a vector of integers; nil means 200-299), `error_message` (a response path),
-  `failure_when` (conditions, as [[metabase-enterprise.http-request.schema/failure-condition]] describes them) and `result` (a map
-  of name to a type, or to `{:path :type}`). Its keys, and the keys of a condition's or a `result` field's map, may be
-  keywords or strings. A success status whose JSON body matches a condition is a 400 `upstream-rejected` whose
-  `:failure-condition` is the first match's `{:index :path}`. Only the declared fields are returned, and a field that
-  is not found is left out. Secrets are masked in the message and in the result values.
+  `failure_when` (conditions, as [[metabase-enterprise.http-request.schema/failure-condition]] describes them) and
+  `result` (a map of name to a type, or to `{:path :type}`), its keys and theirs keywords. A success status whose JSON
+  body matches a condition is a 400 `upstream-rejected` whose `:failure-condition` is the first match's `{:index
+  :path}`. Only the declared fields are returned, and a field that is not found is left out. Secrets are masked in the
+  message and in the result values.
 
   Any other status is an error: a 429 is a 429 `too-many-requests`, a 5xx a 502 `upstream-unavailable`, and the rest a
   400 `upstream-rejected`. The 429, and a 503 that sends a valid `Retry-After`, carry `:retry-after`, the seconds its
@@ -187,15 +181,14 @@
     (throw (failure 502 "upstream-response-too-large"
                     (clean-message (tru "The request failed with status {0}" status) secret-values)
                     status)))
-  (let [success-status (get-key response-spec "success_status")
-        success?       (if (seq success-status)
-                         (boolean (some #{status} success-status))
-                         (<= 200 status 299))
-        error-message  (get-key response-spec "error_message")
-        conditions     (get-key response-spec "failure_when")
-        result         (get-key response-spec "result")
-        body           (when (or (not success?) (seq conditions) (seq result))
-                         (decode-body (:body-bytes response)))]
+  (let [{success-status :success_status error-message :error_message conditions :failure_when :keys [result]}
+        response-spec
+
+        success? (if (seq success-status)
+                   (boolean (some #{status} success-status))
+                   (<= 200 status 299))
+        body     (when (or (not success?) (seq conditions) (seq result))
+                   (decode-body (:body-bytes response)))]
     (if success?
       (if-let [matched (matched-condition conditions body)]
         (throw (failure 400 "upstream-rejected"

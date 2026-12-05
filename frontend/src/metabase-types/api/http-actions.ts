@@ -199,9 +199,10 @@ export type ExecuteHttpActionRequest = {
 };
 
 /** A read of an HTTP action that caches. Its key is the action and the parameters. */
-export type QueryHttpActionRequest = {
-  id: WritebackActionId | BaseEntityId;
-  parameters: ParametersForActionExecution;
+export type QueryHttpActionRequest = Omit<
+  ExecuteHttpActionRequest,
+  "requestId"
+> & {
   /** The app schema's TTL: a result is kept for the smaller of it and the server's. */
   maxTtlSeconds: number;
   /** Skips the server's stored result and stores a new one, for a superuser only. */

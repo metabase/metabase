@@ -1,7 +1,10 @@
 (ns metabase-enterprise.http-actions.execute
-  "Running an HTTP action, and testing one."
+  "Running an HTTP action, from the result cache when it declares one, within each user's upstream budget and unless its
+  upstream asked to wait, and testing one."
   (:require
+   [metabase-enterprise.http-actions.cache :as http-cache]
    [metabase-enterprise.http-actions.db :as http-actions.db]
+   [metabase-enterprise.http-actions.limits :as limits]
    [metabase-enterprise.http-actions.parameter :as parameter]
    [metabase-enterprise.http-actions.resolve :as resolve]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
@@ -45,6 +48,11 @@
                    false))
     (throw (not-allowed))))
 
+(defn- metered?
+  "Whether the calls of `opts`, [[execute!]]'s, count against the limits: the admin test's don't."
+  [{:keys [http-grant]}]
+  (not= :admin-test http-grant))
+
 (defn- current-user
   "The current user as an identity request names them: `groups` are the names of their groups."
   []
@@ -55,14 +63,46 @@
      :last_name  last_name
      :groups     (http-actions.db/user-group-names id)}))
 
+(defn- refresh?
+  "Whether `opts`, [[execute!]]'s, skip the stored result: `:fresh?`, which only a superuser may ask."
+  [{:keys [fresh?]}]
+  ;; never `api/*is-superuser?*`: the public endpoints run as an admin
+  (boolean (and fresh? (:is_superuser @api/*current-user*))))
+
+(defn- cache-scope
+  "Who calls, as far as the cache key needs it: the `claims` of the identity the call sends, which the upstream may
+  answer on; the id of `user` when `names`, the request's placeholders, name the user; otherwise nil."
+  [claims names user]
+  (cond
+    claims              claims
+    (seq (:user names)) (:id user)))
+
 (defn- call!
-  "Run the call of the HTTP action that the map describes: `{:result}`. [[http-request/prepare]] readies the call from
-  `ctx`, signing the identity of `user` with `identity-claims`. `trace`, a volatile or nil, gets what
+  "Run the call of the HTTP `action` that the map describes: `{:result}`, or with `ttl`, the seconds its definition
+  keeps a result for, what [[http-cache/fetch!]] answers. [[http-request/prepare]] readies every call from `ctx`,
+  signing the identity of `user` with `identity-claims`, before the stored result may answer it. One the stored result
+  doesn't answer is refused while the action is held back and charged to the upstream budget, and a response that says
+  when to retry holds the action back; `opts` are [[execute!]]'s. `trace`, a volatile or nil, gets what
   [[http-request/prepare]] and [[http-request/call!]] record."
-  [{:keys [definition ctx secrets user identity-claims trace]}]
+  [{:keys [action opts definition ctx secrets user names identity-claims ttl trace]}]
   (let [{:keys [request response]} definition
-        prepared (http-request/prepare request ctx (merge identity-claims {:secrets secrets :user user :trace trace}))]
-    {:result (http-request/call! prepared response {:trace trace})}))
+        metered   (metered? opts)
+        prepared  (http-request/prepare request ctx (merge identity-claims {:secrets secrets :user user :trace trace}))
+        upstream! #(when metered
+                     (limits/check-hold! (:id action))
+                     (limits/charge-upstream!))
+        send!     #(http-request/call! prepared response {:on-retry-after (when metered (partial limits/hold! (:id action)))
+                                                          :trace          trace})]
+    (if ttl
+      (http-cache/fetch! (http-cache/cache-key (:id action) (:rendered prepared) response
+                                               (cache-scope (:claims prepared) names user))
+                         ttl
+                         {:fresh?         (refresh? opts)
+                          :invalidated-at (:cache_invalidated_at action)
+                          :on-miss!       upstream!}
+                         send!)
+      (do (upstream!)
+          {:result (send!)}))))
 
 (def ^:private viewer-messages
   "What a user who isn't an admin reads in place of the message of an error with each code, which names what is set up
@@ -72,7 +112,7 @@
 
 (defn- client-error
   "`e`, an error with an `:error-code`, as the execute endpoints answer it, with the message of [[viewer-messages]] for
-  a user who isn't an admin."
+  a user who isn't an admin. Its `:retry-after`, which isn't in the body, is kept for the endpoint's header."
   [^ExceptionInfo e]
   (let [{:keys [error-code] :as data} (ex-data e)
         message (if-let [generic (and (not api/*is-superuser?*) (viewer-messages error-code))]
@@ -80,9 +120,17 @@
                   (ex-message e))]
     ;; `e` is the cause for the server log; the API error handling sends no cause of a non-500 error
     (ex-info message
-             (-> (select-keys data [:status-code :error-code :upstream-status :errors])
+             (-> (select-keys data [:status-code :error-code :upstream-status :errors :retry-after])
                  (assoc :message message :response/keys #{:upstream-status}))
              e)))
+
+(defn- check-cacheable
+  "Throws a 400 `not-cacheable` for a read hook's call, `opts` with `:read?`, of an action whose `definition` keeps no
+  result: an app built while it did reads it on every render, which an action that may now write mustn't serve."
+  [definition {:keys [read?]}]
+  (when (and read? (not (resolve/cache-ttl-seconds definition)))
+    (throw (ex-info (tru "This action doesn''t cache its result, so it can''t run as a read.")
+                    {:status-code 400 :error-code "not-cacheable"}))))
 
 (defn- execute-traced!
   "[[execute!]], recording in `trace`, a volatile or nil, what [[call!]] records."
@@ -92,11 +140,14 @@
   (try
     (let [{:keys [definition env-defaults]} (resolve/resolve-action action)
           {:keys [parameters request]}      definition
+          _          (check-cacheable definition opts)
           values     (parameter/request-values parameters request-parameters (http-request/path-parameter-names request))
           user       (current-user)
           id         (request-id (:id user) (when (= :data-app http-grant) client-request-id))
           names      (http-request/template-names request)
           secrets    (http-request/secret-values (:secrets names))
+          ;; the admin test shows the raw response, which no stored result keeps
+          ttl        (when (metered? opts) (resolve/cache-ttl-seconds definition))
           supplied   (select-keys values (keys request-parameters))
           called     (actions/with-audited-execution
                        {:action       :http-action/execute
@@ -108,8 +159,11 @@
                         :native?      false
                         :template     {:type :internal, :action :http-action/execute, :action-id (:id action)}
                         :inputs       (if (seq supplied) [supplied] [])}
-                       (constantly nil)
-                       (call! {:definition      definition
+                       (fn [{:keys [outcome]}]
+                         {:cache_hit (= :hit outcome)})
+                       (call! {:action          action
+                               :opts            opts
+                               :definition      definition
                                :ctx             {:params  values
                                                  :user    (update-keys user u/qualified-name)
                                                  :env     (merge env-defaults (http-request/env-values (:env names)))
@@ -120,9 +174,13 @@
                                                  :config  {}}
                                :secrets         secrets
                                :user            user
+                               :names           names
                                :identity-claims {:app (:slug data-app) :action (:entity_id action) :request-id id}
+                               :ttl             ttl
                                :trace           trace}))]
-      (:result called))
+      (if ttl
+        (http-cache/marked-result called ttl)
+        (:result called)))
     (catch ExceptionInfo e
       (throw (if (:error-code (ex-data e)) (client-error e) e)))))
 
@@ -133,12 +191,18 @@
   The call runs only under the grant in `:http-grant` that the endpoint that checked it set: `:data-app`, with the app
   in `:data-app`, `:dev-preview` or `:admin-test`. Under `:data-app`, the `X-Metabase-Request-Id` header in
   `:client-request-id` makes the [[request-id]]; the others get a fresh one per call. Each call that gets past its
-  parameters records one audit row.
+  parameters records one audit row, with `cache_hit` true when the stored result answered it.
+
+  An action whose response declares a cache answers from the result a call with the same key stored, as
+  [[http-cache/fetch!]] says, except under `:admin-test`; `:fresh?` skips it for a superuser. Its result then carries
+  what [[http-cache/cache-headers]] answers in its metadata. `:read?`, a read hook's call, is refused for an action
+  that doesn't cache.
 
   Throws a 402 without the data apps feature, and otherwise an `ex-info` with `{:status-code :error-code}` and
   `:upstream-status` or `:errors` where they apply: a 403 `not-allowed` without a grant, a 400 `invalid-parameters`, a
-  400 `not-configured` or `host-not-allowed`, whose message is generic for a user who isn't an admin, or an upstream
-  error of [[metabase-enterprise.http-request.core/send!]] or [[metabase-enterprise.http-request.core/map-response]]."
+  400 `not-cacheable`, a 400 `not-configured` or `host-not-allowed`, whose message is generic for a user who isn't an
+  admin, a 429 `too-many-requests` over the upstream budget or while the action is held back, or an upstream error of
+  [[metabase-enterprise.http-request.core/send!]] or [[metabase-enterprise.http-request.core/map-response]]."
   [action request-parameters opts]
   (execute-traced! action request-parameters opts nil))
 

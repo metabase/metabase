@@ -77,6 +77,7 @@ const TABS: Record<HttpActionPageTab, TabInfo> = {
       `${RESPONSE_KEY}.error_message`,
       `${RESPONSE_KEY}.failure_when`,
       `${RESPONSE_KEY}.result`,
+      `${RESPONSE_KEY}.cache`,
     ],
   },
   test: { label: () => t`Test`, errorPrefixes: [] },

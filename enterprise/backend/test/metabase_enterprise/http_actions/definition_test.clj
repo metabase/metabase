@@ -125,6 +125,36 @@
         (testing (pr-str k)
           (is (contains? (errors-of! action) k)))))))
 
+(deftest cache-save-rules-test
+  (let [read-discount (update-in (request-discount) [:http_action :request :headers] dissoc :X-Idempotency-Key)
+        with-cache    (fn [action cache] (assoc-in action [:http_action :response :cache] cache))
+        request       #(update-in read-discount [:http_action :request] %)
+        graphql       #(assoc-in (graphql-action {}) [:http_action :request :body :query] %)
+        ttl           {:ttl_seconds 300}]
+    (testing "a cache of 1 to 3600 seconds is saved, for a GET, a POST with a JSON body, or a GraphQL query that reads"
+      (doseq [[action cache] [[read-discount {:ttl_seconds 1}]
+                              [read-discount ttl]
+                              [read-discount {:ttl_seconds 3600}]
+                              [(request #(-> % (assoc :method "GET") (dissoc :body))) ttl]
+                              [(graphql "query Q { issue(note: \"mutation\") { id } }") ttl]]]
+        (is (nil? (http-actions.resolve/validate! (with-cache action cache) false)))))
+    (testing "any other cache is refused under its key"
+      (doseq [cache [{:ttl_seconds 0} {:ttl_seconds 3601} {:ttl_seconds "300"} {:ttl_seconds 300 :scope "user"}
+                     {} false]]
+        (testing (pr-str cache)
+          (is (refuses! "http_action.response.cache" (with-cache read-discount cache))))))
+    (testing "a request that saves without a cache, but sends an idempotency key or writes, is refused one"
+      (doseq [[desc action message]
+              [["{{request.id}}" (request-discount) #".*\{\{request\.id\}\}.*"]
+               ["PUT" (request #(assoc % :method "PUT")) #".*\bPUT\b.*"]
+               ["PATCH" (request #(assoc % :method "PATCH")) #".*\bPATCH\b.*"]
+               ["DELETE" (request #(assoc % :method "DELETE")) #".*\bDELETE\b.*"]
+               ["a GraphQL mutation" (graphql "mutation M { a }")
+                "A GraphQL mutation or subscription writes, so it can't cache its result."]]]
+        (testing desc
+          (is (nil? (http-actions.resolve/validate! action false)))
+          (is (=? {:http_action.response.cache message} (errors-of! (with-cache action ttl)))))))))
+
 (deftest narrowing-test
   (testing "overrides that narrow are accepted, and name and require the action's parameters"
     (doseq [[template-ref definition parameters]
@@ -190,6 +220,24 @@
                                        :content {:text "{{params.text}}" :source "{{params.source}}"}}}
                 :response    {}}]})
 
+(def ^:private catalog
+  "A provider whose template reads an item and caches its result for 300 seconds."
+  {:id        "catalog"
+   :name      "Catalog"
+   :icon      "list"
+   :secrets   [{:slot          "catalog_token"
+                :name          "Catalog token"
+                :description   "An API key"
+                :allowed_hosts ["https://catalog.example.com"]}]
+   :templates [{:id          "get_item"
+                :name        "Get an item"
+                :description "An item by its id"
+                :parameters  [{:slug "item_id" :type "integer" :required true}]
+                :request     {:method  "GET"
+                              :url     "https://catalog.example.com/items/{{params.item_id}}"
+                              :headers {:Authorization "Bearer {{secrets.catalog_token}}"}}
+                :response    {:result {:name "string"} :cache {:ttl_seconds 300}}}]})
+
 (deftest hidden-parameter-fixed-test
   (is (nil? (http-actions.definition/provider-errors stamped)))
   (with-redefs [providers/extra-providers [stamped]]
@@ -202,6 +250,36 @@
     (testing "while it can still be named, as any parameter can"
       (is (nil? (http-actions.resolve/validate!
                  (template-action "stamped/add_entry" {:parameters {:source {:name "Source"}}}) false))))))
+
+(deftest template-cache-narrowing-test
+  (is (nil? (http-actions.definition/provider-errors catalog)))
+  (testing "a template that writes or sends {{request.id}} can't cache its result"
+    (doseq [[path value message] [[[:method] "PUT" #".*\bPUT\b.*"]
+                                  [[:headers :X-Idempotency-Key] "{{request.id}}" #".*\{\{request\.id\}\}.*"]]]
+      (is (=? {(keyword "templates[0].response.cache") message}
+              (http-actions.definition/provider-errors (assoc-in catalog (into [:templates 0 :request] path) value))))))
+  (with-redefs [providers/extra-providers [catalog]]
+    (let [get-item   #(update (template-action "catalog/get_item" %) :type keyword)
+          definition #(http-actions.resolve/resolve-definition (get-item %))]
+      (testing "a template action keeps its template's cache, or lowers it, or turns it off"
+        (is (= 300 (http-actions.resolve/cache-ttl-seconds (definition {}))))
+        (is (= 300 (http-actions.resolve/cache-ttl-seconds (definition {:cache {:ttl_seconds 300}}))))
+        (is (= {:ttl_seconds 60} (:cache (:response (definition {:cache {:ttl_seconds 60}})))))
+        (is (= {:result {:name "string"}} (:response (definition {:cache false}))))
+        (is (nil? (http-actions.resolve/cache-ttl-seconds (definition {:cache false})))))
+      (testing "it can't raise it"
+        (is (=? {:http_action_provider.cache #".*can only lower the template's 300.*"}
+                (errors-of! (template-action "catalog/get_item" {:cache {:ttl_seconds 600}})))))
+      (testing "it can't add one to a template that doesn't cache"
+        (is (=? {:http_action_provider.cache #".*doesn't cache.*"}
+                (errors-of! (template-action "slack/post_message" {:config {:channel "C0123456789"}
+                                                                  :cache  {:ttl_seconds 60}})))))
+      (testing "turning off a cache that the template doesn't have changes nothing"
+        (is (nil? (http-actions.resolve/validate!
+                   (template-action "slack/post_message" {:config {:channel "C0123456789"} :cache false}) false))))
+      (testing "a cache is false or a TTL, and a value that is neither gets the message of each, as sentences"
+        (is (= {:http_action_provider.cache "Should be false. Invalid type."}
+               (errors-of! (template-action "catalog/get_item" {:cache true}))))))))
 
 (def ^:private notes
   "A provider whose template's JSON body holds escapes, in its own text and next to its config values, and whose URL has

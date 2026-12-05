@@ -229,23 +229,6 @@ describe("queryHttpAction", () => {
     expect(getRequestCount()).toBe(1);
   });
 
-  it("shows an entity id that isn't one as an error, without a request", async () => {
-    const { sdkStore } = setup();
-    const target = {
-      definition: { ...DEFINITION, entityId: "not an entity id" },
-      parameters: { first: 50 },
-    };
-
-    await queryHttpAction(sdkStore)(target).promise;
-
-    expect(getHttpActionReadSelector(target)(sdkStore.getState())).toEqual({
-      data: null,
-      error: new Error("Invalid action id: not an entity id"),
-      isFetching: false,
-    });
-    expect(getRequestCount()).toBe(0);
-  });
-
   it("holds its entry until release, and the entry goes 300 s later", async () => {
     jest.useFakeTimers({ advanceTimers: true });
     fetchMock.post(EXECUTE_PATH, {

@@ -3,71 +3,23 @@ import fetchMock from "fetch-mock";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { screen, waitFor, within } from "__support__/ui";
-import {
-  getHttpActionReadSelector,
-  queryHttpAction,
-} from "embedding-sdk-bundle/lib/query-http-action";
 import { getLoginStatus } from "embedding-sdk-bundle/store/selectors";
-import type { SdkStore } from "embedding-sdk-bundle/store/types";
-import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui";
-import { createMockSdkConfig } from "embedding-sdk-bundle/test/mocks/config";
-import { setupSdkState } from "embedding-sdk-bundle/test/server-mocks/sdk-init";
-import type { MetabaseEmbeddingSdkBundleExports } from "embedding-sdk-bundle/types/sdk-bundle";
-import { Api } from "metabase/api";
 import { defer } from "metabase/utils/promise";
 
+import {
+  type ExecuteResponse,
+  LINEAR_PROJECTS,
+  LINEAR_PROJECTS_EXECUTE_PATH,
+  cachedResult,
+  getReadEntries,
+  getRequestCount,
+} from "../use-action/tests/fixtures";
+import {
+  type RenderReadersOpts,
+  renderReaders,
+} from "../use-action/tests/setup";
+
 import { useActionQuery } from "./use-action-query";
-
-// The data app schema's entry for an HTTP action that caches, as the schema generator writes it.
-const LINEAR_PROJECTS = {
-  type: "http-action",
-  entityId: "linearProjects0000001",
-  name: "linearProjects",
-  parameters: {
-    first: {
-      type: "integer",
-      jsType: "number",
-      required: true,
-    },
-    after: {
-      type: "string",
-      jsType: "string",
-    },
-  },
-  result: {
-    nodes: {
-      type: "json",
-      jsType: "unknown",
-    },
-    end_cursor: {
-      type: "string",
-      jsType: "string",
-    },
-  },
-  cache: {
-    ttlSeconds: 300,
-  },
-} as const;
-
-const EXECUTE_PATH = `path:/api/action/${LINEAR_PROJECTS.entityId}/execute`;
-
-type ExecuteResponse = {
-  status: number;
-  body: Record<string, unknown>;
-  headers?: Record<string, string>;
-};
-
-const cachedResult = (
-  body: Record<string, unknown>,
-  { age = 0, ttl = 300 }: { age?: number; ttl?: number } = {},
-): ExecuteResponse => ({
-  status: 200,
-  body,
-  headers: {
-    "X-Metabase-Result-Age": String(age),
-    "X-Metabase-Result-TTL": String(ttl),
-  },
-});
 
 const PAGE = cachedResult({ end_cursor: "c-1" });
 const REFRESHED_PAGE = cachedResult({ end_cursor: "c-1-refreshed" });
@@ -116,20 +68,6 @@ describe("useActionQuery", () => {
     await waitFor(() => expect(getData("first")).toHaveTextContent('"c-1"'));
     expect(getData("second")).toHaveTextContent('"c-1"');
     expect(getRequestCount()).toBe(1);
-  });
-
-  it("sets fetchedAt from the age header", async () => {
-    const sentBy = Date.now();
-    setup(<ProjectsReader />, {
-      responses: [cachedResult({ end_cursor: "c-1" }, { age: 200 })],
-    });
-
-    await waitFor(() => expect(getData()).toHaveTextContent('"c-1"'));
-    const receivedBy = Date.now();
-
-    const fetchedAt = Number(getReader().getByTestId("fetched-at").textContent);
-    expect(fetchedAt).toBeGreaterThanOrEqual(sentBy - 200_000);
-    expect(fetchedAt).toBeLessThanOrEqual(receivedBy - 200_000);
   });
 
   it("keeps no error of a failed refetch for a later reader", async () => {
@@ -238,24 +176,6 @@ describe("useActionQuery", () => {
     expect(getRequestCount()).toBe(1);
   });
 
-  it("keeps refetch the same across a refetch, so an effect keyed on it reads once", async () => {
-    const renders: ReaderRender[] = [];
-    setup(<StaleProjectsReader renders={renders} />, {
-      responses: [PAGE, REFRESHED_PAGE],
-    });
-    await waitFor(() => expect(getData()).toHaveTextContent('"c-1"'));
-    const refetch = renders.at(-1)?.refetch;
-
-    await userEvent.click(getReader().getByRole("button", { name: "stale" }));
-
-    await waitFor(() => expect(getData()).toHaveTextContent("c-1-refreshed"));
-    await waitFor(() =>
-      expect(getReader().getByTestId("fetching")).toHaveTextContent("idle"),
-    );
-    expect(renders.at(-1)?.refetch).toBe(refetch);
-    expect(getRequestCount()).toBe(2);
-  });
-
   it("isn't fetching once a refetch's result shows", async () => {
     const renders: ReaderRender[] = [];
     setup(<StaleProjectsReader renders={renders} />, {
@@ -324,7 +244,6 @@ function ProjectsReader({
 }
 
 type ReaderRender = {
-  refetch: unknown;
   cursor: string | null;
   isFetching: boolean;
 };
@@ -340,7 +259,7 @@ function StaleProjectsReader({ renders }: { renders: ReaderRender[] }) {
   });
 
   useEffect(() => {
-    renders.push({ refetch, cursor: data?.end_cursor ?? null, isFetching });
+    renders.push({ cursor: data?.end_cursor ?? null, isFetching });
   });
   useEffect(() => {
     if (isStale) {
@@ -364,32 +283,16 @@ const getReader = (label = "reader") =>
 
 const getData = (label?: string) => getReader(label).getByTestId("data");
 
-const getRequestCount = () => fetchMock.callHistory.calls(EXECUTE_PATH).length;
-
-// A read's entry appears in the store as it starts, before its request does.
-const getReadEntries = (store: SdkStore) =>
-  Object.values(store.getState()[Api.reducerPath].queries).filter(
-    (entry) => entry?.endpointName === "queryHttpAction",
-  );
-
-type SetupOpts = {
+type SetupOpts = RenderReadersOpts & {
   responses?: (ExecuteResponse | Promise<ExecuteResponse>)[];
-  bundleExports?: Partial<MetabaseEmbeddingSdkBundleExports>;
 };
 
 function setup(
   readers: ReactNode,
-  {
-    responses = [],
-    bundleExports = {
-      queryHttpAction,
-      getHttpActionReadSelector,
-      getLoginStatus,
-    },
-  }: SetupOpts = {},
+  { responses = [], ...renderOpts }: SetupOpts = {},
 ) {
   const pendingResponses = [...responses];
-  fetchMock.post(EXECUTE_PATH, () => {
+  fetchMock.post(LINEAR_PROJECTS_EXECUTE_PATH, () => {
     const response = pendingResponses.shift();
     if (response === undefined) {
       throw new Error("No response left for the HTTP action");
@@ -397,18 +300,5 @@ function setup(
     return response;
   });
 
-  const { state } = setupSdkState();
-
-  const { rerender, store } = renderWithSDKProviders(<>{readers}</>, {
-    metabaseEmbeddingSdkBundleExports: bundleExports,
-    storeInitialState: state,
-    componentProviderProps: {
-      authConfig: createMockSdkConfig(),
-    },
-  });
-
-  return {
-    rerender: (next: ReactNode) => rerender(<>{next}</>),
-    store,
-  };
+  return renderReaders(readers, renderOpts);
 }

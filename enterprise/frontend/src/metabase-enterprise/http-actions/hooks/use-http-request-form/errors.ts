@@ -1,6 +1,8 @@
 import { t } from "ttag";
 import _ from "underscore";
 
+import type { HttpRequestMethod } from "metabase-types/api";
+
 import {
   type FormErrors,
   getNotNumberErrors,
@@ -15,11 +17,16 @@ import type {
   ResultRow,
   Row,
 } from "./types";
-import { parseConditionValue, parseGraphqlVariables } from "./values";
+import {
+  parseConditionValue,
+  parseGraphqlVariables,
+  scanRequestPlaceholders,
+} from "./values";
 
 const BODY_KEY = "http_action.request.body";
 export const FORM_KEY = `${BODY_KEY}.form`;
 const FAILURE_WHEN_KEY = "http_action.response.failure_when";
+const WRITE_METHODS: HttpRequestMethod[] = ["PUT", "PATCH", "DELETE"];
 
 /**
  * What the values don't have yet: a name, which only a save needs, then a URL and a GraphQL query, which a test and a
@@ -172,4 +179,17 @@ function getEqualsMessage(value: string): string {
   return parsed.isValid && parsed.content === null
     ? t`A condition can't equal null. Choose is missing or null instead.`
     : t`Enter a JSON value, such as false, 0 or "failed".`;
+}
+
+/**
+ * Why the result of `request` can't be cached, as a save would say: it sends an idempotency key, or its method writes.
+ * Undefined when it can be, as far as the editor can tell: whether a GraphQL query writes is the server's to say.
+ */
+export function getCacheRefusal(request: RequestValues): string | undefined {
+  if (scanRequestPlaceholders(request).request) {
+    return t`A request that sends {{request.id}}, an idempotency key, can't cache its result.`;
+  }
+  return WRITE_METHODS.includes(request.method)
+    ? t`A ${request.method} request writes, so it can't cache its result.`
+    : undefined;
 }

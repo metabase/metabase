@@ -93,6 +93,7 @@ function TestPanel(
     <HttpActionTestPanel
       {...props}
       target={TARGET}
+      isCaching={false}
       state={state}
       onStateChange={setState}
     />

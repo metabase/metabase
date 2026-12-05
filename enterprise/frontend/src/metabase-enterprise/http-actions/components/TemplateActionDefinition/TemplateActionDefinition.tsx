@@ -1,139 +1,101 @@
-import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
-import { Button, Group, Stack, Text } from "metabase/ui";
+import { Card, Group, Icon, Stack, Text } from "metabase/ui";
 import { useListHttpRequestEnvsQuery } from "metabase-enterprise/api";
 import type {
   ActionProvider,
   ActionProviderTemplate,
-  HttpActionProviderDefinition,
+  HttpProviderAction,
 } from "metabase-types/api";
 
+import { getEffectiveFailureWhen, getProviderIconName } from "../../utils";
 import {
-  type HttpActionErrors,
-  getErrorMessages,
-  isErrorKeyIn,
-} from "../../hooks/use-http-action-draft";
-import {
-  CACHE_KEY,
-  type HttpProviderActionResolution,
-  TEMPLATE_KEY,
-  setBinding,
-  setConfigValue,
-  updateParameterOverride,
-} from "../../hooks/use-http-provider-action-draft";
-import { getEffectiveFailureWhen } from "../../utils";
+  ErrorList,
+  type HttpActionFormResolution,
+  useFormReadOnly,
+} from "../HttpActionForm";
+import { FormParameterValueField } from "../HttpParameterInputs";
 import { FailureConditionSummary } from "../HttpResponseEditor";
 
 import { ResolvedRequestSection } from "./ResolvedRequestSection";
+import { TemplateActionDetachSection } from "./TemplateActionDetach";
+import { TemplateBindings } from "./TemplateBindings";
 import { TemplateCacheSection } from "./TemplateCacheSection";
-import { TemplateCard } from "./TemplateCard";
-import { TemplateConfigSection } from "./TemplateConfigSection";
-import { TemplateEnvBindings } from "./TemplateEnvBindings";
 import { TemplateParameterOverrides } from "./TemplateParameterOverrides";
-import { TemplateSecretBindings } from "./TemplateSecretBindings";
-import { isPlacedErrorKey } from "./utils";
+import {
+  CACHE_KEY,
+  CONFIG_KEY,
+  DEFINITION_KEY,
+  PARAMETERS_KEY,
+  TEMPLATE_KEY,
+} from "./utils";
 
 type TemplateActionDefinitionProps = {
   provider: ActionProvider;
   template: ActionProviderTemplate;
-  definition: HttpActionProviderDefinition;
-  resolution: HttpProviderActionResolution;
-  /** Why the definition can't be resolved yet. */
-  resolveBlocker: string | undefined;
-  errors: HttpActionErrors;
-  readOnly: boolean;
-  /** Shown beside the cache field: what can be done with the saved action's cache. */
-  cacheActions?: ReactNode;
-  /** Undefined where the action can't be detached: a new action, or one that can't be changed. */
-  detach?: {
-    /** Why it can't be detached yet. */
-    blocker: string | undefined;
-    onDetach: () => void;
-  };
-  onChange: (definition: HttpActionProviderDefinition) => void;
+  /** The saved action; undefined for a new one. */
+  action: HttpProviderAction | undefined;
+  resolution: HttpActionFormResolution;
+  isDirty: boolean;
 };
 
-/** The definition of an action of type `http_action_provider`: its template, config, bindings and narrowing. */
+/**
+ * The definition of an action of type `http_action_provider`, in the form of its values: its template, config,
+ * bindings and narrowing, and the request they resolve to.
+ */
 export function TemplateActionDefinition({
   provider,
   template,
-  definition,
+  action,
   resolution,
-  resolveBlocker,
-  errors,
-  readOnly,
-  cacheActions,
-  detach,
-  onChange,
+  isDirty,
 }: TemplateActionDefinitionProps) {
-  const { data: envs } = useListHttpRequestEnvsQuery();
+  const readOnly = useFormReadOnly();
   const failureWhen = getEffectiveFailureWhen(
     template.request.body?.type,
     template.response.failure_when,
   );
   const templateCache = template.response.cache;
-  // the cache row shows its errors, and a template without one has no row to show them
-  const isShownErrorKey = (key: string) =>
-    isPlacedErrorKey(key) ||
-    (templateCache !== undefined && isErrorKeyIn(key, CACHE_KEY));
-  const unplacedErrorMessages = Object.entries(errors).flatMap(
-    ([key, message]) =>
-      message !== undefined && key !== "name" && !isShownErrorKey(key)
-        ? [message]
-        : [],
-  );
+  const isDetachable = action !== undefined && !readOnly;
+  // the cache section shows its errors, and a template without one has no section to show them
+  const placedErrorKeys = [
+    "name",
+    TEMPLATE_KEY,
+    CONFIG_KEY,
+    `${DEFINITION_KEY}.secrets`,
+    `${DEFINITION_KEY}.env`,
+    PARAMETERS_KEY,
+    ...(templateCache !== undefined ? [CACHE_KEY] : []),
+  ];
 
   return (
     <Stack gap="2.5rem" data-testid="template-action-definition">
-      <TemplateCard
-        provider={provider}
-        template={template}
-        errorMessages={getErrorMessages(errors, TEMPLATE_KEY)}
-      />
-      <TemplateConfigSection
-        entries={template.config ?? []}
-        config={definition.config}
-        envNames={(envs ?? []).map(({ name }) => name)}
-        errors={errors}
-        readOnly={readOnly}
-        onChange={(slug, value) =>
-          onChange(setConfigValue(definition, slug, value))
-        }
-      />
-      <TemplateSecretBindings
-        slots={provider.secrets ?? []}
-        definition={definition}
-        errors={errors}
-        readOnly={readOnly}
-        onChange={(slot, name) =>
-          onChange(setBinding(definition, "secrets", slot, name))
-        }
-      />
-      <TemplateEnvBindings
-        slots={provider.env ?? []}
-        definition={definition}
-        errors={errors}
-        readOnly={readOnly}
-        onChange={(slot, name) =>
-          onChange(setBinding(definition, "env", slot, name))
-        }
-      />
-      <TemplateParameterOverrides
-        parameters={template.parameters ?? []}
-        overrides={definition.parameters}
-        errors={errors}
-        readOnly={readOnly}
-        onChange={(slug, changes) =>
-          onChange(updateParameterOverride(definition, slug, changes))
-        }
-      />
+      <TitleSection
+        label={t`Template`}
+        withCard={false}
+        asRegion
+        description={t`A template that this instance ships defines the request, the parameters and the response.`}
+      >
+        <Card withBorder>
+          <Group gap="md" wrap="nowrap" align="flex-start">
+            <Icon name={getProviderIconName(provider)} size={24} />
+            <Stack gap="xs">
+              <Text c="text-secondary">{provider.name}</Text>
+              <Text fw="bold">{template.name}</Text>
+              <Text>{template.description}</Text>
+            </Stack>
+          </Group>
+        </Card>
+        <ErrorList prefix={TEMPLATE_KEY} />
+      </TitleSection>
+      <TemplateConfigSection entries={template.config ?? []} />
+      <TemplateBindings provider={provider} />
+      <TemplateParameterOverrides parameters={template.parameters ?? []} />
       <ResolvedRequestSection
         resolution={resolution}
-        blocker={resolveBlocker}
-        errorMessages={unplacedErrorMessages}
-        isDetachable={detach !== undefined}
+        placedErrorKeys={placedErrorKeys}
+        isDetachable={isDetachable}
       />
       {failureWhen.length > 0 && (
         <TitleSection
@@ -146,34 +108,58 @@ export function TemplateActionDefinition({
         </TitleSection>
       )}
       {templateCache !== undefined && (
-        <TemplateCacheSection
-          templateCache={templateCache}
-          cache={definition.cache}
-          errors={errors}
-          readOnly={readOnly}
-          cacheActions={cacheActions}
-          onChange={(cache) => onChange({ ...definition, cache })}
+        <TemplateCacheSection templateCache={templateCache} action={action} />
+      )}
+      {isDetachable && (
+        <TemplateActionDetachSection
+          action={action}
+          resolution={resolution}
+          isDirty={isDirty}
         />
       )}
-      {detach !== undefined && (
-        <TitleSection
-          label={t`Detach`}
-          withCard={false}
-          description={t`Turn the action into an HTTP request with the resolved request, to edit all of it. It no longer gets fixes to the template.`}
-        >
-          <Group gap="md">
-            <Button
-              disabled={detach.blocker !== undefined}
-              onClick={detach.onDetach}
-            >
-              {t`Detach to HTTP request`}
-            </Button>
-            {detach.blocker !== undefined && (
-              <Text c="text-secondary">{detach.blocker}</Text>
-            )}
-          </Group>
-        </TitleSection>
-      )}
     </Stack>
+  );
+}
+
+type TemplateConfigSectionProps = {
+  entries: NonNullable<ActionProviderTemplate["config"]>;
+};
+
+function TemplateConfigSection({ entries }: TemplateConfigSectionProps) {
+  const { data: envs } = useListHttpRequestEnvsQuery();
+  const placeholderOptions = (envs ?? []).map(({ name }) => `env.${name}`);
+
+  return (
+    <TitleSection
+      label={t`Config`}
+      withCard={false}
+      asRegion
+      description={t`Fixed when the action is defined. A text entry can use a variable, as {{env.name}}; a date or a number can't.`}
+    >
+      {entries.length > 0 ? (
+        <Stack gap="md">
+          {entries.map((entry) => (
+            <FormParameterValueField
+              key={entry.slug}
+              name={`${CONFIG_KEY}.${entry.slug}`}
+              parameter={entry}
+              label={entry.name}
+              description={entry.description ?? undefined}
+              placeholder={
+                entry.default !== undefined ? String(entry.default) : undefined
+              }
+              required={entry.required}
+              placeholderOptions={placeholderOptions}
+            />
+          ))}
+        </Stack>
+      ) : (
+        <Text c="text-secondary">{t`This template has no config.`}</Text>
+      )}
+      <ErrorList
+        prefix={CONFIG_KEY}
+        fieldKeys={entries.map(({ slug }) => `${CONFIG_KEY}.${slug}`)}
+      />
+    </TitleSection>
   );
 }

@@ -12,6 +12,7 @@ export type {
 } from "./types";
 export {
   DEFAULT_TIMEOUT_MS,
+  MAX_CACHE_TTL_SECONDS,
   MAX_TIMEOUT_MS,
   getParameterItems,
   keepStored,
@@ -22,6 +23,7 @@ export {
 } from "./values";
 export {
   FORM_KEY,
+  getCacheRefusal,
   getHttpActionNameErrors,
   getMissingNameMessage,
 } from "./errors";

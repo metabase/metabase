@@ -23,6 +23,7 @@ import {
 import type { DataApp, HttpAction } from "metabase-types/api";
 
 import type { HttpActionArchiveChange } from "../../components/HttpActionArchiveModal";
+import { useHttpActionCacheOffConfirmation } from "../../components/HttpActionCache";
 import {
   ErrorList,
   type HttpActionFormState,
@@ -64,6 +65,7 @@ type HttpActionPageFrameProps<V> = {
   access: ReturnType<typeof useHttpActionAccess>;
   /** The state of the page's form, inside whose `FormProvider` the frame is. */
   form: HttpActionFormState<V>;
+  isTurningCacheOff: boolean;
   /** Shown after the archived banner. */
   banners?: ReactNode;
   children: ReactNode;
@@ -78,6 +80,7 @@ export function HttpActionPageFrame<V extends { name: string }>({
   newTemplateRef,
   access: { isRemoteSyncReadOnly, isArchived, canWrite, readOnly },
   form: { draft, errors, isDirty, saveBlocker, onSaved, onSaveRefused, cancel },
+  isTurningCacheOff,
   banners,
   children,
 }: HttpActionPageFrameProps<V>) {
@@ -154,6 +157,12 @@ export function HttpActionPageFrame<V extends { name: string }>({
     }
   };
 
+  const { save, cacheOffModal } = useHttpActionCacheOffConfirmation({
+    isTurningCacheOff,
+    apps,
+    onSave: handleSave,
+  });
+
   return (
     <>
       <PageContainer data-testid="http-action-page" gap="xl">
@@ -195,7 +204,7 @@ export function HttpActionPageFrame<V extends { name: string }>({
                 isDirty={isDirty || action === undefined}
                 isSaving={isCreating || isUpdating}
                 alwaysVisible={action === undefined}
-                onSave={handleSave}
+                onSave={save}
                 onCancel={() =>
                   action === undefined
                     ? navigate(Urls.dataStudioHttpActions())
@@ -216,6 +225,7 @@ export function HttpActionPageFrame<V extends { name: string }>({
         {children}
       </PageContainer>
       {archiveModal}
+      {cacheOffModal}
       <LeaveRouteConfirmModal
         isEnabled={isDirty}
         isLocationAllowed={isLocationAllowed}

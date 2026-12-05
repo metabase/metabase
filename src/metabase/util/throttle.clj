@@ -21,9 +21,11 @@
   (str/starts-with? (ex-message e) "Too many attempts!"))
 
 (defn retry-after-seconds
-  "The seconds the throttle exception `e` says to wait, or nil when it names none."
+  "The seconds the throttle exception `e` says to wait, at least 1, or nil when it names none."
   [^ExceptionInfo e]
-  (some->> (ex-message e) (re-find #"(\d+) seconds") second parse-long))
+  ;; `throttle.core` rounds the wait to the nearest second, so it says 0 in the last half second, and a client that
+  ;; obeys that retries at once and is refused again
+  (some->> (ex-message e) (re-find #"(\d+) seconds") second parse-long (max 1)))
 
 (defn throttle-response
   "Build a 429 Ring response from a throttle exception, extracting Retry-After when available.

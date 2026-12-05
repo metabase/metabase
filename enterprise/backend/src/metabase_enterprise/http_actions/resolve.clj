@@ -29,9 +29,9 @@
   "What the template action whose definition is `definition` resolves to with `provider` and its `template`:
   `{:definition :env-defaults}`. `:definition` is an `http_action` definition: the template's request with the config
   filled in, the slots renamed to the names they read, and the action's timeout and identity in it; the template's
-  parameters narrowed by the action; its response; and the secrets and env values the request names. `:env-defaults`
-  holds the default of each env slot the request reads, by the name it reads. Throws what [[http-request/fill-config]]
-  throws."
+  parameters narrowed by the action; its response, with the action's lower TTL, or no cache when the action's `cache`
+  is `false`; and the secrets and env values the request names. `:env-defaults` holds the default of each env slot the
+  request reads, by the name it reads. Throws what [[http-request/fill-config]] throws."
   [definition {secret-slots :secrets env-slots :env} template]
   (let [overrides (definition/stringify-keys (:parameters definition))
         config    (merge (into {}
@@ -51,7 +51,10 @@
                     :secrets    (vec (sort (:secrets names)))
                     :env        (vec (sort (:env names)))
                     :request    request
-                    :response   (:response template)}
+                    :response   (case (:cache definition)
+                                  nil   (:response template)
+                                  false (dissoc (:response template) :cache)
+                                  (assoc (:response template) :cache (:cache definition)))}
      :env-defaults (into {}
                          (keep (fn [{:keys [slot default]}]
                                  (let [env-name (env-names slot)]
@@ -145,6 +148,16 @@
   [action]
   (:definition (resolve-action action)))
 
+(defn cache-ttl-seconds
+  "How long the result of a call of `definition`, an effective definition as [[resolve-definition]] returns it, may be
+  reused, in seconds, or nil when it is kept for none. Resolving refuses a cache on a request that writes, sends an
+  idempotency key or doesn't parse; this answers nil for the first two again, so that no stored result answers a write."
+  [{:keys [request] :as definition}]
+  (when-let [ttl-seconds (get-in definition [:response :cache :ttl_seconds])]
+    (when-let [names (http-request/template-names request)]
+      (when-not (http-request/write-reason request names)
+        ttl-seconds))))
+
 ;;; ------------------------------------------------- Validation ---------------------------------------------------
 
 (defn- action-errors
@@ -179,10 +192,12 @@
     a default for each hidden parameter, no `{{config.*}}` placeholder, and no query name that its URL's query string
     has too
   - its request is one [[metabase-enterprise.http-request.core/request-template-errors]] finds nothing wrong in
+  - a response with a cache has a request that sends no `{{request.id}}` and doesn't write: not a PUT, PATCH or
+    DELETE, and no GraphQL mutation or subscription, as [[metabase-enterprise.http-request.core/write-reason]] says
   - a template action whose template is known only narrows the template's parameters (limits only tighten, enum
     values only shrink, a required parameter stays required, a hidden one has a default), gives a value to each
     required config entry and only literals and `{{env.*}}` placeholders in config values, binds only the provider's
-    slots, and resolves to a definition an `http_action` may have
+    slots, only lowers the template's cache or turns it off, and resolves to a definition an `http_action` may have
 
   A template action whose template is unknown is refused unless `import?`, which only an import passes, as the file
   may come from a newer Metabase: its [[status]] then says it is broken. The name being unique needs other rows, so

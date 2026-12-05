@@ -285,10 +285,6 @@
                     :name                 "listItems"
                     :type                 :http_action_provider
                     :http_action_provider {:template "catalog/list_items" :cache {:ttl_seconds 60}}}
-        ts         (fn [action]
-                     (typescript {:tables       []
-                                  :metrics      []
-                                  :http-actions [(schemas.http-action/http-action-schema action)]}))
         cache-tail (fn [ttl]
                      (str "  },\n"
                           "  cache: {\n"
@@ -296,15 +292,15 @@
                           "  }\n"
                           "} as const;\n"))]
     (testing "an action that caches its result says for how long after its result, and nothing of its request"
-      (is (str/includes? (ts cached) (str "      jsType: \"unknown\"\n    }\n" (cache-tail 300))))
-      (is (not (str/includes? (ts cached) "crm.example.com"))))
+      (is (str/includes? (ts-of cached) (str "      jsType: \"unknown\"\n    }\n" (cache-tail 300))))
+      (is (not (str/includes? (ts-of cached) "crm.example.com"))))
     (testing "one that doesn't has no cache"
       (is (not (contains? (schemas.http-action/http-action-schema uncached) :cache)))
-      (is (not (str/includes? (ts uncached) "cache"))))
+      (is (not (str/includes? (ts-of uncached) "cache"))))
     (testing "a template action says the TTL it lowers its template's to"
       (with-redefs [providers/extra-providers [catalog]]
         (is (= {:ttlSeconds 60} (:cache (schemas.http-action/http-action-schema lowered))))
-        (is (str/includes? (ts lowered) (cache-tail 60)))))))
+        (is (str/includes? (ts-of lowered) (cache-tail 60)))))))
 
 (deftest template-action-resolved-test
   (let [action {:id                   21
