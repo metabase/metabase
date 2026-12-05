@@ -9,7 +9,6 @@
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.audit-app.core :as audit]
-   [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.models.permissions-group :as perms-group]
@@ -608,15 +607,11 @@
   (mt/test-driver :postgres
     (audit-test/with-audit-db-restoration!
       (mt/with-premium-features #{:audit-app :transforms-testing}
-        (let [mp           (lib-be/application-database-metadata-provider audit/audit-db-id)
-              view         (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
+        (let [view         (t2/select-one :model/Table :db_id audit/audit-db-id {:where [:= [:lower :name] "v_users"]})
               inputs       [{:table {:schema (:schema view) :name (:name view)} :format "sql" :sql "SELECT 1"}]
               expectations [{:type "empty" :name "no other rows" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}]]
           (mt/with-temp [:model/Measure     {measure-id :id}    (data-testing.test-util/from-google-measure)
-                         :model/Measure     {audit-measure :id} {:name       "Audit users"
-                                                                 :table_id   (:id view)
-                                                                 :definition (lib/aggregate (lib/query mp (lib.metadata/table mp (:id view)))
-                                                                                            (lib/count))}
+                         :model/Measure     {audit-measure :id} (data-testing.test-util/measure-on (:id view) "Audit users")
                          :model/MeasureTest {audit-test-id :id} {:measure_id audit-measure :inputs inputs :expectations expectations}]
             (let [test-ids #(t2/select-pks-set :model/MeasureTest)
                   before   (test-ids)]

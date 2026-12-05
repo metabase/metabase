@@ -121,11 +121,7 @@
   (mt/with-temp [:model/Database    {db-id :id}                  {:engine :h2 :details {:db "mem:suite-member-delete-db"}}
                  :model/Table       {table-id :id}               {:db_id db-id :name "DELETED" :schema "PUBLIC" :active true}
                  :model/Table       {kept-table :id}             {:db_id (mt/id) :name "KEPT" :active true}
-                 :model/Measure     {deleted-measure :id}        {:name       "On the deleted database"
-                                                                  :table_id   table-id
-                                                                  :definition (let [mp (lib-be/application-database-metadata-provider db-id)]
-                                                                                (lib/aggregate (lib/query mp (lib.metadata/table mp table-id))
-                                                                                               (lib/count)))}
+                 :model/Measure     {deleted-measure :id}        (data-testing.test-util/measure-on table-id "On the deleted database")
                  :model/Segment     {deleted-segment :id}        {:name       "On the deleted database"
                                                                   :table_id   table-id
                                                                   :definition (let [mp (lib-be/application-database-metadata-provider db-id)]

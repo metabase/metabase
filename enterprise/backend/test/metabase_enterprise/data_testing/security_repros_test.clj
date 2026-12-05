@@ -273,8 +273,7 @@
                         :model/SegmentTest   {segment-test-id :id}   {:segment_id   segment-id
                                                                       :inputs       [sql-input]
                                                                       :expectations [output-expectation]}
-                        :model/Measure       {measure-id :id}        (assoc (data-testing.test-util/measure-on table-id "orders")
-                                                                            :table_id table-id)
+                        :model/Measure       {measure-id :id}        (data-testing.test-util/measure-on table-id "orders")
                         :model/MeasureTest   {measure-test-id :id}   {:measure_id   measure-id
                                                                       :inputs       [sql-input]
                                                                       :expectations [output-expectation]}]
@@ -518,15 +517,10 @@
   (mt/with-premium-features #{:advanced-permissions :transforms-testing}
     (do-with-unreachable-postgres
      (fn [db-id]
-       (let [mp       (lib-be/application-database-metadata-provider db-id)
-             table-id (t2/select-one-pk :model/Table :db_id db-id)]
+       (let [table-id (t2/select-one-pk :model/Table :db_id db-id)]
          ;; Outside `mt/with-db`: the default attributes of a temporary Measure name a test-data Table.
          (mt/with-temp [:model/Database    {other-db-id :id}  {}
-                        :model/Measure     {measure-id :id}   (data-testing.test-util/saveable-measure
-                                                               {:name       "orders"
-                                                                :table_id   table-id
-                                                                :definition (lib/aggregate (lib/query mp (lib.metadata/table mp table-id))
-                                                                                           (lib/count))})
+                        :model/Measure     {measure-id :id}   (data-testing.test-util/measure-on table-id "orders")
                         :model/MeasureTest {test-id :id}      {:measure_id   measure-id
                                                                :name         "saved"
                                                                :inputs       [sql-input]

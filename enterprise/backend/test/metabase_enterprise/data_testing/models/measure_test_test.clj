@@ -9,9 +9,6 @@
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
-   [metabase.lib-be.core :as lib-be]
-   [metabase.lib.core :as lib]
-   [metabase.lib.metadata :as lib.metadata]
    [metabase.measures.models.measure :as measure]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -153,29 +150,26 @@
           ;; A new Database gets default permissions for All Users; set them.
           (mt/with-db-perms-for-group! (perms-group/all-users) other-db {:perms/view-data      :unrestricted
                                                                          :perms/create-queries :query-builder}
-            (let [mp (lib-be/application-database-metadata-provider other-db)]
-              (mt/with-temp [:model/Measure     {writable-id :id}  (data-testing.test-util/from-google-measure)
-                             :model/Measure     {other-id :id}     {:table_id   other-table
-                                                                    :definition (-> (lib/query mp (lib.metadata/table mp other-table))
-                                                                                    (lib/aggregate (lib/count)))}
-                             :model/MeasureTest test-on-writable   {:measure_id writable-id}
-                             :model/MeasureTest test-on-other      {:measure_id other-id}]
-                (mt/with-data-analyst-role! (mt/user->id :lucky)
-                  (mt/with-current-user (mt/user->id :lucky)
-                    (testing "premise: the analyst may save tests of the first measure, and may read and edit the other measure but not save its tests, having no native queries on its database"
-                      (is (true? (boolean (mi/can-create? :model/MeasureTest {:measure_id writable-id}))))
-                      (is (true? (boolean (mi/can-read? (t2/hydrate (t2/select-one :model/Measure :id other-id) :can_read)))))
-                      (is (true? (boolean (mi/can-write? (t2/hydrate (t2/select-one :model/Measure :id other-id) :can_write)))))
-                      (is (false? (boolean (data-testing.models/can-run-native-query? other-db))))
-                      (is (false? (boolean (mi/can-create? :model/MeasureTest {:measure_id other-id})))))
-                    (testing "control: the analyst may rename the test of the first measure"
-                      (is (true? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:name "renamed"})))))
-                    (testing "an analyst without native queries on the other measure's database cannot move the test there"
-                      (is (false? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:measure_id other-id})))))
-                    (testing "a test can move away from a measure whose database the analyst has no native queries on"
-                      (is (true? (boolean (mi/can-update? (t2/hydrate test-on-other :can_write) {:measure_id writable-id})))))
-                    (testing "an input change of a test on that measure needs native queries on its database"
-                      (is (false? (boolean (mi/can-update? (t2/hydrate test-on-other :can_write) {:inputs data-testing.test-util/google-measure-inputs})))))))))))))))
+            (mt/with-temp [:model/Measure     {writable-id :id}  (data-testing.test-util/from-google-measure)
+                           :model/Measure     {other-id :id}     (data-testing.test-util/measure-on other-table "On the other database")
+                           :model/MeasureTest test-on-writable   {:measure_id writable-id}
+                           :model/MeasureTest test-on-other      {:measure_id other-id}]
+              (mt/with-data-analyst-role! (mt/user->id :lucky)
+                (mt/with-current-user (mt/user->id :lucky)
+                  (testing "premise: the analyst may save tests of the first measure, and may read and edit the other measure but not save its tests, having no native queries on its database"
+                    (is (true? (boolean (mi/can-create? :model/MeasureTest {:measure_id writable-id}))))
+                    (is (true? (boolean (mi/can-read? (t2/hydrate (t2/select-one :model/Measure :id other-id) :can_read)))))
+                    (is (true? (boolean (mi/can-write? (t2/hydrate (t2/select-one :model/Measure :id other-id) :can_write)))))
+                    (is (false? (boolean (data-testing.models/can-run-native-query? other-db))))
+                    (is (false? (boolean (mi/can-create? :model/MeasureTest {:measure_id other-id})))))
+                  (testing "control: the analyst may rename the test of the first measure"
+                    (is (true? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:name "renamed"})))))
+                  (testing "an analyst without native queries on the other measure's database cannot move the test there"
+                    (is (false? (boolean (mi/can-update? (t2/hydrate test-on-writable :can_write) {:measure_id other-id})))))
+                  (testing "a test can move away from a measure whose database the analyst has no native queries on"
+                    (is (true? (boolean (mi/can-update? (t2/hydrate test-on-other :can_write) {:measure_id writable-id})))))
+                  (testing "an input change of a test on that measure needs native queries on its database"
+                    (is (false? (boolean (mi/can-update? (t2/hydrate test-on-other :can_write) {:inputs data-testing.test-util/google-measure-inputs}))))))))))))))
 
 (deftest storage-path-of-a-test-of-a-measure-whose-definition-cannot-be-exported-test
   (testing "a test is stored under its measure's table even when the measure's definition cannot be exported"
@@ -259,11 +253,8 @@
   ([db-ids measure-ids f]
    (if-let [db-id (first db-ids)]
      (mt/with-temp [:model/Table {table-id :id} {:db_id db-id :name "OTHER" :schema "PUBLIC" :active true}]
-       (let [mp (lib-be/application-database-metadata-provider db-id)]
-         (mt/with-temp [:model/Measure {measure-id :id} {:table_id   table-id
-                                                         :definition (-> (lib/query mp (lib.metadata/table mp table-id))
-                                                                         (lib/aggregate (lib/count)))}]
-           (do-with-measures-on (rest db-ids) (conj measure-ids measure-id) f))))
+       (mt/with-temp [:model/Measure {measure-id :id} (data-testing.test-util/measure-on table-id "On a temporary table")]
+         (do-with-measures-on (rest db-ids) (conj measure-ids measure-id) f)))
      (f measure-ids))))
 
 (deftest can-write-and-can-query-statements-do-not-grow-with-databases-test
