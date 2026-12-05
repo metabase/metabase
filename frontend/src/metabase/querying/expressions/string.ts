@@ -18,7 +18,6 @@ export type StartDelimiter =
   | typeof OPEN_BRACKET;
 
 const STRING_ESCAPE: Record<string, string> = {
-  "\b": "\\b",
   "\t": "\\t",
   "\n": "\\n",
   "\f": "\\f",
@@ -27,7 +26,6 @@ const STRING_ESCAPE: Record<string, string> = {
 };
 
 const STRING_UNESCAPE: Record<string, string> = {
-  b: "\b",
   t: "\t",
   n: "\n",
   f: "\f",
