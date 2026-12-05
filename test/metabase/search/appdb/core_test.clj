@@ -72,6 +72,14 @@
             (is (= "Boom" (ex-message e)))
             (is (= ["Sync failed"] (map ex-message (.getSuppressed e))))))))))
 
+(deftest stale-index-recovery-inside-transaction-test
+  (when (= :postgres (mdb/db-type))
+    (search.tu/with-temp-index-table
+      (let [table (search.index/active-table)]
+        (t2/with-transaction [_conn]
+          (is (vector? (search-with-tracking! {:active :search_index__gone} {:active table})))
+          (is (= [{:ok 1}] (t2/query {:select [[[:inline 1] :ok]]}))))))))
+
 (deftest ^:parallel keyword-queries-run-as-separate-searches-test
   (testing "appdb keeps Metabot's keyword queries apart, so each is searched, scored and prefixed on its own"
     (is (= ["orders" "monthly revenue"]

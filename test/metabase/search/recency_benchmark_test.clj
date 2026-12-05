@@ -1,8 +1,10 @@
 (ns metabase.search.recency-benchmark-test
-  "Paired appdb search benchmarks with the scorer functions from a Git revision."
+  "Paired appdb search benchmarks against a Git revision."
   (:require
+   [clojure.data :as data]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
+   [clojure.test :refer [deftest is]]
    [java-time.api :as t]
    [metabase.app-db.core :as mdb]
    [metabase.lib.core :as lib]
@@ -12,6 +14,7 @@
    [metabase.search.appdb.query :as query]
    [metabase.search.appdb.scoring :as scoring]
    [metabase.search.config :as config]
+   [metabase.search.db :as db]
    [metabase.search.engine :as engine]
    [metabase.search.impl :as impl]
    [metabase.search.test-util :as search.tu]
@@ -19,27 +22,49 @@
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
-   [toucan2.core :as t2]))
+   [metabase.util.performance :as perf]
+   [toucan2.core :as t2]
+   [toucan2.realize :as t2.realize]))
 
-(defn- baseline-functions! [base-ref]
-  (let [{:keys [exit out err]} (shell/sh "git" "show" (str base-ref ":src/metabase/search/appdb/scoring.clj"))]
+(defn- revision-functions! [base-ref ns-sym path fn-names]
+  (let [{:keys [exit out err]} (shell/sh "git" "show" (str base-ref ":" path))]
     (when-not (zero? exit)
-      (throw (ex-info "Cannot read baseline scorer" {:base-ref base-ref, :error err})))
+      (throw (ex-info "Cannot read baseline functions" {:base-ref base-ref, :path path, :error err})))
     (into {}
           (keep (fn [form]
-                  (when (and (seq? form) (= 'defn (first form)) (#{'base-scorers 'with-scores} (second form)))
-                    (binding [*ns* (the-ns 'metabase.search.appdb.scoring)]
-                      (let [baseline-name (gensym "benchmark-")
-                            baseline-fn   (deref (eval (with-meta (cons 'defn (cons baseline-name (nnext form)))
+                  (when (and (seq? form) (#{'defn 'defn- 'mu/defn} (first form)) (fn-names (second form)))
+                    (binding [*ns* (the-ns ns-sym)]
+                      ;; Cursor-based revisions used this alias in query-index. Compile them in the current namespace.
+                      (let [form          (perf/postwalk #(if (= % 't2.realize/realize) `t2.realize/realize %) form)
+                            baseline-name (gensym "benchmark-")
+                            baseline-fn   (deref (eval (with-meta (cons (first form) (cons baseline-name (nnext form)))
                                                                   (meta form))))]
                         (ns-unmap *ns* baseline-name)
-                        [(keyword (second form)) baseline-fn])))))
-          (binding [*read-eval* false]
+                        [(keyword (name (second form))) baseline-fn])))))
+          (binding [*ns* (the-ns ns-sym)
+                    *read-eval* false]
             (read-string (str "(" out ")"))))))
 
+(deftest historical-query-index-realization-test
+  (let [source "(defn- query-index [rows] (mapv t2.realize/realize rows))"]
+    (mt/with-dynamic-fn-redefs [shell/sh (constantly {:exit 0, :out source})]
+      (let [{:keys [query-index]} (revision-functions! "baseline" 'metabase.search.appdb.core
+                                                       "src/metabase/search/appdb/core.clj" #{'query-index})]
+        (is (= [1 2] (query-index [1 2])))))))
+
+(defn- baseline-functions! [base-ref]
+  (merge (revision-functions! base-ref 'metabase.search.appdb.scoring "src/metabase/search/appdb/scoring.clj"
+                              #{'base-scorers 'with-scores})
+         (revision-functions! base-ref 'metabase.search.appdb.core "src/metabase/search/appdb/core.clj"
+                              #{'query-index})
+         (revision-functions! base-ref 'metabase.search.db "src/metabase/search/db.clj"
+                              #{'scored-search-rows})))
+
 (defn- with-variant [functions thunk]
-  (mt/with-dynamic-fn-redefs [scoring/base-scorers (:base-scorers functions)
-                              scoring/with-scores  (:with-scores functions)]
+  (mt/with-dynamic-fn-redefs [scoring/base-scorers  (:base-scorers functions)
+                              scoring/with-scores   (:with-scores functions)
+                              appdb/query-index     (:query-index functions)
+                              db/scored-search-rows (:scored-search-rows functions)]
     (thunk)))
 
 (defn- summary [samples]
@@ -61,11 +86,19 @@
                          (query/base-filtered-query (index/active-table) ctx (:search-string ctx)
                                                     [:legacy_input]))
         [sql & params] (mdb/compile sql-query)
-        raw            (val (first (first (t2/query (into [(str "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) " sql)] params)))))
-        plan           (first (json/decode+kw (str raw)))]
+        db-type        (mdb/db-type)
+        explain-prefix (case db-type
+                         :postgres "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "
+                         :mysql "EXPLAIN FORMAT=JSON "
+                         :h2 "EXPLAIN ")
+        raw            (val (first (first (t2/query (into [(str explain-prefix sql)] params)))))
+        plan           (case db-type
+                         :h2 {:plan (str raw)}
+                         :postgres (first (json/decode+kw (str raw)))
+                         :mysql (json/decode+kw (str raw)))]
     (spit file (json/encode plan))
-    {:execution-ms (get plan (keyword "Execution Time"))
-     :plan-file    (str file)}))
+    (cond-> {:plan-file (str file)}
+      (= :postgres db-type) (assoc :execution-ms (get plan (keyword "Execution Time"))))))
 
 (defn- recent-views [cards user-id now]
   (for [model   ["card" "dashboard" "table" "collection" "document"]
@@ -76,6 +109,16 @@
      :model_id  (:id (nth cards i))
      :context   context
      :timestamp (t/minus now (t/hours (+ i (if (= context :view) 36 12))))}))
+
+(defn- with-fixed-now [thunk]
+  (if (= :mysql (mdb/db-type))
+    ;; Unlike PostgreSQL's transaction clock, MySQL's NOW() advances between statements.
+    (try
+      (t2/query (str "SET timestamp = " (quot (t/to-millis-from-epoch (t/instant)) 1000)))
+      (thunk)
+      (finally
+        (t2/query "SET timestamp = 0")))
+    (thunk)))
 
 (defn- run-scenarios! [functions collection-id output-dir repeats]
   (vec
@@ -117,6 +160,10 @@
                                                             #(query-plan! ctx (io/file output-dir
                                                                                        (str (name user) "-" shape "-"
                                                                                             (name variant) ".json"))))]))}]
+           (when-not equivalent
+             (spit (io/file output-dir (str (name user) "-" shape "-response-diff.edn"))
+                   (pr-str (take 2 (data/diff (first before)
+                                              (first (remove #(= (first before) %) (concat before after))))))))
            (assert equivalent (str "Search responses changed: " user " " shape))
            result))))))
 
@@ -134,42 +181,54 @@
                   :view_count (mod i 101))))))
 
 (defn benchmark!
-  "Compare appdb searches against `base-ref` on a PostgreSQL test app DB.
-  Accepts `:cards` (default 10000), `:repeats` (default 7), and `:output-dir` for plans and results."
-  [{:keys [base-ref cards repeats output-dir]
-    :or   {cards 10000, repeats 7, output-dir "/tmp/search-recency-benchmark"}}]
+  "Compare appdb searches against `base-ref` on a test app DB.
+  Accepts `:cards` (default 10000), `:repeats` (default 7), and `:output-dir` for plans and results.
+  Refreshes PostgreSQL statistics before measurement unless `:analyze?` is false.
+  MySQL samples use a fixed session clock."
+  [{:keys [base-ref cards repeats output-dir analyze?]
+    :or   {cards      10000
+           repeats    7
+           output-dir "/tmp/search-recency-benchmark"
+           analyze?   true}}]
   (assert (and base-ref (<= 20 cards) (pos? repeats)))
   (mt/initialize-if-needed! :db :test-users)
-  (assert (= :postgres (mdb/db-type)))
-  (io/make-parents (io/file output-dir "results.edn"))
-  (mu/disable-enforcement
-    (search.tu/with-temp-index-table
-      (mt/with-temp [:model/Collection {collection-id :id} {}
-                     :model/Card prototype {:name          "ibis revenue specimen"
-                                            :collection_id collection-id
-                                            :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}]
-        (perms/grant-collection-read-permissions! (perms/all-users-group) collection-id)
-        (let [now       (t/offset-date-time)
-              card-rows (seed-cards! prototype cards collection-id now)
-              all-cards (into [prototype] card-rows)
-              functions {:before (baseline-functions! base-ref)
-                         :after  {:base-scorers (mt/original-fn #'scoring/base-scorers)
-                                  :with-scores  (mt/original-fn #'scoring/with-scores)}}
-              view-ids  (atom [])]
-          (try
-            (doseq [user [:crowberto :rasta]]
-              (swap! view-ids into (t2/insert-returning-pks! :model/RecentViews
-                                                             (recent-views all-cards (mt/user->id user) now))))
-            (engine/reindex! :search.engine/appdb {:in-place? true})
-            (mt/with-prometheus-system! [_ _system]
-              (let [report {:base-ref           base-ref
-                            :cards              cards
-                            :repeats            repeats
-                            :view-rows-per-user 200
-                            :results            (run-scenarios! functions collection-id output-dir repeats)}]
-                (spit (io/file output-dir "results.edn") (pr-str report))
-                report))
-            (finally
-              (when (seq @view-ids)
-                (t2/delete! :model/RecentViews :id [:in @view-ids]))
-              (t2/delete! :model/Card :collection_id collection-id))))))))
+  (assert (contains? #{:postgres :mysql :h2} (mdb/db-type)))
+  (let [analyze? (and analyze? (= :postgres (mdb/db-type)))]
+    (io/make-parents (io/file output-dir "results.edn"))
+    (mu/disable-enforcement
+      (search.tu/with-temp-index-table
+        (mt/with-temp [:model/Collection {collection-id :id} {}
+                       :model/Card prototype {:name          "ibis revenue specimen"
+                                              :collection_id collection-id
+                                              :dataset_query (lib/native-query (mt/metadata-provider) "SELECT 1")}]
+          (perms/grant-collection-read-permissions! (perms/all-users-group) collection-id)
+          (let [now       (t/offset-date-time)
+                card-rows (seed-cards! prototype cards collection-id now)
+                all-cards (into [prototype] card-rows)
+                functions {:before (baseline-functions! base-ref)
+                           :after  {:base-scorers       (mt/original-fn #'scoring/base-scorers)
+                                    :with-scores        (mt/original-fn #'scoring/with-scores)
+                                    :query-index        (mt/original-fn #'appdb/query-index)
+                                    :scored-search-rows (mt/original-fn #'db/scored-search-rows)}}
+                view-ids  (atom [])]
+            (try
+              (doseq [user [:crowberto :rasta]]
+                (swap! view-ids into (t2/insert-returning-pks! :model/RecentViews
+                                                               (recent-views all-cards (mt/user->id user) now))))
+              (engine/reindex! :search.engine/appdb {:in-place? true})
+              (when analyze?
+                (t2/query "ANALYZE"))
+              (mt/with-prometheus-system! [_ _system]
+                (let [report {:base-ref           base-ref
+                              :app-db-type        (mdb/db-type)
+                              :cards              cards
+                              :repeats            repeats
+                              :analyzed?          analyze?
+                              :view-rows-per-user 200
+                              :results            (with-fixed-now #(run-scenarios! functions collection-id output-dir repeats))}]
+                  (spit (io/file output-dir "results.edn") (pr-str report))
+                  report))
+              (finally
+                (when (seq @view-ids)
+                  (t2/delete! :model/RecentViews :id [:in @view-ids]))
+                (t2/delete! :model/Card :collection_id collection-id)))))))))
