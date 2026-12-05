@@ -643,7 +643,7 @@
                  (throw (ex-info (tru "Error preparing statement: {0}" (ex-message e))
                                  {:driver driver
                                   :type   driver-api/qp.error-type.invalid-query
-                                  :sql    (str/split-lines (driver/prettify-native-form driver sql))
+                                  :sql    (str/split-lines sql)
                                   :params params}
                                  e))))]
     (set-statement-query-timeout! driver stmt)
@@ -885,7 +885,7 @@
   [driver sql params e]
   (ex-info (tru "Error executing query: {0}" (ex-message e))
            (cond-> {:driver driver
-                    :sql    (str/split-lines (driver/prettify-native-form driver sql))
+                    :sql    (str/split-lines sql)
                     :params params
                     :type   driver-api/qp.error-type.invalid-query}
              (driver/query-canceled? driver e)
@@ -1003,7 +1003,7 @@
                                        (catch Throwable e
                                          (throw (ex-info (tru "Error executing query: {0}" (ex-message e))
                                                          {:driver driver
-                                                          :sql    (str/split-lines (driver/prettify-native-form driver sql))
+                                                          :sql    (str/split-lines sql)
                                                           :params params}
                                                          e))))]
              ;; TODO - we should probably be using [[reducible-rows]] instead to convert to the correct types
