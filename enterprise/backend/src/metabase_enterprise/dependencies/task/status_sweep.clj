@@ -32,10 +32,11 @@
   1000)
 
 (defn- sweeps
-  "The sweeps of the jobs' statuses, one per job and entity type, and of the dependencies of deleted entities:
-  `:deleted`, given an id and a limit, returns in order up to that many ids above it of deleted entities that a job
-  still holds rows of, which `:delete!` deletes, and `:missing` returns those of entities without a status, for which
-  `:insert!` inserts one."
+  "The sweeps of the jobs' statuses and of the dependencies of deleted entities, each a map of `:deleted` and
+  `:delete!`, of `:missing` and `:insert!`, or of both pairs: given an id and a limit, `:deleted` returns, in order, up
+  to that many ids above that id of deleted entities that still have a status of the job or dependencies, and `:delete!`
+  deletes their statuses, and for the dependency job their dependencies too, while `:missing` returns, the same way, the
+  ids of entities without a status of the job, and `:insert!` gives each of them one."
   []
   (concat
    (for [entity-type (deps.calculation/computed-types)
