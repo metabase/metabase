@@ -143,10 +143,7 @@ describe("AppBarControls", () => {
     const [importCall] = fetchMock.callHistory.calls(
       "path:/api/ee/remote-sync/import",
     );
-    expect(await importCall?.request?.json()).toEqual({
-      branch: "main",
-      expected_branch: "main",
-    });
+    expect(await importCall?.request?.json()).toEqual({});
   });
 
   it("asks what to do with unpushed changes before pulling", async () => {
@@ -168,8 +165,6 @@ describe("AppBarControls", () => {
       "path:/api/ee/remote-sync/import",
     );
     expect(await importCall?.request?.json()).toEqual({
-      branch: "main",
-      expected_branch: "main",
       merge: true,
       force: false,
     });

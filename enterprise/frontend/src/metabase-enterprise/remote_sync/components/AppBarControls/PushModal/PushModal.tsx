@@ -38,7 +38,6 @@ import { getDefaultCommitMessage } from "./utils";
 
 type PushModalProps = {
   opened: boolean;
-  branch: string;
   onTaskStarted: (task: SyncTask) => void;
   onClose: () => void;
 };
@@ -57,31 +56,21 @@ function getPushSchema() {
   });
 }
 
-export function PushModal({
-  opened,
-  branch,
-  onTaskStarted,
-  onClose,
-}: PushModalProps) {
+export function PushModal({ opened, onTaskStarted, onClose }: PushModalProps) {
   return (
     <Modal opened={opened} title={t`Push changes`} size="lg" onClose={onClose}>
       <FocusTrap.InitialFocus />
-      <PushModalBody
-        branch={branch}
-        onTaskStarted={onTaskStarted}
-        onClose={onClose}
-      />
+      <PushModalBody onTaskStarted={onTaskStarted} onClose={onClose} />
     </Modal>
   );
 }
 
 type PushModalBodyProps = {
-  branch: string;
   onTaskStarted: (task: SyncTask) => void;
   onClose: () => void;
 };
 
-function PushModalBody({ branch, onTaskStarted, onClose }: PushModalBodyProps) {
+function PushModalBody({ onTaskStarted, onClose }: PushModalBodyProps) {
   const applicationName = useSelector(getApplicationName);
   const defaultMessage = getDefaultCommitMessage(applicationName);
   const {
@@ -95,10 +84,9 @@ function PushModalBody({ branch, onTaskStarted, onClose }: PushModalBodyProps) {
     data: preflight,
     error: preflightError,
     isFetching: isFetchingPreflight,
-  } = useGetExportPreflightQuery(
-    { branch },
-    { refetchOnMountOrArgChange: true },
-  );
+  } = useGetExportPreflightQuery(undefined, {
+    refetchOnMountOrArgChange: true,
+  });
   const [exportChanges] = useExportChangesMutation();
   const error = changesError ?? preflightError;
 
@@ -117,7 +105,6 @@ function PushModalBody({ branch, onTaskStarted, onClose }: PushModalBodyProps) {
   const handleSubmit = async ({ message, strategy }: PushFormValues) => {
     const isForce = preflight.has_changes && strategy === "overwrite";
     const { task_id } = await exportChanges({
-      branch,
       message: message.trim() || defaultMessage,
       merge: preflight.has_changes && strategy === "merge",
       force: isForce,

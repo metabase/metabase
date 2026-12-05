@@ -30,17 +30,6 @@
   []
   (api/check-400 (remote-sync.settings/remote-sync-enabled) (tru "Git integration isn''t set up.")))
 
-(defn- check-branch
-  "Throws a 409 when `branch`, the branch the client believes is synced, is not the synced branch."
-  [branch]
-  (let [current (remote-sync.settings/branch)]
-    (when-not (= branch current)
-      (throw (ex-info (tru "The branch changed to {0} in another session. Refresh the page and try again." current)
-                      {:status-code     409
-                       :branch_mismatch true
-                       :current_branch  current
-                       :response/keys   #{:branch_mismatch :current_branch}})))))
-
 (defn- check-writable
   "Throws a 400 unless the current request can push its branch, which it can't on a read-only instance, nor when its
   branch is the synced branch and that branch is read-only."
@@ -152,26 +141,18 @@
           dependencies)))
 
 (api.macros/defendpoint :post "/import" :- ::remote-sync.schema/import-response
-  "Pull the synced content of the remote branch, or of `branch` to switch to it, into the worktree the request works in
-  or the main app, keeping its local changes when `merge`, discarding them when `force`, and refusing when it has some
-  otherwise; the main app of a read-write instance whose synced branch is read-only can't switch."
+  "Pull the synced content of the branch the request syncs into the worktree the request works in or the main app,
+  keeping its local changes when `merge`, discarding them when `force`, and refusing when it has some otherwise."
   [_route
    _query
-   {:keys [branch force merge expected_branch]}
+   {:keys [force merge]}
    :- [:map {:closed true}
-       [:branch {:optional true} ms/NonBlankString]
        [:force {:optional true} :boolean]
-       [:merge {:optional true} :boolean]
-       [:expected_branch {:optional true} ms/NonBlankString]]]
+       [:merge {:optional true} :boolean]]]
   (api/check-superuser)
   (check-configured)
-  (let [branch (or branch (remote-sync.settings/branch))
+  (let [branch (remote-sync.settings/branch)
         user   api/*current-user-id*]
-    (some-> expected_branch check-branch)
-    (api/check-400 (not (and (= :read-write (remote-sync.settings/remote-sync-type))
-                             (remote-sync.settings/current-worktree-read-only?)
-                             (not= branch (remote-sync.settings/remote-sync-branch))))
-                   (tru "Change the synced branch in the git settings."))
     (when-not (or force merge)
       (when (dirty?)
         (throw (ex-info (tru "You have changes that aren''t pushed yet. Pull again to keep or discard them.")
@@ -214,21 +195,22 @@
       (nil? tip) (assoc :branch_missing true))))
 
 (api.macros/defendpoint :post "/export" :- ::remote-sync.schema/export-response
-  "Push the synced content of this instance to `branch`, the synced branch, overwriting the changes of the remote since
-  the last sync when `force`, merging them in when `merge`, and stopping otherwise."
+  "Push the synced content of the worktree the request works in or the main app to the branch it syncs, overwriting the
+  changes of the remote since the last sync when `force`, merging them in when `merge`, and stopping otherwise."
   [_route
    _query
-   {:keys [message branch force merge]} :- [:map {:closed true}
-                                            [:message {:optional true} ms/NonBlankString]
-                                            [:branch ms/NonBlankString]
-                                            [:force {:optional true} :boolean]
-                                            [:merge {:optional true} :boolean]]]
+   {:keys [message force merge]} :- [:map {:closed true}
+                                     [:message {:optional true} ms/NonBlankString]
+                                     [:force {:optional true} :boolean]
+                                     [:merge {:optional true} :boolean]]]
   (api/check-superuser)
   (check-configured)
-  (let [user api/*current-user-id*]
-    (check-writable)
-    (check-branch branch)
-    (let [task (started (tasks/start! {:type "export" :branch branch :user-id user :event :event/remote-sync-export}
+  (check-writable)
+  (let [branch (remote-sync.settings/branch)
+        task   (started (tasks/start! {:type    "export"
+                                       :branch  branch
+                                       :user-id api/*current-user-id*
+                                       :event   :event/remote-sync-export}
                                       (fn [report]
                                         (with-open [repo (remote-sync.settings/repository)]
                                           (sync/push! repo branch (tasks/base-version)
@@ -236,19 +218,18 @@
                                                        :merge?  merge
                                                        :message (or message "Exported from Metabase")
                                                        :report  report})))))]
-      {:message (tru "Pushing changes") :task_id (:id task)})))
+    {:message (tru "Pushing changes") :task_id (:id task)}))
 
 (api.macros/defendpoint :get "/export-preflight" :- ::remote-sync.schema/export-preflight-response
-  "What a push to `branch`, the synced branch, would do: whether the remote changed since the last sync, and what a
+  "What a push to the branch the request syncs would do: whether the remote changed since the last sync, and what a
   merge would conflict on, merge in, and what a force push would discard."
-  [_route
-   {:keys [branch]} :- [:map {:closed true} [:branch ms/NonBlankString]]]
+  []
   (api/check-superuser)
   (check-configured)
-  (check-branch branch)
   (with-open [repo (remote-sync.settings/repository)]
     (sync/retry-when-changed
-     #(let [{:keys [base ours theirs remote-changed? history-rewritten?]} (sync/state repo branch (tasks/base-version))
+     #(let [{:keys [base ours theirs remote-changed? history-rewritten?]}
+            (sync/state repo (remote-sync.settings/branch) (tasks/base-version))
             {:keys [conflicts summary casualties]} (remote-sync.merge/merge-documents base ours theirs)]
         {:has_changes           remote-changed?
          :clean                 (empty? conflicts)
@@ -335,7 +316,7 @@
     (events/publish-event! :event/remote-sync-settings-update
                            {:details {:remote-sync-type (:remote-sync-type settings)}
                             :user-id api/*current-user-id*})
-    (if (and (remote-sync.settings/current-worktree-read-only?)
+    (if (and (= :read-only (remote-sync.settings/remote-sync-type))
              (or (nil? (tasks/base-version)) (not= source (pull-source))))
       (let [branch (remote-sync.settings/remote-sync-branch)
             task   (tasks/start! {:type "import" :branch branch :user-id api/*current-user-id*}
@@ -358,8 +339,8 @@
       (throw (ex-info (tasks/error-message e) {:status-code 400} e)))))
 
 (api.macros/defendpoint :post "/stash" :- ::remote-sync.schema/stash-response
-  "Push the synced content of this instance to the new branch `new_branch`, created at the version of the last sync,
-  and sync with it."
+  "Push the synced content of the worktree the request works in or the main app to the new branch `new_branch`, created
+  at the version of the last sync, which stays the version it syncs, as its branch stays the one it syncs."
   [_route
    _query
    {new-branch :new_branch message :message} :- [:map {:closed true}
@@ -376,7 +357,8 @@
                                                          (do (protocol/fetch! repo)
                                                              (protocol/version repo (remote-sync.settings/branch))))]
                                             (protocol/create-branch! repo new-branch base)
-                                            (sync/push! repo new-branch base {:message message :report report}))))))]
+                                            (dissoc (sync/push! repo new-branch base {:message message :report report})
+                                                    :version))))))]
       {:status "success" :message (tru "Pushing changes to {0}" new-branch) :task_id (:id task)})))
 
 (defn- present-user
