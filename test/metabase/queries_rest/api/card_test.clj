@@ -4875,13 +4875,37 @@
         (testing "without search query"
           (mt/let-url [url (param-values-url card param-key)]
             (is (partial= {:has_more_values false
-                           :values [[1 "Red Medicine"] [2 "Stout Burgers & Beers"] [3 "The Apple Pan"]]}
+                           :values [[29 "20th Century Cafe"] [8 "25°"] [93 "33 Taps"]]}
                           (mt/user-http-request :crowberto :get 200 url)))))
         (testing "with search query"
           (mt/let-url [url (param-values-url card param-key "pan")]
             (is (partial= {:has_more_values true
-                           :values [[3 "The Apple Pan"] [18 "The Original Pantry"] [62 "Hot Sauce and Panko"]]}
+                           :values [[62 "Hot Sauce and Panko"] [3 "The Apple Pan"] [18 "The Original Pantry"]]}
                           (mt/user-http-request :crowberto :get 200 url)))))))))
+
+(deftest fk-field-filter-values-come-from-fk-column-test
+  (testing "GET /api/card/:card-id/params/:param-key/values and search for a field filter on an FK list the FK
+            column's values (#85213)"
+    (let [mp             (mt/metadata-provider)
+          by-user-id     (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                             (lib/breakout (lib.metadata/field mp (mt/id :orders :user_id))))
+          user-ids       (into #{} (map first) (mt/rows (qp/process-query by-user-id)))
+          no-orders-name (->> (mt/rows (qp/process-query
+                                        (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                                            (lib/with-fields [(lib.metadata/field mp (mt/id :people :id))
+                                                              (lib.metadata/field mp (mt/id :people :name))])
+                                            (lib/order-by (lib.metadata/field mp (mt/id :people :id))))))
+                              (remove (comp user-ids first))
+                              first
+                              second)]
+      (mt/with-temp [:model/Card card (field-filters-card [(mt/id :orders :user_id)])]
+        (let [{:keys [values has_more_values]} (mt/user-http-request :rasta :get 200 (param-values-url card "tag0"))]
+          (is (= 1000 (count values)))
+          (is (every? (comp user-ids first) values))
+          (is (true? has_more_values)))
+        (testing "searching the name of a person without orders finds no value missing from the column"
+          (let [url (param-values-url card "tag0" (codec/url-encode no-orders-name))]
+            (is (every? (comp user-ids first) (:values (mt/user-http-request :rasta :get 200 url))))))))))
 
 (deftest parameters-with-source-is-static-list-test
   (with-card-param-values-fixtures [{:keys [card param-keys]}]
