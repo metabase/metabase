@@ -384,7 +384,7 @@
                         (let [^JobDetail detail (jobs/build (jobs/of-type c))]
                           {:class-name                       (.getName c)
                            :annotations                      (annotation-names c)
-                           :concurrent-execution-disallowed? (.isConcurrentExectionDisallowed detail)
+                           :concurrent-execution-disallowed? (.isConcurrentExecutionDisallowed detail)
                            :persist-job-data?                (.isPersistJobDataAfterExecution detail)}))))))
 
 (deftest defjob-defines-a-factory-test
@@ -500,6 +500,7 @@
     (let [standby? (.isInStandbyMode (task/scheduler))]
       (try
         (task/add-job! (blocking-job))
+        (is (true? (:concurrent-execution-disallowed? (task/job-info blocking-job-key))))
         (qs/start (task/scheduler))
         (test-schedule-once!)
         (finally
