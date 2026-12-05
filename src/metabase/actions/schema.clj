@@ -59,13 +59,14 @@
 (def ^:private execute-parameter-values-message
   (deferred-tru "value must map parameter ids to scalar values."))
 
-(def ^:private execute-parameter-value
-  "A parameter value on an execute request. [[::lib.schema.parameter/parameter.value]] would do, but its normalizer
-  turns a collection into `nil` while the request is decoded, and the action would then run with the parameter missing
-  instead of the request being rejected."
-  [:or
-   [:ref ::lib.schema.parameter/parameter.value.scalar]
-   [:sequential [:ref ::lib.schema.parameter/parameter.value.scalar]]])
+;; Any JSON value, as decoding would drop the entry of a value the schema refuses and run the action without it;
+;; `execute-action!` checks the value. The JSON schema says what runs.
+(mr/def ::execute-parameter-value
+  "A parameter value on an execute request: a string, a number, a boolean, null or a list of them."
+  (let [scalar {:anyOf [{:type "string"} {:type "number"} {:type "boolean"} {:type "null"}]}]
+    [:maybe
+     {:json-schema {:anyOf (conj (:anyOf scalar) {:type "array" :items scalar})}}
+     [:ref ::lib.schema.common/open-json]]))
 
 (mr/def ::execute-parameter-values
   "Parameter values for executing an action, keyed by the action's parameter names -- string-keyed, like every map whose
@@ -73,7 +74,7 @@
   (parameter-values-schema
    {:decoded-key-schema :string
     :key-schema         :string
-    :value-schema       execute-parameter-value
+    :value-schema       [:ref ::execute-parameter-value]
     :message            execute-parameter-values-message
     :decode             (fn [m] (cond-> m (map? m) (update-keys name)))}))
 
@@ -81,7 +82,7 @@
   (parameter-values-schema
    {:decoded-key-schema :string
     :key-schema         [:ref ::lib.schema.parameter/id]
-    :value-schema       execute-parameter-value
+    :value-schema       [:ref ::execute-parameter-value]
     :message            execute-parameter-values-message}))
 
 (def http-types

@@ -2,8 +2,7 @@
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.http-request.core :as http-request]
-   [metabase-enterprise.http-request.models.env :as env]
-   [metabase-enterprise.http-request.models.secret :as secret]
+   [metabase-enterprise.http-request.models :as models]
    [metabase.app-db.core :as mdb]
    [metabase.events.test-util :as events.tu]
    [metabase.test :as mt]
@@ -25,7 +24,7 @@
   (mt/with-temp-empty-app-db [_conn :h2]
     (encryption-test/with-secret-key "secret-key-for-http-request-secrets"
       (mdb/setup-db! :create-sample-content? false)
-      (let [[{:keys [id]}] (secret/create-http-request-secrets! [(secret-row "crm_api_token")])]
+      (let [[{:keys [id]}] (models/create-http-request-secrets! [(secret-row "crm_api_token")])]
         (testing "the stored value is not the plaintext"
           (is (not= "token-123" (raw-value id)))
           (is (encryption/decryptable-string? (raw-value id))))
@@ -38,7 +37,7 @@
   (mt/with-temp-empty-app-db [_conn :h2]
     (mdb/setup-db! :create-sample-content? false)
     (let [[{:keys [id]}] (encryption-test/with-secret-key nil
-                           (secret/create-http-request-secrets! [(secret-row "crm_api_token")]))]
+                           (models/create-http-request-secrets! [(secret-row "crm_api_token")]))]
       (is (= "token-123" (raw-value id)))
       (encryption-test/with-secret-key "secret-key-for-http-request-secrets"
         (testing "the startup heal encrypts a value stored before the key was set"
@@ -52,43 +51,46 @@
             (t2/select-one :model/HttpRequestSecret :id id)))
     (is (not (contains? (t2/select-one :model/HttpRequestSecret :id id) :value)))))
 
-(deftest secret-values-test
+(deftest exact-names-test
   (mt/with-temp [:model/HttpRequestSecret _ (secret-row "crm_api_token")
-                 :model/HttpRequestSecret _ (assoc (secret-row "other_token") :value "token-456")]
+                 :model/HttpRequestSecret _ (assoc (secret-row "other_token") :value "token-456")
+                 :model/HttpRequestEnv    _ {:name "crm_base_url" :value "https://crm.example.com"}
+                 :model/HttpRequestEnv    _ {:name "other_url" :value "https://other.example.com"}]
     (testing "only the names asked for, exactly"
-      (is (= {"crm_api_token" {:value "token-123" :allowed_hosts ["https://api.example.com"]}}
-             (http-request/secret-values ["crm_api_token" "CRM_API_TOKEN" "missing_token"])))
-      (is (= {} (http-request/secret-values []))))))
-
-(deftest env-values-test
-  (mt/with-temp [:model/HttpRequestEnv _ {:name "crm_base_url" :value "https://crm.example.com"}
-                 :model/HttpRequestEnv _ {:name "other_url" :value "https://other.example.com"}]
-    (testing "only the names asked for, exactly"
-      (is (= {"crm_base_url" "https://crm.example.com"}
-             (http-request/env-values #{"crm_base_url" "CRM_BASE_URL" "missing_url"}))))))
+      (doseq [[f names expected]
+              [[http-request/secret-values ["crm_api_token" "CRM_API_TOKEN" "missing_token"]
+                {"crm_api_token" {:value "token-123" :allowed_hosts ["https://api.example.com"]}}]
+               [http-request/secret-values [] {}]
+               [http-request/env-values #{"crm_base_url" "CRM_BASE_URL" "missing_url"}
+                {"crm_base_url" "https://crm.example.com"}]
+               [http-request/env-values [] {}]]]
+        (testing [f names]
+          (is (= expected (f names))))))))
 
 (deftest allowed-hosts-normalized-test
-  (testing "an update keeps the hosts lower-cased, each once, in order, as a create through the API does"
+  (testing "the hosts are kept lower-cased, each once, in order, on create and on update"
     (mt/with-model-cleanup [:model/HttpRequestSecret]
-      (let [[{:keys [id]}] (secret/create-http-request-secrets! [(secret-row "crm_api_token")])]
-        (secret/update-http-request-secrets! [{:id            id
-                                               :value         "token-456"
-                                               :allowed_hosts ["HTTPS://New.Example.com" "https://new.example.com"
-                                                               "http://Localhost:8080"]}])
-        (is (= ["https://new.example.com" "http://localhost:8080"]
-               (t2/select-one-fn :allowed_hosts :model/HttpRequestSecret :id id)))))))
+      (let [hosts          ["HTTPS://New.Example.com" "https://new.example.com" "http://Localhost:8080"]
+            normalized     ["https://new.example.com" "http://localhost:8080"]
+            stored         #(t2/select-one-fn :allowed_hosts :model/HttpRequestSecret :id %)
+            [{:keys [id]}] (models/create-http-request-secrets! [(assoc (secret-row "crm_api_token")
+                                                                        :allowed_hosts hosts)])]
+        (is (= normalized (stored id)))
+        (models/update-http-request-secrets! [{:id id :value "token-456" :allowed_hosts ["https://other.example.com"]}])
+        (models/update-http-request-secrets! [{:id id :value "token-789" :allowed_hosts hosts}])
+        (is (= normalized (stored id)))))))
 
 (deftest names-unique-ignoring-case-test
   (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestEnv]
-    (let [[{secret-id :id}] (secret/create-http-request-secrets! [(secret-row "crm_api_token")])
-          [{env-id :id}]    (env/create-http-request-envs! [{:name "crm_base_url" :value "https://crm.example.com"}])]
+    (let [[{secret-id :id}] (models/create-http-request-secrets! [(secret-row "crm_api_token")])
+          [{env-id :id}]    (models/create-http-request-envs! [{:name "crm_base_url" :value "https://crm.example.com"}])]
       (testing "two rows of one call with the same name are refused"
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A secret named other_token already exists\."
-                              (secret/create-http-request-secrets! [(secret-row "other_token")
+                              (models/create-http-request-secrets! [(secret-row "other_token")
                                                                     (secret-row "OTHER_TOKEN")]))))
       (testing "a row keeps its own name in another case"
-        (secret/update-http-request-secrets! [{:id secret-id :name "CRM_API_TOKEN"}])
-        (env/update-http-request-envs! [{:id env-id :name "CRM_BASE_URL"}])
+        (models/update-http-request-secrets! [{:id secret-id :name "CRM_API_TOKEN"}])
+        (models/update-http-request-envs! [{:id env-id :name "CRM_BASE_URL"}])
         (is (= "CRM_API_TOKEN" (t2/select-one-fn :name :model/HttpRequestSecret :id secret-id)))
         (is (= "CRM_BASE_URL" (t2/select-one-fn :name :model/HttpRequestEnv :id env-id)))))))
 
@@ -96,10 +98,10 @@
   (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestEnv]
     (doseq [[model create! update! delete! row]
             [[:model/HttpRequestSecret
-              secret/create-http-request-secrets! secret/update-http-request-secrets! secret/delete-http-request-secrets!
+              models/create-http-request-secrets! models/update-http-request-secrets! models/delete-http-request-secrets!
               #(secret-row (mt/random-name))]
              [:model/HttpRequestEnv
-              env/create-http-request-envs! env/update-http-request-envs! env/delete-http-request-envs!
+              models/create-http-request-envs! models/update-http-request-envs! models/delete-http-request-envs!
               #(hash-map :name (mt/random-name) :value "https://crm.example.com")]]]
       (testing model
         (let [rows        #(vec (repeatedly % row))

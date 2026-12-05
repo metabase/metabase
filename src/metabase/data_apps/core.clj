@@ -91,10 +91,8 @@
   nil)
 
 (defenterprise http-action-grant
-  "The grant under which a data app's `request` runs the HTTP `action`, as options of
-  [[metabase.actions.core/execute-action!]]: `{:http-grant :data-app :data-app app}`. Throws a 403 `not-allowed` unless
-  the request is confined to the data-app scope and comes from a live app that the user can open and that lists the
-  action. Without the data-apps feature, it always throws."
+  "The grant, options of [[metabase.actions.core/execute-action!]], under which a data app's `request` runs the HTTP
+  `action`. Throws a 403 `not-allowed` without the data-apps feature."
   metabase-enterprise.data-apps.checks
   [_request _action]
   (throw (ex-info (tru "This action can''t be run here.") {:status-code 403 :error-code "not-allowed"})))

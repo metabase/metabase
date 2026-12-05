@@ -2,7 +2,8 @@
   "`/api/ee/http-action/` endpoints, and the data apps feature's side of `POST /api/action/:id/execute` for an HTTP
   action."
   (:require
-   [metabase-enterprise.http-actions.impl :as impl]
+   [metabase-enterprise.http-actions.execute :as execute]
+   [metabase-enterprise.http-actions.limits :as limits]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase.actions.core :as actions]
    [metabase.actions.schema :as actions.schema]
@@ -11,30 +12,13 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.data-apps.core :as data-apps]
-   [metabase.global-system.system :as system]
    [metabase.premium-features.core :refer [defenterprise]]
-   [metabase.util.i18n :refer [tru]]
-   [metabase.util.throttle :as u.throttle]
-   [throttle.core :as throttle])
+   [metabase.util.api-error :as api-error]
+   [metabase.util.i18n :refer [tru]])
   (:import
    (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
-
-(defn new-http-action-throttle
-  "A throttle of at most 60 calls of HTTP actions per user in any minute, as each can hold a request thread for up to
-  its timeout."
-  []
-  (throttle/make-throttler :user-id :attempts-threshold 60 :attempt-ttl-ms 60000))
-
-(def ^:private http-action-throttle
-  (system/mutable-component-handle ::http-action-throttle new-http-action-throttle))
-
-(defn http-action-throttle-handle
-  "The [[metabase.global-system.mutable-component/MutableComponentHandle]] for the throttle on calls of HTTP actions, a
-  [[new-http-action-throttle]]."
-  []
-  http-action-throttle)
 
 (defn- check-http-action-admin-request
   "Throws a 403 unless the current user is a superuser and `request` isn't a data app's, whose code would see what an
@@ -55,28 +39,37 @@
                                    :type   (keyword (:type action))}
                             (:id action) (assoc :action_id (:id action)))))
 
+(defn- retry-after-response
+  "The error response to `e`, an error of an HTTP action's call that says when to retry, with that as its `Retry-After`
+  header, as the API's error handling would answer `e` otherwise."
+  [^ExceptionInfo e]
+  (let [{:keys [status-code retry-after] :as data} (ex-data e)]
+    {:status  status-code
+     :headers {"Retry-After" (str retry-after)}
+     :body    (merge {:message (ex-message e)} (api-error/response-data data))}))
+
 (defenterprise execute-http-action!
-  "Run the HTTP `action`, archived or not, with `parameters` under the grant a data app's `request` gives, in place of
-  the read check, since only admins read HTTP actions. A user who calls more often than [[http-action-throttle]] allows
-  gets a 429 `too-many-requests` with a `Retry-After` header."
+  "Run the HTTP `action` with `parameters` under the grant a data app's `request` gives, in place of the read check,
+  since only admins read HTTP actions. The grant is checked first, so a caller without one gets a 403 for an archived
+  action too; an archived action is a 404. An error that says when to retry, `:retry-after`, gets a 429 with a
+  `Retry-After` header: a user who calls more often than [[limits/check-call!]] allows."
   :feature :data-apps
   [request action parameters]
   (actions/check-enabled)
-  (let [grant     (data-apps/http-action-grant request action)
-        _         (api/check-404 (not (:archived action)))
-        throttled (try
-                    (throttle/check @http-action-throttle api/*current-user-id*)
-                    nil
-                    (catch ExceptionInfo e
-                      e))]
-    (if throttled
-      (u.throttle/throttle-response throttled {:message (ex-message throttled) :error-code "too-many-requests"})
-      (let [client-request-id (get-in request [:headers "x-metabase-request-id"])]
-        (track-http-action-executed! action (:http-grant grant))
-        ;; a Ring response, as the result's fields come from the upstream: returned as they are, `status`, `body` and
-        ;; `headers` fields would make the response
-        {:status 200
-         :body   (actions/execute-action! action parameters (assoc grant :client-request-id client-request-id))}))))
+  (let [grant             (data-apps/http-action-grant request action)
+        _                 (api/check-404 (not (:archived action)))
+        client-request-id (get-in request [:headers "x-metabase-request-id"])]
+    (try
+      (limits/check-call!)
+      (track-http-action-executed! action (:http-grant grant))
+      ;; a Ring response, as the result's fields come from the upstream: returned as they are, `status`, `body` and
+      ;; `headers` fields would make the response
+      {:status 200
+       :body   (actions/execute-action! action parameters (assoc grant :client-request-id client-request-id))}
+      (catch ExceptionInfo e
+        (if (:retry-after (ex-data e))
+          (retry-after-response e)
+          (throw e))))))
 
 (api.macros/defendpoint :post "/test" :- [:map {:closed                  true
                                                 :openapi/response-schema ::http-actions.schema/http-action.test-run}
@@ -103,7 +96,7 @@
     ;; a Ring response of its own, so that nothing of the upstream's answer, which the body holds, can be read as one
     {:status 200
      ;; the grant the superuser check above earns
-     :body   (impl/test-http-action! action (update-keys parameters name) {:http-grant :admin-test})}))
+     :body   (execute/test-http-action! action (update-keys parameters name) {:http-grant :admin-test})}))
 
 (def routes
   "`/api/ee/http-action` routes."

@@ -1,5 +1,5 @@
 (ns metabase-enterprise.http-actions.schema
-  "The schemas of the definitions of HTTP actions, which [[metabase-enterprise.http-actions.impl/validate!]] checks
+  "The schemas of the definitions of HTTP actions, which [[metabase-enterprise.http-actions.resolve/validate!]] checks
   every write against, and of a test run of one."
   (:require
    [malli.core :as mc]
@@ -20,6 +20,24 @@
    [:fn {:error/message "must start with a letter and hold only letters, digits and underscores"}
     #(boolean (re-matches #"[A-Za-z][A-Za-z0-9_]*" (u/qualified-name %)))]])
 
+(def parameter-types
+  "What each type of typed parameter is: `:mb`, its Metabase parameter type, `:value`, the schema of its values and
+  default, and `:limits`, the schema of each limit it takes, of which `:required` are not optional."
+  {"string"   {:mb :string/=    :value :string  :limits {:max_length pos-int?}}
+   "integer"  {:mb :number/=    :value :int     :limits {:min :int :max :int}}
+   "number"   {:mb :number/=    :value number?  :limits {:min number? :max number?}}
+   "boolean"  {:mb :boolean/=   :value :boolean}
+   "date"     {:mb :date/single :value :string}
+   "datetime" {:mb :date/single :value :string}
+   "enum"     {:mb :string/=    :value :string  :limits {:values [:sequential {:min 1} :string]} :required #{:values}}})
+
+(defn- limit-entries
+  "The map entries of the limits of `type`, a row of [[parameter-types]]: the required ones, or the others."
+  [{:keys [limits required]} required?]
+  (for [[k schema] limits
+        :when      (= required? (contains? required k))]
+    (if required? [k schema] [k {:optional true} schema])))
+
 (defn- http-action-parameter
   "The schema of a typed parameter of an HTTP action of `type-name`, with the `entries` that type adds."
   [type-name & entries]
@@ -35,29 +53,12 @@
 (mr/def ::http-action.parameter
   "A typed parameter of an HTTP action, which the server checks a value against before the call. `hidden` with a
   `default` makes a fixed value the caller can't set."
-  [:multi {:dispatch (fn [parameter] (some-> (when (map? parameter) (:type parameter)) u/qualified-name))}
-   ["string"   (http-action-parameter "string"
-                                      [:default {:optional true} :string]
-                                      [:max_length {:optional true} pos-int?])]
-   ["integer"  (http-action-parameter "integer"
-                                      [:default {:optional true} :int]
-                                      [:min {:optional true} :int]
-                                      [:max {:optional true} :int])]
-   ["number"   (http-action-parameter "number"
-                                      [:default {:optional true} number?]
-                                      [:min {:optional true} number?]
-                                      [:max {:optional true} number?])]
-   ["boolean"  (http-action-parameter "boolean"
-                                      [:default {:optional true} :boolean])]
-   ["date"     (http-action-parameter "date"
-                                      [:default {:optional true} :string])]
-   ["datetime" (http-action-parameter "datetime"
-                                      [:default {:optional true} :string])]
-   ["enum"     (http-action-parameter "enum"
-                                      [:values [:sequential {:min 1} :string]]
-                                      [:default {:optional true} :string])]
-   [::mc/default [:map
-                  [:type [:enum "string" "integer" "number" "boolean" "date" "datetime" "enum"]]]]])
+  (into [:multi {:dispatch (fn [parameter] (some-> (when (map? parameter) (:type parameter)) u/qualified-name))}]
+        (concat
+         (for [[type-name {:keys [value] :as row}] parameter-types]
+           [type-name (apply http-action-parameter type-name
+                             (concat (limit-entries row true) [[:default {:optional true} value]] (limit-entries row false)))])
+         [[::mc/default [:map [:type (into [:enum] (keys parameter-types))]]]])))
 
 (mr/def ::http-action
   "The definition of an action of type `http_action`: its typed parameters, the names of the secrets and env values it

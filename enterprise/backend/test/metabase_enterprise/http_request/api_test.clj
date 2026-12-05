@@ -83,17 +83,13 @@
 
 (deftest allowed-hosts-are-origins-test
   (mt/with-model-cleanup [:model/HttpRequestSecret]
-    (testing "a host without a scheme, or an origin with a path, is refused"
+    (testing "a host without a scheme, or an origin with a path, is refused, naming the field"
       (doseq [hosts [["api.github.com"] ["https://api.github.com/"] ["https://api.github.com/repos"]
                      ["ftp://api.github.com"] ["https://api.github.com\n"]]]
         (testing (pr-str hosts)
-          (mt/user-http-request :crowberto :post 400 "ee/http-request/secret" (assoc secret-body :allowed_hosts hosts)))))
-    (testing "origins are kept lower-cased, each once, in order"
-      (is (= ["https://api.github.com" "http://localhost:8080"]
-             (:allowed_hosts (mt/user-http-request :crowberto :post 200 "ee/http-request/secret"
-                                                   (assoc secret-body :allowed_hosts ["HTTPS://API.GitHub.com"
-                                                                                      "https://api.github.com"
-                                                                                      "http://localhost:8080"]))))))))
+          (is (=? {:errors {:allowed_hosts string?}}
+                  (mt/user-http-request :crowberto :post 400 "ee/http-request/secret"
+                                        (assoc secret-body :allowed_hosts hosts)))))))))
 
 (deftest changing-hosts-needs-value-test
   (mt/with-model-cleanup [:model/HttpRequestSecret]
@@ -185,34 +181,23 @@
                                                            :value         "token-123"
                                                            :allowed_hosts ["https://api.example.com"]}
                  :model/HttpRequestEnv    {env-id :id}    {:name "crm_base_url" :value "https://crm.example.com"}]
-    (doseq [[method path body] (routes secret-id env-id)
-            :let [refused (fn [user & request-options]
-                            (apply mt/user-http-request user method 403 path
-                                   (concat request-options (some-> body vector))))]]
-      (testing (str method " " path)
-        (testing "for a non-admin"
-          (is (= "You don't have permissions to do that." (refused :rasta))))
-        (testing "for a data app's request, even an admin's"
-          (is (= "scope_not_permitted"
-                 (:error (refused :crowberto {:request-options {:headers {"x-metabase-client" "data-app"}}})))))))
-    (is (= "token-123" (stored-value "crm_api_token")))))
-
-(deftest routes-need-feature-test
-  (mt/with-temp [:model/HttpRequestSecret {secret-id :id} {:name          "crm_api_token"
-                                                           :value         "token-123"
-                                                           :allowed_hosts ["https://api.example.com"]}
-                 :model/HttpRequestEnv    {env-id :id}    {:name "crm_base_url" :value "https://crm.example.com"}]
     (let [stored (fn [] [(t2/select :model/HttpRequestSecret) (t2/select :model/HttpRequestEnv)])
           before (stored)]
-      (mt/with-premium-features #{}
-        (doseq [[method path body] (routes secret-id env-id)]
-          (testing (str method " " path)
+      (doseq [[method path body] (routes secret-id env-id)
+              :let [request (fn [user status & request-options]
+                              (apply mt/user-http-request user method status path
+                                     (concat request-options (some-> body vector))))]]
+        (testing (str method " " path)
+          (testing "is refused to a non-admin"
+            (is (= "You don't have permissions to do that." (request :rasta 403))))
+          (testing "is refused to a data app's request, even an admin's"
+            (is (= "scope_not_permitted"
+                   (:error (request :crowberto 403 {:request-options {:headers {"x-metabase-client" "data-app"}}})))))
+          (mt/with-premium-features #{}
             (testing "is refused to an admin without the data apps feature, named as the /api/ee/ routes name it"
-              (mt/assert-has-premium-feature-error
-               "Data Apps"
-               (apply mt/user-http-request :crowberto method 402 path (some-> body vector))))
+              (mt/assert-has-premium-feature-error "Data Apps" (request :crowberto 402)))
             (testing "and to a non-admin, as every /api/ee/ route checks the feature first"
-              (apply mt/user-http-request :rasta method 402 path (some-> body vector))))))
+              (request :rasta 402)))))
       (testing "and nothing changes"
         (is (= before (stored)))
         (is (= "token-123" (stored-value "crm_api_token")))
