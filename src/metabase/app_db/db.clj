@@ -18,7 +18,7 @@
    [toucan2.jdbc.options :as t2.jdbc.options])
   (:import
    (clojure.lang ExceptionInfo)
-   (java.sql Connection SQLException)))
+   (java.sql Blob Connection SQLException)))
 
 (set! *warn-on-reflection* true)
 
@@ -764,3 +764,79 @@
   DELETE, unlike `t2/delete!`, does not unwrap it)."
   []
   (t2/query {:delete-from (t2/table-name :model/QueryCache)}))
+
+;;; ---------------------------------------------------- Quartz ------------------------------------------------------
+
+(defn quartz-table
+  "The Quartz table `table`, upper case on MySQL and lower case elsewhere, as Quartz's schema creates it."
+  [table]
+  (if (= :mysql (mdb.connection/db-type)) table (keyword (u/lower-case-en (name table)))))
+
+(defn- blob-bytes
+  "The bytes of `x`, a BLOB column value as the JDBC driver returns it: a byte array, a `java.sql.Blob`, or nil."
+  ^bytes [x]
+  (if (instance? Blob x)
+    (let [^Blob blob x]
+      (.getBytes blob 1 (int (.length blob))))
+    x))
+
+(defn- quartz-trigger-page
+  "Up to `page-size` of the triggers [[reducible-quartz-trigger-job-data]] returns, in key order, after the trigger
+  `after`, or from the first when `after` is nil."
+  [sched-name page-size {after-name :trigger_name, after-group :trigger_group, :as after}]
+  ;; The bytes are read inside the reduction, while the result set that holds a `Blob` is still open.
+  (into []
+        (map (fn [row]
+               {:trigger_name  (:trigger_name row)
+                :trigger_group (:trigger_group row)
+                :trigger_state (:trigger_state row)
+                :job_name      (:job_name row)
+                :job_data      (blob-bytes (:job_data row))}))
+        (t2/reducible-query {:select   [:trigger_name :trigger_group :trigger_state :job_name :job_data]
+                             :from     [(quartz-table :QRTZ_TRIGGERS)]
+                             :where    [:and
+                                        [:= :sched_name sched-name]
+                                        [:in :trigger_state ["ERROR" "WAITING" "BLOCKED"]]
+                                        ;; `(trigger_name, trigger_group) > (after-name, after-group)`, spelled out:
+                                        ;; MySQL cannot seek on a row-value comparison over trailing key columns
+                                        (when after [:>= :trigger_name after-name])
+                                        (when after
+                                          [:or [:> :trigger_name after-name] [:> :trigger_group after-group]])]
+                             :order-by [[:trigger_name :asc] [:trigger_group :asc]]
+                             :limit    page-size})))
+
+(mu/defn reducible-quartz-trigger-job-data
+  "A reducible of the `ERROR`, `WAITING` and `BLOCKED` triggers of Quartz scheduler `sched-name`, in every group, each
+  a map of `:trigger_name`, `:trigger_group`, `:trigger_state`, `:job_name` and `:job_data`, the stored job data as a
+  byte array or nil.
+  It reads the triggers `page-size` at a time, 500 by default, ordered by name and group, so it holds at most that many
+  triggers' job data at once on every app DB."
+  ([sched-name :- :string]
+   (reducible-quartz-trigger-job-data sched-name 500))
+  ([sched-name :- :string
+    page-size  :- pos-int?]
+   ;; Paged by key rather than streamed: MySQL's driver ignores the fetch size unless `useCursorFetch` is set, and
+   ;; would read every trigger's job data, queued message payloads included, before the first row.
+   ;; The pages follow the primary key, `(sched_name, trigger_name, trigger_group)`, so each query seeks into it rather
+   ;; than sorting what is left, and no trigger is skipped or read twice. The last page costs one more query, which
+   ;; finds nothing.
+   (eduction cat (iteration #(quartz-trigger-page sched-name page-size %)
+                            :somef seq
+                            :kf    peek))))
+
+(mu/defn set-quartz-trigger-error-state! :- :int
+  "Move the trigger `trigger-name` in `trigger-group` of Quartz scheduler `sched-name` from `WAITING` or `BLOCKED` to
+  Quartz's `ERROR` state, which trigger acquisition skips.
+  A trigger in any other state, such as one paused on purpose or one another node holds, is left as it is.
+  Returns the number of rows updated."
+  [sched-name    :- :string
+   trigger-name  :- :string
+   trigger-group :- :string]
+  ;; Quartz has no public way to set a trigger to `ERROR`. Moving a paused one there would let the next startup's
+  ;; reset resume it.
+  (t2/update! (quartz-table :QRTZ_TRIGGERS)
+              :sched_name    sched-name
+              :trigger_name  trigger-name
+              :trigger_group trigger-group
+              :trigger_state [:in ["WAITING" "BLOCKED"]]
+              {:trigger_state "ERROR"}))
