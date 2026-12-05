@@ -88,3 +88,15 @@
       (mt/with-dynamic-fn-redefs [config/load-sample-content? (constantly true)]
         (#'core/reconcile-sample-database! false))
       (is (not (t2/exists? :model/Database :is_sample true))))))
+
+(deftest shutdown-steps-follow-their-uses-test
+  (testing "every shutdown step runs before each step it uses, and every step named exists"
+    (let [position (zipmap (map first (#'core/shutdown-steps)) (range))
+          uses     core/shutdown-step-uses]
+      (is (= {:unknown #{}, :out-of-order []}
+             {:unknown      (into #{} (comp (mapcat (fn [[step used]] (cons step used))) (remove position)) uses)
+              :out-of-order (vec (for [[step used] uses
+                                       u           used
+                                       :when       (and (position step) (position u)
+                                                        (> (position step) (position u)))]
+                                   [step u]))})))))
