@@ -1,18 +1,24 @@
 (ns metabase.search.appdb.core-test
   (:require
    [clojure.test :refer :all]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.events.audit-log]
    [metabase.events.core :as events]
    [metabase.global-system.mutable-component :as mc]
+   [metabase.lib.core :as lib]
+   [metabase.queries.models.card :as card]
    [metabase.search.appdb.core]
    [metabase.search.appdb.index :as search.index]
    [metabase.search.core :as search]
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
+   [metabase.search.impl :as search.impl]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.tracing.core :as tracing]
+   [metabase.tracing.test-util :as tracing.tu]
    [toucan2.connection :as t2.conn]
    [toucan2.core :as t2]))
 
@@ -93,3 +99,61 @@
           (mt/with-temporary-setting-values [site-locale "de"]
             (is (not= english-index (search.index/active-table)))
             (is (= [["card" "Häuser"]] (search.index/search "haus")))))))))
+
+(defn- timing-search-context []
+  (search.impl/search-context {:current-user-id             (mt/user->id :crowberto)
+                               :is-superuser?               true
+                               :is-impersonated-user?       false
+                               :is-sandboxed-user?          false
+                               :is-routed-user?             false
+                               :models                     #{"card"}
+                               :search-string              "ibis"
+                               :search-engine              "appdb"
+                               :calculate-available-models? true
+                               :limit                      2}))
+
+(deftest search-stage-timings-test
+  (search.tu/with-temp-index-table
+    (mt/with-model-cleanup [:model/Card]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (card/create-cards! (for [bird-name ["ibis one" "ibis two" "ibis three" "ibis four"]]
+                              {:name                   bird-name
+                               :creator_id             (mt/user->id :crowberto)
+                               :database_id            (mt/id)
+                               :display                :table
+                               :visualization_settings {}
+                               :dataset_query          (lib/native-query (mt/metadata-provider) "SELECT 1")}))
+        (let [observed (atom [])]
+          (tracing.tu/with-span-exporter [exporter]
+            (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& args] (swap! observed conj (vec args)))
+                                        tracing/group-enabled? (fn [group] (= group :search))]
+              (is (= 2 (count (:data (search.impl/search (timing-search-context))))))
+              (is (= #{"query" "rank" "page" "model-set" "request"}
+                     (into #{} (comp (filter #(= :metabase-search/stage-duration-ms (first %)))
+                                     (map #(get-in % [1 :stage])))
+                           @observed)))
+              (is (= {"query" 4, "rank" 4, "page" 2, "request" 2}
+                     (into {} (comp (filter #(= :metabase-search/stage-rows (first %)))
+                                    (map (fn [[_ labels rows]] [(:stage labels) rows])))
+                           @observed)))
+              (is (every? #(= "success" (get-in % [1 :outcome]))
+                          (filter #(= :metabase-search/stage-duration-ms (first %)) @observed)))
+              (is (=? {"search.query" {:search.engine "appdb", :search.row_count 4}
+                       "search.rank" {:search.row_count 4}
+                       "search.page" {:search.row_count 2}}
+                      (into {} (map (fn [{:keys [name attrs]}] [name (update-keys attrs keyword)]))
+                            (tracing.tu/finished-spans exporter)))))))))))
+
+(deftest failed-query-timing-test
+  (search.tu/with-temp-index-table
+    (mt/with-current-user (mt/user->id :crowberto)
+      (let [observed (atom [])
+            failure  (ex-info "query failed" {})]
+        (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& args] (swap! observed conj (vec args)))
+                                    search.db/scored-search-rows (fn [& _] (throw failure))]
+          (is (identical? failure (try (search.impl/search (timing-search-context))
+                                       (catch Exception e e))))
+          (is (=? [[:metabase-search/stage-duration-ms {:stage "query", :outcome "error"} #(<= 0 %)]
+                   [:metabase-search/stage-duration-ms {:stage "rank", :outcome "error"} #(<= 0 %)]
+                   [:metabase-search/stage-duration-ms {:stage "request", :outcome "error"} #(<= 0 %)]]
+                  @observed)))))))

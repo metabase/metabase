@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.api.common :as api]
    [metabase.collections.models.collection :as collection]
    [metabase.dashboards.models.dashboard :as dashboard]
@@ -1623,3 +1624,48 @@
               (is (= {:source_unavailable true}
                      (select-keys metric metric-source-keys))
                   "the source is explicitly marked unavailable"))))))))
+
+(deftest fused-page-engine-metrics-test
+  (mt/with-test-user :crowberto
+    (mt/with-prometheus-system! [_ system]
+      (mt/with-dynamic-fn-redefs [perms/impersonated-user?       (constantly false)
+                                  perms/sandboxed-user?          (constantly false)
+                                  perms/routed-user?             (constantly false)
+                                  search.engine/active-engines   (constantly [:search.engine/semantic :search.engine/appdb])
+                                  search.engine/default-engine   (constantly :search.engine/semantic)
+                                  search.engine/fallback-engine  (constantly :search.engine/appdb)
+                                  search-core/ranked-results     (fn [{:keys [search-string]}]
+                                                                   (if (= search-string "broken")
+                                                                     (throw (ex-info "Failed" {}))
+                                                                     []))]
+        (doseq [[args engine] [[{:term-queries ["orders"]} "appdb"]
+                               [{:semantic-queries ["orders"]} "semantic"]
+                               [{:term-queries ["orders"], :semantic-queries ["orders"]} "mixed"]
+                               [{:term-queries ["orders"]
+                                 :semantic-queries ["broken"]
+                                 :partial-results? true} "appdb"]
+                               [{:filters-only? true} "semantic"]]]
+          (testing (pr-str args)
+            (analytics/clear! :metabase-search/stage-duration-ms)
+            (analytics/clear! :metabase-search/stage-rows)
+            (is (empty? (search/search args)))
+            (doseq [stage ["page" "enrich"]]
+              (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms
+                                                  {:engine engine, :stage stage, :outcome "success"}))))
+              (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-rows
+                                                  {:engine engine, :stage stage})))))))))))
+
+(deftest portable-id-lookup-is-timed-as-enrichment-test
+  (mt/with-test-user :crowberto
+    (mt/with-prometheus-system! [_ system]
+      (let [failure (ex-info "Portable ID lookup failed" {})]
+        (analytics/clear! :metabase-search/stage-duration-ms)
+        (mt/with-dynamic-fn-redefs [search.engine/default-engine           (constantly :search.engine/appdb)
+                                    search.engine/active-engines           (constantly [:search.engine/appdb])
+                                    search-core/ranked-results             (constantly [{:model "card", :id 1, :name "Ibis"}])
+                                    search/enrich-with-portable-entity-ids (fn [_] (throw failure))]
+          (is (identical? failure (try (search/search {:term-queries ["ibis"]})
+                                       (catch Exception e e))))
+          (doseq [[stage outcome] [["page" "success"] ["enrich" "error"]]]
+            (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms
+                                                {:engine "appdb", :stage stage, :outcome outcome}))))))))))
