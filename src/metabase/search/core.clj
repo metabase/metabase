@@ -12,6 +12,7 @@
    [metabase.search.impl :as search.impl]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.ingestion.query :as search.ingestion.query]
+   [metabase.search.instrumentation :as search.instrumentation]
    [metabase.search.spec :as search.spec]
    [metabase.search.util :as search.util]
    [metabase.settings.core :as setting]
@@ -33,6 +34,8 @@
   SearchableModel]
  [search.debug
   diagnose]
+ [search.instrumentation
+  with-stage]
  [search.engine
   model-set]
  [search.impl

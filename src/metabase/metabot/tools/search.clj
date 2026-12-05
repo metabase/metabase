@@ -519,31 +519,31 @@
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
         ;; [offset, offset+limit) and reports `:total` as the size of the full fused set — so the
         ;; total is knowable even under multi-query fusion, and only the returned page is hydrated.
-        {:keys [data total]} (search/search-results
-                              (assoc (search/search-context (merge lens
-                                                                   {:search-string   nil
-                                                                    :models          search-models
-                                                                    :current-user-id api/*current-user-id*
-                                                                    :is-superuser?   api/*is-superuser?*
-                                                                    :offset          (or offset 0)
-                                                                    :limit           limit}))
-                                     :telemetry-engine (case (count page-engines)
-                                                         0 :unknown
-                                                         1 (first page-engines)
-                                                         :mixed))
-                              search/model-set
-                              (vec fused-ranked))]
+        page-ctx        (assoc (search/search-context (merge lens
+                                                             {:search-string   nil
+                                                              :models          search-models
+                                                              :current-user-id api/*current-user-id*
+                                                              :is-superuser?   api/*is-superuser?*
+                                                              :offset          (or offset 0)
+                                                              :limit           limit}))
+                               :telemetry-engine (case (count page-engines)
+                                                   0 :unknown
+                                                   1 (first page-engines)
+                                                   :mixed))
+        {:keys [data total]} (search/search-results page-ctx search/model-set (vec fused-ranked))]
     ;; validate-and-enrich-documents drops stale/unreadable document hits and attaches live write
     ;; permission. Transforms need no such post-filter: they are :visibility :superuser in search, so
     ;; a non-superuser never has one in results to begin with.
-    (-> (->> data
-             (map postprocess-search-result)
-             enrich-with-collection-descriptions
-             enrich-with-database-engines
-             enrich-with-portable-entity-ids
-             enrich-with-metric-sources
-             enrich-with-measure-segment-base-tables
-             (validate-and-enrich-documents (boolean archived)))
+    (-> (search/with-stage page-ctx :enrich
+          #(->> data
+                (map postprocess-search-result)
+                enrich-with-collection-descriptions
+                enrich-with-database-engines
+                enrich-with-portable-entity-ids
+                enrich-with-metric-sources
+                enrich-with-measure-segment-base-tables
+                (validate-and-enrich-documents (boolean archived))
+                vec))
         (vary-meta assoc
                    :total total
                    :failed-queries (into [] (comp (mapcat :queries) (distinct)) failed)))))

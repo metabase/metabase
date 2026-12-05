@@ -1649,7 +1649,23 @@
             (analytics/clear! :metabase-search/stage-duration-ms)
             (analytics/clear! :metabase-search/stage-rows)
             (is (empty? (search/search args)))
+            (doseq [stage ["page" "enrich"]]
+              (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms
+                                                  {:engine engine, :stage stage, :outcome "success"}))))
+              (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-rows
+                                                  {:engine engine, :stage stage})))))))))))
+
+(deftest portable-id-lookup-is-timed-as-enrichment-test
+  (mt/with-test-user :crowberto
+    (mt/with-prometheus-system! [_ system]
+      (let [failure (ex-info "Portable ID lookup failed" {})]
+        (analytics/clear! :metabase-search/stage-duration-ms)
+        (mt/with-dynamic-fn-redefs [search.engine/default-engine           (constantly :search.engine/appdb)
+                                    search.engine/active-engines           (constantly [:search.engine/appdb])
+                                    search-core/ranked-results             (constantly [{:model "card", :id 1, :name "Ibis"}])
+                                    search/enrich-with-portable-entity-ids (fn [_] (throw failure))]
+          (is (identical? failure (try (search/search {:term-queries ["ibis"]})
+                                       (catch Exception e e))))
+          (doseq [[stage outcome] [["page" "success"] ["enrich" "error"]]]
             (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms
-                                                {:engine engine, :stage "page", :outcome "success"}))))
-            (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-rows
-                                                {:engine engine, :stage "page"}))))))))))
+                                                {:engine "appdb", :stage stage, :outcome outcome}))))))))))
