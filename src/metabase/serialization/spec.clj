@@ -22,6 +22,16 @@
     under that key and load with, deleting the children a loaded entity no longer holds. After an import writes the
     children of a batch, it calls the `:update!` of the model once with the rows `{pk id}` of the parents whose
     children, at any depth, it inserted, updated or deleted, so that the parent learns of the change.
+    A child is its model, or a map of its model and options, `{:model child-model :when pred :value k :omit-empty? b}`:
+    - `:when` nests children only in the rows of this model `pred` accepts: a row it refuses exports without the key,
+      and its entity is invalid when it holds the key, and loads no children under it. `pred` gets the columns the
+      spec copies, of the row on export and of the entity on import, normalized by `:schema` and at their default when
+      absent, so a keyword column like a `type` that YAML holds as a string is a keyword both ways.
+    - `:value k` exports each child as the value of `k` in its entity, so the key holds a flat list, and loads each
+      value `x` of the list as the child entity `{k x}`.
+    - `:omit-empty?` leaves the key out of an entity whose row has no children, so an entity that lacks the key has
+      none, and loading it deletes them all; but not on a pass that loads the entity without the key to close a
+      dependency cycle. Without it, an entity that lacks the key keeps the children of its row.
   - `:parent`, for a child model, `{:model parent-model :key column :order key-fn :import-only? bool}`: `column` holds
     the primary key of the parent, `key-fn` sorts the children nested in its entity, and with `:import-only?` the
     children export as entities of their own and load nested only from older exports.
@@ -91,6 +101,16 @@
    [:order        {:optional true} ifn?]
    [:import-only? {:optional true} :boolean]])
 
+(mr/def ::child
+  "A child of the spec of a parent model: its model, or a map of its model and its options."
+  [:or
+   :keyword
+   [:map {:closed true}
+    [:model       :keyword]
+    [:when        {:optional true} ifn?]
+    [:value       {:optional true} :keyword]
+    [:omit-empty? {:optional true} :boolean]]])
+
 (mr/def ::spec
   "The serialization spec of a model."
   [:map {:closed true}
@@ -100,7 +120,7 @@
    [:transform           {:optional true} [:map-of :keyword ::transform]]
    [:defaults            {:optional true} [:map-of :keyword :boolean]]
    [:identity            {:optional true} [:sequential {:min 1} :keyword]]
-   [:children            {:optional true} [:map-of :keyword :keyword]]
+   [:children            {:optional true} [:map-of :keyword ::child]]
    [:parent              {:optional true} ::parent]
    [:storage-paths       {:optional true} fn?]
    [:resource-paths      {:optional true} fn?]
@@ -246,9 +266,10 @@
   (:parent (spec model)))
 
 (defn children
-  "The `:children` of the spec of `model`, the map from the key its entity nests them under to each child model."
+  "The `:children` of the spec of `model`, the map from the key its entity nests them under to each child as a map,
+  `{:model child-model}` with its options, also for a child the spec names by its model alone."
   [model]
-  (:children (spec model)))
+  (update-vals (:children (spec model)) #(if (keyword? %) {:model %} %)))
 
 (defn columns
   "The columns an export of `model` selects: its primary key and the columns its spec copies or exports."

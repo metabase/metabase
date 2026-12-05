@@ -4515,6 +4515,14 @@
    :api #{}
    :uses #{premium-features enterprise/sso}}
 
+  enterprise/http-request
+  {:team       "Data Apps"
+   :codeowners true
+   :api #{metabase-enterprise.http-request.init}
+   :uses #{settings
+           startup
+           util}}
+
   enterprise/library
   {:team "UX West"
    :api  #{metabase-enterprise.library.api}
