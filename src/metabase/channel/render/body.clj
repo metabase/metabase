@@ -1089,6 +1089,11 @@
          :render/text (str (format-scalar-value timezone-id last-value metric-col viz-settings)
                            "\n" (trs "Nothing to compare to."))}))))
 
+(defn- label-null-step
+  "Replaces a nil step, the first value of a funnel row, with the `(empty)` label the interactive funnel shows for it."
+  [[step & more]]
+  (cons (if (nil? step) (tru "(empty)") step) more))
+
 (defn- all-unique?
   [funnel-rows]
   (let [ks (into #{} (map :key) funnel-rows)]
@@ -1202,7 +1207,7 @@
   (let [{:keys [rows cols viz-settings]} (normalize-funnel-data card dashcard data)
         funnel-viz    (:funnel.rows viz-settings)
         raw-rows      (map (juxt first second)
-                           (formatter/row-preprocess first second rows))
+                           (formatter/row-preprocess first second (map label-null-step rows)))
         rows          (if (and funnel-viz (all-unique? funnel-viz))
                         (funnel-rows funnel-viz raw-rows)
                         raw-rows)
