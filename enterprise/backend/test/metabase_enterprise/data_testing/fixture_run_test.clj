@@ -142,29 +142,27 @@
 (deftest measure-test-fixture-read-access-test
   (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}
-      (let [[{:keys [columns rows]}] (data-testing.test-util/google-segment-inputs-of-driver)]
-        (mt/with-temp [:model/Measure     {measure-id :id}                   (data-testing.test-util/from-google-measure)
+      (let [inline-inputs            (data-testing.test-util/google-segment-inputs-of-driver)
+            [{:keys [columns rows]}] inline-inputs]
+        (mt/with-temp [:model/Measure     {measure-id :id}   (data-testing.test-util/from-google-measure)
                        :model/TestFixture {fixture-eid :entity_id}
                        {:name "secret google and twitter" :columns columns :fixture_rows rows}]
           (mt/with-model-cleanup [:model/MeasureTest :model/DataTestRun]
-            (let [body       (fn [inputs]
-                               {:measure_id   measure-id
-                                :name         "Fixture test"
-                                :inputs       inputs
-                                :expectations data-testing.test-util/google-measure-expectations})
-                  {fixture-test-id :id} (mt/user-http-request :crowberto :post 200 "ee/measure-test"
-                                                              (body [(fixture-input fixture-eid)]))
-                  {inline-test-id :id}  (mt/user-http-request :crowberto :post 200 "ee/measure-test"
-                                                              (body (data-testing.test-util/google-segment-inputs-of-driver)))]
+            (let [create!               #(mt/user-http-request
+                                          :crowberto :post 200 "ee/measure-test"
+                                          {:measure_id   measure-id
+                                           :name         "Fixture test"
+                                           :inputs       %
+                                           :expectations data-testing.test-util/google-measure-expectations})
+                  run-test!             #(mt/user-http-request %1 :post %2 (str "ee/measure-test/" %3 "/run"))
+                  {fixture-test-id :id} (create! [(fixture-input fixture-eid)])
+                  {inline-test-id :id}  (create! inline-inputs)]
               (testing "control: rasta runs a saved measure test whose input does not name a fixture"
-                (is (= "passed" (:status (mt/user-http-request :rasta :post 200
-                                                               (str "ee/measure-test/" inline-test-id "/run"))))))
+                (is (= "passed" (:status (run-test! :rasta 200 inline-test-id)))))
               (testing "rasta may not run a saved measure test whose input names a fixture"
-                (let [response (mt/user-http-request :rasta :post 403 (str "ee/measure-test/" fixture-test-id "/run"))]
-                  (is (= "measure-test.unreadable-fixture" (:error-code response)))))
+                (is (= "measure-test.unreadable-fixture" (:error-code (run-test! :rasta 403 fixture-test-id)))))
               (testing "control: crowberto, who reads fixtures, runs the same saved test"
-                (is (= "passed" (:status (mt/user-http-request :crowberto :post 200
-                                                               (str "ee/measure-test/" fixture-test-id "/run")))))))))))))
+                (is (= "passed" (:status (run-test! :crowberto 200 fixture-test-id))))))))))))
 
 (deftest transform-test-with-a-fixture-test
   (mt/test-driver :postgres
