@@ -13,6 +13,8 @@ databaseChangeLog:
               - column:
                   name: entity_type
               - column:
+                  name: terminal
+              - column:
                   name: stale
               - column:
                   name: analysis_version
@@ -30,6 +32,8 @@ databaseChangeLog:
                   name: worktree_id
               - column:
                   name: entity_type
+              - column:
+                  name: terminal
               - column:
                   name: stale
               - column:
@@ -49,6 +53,8 @@ databaseChangeLog:
               - column:
                   name: entity_type
               - column:
+                  name: terminal
+              - column:
                   name: stale
               - column:
                   name: analysis_version
@@ -65,7 +71,7 @@ databaseChangeLog:
               - column:
                   name: worktree_id
               - column:
-                  name: entity_type
+                  name: terminal
               - column:
                   name: stale
               - column:
