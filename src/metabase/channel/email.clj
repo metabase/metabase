@@ -199,11 +199,14 @@
         ;; FIXME: postal doesn't accept recipients if it's a set, need to fix this from upstream
         (send-email! smtp-settings (assoc base-message to-type (seq batch)))))
     (catch Throwable e
-      (analytics/inc! :metabase-email/message-errors)
-      (when (not= :smtp-host-not-set (:cause (ex-data e)))
+      ;; No SMTP configured: the send was skipped, not attempted, so it is neither a message nor an error
+      ;; and should not move the email metrics (#86462).
+      (when-not (= :smtp-host-not-set (:cause (ex-data e)))
+        (analytics/inc! :metabase-email/message-errors)
         (throw e)))
     (finally
-      (analytics/inc! :metabase-email/messages))))
+      (when (channel.settings/email-configured?)
+        (analytics/inc! :metabase-email/messages)))))
 
 (mu/defn send-email-retrying!
   "Like [[send-message-or-throw!]] but retries sending on errors according to the retry settings."
