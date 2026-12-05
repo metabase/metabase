@@ -5,12 +5,11 @@ import {
   COMPARISON_PANEL_TOOLTIP_PROPS,
   TrendComparisonPanel,
 } from "./TrendComparisonPanel";
-import { TrendComparisonText } from "./TrendComparisonText";
 import {
-  type ComparisonResult,
-  type Trend,
-  getComparisonDisplay,
-} from "./compute";
+  TrendComparisonText,
+  getFittedComparisonDisplay,
+} from "./TrendComparisonText";
+import type { ComparisonResult, Trend } from "./compute";
 import { TEXT_SPACING } from "./constants";
 import { getChangeText } from "./utils";
 
@@ -19,13 +18,21 @@ const ROW_GAP = 8;
 interface SecondaryComparisonLineProps {
   comparison: ComparisonResult;
   formatOptions: ColumnSettings;
+  maxWidth?: number;
 }
 
 function SecondaryComparisonLine({
   comparison,
   formatOptions,
+  maxWidth,
 }: SecondaryComparisonLineProps) {
-  const display = getComparisonDisplay(comparison, formatOptions);
+  const display = getFittedComparisonDisplay({
+    comparison,
+    formatOptions,
+    maxWidth,
+    getText: (display) =>
+      `${comparison.comparisonDescStr}, ${getChangeText(display)}`,
+  });
 
   return (
     <>
@@ -54,11 +61,13 @@ function SecondaryComparisonLine({
 interface TrendComparisonStackProps {
   trend: Trend;
   formatOptions: ColumnSettings;
+  maxWidth?: number;
 }
 
 export function TrendComparisonStack({
   trend,
   formatOptions,
+  maxWidth,
 }: TrendComparisonStackProps) {
   const { comparisons, display } = trend;
 
@@ -90,11 +99,13 @@ export function TrendComparisonStack({
               comparison={comparison}
               date={display.date}
               formatOptions={formatOptions}
+              maxWidth={maxWidth}
             />
           ) : (
             <SecondaryComparisonLine
               comparison={comparison}
               formatOptions={formatOptions}
+              maxWidth={maxWidth}
             />
           )}
         </Ellipsified>

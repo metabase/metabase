@@ -29,7 +29,7 @@ export function PreviousValueComparisonTooltip({
   );
   const percentColor = sentimentColor ?? "text-primary";
   const valueFormatted = !isEmpty(comparisonValue)
-    ? formatValue(comparisonValue, { ...formatOptions, compact: true })
+    ? formatValue(comparisonValue, formatOptions)
     : display.comparisonValue;
 
   return (

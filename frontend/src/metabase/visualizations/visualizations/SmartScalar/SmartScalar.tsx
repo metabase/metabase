@@ -197,7 +197,6 @@ function SmartScalarComponent(
               trend={trend}
               formatOptions={formatOptions}
               size="lg"
-              compactValue={false}
             />
           ) : (
             <>
