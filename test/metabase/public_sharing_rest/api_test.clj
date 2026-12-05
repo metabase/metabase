@@ -27,6 +27,7 @@
    [metabase.queries-rest.api.card-test :as api.card-test]
    [metabase.query-processor.card :as qp.card]
    [metabase.query-processor.card-test :as qp.card-test]
+   [metabase.query-processor.core :as qp]
    [metabase.query-processor.middleware.process-userland-query-test :as process-userland-query-test]
    [metabase.query-processor.pivot.test-util :as api.pivots]
    [metabase.server.instance :as server.instance]
@@ -2563,6 +2564,20 @@
                                      "type"      "query"}
                             :user-id nil}
                            (last (snowplow-test/pop-event-data-and-user-id!))))))))))))))
+
+(deftest execute-public-action-nested-value-refused-test
+  (testing "a value that is an object, or a list holding a list, gets a 400, and the action doesn't run"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-temporary-setting-values [enable-public-sharing true]
+        (let [{:keys [public_uuid] :as action-opts} (shared-obj)]
+          (mt/with-actions [{} action-opts]
+            (with-redefs [api.public/action-execution-throttle (throttle/make-throttler :action-uuid :attempts-threshold 1000)]
+              (doseq [params [{"id" 1 "name" {"k" 1}} {"id" 1 "name" ["a" ["b"]]}]]
+                (testing (pr-str params)
+                  (is (= "An error occurred."
+                         (client/client :post 400 (format "public/action/%s/execute" public_uuid) {:parameters params})))))
+              (is (= [["African"]]
+                     (mt/rows (qp/process-query (mt/mbql-query categories {:fields [$name] :filter [:= $id 1]}))))))))))))
 
 (deftest execute-public-action-implicit-row-update-test
   (testing "POST /api/public/action/:uuid/execute works for an implicit row/update action"

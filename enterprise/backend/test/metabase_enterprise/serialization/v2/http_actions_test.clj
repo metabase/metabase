@@ -3,6 +3,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.http-actions.test-util :as http-actions.tu]
    [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase.serialization.core :as serialization]
@@ -11,10 +12,6 @@
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
-
-(def ^:private fixture-yaml
-  "The text of `actions/request_discount.yaml` of the test backend, an HTTP action as git holds it."
-  (delay (slurp (io/resource "http_actions/request_discount.yaml"))))
 
 (defn- load-file!
   "Loads a dump holding `content` as the file `actions/requestdiscount.yaml`, with `opts` of
@@ -35,7 +32,7 @@
   ;; the definition check needs the feature: without it, an import stores the definition unchecked
   (mt/with-premium-features #{:data-apps}
     (mt/with-model-cleanup [:model/Action]
-      (let [content (str/replace @fixture-yaml "    sign_identity: true\n" "    sign_identity: true\n    retries: 3\n")]
+      (let [content (str/replace @http-actions.tu/request-discount-yaml "    sign_identity: true\n" "    sign_identity: true\n    retries: 3\n")]
         (testing "an HTTP action file with a key its definition doesn't have fails to load, naming the file and the key"
           (let [e (thrown #(load-file! content))]
             (is (serialization/load-error? e))
@@ -50,7 +47,7 @@
 
 (deftest query-key-import-test
   (mt/with-model-cleanup [:model/Action :model/Database]
-    (let [content (str/replace @fixture-yaml
+    (let [content (str/replace @http-actions.tu/request-discount-yaml
                                "serdes/meta:\n"
                                (str "query:\n"
                                     "- database_id: No such database\n"

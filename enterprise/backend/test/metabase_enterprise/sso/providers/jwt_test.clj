@@ -40,12 +40,12 @@
                   _        (is (sso.test-setup/successful-login? (auth-sso 302 (jwt-assertion {:email email})))
                                "a normal login JWT logs in at /auth/sso")
                   user     (select-keys (t2/select-one :model/User :email email) [:id :email :first_name :last_name])
-                  identity (http-request/sign-identity {:user       (assoc user :groups ["All Users"])
-                                                        :method     :post
-                                                        :url        "https://crm.acme.com/deals"
-                                                        :app        "sales-app"
-                                                        :action     "dPCALbW7ub8tq-aDkqBEh"
-                                                        :request-id (str (random-uuid))})]
+                  identity (:token (http-request/sign-identity {:user       (assoc user :groups ["All Users"])
+                                                                :method     :post
+                                                                :url        "https://crm.acme.com/deals"
+                                                                :app        "sales-app"
+                                                                :action     "dPCALbW7ub8tq-aDkqBEh"
+                                                                :request-id (str (random-uuid))}))]
               (testing "/auth/sso"
                 (let [response (auth-sso 401 identity)]
                   (is (not (sso.test-setup/successful-login? response)))

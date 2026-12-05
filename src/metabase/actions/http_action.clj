@@ -19,9 +19,12 @@
 
 (defn check-enabled
   "Throws a 402 unless the instance has the data apps feature, which HTTP actions need: data apps and the admin test are
-  their only callers."
-  []
-  (premium-features/assert-has-feature :data-apps (tru "HTTP actions")))
+  their only callers. Given `action-or-type`, only when it is an HTTP action."
+  ([]
+   (premium-features/assert-has-feature :data-apps (tru "HTTP actions")))
+  ([action-or-type]
+   (when (http-type? action-or-type)
+     (check-enabled))))
 
 (def checked-columns
   "The columns of an Action that [[validate!]] reads."

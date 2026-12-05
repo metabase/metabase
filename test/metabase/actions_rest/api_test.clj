@@ -1284,6 +1284,33 @@
                          (:message (mt/user-http-request :crowberto :post 400 (format "action/%s/execute" action-id)
                                                          {:parameters {:name "Darth Vader"}}))))))))))
 
+(deftest execute-nested-value-refused-test
+  (testing "a value that is an object, or a list holding a list or an object, gets a 400 that names its parameter, and
+           the action doesn't run"
+    (mt/with-actions-test-data-and-actions-enabled
+      (mt/with-actions [{query-id :action-id}  unshared-action-opts
+                        {update-id :action-id} {:type :implicit :kind "row/update"}]
+        (let [message    "This value must be a string, a number, a boolean, null or a list of them."
+              query-path (format "action/%d/execute" query-id)
+              adhoc      {:name "Rename" :type "implicit" :kind "row/update" :table_id (mt/id :categories)}]
+          (doseq [[desc path body bad] [["a query action's object" query-path
+                                         {:parameters {"id" 1 "name" {"k" 1}}} :name]
+                                        ["a query action's list holding a list" query-path
+                                         {:parameters {"id" 1 "name" ["a" ["b"]]}} :name]
+                                        ["a query action's required value that is an object" query-path
+                                         {:parameters {"id" {"k" 1} "name" "Bob"}} :id]
+                                        ["an implicit action's list holding an object" (format "action/%d/execute" update-id)
+                                         {:parameters {"id" 2 "name" ["a" {"b" 1}]}} :name]
+                                        ["an ad-hoc action's object" "action/execute"
+                                         {:action adhoc :parameters {"id" 2 "name" {"k" 1}}} :name]]]
+            (testing desc
+              (is (= {:message    (str "The parameters are invalid: " (name bad) ": " message)
+                      :error-code "invalid-parameters"
+                      :errors     {bad message}}
+                     (mt/user-http-request :crowberto :post 400 path body))))))
+        (is (= [[1 "African"] [2 "American"]]
+               (mt/rows (mt/run-mbql-query categories {:fields [$id $name] :filter [:in $id 1 2] :order-by [[:asc $id]]}))))))))
+
 (deftest implicit-update-timestamp-round-trip-test
   (mt/test-drivers (mt/normal-drivers-with-feature :actions)
     (mt/with-actions-test-data-tables #{"users"}

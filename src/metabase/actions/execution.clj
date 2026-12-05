@@ -29,20 +29,35 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [metabase.workspaces.core :as workspaces]
    [toucan2.core :as t2]))
 
 (def ^:private RequestParameters
-  "Parameters as passed in from an endpoint, of shape `{<parameter-id> <value>}`."
-  [:maybe [:map-of ::lib.schema.parameter/id ::lib.schema.parameter/parameter.value]])
+  "Parameters as passed in from an endpoint, of shape `{<parameter-id> <value>}`. A value may be any JSON value, which
+  [[execute-action!]] checks, so that a bad one gets a 400 that names its parameter."
+  [:maybe [:map-of ::lib.schema.parameter/id ::actions.schema/execute-parameter-value]])
+
+(defn- check-parameter-values
+  "Throws a 400 `invalid-parameters` whose `:errors` name, by parameter id, each value of `request-parameters` that is
+  neither a scalar nor a list of scalars."
+  [request-parameters]
+  (when-let [errors (not-empty
+                     (into {}
+                           (keep (fn [[id value]]
+                                   (when-not (mr/validate ::lib.schema.parameter/parameter.value value)
+                                     [id (tru "This value must be a string, a number, a boolean, null or a list of them.")])))
+                           request-parameters))]
+    (let [message (tru "The parameters are invalid: {0}" (actions.http-action/errors-summary errors))]
+      ;; the message in the data too, since the API's error handling sends only the `:errors` of an error that has them
+      (throw (ex-info message {:status-code 400 :error-code "invalid-parameters" :message message :errors errors})))))
 
 (def ^:private ExecuteActionOpts
   [:map {:closed true}
    [:context             {:optional true} [:maybe :keyword]]
    [:dashboard-id        {:optional true} [:maybe ms/PositiveInt]]
-   ;; any keyword, so that a grant no endpoint gives is refused by the HTTP branch rather than by this schema, which
-   ;; production doesn't check
+   ;; any keyword: the HTTP branch refuses a grant no endpoint gives, as production doesn't check this schema
    [:http-grant          {:optional true} [:maybe :keyword]]
    [:data-app            {:optional true} [:maybe [:map
                                                    [:id        {:optional true} ms/PositiveInt]
@@ -250,7 +265,9 @@
 
 (mu/defn execute-action!
   "Execute the given action with the given parameters of shape `{<parameter-id> <value>}`. An HTTP action runs only
-  under the grant an endpoint puts in `opts`, as [[actions.http-action/execute!]] says."
+  under the grant an endpoint puts in `opts`, as [[actions.http-action/execute!]] says, and checks each value against
+  its parameter's type. Any other action throws a 400 `invalid-parameters`, whose `:errors` name the parameters, for a
+  value that is neither a scalar nor a list of scalars."
   ([action              :- ::actions.schema/action.executable
     request-parameters  :- RequestParameters]
    (execute-action! action request-parameters nil))
@@ -262,7 +279,8 @@
      ;; refused without a grant, so dashcards, public links and every other caller of this function are refused
      ;; without having to be found
      (actions.http-action/execute! action request-parameters opts)
-     (let [;; if a value is supplied for a hidden parameter, it should raise an error
+     (let [_ (check-parameter-values request-parameters)
+           ;; if a value is supplied for a hidden parameter, it should raise an error
            field-settings         (get-in action [:visualization_settings :fields])
            hidden-param-ids       (->> (vals field-settings)
                                        (filter :hidden)

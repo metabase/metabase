@@ -1,6 +1,6 @@
 (ns metabase-enterprise.http-request.render
   "The `request` template of an HTTP action filled in from a context, in a single pass: each value goes in as data,
-  encoded for its position, and is never parsed again."
+  encoded for its position, and is never parsed again. Also what a save refuses in a template."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.http-request.send :as send]
@@ -15,6 +15,8 @@
    (java.nio.charset StandardCharsets)))
 
 (set! *warn-on-reflection* true)
+
+;;; ------------------------------------------------- Placeholders -------------------------------------------------
 
 (def ^:private namespace-names
   "The placeholder namespaces, each with the names it has, or `:any`."
@@ -32,6 +34,8 @@
    :form "application/x-www-form-urlencoded"
    :text "text/plain; charset=utf-8"})
 
+;;; ----------------------------------------------- Reading templates ----------------------------------------------
+
 (defn- invalid-parameters
   ([message]
    (invalid-parameters message nil))
@@ -39,7 +43,7 @@
    (ex-info message (merge {:status-code 400 :error-code "invalid-parameters"} data))))
 
 (defn- tokens
-  "The string, placeholder and optional-block tokens of `template`."
+  "The string, placeholder and optional-block tokens of `template`. Throws a 400 for a template that doesn't parse."
   [template]
   (try
     (lib/parse-parameters template false)
@@ -47,7 +51,8 @@
       (throw (invalid-parameters (tru "Invalid template {0}: {1}" (pr-str template) (ex-message e)))))))
 
 (defn- placeholder
-  "The namespace keyword and name of the placeholder token `token`, as `[:params \"deal_id\"]`."
+  "The namespace keyword and name of the placeholder token `token`, as `[:params \"deal_id\"]`. Throws a 400 for an
+  unknown one."
   [{k :k}]
   (let [[ns-name placeholder-name] (str/split k #"\." 2)
         ns-key                     (keyword ns-name)
@@ -57,109 +62,59 @@
       (throw (invalid-parameters (tru "Unknown placeholder {0}." (str "{{" k "}}")))))
     [ns-key placeholder-name]))
 
-(defn- lookup
-  "The value of the placeholder `token` in `ctx`, or nil."
-  [ctx token]
-  (let [[ns-key placeholder-name] (placeholder token)
-        value                     (get-in ctx [ns-key placeholder-name])]
-    ;; never left out like a missing parameter: a request without its credentials or base URL is a misconfiguration
-    (when (and (nil? value) (#{:env :secrets} ns-key))
-      (throw (ex-info (tru "{0} is not set." (str "{{" (:k token) "}}"))
-                      {:status-code 400 :error-code "not-configured"})))
-    value))
+(defn- whole-placeholder
+  "The placeholder token that `template-tokens` are, when they are one placeholder and nothing else."
+  [[token :as template-tokens]]
+  (when (and (= 1 (count template-tokens)) (lib/parsed-param? token))
+    token))
 
-(defn- value->string
-  [value]
-  (if (sequential? value)
-    (str/join "," (map value->string value))
-    (str value)))
+;;; ------------------------------------------------- One token walk -----------------------------------------------
 
-(defn- raw [_ns-key s] s)
-
-(def ^:private raw-url-namespaces
-  "The namespaces whose values go in a URL as they are, so an env value can be a base URL."
-  #{:env :secrets})
-
-(defn- encode-for-url
-  "`s`, the value of a placeholder in namespace `ns-key`, as it goes in a URL: raw for [[raw-url-namespaces]], else
-  url-encoded."
-  [ns-key s]
-  (if (raw-url-namespaces ns-key)
-    s
-    ;; `+` too, which a query string would decode as a space
-    (str/replace (codec/url-encode s) "+" "%2B")))
-
-(defn- render-tokens
-  "`template-tokens` filled in as `{:s string :missing [name] :values [[ns-key start]]}`, with each value passed through
-  `(encode ns-key s)` and `:values` holding the namespace and index in `:s` of each value put in. An optional block is
-  left out when one of its values is missing."
-  [template-tokens ctx encode]
+(defn- substitute
+  "`template-tokens` with each placeholder replaced by the tokens `(replacement token)` gives, as `{:tokens :missing}`;
+  nil marks the placeholder missing. An optional block is left out when a placeholder in it is missing, and stands as
+  its tokens once none of its own placeholders is left, as a block needs one."
+  [template-tokens replacement]
   (reduce (fn [acc token]
             (cond
-              (string? token)
-              (update acc :s str token)
-
-              (lib/parsed-param? token)
-              (if-some [value (lookup ctx token)]
-                (let [ns-key (first (placeholder token))]
-                  (-> acc
-                      (update :values conj [ns-key (count (:s acc))])
-                      (update :s str (encode ns-key (value->string value)))))
-                (update acc :missing conj (:k token)))
-
-              (lib/parsed-optional-param? token)
-              (let [{:keys [s missing values]} (render-tokens (:args token) ctx encode)
-                    offset                     (count (:s acc))
-                    shift                      (map (fn [[ns-key start]] [ns-key (+ offset start)]))]
-                (cond-> acc
-                  (empty? missing) (-> (update :s str s)
-                                       (update :values into shift values))))))
-          {:s "" :missing [] :values []}
+              (string? token)           (update acc :tokens conj token)
+              (lib/parsed-param? token) (if-some [replaced (replacement token)]
+                                          (update acc :tokens into replaced)
+                                          (update acc :missing conj (:k token)))
+              :else                     (let [{replaced :tokens :keys [missing]} (substitute (:args token) replacement)]
+                                          (cond
+                                            (seq missing)                     acc
+                                            (some lib/parsed-param? replaced) (update acc :tokens conj
+                                                                                      (assoc token :args replaced))
+                                            :else                             (update acc :tokens into replaced)))))
+          {:tokens [] :missing []}
           template-tokens))
 
-(defn- render-template
-  "`template-tokens` filled in from `ctx` as [[render-tokens]] does; throws when a value outside an optional block is
-  missing."
-  [template-tokens ctx encode]
-  (let [{:keys [missing] :as rendered} (render-tokens template-tokens ctx encode)]
-    (when-let [missing (seq (distinct missing))]
-      (throw (invalid-parameters
-              (tru "Missing values for {0}." (str/join ", " (map #(str "{{" % "}}") missing)))
-              {:errors (into {}
-                             (keep #(when-let [[_ slug] (re-matches #"params\.(.+)" %)]
-                                      [slug (tru "This value is required.")]))
-                             missing)})))
-    rendered))
+(defn- missing-message [missing]
+  (tru "Missing values for {0}." (str/join ", " (map #(str "{{" % "}}") missing))))
 
-(defn- render-value
-  "The value of `template`: the value of its only placeholder as it is, or `::missing` when that has none; else the
-  filled-in string. A `template` that isn't a string is its own value."
-  [template ctx]
-  (if-not (string? template)
-    template
-    (let [[token :as template-tokens] (tokens template)]
-      (if (and (= 1 (count template-tokens)) (lib/parsed-param? token))
-        (let [value (lookup ctx token)]
-          (if (some? value) value ::missing))
-        (:s (render-template template-tokens ctx raw))))))
+;;; ---------------------------------------------------- Walkers ---------------------------------------------------
 
-(defn- render-entries
-  "The `[name value]` pairs of the map `templates`, each value filled in, without those whose only placeholder has no
-  value."
-  [templates ctx]
+(defn- keep-entries
+  "The `[k (f v)]` of each entry of the map `m`, in its order, but those whose value `f` makes `::missing`."
+  [f m]
   (into []
-        (keep (fn [[k template]]
-                (let [value (render-value template ctx)]
-                  (when-not (= ::missing value)
-                    [(u/qualified-name k) value]))))
-        templates))
+        (keep (fn [[k v]]
+                (let [v (f v)]
+                  (when-not (= ::missing v) [k v]))))
+        m))
 
-(defn- form-string
-  "The `[name value]` pairs `entries` url-encoded as a form, a list value repeating its name."
-  [entries]
-  (str/join "&" (for [[k value] entries
-                      v         (if (sequential? value) value [value])]
-                  (str (codec/form-encode k) "=" (codec/form-encode (value->string v))))))
+(defn- walk-json
+  "The JSON value `content` with `f` applied to each string in it, leaving out each map entry and list item that `f`
+  makes `::missing`."
+  [f content]
+  (cond
+    (string? content)     (f content)
+    (map? content)        (into {} (keep-entries #(walk-json f %) content))
+    (sequential? content) (into [] (comp (map #(walk-json f %)) (remove #{::missing})) content)
+    :else                 content))
+
+;;; ---------------------------------------------------- Checks ----------------------------------------------------
 
 (defn- header-line-break-message [k]
   (tru "The value of the header {0} can''t contain a line break." (u/qualified-name k)))
@@ -181,83 +136,6 @@
                     [[:headers k] (header-line-break-message k)]))))
         headers))
 
-(defn- render-headers [headers ctx]
-  (into {}
-        (map (fn [[k value]]
-               (let [s (value->string value)]
-                 (when (re-find #"[\r\n]" s)
-                   (throw (invalid-parameters (header-line-break-message k))))
-                 [k s])))
-        (render-entries headers ctx)))
-
-(defn- host-end
-  "The index in `url` where its scheme and authority end: the first `/`, `?` or `#` after `scheme://`, or without
-  `scheme://`, the first `/`, `?` or `#`; else the end of `url`."
-  [url]
-  (count (or (re-find #"^[^:/?#]*://[^/?#]*" url)
-             (re-find #"^[^/?#]*" url))))
-
-(defn- check-host-values
-  "Throws when a value from a namespace other than [[raw-url-namespaces]] starts in the scheme or authority of the
-  rendered `url`. `values` are the `[ns-key start]` of the values in it."
-  [url values]
-  (let [end (host-end url)]
-    (when (some (fn [[ns-key start]]
-                  (and (not (raw-url-namespaces ns-key)) (< start end)))
-                values)
-      (throw (invalid-parameters (tru "The scheme and host of the URL must be literal or come from env values."))))))
-
-(defn- check-url
-  "Throws unless `url` is an http or https URL with a host and no `.` or `..` path segment. The scheme and host are
-  those [[send/origin]] reads, which binds secrets to origins, and the host is an IP address or a name of letters,
-  digits, `.`, `-` and `_` (a Docker service name, `crm_backend`, has one)."
-  [url]
-  (let [^URI uri (try
-                   (URI. url)
-                   (catch URISyntaxException e
-                     ;; not the message, which holds the URL and so any secret in it
-                     (throw (invalid-parameters
-                             (tru "The URL is invalid: {0} at index {1}." (.getReason e) (.getIndex e))))))]
-    ;; an IPv6 address in brackets has passed the URI parser's own check above
-    (when-not (some->> (send/origin url) second (re-matches #"[a-z0-9._-]+|\[.+\]"))
-      (throw (invalid-parameters (tru "The URL must be an http or https URL with a host."))))
-    ;; the decoded path, since some servers decode `%2F` and `%5C` before they resolve dot segments
-    (when (some #{"." ".."} (str/split (or (.getPath uri) "") #"[/\\]"))
-      (throw (invalid-parameters (tru "A path segment of the URL can''t be . or ..."))))))
-
-(defn- render-url [url query ctx]
-  (let [{base :s values :values} (render-template (tokens url) ctx encode-for-url)
-        query                    (form-string (render-entries query ctx))
-        url                      (cond
-                                   (str/blank? query)       base
-                                   (str/includes? base "?") (str base "&" query)
-                                   :else                    (str base "?" query))]
-    (check-host-values base values)
-    (check-url url)
-    url))
-
-(defn- render-json [content ctx]
-  (cond
-    (string? content)     (render-value content ctx)
-    (map? content)        (into {}
-                                (keep (fn [[k v]]
-                                        (let [v (render-json v ctx)]
-                                          (when-not (= ::missing v) [k v]))))
-                                content)
-    (sequential? content) (into [] (comp (map #(render-json % ctx)) (remove #{::missing})) content)
-    :else                 content))
-
-(defn- render-body
-  "The body of type `body-type` with `content` filled in, as a string, or nil for no body."
-  [body-type content ctx]
-  (case body-type
-    :none nil
-    :json (json/encode (let [value (render-json content ctx)]
-                         (when-not (= ::missing value) value)))
-    :form (form-string (render-entries content ctx))
-    :text (:s (render-template (tokens content) ctx raw))
-    (throw (invalid-parameters (tru "Unknown body type {0}." (name body-type))))))
-
 (defn- content-entries
   "The `[path template]` of each string in `content`, the content of a body, `path` being the keys that lead to it."
   [path content]
@@ -267,8 +145,8 @@
     (sequential? content) (mapcat (fn [i v] (content-entries (conj path i) v)) (range) content)))
 
 (defn- template-entries
-  "The `[path template]` of every template string of `request-template`, `path` being its keys in
-  `request-template`: its URL, its header and query values, and the strings of its body."
+  "The `[path template]` of every template string of `request-template`: its URL, header and query values, and the
+  strings of its body's content."
   [{:keys [url headers query body]}]
   (filter (comp string? second)
           (concat [[[:url] url]]
@@ -283,19 +161,21 @@
           template-tokens))
 
 (defn template-names
-  "The names of the placeholders in `request-template`, the `request` map of an HTTP action, by namespace:
-  `{:params #{\"deal_id\"} :env #{\"crm_base_url\"} :secrets #{} ...}`, with a set, maybe empty, for each namespace.
-  Throws a 400 for a template that doesn't parse or a placeholder of no known namespace and name."
+  "The names of the placeholders in `request-template` by namespace, a set for each (`{:params #{\"deal_id\"}
+  :secrets #{} ...}`); nil when a template doesn't parse or names an unknown placeholder, which
+  [[request-template-errors]] reports."
   [request-template]
-  (reduce (fn [names [ns-key placeholder-name]]
-            (update names ns-key conj placeholder-name))
-          (update-vals namespace-names (constantly #{}))
-          (mapcat (comp token-placeholders tokens second) (template-entries request-template))))
+  (try
+    (reduce (fn [names [ns-key placeholder-name]]
+              (update names ns-key conj placeholder-name))
+            (update-vals namespace-names (constantly #{}))
+            (mapcat (comp token-placeholders tokens second) (template-entries request-template)))
+    (catch ExceptionInfo _
+      nil)))
 
 (defn- path-placeholders
-  "The placeholders among `template-tokens`, the tokens of a URL template, that come before literal text with a `?` or
-  `#`, and whether such text came. A `?` or `#` in a `[[...]]` block ends nothing after the block, which may be left
-  out."
+  "The placeholders among the URL tokens `template-tokens` before literal text with a `?` or `#`, and whether such text
+  came; one in a block ends nothing, as the block may be left out."
   [template-tokens]
   (reduce (fn [[found query?] token]
             (cond
@@ -327,6 +207,38 @@
                     [path (ex-message e)]))))
         entries))
 
+(def ^:private raw-url-namespaces
+  "The namespaces whose values go in a URL as they are, so an env value can be a base URL."
+  #{:env :secrets})
+
+(defn- host-end
+  "The index in `url` where its scheme and authority end: the first `/`, `?` or `#` after `scheme://`, or without
+  `scheme://`, the first `/`, `?` or `#`; else the end of `url`."
+  [url]
+  (count (or (re-find #"^[^:/?#]*://[^/?#]*" url)
+             (re-find #"^[^/?#]*" url))))
+
+(defn- check-url
+  "Throws unless `url` is an http or https URL with a host and no `.` or `..` path segment. The scheme and host are
+  those [[send/origin]] reads, which binds secrets to origins, and the host is an IP address or a name of letters,
+  digits, `.`, `-` and `_` (a Docker service name, `crm_backend`, has one)."
+  [url]
+  (let [^URI uri (try
+                   (URI. url)
+                   (catch URISyntaxException e
+                     ;; not the message, which holds the URL and so any secret in it
+                     (throw (invalid-parameters
+                             (tru "The URL is invalid: {0} at index {1}." (.getReason e) (.getIndex e))))))]
+    ;; an IPv6 address in brackets has passed the URI parser's own check above
+    (when-not (some->> (send/origin url) second (re-matches #"[a-z0-9._-]+|\[.+\]"))
+      (throw (invalid-parameters (tru "The URL must be an http or https URL with a host."))))
+    ;; the decoded path, since some servers decode `%2F` and `%5C` before they resolve dot segments
+    (when (some #{"." ".."} (str/split (or (.getPath uri) "") #"[/\\]"))
+      (throw (invalid-parameters (tru "A path segment of the URL can''t be . or ..."))))))
+
+(defn- host-message []
+  (tru "The scheme and host of the URL must be literal or come from variables."))
+
 (defn- host-token-ok? [token]
   (cond
     (string? token)           true
@@ -341,7 +253,8 @@
          (and (string? first-token) (boolean (re-find #"^[/?#]" first-token))))))
 
 (defn- host-tokens
-  "The tokens of the URL template `url` in its scheme and host part, as [[host-placeholders-ok?]] finds it."
+  "The tokens of the URL template `url` before [[host-end]], each placeholder and block counting as one character that
+  is none of `:/?#`, leaving out a block whose text starts with `/`, `?` or `#`: filled in or not, it follows the host."
   [url]
   (let [url-tokens (remove after-host-block? (tokens url))
         end        (host-end (apply str (map #(if (string? %) % "x") url-tokens)))]
@@ -352,31 +265,15 @@
         host-part
         (recur more (+ position (if (string? token) (long (count token)) 1)) (conj host-part token))))))
 
-(defn host-placeholders-ok?
-  "Whether the scheme and host of the URL of `request-template` hold only literal text and `{{env.*}}` placeholders, as
-  far as the template shows. An env value can itself hold `:` or `/`, so [[render-request]] checks the rendered URL
-  again.
-
-  The host part of the template is what comes before the first `/`, `?` or `#` after `scheme://`, or, without
-  `scheme://`, before the first `/`, `?` or `#`. In finding it, each placeholder and each `[[...]]` block counts as one
-  character that is none of `:/?#`, and a `[[...]]` block whose text starts with `/`, `?` or `#` is left out: filled in
-  or not, it comes after the host. Every placeholder in the host part, those in `[[...]]` blocks included, must be
-  `{{env.*}}`. So `{{env.base}}/deals/{{params.id}}`, `{{env.base}}?q={{params.q}}`, `{{env.base}}[[/{{params.id}}]]`
-  and `https://{{env.host}}/x` pass, and `https://{{params.host}}/x` and `{{env.base}}{{params.path}}` don't.
-
-  Throws a 400 for a URL template that doesn't parse."
-  [{:keys [url]}]
-  (every? host-token-ok? (host-tokens url)))
-
 (defn- url-template-error
-  "The message of what [[render-request]] refuses in the URL template `url` whatever the values, or nil: a host part
-  that fails [[host-placeholders-ok?]], or a literal host part that isn't the scheme and host of an http or https
-  URL."
+  "What [[render-request]] refuses in the URL template `url` whatever the values, or nil: a placeholder other than
+  `{{env.*}}` in its [[host-tokens]], blocks included, or a literal scheme and host that [[check-url]] refuses. An env
+  value can hold `:` or `/`, so [[render-request]] checks the rendered URL again."
   [url]
   (let [host-part (host-tokens url)]
     (cond
       (not (every? host-token-ok? host-part))
-      (tru "The scheme and host of the URL must be literal or come from env values.")
+      (host-message)
 
       ;; the rendered URL starts with this scheme and host, and the rest of it can't change them
       (every? string? host-part)
@@ -388,42 +285,144 @@
             (ex-message e)))))))
 
 (defn request-template-errors
-  "What [[render-request]] refuses in `request-template` whatever the values, as a map of the path of each refused
-  part, its keys in `request-template`, to the message; nil when it refuses nothing. That is a template that doesn't
-  parse or names an unknown placeholder, a GET with a body, a header name that isn't an HTTP token (RFC 9110), a header
-  template with a CR or LF, a URL that fails [[host-placeholders-ok?]], and a URL whose scheme and host, when literal,
-  aren't those of an http or https URL."
+  "What [[render-request]] refuses in `request-template` whatever the values, by the path of each part, or nil: a
+  template that doesn't parse or names an unknown placeholder, a GET with a body, what [[header-errors]] finds, and
+  what [[url-template-error]] refuses."
   [{:keys [method url headers body] :as request-template}]
-  (let [template-errors (template-errors (template-entries request-template))]
+  (let [template-errors (template-errors (template-entries request-template))
+        body-type       (keyword (name (or (:type body) :none)))]
     (not-empty
      (merge
       (when (and (= :get (keyword (u/lower-case-en (name method))))
-                 (not= :none (keyword (name (or (:type body) :none)))))
+                 (not= :none body-type))
         {[:body] (tru "A GET request can''t have a body.")})
       (header-errors headers)
       (when-not (contains? template-errors [:url])
         (some->> (url-template-error url) (hash-map [:url])))
       template-errors))))
 
+;;; --------------------------------------------------- Rendering --------------------------------------------------
+
+(defn- lookup
+  "The value of the placeholder `token` in `ctx`, or nil."
+  [ctx token]
+  (let [[ns-key placeholder-name] (placeholder token)
+        value                     (get-in ctx [ns-key placeholder-name])]
+    ;; never left out like a missing parameter: a request without its credentials or base URL is a misconfiguration
+    (when (and (nil? value) (#{:env :secrets} ns-key))
+      (throw (ex-info (tru "{0} is not set." (str "{{" (:k token) "}}"))
+                      {:status-code 400 :error-code "not-configured"})))
+    value))
+
+(defn- value->string
+  [value]
+  (if (sequential? value)
+    (str/join "," (map value->string value))
+    (str value)))
+
+(defn- raw [_ns-key s] s)
+
+(defn- encode-for-url
+  "`s`, the value of a placeholder in namespace `ns-key`, as it goes in a URL: raw for [[raw-url-namespaces]], else
+  url-encoded."
+  [ns-key s]
+  (if (raw-url-namespaces ns-key)
+    s
+    ;; `+` too, which a query string would decode as a space
+    (str/replace (codec/url-encode s) "+" "%2B")))
+
+(defn- render-template
+  "`template-tokens` filled in from `ctx`, each value passed through `(encode ns-key s)`, as `{:s string :values
+  [[ns-key start]]}`, `:values` holding the namespace and index in `:s` of each value put in. An optional block is left
+  out when one of its values is missing; throws when a value outside one is."
+  [template-tokens ctx encode]
+  (let [{rendered :tokens :keys [missing]}
+        (substitute template-tokens
+                    (fn [token]
+                      (when-some [value (lookup ctx token)]
+                        (let [ns-key (first (placeholder token))]
+                          [{::ns ns-key ::s (encode ns-key (value->string value))}]))))]
+    (when-let [missing (seq (distinct missing))]
+      (throw (invalid-parameters
+              (missing-message missing)
+              {:errors (into {}
+                             (keep #(when-let [[_ slug] (re-matches #"params\.(.+)" %)]
+                                      [slug (tru "This value is required.")]))
+                             missing)})))
+    (reduce (fn [{:keys [s] :as acc} token]
+              (if (string? token)
+                (update acc :s str token)
+                (-> acc
+                    (update :values conj [(::ns token) (count s)])
+                    (update :s str (::s token)))))
+            {:s "" :values []}
+            rendered)))
+
+(defn- render-value
+  "The value of `template`: the value of its only placeholder as it is, or `::missing` when that has none; else the
+  filled-in string. A `template` that isn't a string is its own value."
+  [template ctx]
+  (if-not (string? template)
+    template
+    (let [template-tokens (tokens template)]
+      (if-let [token (whole-placeholder template-tokens)]
+        (let [value (lookup ctx token)]
+          (if (some? value) value ::missing))
+        (:s (render-template template-tokens ctx raw))))))
+
+(defn- form-string
+  "The `[name value]` pairs `entries` url-encoded as a form, a list value repeating its name."
+  [entries]
+  (str/join "&" (for [[k value] entries
+                      v         (if (sequential? value) value [value])]
+                  (str (codec/form-encode (u/qualified-name k)) "=" (codec/form-encode (value->string v))))))
+
+(defn- render-headers [headers ctx]
+  (into {}
+        (map (fn [[k value]]
+               (let [s (value->string value)]
+                 (when (re-find #"[\r\n]" s)
+                   (throw (invalid-parameters (header-line-break-message k))))
+                 [(u/qualified-name k) s])))
+        (keep-entries #(render-value % ctx) headers)))
+
+(defn- render-url [url query ctx]
+  (let [{base :s values :values} (render-template (tokens url) ctx encode-for-url)
+        query                    (form-string (keep-entries #(render-value % ctx) query))
+        ;; the query goes before a fragment, which the client doesn't send
+        fragment-start           (or (str/index-of base "#") (count base))
+        before-fragment          (subs base 0 fragment-start)
+        url                      (str (cond
+                                        (str/blank? query)                  before-fragment
+                                        (str/includes? before-fragment "?") (str before-fragment "&" query)
+                                        :else                               (str before-fragment "?" query))
+                                      (subs base fragment-start))
+        end                      (host-end base)]
+    (when (some (fn [[ns-key start]] (and (not (raw-url-namespaces ns-key)) (< start end))) values)
+      (throw (invalid-parameters (host-message))))
+    (check-url url)
+    url))
+
+(defn- render-body
+  "`body`, of type `body-type`, filled in, as a string, or nil for no body."
+  [body-type {:keys [content]} ctx]
+  (let [value #(render-value % ctx)]
+    (case body-type
+      :none nil
+      :json (json/encode (let [v (walk-json value content)] (when-not (= ::missing v) v)))
+      :form (form-string (keep-entries value content))
+      :text (:s (render-template (tokens content) ctx raw))
+      (throw (invalid-parameters (tru "Unknown body type {0}." (name body-type)))))))
+
 (defn render-request
-  "`request-template`, the `request` map of an HTTP action, filled in from `ctx`, a map of placeholder namespace to a
-  map of name to value (`{:params {\"deal_id\" 5} :env {\"crm_base_url\" \"https://crm\"} ...}`). Returns
-
-    {:method       :post
-     :url          \"https://crm/api/v2/deals/5?source=metabase\"
-     :headers      {\"Authorization\" \"Bearer ...\"}
-     :body-bytes   bytes-or-nil
-     :content-type \"application/json\"
-     :secret-names #{\"crm_api_token\"}
-     :env-names    #{\"crm_base_url\"}}
-
-  `:content-type` is the value of a `Content-Type` header if there is one, which is then left out of `:headers`, or the
-  default for the body type; nil without a body. `:secret-names` and `:env-names` are those the template names.
+  "`request-template`, the `request` map of an HTTP action, filled in from `ctx`, the values by namespace and name
+  (`{:params {\"deal_id\" 5} :env {\"crm_base_url\" \"https://crm\"}}`), as `{:method :url :headers :body-bytes
+  :content-type :secret-names :env-names}`. A `Content-Type` header becomes `:content-type`, else the body type's
+  default, nil without a body; the names are those of the secrets and env values the template names.
 
   Throws a 400 `invalid-parameters` for what [[request-template-errors]] finds, a missing value outside an optional
-  block, a header value with a CR or LF, a URL that isn't http or https or has a `.` or `..` path segment, or a value
-  from a namespace other than env or secrets in the rendered scheme or host; and a 400 `not-configured` for an env
-  value or secret `ctx` lacks."
+  block, a header value with a CR or LF, a rendered URL [[check-url]] refuses, or a value other than an env value or
+  secret in its scheme or host; and a 400 `not-configured` for an env value or secret `ctx` lacks."
   [{:keys [method url headers query body] :as request-template} ctx]
   (let [method    (keyword (u/lower-case-en (name method)))
         body-type (keyword (name (or (:type body) :none)))]
@@ -435,7 +434,7 @@
       {:method       method
        :url          (render-url url query ctx)
        :headers      (dissoc headers content-type-key)
-       :body-bytes   (some-> ^String (render-body body-type (:content body) ctx) (.getBytes StandardCharsets/UTF_8))
+       :body-bytes   (some-> ^String (render-body body-type body ctx) (.getBytes StandardCharsets/UTF_8))
        :content-type (if content-type-key
                        (get headers content-type-key)
                        (default-content-types body-type))

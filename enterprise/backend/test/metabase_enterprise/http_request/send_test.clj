@@ -160,7 +160,11 @@
     (is (= "not-configured" (origin-binding-outcome! "http://crm_backend:4601/deals" ["http://crm_backend:4600"]))))
   (testing "a secret the request uses that isn't among the secrets given is not configured"
     (is (=? {:status-code 400 :error-code "not-configured" :message "{{secrets.token}} is not set."}
-            (send-error! (request "https://api.github.com/x" {:secret-names #{"token"}}) {:timeout-ms 5000})))))
+            (send-error! (request "https://api.github.com/x" {:secret-names #{"token"}}) {:timeout-ms 5000}))))
+  (testing "the check before sending returns the origin it checked"
+    (is (= ["https" "api.github.com" 443]
+           (send/check-secret-origins! (request "https://API.github.com/x" {:secret-names #{"token"}})
+                                       {"token" {:value "s3cr3t" :allowed_hosts ["https://api.github.com"]}})))))
 
 (deftest messages-mask-secrets-test
   (testing "no error message names a secret's value, nor does the log"
@@ -267,25 +271,22 @@
            (is (=? {:status 204 :truncated? false} response))
            (is (zero? (alength body-bytes)))))))))
 
-(deftest timeout-test
-  (do-with-reachable-server!
-   (fn [_]
-     (Thread/sleep 2000)
-     {:status 200 :body "late"})
-   (fn [url _]
-     (let [[ms error] (elapsed-ms #(send-error! (request (str url "/slow")) {:timeout-ms 500}))]
-       (is (=? {:status-code 504 :error-code "upstream-timeout" :message "The request timed out after 0.5 s."} error))
-       (is (< ms 1500))))))
-
-(deftest trickle-deadline-test
-  (testing "an upstream that sends a byte every 200 ms, each read well under any socket timeout, still ends at the
-            total deadline"
-    (do-with-reachable-server!
-     (constantly {:status 200 :body (streamed-body (byte-array [(byte 120)]) 200)})
-     (fn [url _]
-       (let [[ms error] (elapsed-ms #(send-error! (request (str url "/trickle")) {:timeout-ms 1000}))]
-         (is (=? {:status-code 504 :error-code "upstream-timeout" :message "The request timed out after 1 s."} error))
-         (is (<= 950 ms 1500)))))))
+(deftest deadline-test
+  (testing "the total deadline, from before connecting to the last byte read, gives a 504 with its seconds"
+    (doseq [[description handler timeout-ms message min-ms max-ms]
+            [["for an upstream that answers late"
+              (fn [_] (Thread/sleep 2000) {:status 200 :body "late"})
+              500 "The request timed out after 0.5 s." 0 1500]
+             ["for an upstream that sends a byte every 200 ms, each read well under any socket timeout"
+              (constantly {:status 200 :body (streamed-body (byte-array [(byte 120)]) 200)})
+              1000 "The request timed out after 1 s." 950 1500]]]
+      (testing description
+        (do-with-reachable-server!
+         handler
+         (fn [url _]
+           (let [[ms error] (elapsed-ms #(send-error! (request (str url "/x")) {:timeout-ms timeout-ms}))]
+             (is (=? {:status-code 504 :error-code "upstream-timeout" :message message} error))
+             (is (<= min-ms ms max-ms)))))))))
 
 (deftest timeout-bound-test
   (testing "a timeout over the 30000 ms maximum is refused before anything is sent"

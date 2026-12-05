@@ -2,7 +2,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.execute :as http-actions.execute]
    [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase.actions.core :as actions]
    [metabase.analytics.snowplow :as snowplow]
@@ -157,19 +157,19 @@
            (testing desc
              (is (=? not-allowed
                      (actions-rest.tu/thrown #(mt/with-test-user :crowberto
-                                                (http-actions.impl/test-http-action! action parameters opts)))))
+                                                (http-actions.execute/test-http-action! action parameters opts)))))
              (testing "under request/as-admin, as the public endpoints run"
                (is (=? not-allowed
                        (actions-rest.tu/thrown #(request/as-admin
-                                                  (http-actions.impl/test-http-action! action parameters opts))))))))
+                                                  (http-actions.execute/test-http-action! action parameters opts))))))))
          (testing "the grant with no current user"
            (is (=? not-allowed
                    (actions-rest.tu/thrown #(request/as-admin
-                                              (http-actions.impl/test-http-action! action parameters {:http-grant :admin-test}))))))
+                                              (http-actions.execute/test-http-action! action parameters {:http-grant :admin-test}))))))
          (testing "the grant, for the endpoint's superuser"
            (is (=? {:result {:request_id "req-1"}}
                    (mt/with-test-user :crowberto
-                     (http-actions.impl/test-http-action! action parameters {:http-grant :admin-test}))))))
+                     (http-actions.execute/test-http-action! action parameters {:http-grant :admin-test}))))))
        (is (= 1 (count @requests)))))))
 
 (deftest test-ring-shaped-response-test

@@ -3,6 +3,7 @@
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require
    [malli.util :as mut]
+   [metabase.actions.http-action :as actions.http-action]
    [metabase.actions.schema :as actions.schema]
    [metabase.app-db.core :as app-db]
    [metabase.collections.listing :as collections.listing]
@@ -364,7 +365,7 @@
     (-> (app-db/select-batched #(t2/select [:model/Action :id :name :type :model_id :collection_id] :id [:in %]) ids)
         (t2/hydrate [:model [:collection :effective_ancestors]] [:collection :effective_ancestors])
         (->> (mapv (fn [action]
-                     (if (contains? actions.schema/http-types (:type action))
+                     (if (actions.http-action/http-type? action)
                        (assoc action :model nil :collection nil)
                        (-> (collection.root/hydrate-root-collection action (if (:model_id action) root actions-root))
                            (update :model #(some-> % (collection.root/hydrate-root-collection root)))))))))))

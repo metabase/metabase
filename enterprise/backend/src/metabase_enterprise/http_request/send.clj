@@ -69,19 +69,25 @@
   [status-code error-code message secret-values]
   (ex-info (mask/mask message secret-values) {:status-code status-code :error-code error-code}))
 
-(defn- check-secret-origins
-  "Throws a 400 `not-configured` unless each secret of `secret-names` is among `secrets` and has `request-origin` among
-  its `allowed_hosts`, compared as parsed origins. An allowed host that isn't an origin, as one with a path, matches
-  nothing."
-  [request-origin secret-names secrets secret-values]
-  (doseq [secret-name (sort secret-names)]
-    (let [{:keys [allowed_hosts] :as secret} (get secrets secret-name)]
-      (when-not secret
-        (throw (failure 400 "not-configured" (tru "{0} is not set." (str "{{secrets." secret-name "}}")) secret-values)))
-      (when-not (allowed-origin? request-origin allowed_hosts)
-        (throw (failure 400 "not-configured"
-                        (tru "The secret {0} can''t be sent to {1}." secret-name (origin-string request-origin))
-                        secret-values))))))
+(defn check-secret-origins!
+  "The [[origin]] of the URL of `rendered`, once each secret it uses is among `secrets`, the `:secrets` of [[send!]],
+  with that origin among its `allowed_hosts`, compared parsed. Throws a 400 `host-not-allowed` for a URL that isn't
+  http or https with a host, then a 400 `not-configured` for a secret that isn't given or bound to the origin, every
+  secret value masked in the message."
+  [{:keys [url secret-names]} secrets]
+  (let [secret-values  (keep :value (vals secrets))
+        request-origin (or (origin url)
+                           (throw (failure 400 "host-not-allowed" (tru "The URL must be an http or https URL with a host.")
+                                           secret-values)))]
+    (doseq [secret-name (sort secret-names)]
+      (let [{:keys [allowed_hosts] :as secret} (get secrets secret-name)]
+        (when-not secret
+          (throw (failure 400 "not-configured" (tru "{0} is not set." (str "{{secrets." secret-name "}}")) secret-values)))
+        (when-not (allowed-origin? request-origin allowed_hosts)
+          (throw (failure 400 "not-configured"
+                          (tru "The secret {0} can''t be sent to {1}." secret-name (origin-string request-origin))
+                          secret-values)))))
+    request-origin))
 
 (defn- host-not-allowed [policy host secret-values]
   (failure 400 "host-not-allowed"
@@ -175,13 +181,13 @@
   `http-request-allowed-networks` policy refuses, 504 `upstream-timeout` at the deadline, and 502
   `upstream-unavailable` when no response arrives. Every secret value of `:secrets` is masked in its message, which
   for those of 400 names the secret or host, and logs never hold one."
-  [{:keys [url secret-names] :as rendered} :- [:map
-                                               [:method       :keyword]
-                                               [:url          :string]
-                                               [:headers      [:map-of :string :string]]
-                                               [:body-bytes   [:maybe bytes?]]
-                                               [:content-type [:maybe :string]]
-                                               [:secret-names [:set :string]]]
+  [{:keys [url] :as rendered} :- [:map
+                                  [:method       :keyword]
+                                  [:url          :string]
+                                  [:headers      [:map-of :string :string]]
+                                  [:body-bytes   [:maybe bytes?]]
+                                  [:content-type [:maybe :string]]
+                                  [:secret-names [:set :string]]]
    {:keys [timeout-ms secrets] :as opts} :- [:map {:closed true}
                                              [:timeout-ms      [:int {:min 1 :max 30000}]]
                                              [:secrets         {:optional true}
@@ -191,13 +197,9 @@
                                              [:identity-header {:optional true} [:maybe :string]]]]
   (let [secret-values  (keep :value (vals secrets))
         policy         (http-request.settings/http-request-allowed-networks)
-        request-origin (or (origin url)
-                           (throw (failure 400 "host-not-allowed"
-                                           (tru "The URL must be an http or https URL with a host.")
-                                           secret-values)))
+        request-origin (check-secret-origins! rendered secrets)
         host           (second request-origin)
         proxied?       (u.http/jvm-proxied-url? url)]
-    (check-secret-origins request-origin secret-names secrets secret-values)
     ;; Behind a JVM proxy a resolver only sees the proxy, which the operator put there on purpose and which is trusted,
     ;; so the target is checked here instead; the proxy resolves it on its own. Otherwise the resolver checks every
     ;; address at connect time, which a rebinding host can't get past.
