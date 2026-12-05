@@ -20,8 +20,8 @@ import {
 export function ExternalCollectionsTab() {
   const isAdmin = useSelector(getUserIsAdmin);
   const sharedTenantCollections = useSharedTenantCollections();
-  const canCreateSharedCollection = useCanCreateSharedCollection();
-  const canAccessTenantSpecificCollections =
+  const { canCreateSharedCollection } = useCanCreateSharedCollection();
+  const { canAccessTenantSpecificCollections } =
     useCanAccessTenantSpecificCollections();
   const [createCollection] = useCreateCollectionMutation();
   const [isModalOpened, modal] = useDisclosure(false);

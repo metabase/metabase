@@ -16,7 +16,7 @@ type GetTabCollectionsOpts = {
   sharedTenantCollections: NavbarCollection[] | undefined;
   tenantCollectionId: CollectionId | null | undefined;
   isTenantUser: boolean;
-  isRemoteSyncEnabled: boolean;
+  hasOfficialCollectionsTab: boolean;
 };
 
 export function getTabCollections({
@@ -25,13 +25,13 @@ export function getTabCollections({
   sharedTenantCollections = [],
   tenantCollectionId,
   isTenantUser,
-  isRemoteSyncEnabled,
+  hasOfficialCollectionsTab,
 }: GetTabCollectionsOpts): NavbarCollection[] {
   const regularCollections = rootCollections.filter(
     (collection) =>
       !isExamplesCollection(collection) &&
       !isLibraryCollection(collection) &&
-      !(isRemoteSyncEnabled && isOfficialTabCollection(collection)),
+      !(hasOfficialCollectionsTab && isOfficialTabCollection(collection)),
   );
   const collections = [
     ...(rootCollection ? [rootCollection] : []),

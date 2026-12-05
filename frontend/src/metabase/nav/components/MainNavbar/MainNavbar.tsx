@@ -26,7 +26,7 @@ import {
   useNavbarTabs,
   useSelectedNavbarTab,
 } from "./hooks";
-import type { NavbarTabId } from "./types";
+import type { NavbarTab, NavbarTabId } from "./types";
 import { getNavbarTabElementId } from "./utils";
 
 export function MainNavbar() {
@@ -57,24 +57,28 @@ export function MainNavbar() {
 
 function NavbarContent() {
   const { isLoading, isError } = useNavbarLoadingState();
+  const { tabs, isLoading: isTabsLoading } = useNavbarTabs();
 
   if (isError) {
     return <NavbarErrorView />;
   }
 
-  if (isLoading) {
+  if (isLoading || isTabsLoading) {
     return <NavbarLoadingView />;
   }
 
   return (
     <ErrorBoundary>
-      <NavbarTabs />
+      <NavbarTabs tabs={tabs} />
     </ErrorBoundary>
   );
 }
 
-function NavbarTabs() {
-  const tabs = useNavbarTabs();
+type NavbarTabsProps = {
+  tabs: NavbarTab[];
+};
+
+function NavbarTabs({ tabs }: NavbarTabsProps) {
   const { selectedTabId, selectTab } = useSelectedNavbarTab(tabs);
   const hasTrash =
     selectedTabId === "official-collections" ||

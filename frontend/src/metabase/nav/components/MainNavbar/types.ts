@@ -42,6 +42,11 @@ export type NavbarTabVisibility = {
   hasBookmarks: boolean;
 };
 
+export type NavbarTabState = {
+  isVisible: boolean;
+  isLoading: boolean;
+};
+
 export type DataLinks = {
   hasDatabasesLink: boolean;
   hasModelsLink: boolean;

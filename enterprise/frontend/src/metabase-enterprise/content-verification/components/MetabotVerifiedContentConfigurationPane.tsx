@@ -29,7 +29,7 @@ export function MetabotVerifiedContentConfigurationPane({
     }
   };
 
-  if (isRemoteSyncEnabled) {
+  if (isRemoteSyncEnabled && !metabot.use_verified_content) {
     return null;
   }
 

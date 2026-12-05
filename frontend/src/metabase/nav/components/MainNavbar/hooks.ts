@@ -8,6 +8,7 @@ import {
   useListCollectionItemsQuery,
   useListDatabasesQuery,
 } from "metabase/api";
+import { isLibraryCollection } from "metabase/common/collections/utils";
 import {
   canAccessSettings,
   getIsTenantUser,
@@ -47,6 +48,7 @@ import type {
   DataLinks,
   NavbarTab,
   NavbarTabId,
+  NavbarTabState,
   SelectedEntity,
   SelectedItems,
 } from "./types";
@@ -75,6 +77,7 @@ export function useNavbarShortcut(isOpen: boolean) {
 
 export function useNavbarLoadingState() {
   const canWriteToCollections = useSelector(getUserCanWriteToCollections);
+  const isTenantsActive = useIsTenantsActive();
   const databases = useListDatabasesQuery(undefined, {
     selectFromResult: ({ isLoading, isError }) => ({ isLoading, isError }),
   });
@@ -82,28 +85,56 @@ export function useNavbarLoadingState() {
     canWriteToCollections ? { id: "trash" } : skipToken,
     { selectFromResult: ({ isLoading, isError }) => ({ isLoading, isError }) },
   );
+  const rootCollections = useListCollectionItemsQuery(
+    ROOT_COLLECTIONS_REQUEST,
+    { selectFromResult: ({ isLoading, isError }) => ({ isLoading, isError }) },
+  );
+  const sharedTenantCollections = useListCollectionItemsQuery(
+    isTenantsActive ? SHARED_TENANT_ROOT_COLLECTIONS_REQUEST : skipToken,
+    { selectFromResult: ({ isLoading, isError }) => ({ isLoading, isError }) },
+  );
 
   return {
-    isLoading: databases.isLoading || trash.isLoading,
-    isError: databases.isError || trash.isError,
+    isLoading:
+      databases.isLoading ||
+      trash.isLoading ||
+      rootCollections.isLoading ||
+      sharedTenantCollections.isLoading,
+    isError:
+      databases.isError ||
+      trash.isError ||
+      rootCollections.isError ||
+      sharedTenantCollections.isError,
   };
 }
 
-export function useNavbarTabs(): NavbarTab[] {
+export function useNavbarTabs(): { tabs: NavbarTab[]; isLoading: boolean } {
   const isNewInstance = useSelector(getIsNewInstance);
   const canAccessOnboarding = useSelector(getCanAccessOnboardingPage);
-  const hasOfficialCollections = useSelector(getIsRemoteSyncEnabled);
-  const hasExternalCollections = useIsExternalCollectionsTabVisible();
-  const hasDataApps = PLUGIN_DATA_APPS.useIsMainNavbarTabVisible();
+  const hasOfficialCollections = useHasOfficialCollectionsTab();
+  const externalCollectionsTab = useExternalCollectionsTabState();
+  const dataAppsTab = PLUGIN_DATA_APPS.useMainNavbarTabState();
   const { hasDatabasesLink, hasModelsLink, hasMetricsLink } = useDataLinks();
   const hasLibrary = useHasLibrary();
-  const { hasBookmarks } = useListBookmarksQuery(undefined, {
-    selectFromResult: ({ data }) => ({ hasBookmarks: (data?.length ?? 0) > 0 }),
-  });
+  const { hasBookmarks, isLoading: isBookmarksLoading } = useListBookmarksQuery(
+    undefined,
+    {
+      selectFromResult: ({ data, isLoading }) => ({
+        hasBookmarks: (data?.length ?? 0) > 0,
+        isLoading,
+      }),
+    },
+  );
   const hasData =
     hasDatabasesLink || hasModelsLink || hasMetricsLink || hasLibrary;
+  const hasExternalCollections = externalCollectionsTab.isVisible;
+  const hasDataApps = dataAppsTab.isVisible;
+  const isLoading =
+    externalCollectionsTab.isLoading ||
+    dataAppsTab.isLoading ||
+    isBookmarksLoading;
 
-  return useMemo(
+  const tabs = useMemo(
     () =>
       getNavbarTabs({
         hasGettingStarted: isNewInstance && canAccessOnboarding,
@@ -123,6 +154,8 @@ export function useNavbarTabs(): NavbarTab[] {
       hasBookmarks,
     ],
   );
+
+  return { tabs, isLoading };
 }
 
 export function useSelectedNavbarTab(tabs: NavbarTab[]) {
@@ -130,8 +163,11 @@ export function useSelectedNavbarTab(tabs: NavbarTab[]) {
     shouldDebounce: false,
   });
   const [clickedTabId, setClickedTabId] = useState(storedTabId);
-  const selectedTabId =
-    tabs.find((tab) => tab.id === clickedTabId)?.id ?? DEFAULT_NAVBAR_TAB_ID;
+  const clickedTab = tabs.find((tab) => tab.id === clickedTabId);
+  if (clickedTab == null && clickedTabId !== DEFAULT_NAVBAR_TAB_ID) {
+    setClickedTabId(DEFAULT_NAVBAR_TAB_ID);
+  }
+  const selectedTabId = clickedTab?.id ?? DEFAULT_NAVBAR_TAB_ID;
 
   const selectTab = useCallback(
     (tabId: NavbarTabId) => {
@@ -215,8 +251,8 @@ export function useLibraryCollectionId(): CollectionId | undefined {
     ROOT_COLLECTIONS_REQUEST,
     {
       selectFromResult: ({ data }) => ({
-        libraryCollectionId: data?.data.find(
-          (collection) => collection.type === "library",
+        libraryCollectionId: data?.data.find((collection) =>
+          isLibraryCollection(collection),
         )?.id,
       }),
     },
@@ -270,6 +306,12 @@ export function useDataLinks(): DataLinks {
   };
 }
 
+export function useHasOfficialCollectionsTab(): boolean {
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const isTenantUser = useSelector(getIsTenantUser);
+  return isRemoteSyncEnabled && !isTenantUser;
+}
+
 export function useIsTenantsActive(): boolean {
   const useTenants = useSetting("use-tenants");
   return PLUGIN_TENANTS.isEnabled && useTenants;
@@ -283,53 +325,71 @@ export function useSharedTenantCollections(): CollectionItem[] | undefined {
   return data?.data;
 }
 
-export function useCanCreateSharedCollection(): boolean {
+export function useCanCreateSharedCollection(): {
+  canCreateSharedCollection: boolean;
+  isLoading: boolean;
+} {
   const isTenantsActive = useIsTenantsActive();
   const isTenantUser = useSelector(getIsTenantUser);
-  const { canWrite } = useGetCollectionQuery(
+  return useGetCollectionQuery(
     isTenantsActive && !isTenantUser
       ? { id: "root", namespace: "shared-tenant-collection" }
       : skipToken,
     {
-      selectFromResult: ({ data }) => ({ canWrite: data?.can_write ?? false }),
+      selectFromResult: ({ data, isLoading }) => ({
+        canCreateSharedCollection: data?.can_write ?? false,
+        isLoading,
+      }),
     },
   );
-  return canWrite;
 }
 
-export function useCanAccessTenantSpecificCollections(): boolean {
+export function useCanAccessTenantSpecificCollections(): {
+  canAccessTenantSpecificCollections: boolean;
+  isLoading: boolean;
+} {
   const isTenantsActive = useIsTenantsActive();
   const isTenantUser = useSelector(getIsTenantUser);
   const isAdmin = useSelector(getUserIsAdmin);
-  const { hasRoot } = useGetCollectionQuery(
+  const { hasRoot, isLoading } = useGetCollectionQuery(
     isTenantsActive && !isTenantUser && !isAdmin
       ? { id: "root", namespace: "tenant-specific" }
       : skipToken,
-    { selectFromResult: ({ data }) => ({ hasRoot: data != null }) },
+    {
+      selectFromResult: ({ data, isLoading }) => ({
+        hasRoot: data != null,
+        isLoading,
+      }),
+    },
   );
-  return isAdmin || hasRoot;
+  return { canAccessTenantSpecificCollections: isAdmin || hasRoot, isLoading };
 }
 
-function useIsExternalCollectionsTabVisible(): boolean {
+function useExternalCollectionsTabState(): NavbarTabState {
   const isTenantsActive = useIsTenantsActive();
   const isTenantUser = useSelector(getIsTenantUser);
-  const canCreateSharedCollection = useCanCreateSharedCollection();
-  const canAccessTenantSpecificCollections =
-    useCanAccessTenantSpecificCollections();
-  const { hasSharedCollections } = useListCollectionItemsQuery(
+  const sharedCollection = useCanCreateSharedCollection();
+  const tenantSpecificCollections = useCanAccessTenantSpecificCollections();
+  const { hasSharedCollections, isLoading } = useListCollectionItemsQuery(
     isTenantsActive ? SHARED_TENANT_ROOT_COLLECTIONS_REQUEST : skipToken,
     {
-      selectFromResult: ({ data }) => ({
+      selectFromResult: ({ data, isLoading }) => ({
         hasSharedCollections: (data?.data.length ?? 0) > 0,
+        isLoading,
       }),
     },
   );
 
-  return (
-    isTenantsActive &&
-    !isTenantUser &&
-    (hasSharedCollections ||
-      canCreateSharedCollection ||
-      canAccessTenantSpecificCollections)
-  );
+  return {
+    isVisible:
+      isTenantsActive &&
+      !isTenantUser &&
+      (hasSharedCollections ||
+        sharedCollection.canCreateSharedCollection ||
+        tenantSpecificCollections.canAccessTenantSpecificCollections),
+    isLoading:
+      isLoading ||
+      sharedCollection.isLoading ||
+      tenantSpecificCollections.isLoading,
+  };
 }

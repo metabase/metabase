@@ -1,2 +1,2 @@
 export { DataAppsNavbarTab } from "./DataAppsNavbarTab";
-export { useIsDataAppsNavbarTabVisible } from "./hooks";
+export { useDataAppsNavbarTabState } from "./hooks";

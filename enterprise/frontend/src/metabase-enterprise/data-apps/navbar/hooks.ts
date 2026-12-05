@@ -4,7 +4,10 @@ import { useListDataAppsQuery } from "metabase-enterprise/api";
 
 import { isDataAppOpenable } from "../utils";
 
-export function useIsDataAppsNavbarTabVisible(): boolean {
+export function useDataAppsNavbarTabState(): {
+  isVisible: boolean;
+  isLoading: boolean;
+} {
   const isAdmin = useSelector(getUserIsAdmin);
   const { isLoading, hasOpenableDataApps } = useListDataAppsQuery(undefined, {
     selectFromResult: ({ data, isLoading }) => ({
@@ -13,5 +16,5 @@ export function useIsDataAppsNavbarTabVisible(): boolean {
     }),
   });
 
-  return !isLoading && (isAdmin || hasOpenableDataApps);
+  return { isVisible: isAdmin || hasOpenableDataApps, isLoading };
 }
