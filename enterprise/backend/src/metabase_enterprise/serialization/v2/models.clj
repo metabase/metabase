@@ -57,6 +57,7 @@
            :model/OsiAiContext
            :model/PythonLibrary
            :model/Setting
+           :model/TestFixture
            :model/TestSuite
            :model/Transform
            :model/TransformJob
