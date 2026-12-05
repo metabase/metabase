@@ -4,7 +4,6 @@
   (:require
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.queries.core :as queries]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -15,6 +14,11 @@
    [:model         :string]
    [:model-id      ms/PositiveInt]
    [:rerun-cutoff  ms/TemporalInstant]])
+
+(def ^:private view-contexts
+  "Contexts of runs that show a Card to someone viewing it or its Dashboard, the runs whose cache entries automatic
+  refresh keeps warm."
+  ["question" "dashboard" "public-question" "public-dashboard" "embedded-question" "embedded-dashboard"])
 
 (mu/defn card-cache-config
   "The most specific CacheConfig applying to the Card with `card-id` on the Dashboard with `dashboard-id` in the
@@ -70,7 +74,8 @@
 
 (mu/defn duration-queries-to-rerun
   "The query definitions to rerun for the duration cache `scopes`, each `{:model :model-id :rerun-cutoff}`, counting
-  only executions started after `started-after`; `parameterized?` selects parameterized or plain queries."
+  only executions in `view-contexts` started after `started-after`; `parameterized?` selects parameterized or plain
+  queries."
   [scopes         :- [:sequential DurationScope]
    started-after  :- ms/TemporalInstant
    parameterized? :- :boolean]
@@ -104,7 +109,7 @@
                                               [:>= :qe.started_at started-after]
                                               [:= :qe.error nil]
                                               [:= :qe.is_sandboxed false]
-                                              [:or [:= :qe.context nil] [:not= :qe.context "cache-refresh"]]
+                                              [:in :qe.context view-contexts]
                                               (if parameterized?
                                                 [:and
                                                  [:= :qe.parameterized true]
@@ -117,8 +122,8 @@
          scopes)))
 
 (mu/defn scheduled-base-query-to-rerun
-  "The unparameterized query definition of the Card with `card-id` executed most recently after `started-after`, or
-  nil. Runs in `referenced-run-contexts` don't count."
+  "The unparameterized query definition of the Card with `card-id` that a run in `view-contexts` or a cache refresh
+  executed most recently after `started-after`, or nil."
   [card-id       :- ::lib.schema.id/card
    started-after :- ms/TemporalInstant]
   (t2/select-one :model/Query
@@ -130,13 +135,14 @@
                              [:= :qe.parameterized false]
                              [:= :qe.error nil]
                              [:= :qe.is_sandboxed false]
-                             (queries/not-referenced-run :qe.context)
+                             [:in :qe.context (conj view-contexts "cache-refresh")]
                              [:>= :qe.started_at started-after]]
                   :order-by [[:qe.started_at :desc]]
                   :limit    1}))
 
 (mu/defn scheduled-parameterized-queries-to-rerun
-  "The `limit` most common parameterized query definitions of the Card with `card-id` executed after `rerun-cutoff`."
+  "The `limit` most common parameterized query definitions of the Card with `card-id` that runs in `view-contexts`
+  executed after `rerun-cutoff`."
   [card-id      :- ::lib.schema.id/card
    rerun-cutoff :- ms/TemporalInstant
    limit        :- ms/PositiveInt]
@@ -147,8 +153,7 @@
               :where    [:and
                          [:= :qe.card_id card-id]
                          [:>= :qe.started_at rerun-cutoff]
-                         ;; Don't factor the last cache refresh into whether we should rerun a parameterized query
-                         [:not= :qe.context "cache-refresh"]
+                         [:in :qe.context view-contexts]
                          [:= :parameterized true]
                          [:= :qe.error nil]
                          [:= :qe.is_sandboxed false]]

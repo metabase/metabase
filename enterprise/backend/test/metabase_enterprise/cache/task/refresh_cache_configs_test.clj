@@ -3,18 +3,22 @@
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [malli.core :as mc]
    [medley.core :as m]
    [metabase-enterprise.cache.task.refresh-cache-configs :as task.cache]
    [metabase.app-db.core :as mdb]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.info :as lib.schema.info]
    [metabase.premium-features.core :as premium-features]
    [metabase.query-processor.card :as qp.card]
+   [metabase.query-processor.middleware.process-userland-query :as process-userland-query]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.util :as qp.util]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util.malli.registry :as mr]
    [toucan2.core :as t2])
   (:import
    (metabase_enterprise.cache.task.refresh_cache_configs Cache)))
@@ -90,7 +94,7 @@
    :executor_id   nil
    :card_id       nil
    :dashboard_id  nil
-   :context       :ad-hoc
+   :context       :question
    :parameterized false
    :started_at    (t/offset-date-time)})
 
@@ -161,9 +165,11 @@
         (mt/with-temp [:model/QueryExecution {} (merge (query-execution-defaults query)
                                                        {:started_at (t/minus (t/offset-date-time) (t/days 31))})]
           (is (nil? (@#'task.cache/scheduled-base-query-to-rerun card-id)))))
-      (testing "We don't rerun a cache refresh query execution"
-        (mt/with-temp [:model/QueryExecution {} (merge (query-execution-defaults query) {:context :cache-refresh})]
-          (is (nil? (@#'task.cache/scheduled-base-query-to-rerun card-id)))))
+      (testing "We rerun the query of a cache refresh query execution, so the refresh goes on without views"
+        (mt/with-temp [:model/QueryExecution {} (merge (query-execution-defaults query) {:card_id card-id
+                                                                                         :context :cache-refresh})]
+          (is (= {:query {} :card-id card-id}
+                 (@#'task.cache/scheduled-base-query-to-rerun card-id)))))
       (testing "We don't rerun a query execution that ran the card as a dynamic goal"
         (mt/with-temp [:model/QueryExecution {} (merge (query-execution-defaults query) {:card_id card-id
                                                                                          :context :dynamic-goal})]
@@ -177,6 +183,51 @@
       (testing "We don't rerun a parameterized query execution"
         (mt/with-temp [:model/QueryExecution {} (merge (query-execution-defaults query) {:parameterized true})]
           (is (nil? (@#'task.cache/scheduled-base-query-to-rerun card-id))))))))
+
+(def ^:private non-view-contexts
+  "Every query execution context but those of views of a Card or its Dashboard and of cache refreshes."
+  (remove #{:question :dashboard :public-question :public-dashboard :embedded-question :embedded-dashboard
+            :cache-refresh}
+          (mc/children (mr/resolve-schema ::lib.schema.info/context))))
+
+(deftest queries-to-rerun-come-from-views-test
+  (let [mp          (mt/metadata-provider)
+        view-query  (lib/native-query mp "SELECT 'view query'")
+        other-query (lib/native-query mp "SELECT 'other query'")
+        now         (t/offset-date-time)
+        execution   (fn [query card-id context parameterized? minutes-ago]
+                      (merge (query-execution-defaults query)
+                             {:card_id       card-id
+                              :context       context
+                              :parameterized parameterized?
+                              :cache_hit     true
+                              :started_at    (t/minus now (t/minutes minutes-ago))}))]
+    (mt/with-temp [:model/Card {card-id :id} {:name "Cached card" :dataset_query view-query}
+                   :model/Query {} {:query_hash             (qp.util/query-hash view-query)
+                                    :average_execution_time 1
+                                    :query                  {:marker "view"}}
+                   :model/Query {} {:query_hash             (qp.util/query-hash other-query)
+                                    :average_execution_time 1
+                                    :query                  {:marker "other"}}
+                   :model/QueryCache {} {:query_hash (qp.util/query-hash view-query)
+                                         :updated_at (t/minus now (t/days 1))
+                                         :results    (.getBytes "cache contents" "UTF-8")}
+                   :model/QueryCache {} {:query_hash (qp.util/query-hash other-query)
+                                         :updated_at (t/minus now (t/days 1))
+                                         :results    (.getBytes "cache contents" "UTF-8")}]
+      (doseq [parameterized? [false true]
+              context        non-view-contexts]
+        (testing (format "A %s %s run after a view" (if parameterized? "parameterized" "unparameterized") context)
+          (mt/with-temp [:model/QueryExecution {} (execution view-query card-id :question parameterized? 10)
+                         :model/QueryExecution {} (execution other-query card-id context parameterized? 5)]
+            (testing "doesn't change the queries a schedule refresh reruns"
+              (is (= [{:marker "view"}]
+                     (@#'task.cache/scheduled-queries-to-rerun card-id (t/minus now (t/hours 1))))))
+            (testing "isn't rerun by a duration refresh"
+              (is (= [{:marker "view"}]
+                     (map :query (@#'task.cache/duration-queries-to-rerun-for
+                                  [{:model "question" :model_id card-id :config {:duration 1 :unit "hours"}}]
+                                  parameterized?)))))))))))
 
 (deftest scheduled-parameterized-queries-to-rerun-edge-cases-test
   (let [query {:database (mt/id), :type :native, :native {:query "SELECT 1;"}}]
@@ -606,6 +657,34 @@
                       (compare-query-results original-result cached-result))
                     (finally
                       (delete-cache-entry! original-cache-entry))))))))))))
+
+(deftest refresh-schedule-cache-after-download-e2e-test
+  (mt/with-premium-features #{:cache-granular-controls :cache-preemptive}
+    (binding [task.cache/*run-cache-refresh-async* false]
+      (doseq [model ["question" "dashboard"]]
+        (testing (format "A %s view after a download and a refresh is served from the cache the refresh warmed" model)
+          (mt/with-model-cleanup [[:model/QueryCache :updated_at] :model/QueryExecution]
+            (mt/with-temp [:model/Card {card-id :id} {:name          "Cached card"
+                                                      :dataset_query (lib/native-query (mt/metadata-provider)
+                                                                                       "SELECT count(*) FROM venues")}
+                           :model/Dashboard {dashboard-id :id} {}
+                           :model/DashboardCard {dashcard-id :id} {:dashboard_id dashboard-id
+                                                                   :card_id      card-id}
+                           :model/CacheConfig _ {:model                 model
+                                                 :model_id              (if (= model "question") card-id dashboard-id)
+                                                 :strategy              :schedule
+                                                 :refresh_automatically true
+                                                 :next_run_at           nil
+                                                 :config                {:schedule "0 0 * * * ?"}}]
+              (let [path  (if (= model "question")
+                            (format "card/%d/query" card-id)
+                            (format "dashboard/%d/dashcard/%d/card/%d/query" dashboard-id dashcard-id card-id))
+                    view! #(mt/user-http-request :crowberto :post 202 path)]
+                (view!)
+                (mt/user-http-request :crowberto :post 200 (str path "/csv"))
+                (process-userland-query/flush-execution-metadata!)
+                (@#'task.cache/refresh-cache-configs!)
+                (is (some? (:cached (view!))))))))))))
 
 (deftest refresh-schedule-cache-uses-invalidated-at-cutoff-test
   ;; Regression for #78341.
