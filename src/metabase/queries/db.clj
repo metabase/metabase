@@ -384,6 +384,24 @@
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched #(t2/select :model/DashboardCard :card_id [:in %]) card-ids))
 
+(mu/defn cardless-dashcards-with-series-cards
+  "The DashboardCards without a Card that have one of the Cards with `card-ids` as a series, one row for each such
+  series Card, with its id as `:series_card_id`."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/select-batched #(t2/select :model/DashboardCard
+                                  {:select [:dashcard.* [:series.card_id :series_card_id]]
+                                   :from   [[(t2/table-name :model/DashboardCard) :dashcard]]
+                                   :join   [[(t2/table-name :model/DashboardCardSeries) :series]
+                                            [:= :series.dashboardcard_id :dashcard.id]]
+                                   :where  [:and [:in :series.card_id %] [:= :dashcard.card_id nil]]})
+                      card-ids))
+
+(mu/defn dashcards-of-dashboard-with-ids
+  "The DashboardCards of the Dashboard with `dashboard-id` among those with `dashcard-ids`."
+  [dashboard-id :- ::lib.schema.id/dashboard
+   dashcard-ids :- [:sequential ::lib.schema.id/dashcard]]
+  (mdb/select-batched #(t2/select :model/DashboardCard :dashboard_id dashboard-id :id [:in %]) dashcard-ids))
+
 (mu/defn dashcard-series-for-cards
   "The `:id`, `:card_id` and `:dashboard_id` of each DashboardCardSeries showing one of the Cards with `card-ids`, with
   the Dashboard of the DashboardCard it belongs to."

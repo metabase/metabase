@@ -20,6 +20,7 @@
    [metabase.revisions.models.revision :as revision]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
+   [metabase.visualization-settings.dynamic-goals :as viz.dynamic-goals]
    [toucan2.core :as t2]))
 
 (defn- card-goal
@@ -483,3 +484,617 @@
       (is (= "A model can't be a goal."
              (mt/user-http-request :crowberto :put 400 (format "card/%d" card-id)
                                    {:visualization_settings (gauge-viz (card-goal model-id))}))))))
+
+;;; ----------------------------------------- Goals that a save newly shows ------------------------------------------
+
+(defn- line-goal
+  "Line chart settings with a goal line reading `goal`, drawn when `shown?`."
+  [goal shown?]
+  {:graph.goal_value goal :graph.show_goal shown?})
+
+(defn- line-card
+  "With-temp attributes of a line chart Card with `viz-settings`, and `more`."
+  [viz-settings & {:as more}]
+  (merge {:dataset_query (count-query) :display :line :visualization_settings viz-settings} more))
+
+(defn- dashcard-row
+  "With-temp attributes of a dashcard of the Card `card-id` on the Dashboard `dash-id`, with `more`."
+  [dash-id card-id & {:as more}]
+  (merge layout {:dashboard_id dash-id :card_id card-id} more))
+
+(defn- sent
+  "A dashcard as a dashboard save sends it: `more` on the layout and the id `id`."
+  [id & {:as more}]
+  (merge layout {:id id} more))
+
+(defn- status
+  "The status of the `method` request of `user` to `url` with `body`."
+  [user method url body]
+  (:status (mt/user-http-request-full-response user method url body)))
+
+(defn- save-status
+  "The status of `user` saving `dashcards`, and `tabs`, as the layout of the Dashboard with `dash-id`."
+  ([user dash-id dashcards]
+   (save-status user dash-id dashcards []))
+  ([user dash-id dashcards tabs]
+   (status user :put (format "dashboard/%d" dash-id) {:dashcards dashcards :tabs tabs})))
+
+(defn- revert-status!
+  "The status of `user` reverting the Dashboard with `dash-id` to `serialized`."
+  [user dash-id serialized]
+  (mt/with-test-user user
+    (status-of #(revision/revert-to-revision! :model/Dashboard dash-id (mt/user->id user) serialized))))
+
+(defn- dashboard-snapshot [dash-id]
+  (revisions/snapshot :model/Dashboard (t2/select-one :model/Dashboard :id dash-id)))
+
+(defn- dashcard-goal-values
+  "What the public goal-values route of the dashcard returns for `card-id`."
+  [uuid dashcard-id card-id]
+  (client/client :get 202 (format "public/dashboard/%s/dashcard/%d/card/%d/goal-values" uuid dashcard-id card-id)))
+
+(defn- card-goal-values
+  "What the public goal-values route of the Card with public `uuid` returns."
+  [uuid]
+  (client/client :get 202 (str "public/card/" uuid "/goal-values")))
+
+(defn- public-dashboard []
+  {:public_uuid (str (random-uuid))})
+
+(deftest dashcard-goal-toggle-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (do-with-unreadable-card!
+     (fn [goal-id]
+       (let [goal (card-goal goal-id)]
+         (doseq [[sharing dashboard-props expected] [["public"   (public-dashboard)        403]
+                                                     ["embedded" {:enable_embedding true} 403]
+                                                     ["private"  {}                       403]]]
+           (testing sharing
+             (mt/with-temp [:model/Card          {card-id :id}     (line-card {})
+                            :model/Dashboard     {dash-id :id
+                                                  uuid    :public_uuid} dashboard-props
+                            :model/DashboardCard {dashcard-id :id} (dashcard-row dash-id card-id
+                                                                                 :visualization_settings
+                                                                                 (line-goal goal false))]
+               (let [dashcard #(sent dashcard-id :card_id card-id :visualization_settings (line-goal goal %))]
+                 (testing "turning on a goal line that reads a card the user can't read"
+                   (is (= expected (save-status :rasta dash-id [(dashcard true)])))
+                   (when uuid
+                     (is (= {} (dashcard-goal-values uuid dashcard-id card-id)))))
+                 (testing "moving the dashcard while its goal line stays off"
+                   (is (= 200 (save-status :rasta dash-id [(assoc (dashcard false) :row 2)]))))
+                 (testing "a user who can read the card"
+                   (is (= 200 (save-status :crowberto dash-id [(dashcard true)])))))))))))))
+
+(deftest dashcard-draws-card-goal-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (do-with-unreadable-card!
+     (fn [goal-id]
+       (let [goal (card-goal goal-id)]
+         (mt/with-temp [:model/Card          {hidden-card-id :id} (line-card (line-goal goal false))
+                        :model/Card          {shown-card-id :id}  (line-card (line-goal goal true))
+                        :model/Dashboard     {dash-id :id
+                                              uuid    :public_uuid} (public-dashboard)
+                        :model/DashboardCard {hidden-id :id}      (dashcard-row dash-id hidden-card-id)
+                        :model/DashboardCard {off-id :id}         (dashcard-row dash-id shown-card-id
+                                                                                :row 4
+                                                                                :visualization_settings
+                                                                                {:graph.show_goal false})]
+           (let [hidden (sent hidden-id :card_id hidden-card-id)
+                 off    (sent off-id :row 4 :card_id shown-card-id :visualization_settings {:graph.show_goal false})
+                 on     {:graph.show_goal true}]
+             (testing "a dashcard setting that turns on its card's goal line"
+               (is (= 403 (save-status :rasta dash-id [(assoc hidden :visualization_settings on) off]))))
+             (testing "the same dashcard sent without its card keeps the stored card"
+               (is (= 403 (save-status :rasta dash-id [(-> hidden (dissoc :card_id) (assoc :visualization_settings on))
+                                                       off]))))
+             (testing "clearing the settings of a dashcard that turns its card's goal line off"
+               (is (= 403 (save-status :rasta dash-id [hidden (assoc off :visualization_settings nil)])))
+               (is (= {} (dashcard-goal-values uuid off-id shown-card-id))))
+             (testing "a move that leaves the settings out keeps them"
+               (is (= 200 (save-status :rasta dash-id [hidden (-> off
+                                                                  (dissoc :visualization_settings)
+                                                                  (assoc :col 4))]))))
+             (testing "a user who can read the card"
+               (is (= 200 (save-status :crowberto dash-id [(assoc hidden :visualization_settings on) off])))))))))))
+
+(deftest card-display-draws-goal-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (do-with-unreadable-card!
+     (fn [goal-id]
+       (let [goal {:progress.goal (card-goal goal-id)}]
+         (testing "on a public card"
+           (mt/with-temp [:model/Card {card-id :id
+                                       uuid    :public_uuid} {:dataset_query          (count-query)
+                                                              :display                :scalar
+                                                              :public_uuid            (str (random-uuid))
+                                                              :visualization_settings goal}]
+             (let [url (format "card/%d" card-id)]
+               (testing "a display that draws a stored goal"
+                 (is (= 403 (status :rasta :put url {:display "progress"})))
+                 (is (= 403 (status :rasta :put url {:display "progress" :visualization_settings nil})))
+                 (is (= {} (card-goal-values uuid))))
+               (testing "an edit that leaves the goal undrawn"
+                 (is (= 200 (status :rasta :put url {:name "Renamed"}))))
+               (testing "a user who can read the goal's card"
+                 (is (= 200 (status :crowberto :put url {:display "progress"})))))))
+         (doseq [[sharing dashboard-props] [["public" (public-dashboard)]
+                                            ["archived public" (assoc (public-dashboard) :archived true)]
+                                            ["private" {}]]]
+           (testing (str "on a " sharing " dashboard")
+             (mt/with-temp [:model/Card          {card-id :id}     {:dataset_query (count-query) :display :scalar}
+                            :model/Card          {shown-id :id}    {:dataset_query          (count-query)
+                                                                    :display                :progress
+                                                                    :visualization_settings goal}
+                            :model/Dashboard     {dash-id :id
+                                                  uuid    :public_uuid} dashboard-props
+                            :model/DashboardCard {dashcard-id :id} (dashcard-row dash-id card-id
+                                                                                 :visualization_settings goal)
+                            :model/DashboardCard _                 (dashcard-row dash-id shown-id :row 4)]
+               (let [url (format "card/%d" card-id)]
+                 (testing "a display that draws a goal its dashcard stores, though another dashcard already shows it"
+                   (is (= 403 (status :rasta :put url {:display "progress"})))
+                   (when (and uuid (not (:archived dashboard-props)))
+                     (is (= {} (dashcard-goal-values uuid dashcard-id card-id)))))
+                 (testing "a user who can read the goal's card"
+                   (is (= 200 (status :crowberto :put url {:display "progress"})))))))))))))
+
+(deftest card-draws-own-goals-first-time-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (do-with-unreadable-card!
+     (fn [goal-id]
+       (let [gauge {:dataset_query          (count-query)
+                    :display                :gauge
+                    :visualization_settings (gauge-viz (card-goal goal-id))}]
+         (testing "a card that was only a series card becomes a dashcard's card"
+           (mt/with-temp [:model/Card                {plain-id :id}    (line-card {})
+                          :model/Card                {carrier-id :id}  gauge
+                          :model/Dashboard           {dash-id :id
+                                                      uuid    :public_uuid} (public-dashboard)
+                          :model/DashboardCard       {dashcard-id :id} (dashcard-row dash-id plain-id)
+                          :model/DashboardCardSeries _                 {:dashboardcard_id dashcard-id
+                                                                        :card_id          carrier-id
+                                                                        :position         0}]
+             (let [save #(save-status % dash-id [(sent dashcard-id :card_id plain-id :series [{:id carrier-id}])
+                                                 (sent -1 :row 4 :card_id carrier-id)])]
+               (is (= 403 (save :rasta)))
+               (is (not (t2/exists? :model/DashboardCard :dashboard_id dash-id :card_id carrier-id)))
+               (is (= {} (dashcard-goal-values uuid dashcard-id plain-id)))
+               (is (= 200 (save :crowberto))))))
+         (testing "the card of a visualizer dashcard becomes a plain dashcard's card"
+           (let [visualizer {:visualization {:display "line" :settings {}}}]
+             (mt/with-temp [:model/Card          {carrier-id :id}  gauge
+                            :model/Dashboard     {dash-id :id}     (public-dashboard)
+                            :model/DashboardCard {dashcard-id :id} (dashcard-row dash-id carrier-id
+                                                                                 :visualization_settings visualizer)]
+               (let [save #(save-status % dash-id [(sent dashcard-id
+                                                         :card_id carrier-id
+                                                         :visualization_settings visualizer)
+                                                   (sent -1 :row 4 :card_id carrier-id)])]
+                 (is (= 403 (save :rasta)))
+                 (is (= 200 (save :crowberto))))))))))))
+
+(deftest dashboard-revert-draws-goal-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (do-with-unreadable-card!
+     (fn [goal-id]
+       (let [goal (card-goal goal-id)]
+         (testing "a revert that turns a goal line back on"
+           (mt/with-temp [:model/Card          {card-id :id}     (line-card {})
+                          :model/Dashboard     {dash-id :id}     (public-dashboard)
+                          :model/DashboardCard {dashcard-id :id} (dashcard-row dash-id card-id
+                                                                               :visualization_settings
+                                                                               (line-goal goal true))]
+             (let [shown (dashboard-snapshot dash-id)]
+               (t2/update! :model/DashboardCard :id dashcard-id {:visualization_settings (line-goal goal false)})
+               (let [hidden (dashboard-snapshot dash-id)]
+                 (t2/update! :model/DashboardCard :id dashcard-id {:row 3})
+                 (testing "a revert that only moves the dashcard back"
+                   (is (= :no-error (revert-status! :rasta dash-id hidden))))
+                 (is (= 403 (revert-status! :rasta dash-id shown)))
+                 (is (= :no-error (revert-status! :crowberto dash-id shown)))))))
+         (testing "a revert that only moves a dashcard, on a dashboard that shows the goal"
+           (mt/with-temp [:model/Card          {card-id :id}     (line-card (line-goal goal true))
+                          :model/Dashboard     {dash-id :id}     (public-dashboard)
+                          :model/DashboardCard {dashcard-id :id} (dashcard-row dash-id card-id)]
+             (let [serialized (dashboard-snapshot dash-id)]
+               (t2/update! :model/DashboardCard :id dashcard-id {:row 3})
+               (is (= :no-error (revert-status! :rasta dash-id serialized)))))))))))
+
+(deftest added-card-draws-goal-another-dashcard-turns-off-test
+  ;; the agent API passes the stored dashcards and the added ones as card ids
+  (do-with-unreadable-card!
+   (fn [goal-id]
+     (doseq [[dashcard-settings expected] [[{:graph.show_goal false} 403]
+                                           [{}                       :no-error]]]
+       (testing (str "the dashcard already on the dashboard has " dashcard-settings)
+         (mt/with-temp [:model/Card          {card-id :id} (line-card (line-goal (card-goal goal-id) true))
+                        :model/Dashboard     dashboard     (public-dashboard)
+                        :model/DashboardCard _             (dashcard-row (:id dashboard) card-id
+                                                                         :visualization_settings dashcard-settings)]
+           (let [current    (t2/select :model/DashboardCard :dashboard_id (:id dashboard))
+                 add-status #(mt/with-test-user %
+                               (status-of (fn [] (queries/check-newly-exposed-dashcards-goal-permissions!
+                                                  dashboard current [{:card_id card-id}]))))]
+             (is (= expected (add-status :rasta)))
+             (is (= :no-error (add-status :crowberto))))))))))
+
+(deftest archived-card-dashcard-goal-turned-on-test
+  ;; the dashboard isn't loaded with the dashcards of an archived card, so a save names them without their card
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (do-with-unreadable-card!
+     (fn [goal-id]
+       (mt/with-temp [:model/Card          {card-id :id}     (line-card (line-goal (card-goal goal-id) false)
+                                                                        :archived true)
+                      :model/Dashboard     {dash-id :id}     (public-dashboard)
+                      :model/DashboardCard {dashcard-id :id} (dashcard-row dash-id card-id)]
+         (testing "moving that dashcard while its goal line stays off"
+           (is (= 200 (save-status :rasta dash-id [(sent dashcard-id :row 2)]))))
+         (testing "turning on the goal line of an archived card"
+           (let [on (sent dashcard-id :row 2 :visualization_settings {:graph.show_goal true})]
+             (is (= 403 (save-status :rasta dash-id [on])))
+             (is (= 200 (save-status :crowberto dash-id [on])))))
+         (testing "a revert removes the dashcard of an archived card that isn't a dashboard question"
+           (let [serialized (dashboard-snapshot dash-id)]
+             (is (= :no-error (revert-status! :rasta dash-id serialized)))
+             (is (not (t2/exists? :model/DashboardCard :id dashcard-id))))))))))
+
+(deftest archived-card-goal-covers-only-its-dashcard-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (do-with-unreadable-card!
+     (fn [goal-id]
+       (let [goal (card-goal goal-id)]
+         (mt/with-temp [:model/Card          {archived-id :id}  (line-card (line-goal goal true) :archived true)
+                        :model/Card          {hidden-id :id}    (line-card (line-goal goal false))
+                        :model/Card          {shown-id :id}     (line-card (line-goal goal true))
+                        :model/Card          {plain-id :id}     (line-card {})
+                        :model/Dashboard     {dash-id :id
+                                              uuid    :public_uuid} (public-dashboard)
+                        :model/DashboardCard {archived-dc :id}  (dashcard-row dash-id archived-id)
+                        :model/DashboardCard {hidden-dc :id}    (dashcard-row dash-id hidden-id :row 4)
+                        :model/DashboardCard {plain-dc :id}     (dashcard-row dash-id plain-id :row 8)]
+           (let [archived  (sent archived-dc)
+                 hidden    (sent hidden-dc :row 4 :card_id hidden-id)
+                 hidden-on (assoc hidden :visualization_settings {:graph.show_goal true})
+                 plain     (sent plain-dc :row 8 :card_id plain-id)
+                 series!   (fn [card-id]
+                             (t2/delete! :model/DashboardCardSeries :dashboardcard_id plain-dc)
+                             (when card-id
+                               (t2/insert! :model/DashboardCardSeries
+                                           {:dashboardcard_id plain-dc :card_id card-id :position 0})))]
+             (testing "a goal only the dashcard of an archived card shows doesn't count as shown for another dashcard"
+               (is (= 403 (save-status :rasta dash-id [archived hidden-on plain])))
+               (is (= {} (dashcard-goal-values uuid hidden-dc hidden-id)))
+               (is (= 200 (save-status :crowberto dash-id [archived hidden-on plain])))
+               (t2/update! :model/DashboardCard :id hidden-dc {:visualization_settings {}}))
+             (testing "when the archived card is known through a series row"
+               (series! archived-id)
+               (is (= 403 (save-status :rasta dash-id [archived hidden-on (assoc plain :series [{:id archived-id}])])))
+               (series! nil))
+             (testing "pointing the dashcard of an archived card at a card that shows the goal"
+               (series! shown-id)
+               (is (= 403 (save-status :rasta dash-id [(assoc archived :card_id shown-id)
+                                                       hidden
+                                                       (assoc plain :series [{:id shown-id}])])))
+               (testing "by a revert"
+                 (t2/update! :model/DashboardCard :id archived-dc {:card_id shown-id})
+                 (let [serialized (dashboard-snapshot dash-id)]
+                   (t2/update! :model/DashboardCard :id archived-dc {:card_id archived-id})
+                   (is (= 403 (revert-status! :rasta dash-id serialized)))
+                   (is (= :no-error (revert-status! :crowberto dash-id serialized)))
+                   (t2/update! :model/DashboardCard :id archived-dc {:card_id archived-id})))
+               (series! nil))
+             (testing "a revert that turns the goal line on next to the dashcard of an archived card"
+               (t2/update! :model/DashboardCard :id hidden-dc {:visualization_settings {:graph.show_goal true}})
+               (let [serialized (dashboard-snapshot dash-id)]
+                 (t2/update! :model/DashboardCard :id hidden-dc {:visualization_settings {} :row 6})
+                 (is (= 403 (revert-status! :rasta dash-id serialized)))
+                 (testing "a revert that only moves a dashcard back"
+                   (t2/update! :model/DashboardCard :id hidden-dc {:visualization_settings {:graph.show_goal true}})
+                   (is (= :no-error (revert-status! :rasta dash-id serialized)))))))))))))
+
+(deftest archived-dashboard-question-dashcard-goal-test
+  ;; the dashboard isn't loaded with the dashcard of a question archived on its own, so the check reads it by id
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (do-with-unreadable-card!
+     (fn [goal-id]
+       (mt/with-temp [:model/Dashboard     {dash-id :id}     (public-dashboard)
+                      :model/Card          {question-id :id} (line-card {} :dashboard_id dash-id)
+                      :model/Card          {hidden-id :id}   (line-card (line-goal (card-goal goal-id) false))
+                      :model/DashboardCard {question-dc :id} (dashcard-row dash-id question-id)
+                      :model/DashboardCard {hidden-dc :id}   (dashcard-row dash-id hidden-id :row 4)]
+         (t2/update! :model/Card :id question-id {:archived true :archived_directly true})
+         (let [hidden (sent hidden-dc :row 4 :card_id hidden-id)]
+           (testing "with the goal line turned on on the other dashcard"
+             (let [dashcards [(sent question-dc :card_id question-id)
+                              (assoc hidden :visualization_settings {:graph.show_goal true})]]
+               (is (= 403 (save-status :rasta dash-id dashcards)))
+               (is (= 200 (save-status :crowberto dash-id dashcards)))))
+           (testing "the question's dashcard sent unchanged"
+             (is (= 200 (save-status :rasta dash-id [(sent question-dc) hidden]))))))))))
+
+(deftest dashcard-id-of-another-dashboard-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (do-with-unreadable-card!
+     (fn [goal-id]
+       (mt/with-temp [:model/Card                {carrier-id :id}  (line-card (line-goal (card-goal goal-id) true))
+                      :model/Card                {plain-id :id}    (line-card {})
+                      :model/Dashboard           {other-id :id}    {}
+                      :model/DashboardCard       {foreign-id :id}  (dashcard-row other-id plain-id
+                                                                                 :visualization_settings
+                                                                                 {:graph.show_goal false})
+                      :model/Dashboard           {dash-id :id
+                                                  uuid    :public_uuid} (public-dashboard)
+                      :model/DashboardCard       {dashcard-id :id} (dashcard-row dash-id plain-id)
+                      :model/DashboardCardSeries _                 {:dashboardcard_id dashcard-id
+                                                                    :card_id          carrier-id
+                                                                    :position         0}]
+         (let [save #(save-status % dash-id [(sent dashcard-id :card_id plain-id :series [{:id carrier-id}])
+                                             (sent foreign-id :row 4 :card_id carrier-id)])]
+           (is (= 403 (save :rasta)))
+           (is (not (t2/exists? :model/DashboardCard :dashboard_id dash-id :card_id carrier-id)))
+           (is (= {} (dashcard-goal-values uuid dashcard-id plain-id)))
+           (is (= 200 (save :crowberto)))))))))
+
+(deftest dashcard-on-deleted-tab-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (do-with-unreadable-card!
+     (fn [goal-id]
+       (mt/with-temp [:model/Card                {card-id :id}     (line-card (line-goal (card-goal goal-id) true))
+                      :model/Card                {series-id :id}   (line-card (line-goal (card-goal goal-id) true))
+                      :model/Dashboard           {dash-id :id
+                                                  uuid    :public_uuid} (public-dashboard)
+                      :model/DashboardTab        {tab-id :id}      {:dashboard_id dash-id :name "Tab" :position 0}
+                      :model/DashboardCard       {dashcard-id :id} (dashcard-row dash-id card-id
+                                                                                 :dashboard_tab_id tab-id
+                                                                                 :visualization_settings
+                                                                                 {:graph.show_goal false})
+                      :model/DashboardCardSeries _                 {:dashboardcard_id dashcard-id
+                                                                    :card_id          series-id
+                                                                    :position         0}]
+         (let [replace-tab #(save-status %1 dash-id
+                                         [(sent dashcard-id :dashboard_tab_id -1 :card_id %2)]
+                                         [{:id -1 :name "New tab"}])]
+           (testing "a dashcard whose tab the save deletes is created from the request"
+             (is (= 403 (replace-tab :rasta card-id)))
+             (is (= 403 (replace-tab :rasta series-id)))
+             (is (= {} (dashcard-goal-values uuid dashcard-id card-id))))
+           (testing "a user who can read the goal's card"
+             (is (= 200 (replace-tab :crowberto card-id))))))))))
+
+(deftest measure-goal-turned-on-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (mt/with-temp [:model/Measure {measure-id :id} {:name       "Venue count"
+                                                    :table_id   (mt/id :venues)
+                                                    :definition (venues-count-measure)}]
+      (let [goal {:id measure-id :type "measure" :column "count"}]
+        (mt/with-temp [:model/Card          {card-id :id}     (line-card {})
+                       :model/Dashboard     {dash-id :id
+                                             uuid    :public_uuid} (public-dashboard)
+                       :model/DashboardCard {dashcard-id :id} (dashcard-row dash-id card-id
+                                                                            :visualization_settings
+                                                                            (line-goal goal false))]
+          (let [turn-on #(save-status :rasta dash-id [(sent dashcard-id
+                                                            :card_id card-id
+                                                            :visualization_settings (line-goal goal true))])]
+            (testing "a measure on a table the user can't query"
+              (mt/with-perm-for-group-and-table! (perms/all-users-group) (mt/id :venues) :perms/create-queries :no
+                (is (= 403 (turn-on))))
+              (is (= {} (dashcard-goal-values uuid dashcard-id card-id))))
+            (testing "a measure on a table the user can query"
+              (is (= 200 (turn-on))))))))))
+
+(deftest goal-turned-on-source-rules-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    ;; `with-temp` deletes the card when its body returns
+    (let [deleted-id (mt/with-temp [:model/Card {id :id} {:dataset_query (count-query)}] id)]
+      (mt/with-temp [:model/Card {variable-id :id} {:dataset_query (venues-by-tenant)}
+                     :model/Card {model-id :id}    {:type :model :dataset_query (count-query)}
+                     :model/Card {trashed-id :id}  {:dataset_query (count-query) :archived true}]
+        (doseq [[source turned-on added route] [[variable-id 200 400 {:status "failed" :error_type "has-parameters"}]
+                                                [model-id    200 400 {:status "failed"}]
+                                                [deleted-id  404 404 nil]
+                                                [trashed-id  200 200 nil]]]
+          (testing (str "source " source)
+            (mt/with-temp [:model/Card          {card-id :id}     (line-card {})
+                           :model/Dashboard     {dash-id :id
+                                                 uuid    :public_uuid} (public-dashboard)
+                           :model/DashboardCard {dashcard-id :id} (dashcard-row dash-id card-id
+                                                                                :visualization_settings
+                                                                                (line-goal (card-goal source) false))]
+              (let [save #(save-status :rasta dash-id [(sent dashcard-id :card_id card-id :visualization_settings %)])]
+                (testing "turning on a stored goal"
+                  (is (= turned-on (save (line-goal (card-goal source) true))))
+                  (when route
+                    (testing "the goal fails when it runs"
+                      (is (=? {:card {source route}} (dashcard-goal-values uuid dashcard-id card-id))))))
+                (testing "adding a goal on another column of the source"
+                  (is (= added (save (line-goal (card-goal source "sum") true)))))))))))))
+
+(deftest card-revert-draws-goal-test
+  (do-with-unreadable-card!
+   (fn [goal-id]
+     (mt/with-temp [:model/Card {card-id :id} (line-card (line-goal (card-goal goal-id) true)
+                                                         :public_uuid (str (random-uuid)))]
+       (let [serialized    (revisions/snapshot :model/Card (t2/select-one :model/Card :id card-id))
+             ;; the revert endpoint runs the update check of the card against the snapshot
+             revert-status (fn [user]
+                             (mt/with-test-user user
+                               (status-of #(do (api/update-check (t2/select-one :model/Card :id card-id) serialized)
+                                               (revision/revert-to-revision! :model/Card card-id (mt/user->id user)
+                                                                             serialized)))))]
+         (t2/update! :model/Card :id card-id {:visualization_settings (line-goal (card-goal goal-id) false)})
+         (is (= 403 (revert-status :rasta)))
+         (is (= :no-error (revert-status :crowberto))))))))
+
+(deftest card-update-check-draws-goal-test
+  ;; the agent and MCP updates of a card run this check
+  (do-with-unreadable-card!
+   (fn [goal-id]
+     (mt/with-temp [:model/Card card {:dataset_query          (count-query)
+                                      :display                :scalar
+                                      :visualization_settings {:progress.goal (card-goal goal-id)}}]
+       (let [check-status #(mt/with-test-user %1
+                             (status-of (fn [] (card/check-updated-goal-references [[card %2]]))))]
+         (is (= 403 (check-status :rasta {:display :progress})))
+         (is (= :no-error (check-status :rasta {:name "Renamed"})))
+         (is (= :no-error (check-status :crowberto {:display :progress}))))))))
+
+(deftest card-moved-onto-shared-dashboard-goal-test
+  (do-with-unreadable-card!
+   (fn [goal-id]
+     (mt/with-temp [:model/Dashboard {dash-id :id} (public-dashboard)
+                    :model/Card      {card-id :id} {:dataset_query          (count-query)
+                                                    :display                :gauge
+                                                    :visualization_settings (gauge-viz (card-goal goal-id))}]
+       (testing "moving a card whose goal the user can't read onto a public dashboard"
+         (is (= 403 (status :rasta :put (format "card/%d" card-id) {:dashboard_id dash-id})))
+         (is (= 403 (status :rasta :put (format "card/%d" card-id) {:dashboard_id           dash-id
+                                                                    :visualization_settings nil})))
+         (is (nil? (t2/select-one-fn :dashboard_id :model/Card :id card-id))))))))
+
+(deftest cardless-dashcard-series-goal-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (do-with-unreadable-card!
+     (fn [goal-id]
+       (let [goal (card-goal goal-id)]
+         (testing "a new dashcard without a card that turns on the goal line of its series card"
+           (mt/with-temp [:model/Card          {card-id :id}     (line-card (line-goal goal false))
+                          :model/Dashboard     {dash-id :id}     (public-dashboard)
+                          :model/DashboardCard {dashcard-id :id} (dashcard-row dash-id card-id)]
+             (let [save #(save-status % dash-id [(sent dashcard-id :card_id card-id)
+                                                 (sent -1 :row 4 :card_id nil :series [{:id card-id}]
+                                                       :visualization_settings {:graph.show_goal true})])]
+               (is (= 403 (save :rasta)))
+               (is (= 200 (save :crowberto))))))
+         (testing "a display change of a card that is the series of a dashcard without a card"
+           (mt/with-temp [:model/Card                {card-id :id}     (line-card {:graph.goal_value goal}
+                                                                                  :display :table)
+                          :model/Dashboard           {dash-id :id
+                                                      uuid    :public_uuid} (public-dashboard)
+                          :model/DashboardCard       {dashcard-id :id} (dashcard-row dash-id nil
+                                                                                     :visualization_settings
+                                                                                     {:graph.show_goal true})
+                          :model/DashboardCardSeries _                 {:dashboardcard_id dashcard-id
+                                                                        :card_id          card-id
+                                                                        :position         0}]
+             (is (= 403 (status :rasta :put (format "card/%d" card-id) {:display "line"})))
+             (is (= {} (dashcard-goal-values uuid dashcard-id card-id)))
+             (is (= 200 (status :crowberto :put (format "card/%d" card-id) {:display "line"})))))
+         (testing "a revert that turns on the goal line of a dashcard without a card"
+           (mt/with-temp [:model/Card                {card-id :id}     (line-card {})
+                          :model/Dashboard           {dash-id :id}     (public-dashboard)
+                          :model/DashboardCard       {dashcard-id :id} (dashcard-row dash-id nil
+                                                                                     :visualization_settings
+                                                                                     (line-goal goal true))
+                          :model/DashboardCardSeries _                 {:dashboardcard_id dashcard-id
+                                                                        :card_id          card-id
+                                                                        :position         0}]
+             (let [shown (dashboard-snapshot dash-id)]
+               (t2/update! :model/DashboardCard :id dashcard-id {:visualization_settings (line-goal goal false)})
+               (is (= 403 (revert-status! :rasta dash-id shown)))
+               (is (= :no-error (revert-status! :crowberto dash-id shown)))))))))))
+
+(deftest goal-past-source-limit-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (do-with-unreadable-card!
+     (fn [goal-id]
+       ;; the chart runs the first `max-sources` entities; the unreadable card comes after them
+       (let [others   (mapv #(card-goal (- Integer/MAX_VALUE %)) (range viz.dynamic-goals/max-sources))
+             segments #(mapv (fn [goal] {:min goal :max 100 :color "red"}) %)
+             crowded  {:gauge.segments (segments (conj others (card-goal goal-id)))}]
+         (mt/with-temp [:model/Card          {card-id :id}     {:dataset_query (count-query) :display :gauge}
+                        :model/Dashboard     {dash-id :id}     (public-dashboard)
+                        :model/DashboardCard {dashcard-id :id} (dashcard-row dash-id card-id
+                                                                             :visualization_settings crowded)]
+           (let [stored (sent dashcard-id :card_id card-id :visualization_settings crowded)
+                 save   #(save-status %1 dash-id %2)]
+             (testing "a new dashcard that runs the goal past the limit of another dashcard"
+               (let [dashcards [stored (sent -1 :row 4 :card_id card-id
+                                             :visualization_settings {:gauge.segments
+                                                                      (segments [(card-goal goal-id)])})]]
+                 (is (= 403 (save :rasta dashcards)))
+                 (is (= 200 (save :crowberto dashcards)))))
+             (testing "moving the dashcard"
+               (is (= 200 (save :rasta [(assoc stored :row 2)]))))
+             (testing "reordering its goals so that the chart runs the unreadable card"
+               (let [reordered {:gauge.segments (segments (cons (card-goal goal-id) others))}]
+                 (is (= 403 (save :rasta [(assoc stored :visualization_settings reordered)]))))))))))))
+
+(deftest private-dashboard-goal-then-restore-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (do-with-unreadable-card!
+     (fn [goal-id]
+       (let [goal (card-goal goal-id)]
+         (mt/with-temp [:model/Card          {card-id :id}     (line-card {})
+                        :model/Card          {shown-id :id}    (line-card (line-goal goal true))
+                        :model/Dashboard     {dash-id :id}     {}
+                        :model/DashboardCard {dashcard-id :id} (dashcard-row dash-id card-id
+                                                                             :visualization_settings
+                                                                             (line-goal goal false))]
+           (let [stored (sent dashcard-id :card_id card-id :visualization_settings (line-goal goal false))]
+             (testing "turning on the goal line on a private dashboard"
+               (is (= 403 (save-status :rasta dash-id [(assoc stored :visualization_settings (line-goal goal true))]))))
+             (testing "placing a card that shows the goal on its own, which its save checked"
+               (is (= 200 (save-status :rasta dash-id [stored (sent -1 :row 4 :card_id shown-id)])))))
+           (testing "archiving the card, sharing the dashboard and restoring the card"
+             (is (= 200 (status :rasta :put (format "card/%d" card-id) {:archived true})))
+             (let [uuid (str (random-uuid))]
+               (t2/update! :model/Dashboard :id dash-id {:public_uuid uuid :made_public_by_id (mt/user->id :crowberto)})
+               (is (= 200 (status :rasta :put (format "card/%d" card-id) {:archived false})))
+               (is (= {} (dashcard-goal-values uuid dashcard-id card-id)))))))))))
+
+(deftest goal-check-statement-count-test
+  (do-with-unreadable-card!
+   (fn [goal-id]
+     (testing "an edit that keeps the display and the settings reads no dashcard"
+       (mt/with-temp [:model/Card          {card-id :id} (line-card (line-goal (card-goal goal-id) false))
+                      :model/Dashboard     {dash-id :id} (public-dashboard)
+                      :model/DashboardCard _             (dashcard-row dash-id card-id)]
+         (let [reads    (atom 0)
+               original (mt/original-fn #'queries.db/cardless-dashcards-with-series-cards)
+               body     (-> (mt/user-http-request :rasta :get 200 (format "card/%d" card-id))
+                            (select-keys [:name :description :display :visualization_settings :dataset_query
+                                          :collection_id :parameters])
+                            (assoc :name "Renamed"))]
+           (mt/with-dynamic-fn-redefs [queries.db/cardless-dashcards-with-series-cards
+                                       (fn [card-ids] (swap! reads inc) (original card-ids))]
+             (is (= 200 (status :rasta :put (format "card/%d" card-id) body)))
+             (is (zero? @reads))
+             (testing "a display change reads them once for each of the two checks"
+               (is (= 200 (status :rasta :put (format "card/%d" card-id) {:display "area"})))
+               (is (= 2 @reads))))))))))
+
+(deftest dashboard-goal-check-statement-count-test
+  (mt/with-temp [:model/Dashboard dashboard (public-dashboard)]
+    (let [new-card!  #(t2/insert-returning-pk! :model/Card
+                                               (line-card % :name "Card" :creator_id (mt/user->id :rasta)))
+          ;; `n` dashcards, each on its own card with a goal on its own readable source card, shown when `shown?`
+          statements (fn [n shown? check!]
+                       (let [sources   (vec (repeatedly n #(new-card! {})))
+                             cards     (mapv #(new-card! (line-goal (card-goal %) shown?)) sources)
+                             dashcards (mapv #(t2/insert-returning-pk! :model/DashboardCard
+                                                                       (dashcard-row (:id dashboard) %))
+                                             cards)]
+                         (try
+                           (mt/with-test-user :rasta
+                             (t2/with-call-count [call-count]
+                               (check! dashcards cards)
+                               (call-count)))
+                           (finally
+                             (t2/delete! :model/DashboardCard :id [:in dashcards])
+                             (t2/delete! :model/Card :id [:in (into cards sources)])))))]
+      (testing "placing cards whose stored dashcards the caller leaves out"
+        ;; the cards are newly placed, and the stored rows are read by id
+        (let [check! (fn [dashcards cards]
+                       (queries/check-newly-exposed-dashcards-goal-permissions!
+                        dashboard [] (mapv #(sent %1 :card_id %2 :row 2) dashcards cards)))]
+          (is (= (statements 1 true check!) (statements 4 true check!)))))
+      (testing "turning on goal lines, with stored dashcards that carry no card, as revert and agent add pass them"
+        ;; the cards are read once, and the goals that only show are checked
+        (let [check! (fn [dashcards _cards]
+                       (let [existing (t2/select :model/DashboardCard :id [:in dashcards])]
+                         (queries/check-newly-exposed-dashcards-goal-permissions!
+                          dashboard existing (mapv #(assoc % :visualization_settings {:graph.show_goal true})
+                                                   existing))))]
+          (is (= (statements 1 false check!) (statements 4 false check!))))))))

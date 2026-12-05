@@ -200,6 +200,29 @@
       {:display            (:display card)
        :effective-settings (merge (:visualization_settings card) dash-viz)})))
 
+(def max-sources
+  "How many distinct goal sources one chart runs at most. A chart needs a handful; past this is a client bug or a
+  fan-out attempt."
+  20)
+
+(defn- run-sources
+  "The goal sources of `goal-values` that a chart runs: those of the first [[max-sources]] entities a goal can
+  reference."
+  [goal-values]
+  (let [entity  (juxt :type :id)
+        sources (into [] (comp (keep goal-source) (filter (comp goal-entity-types :type))) goal-values)
+        run?    (into #{} (comp (map entity) (distinct) (take max-sources)) sources)]
+    (filter (comp run? entity) sources)))
+
+(defn shown-goal-references
+  "The `[type id column]` of each entity column that the goals a chart runs reference, for `card` on `dashcard`, or on
+  its own when `dashcard` is nil. Like the chart, it selects them with [[goal-scope]] and [[shown-goal-values]], and
+  keeps the first [[max-sources]] entities. Empty for a nil `card` and for a series card of a dashcard with a card."
+  [card dashcard]
+  (if-let [{:keys [display effective-settings]} (and card (goal-scope card dashcard))]
+    (into #{} (map (juxt :type :id :column)) (run-sources (shown-goal-values display effective-settings)))
+    #{}))
+
 (defn describe-goal-source
   "`card 1, column total` for a goal referencing another entity's column (`entity-type` set), `column total` for one
   naming a column of the chart's own result."
