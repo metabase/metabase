@@ -126,6 +126,67 @@ jobs:
       && needs.gate.outputs.verdict != 'stack-skip' }}
     uses: ./.github/workflows/static-viz.yml
 
+  release-push-shadow:
+    name: Release push test selection (shadow)
+    needs: static-viz
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/release-x.66.x' }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+      - name: Match the release push against PR filters
+        id: paths
+        if: ${{ !github.event.created && !github.event.forced && github.event.before && github.event.before != '0000000000000000000000000000000000000000' }}
+        uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
+        with:
+          base: ${{ github.event.before }}
+          ref: ${{ github.event.after }}
+          filters: .github/file-paths.yaml
+      - name: Download static-viz source filter
+        if: ${{ steps.paths.outputs.backend_all == 'false' }}
+        uses: ./.github/actions/download-static-viz
+        with:
+          edition: ee
+      - name: Match generated static-viz sources
+        id: viz
+        if: ${{ steps.paths.outputs.backend_all == 'false' }}
+        uses: dorny/paths-filter@fbd0ab8f3e69293af611ebaee6363fc25e6d187d # v4.0.1
+        with:
+          base: ${{ github.event.before }}
+          ref: ${{ github.event.after }}
+          filters: .github/static-viz-sources.yaml
+      - name: Report what would run (no effect on CI)
+        if: ${{ !cancelled() }}
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          BACKEND: ${{ steps.paths.outputs.backend_all }}
+          SNAPSHOT: ${{ steps.paths.outputs.app_db_snapshot }}
+          STATIC_VIZ: ${{ steps.viz.outputs.static_viz }}
+        run: |
+          backend=run
+          app_db=run
+          drivers=run
+          if [[ "$BACKEND" == false ]]; then
+            drivers=skip
+            if [[ "$SNAPSHOT" == false ]]; then app_db=skip; fi
+            if [[ "$STATIC_VIZ" == false ]]; then backend=skip; fi
+          fi
+          {
+            echo '### Release push shadow selection (actual tests unchanged)'
+            printf 'Push: `%s` → `%s`\n\n' "$BEFORE" "$AFTER"
+            echo '| Matrix | Prediction |'
+            echo '| --- | --- |'
+            printf '| Backend | %s |\n| App DB | %s |\n| Drivers | %s |\n' "$backend" "$app_db" "$drivers"
+            printf '\nFilter matches (unknown defaults to run): backend_all=%s, app_db_snapshot=%s, static_viz=%s\n' "${BACKEND:-unknown}" "${SNAPSHOT:-unknown}" "${STATIC_VIZ:-not evaluated}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   # Same rule as e2e-tests: a `skipped` build still enters the suite, whose own gate decides. A failed
   # one keeps the suite out, so its required check stays pending instead of failing on a missing artifact.
   backend-tests:
