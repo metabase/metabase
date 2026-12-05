@@ -11,6 +11,8 @@ export type HttpActionBody =
   | { type: "json"; content: unknown }
   | { type: "form"; content: Record<string, string> }
   | { type: "text"; content: string }
+  /** `query` is sent as written; `variables` is filled in as a `json` body's content is. */
+  | { type: "graphql"; query: string; variables?: Record<string, unknown> }
   | { type: "none" };
 
 export type HttpActionRequestTemplate = {
@@ -70,9 +72,20 @@ export type HttpActionResultField =
   | { type: HttpActionResultFieldType; path?: string }
   | { type: "enum"; path?: string; values: string[] };
 
+/**
+ * What makes a response with a success status a failure: the value at `path` isn't empty (missing, null, `false`, `""`,
+ * `[]` or `{}`), equals `equals` as JSON, or is missing or null.
+ */
+export type HttpActionFailureCondition =
+  | { path: string }
+  | { path: string; equals: unknown }
+  | { path: string; absent: true };
+
 export type HttpActionResponse = {
   success_status?: number[];
   error_message?: string;
+  /** With a `graphql` body, `[{path: "errors"}]` when absent; a list of the action's own, empty included, replaces it. */
+  failure_when?: HttpActionFailureCondition[];
   result?: Record<string, HttpActionResultField>;
 };
 
@@ -169,17 +182,12 @@ export type UpdateHttpActionRequest = {
   http_action_provider?: HttpActionProviderDefinition | null;
 };
 
-export type HttpProviderActionDraft = Extract<
-  HttpActionDraft,
-  { type: "http_action_provider" }
->;
-
 export type ResolveHttpActionRequest = {
-  action: HttpProviderActionDraft;
+  action: HttpActionDraft;
 };
 
 export type ResolvedHttpAction = {
-  /** The definition the template resolves to, which an action of type `http_action` may have as it is. */
+  /** The definition the action runs as, its template's for a template action, which an `http_action` may have. */
   http_action: HttpActionDefinition;
   /** The defaults of the provider's env slots that the definition relies on, by env name. */
   env_defaults: Record<string, string>;
@@ -218,6 +226,8 @@ export type ActionTestResult = {
   error?: {
     message: string;
     "error-code": string;
+    /** The `failure_when` condition a success status matched, by its index in the list. */
+    "failure-condition"?: { index: number; path: string };
   };
 };
 

@@ -7,7 +7,9 @@ import {
   setupTestActionEndpoint,
 } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
+import { delay } from "__support__/utils";
 import { reinitialize } from "metabase/plugins";
+import { defer } from "metabase/utils/promise";
 import type { HttpRequestAction } from "metabase-types/api";
 import {
   createMockActionProvider,
@@ -86,6 +88,38 @@ const WITH_EVERY_PARAMETER_TYPE = createMockHttpRequestAction({
   },
 });
 
+const TEAM_QUERY = "query Team($id: String!) {\n  team(id: $id) { name }\n}";
+
+const TEAM_NAME = createMockHttpRequestAction({
+  id: REQUEST_DISCOUNT.id,
+  name: "teamName",
+  http_action: {
+    request: {
+      method: "POST",
+      url: "https://api.linear.app/graphql",
+      body: {
+        type: "graphql",
+        query: TEAM_QUERY,
+        variables: { id: "{{params.team_id}}" },
+      },
+    },
+    response: {
+      result: { name: { path: "data.team.name", type: "string" } },
+    },
+  },
+});
+
+const WITH_FAILURE_WHEN = createMockHttpRequestAction({
+  ...REQUEST_DISCOUNT,
+  http_action: {
+    ...REQUEST_DISCOUNT.http_action,
+    response: {
+      ...REQUEST_DISCOUNT.http_action.response,
+      failure_when: [{ path: "ok", equals: false }],
+    },
+  },
+});
+
 // a big integer and a decimal that JSON.parse would rewrite, so that a body shown as it arrived can be told apart
 const TEST_RESPONSE_BODY =
   '{"data":{"id":"r_1","n":12345678901234567890,"x":1.50,"items":[{"sku.code":"A1"}]}}';
@@ -155,6 +189,10 @@ function getLastSaveBody(method: "POST" | "PUT"): unknown {
       ? "http-action-post"
       : `http-action-${REQUEST_DISCOUNT.id}-put`,
   );
+}
+
+function getResolveCount() {
+  return fetchMock.callHistory.calls("action-resolve").length;
 }
 
 function getTextInputs() {
@@ -330,6 +368,7 @@ describe("HttpActionPage", () => {
           request: {
             method: "POST",
             url: "https://crm.acme.com/deals/{{params.deal_id}}",
+            headers: { "X-Note": "\\{{as text}}" },
             query: {},
             body: { type: "none" },
             sign_identity: false,
@@ -357,6 +396,154 @@ describe("HttpActionPage", () => {
           },
         }),
       );
+    });
+
+    it("offers GraphQL and saves its query and variables", async () => {
+      setup();
+
+      await screen.findByLabelText("Body type");
+      await pickOption("Body type", "GraphQL");
+      expect(
+        within(screen.getByRole("region", { name: "Body" })).getByText(
+          /The query is sent as written, .* In the variables, write \\\{\{ for a literal \{\{\.$/,
+        ),
+      ).toBeInTheDocument();
+      await replaceText(
+        await screen.findByLabelText("GraphQL query"),
+        TEAM_QUERY,
+      );
+      await replaceText(
+        screen.getByLabelText("GraphQL variables"),
+        '{"id": "{{params.deal_id}}"}',
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(getLastSaveBody("PUT")).toEqual({
+          name: REQUEST_DISCOUNT.name,
+          http_action: {
+            ...REQUEST_DISCOUNT.http_action,
+            request: {
+              ...REQUEST_DISCOUNT.http_action.request,
+              body: {
+                type: "graphql",
+                query: TEAM_QUERY,
+                variables: { id: "{{params.deal_id}}" },
+              },
+            },
+          },
+        }),
+      );
+    });
+
+    it("shows next to the query what the server refuses in the draft, and adds no parameter for a placeholder there", async () => {
+      const query = 'query { issue(id: "{{params.issue_id}}") { title } }';
+      const message =
+        "The query is sent as written, so it can't hold {{params.issue_id}}. Pass values as $name through variables.";
+      setup({
+        action: TEAM_NAME,
+        resolution: () => ({
+          status: 400,
+          body: { errors: { "http_action.request.body.query": message } },
+        }),
+      });
+
+      await replaceText(await screen.findByLabelText("GraphQL query"), query);
+
+      expect(
+        await within(screen.getByRole("region", { name: "Body" })).findByText(
+          message,
+        ),
+      ).toBeInTheDocument();
+      expect(getLastRequestBody("action-resolve")).toMatchObject({
+        action: {
+          type: "http_action",
+          http_action: { request: { body: { type: "graphql", query } } },
+        },
+      });
+      await userEvent.click(screen.getByRole("tab", { name: "Parameters" }));
+      const list = screen.getByRole("list", { name: "Parameters" });
+      expect(
+        within(list)
+          .getAllByRole("listitem")
+          .map((item) => item.getAttribute("aria-label")),
+      ).toEqual(["team_id"]);
+    });
+
+    it("sends an edited definition to the server once, and not the one the action opens with", async () => {
+      const query = "query Team($id: String!) {\n  team(id: $id) { key }\n}";
+      setup({ action: TEAM_NAME });
+
+      const queryEditor = await screen.findByLabelText("GraphQL query");
+      expect(getResolveCount()).toBe(0);
+      await replaceText(queryEditor, query);
+
+      await waitFor(() =>
+        expect(getLastRequestBody("action-resolve")).toMatchObject({
+          action: {
+            type: "http_action",
+            http_action: { request: { body: { type: "graphql", query } } },
+          },
+        }),
+      );
+      expect(getResolveCount()).toBe(1);
+    });
+
+    it("doesn't send the definition to the server again when only the name changes", async () => {
+      setup({ action: TEAM_NAME });
+
+      await replaceText(
+        await screen.findByPlaceholderText("Name"),
+        "teamTitle",
+      );
+      expect(await screen.findByRole("button", { name: "Save" })).toBeEnabled();
+      // longer than the pause in edits the editor waits for before it resolves a draft
+      await delay(500);
+
+      expect(getResolveCount()).toBe(0);
+    });
+
+    it("keeps showing what the server refused while it checks the next edit, until a check passes", async () => {
+      const message =
+        "The query is sent as written, so it can't hold {{params.issue_id}}. Pass values as $name through variables.";
+      const refusal = {
+        status: 400,
+        body: { errors: { "http_action.request.body.query": message } },
+      };
+      setup({ action: TEAM_NAME, resolution: () => refusal });
+
+      await replaceText(
+        await screen.findByLabelText("GraphQL query"),
+        'query { issue(id: "{{params.issue_id}}") { title } }',
+      );
+      const body = screen.getByRole("region", { name: "Body" });
+      expect(await within(body).findByText(message)).toBeInTheDocument();
+
+      const answer = defer<typeof refusal>();
+      fetchMock.modifyRoute("action-resolve", {
+        response: () => answer.promise,
+      });
+      await replaceText(
+        screen.getByLabelText("URL"),
+        "https://api.linear.app/v2/graphql",
+      );
+      await waitFor(() => expect(getResolveCount()).toBe(2));
+      expect(within(body).getByText(message)).toBeInTheDocument();
+
+      answer.resolve(refusal);
+      expect(await within(body).findByText(message)).toBeInTheDocument();
+
+      fetchMock.modifyRoute("action-resolve", {
+        response: () => ({
+          http_action: TEAM_NAME.http_action,
+          env_defaults: {},
+        }),
+      });
+      await replaceText(screen.getByLabelText("GraphQL query"), TEAM_QUERY);
+      await waitFor(() =>
+        expect(within(body).queryByText(message)).not.toBeInTheDocument(),
+      );
+      expect(getResolveCount()).toBe(3);
     });
 
     it("asks for a name on a row that has a value", async () => {
@@ -657,6 +844,319 @@ describe("HttpActionPage", () => {
         }),
       );
     });
+
+    it("edits failure_when rows as has a value, equals or is missing or null", async () => {
+      setup({
+        action: WITH_FAILURE_WHEN,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
+
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      expect(
+        within(failureWhen).getByText(
+          "A success status still fails when one of these matches.",
+        ),
+      ).toBeInTheDocument();
+      expect(within(failureWhen).getByLabelText("Condition path")).toHaveValue(
+        "ok",
+      );
+      expect(within(failureWhen).getByLabelText("Condition type")).toHaveValue(
+        "equals",
+      );
+      expect(within(failureWhen).getByLabelText("Condition value")).toHaveValue(
+        "false",
+      );
+
+      const addCondition = within(failureWhen).getByRole("button", {
+        name: /Add condition/,
+      });
+      await userEvent.click(addCondition);
+      await userEvent.click(addCondition);
+      const paths = within(failureWhen).getAllByLabelText("Condition path");
+      await userEvent.type(paths[1], "error");
+      await userEvent.type(paths[2], "data");
+      expect(
+        within(failureWhen).getAllByLabelText("Condition type")[1],
+      ).toHaveValue("has a value");
+      await userEvent.click(
+        within(failureWhen).getAllByLabelText("Condition type")[2],
+      );
+      await userEvent.click(
+        await screen.findByRole("option", { name: "is missing or null" }),
+      );
+      expect(
+        within(failureWhen).getAllByLabelText("Condition value"),
+      ).toHaveLength(1);
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(getLastSaveBody("PUT")).toMatchObject({
+          http_action: {
+            response: {
+              failure_when: [
+                { path: "ok", equals: false },
+                { path: "error" },
+                { path: "data", absent: true },
+              ],
+            },
+          },
+        }),
+      );
+    });
+
+    it("refuses an equals that isn't JSON", async () => {
+      setup({
+        action: WITH_FAILURE_WHEN,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
+
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      const value = within(failureWhen).getByLabelText("Condition value");
+      await replaceText(value, "fals");
+      expect(
+        within(failureWhen).getByText(
+          'Enter a JSON value, such as false, 0 or "failed".',
+        ),
+      ).toBeInTheDocument();
+
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    });
+
+    it("shows errors as the GraphQL default, and says rows of its own replace it", async () => {
+      setup({
+        action: TEAM_NAME,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
+
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      expect(
+        within(failureWhen).getByText("errors has a value"),
+      ).toBeInTheDocument();
+      expect(
+        within(failureWhen).getByText(
+          /Conditions of the action's own replace the default, so they drop the errors check unless they list it/,
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(failureWhen).queryByLabelText("Condition path"),
+      ).not.toBeInTheDocument();
+      expect(screen.getByLabelText("Error message path")).toHaveAttribute(
+        "placeholder",
+        "errors[0].message",
+      );
+
+      expect(
+        within(failureWhen).getByText(/Accept partial data fails only when/),
+      ).toBeInTheDocument();
+
+      await userEvent.click(
+        within(failureWhen).getByRole("button", { name: "Customize" }),
+      );
+      expect(within(failureWhen).getByLabelText("Condition path")).toHaveValue(
+        "errors",
+      );
+      expect(
+        within(failureWhen).queryByText(/Accept partial data/),
+      ).not.toBeInTheDocument();
+      await userEvent.click(
+        within(failureWhen).getByRole("button", { name: /Add condition/ }),
+      );
+      await userEvent.type(
+        within(failureWhen).getAllByLabelText("Condition path")[1],
+        "data",
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(getLastSaveBody("PUT")).toMatchObject({
+          http_action: {
+            response: {
+              failure_when: [{ path: "errors" }, { path: "data" }],
+            },
+          },
+        }),
+      );
+    });
+
+    it("goes back to the GraphQL default once the last condition of the action's own is removed", async () => {
+      setup({
+        action: TEAM_NAME,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
+
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      await userEvent.click(
+        within(failureWhen).getByRole("button", { name: "Customize" }),
+      );
+      await userEvent.click(
+        within(failureWhen).getByRole("button", { name: "Remove" }),
+      );
+
+      expect(
+        within(failureWhen).getByText("errors has a value"),
+      ).toBeInTheDocument();
+      expect(
+        within(failureWhen).queryByLabelText("Condition path"),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: "Save" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("writes an empty failure_when when No failure conditions is chosen, and warns that errors then count as successes", async () => {
+      setup({
+        action: TEAM_NAME,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
+
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      await userEvent.click(
+        within(failureWhen).getByRole("button", {
+          name: "No failure conditions",
+        }),
+      );
+
+      expect(
+        within(failureWhen).getByText(
+          "No conditions, not even the GraphQL default. Only the status decides.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        within(failureWhen).getByText(
+          "A response with errors counts as a success.",
+        ),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(getLastSaveBody("PUT")).toMatchObject({
+          http_action: { response: { failure_when: [] } },
+        }),
+      );
+    });
+
+    it("shows a stored empty failure_when of a GraphQL action with the warning, and puts the default back", async () => {
+      setup({
+        action: createMockHttpRequestAction({
+          ...TEAM_NAME,
+          http_action: {
+            ...TEAM_NAME.http_action,
+            response: { ...TEAM_NAME.http_action.response, failure_when: [] },
+          },
+        }),
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
+
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      expect(
+        within(failureWhen).getByText(
+          "A response with errors counts as a success.",
+        ),
+      ).toBeInTheDocument();
+      await userEvent.click(
+        within(failureWhen).getByRole("button", {
+          name: "Use the GraphQL default",
+        }),
+      );
+      expect(
+        within(failureWhen).getByText("errors has a value"),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(getLastSaveBody("PUT")).toEqual({
+          name: TEAM_NAME.name,
+          http_action: TEAM_NAME.http_action,
+        }),
+      );
+    });
+
+    it("saves no failure_when once the last condition of an action without a GraphQL body is removed", async () => {
+      setup({
+        action: WITH_FAILURE_WHEN,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
+
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      await userEvent.click(
+        within(failureWhen).getByRole("button", { name: "Remove" }),
+      );
+      expect(
+        within(failureWhen).getByText(
+          "No conditions. Only the status decides.",
+        ),
+      ).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(getLastSaveBody("PUT")).toEqual({
+          name: REQUEST_DISCOUNT.name,
+          http_action: REQUEST_DISCOUNT.http_action,
+        }),
+      );
+    });
+
+    it("Accept partial data writes data absent and adds an errors result field", async () => {
+      setup({
+        action: TEAM_NAME,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
+
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      await userEvent.click(
+        within(failureWhen).getByRole("button", {
+          name: "Accept partial data",
+        }),
+      );
+
+      expect(within(failureWhen).getByLabelText("Condition path")).toHaveValue(
+        "data",
+      );
+      expect(within(failureWhen).getByLabelText("Condition type")).toHaveValue(
+        "is missing or null",
+      );
+      const result = screen.getByRole("region", { name: "Result" });
+      const names = within(result).getAllByLabelText("Field name");
+      expect(names).toHaveLength(2);
+      expect(names[1]).toHaveValue("errors");
+      expect(within(result).getAllByLabelText("Field path")[1]).toHaveValue(
+        "errors",
+      );
+      expect(within(result).getAllByLabelText("Field type")[1]).toHaveValue(
+        "JSON",
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+      await waitFor(() =>
+        expect(getLastSaveBody("PUT")).toMatchObject({
+          http_action: {
+            response: {
+              failure_when: [{ path: "data", absent: true }],
+              result: {
+                name: { path: "data.team.name", type: "string" },
+                errors: { path: "errors", type: "json" },
+              },
+            },
+          },
+        }),
+      );
+    });
   });
 
   describe("test", () => {
@@ -929,6 +1429,65 @@ describe("HttpActionPage", () => {
       );
     });
 
+    it("names the condition that failed the test", async () => {
+      setupTestActionEndpoint(
+        createMockActionTestResult({
+          response: {
+            status: 200,
+            headers: {},
+            body: '{"ok":false,"error":"channel_not_found"}',
+            truncated: false,
+          },
+          result: undefined,
+          error: {
+            message: "channel_not_found",
+            "error-code": "upstream-rejected",
+            "failure-condition": { index: 0, path: "ok" },
+          },
+        }),
+      );
+      setup({
+        action: WITH_FAILURE_WHEN,
+        initialRoute: "/data-studio/http-actions/1/test",
+      });
+
+      await sendTest();
+
+      const app = await screen.findByRole("region", {
+        name: "What the app gets",
+      });
+      expect(
+        within(app).getByText("Failed: condition 1, ok equals false"),
+      ).toBeInTheDocument();
+    });
+
+    it("names a GraphQL default that failed the test", async () => {
+      setupTestActionEndpoint(
+        createMockActionTestResult({
+          result: undefined,
+          error: {
+            message: "Team not found",
+            "error-code": "upstream-rejected",
+            "failure-condition": { index: 0, path: "errors" },
+          },
+        }),
+      );
+      setup({
+        action: TEAM_NAME,
+        initialRoute: "/data-studio/http-actions/1/test",
+      });
+
+      await userEvent.type(
+        await screen.findByRole("textbox", { name: /Team Id/ }),
+        "eng",
+      );
+      await userEvent.click(screen.getByRole("button", { name: /Send/ }));
+
+      expect(
+        await screen.findByText("Failed: condition 1, errors has a value"),
+      ).toBeInTheDocument();
+    });
+
     it("shows the error a test is refused with, without saying the app gets it", async () => {
       const error = {
         message: "The parameters are invalid: deal_id: This value must be.",
@@ -1162,6 +1721,60 @@ describe("HttpActionPage", () => {
       expect(
         screen.queryByRole("button", { name: "Save" }),
       ).not.toBeInTheDocument();
+    });
+
+    it("disables the GraphQL body and the failure conditions under a read-only remote sync", async () => {
+      setup({
+        action: createMockHttpRequestAction({
+          ...TEAM_NAME,
+          http_action: {
+            ...TEAM_NAME.http_action,
+            response: { failure_when: [{ path: "ok", equals: false }] },
+          },
+        }),
+        isRemoteSyncReadOnly: true,
+      });
+
+      expect(await screen.findByLabelText("GraphQL query")).toBeDisabled();
+      expect(screen.getByLabelText("GraphQL variables")).toBeDisabled();
+
+      await userEvent.click(screen.getByRole("tab", { name: "Response" }));
+      const failureWhen = screen.getByRole("region", { name: "Failure when" });
+      expect(
+        within(failureWhen).getByLabelText("Condition path"),
+      ).toBeDisabled();
+      expect(
+        within(failureWhen).getByLabelText("Condition type"),
+      ).toBeDisabled();
+      expect(
+        within(failureWhen).getByLabelText("Condition value"),
+      ).toBeDisabled();
+      expect(within(failureWhen).queryAllByRole("button")).toEqual([
+        within(failureWhen).getByRole("button", {
+          name: "Pick from the last test response",
+        }),
+      ]);
+      expect(
+        within(failureWhen).getByRole("button", {
+          name: "Pick from the last test response",
+        }),
+      ).toBeDisabled();
+    });
+
+    it("doesn't offer to change a GraphQL default under a read-only remote sync", async () => {
+      setup({
+        action: TEAM_NAME,
+        isRemoteSyncReadOnly: true,
+        initialRoute: "/data-studio/http-actions/1/response",
+      });
+
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      expect(
+        within(failureWhen).getByText("errors has a value"),
+      ).toBeInTheDocument();
+      expect(within(failureWhen).queryAllByRole("button")).toEqual([]);
     });
   });
 

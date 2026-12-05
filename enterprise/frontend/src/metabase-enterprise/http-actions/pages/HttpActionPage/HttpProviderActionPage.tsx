@@ -53,7 +53,11 @@ import {
   type HttpProviderActionResolution,
   useHttpProviderActionDraft,
 } from "../../hooks/use-http-provider-action-draft";
-import { HTTP_ACTION_NAME_MAX_LENGTH, findProviderTemplate } from "../../utils";
+import {
+  HTTP_ACTION_NAME_MAX_LENGTH,
+  findProviderTemplate,
+  getEffectiveFailureWhen,
+} from "../../utils";
 
 import {
   HttpActionArchivedBanner,
@@ -367,6 +371,11 @@ export function HttpProviderActionPage({
                   definition,
                 )}
                 target={testTarget}
+                // a template action can't override the response, so its template's conditions are its own
+                failureWhen={getEffectiveFailureWhen(
+                  found?.template.request.body?.type,
+                  found?.template.response.failure_when,
+                )}
                 blocker={testBlocker}
                 state={testState}
                 onStateChange={setTestState}

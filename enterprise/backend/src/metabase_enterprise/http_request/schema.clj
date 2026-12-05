@@ -88,7 +88,8 @@
 
 (mr/def ::body
   "The body of an HTTP request template, by `type`: `json` with any JSON value but null as its `content`, `form` with a
-  map of name to template, `text` with one template, or `none`."
+  map of name to template, `text` with one template, `graphql` with a `query`, sent as written, and optional
+  `variables`, a JSON object filled in as a `json` body's content is, or `none`."
   [:multi {:dispatch (fn [body] (some-> (when (map? body) (:type body)) u/qualified-name))}
    ["json" [:map {:closed true}
             [:type    [:= "json"]]
@@ -99,9 +100,13 @@
    ["text" [:map {:closed true}
             [:type    [:= "text"]]
             [:content :string]]]
+   ["graphql" [:map {:closed true}
+               [:type      [:= "graphql"]]
+               [:query     ms/NonBlankString]
+               [:variables {:optional true} ::lib.schema.common/open-json.object]]]
    ["none" [:map {:closed true}
             [:type [:= "none"]]]]
-   [::mc/default [:fn {:error/message "a body needs a type: json, form, text or none" :json-schema {:not {}}}
+   [::mc/default [:fn {:error/message "a body needs a type: json, form, text, graphql or none" :json-schema {:not {}}}
                   (constantly false)]]])
 
 (mr/def ::request-template
@@ -136,12 +141,26 @@
                   [:type (into [:enum] result-scalar-types)]
                   [:path {:optional true} ::path/path]]]])
 
+(mr/def ::failure-condition
+  "A condition that makes a response with a success status a failure. `{path}` matches when the path finds a value that
+  isn't missing, null, `false`, `\"\"`, `[]` or `{}`; `{path, equals}` when it finds a value that equals `equals` as
+  JSON; `{path, absent: true}` when it finds nothing or a null."
+  [:and
+   [:map {:closed true}
+    [:path   ::path/path]
+    [:equals {:optional true} ::lib.schema.common/open-json]
+    [:absent {:optional true} [:= true]]]
+   [:fn {:error/message "a condition has equals or absent, not both"}
+    #(not (and (contains? % :equals) (contains? % :absent)))]])
+
 (mr/def ::response
   "The `response` of an HTTP action: the statuses that count as success (any 2xx by default), the path of the error
-  message in an error body, and the `result` fields that reach the caller, by name."
+  message in an error body, the conditions that make a success status a failure, and the `result` fields that reach
+  the caller, by name."
   [:map {:closed true}
    [:success_status {:optional true} [:sequential {:min 1} [:int {:min 100 :max 599}]]]
    [:error_message  {:optional true} ::path/path]
+   [:failure_when   {:optional true} [:sequential ::failure-condition]]
    [:result         {:optional true} [:map-of ::template-key ::result-field]]])
 
 (mr/def ::identity-request

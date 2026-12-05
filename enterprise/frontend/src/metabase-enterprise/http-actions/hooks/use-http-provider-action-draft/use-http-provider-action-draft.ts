@@ -1,38 +1,29 @@
 import { useMemo } from "react";
-import _ from "underscore";
 
-import { skipToken } from "metabase/api";
-import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
-import { useResolveHttpActionQuery } from "metabase-enterprise/api";
 import type {
   ActionProviderTemplate,
+  HttpActionDraft,
   HttpActionProviderDefinition,
-  ResolveHttpActionRequest,
 } from "metabase-types/api";
 
 import {
   type HttpActionErrors,
   type SubmittedErrors,
   getFirstErrorMessage,
-  getHttpActionSaveErrors,
   getMissingNameMessage,
   getTestErrorMessage,
   isErrorKeyIn,
+  useDraftResolution,
   useEditorDraft,
 } from "../use-http-action-draft";
 
 import { getHttpProviderActionClientErrors } from "./errors";
-import type {
-  HttpProviderActionEditorDraft,
-  HttpProviderActionResolution,
-} from "./types";
+import type { HttpProviderActionEditorDraft } from "./types";
 import {
   getHttpProviderActionDefinition,
   getMissingConfigMessage,
   isSameProviderDefinition,
 } from "./utils";
-
-const RESOLVE_DELAY_MS = 300;
 
 type UseHttpProviderActionDraftOpts = {
   getInitialDraft: () => HttpProviderActionEditorDraft;
@@ -82,49 +73,20 @@ export function useHttpProviderActionDraft({
     getFirstErrorMessage(clientErrors);
   const canResolve = template !== undefined && testBlocker === undefined;
 
-  const resolveRequest = useMemo<ResolveHttpActionRequest | undefined>(
+  const resolvedAction = useMemo<HttpActionDraft | undefined>(
     () =>
       canResolve
-        ? {
-            action: {
-              type: "http_action_provider",
-              http_action_provider: definition,
-            },
-          }
+        ? { type: "http_action_provider", http_action_provider: definition }
         : undefined,
     [canResolve, definition],
   );
-  const debouncedResolveRequest = useDebouncedValue(
-    resolveRequest,
-    RESOLVE_DELAY_MS,
-  );
-  // RTK keeps `data` as the last success through a refused resolve and while the next draft resolves
-  const {
-    data: lastResolved,
-    currentData: currentResolved,
-    error: resolveError,
-    isFetching: isResolving,
-  } = useResolveHttpActionQuery(debouncedResolveRequest ?? skipToken);
-  const isResolveRequestCurrent =
-    resolveRequest !== undefined &&
-    !isResolving &&
-    _.isEqual(debouncedResolveRequest, resolveRequest);
+  const { errors: resolveErrors, ...resolution } =
+    useDraftResolution(resolvedAction);
 
   const errors = useMemo<HttpActionErrors>(
-    () => ({
-      ...saveErrors,
-      ...(debouncedResolveRequest !== undefined
-        ? getHttpActionSaveErrors(resolveError)
-        : {}),
-      ...clientErrors,
-    }),
-    [saveErrors, debouncedResolveRequest, resolveError, clientErrors],
+    () => ({ ...saveErrors, ...resolveErrors, ...clientErrors }),
+    [saveErrors, resolveErrors, clientErrors],
   );
-  const resolution: HttpProviderActionResolution = {
-    resolved: lastResolved,
-    isCurrent: isResolveRequestCurrent && currentResolved !== undefined,
-    error: isResolveRequestCurrent ? resolveError : undefined,
-  };
   const isDirty =
     draft.name !== savedDraft.name ||
     !isSameProviderDefinition(draft.definition, savedDraft.definition);

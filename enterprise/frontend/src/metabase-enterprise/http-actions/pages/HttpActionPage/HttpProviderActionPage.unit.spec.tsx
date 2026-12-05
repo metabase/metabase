@@ -98,6 +98,7 @@ const SLACK_PROVIDER = createMockActionProvider({
       response: {
         success_status: [200],
         error_message: "error",
+        failure_when: [{ path: "ok", equals: false }],
         result: { ok: "boolean", error: "string", ts: "string" },
       },
     }),
@@ -203,10 +204,14 @@ function resolve(definition: HttpActionProviderDefinition): ResolvedHttpAction {
   };
 }
 
-type SetupOpts = Partial<SetupHttpActionPageOpts> & {
+type SetupOpts = Omit<Partial<SetupHttpActionPageOpts>, "resolution"> & {
   action?: HttpProviderAction;
   /** What `GET /api/action/:id` answers once the action is detached. */
   detachedAction?: HttpRequestAction;
+  /** What `POST /api/ee/http-action/resolve` answers for the definition of a template action. */
+  resolution?: (
+    definition: HttpActionProviderDefinition,
+  ) => ReturnType<SetupHttpActionPageOpts["resolution"]>;
 };
 
 function setup({
@@ -222,7 +227,17 @@ function setup({
   } else {
     setupHttpActionsEndpoints([action]);
   }
-  return setupHttpActionPage({ initialRoute, providers, resolution, ...opts });
+  return setupHttpActionPage({
+    initialRoute,
+    providers,
+    resolution: (draft) => {
+      if (draft.type !== "http_action_provider") {
+        throw new Error("Only a template action's draft is resolved here");
+      }
+      return resolution(draft.http_action_provider);
+    },
+    ...opts,
+  });
 }
 
 /** `GET /api/action/:id` answers with `action` until a `PUT` detaches it, and with `detachedAction` after. */
@@ -579,6 +594,54 @@ describe("HttpProviderActionPage", () => {
           },
         },
       });
+    });
+
+    it("shows the template's failure conditions, read-only", async () => {
+      setup();
+
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      expect(
+        within(failureWhen).getByText("ok equals false"),
+      ).toBeInTheDocument();
+      expect(within(failureWhen).queryAllByRole("textbox")).toEqual([]);
+      expect(within(failureWhen).queryAllByRole("button")).toEqual([]);
+    });
+
+    it("shows a GraphQL body of the resolved request, read-only", async () => {
+      const query = "query { viewer { id } }";
+      setup({
+        action: FILE_TICKET,
+        resolution: (definition) => {
+          const resolved = resolve(definition);
+          return {
+            ...resolved,
+            http_action: {
+              ...resolved.http_action,
+              request: {
+                ...resolved.http_action.request,
+                body: {
+                  type: "graphql",
+                  query,
+                  variables: { title: "{{params.text}}" },
+                },
+              },
+            },
+          };
+        },
+      });
+
+      const resolved = await screen.findByRole("region", {
+        name: "Resolved request",
+      });
+      const queryEditor =
+        await within(resolved).findByLabelText("GraphQL query");
+      expect(queryEditor).toHaveValue(query);
+      expect(queryEditor).toBeDisabled();
+      expect(
+        within(resolved).getByLabelText("GraphQL variables"),
+      ).toBeDisabled();
     });
 
     it("waits for typing to stop before resolving again", async () => {

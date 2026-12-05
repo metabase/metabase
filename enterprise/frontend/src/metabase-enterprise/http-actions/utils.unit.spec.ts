@@ -2,6 +2,7 @@ import { createMockActionProvider } from "metabase-types/api/mocks";
 
 import {
   getPlaceholderNames,
+  getPlaceholderNamesOutsideOptionalBlocks,
   getPlaceholderOptions,
   getPlaceholderSuggestions,
   getProviderIconName,
@@ -69,6 +70,33 @@ describe("getPlaceholderNames", () => {
       secrets: [],
       env: [],
     });
+  });
+
+  it("reads an odd run of backslashes before a pair as making it text, and two backslashes as one", () => {
+    expect(
+      getPlaceholderNames([
+        "\\{{params.escaped}} \\\\{{params.after_backslash}}",
+        "\\\\\\{{params.escaped_after_backslash}} \\{{{params.braces}}",
+        "{{params.closed\\}}",
+      ]).params,
+    ).toEqual(["after_backslash"]);
+  });
+});
+
+describe("getPlaceholderNamesOutsideOptionalBlocks", () => {
+  it("reads an escaped pair inside or around a block as text", () => {
+    expect(
+      getPlaceholderNamesOutsideOptionalBlocks([
+        "\\[[{{params.required}}]] [[a \\]] {{params.optional}}]]",
+      ]).params,
+    ).toEqual(["required"]);
+  });
+
+  it("reads a run of backslashes once, so six are three and the pair after them is live", () => {
+    expect(
+      getPlaceholderNamesOutsideOptionalBlocks(["\\\\\\\\\\\\{{params.live}}"])
+        .params,
+    ).toEqual(["live"]);
   });
 });
 

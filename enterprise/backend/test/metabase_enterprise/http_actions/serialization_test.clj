@@ -98,4 +98,25 @@
           exported                  (export id)]
       (testing "importing what an HTTP action exports leaves it as it is"
         (is (= imported (import! exported)))
-        (is (= exported (export id)))))))
+        (is (= exported (export id))))))
+  (testing "failure conditions round-trip"
+    (mt/with-model-cleanup [:model/Action]
+      (let [conditions   [{:path "ok" :equals false}
+                          {:path "a" :equals {:b 1}}
+                          {:path "data" :absent true}
+                          {:path "errors"}]
+            {:keys [id]} (import! (assoc-in (fixture) [:http_action :response :failure_when] conditions))
+            exported     (export id)]
+        (is (= conditions (get-in exported [:http_action :response :failure_when])))
+        (is (= exported (export (:id (import! exported))))))))
+  (testing "a graphql body round-trips, its query as written, through the YAML text too"
+    (mt/with-model-cleanup [:model/Action]
+      (let [body         {:type      "graphql"
+                          :query     "query Deal($id: ID!) {\n  # don't \\{{ escape\n  deal(id: $id) {note(d: \"{{ x\")}}}"
+                          :variables {:id "{{params.deal_id}}" :opts {:full true}}}
+            {:keys [id]} (import! (assoc-in (fixture) [:http_action :request :body] body))
+            exported     (export id)]
+        (is (= body (get-in exported [:http_action :request :body])))
+        (is (= body (get-in (serialization/parse-entity-yaml (serialization/entity-yaml exported))
+                            [:http_action :request :body])))
+        (is (= exported (export (:id (import! exported)))))))))

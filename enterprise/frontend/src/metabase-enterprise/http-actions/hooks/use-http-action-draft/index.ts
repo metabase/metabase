@@ -4,12 +4,15 @@ export type {
   HttpActionEntry,
   HttpActionErrors,
   HttpActionParameterItem,
+  HttpFailureConditionDraft,
+  HttpFailureConditionKind,
   HttpRequestDraft,
   HttpResponseDraft,
   HttpResultFieldDraft,
   HttpResultFieldDraftType,
   SubmittedErrors,
 } from "./types";
+export { useDraftResolution } from "./use-draft-resolution";
 export { useEditorDraft } from "./use-editor-draft";
 export { useHttpActionDraft } from "./use-http-action-draft";
 export {
@@ -26,6 +29,7 @@ export {
 export {
   DEFAULT_TIMEOUT_MS,
   MAX_TIMEOUT_MS,
+  getFailureConditionDraft,
   getHttpActionDefinition,
   getHttpActionEditorDraft,
   getRequestPlaceholderNames,
