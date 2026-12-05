@@ -47,7 +47,8 @@
   "The list of all models exported by serialization by default. Used for production code and by tests."
   (concat data-model
           content
-          [:model/CardTest
+          [:model/ActionTest
+           :model/CardTest
            :model/CustomVizPlugin
            :model/DataApp
            :model/EmbeddingTheme
@@ -153,6 +154,7 @@
    :model/OAuthClient
    :model/OAuthClientEvent
    :model/OAuthRefreshToken
+   :model/PermissionPreviewSession
    :model/Permissions
    :model/PermissionsGroup
    :model/PermissionsGroupMembership

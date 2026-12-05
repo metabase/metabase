@@ -5097,6 +5097,67 @@
         (testing "rollback drops card_test"
           (is (thrown? Exception (t2/select :card_test))))))))
 
+(deftest action-test-table-test
+  (testing "zr2g4p..5mdmx3: action_test holds the tests of an action, one copy per worktree, and the rollback drops it"
+    (impl/test-migrations ["zr2g4p" "5mdmx3"] [migrate!]
+      (let [user-id     (t2/insert-returning-pk! :core_user {:first_name    "Test"
+                                                             :last_name     "Owner"
+                                                             :email         "action-test-owner@test.com"
+                                                             :entity_id     (u/generate-nano-id)
+                                                             :date_joined   [:now]
+                                                             :password      "password"
+                                                             :password_salt "salt"})
+            action-id   (t2/insert-returning-pk! :action {:name       "Refund"
+                                                          :type       "query"
+                                                          :entity_id  (u/generate-nano-id)
+                                                          :created_at [:now]
+                                                          :updated_at [:now]})
+            boundary    (with-open [conn (.getConnection (mdb/data-source))]
+                          (liquibase/with-liquibase [liquibase conn]
+                            (:deployment-id (first (versions/recorded-deployments conn (.getDatabase liquibase))))))
+            action-test (fn [entity-id]
+                          {:entity_id    entity-id
+                           :action_id    action-id
+                           :creator_id   user-id
+                           :name         "Refunds one order"
+                           :parameters   "{\"id\":1}"
+                           :inputs       "[]"
+                           :expectations "[]"})]
+        (migrate!)
+        (let [entity-id (u/generate-nano-id)
+              test-id   (t2/insert-returning-pk! :action_test (action-test entity-id))]
+          (testing "an action test is stored with its parameter values and timestamps"
+            (is (=? {:action_id action-id :creator_id user-id :entity_id entity-id :parameters "{\"id\":1}"
+                     :created_at some? :updated_at some?}
+                    (t2/select-one :action_test :id test-id))))
+          (testing "an action test may give no parameter values"
+            (is (pos-int? (t2/insert-returning-pk! :action_test (dissoc (action-test (u/generate-nano-id)) :parameters)))))
+          (testing "an action test belongs to the default worktree unless it names another"
+            (is (= 1 (t2/select-one-fn :worktree_id :action_test :id test-id))))
+          (testing "entity_id is unique in a worktree"
+            (is (thrown? Exception (t2/insert! :action_test (action-test entity-id)))))
+          (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "action-test-branch"})
+                copy-id     (t2/insert-returning-pk! :action_test (assoc (action-test entity-id) :worktree_id worktree-id))]
+            (testing "another worktree holds its own copy, with the same entity_id"
+              (is (= #{test-id copy-id} (t2/select-pks-set :action_test :entity_id entity-id))))
+            (testing "deleting a worktree deletes its tests and leaves the others"
+              (t2/delete! :remote_sync_worktree :id worktree-id)
+              (is (= #{test-id} (t2/select-pks-set :action_test :entity_id entity-id)))))
+          (testing "an action test must name a worktree that exists"
+            (is (thrown? Exception (t2/insert! :action_test (assoc (action-test (u/generate-nano-id))
+                                                                   :worktree_id Integer/MAX_VALUE)))))
+          (testing "an action test must name an action that exists"
+            (is (thrown? Exception (t2/insert! :action_test (assoc (action-test (u/generate-nano-id))
+                                                                   :action_id Integer/MAX_VALUE)))))
+          (testing "deleting the action deletes its tests"
+            (t2/delete! :action :id action-id)
+            (is (zero? (t2/count :action_test :action_id action-id)))))
+        (with-open [conn (.getConnection (mdb/data-source))]
+          (liquibase/with-liquibase [liquibase conn]
+            (rollback/rollback-to-deployment! conn liquibase boundary)))
+        (testing "rollback drops action_test"
+          (is (thrown? Exception (t2/select :action_test))))))))
+
 (deftest workspace-idempotency-key-test
   (testing "wk6itt..kbq7xz: workspace.idempotency_key is unique per creator, and the rollback drops it"
     ;; No end id: kbq7xz is in the changelog on MySQL and MariaDB only, so it cannot end the range on every app DB.
@@ -5931,3 +5992,26 @@
           (is (thrown? Exception (t2/count :metabot_prompt_snapshot)))
           (is (not (contains? (message) :system_prompt_hash)))
           (is (true? (:finished (message)))))))))
+
+(deftest usage-analytics-blanks-stand-in-email-test
+  (impl/test-migrations ["lgpyhk"] [migrate!]
+    (let [user!  (fn [user-type]
+                   (t2/insert-returning-pk! :core_user {:first_name    "Usage"
+                                                        :last_name     "Analytics"
+                                                        :email         (str (mt/random-name) "@test.com")
+                                                        :type          user-type
+                                                        :entity_id     (u/generate-nano-id)
+                                                        :date_joined   [:now]
+                                                        :password      "password"
+                                                        :password_salt "salt"}))
+          person   (user! "personal")
+          api-key  (user! "api-key")
+          stand-in (user! "permission-preview")
+          email    (fn [user-id] (t2/select-one-fn :email :v_users :user_id user-id))]
+      (testing "before, v_users shows a stand-in's email"
+        (is (some? (email stand-in))))
+      (migrate!)
+      (testing "a stand-in's email is blank, as an API key user's is, and a person's shows"
+        (is (nil? (email stand-in)))
+        (is (nil? (email api-key)))
+        (is (= (t2/select-one-fn :email :core_user :id person) (email person)))))))

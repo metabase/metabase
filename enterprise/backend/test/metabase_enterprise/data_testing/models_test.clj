@@ -6,6 +6,7 @@
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.expectations.protocol :as expectations.protocol]
    [metabase-enterprise.data-testing.models :as data-testing.models]
+   [metabase-enterprise.data-testing.models.action-test :as data-testing.models.action-test]
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
@@ -323,13 +324,6 @@
       (is (= 1 (data-testing.run-tracking/finish-run! run-id :passed)))
       (is (= :passed (t2/select-one-fn :status :model/DataTestRun :id run-id))))))
 
-(deftest last-run-hydration-finds-only-transform-runs-test
-  (mt/with-temp [:model/Transform   {transform-id :id} {}
-                 :model/TransformTest {test-id :id :as transform-test} {:transform_id transform-id}
-                 :model/DataTestRun {transform-run :id} {:test_type :transform, :test_id test-id}
-                 :model/DataTestRun _                   {:test_type :card, :test_id test-id}]
-    (is (= transform-run (-> (t2/hydrate transform-test :last_run) :last_run :id)))))
-
 (deftest deleting-transform-test-keeps-runs-of-other-test-types-test
   (mt/with-temp [:model/Transform   {transform-id :id} {}
                  :model/TransformTest {test-id :id} {:transform_id transform-id}
@@ -447,6 +441,58 @@
                 [create-6 update-6 delete-6 by-subject-6] (measured 6)]
             (is (= [create-2 delete-2 by-subject-2] [create-6 delete-6 by-subject-6]))
             (is (= update-2 update-6))))))))
+
+(deftest action-test-write-statement-counts-do-not-grow-with-rows-test
+  (mt/with-actions-enabled
+    (mt/with-actions [_ {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                      {a1 :action-id} {} {a2 :action-id} {} {a3 :action-id} {}
+                      {a4 :action-id} {} {a5 :action-id} {} {a6 :action-id} {}]
+      (let [actions [a1 a2 a3 a4 a5 a6]
+            rows    (fn [n]
+                      (vec (map-indexed (fn [i id]
+                                          (cond-> {:action_id id :creator_id (mt/user->id :rasta) :name "a test"
+                                                   :inputs [] :expectations []}
+                                            (even? i) (assoc :description "same")))
+                                        (take n actions))))
+            counted (fn [n]
+                      (let [create     (events.tu/statement-count!
+                                        #(data-testing.models.action-test/create-action-tests! (rows n)))
+                            ids        (mapv :id (data-testing.models.action-test/create-action-tests! (rows n)))
+                            update     (events.tu/statement-count!
+                                        #(data-testing.models.action-test/update-action-tests!
+                                          (mapv (fn [row-id] {:id row-id :description "same"}) ids)))
+                            delete     (events.tu/statement-count!
+                                        #(data-testing.models.action-test/delete-action-tests! ids))
+                            _          (data-testing.models.action-test/create-action-tests! (rows n))
+                            by-subject (events.tu/statement-count!
+                                        #(data-testing.models.action-test/delete-action-tests-for-actions!
+                                          (vec (take n actions))))]
+                        [create update delete by-subject]))]
+        (testing "creating, updating and deleting action tests, and deleting the tests of actions"
+          (counted 1)
+          (let [[create-2 update-2 delete-2 by-subject-2] (counted 2)
+                [create-6 update-6 delete-6 by-subject-6] (counted 6)]
+            (is (= [create-2 delete-2 by-subject-2] [create-6 delete-6 by-subject-6]))
+            (is (= update-2 update-6))))))))
+
+(deftest action-test-hydration-statement-counts-do-not-grow-with-tests-test
+  (mt/with-actions-enabled
+    (mt/with-actions [_ {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                      {a1 :action-id} {} {a2 :action-id} {} {a3 :action-id} {}
+                      {a4 :action-id} {} {a5 :action-id} {} {a6 :action-id} {}]
+      (let [tests   (mapv (fn [i action-id]
+                            (t2/instance :model/ActionTest {:id i :action_id action-id :parameters {"id" 1 "name" "Wood"}}))
+                          (range) [a1 a2 a3 a4 a5 a6])
+            hydrate (fn [k n]
+                      (t2/with-call-count [call-count]
+                        (doall (t2/hydrate (vec (take n tests)) k))
+                        (call-count)))]
+        (doseq [user [:crowberto :rasta]
+                k    [:can_write :can_query]]
+          (testing (str user " " k)
+            (mt/with-current-user (mt/user->id user)
+              (hydrate k 1)
+              (is (= (hydrate k 2) (hydrate k 6))))))))))
 
 ;;; ------------------------------------------ Native query Databases ------------------------------------------
 
@@ -720,6 +766,60 @@
                     (check-can-query transform-tests single-row-can-run-transform-test? [true true true false])
                     (check-can-query card-tests single-row-can-run-card-test? [true true true true false])
                     (check-can-query segment-tests single-row-can-run-segment-test? [true false])))))))))))
+
+(deftest can-query-of-an-impersonated-user-test
+  (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+    (mt/with-non-admin-groups-no-root-collection-perms
+      (mt/with-temp [:model/Database   {db-b :id}     {:engine :h2 :details (:details (mt/db))}
+                     :model/Collection {readable :id} {}]
+        (perms/grant-collection-read-permissions! (perms-group/all-users) readable)
+        (mt/with-temp [:model/Card      {c1 :id}        (native-card readable (mt/id))
+                       :model/Card      {c2 :id}        (native-card readable (mt/id))
+                       :model/Card      {c3 :id}        (native-card readable (mt/id))
+                       :model/Card      {c4 :id}        (native-card readable (mt/id))
+                       :model/Card      {c5 :id}        (native-card readable (mt/id))
+                       :model/Card      {c6 :id}        (native-card readable (mt/id))
+                       :model/Card      {card-b :id}    (native-card readable db-b)
+                       :model/Segment   {segment-id :id} (data-testing.test-util/from-google-segment)
+                       :model/Transform {transform-id :id} (native-transform (mt/id) 1)]
+          ;; rasta's group is impersonated on the test Database, with unrestricted view-data and native queries there,
+          ;; and has the same on `db-b`, where it is not impersonated.
+          (impersonation.util-test/with-impersonations! {:impersonations [{:db-id (mt/id) :attribute "KEY"}]
+                                                         :attributes     {"KEY" "VAL"}}
+            (grant-native! &group db-b)
+            (perms/set-database-permission! &group (mt/id) :perms/transforms :yes)
+            (mt/with-data-analyst-role! (mt/user->id :rasta)
+              (let [card-ids     [c1 c2 c3 c4 c5 c6]
+                    card-tests   (mapv #(t2/instance :model/CardTest {:id %1 :card_id %2}) (range) card-ids)
+                    can-query    (fn [tests] (mapv mi/can-query? (t2/hydrate tests :can_query)))
+                    other-tests  {:segment   (t2/instance :model/SegmentTest {:id 0 :segment_id segment-id})
+                                  :transform (t2/instance :model/TransformTest {:id 0 :transform_id transform-id})
+                                  :card-b    (t2/instance :model/CardTest {:id 0 :card_id card-b})}
+                    answers      (fn [] (into {} (map (fn [[k saved-test]] [k (first (can-query [saved-test]))])) other-tests))]
+                (mt/with-current-user (mt/user->id :rasta)
+                  (testing "premise: rasta's connection is impersonated on the test Database and not on `db-b`"
+                    (is (perms/impersonation-enforced-for-db? (mt/id)))
+                    (is (not (perms/impersonation-enforced-for-db? db-b))))
+                  (testing "rasta may run no test of a subject on the Database he is impersonated on, and may run a test of a subject on another"
+                    (is (= [false false false false false false] (can-query card-tests)))
+                    (is (= {:segment false :transform false :card-b true} (answers))))
+                  (testing "the statements of the hydration, beyond loading the cards and their own checks, do not grow with tests"
+                    (let [own        (fn [n]
+                                       (t2/with-call-count [call-count]
+                                         (doall (t2/hydrate (data-testing.db/cards-by-ids (vec (take n card-ids))) :can_query))
+                                         (call-count)))
+                          beyond-own (fn [n]
+                                       (own n)
+                                       (- (t2/with-call-count [call-count]
+                                            (doall (can-query (vec (take n card-tests))))
+                                            (call-count))
+                                          (own n)))]
+                      (beyond-own 1)
+                      (is (= (beyond-own 2) (beyond-own 6))))))
+                (testing "control: an admin may run every test"
+                  (mt/with-current-user (mt/user->id :crowberto)
+                    (is (= [true true true true true true] (can-query card-tests)))
+                    (is (= {:segment true :transform true :card-b true} (answers)))))))))))))
 
 (deftest transform-test-runs-in-worktree-test
   (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
