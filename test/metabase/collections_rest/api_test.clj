@@ -2948,8 +2948,9 @@
           (testing "Other users' personal collections are not"
             (is (not (contains? (ids-with-here :include-personal-collection true) (:id other-collection)))))
           (testing "Without the flag, no personal collection is included"
-            (is (not (contains? (ids-with-here) (:id own-collection))))
-            (is (not (contains? (ids-with-here) (:id other-collection))))))))))
+            (is (=? {(:id own-collection)   (symbol "nil #_\"key is not present.\"")
+                     (:id other-collection) (symbol "nil #_\"key is not present.\"")}
+                    (ids-with-here)))))))))
 
 (deftest fetch-root-items-is-sample-test
   (testing "GET /api/collection/root/items marks the collections that hold the sample content"
