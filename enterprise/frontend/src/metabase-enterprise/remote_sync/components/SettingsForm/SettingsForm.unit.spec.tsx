@@ -301,6 +301,26 @@ describe("SettingsForm", () => {
     ).toBeChecked();
   });
 
+  it("saves existing read-only setups as read-only", async () => {
+    const { onSaved } = setup({ isEnabled: true, syncType: "read-only" });
+
+    expect(
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
+    ).toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    const branchInput = await screen.findByLabelText("Branch");
+    await userEvent.clear(branchInput);
+    await userEvent.type(branchInput, "develop");
+    await userEvent.click(screen.getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(await getSettingsRequestBody()).toMatchObject({
+      "remote-sync-type": "read-only",
+      "remote-sync-branch": "develop",
+      collections: null,
+    });
+  });
+
   it("shows error when worktrees can't be loaded", async () => {
     setup({ hasWorktreesError: true });
 

@@ -77,6 +77,11 @@ export function setupRemoteSyncDirtyEndpoint(
   );
 }
 
+export function setupRemoteSyncDirtyEndpointError() {
+  fetchMock.get("path:/api/ee/remote-sync/dirty", 500);
+  fetchMock.get("path:/api/ee/remote-sync/is-dirty", 500);
+}
+
 export function setupRemoteSyncHasRemoteChangesEndpoint(
   response: HasRemoteChangesResponse = createMockHasRemoteChangesResponse(),
 ) {
@@ -85,8 +90,15 @@ export function setupRemoteSyncHasRemoteChangesEndpoint(
 
 export function setupRemoteSyncCurrentTaskEndpoint(
   task: RemoteSyncTask | null = null,
+  { delay }: { delay?: number } = {},
 ) {
-  fetchMock.get("path:/api/ee/remote-sync/current-task", task ?? 204);
+  fetchMock.get("path:/api/ee/remote-sync/current-task", task ?? 204, {
+    delay,
+  });
+}
+
+export function setupRemoteSyncCurrentTaskEndpointError() {
+  fetchMock.get("path:/api/ee/remote-sync/current-task", 500);
 }
 
 export function setupRemoteSyncCancelTaskEndpoint() {
@@ -95,8 +107,15 @@ export function setupRemoteSyncCancelTaskEndpoint() {
 
 export function setupRemoteSyncExportPreflightEndpoint(
   response: ExportPreflightResponse = createMockExportPreflightResponse(),
+  { delay }: { delay?: number } = {},
 ) {
-  fetchMock.get("path:/api/ee/remote-sync/export-preflight", response);
+  fetchMock.get("path:/api/ee/remote-sync/export-preflight", response, {
+    delay,
+  });
+}
+
+export function setupRemoteSyncExportPreflightEndpointError() {
+  fetchMock.get("path:/api/ee/remote-sync/export-preflight", 500);
 }
 
 export function setupRemoteSyncImportEndpoint() {
