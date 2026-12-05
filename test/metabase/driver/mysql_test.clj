@@ -1308,6 +1308,31 @@
               (jdbc/execute! spec "SET GLOBAL partial_revokes = OFF;")
               (jdbc/execute! spec "DROP USER IF EXISTS 'partial_revokes_test_user';"))))))))
 
+(deftest describe-database-when-show-grants-fails-test
+  (mt/test-driver :mysql
+    (when-not (mysql/mariadb? (mt/db))
+      (let [mp          (mt/metadata-provider)
+            venues      (:name (lib.metadata/table mp (mt/id :venues)))
+            writability (fn []
+                          (into {}
+                                (map (juxt :name :is_writable))
+                                (:tables (driver/describe-database driver/*driver* (lib.metadata/database mp)))))]
+        (testing "MySQL reads table writability from `SHOW GRANTS`"
+          (is (true? (get (writability) venues))))
+        (testing "A server that rejects `SHOW GRANTS FOR CURRENT_USER()` still lists its tables, with unknown writability (#68309)"
+          (with-redefs [jdbc/query (let [orig jdbc/query]
+                                     (fn [spec sql-args & options]
+                                       (if (and (string? sql-args)
+                                                (str/starts-with? sql-args "SHOW GRANTS FOR "))
+                                         (throw (java.sql.SQLSyntaxErrorException.
+                                                 (str "You have an error in your SQL syntax; check the manual that corresponds to"
+                                                      " your MySQL server version for the right syntax to use near"
+                                                      " 'CURRENT_USER()' at line 1")))
+                                         (apply orig spec sql-args options))))]
+            (let [tables (writability)]
+              (is (contains? tables venues))
+              (is (= #{nil} (set (vals tables)))))))))))
+
 (deftest ^:parallel only-connect-when-non-malicious-properties
   (mt/test-driver :mysql
     (let [details (:details (mt/db))]
