@@ -4,9 +4,9 @@
   (:require
    [metabase.sql-parsing.sqlglot-java.ast :as ast])
   (:import
-   (com.metabase.sqlglot.ast Expressions$Column Expressions$CTE Expressions$Identifier Expressions$Lock
-                             Expressions$Select Expressions$Star Expressions$Table Expressions$With)
-   (com.metabase.sqlglot.reference Scope)))
+   (com.metabase.sqlglot.expressions Expressions$Column Expressions$CTE Expressions$Identifier Expressions$Lock
+                                     Expressions$Select Expressions$Star Expressions$Table Expressions$With)
+   (com.metabase.sqlglot.optimizer Scope)))
 
 (set! *warn-on-reflection* true)
 
