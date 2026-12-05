@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useFormikContext } from "formik";
+import { useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
@@ -18,46 +19,54 @@ import { titleize } from "metabase/utils/formatting/strings";
 import type { HttpActionParameter } from "metabase-types/api";
 
 import {
-  type HttpActionErrors,
-  type HttpActionParameterItem,
-  getErrorMessages,
-} from "../../hooks/use-http-action-draft";
-import { HttpActionErrorList } from "../HttpActionErrorList";
+  type HttpRequestFormValues,
+  type ParameterItem,
+  getParameterItems,
+} from "../../hooks/use-http-request-form";
+import { ErrorList, getErrorMessages, useFormErrors } from "../HttpActionForm";
 
 import { HttpParameterDetails } from "./HttpParameterDetails";
-import { getParameterTypeLabel } from "./utils";
+import {
+  type HttpActionParameterFields,
+  getParameterTypeLabel,
+  updateHttpActionParameter,
+} from "./utils";
 
 const PARAMETERS_KEY = "http_action.parameters";
 
-type HttpParametersEditorProps = {
-  items: HttpActionParameterItem[];
-  errors: HttpActionErrors;
-  readOnly: boolean;
-  /** Called with every parameter of the action, those its placeholders add included. */
-  onChange: (parameters: HttpActionParameter[]) => void;
-};
-
-export function HttpParametersEditor({
-  items,
-  errors,
-  readOnly,
-  onChange,
-}: HttpParametersEditorProps) {
+/**
+ * The parameters of the `http_action` of the form it's in, those its placeholders add included. Changing one writes
+ * them all to the values, so an added one stays as it's changed.
+ */
+export function HttpParametersEditor() {
+  const { values, setFieldValue } = useFormikContext<HttpRequestFormValues>();
+  const errors = useFormErrors();
+  const items = useMemo(() => getParameterItems(values), [values]);
   const [selectedSlug, setSelectedSlug] = useState<string>();
   const selectedIndex = items.findIndex(
     ({ parameter }) => parameter.slug === selectedSlug,
   );
   const selectedItem = items[selectedIndex];
-  const parameters = items.map(({ parameter }) => parameter);
-
-  const handleParameterChange = (index: number, next: HttpActionParameter) => {
-    onChange(
-      parameters.map((parameter, i) => (i === index ? next : parameter)),
+  const setParameters = (
+    update: (parameters: HttpActionParameter[]) => HttpActionParameter[],
+  ) =>
+    setFieldValue(
+      PARAMETERS_KEY,
+      update(items.map(({ parameter }) => parameter)),
     );
-  };
 
-  const handleParameterRemove = (index: number) => {
-    onChange(parameters.filter((_parameter, i) => i !== index));
+  const handleChange = (
+    index: number,
+    changes: Partial<HttpActionParameterFields>,
+  ) =>
+    setParameters((parameters) =>
+      parameters.map((parameter, i) =>
+        i === index ? updateHttpActionParameter(parameter, changes) : parameter,
+      ),
+    );
+
+  const handleRemove = (index: number) => {
+    setParameters((parameters) => parameters.filter((_p, i) => i !== index));
     setSelectedSlug(undefined);
   };
 
@@ -70,11 +79,7 @@ export function HttpParametersEditor({
             {t`What the app passes to the action, one per {{params.name}} placeholder in the request. A placeholder that names no parameter adds one.`}
           </Text>
         </Stack>
-        <HttpActionErrorList
-          messages={getErrorMessages(errors, PARAMETERS_KEY, {
-            withRows: false,
-          })}
-        />
+        <ErrorList prefix={PARAMETERS_KEY} withRows={false} />
         {items.length > 0 ? (
           <Stack component="ul" gap="sm" aria-label={t`Parameters`}>
             {items.map((item, index) => (
@@ -102,11 +107,9 @@ export function HttpParametersEditor({
           <HttpParameterDetails
             key={selectedItem.parameter.slug}
             item={selectedItem}
-            errors={errors}
             errorKey={getParameterKey(selectedIndex)}
-            readOnly={readOnly}
-            onChange={(next) => handleParameterChange(selectedIndex, next)}
-            onRemove={() => handleParameterRemove(selectedIndex)}
+            onChange={(changes) => handleChange(selectedIndex, changes)}
+            onRemove={() => handleRemove(selectedIndex)}
           />
         </Stack>
       )}
@@ -119,7 +122,7 @@ function getParameterKey(index: number) {
 }
 
 type HttpParameterListItemProps = {
-  item: HttpActionParameterItem;
+  item: ParameterItem;
   hasErrors: boolean;
   isSelected: boolean;
   onSelect: () => void;

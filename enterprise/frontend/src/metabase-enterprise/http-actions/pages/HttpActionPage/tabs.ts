@@ -1,20 +1,15 @@
-import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import * as Urls from "metabase/urls";
 import type { WritebackActionId } from "metabase-types/api";
 
 import {
-  type HttpActionErrors,
+  type FormErrors,
+  getErrorMessages,
   isErrorKeyIn,
-} from "../../hooks/use-http-action-draft";
+} from "../../components/HttpActionForm";
 
-export type HttpActionPageTab =
-  | "definition"
-  | "parameters"
-  | "response"
-  | "test"
-  | "used-by";
+export type HttpActionPageTab = "definition" | Urls.DataStudioHttpActionTab;
 
 /** The tab that the optional `:tab` segment of the URL names among `tabs`; undefined for one it doesn't have. */
 export function getHttpActionPageTab(
@@ -36,49 +31,85 @@ export function getHttpActionPageTabUrl(
   tab: HttpActionPageTab,
   templateRef?: string,
 ): string {
-  if (actionId === undefined && templateRef !== undefined) {
-    return tab === "definition"
-      ? Urls.newDataStudioHttpActionFromTemplate(templateRef)
-      : Urls.newDataStudioHttpActionFromTemplateTab(templateRef, tab);
-  }
-  if (actionId === undefined) {
-    return tab === "definition"
-      ? Urls.newDataStudioHttpAction()
-      : Urls.newDataStudioHttpActionTab(tab);
-  }
-  return tab === "definition"
-    ? Urls.dataStudioHttpAction(actionId)
-    : Urls.dataStudioHttpActionTab(actionId, tab);
+  const segment = tab === "definition" ? undefined : tab;
+  return actionId === undefined
+    ? Urls.newDataStudioHttpAction({ templateRef, tab: segment })
+    : Urls.dataStudioHttpAction(actionId, segment);
+}
+
+type TabInfo = {
+  label: () => string;
+  /** The keys of the errors its sections show, with those under them. */
+  errorPrefixes: readonly string[];
+  /** The key of the part it edits: an error about the whole part marks it too, though only the banner shows it. */
+  errorRoot?: string;
+};
+
+const REQUEST_KEY = "http_action.request";
+const RESPONSE_KEY = "http_action.response";
+
+const TABS: Record<HttpActionPageTab, TabInfo> = {
+  definition: {
+    label: () => t`Definition`,
+    errorRoot: REQUEST_KEY,
+    errorPrefixes: [
+      `${REQUEST_KEY}.method`,
+      `${REQUEST_KEY}.url`,
+      `${REQUEST_KEY}.query`,
+      `${REQUEST_KEY}.headers`,
+      `${REQUEST_KEY}.body`,
+      `${REQUEST_KEY}.timeout_ms`,
+      `${REQUEST_KEY}.sign_identity`,
+      "http_action.secrets",
+      "http_action.env",
+      "http_action_provider",
+    ],
+  },
+  parameters: {
+    label: () => t`Parameters`,
+    errorPrefixes: ["http_action.parameters"],
+  },
+  response: {
+    label: () => t`Response`,
+    errorRoot: RESPONSE_KEY,
+    errorPrefixes: [
+      `${RESPONSE_KEY}.success_status`,
+      `${RESPONSE_KEY}.error_message`,
+      `${RESPONSE_KEY}.result`,
+    ],
+  },
+  test: { label: () => t`Test`, errorPrefixes: [] },
+  "used-by": { label: () => t`Used by`, errorPrefixes: [] },
+};
+
+/** The key of the errors the header shows under the name. */
+const NAME_KEY = "name";
+
+/** Whether `key` is one of `prefixes` or under one. */
+function isErrorKeyInAny(key: string, prefixes: readonly string[]): boolean {
+  return prefixes.some((prefix) => isErrorKeyIn(key, prefix));
 }
 
 export function getHttpActionPageTabLabel(tab: HttpActionPageTab): string {
-  return match(tab)
-    .with("definition", () => t`Definition`)
-    .with("parameters", () => t`Parameters`)
-    .with("response", () => t`Response`)
-    .with("test", () => t`Test`)
-    .with("used-by", () => t`Used by`)
-    .exhaustive();
+  return TABS[tab].label();
 }
-
-const TAB_ERROR_PREFIXES: Record<HttpActionPageTab, string[]> = {
-  definition: [
-    "http_action.request",
-    "http_action.secrets",
-    "http_action.env",
-    "http_action_provider",
-  ],
-  parameters: ["http_action.parameters"],
-  response: ["http_action.response"],
-  test: [],
-  "used-by": [],
-};
 
 export function hasHttpActionPageTabErrors(
   tab: HttpActionPageTab,
-  errors: HttpActionErrors,
+  errors: FormErrors,
 ): boolean {
-  return Object.keys(errors).some((key) =>
-    TAB_ERROR_PREFIXES[tab].some((prefix) => isErrorKeyIn(key, prefix)),
-  );
+  const { errorPrefixes, errorRoot } = TABS[tab];
+  const prefixes =
+    errorRoot === undefined ? errorPrefixes : [errorRoot, ...errorPrefixes];
+  return Object.keys(errors).some((key) => isErrorKeyInAny(key, prefixes));
+}
+
+/** The messages of `errors` that neither the header nor a tab shows, such as one about the whole request. */
+export function getUnplacedErrorMessages(errors: FormErrors): string[] {
+  return getErrorMessages(errors, "", {
+    except: [
+      NAME_KEY,
+      ...Object.values(TABS).flatMap(({ errorPrefixes }) => errorPrefixes),
+    ],
+  });
 }

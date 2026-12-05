@@ -1,121 +1,90 @@
 import { t } from "ttag";
 
+import { ActionIcon, Button, Group, Icon, Stack, Text } from "metabase/ui";
+
+import type { Row } from "../../hooks/use-http-request-form";
 import {
-  ActionIcon,
-  Button,
-  Group,
-  Icon,
-  Stack,
-  Text,
-  TextInput,
-} from "metabase/ui";
+  ErrorList,
+  TextField,
+  useFormReadOnly,
+  useRows,
+} from "../HttpActionForm";
 
-import type {
-  HttpActionEntry,
-  HttpActionErrors,
-} from "../../hooks/use-http-action-draft";
+import { PlaceholderField } from "./PlaceholderInput";
 
-import { PlaceholderInput } from "./PlaceholderInput";
-
-const EMPTY_ENTRY: HttpActionEntry = { name: "", value: "" };
+const EMPTY_ROW: Row = { name: "", value: "" };
 
 type AddEntryButtonProps = {
+  /** The Formik path of the rows. */
+  name: string;
   label: string;
-  entries: HttpActionEntry[];
-  onChange: (entries: HttpActionEntry[]) => void;
 };
 
-export function AddEntryButton({
-  label,
-  entries,
-  onChange,
-}: AddEntryButtonProps) {
+export function AddEntryButton({ name, label }: AddEntryButtonProps) {
+  const { add } = useRows<Row>(name);
   return (
-    <Button
-      leftSection={<Icon name="add" />}
-      onClick={() => onChange([...entries, EMPTY_ENTRY])}
-    >
+    <Button leftSection={<Icon name="add" />} onClick={() => add(EMPTY_ROW)}>
       {label}
     </Button>
   );
 }
 
 type HttpRequestEntryListProps = {
-  entries: HttpActionEntry[];
-  /** The key of the list among `errors`; a row's errors are at `errorKey[i]`. */
-  errorKey: string;
-  errors: HttpActionErrors;
+  /** The Formik path of the rows, where their errors are too: a row's at `name[i]`, and the list's under `name`. */
+  name: string;
   nameLabel: string;
   valueLabel: string;
   namePlaceholder: string;
   valuePlaceholder: string;
   emptyMessage: string;
   placeholderOptions: readonly string[];
-  readOnly: boolean;
-  onChange: (entries: HttpActionEntry[]) => void;
 };
 
+/** Rows of a name and a value: query parameters, headers or form fields. */
 export function HttpRequestEntryList({
-  entries,
-  errorKey,
-  errors,
+  name,
   nameLabel,
   valueLabel,
   namePlaceholder,
   valuePlaceholder,
   emptyMessage,
   placeholderOptions,
-  readOnly,
-  onChange,
 }: HttpRequestEntryListProps) {
-  const handleEntryChange = (index: number, entry: HttpActionEntry) => {
-    onChange(entries.map((other, i) => (i === index ? entry : other)));
-  };
-
-  const handleEntryRemove = (index: number) => {
-    onChange(entries.filter((_entry, i) => i !== index));
-  };
-
-  if (entries.length === 0) {
-    return <Text c="text-secondary">{emptyMessage}</Text>;
-  }
+  const { rows, remove } = useRows<Row>(name);
+  const readOnly = useFormReadOnly();
 
   return (
     <Stack gap="sm">
-      {entries.map((entry, index) => (
+      {rows.length === 0 && <Text c="text-secondary">{emptyMessage}</Text>}
+      {rows.map((row, index) => (
         <Group key={index} gap="sm" wrap="nowrap" align="flex-start">
-          <TextInput
+          <TextField
+            name={`${name}[${index}].name`}
+            errorKey={`${name}[${index}]`}
             flex={1}
-            value={entry.name}
             placeholder={namePlaceholder}
-            error={errors[`${errorKey}[${index}]`]}
-            disabled={readOnly}
-            autoFocus={!readOnly && entry.name === "" && entry.value === ""}
+            autoFocus={!readOnly && row.name === "" && row.value === ""}
             aria-label={nameLabel}
-            onChange={(event) =>
-              handleEntryChange(index, { ...entry, name: event.target.value })
-            }
           />
-          <PlaceholderInput
+          <PlaceholderField
+            name={`${name}[${index}].value`}
             flex={1}
-            value={entry.value}
             placeholder={valuePlaceholder}
             placeholderOptions={placeholderOptions}
-            disabled={readOnly}
             aria-label={valueLabel}
-            onChange={(value) => handleEntryChange(index, { ...entry, value })}
           />
           {!readOnly && (
             <ActionIcon
               variant="subtle"
               aria-label={t`Remove`}
-              onClick={() => handleEntryRemove(index)}
+              onClick={() => remove(index)}
             >
               <Icon name="close" />
             </ActionIcon>
           )}
         </Group>
       ))}
+      <ErrorList prefix={name} withRows={false} />
     </Stack>
   );
 }

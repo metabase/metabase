@@ -18,7 +18,6 @@ import {
 } from "__support__/ui";
 import { reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
-import type { DataApp, HttpAction } from "metabase-types/api";
 import {
   createMockActionProvider,
   createMockDataApp,
@@ -28,7 +27,10 @@ import {
   createMockUser,
 } from "metabase-types/api/mocks";
 
-import { HttpActionListPage } from "./HttpActionListPage";
+import {
+  ArchivedHttpActionListPage,
+  HttpActionListPage,
+} from "./HttpActionListPage";
 
 const REQUEST_DISCOUNT = createMockHttpRequestAction({
   id: 1,
@@ -55,10 +57,20 @@ const LOOKUP_DEAL = createMockHttpRequestAction({
   },
 });
 
+const OLD_WEBHOOK = createMockHttpRequestAction({
+  id: 4,
+  name: "oldWebhook",
+  archived: true,
+});
+
 const SALES_APP = createMockDataApp({
   id: 1,
   name: "Sales",
-  allowed_actions: [REQUEST_DISCOUNT.entity_id, FILE_BUG_REPORT.entity_id],
+  allowed_actions: [
+    REQUEST_DISCOUNT.entity_id,
+    FILE_BUG_REPORT.entity_id,
+    OLD_WEBHOOK.entity_id,
+  ],
 });
 
 const SUPPORT_APP = createMockDataApp({
@@ -69,19 +81,22 @@ const SUPPORT_APP = createMockDataApp({
 });
 
 type SetupOpts = {
-  actions?: HttpAction[];
-  apps?: DataApp[];
+  archived?: boolean;
   isRemoteSyncReadOnly?: boolean;
 };
 
 function setup({
-  actions = [REQUEST_DISCOUNT, FILE_BUG_REPORT, LOOKUP_DEAL],
-  apps = [SALES_APP, SUPPORT_APP],
+  archived = false,
   isRemoteSyncReadOnly = false,
 }: SetupOpts = {}) {
-  setupHttpActionsEndpoints(actions);
+  setupHttpActionsEndpoints([
+    REQUEST_DISCOUNT,
+    FILE_BUG_REPORT,
+    LOOKUP_DEAL,
+    OLD_WEBHOOK,
+  ]);
   setupActionProvidersEndpoint([createMockActionProvider()]);
-  setupListDataAppsEndpoint(apps);
+  setupListDataAppsEndpoint([SALES_APP, SUPPORT_APP]);
   const state = createMockState({
     currentUser: createMockUser({ is_superuser: true }),
     settings: mockSettings({
@@ -97,23 +112,20 @@ function setup({
   }
 
   const { router } = renderWithProviders(
-    <Route path="/" element={<HttpActionListPage />} />,
+    <Route
+      path="/"
+      element={
+        archived ? <ArchivedHttpActionListPage /> : <HttpActionListPage />
+      }
+    />,
     { withRouter: true, storeInitialState: state },
   );
 
   return { router };
 }
 
-async function findRow(name: string) {
-  await screen.findByText(name);
-  const row = screen
-    .getAllByRole("row")
-    .find((row) => within(row).queryByText(name) !== null);
-  if (row === undefined) {
-    throw new Error(`No row for ${name}`);
-  }
-  return row;
-}
+const findRow = (name: string) =>
+  screen.findByRole("row", { name: new RegExp(name) });
 
 describe("HttpActionListPage", () => {
   beforeEach(() => {
@@ -223,36 +235,90 @@ describe("HttpActionListPage", () => {
     expect(router?.location.pathname).toBe("/data-studio/http-actions/1");
   });
 
-  it("archives an action after a confirmation that lists the apps that will stop opening", async () => {
-    setup();
+  it("lists only archived actions on the archived list, with a link back", async () => {
+    setup({ archived: true });
 
-    const row = await findRow("requestDiscount");
-    await userEvent.click(
-      within(row).getByRole("button", { name: "requestDiscount options" }),
+    expect(await findRow("oldWebhook")).toBeInTheDocument();
+    expect(screen.queryByText("requestDiscount")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "HTTP actions" })).toHaveAttribute(
+      "href",
+      "/data-studio/http-actions",
     );
-    await userEvent.click(screen.getByRole("menuitem", { name: /Archive/ }));
-
-    const dialog = await screen.findByRole("dialog");
-    expect(
-      within(dialog).getByText("These apps list it and will stop opening:"),
-    ).toBeInTheDocument();
-    expect(within(dialog).getByText("Sales")).toBeInTheDocument();
-    expect(within(dialog).getByText("Support")).toBeInTheDocument();
-
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Archive" }),
-    );
-
-    await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
-    );
-    const calls = fetchMock.callHistory.calls("path:/api/action/1", {
-      method: "PUT",
-    });
-    expect(calls.map((call) => JSON.parse(String(call.options.body)))).toEqual([
-      { archived: true },
-    ]);
   });
+
+  it.each([
+    {
+      change: "archive",
+      archived: false,
+      name: "requestDiscount",
+      id: REQUEST_DISCOUNT.id,
+      label: "Archive",
+      appsMessage: "These apps list it and will stop opening:",
+      apps: ["Sales", "Support"],
+      method: "PUT",
+      body: { archived: true },
+    },
+    {
+      change: "restore",
+      archived: true,
+      name: "oldWebhook",
+      id: OLD_WEBHOOK.id,
+      label: "Restore",
+      appsMessage: "These apps list it and can use it again:",
+      apps: ["Sales"],
+      method: "PUT",
+      body: { archived: false },
+    },
+    {
+      change: "delete",
+      archived: true,
+      name: "oldWebhook",
+      id: OLD_WEBHOOK.id,
+      label: "Delete permanently",
+      appsMessage:
+        "These apps list it and won't open until it's removed from their allowed actions:",
+      apps: ["Sales"],
+      method: "DELETE",
+      body: undefined,
+    },
+  ])(
+    "makes the $change change after a confirmation that lists the apps it affects",
+    async ({ archived, name, id, label, appsMessage, apps, method, body }) => {
+      setup({ archived });
+
+      const row = await findRow(name);
+      await userEvent.click(
+        within(row).getByRole("button", { name: `${name} options` }),
+      );
+      await userEvent.click(
+        screen.getByRole("menuitem", { name: new RegExp(label) }),
+      );
+
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText(appsMessage)).toBeInTheDocument();
+      expect(
+        within(dialog)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual(apps);
+
+      await userEvent.click(
+        within(dialog).getByRole("button", { name: label }),
+      );
+
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+      );
+      const calls = fetchMock.callHistory.calls(`path:/api/action/${id}`, {
+        method,
+      });
+      expect(
+        calls.map(({ options }) =>
+          options.body ? JSON.parse(String(options.body)) : undefined,
+        ),
+      ).toEqual([body]);
+    },
+  );
 
   it("keeps the confirmation open with the error when archiving fails", async () => {
     setup();
@@ -276,17 +342,23 @@ describe("HttpActionListPage", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 
-  it("shows that git manages the actions under a read-only remote sync, and offers no writes", async () => {
-    setup({ isRemoteSyncReadOnly: true });
+  it.each([
+    { archived: false, name: "requestDiscount" },
+    { archived: true, name: "oldWebhook" },
+  ])(
+    "shows that git manages the actions under a read-only remote sync, and offers no writes (archived: $archived)",
+    async ({ archived, name }) => {
+      setup({ archived, isRemoteSyncReadOnly: true });
 
-    const row = await findRow("requestDiscount");
+      const row = await findRow(name);
 
-    expect(screen.getByText("Managed in git")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /New/ }),
-    ).not.toBeInTheDocument();
-    expect(
-      within(row).queryByRole("button", { name: "requestDiscount options" }),
-    ).not.toBeInTheDocument();
-  });
+      expect(screen.getByText("Managed in git")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /New/ }),
+      ).not.toBeInTheDocument();
+      expect(
+        within(row).queryByRole("button", { name: `${name} options` }),
+      ).not.toBeInTheDocument();
+    },
+  );
 });

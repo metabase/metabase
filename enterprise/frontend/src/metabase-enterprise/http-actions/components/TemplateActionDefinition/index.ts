@@ -1,2 +1,6 @@
 export { TemplateActionDefinition } from "./TemplateActionDefinition";
-export { TemplateActionDetachModal } from "./TemplateActionDetachModal";
+export {
+  type TemplateActionFormValues,
+  useTemplateActionForm,
+} from "./use-template-action-form";
+export { narrowParameter } from "./utils";

@@ -8,7 +8,7 @@ import type {
   DashboardId,
   GetPublicAction,
   HttpAction,
-  HttpActionProviderDefinition,
+  HttpActionDraft,
   ParametersForActionExecution,
   ResolvedHttpAction,
   WritebackAction,
@@ -93,35 +93,34 @@ type ResolveHttpActionRefusal = {
 };
 
 /**
- * `POST /api/ee/http-action/resolve` answers with what `resolve` returns for the definition it's sent: a resolution, or
+ * `POST /api/ee/http-action/resolve` answers with what `resolve` returns for the draft it's sent: a resolution, or
  * an error status and body, such as the 400 of a draft a save would refuse.
  */
 export function setupResolveHttpActionEndpoint(
   resolve: (
-    definition: HttpActionProviderDefinition,
+    action: HttpActionDraft,
   ) => ResolvedHttpAction | ResolveHttpActionRefusal,
 ) {
   fetchMock.post(
     "path:/api/ee/http-action/resolve",
     (call) => {
       const body: unknown = JSON.parse(String(call.options.body ?? "{}"));
-      return resolve(getResolvedDefinition(body));
+      return resolve(getResolvedAction(body));
     },
     { name: "action-resolve" },
   );
 }
 
-function getResolvedDefinition(body: unknown): HttpActionProviderDefinition {
-  if (
-    !isObject(body) ||
-    !isObject(body.action) ||
-    !isObject(body.action.http_action_provider) ||
-    typeof body.action.http_action_provider.template !== "string"
-  ) {
+function getResolvedAction(body: unknown): HttpActionDraft {
+  const action = isObject(body) ? body.action : undefined;
+  const isDraft =
+    isObject(action) &&
+    (isObject(action.http_action) || isObject(action.http_action_provider));
+  if (!isDraft) {
     throw new Error("Not a body of POST /api/ee/http-action/resolve");
   }
   // the request body is the one the endpoint's typed query builds
-  return body.action.http_action_provider as HttpActionProviderDefinition;
+  return action as HttpActionDraft;
 }
 
 type TestActionRefusal = {

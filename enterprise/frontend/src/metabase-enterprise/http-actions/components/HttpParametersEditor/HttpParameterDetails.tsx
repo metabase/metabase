@@ -1,5 +1,4 @@
 import { t } from "ttag";
-import _ from "underscore";
 
 import {
   Alert,
@@ -17,18 +16,13 @@ import {
   Title,
 } from "metabase/ui";
 import { titleize } from "metabase/utils/formatting/strings";
-import type { HttpActionParameter } from "metabase-types/api";
 
-import {
-  type HttpActionErrors,
-  type HttpActionParameterItem,
-  getErrorMessages,
-} from "../../hooks/use-http-action-draft";
+import type { ParameterItem } from "../../hooks/use-http-request-form";
 import { SHORT_INPUT_WIDTH } from "../../utils";
-import { HttpActionErrorList } from "../HttpActionErrorList";
+import { ErrorList, useFormErrors, useFormReadOnly } from "../HttpActionForm";
 import {
-  HttpParameterLimitInputs,
-  HttpParameterValueInput,
+  ParameterLimitInputs,
+  ParameterValueField,
   getParameterLimits,
   getTextOrUndefined,
 } from "../HttpParameterInputs";
@@ -36,7 +30,6 @@ import {
 import {
   type HttpActionParameterFields,
   getParameterTypeOptions,
-  updateHttpActionParameter,
 } from "./utils";
 
 /** The fields that show their own errors; the pane lists the parameter's other errors above them. */
@@ -52,36 +45,25 @@ const FIELDS_WITH_ERRORS = [
 ] as const;
 
 type FieldWithError = (typeof FIELDS_WITH_ERRORS)[number];
-type GetFieldError = (field: FieldWithError) => string | undefined;
 
 type HttpParameterDetailsProps = {
-  item: HttpActionParameterItem;
-  errors: HttpActionErrors;
-  /** The key of the parameter among `errors`: `http_action.parameters[i]`. */
+  item: ParameterItem;
+  /** The key of the parameter among the form's errors: `http_action.parameters[i]`. */
   errorKey: string;
-  readOnly: boolean;
-  onChange: (parameter: HttpActionParameter) => void;
+  onChange: (changes: Partial<HttpActionParameterFields>) => void;
   onRemove: () => void;
 };
 
 export function HttpParameterDetails({
   item: { parameter, isUsed },
-  errors,
   errorKey,
-  readOnly,
-  onChange,
+  onChange: update,
   onRemove,
 }: HttpParameterDetailsProps) {
-  const update = (changes: Partial<HttpActionParameterFields>) =>
-    onChange(updateHttpActionParameter(parameter, changes));
-  const getFieldError: GetFieldError = (field) =>
+  const errors = useFormErrors();
+  const readOnly = useFormReadOnly();
+  const getFieldError = (field: FieldWithError) =>
     errors[`${errorKey}.${field}`];
-  const fieldErrorKeys = FIELDS_WITH_ERRORS.map(
-    (field) => `${errorKey}.${field}`,
-  );
-  const otherErrors = _.omit(errors, (_message, key) =>
-    fieldErrorKeys.includes(key),
-  );
 
   return (
     <Stack gap="lg" data-testid="http-parameter-details">
@@ -103,7 +85,10 @@ export function HttpParameterDetails({
           {t`No placeholder in the request uses this parameter.`}
         </Alert>
       )}
-      <HttpActionErrorList messages={getErrorMessages(otherErrors, errorKey)} />
+      <ErrorList
+        prefix={errorKey}
+        fieldKeys={FIELDS_WITH_ERRORS.map((field) => `${errorKey}.${field}`)}
+      />
       <Stack gap="xs">
         <Text fw="bold">{t`Placeholder`}</Text>
         <Code w="fit-content">{`{{params.${parameter.slug}}}`}</Code>
@@ -163,21 +148,20 @@ export function HttpParameterDetails({
         disabled={readOnly}
         onChange={(event) => update({ hidden: event.currentTarget.checked })}
       />
-      <HttpParameterValueInput
-        type={parameter.type}
-        values={parameter.type === "enum" ? parameter.values : undefined}
+      <ParameterValueField
+        parameter={parameter}
         value={parameter.default}
         label={t`Default`}
         placeholder={t`No default`}
         error={getFieldError("default")}
-        disabled={readOnly}
+        readOnly={readOnly}
         onChange={(value) => update({ default: value })}
       />
-      <HttpParameterLimitInputs
+      <ParameterLimitInputs
         type={parameter.type}
         limits={getParameterLimits(parameter)}
-        getFieldError={getFieldError}
-        disabled={readOnly}
+        getError={(field) => errors[`${errorKey}.${field}`]}
+        readOnly={readOnly}
         onChange={update}
       />
     </Stack>

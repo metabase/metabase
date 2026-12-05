@@ -1,1 +1,4 @@
-export { HttpActionListPage } from "./HttpActionListPage";
+export {
+  ArchivedHttpActionListPage,
+  HttpActionListPage,
+} from "./HttpActionListPage";

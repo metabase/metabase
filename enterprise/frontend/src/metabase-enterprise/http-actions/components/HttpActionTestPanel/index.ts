@@ -1,7 +1,7 @@
 export { HttpActionTestPanel } from "./HttpActionTestPanel";
-export type { HttpActionTestState, HttpActionTestTarget } from "./types";
-export {
-  getProviderActionTestParameters,
-  getStaleTestResponseMessage,
-  isTestRequestChanged,
-} from "./utils";
+export type {
+  HttpActionTestParameter,
+  HttpActionTestState,
+  HttpActionTestTarget,
+} from "./types";
+export { getStaleTestResponseMessage, isTestRequestChanged } from "./utils";

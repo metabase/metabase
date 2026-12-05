@@ -1,7 +1,8 @@
-(ns metabase-enterprise.http-actions.definition-test
+(ns ^:synchronized metabase-enterprise.http-actions.definition-test
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.definition :as http-actions.definition]
+   [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
    [metabase-enterprise.http-actions.test-util
@@ -12,7 +13,7 @@
 
 (set! *warn-on-reflection* true)
 
-(use-fixtures :each (fn [thunk] (mt/with-premium-features #{:data-apps} (thunk))))
+(use-fixtures :once provider-tu/do-with-fixture-providers!)
 
 (defn- errors-of! [action]
   (:errors (thrown #(http-actions.resolve/validate! action false))))
@@ -29,10 +30,12 @@
                [:http_action.env (request assoc :url "{{env.undeclared}}/x")]
                [:http_action.parameters (request assoc-in [:query :q] "{{params.undeclared}}")]
                [:http_action.request.url (request assoc :url "https://{{params.deal_id}}.example.com/x")]
+               [:http_action.request.body (request assoc :method "GET")]
                [:http_action.response.error_message
                 (assoc-in valid [:http_action :response :error_message] "errors.0.text")]
                [:name (assoc valid :name "9x")]
                [:http_action.request.timeout_ms (request assoc :timeout_ms 40000)]
+               [:http_action.request.headers.X-B (request assoc :headers {:X-B "a\r\nHost: evil"})]
                [:http_action.request (request assoc :url "{{env.crm_base_url}}/{{config.x}}")]
                [:http_action.request.body (request update :body dissoc :type)]
                [:http_action.request.body.content (request update :body dissoc :content)]
@@ -42,6 +45,9 @@
                 (request assoc :url "{{env.crm_base_url}}/x?source=web" :query {:source "metabase"})]
                [:http_action.parameters
                 (update-in valid [:http_action :parameters] conj {:slug "deal_id" :type "string"})]
+               [(keyword "http_action.parameters[3]")
+                (assoc-in valid [:http_action :parameters 3]
+                          {:slug "priority" :type "enum" :values ["low"] :hidden true})]
                [(keyword "http_action.parameters[0].max_length")
                 (assoc-in valid [:http_action :parameters 0 :max_length] 5)]
                [(keyword "http_action.parameters[3].default")
@@ -124,34 +130,25 @@
     (is (= {:http_action_provider.env.slack_api_url "The provider has no variable slot slack_api_url."}
            (errors-of! (template-action "github/create_issue" {:config github-config :env {:slack_api_url "x"}}))))))
 
-(defn- provider
-  "The provider `provider-id` with one template, `template-id`, made of `template`, named by their ids, with no
-  response fields unless `template` has some."
-  [provider-id template-id template]
-  {:id        provider-id
-   :name      provider-id
-   :icon      "document"
-   :templates [(merge {:id template-id :name template-id :description template-id :response {}} template)]})
-
-(defmacro ^:private with-provider
-  "Run `body` with the valid `provider` as the only one."
-  [provider & body]
-  `(let [provider# ~provider]
-     (is (nil? (http-actions.definition/provider-errors provider#)))
-     (mt/with-dynamic-fn-redefs [providers/all (constantly [provider#])]
-       ~@body)))
-
 (def ^:private stamped
   "A provider whose template hides a parameter, which fixes its value."
-  (provider "stamped" "add_entry"
-            {:parameters [{:slug "text" :type "string" :required true}
-                          {:slug "source" :type "string" :hidden true :default "metabase"}]
-             :request    {:method "POST"
-                          :url    "https://entries.example.com/entries"
-                          :body   {:type "json" :content {:text "{{params.text}}" :source "{{params.source}}"}}}}))
+  {:id        "stamped"
+   :name      "Stamped"
+   :icon      "document"
+   :templates [{:id          "add_entry"
+                :name        "Add an entry"
+                :description "An entry stamped with where it comes from"
+                :parameters  [{:slug "text" :type "string" :required true}
+                              {:slug "source" :type "string" :hidden true :default "metabase"}]
+                :request     {:method "POST"
+                              :url    "https://entries.example.com/entries"
+                              :body   {:type    "json"
+                                       :content {:text "{{params.text}}" :source "{{params.source}}"}}}
+                :response    {}}]})
 
 (deftest hidden-parameter-fixed-test
-  (with-provider stamped
+  (is (nil? (http-actions.definition/provider-errors stamped)))
+  (with-redefs [providers/extra-providers [stamped]]
     (testing "a parameter the template hides, which fixes its value, can't be shown"
       (doseq [override [{:hidden false} {:hidden false :default "ops"}]]
         (testing (pr-str override)
@@ -164,28 +161,35 @@
 
 (def ^:private notes
   "A provider whose template's URL has a block of a config value only."
-  (provider "notes" "add_note"
-            {:config     [{:slug "label" :name "Label" :type "string" :required true}
-                          {:slug "dir" :name "Directory" :type "string" :required true}
-                          {:slug "tag" :name "Tag" :type "string" :required true}
-                          {:slug "labels" :name "Labels" :type "string"}
-                          {:slug "kind" :name "Kind" :type "enum" :values ["a" "b"]}]
-             :parameters [{:slug "file" :type "string" :required true}]
-             :request    {:method "POST"
-                          :url    "https://notes.example.com/notes[[?labels={{config.labels}}]]"
-                          :body   {:type    "json"
-                                   :content {:kind  "{{config.kind}}"
-                                             :label "{{config.label}}"
-                                             :path  "{{config.dir}}{{params.file}}"
-                                             :tag   "{{config.tag}}"}}}}))
+  {:id        "notes"
+   :name      "Notes"
+   :icon      "document"
+   :templates [{:id          "add_note"
+                :name        "Add a note"
+                :description "A note whose text holds braces"
+                :config      [{:slug "label" :name "Label" :type "string" :required true}
+                              {:slug "dir" :name "Directory" :type "string" :required true}
+                              {:slug "tag" :name "Tag" :type "string" :required true}
+                              {:slug "labels" :name "Labels" :type "string"}
+                              {:slug "kind" :name "Kind" :type "enum" :values ["a" "b"]}]
+                :parameters  [{:slug "file" :type "string" :required true}]
+                :request     {:method "POST"
+                              :url    "https://notes.example.com/notes[[?labels={{config.labels}}]]"
+                              :body   {:type    "json"
+                                       :content {:kind  "{{config.kind}}"
+                                                 :label "{{config.label}}"
+                                                 :path  "{{config.dir}}{{params.file}}"
+                                                 :tag   "{{config.tag}}"}}}
+                :response    {}}]})
 
 (deftest config-value-literal-text-test
-  (with-provider notes
+  (with-redefs [providers/extra-providers [notes]]
     (let [errors (fn [template-ref config]
                    (errors-of! {:name                 "addNote"
                                 :type                 :http_action_provider
                                 :http_action_provider {:template template-ref :config config}}))
           config {:label "l" :dir "d" :tag "t"}]
+      (is (nil? (http-actions.definition/provider-errors notes)))
       (testing "a bare {{x}} in a config value is refused"
         (is (contains? (errors "notes/add_note" (assoc config :label "{{x}}")) :http_action_provider.config.label)))
       (testing "a value with a placeholder is for a string entry only"
@@ -199,7 +203,7 @@
                     :type                 :http_action_provider
                     :http_action_provider {:template "notes/add_note" :config config}})
         config   {:label "l" :dir "d" :tag "t"}]
-    (with-provider notes
+    (with-redefs [providers/extra-providers [notes]]
       (testing "a block whose only placeholder is a config one is its text when the value is set, and saves"
         (let [action (add-note (assoc config :labels "bug,ui"))]
           (is (= "https://notes.example.com/notes?labels=bug%2Cui"
@@ -212,11 +216,11 @@
                      (update :type keyword))]
       (is (=? {:status-code 400 :error-code "not-configured" :message #".*bogus.*"}
               (thrown #(http-actions.resolve/resolve-definition action))))
-      (is (=? {:status :broken :reasons [#".*bogus.*"]} (first (http-actions.resolve/statuses [action])))))))
+      (is (=? {:status :broken :reasons [#".*bogus.*"]} (http-actions.resolve/status action))))))
 
 (deftest unexpected-resolve-error-propagates-test
   (testing "an error that isn't a refusal of the definition doesn't make the action broken: it propagates"
     (mt/with-dynamic-fn-redefs [http-actions.definition/own-problems (fn [_ _] (throw (ex-info "a defect" {})))]
       (let [action (update (request-discount) :type keyword)]
-        (doseq [f [#(http-actions.resolve/statuses [%]) http-actions.resolve/action-parameters]]
+        (doseq [f [http-actions.resolve/status http-actions.resolve/action-parameters]]
           (is (thrown-with-msg? ExceptionInfo #"a defect" (f action))))))))

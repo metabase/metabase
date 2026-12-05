@@ -1,62 +1,52 @@
 import fetchMock from "fetch-mock";
 
-import type {
-  HttpRequestEnv,
-  HttpRequestEnvId,
-  HttpRequestSecret,
-  HttpRequestSecretId,
-  StoredHttpRequestEnv,
-  StoredHttpRequestSecret,
-} from "metabase-types/api";
+import type { HttpRequestEnv, HttpRequestSecret } from "metabase-types/api";
+import {
+  createMockHttpRequestEnv,
+  createMockHttpRequestSecret,
+} from "metabase-types/api/mocks";
+import { isObject } from "metabase-types/guards";
 
-export function setupHttpRequestSecretsEndpoint(secrets: HttpRequestSecret[]) {
-  fetchMock.get("path:/api/ee/http-request/secret", secrets);
-}
+type HttpRequestItems = {
+  secret: HttpRequestSecret;
+  env: HttpRequestEnv;
+};
 
-export function setupHttpRequestEnvsEndpoint(envs: HttpRequestEnv[]) {
-  fetchMock.get("path:/api/ee/http-request/env", envs);
-}
+const createStoredItem = {
+  secret: createMockHttpRequestSecret,
+  env: createMockHttpRequestEnv,
+};
 
-/** `POST /api/ee/http-request/secret` answers with `secret`, whatever it's sent. */
-export function setupCreateHttpRequestSecretEndpoint(
-  secret: StoredHttpRequestSecret,
-) {
-  fetchMock.post("path:/api/ee/http-request/secret", secret, {
-    name: "http-request-secret-post",
-  });
-}
-
-/** `POST /api/ee/http-request/env` answers with `env`, whatever it's sent. */
-export function setupCreateHttpRequestEnvEndpoint(env: StoredHttpRequestEnv) {
-  fetchMock.post("path:/api/ee/http-request/env", env, {
-    name: "http-request-env-post",
-  });
-}
-
-/** `PUT /api/ee/http-request/secret/:id` answers with `secret`, whatever it's sent. */
-export function setupUpdateHttpRequestSecretEndpoint(
-  secret: StoredHttpRequestSecret,
-) {
-  fetchMock.put(`path:/api/ee/http-request/secret/${secret.id}`, secret, {
-    name: `http-request-secret-${secret.id}-put`,
-  });
-}
-
-export function setupDeleteHttpRequestSecretEndpoint(id: HttpRequestSecretId) {
-  fetchMock.delete(`path:/api/ee/http-request/secret/${id}`, 204, {
-    name: `http-request-secret-${id}-delete`,
-  });
-}
-
-/** `PUT /api/ee/http-request/env/:id` answers with `env`, whatever it's sent. */
-export function setupUpdateHttpRequestEnvEndpoint(env: StoredHttpRequestEnv) {
-  fetchMock.put(`path:/api/ee/http-request/env/${env.id}`, env, {
-    name: `http-request-env-${env.id}-put`,
-  });
-}
-
-export function setupDeleteHttpRequestEnvEndpoint(id: HttpRequestEnvId) {
-  fetchMock.delete(`path:/api/ee/http-request/env/${id}`, 204, {
-    name: `http-request-env-${id}-delete`,
+/**
+ * `/api/ee/http-request/:kind`: the list answers `items`, a `POST` answers with a stored item of the name it's sent,
+ * and each stored item answers its `PUT` with itself and its `DELETE` with 204. Their routes are named
+ * `http-request-<kind>-post`, `http-request-<kind>-<id>-put` and `http-request-<kind>-<id>-delete`.
+ */
+export function setupHttpRequestItemsEndpoints<
+  Kind extends keyof HttpRequestItems,
+>(kind: Kind, items: HttpRequestItems[Kind][]) {
+  const url = `path:/api/ee/http-request/${kind}`;
+  fetchMock.get(url, items);
+  fetchMock.post(
+    url,
+    (call) => {
+      const body: unknown = JSON.parse(String(call.options.body));
+      return createStoredItem[kind](
+        isObject(body) && typeof body.name === "string"
+          ? { name: body.name }
+          : {},
+      );
+    },
+    { name: `http-request-${kind}-post` },
+  );
+  items.forEach((item) => {
+    if (item.set) {
+      fetchMock.put(`${url}/${item.id}`, item, {
+        name: `http-request-${kind}-${item.id}-put`,
+      });
+      fetchMock.delete(`${url}/${item.id}`, 204, {
+        name: `http-request-${kind}-${item.id}-delete`,
+      });
+    }
   });
 }

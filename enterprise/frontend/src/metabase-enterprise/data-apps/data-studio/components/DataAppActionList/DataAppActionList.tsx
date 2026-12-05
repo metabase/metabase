@@ -1,6 +1,6 @@
 import { useDisclosure } from "@mantine/hooks";
 import type { Row } from "@tanstack/react-table";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
 import { useListCollectionItemsQuery } from "metabase/api";
@@ -9,7 +9,7 @@ import { useMetadataToasts } from "metabase/common/hooks";
 import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { useNavigate } from "metabase/router";
-import { Button, Card, Flex, Icon, Stack, TextInput } from "metabase/ui";
+import { Alert, Button, Icon } from "metabase/ui";
 import {
   useGetDataAppQuery,
   useListActionProvidersQuery,
@@ -34,7 +34,6 @@ type DataAppActionListProps = {
  */
 export function DataAppActionList({ app }: DataAppActionListProps) {
   const navigate = useNavigate();
-  const [searchQuery, setSearchQuery] = useState("");
   const [isAllowing, { open: openAllowing, close: closeAllowing }] =
     useDisclosure(false);
   const isRemoteSyncReadOnly = useSelector(
@@ -59,7 +58,7 @@ export function DataAppActionList({ app }: DataAppActionListProps) {
       getRows({
         app,
         collectionActions: collectionActionsQuery.data?.data ?? [],
-        httpActions: httpActionsQuery.data ?? [],
+        httpActions: httpActionsQuery.data,
         providers: providersQuery.data ?? [],
       }),
     [
@@ -106,52 +105,46 @@ export function DataAppActionList({ app }: DataAppActionListProps) {
     collectionActionsQuery.isLoading ||
     httpActionsQuery.isLoading ||
     providersQuery.isLoading;
-  const error =
-    collectionActionsQuery.error ??
-    httpActionsQuery.error ??
-    providersQuery.error;
 
-  if (error) {
-    return <LoadingAndErrorWrapper loading={false} error={error} />;
+  if (collectionActionsQuery.error) {
+    return (
+      <LoadingAndErrorWrapper
+        loading={false}
+        error={collectionActionsQuery.error}
+      />
+    );
   }
 
   return (
-    <Stack style={{ overflow: "hidden" }}>
-      {isRemoteSyncReadOnly && <ManagedInGitBanner />}
-      <Flex gap="sm">
-        <TextInput
-          placeholder={t`Search...`}
-          leftSection={<Icon name="search" />}
-          bdrs="sm"
-          flex="1"
-          value={searchQuery}
-          onChange={(event) => setSearchQuery(event.target.value)}
-        />
-        {!isRemoteSyncReadOnly && (
-          <Button
-            leftSection={<Icon name="add" />}
-            disabled={isChangePending}
-            onClick={openAllowing}
-          >
-            {t`Allow HTTP action`}
-          </Button>
-        )}
-      </Flex>
-      <Flex direction="column" flex={1} mih={0}>
-        <Card withBorder p={0}>
-          <HttpListTable
-            rows={rows}
-            columns={columns}
-            isLoading={isLoading}
-            searchQuery={searchQuery}
-            emptyMessage={t`No actions yet`}
-            notFoundMessage={t`Nothing found`}
-            skeletonColumnWidths={[0.4, 0.3, 0.25, 0.05]}
-            onSearchQueryChange={setSearchQuery}
-            onRowActivate={handleRowActivate}
-          />
-        </Card>
-      </Flex>
+    <>
+      <HttpListTable
+        rows={rows}
+        columns={columns}
+        isLoading={isLoading}
+        emptyMessage={t`No actions yet`}
+        notFoundMessage={t`Nothing found`}
+        skeletonColumnWidths={[0.4, 0.3, 0.25, 0.05]}
+        banner={isRemoteSyncReadOnly && <ManagedInGitBanner />}
+        toolbar={
+          !isRemoteSyncReadOnly && (
+            <Button
+              leftSection={<Icon name="add" />}
+              disabled={isChangePending || httpActionsQuery.isError}
+              onClick={openAllowing}
+            >
+              {t`Allow HTTP action`}
+            </Button>
+          )
+        }
+        notice={
+          httpActionsQuery.isError && (
+            <Alert color="error" icon={<Icon name="warning" />}>
+              {t`The HTTP actions couldn't be loaded, so the app's allowed ones aren't listed.`}
+            </Alert>
+          )
+        }
+        onRowActivate={handleRowActivate}
+      />
       {isAllowing && (
         <AllowHttpActionModal
           app={app}
@@ -159,6 +152,6 @@ export function DataAppActionList({ app }: DataAppActionListProps) {
           onClose={closeAllowing}
         />
       )}
-    </Stack>
+    </>
   );
 }

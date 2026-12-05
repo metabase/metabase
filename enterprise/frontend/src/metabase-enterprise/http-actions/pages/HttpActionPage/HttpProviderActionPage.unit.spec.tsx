@@ -3,8 +3,6 @@ import fetchMock from "fetch-mock";
 
 import {
   setupCreateHttpActionEndpoint,
-  setupCreateHttpRequestEnvEndpoint,
-  setupCreateHttpRequestSecretEndpoint,
   setupHttpActionsEndpoints,
   setupTestActionEndpoint,
 } from "__support__/server-mocks";
@@ -105,7 +103,7 @@ const SLACK_PROVIDER = createMockActionProvider({
 });
 
 // a test-only provider with what Slack's template doesn't have: a config value in the URL, a number config entry,
-// parameters with limits, and an enum
+// parameters with limits, an enum, and a list
 const TRACKER_PROVIDER = createMockActionProvider({
   id: "tracker",
   name: "Tracker",
@@ -141,6 +139,7 @@ const TRACKER_PROVIDER = createMockActionProvider({
         { slug: "priority", type: "integer", min: 0, max: 4 },
         { slug: "kind", type: "enum", values: ["bug", "task", "story"] },
         { slug: "note", type: "string" },
+        { slug: "urgent", type: "boolean", default: false },
       ],
       request: {
         method: "POST",
@@ -203,10 +202,14 @@ function resolve(definition: HttpActionProviderDefinition): ResolvedHttpAction {
   };
 }
 
-type SetupOpts = Partial<SetupHttpActionPageOpts> & {
+type SetupOpts = Omit<Partial<SetupHttpActionPageOpts>, "resolution"> & {
   action?: HttpProviderAction;
   /** What `GET /api/action/:id` answers once the action is detached. */
   detachedAction?: HttpRequestAction;
+  /** What `POST /api/ee/http-action/resolve` answers for the definition of a template action. */
+  resolution?: (
+    definition: HttpActionProviderDefinition,
+  ) => ReturnType<SetupHttpActionPageOpts["resolution"]>;
 };
 
 function setup({
@@ -222,7 +225,17 @@ function setup({
   } else {
     setupHttpActionsEndpoints([action]);
   }
-  return setupHttpActionPage({ initialRoute, providers, resolution, ...opts });
+  return setupHttpActionPage({
+    initialRoute,
+    providers,
+    resolution: (draft) => {
+      if (draft.type !== "http_action_provider") {
+        throw new Error("Only a template action's draft is resolved here");
+      }
+      return resolution(draft.http_action_provider);
+    },
+    ...opts,
+  });
 }
 
 /** `GET /api/action/:id` answers with `action` until a `PUT` detaches it, and with `detachedAction` after. */
@@ -285,11 +298,6 @@ describe("HttpProviderActionPage", () => {
         screen.getByRole("menuitem", { name: /From a template…/ }),
       );
       const dialog = await screen.findByRole("dialog");
-      expect(
-        within(dialog)
-          .getAllByRole("tab")
-          .map((tab) => tab.textContent),
-      ).toEqual(["Slack", "Tracker"]);
       expect(
         within(dialog).getByText(
           "Post a message to a channel, or reply in a thread",
@@ -419,12 +427,6 @@ describe("HttpProviderActionPage", () => {
 
     it("offers to create a missing secret, with the slot's name and origins filled in", async () => {
       setup();
-      setupCreateHttpRequestSecretEndpoint(
-        createMockHttpRequestSecret({
-          name: "slack_bot_token",
-          allowed_hosts: ["https://slack.com"],
-        }),
-      );
 
       const secrets = await screen.findByRole("region", {
         name: "Secret bindings",
@@ -458,7 +460,7 @@ describe("HttpProviderActionPage", () => {
       );
     });
 
-    it("binds a secret slot to another secret of this instance", async () => {
+    it("binds a secret slot to another secret of this instance, and to none once the slot's own name is picked again", async () => {
       setup({
         secrets: [
           createMockHttpRequestSecret({ id: 3, name: "ops_slack_token" }),
@@ -470,6 +472,11 @@ describe("HttpProviderActionPage", () => {
       expect(
         within(getRegion("Secret bindings")).getByText("Set"),
       ).toBeInTheDocument();
+      await pickOption("Slack bot token", "slack_bot_token");
+      expect(
+        screen.queryByRole("button", { name: "Save" }),
+      ).not.toBeInTheDocument();
+      await pickOption("Slack bot token", "ops_slack_token");
       await save();
 
       await waitFor(() =>
@@ -483,41 +490,40 @@ describe("HttpProviderActionPage", () => {
       );
     });
 
-    it("shows the variable a slot reads, collapsed, with the default when this instance hasn't set it", async () => {
-      setup();
-
-      const variables = await screen.findByRole("region", {
-        name: "Variable bindings",
-      });
-      expect(
-        await within(variables).findByText("slack.com/api (default)"),
-      ).toBeInTheDocument();
-      expect(within(variables).getByText("slack_api_url")).toBeInTheDocument();
-      expect(within(variables).queryByRole("textbox")).not.toBeInTheDocument();
-    });
-
-    it("shows the value this instance has set for a slot's variable", async () => {
-      setup({
+    it.each([
+      { envs: [], value: "slack.com/api (default)", defaultCount: 1 },
+      {
         envs: [
           createMockHttpRequestEnv({
             name: "slack_api_url",
             value: "http://localhost:4600/slack",
           }),
         ],
-      });
+        value: "localhost:4600/slack",
+        defaultCount: 0,
+      },
+    ])(
+      "shows the variable a slot reads, collapsed, with the value this instance sets or the default: $value",
+      async ({ envs, value, defaultCount }) => {
+        setup({ envs });
 
-      const variables = await screen.findByRole("region", {
-        name: "Variable bindings",
-      });
-      expect(
-        await within(variables).findByText("localhost:4600/slack"),
-      ).toBeInTheDocument();
-      expect(
-        within(variables).queryByText(/\(default\)/),
-      ).not.toBeInTheDocument();
-    });
+        const variables = await screen.findByRole("region", {
+          name: "Variable bindings",
+        });
+        expect(await within(variables).findByText(value)).toBeInTheDocument();
+        expect(
+          within(variables).getByText("slack_api_url"),
+        ).toBeInTheDocument();
+        expect(within(variables).queryAllByText(/\(default\)/)).toHaveLength(
+          defaultCount,
+        );
+        expect(
+          within(variables).queryByRole("textbox"),
+        ).not.toBeInTheDocument();
+      },
+    );
 
-    it("binds a variable slot to another variable", async () => {
+    it("binds a variable slot to another variable, and hides the other variables again once it's chosen", async () => {
       setup({
         envs: [
           createMockHttpRequestEnv({
@@ -537,6 +543,13 @@ describe("HttpProviderActionPage", () => {
       expect(
         within(variables).getByText("slack.ops.test/api"),
       ).toBeInTheDocument();
+      await userEvent.click(
+        within(variables).getByRole("button", { name: "Done" }),
+      );
+      expect(screen.queryByLabelText("Slack API URL")).not.toBeInTheDocument();
+      expect(
+        within(variables).getByRole("button", { name: "Use another variable" }),
+      ).toBeInTheDocument();
       await save();
 
       await waitFor(() =>
@@ -550,7 +563,7 @@ describe("HttpProviderActionPage", () => {
       );
     });
 
-    it("shows the resolved request, read-only, and resolves it again after a config edit", async () => {
+    it("shows the resolved request, read-only, and resolves it again once typing in the config stops", async () => {
       setup({ action: FILE_TICKET });
 
       const resolved = await screen.findByRole("region", {
@@ -560,33 +573,6 @@ describe("HttpProviderActionPage", () => {
         "{{env.tracker_api_url}}/projects/web/tickets",
       );
       expect(url).toBeDisabled();
-      await replaceText(
-        screen.getByRole("textbox", { name: "Project" }),
-        "ops",
-      );
-
-      expect(
-        await within(resolved).findByDisplayValue(
-          "{{env.tracker_api_url}}/projects/ops/tickets",
-        ),
-      ).toBeInTheDocument();
-      expect(getLastRequestBody("action-resolve")).toEqual({
-        action: {
-          type: "http_action_provider",
-          http_action_provider: {
-            template: "tracker/create_ticket",
-            config: { project: "ops" },
-          },
-        },
-      });
-    });
-
-    it("waits for typing to stop before resolving again", async () => {
-      setup({ action: FILE_TICKET });
-
-      await screen.findByDisplayValue(
-        "{{env.tracker_api_url}}/projects/web/tickets",
-      );
       const resolveCount = getResolveCount();
       await userEvent.type(
         screen.getByRole("textbox", { name: "Project" }),
@@ -594,11 +580,20 @@ describe("HttpProviderActionPage", () => {
       );
 
       expect(
-        await screen.findByDisplayValue(
+        await within(resolved).findByDisplayValue(
           "{{env.tracker_api_url}}/projects/web-app/tickets",
         ),
       ).toBeInTheDocument();
       expect(getResolveCount()).toBe(resolveCount + 1);
+      expect(getLastRequestBody("action-resolve")).toEqual({
+        action: {
+          type: "http_action_provider",
+          http_action_provider: {
+            template: "tracker/create_ticket",
+            config: { project: "web-app" },
+          },
+        },
+      });
     });
 
     it("narrows the template's parameters", async () => {
@@ -642,6 +637,74 @@ describe("HttpProviderActionPage", () => {
               title: { max_length: 120 },
               priority: { required: true, max: 3 },
               note: { hidden: true, default: "Filed from the app" },
+            },
+          },
+        }),
+      );
+    });
+
+    it("shows the template's value of each setting the action changed, and resets a parameter to the template", async () => {
+      setup({
+        action: createMockHttpProviderAction({
+          id: 2,
+          name: "fileTicket",
+          http_action_provider: {
+            template: "tracker/create_ticket",
+            config: { project: "web" },
+            parameters: {
+              priority: { required: true, max: 3, default: 2 },
+              kind: { values: ["bug"] },
+              note: { max_length: 500 },
+              urgent: { hidden: true, default: true },
+            },
+          },
+        }),
+      });
+
+      const priority = await screen.findByRole("region", { name: "Priority" });
+      expect(
+        within(priority).getByText("Template: not required"),
+      ).toBeInTheDocument();
+      expect(within(priority).getByText("Template: 4")).toBeInTheDocument();
+      expect(within(priority).getByText("Template: none")).toBeInTheDocument();
+      expect(
+        within(getRegion("Kind")).getByText("Template: bug, task, story"),
+      ).toBeInTheDocument();
+      const urgent = getRegion("Urgent");
+      expect(
+        within(urgent).getByText("Template: not hidden"),
+      ).toBeInTheDocument();
+      expect(within(urgent).getByText("Template: False")).toBeInTheDocument();
+      expect(
+        within(getRegion("Note")).getByText("Template: 65536"),
+      ).toBeInTheDocument();
+      const title = getRegion("Title");
+      expect(within(title).queryByText(/^Template:/)).not.toBeInTheDocument();
+      expect(
+        within(title).queryByRole("button", { name: "Reset to template" }),
+      ).not.toBeInTheDocument();
+
+      await userEvent.click(
+        within(priority).getByRole("button", { name: "Reset to template" }),
+      );
+      expect(
+        within(priority).queryByText(/^Template:/),
+      ).not.toBeInTheDocument();
+      expect(
+        within(priority).getByRole("switch", { name: "Required" }),
+      ).not.toBeChecked();
+      await save();
+
+      await waitFor(() =>
+        expect(getLastSaveBody()).toEqual({
+          name: "fileTicket",
+          http_action_provider: {
+            template: "tracker/create_ticket",
+            config: { project: "web" },
+            parameters: {
+              kind: { values: ["bug"] },
+              note: { max_length: 500 },
+              urgent: { hidden: true, default: true },
             },
           },
         }),
@@ -694,6 +757,54 @@ describe("HttpProviderActionPage", () => {
       );
 
       expect(await within(title).findByText(message)).toBeInTheDocument();
+    });
+
+    it("lists under Parameters what a resolve refuses about a parameter the template lacks", async () => {
+      const message = "The template has no parameter ghost.";
+      setup({
+        action: createMockHttpProviderAction({
+          ...FILE_TICKET,
+          http_action_provider: {
+            ...FILE_TICKET.http_action_provider,
+            parameters: { ghost: { required: true } },
+          },
+        }),
+        resolution: () => ({
+          status: 400,
+          body: {
+            errors: { "http_action_provider.parameters.ghost": message },
+          },
+        }),
+      });
+
+      const parameters = await screen.findByRole("region", {
+        name: "Parameters",
+      });
+      expect(await within(parameters).findByText(message)).toBeInTheDocument();
+    });
+
+    it("lists in a parameter's card what a resolve refuses under one of its fields' keys, as one of the values it keeps", async () => {
+      const message = "should be a string";
+      setup({
+        action: createMockHttpProviderAction({
+          ...FILE_TICKET,
+          http_action_provider: {
+            ...FILE_TICKET.http_action_provider,
+            parameters: { kind: { values: ["bug"] } },
+          },
+        }),
+        resolution: () => ({
+          status: 400,
+          body: {
+            errors: {
+              "http_action_provider.parameters.kind.values[0]": message,
+            },
+          },
+        }),
+      });
+
+      const kind = await screen.findByRole("region", { name: "Kind" });
+      expect(await within(kind).findByText(message)).toBeInTheDocument();
     });
 
     it("writes back what an edit doesn't change as it's stored", async () => {
@@ -755,6 +866,28 @@ describe("HttpProviderActionPage", () => {
       );
     });
 
+    it("isn't dirty once a stored required: false is checked and unchecked", async () => {
+      setup({
+        action: createMockHttpProviderAction({
+          ...FILE_TICKET,
+          http_action_provider: {
+            ...FILE_TICKET.http_action_provider,
+            parameters: { note: { required: false } },
+          },
+        }),
+      });
+
+      const note = await screen.findByRole("region", { name: "Note" });
+      const required = within(note).getByRole("switch", { name: "Required" });
+      await userEvent.click(required);
+      expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
+      await userEvent.click(required);
+
+      expect(
+        screen.queryByRole("button", { name: "Save" }),
+      ).not.toBeInTheDocument();
+    });
+
     it("asks for a number when a number config entry's text isn't one", async () => {
       setup({ action: FILE_TICKET });
 
@@ -767,26 +900,6 @@ describe("HttpProviderActionPage", () => {
         screen.getByRole("textbox", { name: "Board" }),
       ).toHaveAccessibleDescription(expect.stringContaining("Enter a number."));
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
-    });
-
-    it("hides another variable again once it's chosen", async () => {
-      setup();
-
-      const variables = await screen.findByRole("region", {
-        name: "Variable bindings",
-      });
-      await userEvent.click(
-        within(variables).getByRole("button", { name: "Use another variable" }),
-      );
-      expect(screen.getByLabelText("Slack API URL")).toBeInTheDocument();
-      await userEvent.click(
-        within(variables).getByRole("button", { name: "Done" }),
-      );
-
-      expect(screen.queryByLabelText("Slack API URL")).not.toBeInTheDocument();
-      expect(
-        within(variables).getByRole("button", { name: "Use another variable" }),
-      ).toBeInTheDocument();
     });
 
     it("says how to write a date config value", async () => {
@@ -802,14 +915,16 @@ describe("HttpProviderActionPage", () => {
 
       const note = await screen.findByRole("region", { name: "Note" });
       expect(within(note).getByText("String")).toBeInTheDocument();
-      expect(
-        within(note).getByRole("textbox", { name: "Maximum length" }),
-      ).toHaveAccessibleDescription("Without one, at most 65,536 characters.");
-      expect(
-        within(getRegion("Title")).getByRole("textbox", {
-          name: "Maximum length",
-        }),
-      ).toHaveAccessibleDescription("Without one, the template's 256.");
+      const noteMaxLength = within(note).getByRole("textbox", {
+        name: "Maximum length",
+      });
+      expect(noteMaxLength).toHaveAttribute("placeholder", "65536");
+      expect(noteMaxLength).not.toHaveAccessibleDescription();
+      const titleMaxLength = within(getRegion("Title")).getByRole("textbox", {
+        name: "Maximum length",
+      });
+      expect(titleMaxLength).toHaveAttribute("placeholder", "256");
+      expect(titleMaxLength).not.toHaveAccessibleDescription();
       expect(within(getRegion("Kind")).getByText("Enum")).toBeInTheDocument();
     });
 
@@ -861,7 +976,24 @@ describe("HttpProviderActionPage", () => {
       ).toBeInTheDocument();
     });
 
-    it("says why a new action's request isn't resolved yet, without offering a detach", async () => {
+    it("lists under the resolved request what a resolve refuses that no other section shows", async () => {
+      const message = "should be at most 60000";
+      setup({
+        action: FILE_TICKET,
+        resolution: () => ({
+          status: 400,
+          body: { errors: { "http_action_provider.timeout_ms": message } },
+        }),
+      });
+
+      const resolved = await screen.findByRole("region", {
+        name: "Resolved request",
+      });
+      expect(await within(resolved).findByText(message)).toBeInTheDocument();
+    });
+
+    it("says why a new action's request isn't resolved yet, without offering a detach, and doesn't test it until its required config is set", async () => {
+      setupTestActionEndpoint(createMockActionTestResult());
       setup({
         initialRoute:
           "/data-studio/http-actions/new/template/slack/post_message",
@@ -876,6 +1008,12 @@ describe("HttpProviderActionPage", () => {
         ),
       ).toBeInTheDocument();
       expect(within(resolved).queryByText(/Detach/)).not.toBeInTheDocument();
+
+      await userEvent.click(screen.getByRole("tab", { name: "Test" }));
+      expect(
+        await screen.findByText("Channel ID needs a value."),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Send/ })).toBeDisabled();
     });
 
     it("says that an action whose request couldn't be resolved can't be detached", async () => {
@@ -984,60 +1122,46 @@ describe("HttpProviderActionPage", () => {
       expect(fetchMock.callHistory.called("http-request-env-post")).toBe(false);
     });
 
-    it("lists the variables whose default applies, and creates them with their defaults", async () => {
-      setup({ detachedAction: DETACHED });
-      setupCreateHttpRequestEnvEndpoint(
-        createMockHttpRequestEnv({
-          name: "slack_api_url",
-          value: "https://slack.com/api",
-        }),
-      );
+    it.each([
+      {
+        checkboxClicks: 0,
+        createdEnvs: [
+          { name: "slack_api_url", value: "https://slack.com/api" },
+        ],
+      },
+      { checkboxClicks: 1, createdEnvs: [] },
+    ])(
+      "lists the variables whose default applies, and detaches creating them with their defaults or not: $createdEnvs",
+      async ({ checkboxClicks, createdEnvs }) => {
+        setup({ detachedAction: DETACHED });
 
-      await detach();
-      const dialog = await screen.findByRole("dialog");
-      expect(within(dialog).getByText("slack_api_url")).toBeInTheDocument();
-      expect(
-        within(dialog).getByText("https://slack.com/api"),
-      ).toBeInTheDocument();
-      expect(
-        within(dialog).getByRole("checkbox", {
+        await detach();
+        const dialog = await screen.findByRole("dialog");
+        expect(within(dialog).getByText("slack_api_url")).toBeInTheDocument();
+        expect(
+          within(dialog).getByText("https://slack.com/api"),
+        ).toBeInTheDocument();
+        const checkbox = within(dialog).getByRole("checkbox", {
           name: "Create them with these values",
-        }),
-      ).toBeChecked();
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Detach" }),
-      );
+        });
+        expect(checkbox).toBeChecked();
+        for (let click = 0; click < checkboxClicks; click++) {
+          await userEvent.click(checkbox);
+        }
+        await userEvent.click(
+          within(dialog).getByRole("button", { name: "Detach" }),
+        );
 
-      await waitFor(() =>
-        expect(getLastRequestBody("http-request-env-post")).toEqual({
-          name: "slack_api_url",
-          value: "https://slack.com/api",
-        }),
-      );
-      await waitFor(() =>
-        expect(getLastSaveBody()).toMatchObject({ type: "http_action" }),
-      );
-    });
-
-    it("detaches without creating the variables when that's turned off", async () => {
-      setup({ detachedAction: DETACHED });
-
-      await detach();
-      const dialog = await screen.findByRole("dialog");
-      await userEvent.click(
-        within(dialog).getByRole("checkbox", {
-          name: "Create them with these values",
-        }),
-      );
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Detach" }),
-      );
-
-      await waitFor(() =>
-        expect(getLastSaveBody()).toMatchObject({ type: "http_action" }),
-      );
-      expect(fetchMock.callHistory.called("http-request-env-post")).toBe(false);
-    });
+        await waitFor(() =>
+          expect(getLastSaveBody()).toMatchObject({ type: "http_action" }),
+        );
+        expect(
+          fetchMock.callHistory
+            .calls("http-request-env-post")
+            .map((call) => JSON.parse(String(call.options.body))),
+        ).toEqual(createdEnvs);
+      },
+    );
 
     it("can't detach while there are unsaved changes", async () => {
       setup();
@@ -1122,19 +1246,6 @@ describe("HttpProviderActionPage", () => {
         await screen.findByRole("textbox", { name: "Text" }),
       ).toBeInTheDocument();
       expect(screen.getByRole("button", { name: /Send/ })).toBeEnabled();
-    });
-
-    it("doesn't test a new action until its required config is set, and says why", async () => {
-      setupTestActionEndpoint(createMockActionTestResult());
-      setup({
-        initialRoute:
-          "/data-studio/http-actions/new/template/slack/post_message/test",
-      });
-
-      expect(
-        await screen.findByText("Channel ID needs a value."),
-      ).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Send/ })).toBeDisabled();
     });
   });
 

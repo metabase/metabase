@@ -1,14 +1,36 @@
-import type { HttpRequestSecret, HttpRequestUsage } from "metabase-types/api";
+import { match } from "ts-pattern";
+import { t } from "ttag";
 
-import type { HttpRequestValueRow } from "./types";
+import type {
+  HttpRequestEnv,
+  HttpRequestSecret,
+  HttpRequestUsage,
+} from "metabase-types/api";
 
-type StoredHttpRequestValue = {
+export type HttpRequestValueKind = "secret" | "env";
+
+export type StoredHttpRequestValue = {
   name: string;
   set: true;
   used_by: HttpRequestUsage[];
 };
 
-type UnsetHttpRequestValue = Extract<HttpRequestSecret, { set: false }>;
+export type UnsetHttpRequestValue = Extract<
+  HttpRequestSecret | HttpRequestEnv,
+  { set: false }
+>;
+
+/** A secret or a variable, which the backend lists stored, or by a name that actions use and that isn't set. */
+export type HttpRequestValueRow<Stored> = {
+  /** The name: a stored name never matches a name that isn't set exactly. */
+  id: string;
+  name: string;
+  usedBy: HttpRequestUsage[];
+  /** Undefined for a name that isn't set. */
+  stored: Stored | undefined;
+  /** For a name that isn't set, a stored name that differs from it only in case. */
+  caseClashName: string | undefined;
+};
 
 function isStored<Stored extends StoredHttpRequestValue>(
   item: Stored | UnsetHttpRequestValue,
@@ -45,4 +67,36 @@ export function getSetNames(
   return items === undefined
     ? undefined
     : new Set(items.filter((item) => item.set).map(({ name }) => name));
+}
+
+/** What the list page and the modals of a kind of value say. */
+export function getHttpRequestValueCopy(kind: HttpRequestValueKind) {
+  return match(kind)
+    .with("secret", () => ({
+      pageTitle: t`Secrets`,
+      newLabel: t`New secret`,
+      emptyMessage: t`No secrets yet`,
+      notFoundMessage: t`No secrets found`,
+      createTitle: t`Create secret`,
+      editTitle: t`Edit secret`,
+      usage: t`Use it in a request as {{secrets.name}}.`,
+      created: t`Secret created`,
+      updated: t`Secret updated`,
+      getCaseClashMessage: (usedName: string, storedName: string) =>
+        t`A secret named ${storedName} is set, but names must match exactly, case included. Rename that secret to ${usedName}, or change the actions that use ${usedName} to use ${storedName}.`,
+    }))
+    .with("env", () => ({
+      pageTitle: t`Variables`,
+      newLabel: t`New variable`,
+      emptyMessage: t`No variables yet`,
+      notFoundMessage: t`No variables found`,
+      createTitle: t`Create variable`,
+      editTitle: t`Edit variable`,
+      usage: t`Use it in a request as {{env.name}}.`,
+      created: t`Variable created`,
+      updated: t`Variable updated`,
+      getCaseClashMessage: (usedName: string, storedName: string) =>
+        t`A variable named ${storedName} is set, but names must match exactly, case included. Rename that variable to ${usedName}, or change the actions that use ${usedName} to use ${storedName}.`,
+    }))
+    .exhaustive();
 }
