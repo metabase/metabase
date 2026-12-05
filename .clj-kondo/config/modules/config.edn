@@ -1935,6 +1935,7 @@
            app-db
            dashboards
            lib
+           lib.schema
            models
            parameters
            parameters.schema
