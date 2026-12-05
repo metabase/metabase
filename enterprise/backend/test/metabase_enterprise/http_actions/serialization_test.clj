@@ -90,7 +90,8 @@
                           {:path "a" :equals {:b 1}}
                           {:path "data" :absent true}
                           {:path "errors"}]
-            {:keys [id]} (import! (assoc-in (fixture) [:http_action :response :failure_when] conditions))
+            {:keys [id]} (import! (assoc-in (http-actions.tu/request-discount-entity)
+                                            [:http_action :response :failure_when] conditions))
             exported     (export id)]
         (is (= conditions (get-in exported [:http_action :response :failure_when])))
         (is (= exported (export (:id (import! exported))))))))
@@ -99,7 +100,8 @@
       (let [body         {:type      "graphql"
                           :query     "query Deal($id: ID!) {\n  # don't \\{{ escape\n  deal(id: $id) {note(d: \"{{ x\")}}}"
                           :variables {:id "{{params.deal_id}}" :opts {:full true}}}
-            {:keys [id]} (import! (assoc-in (fixture) [:http_action :request :body] body))
+            {:keys [id]} (import! (assoc-in (http-actions.tu/request-discount-entity) [:http_action :request :body]
+                                            body))
             exported     (export id)]
         (is (= body (get-in exported [:http_action :request :body])))
         (is (= body (get-in (serialization/parse-entity-yaml (serialization/entity-yaml exported))

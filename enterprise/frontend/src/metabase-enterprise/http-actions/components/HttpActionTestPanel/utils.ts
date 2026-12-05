@@ -10,7 +10,7 @@ import type {
 } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
-import { getFailureConditionLabel } from "../../utils";
+import { getFailureConditionLabel, isValueOfType } from "../../utils";
 import type { ParameterValue } from "../HttpParameterInputs";
 
 import type {
@@ -46,9 +46,6 @@ export function getTestValue(
     ? values[parameter.slug]
     : parameter.default;
   return match(parameter)
-    .with({ type: "integer" }, { type: "number" }, () =>
-      typeof value === "number" ? value : undefined,
-    )
     .with({ type: "boolean" }, () => {
       if (typeof value === "boolean") {
         return value;
@@ -60,10 +57,11 @@ export function getTestValue(
         ? value
         : undefined,
     )
-    .with({ type: "string" }, { type: "date" }, { type: "datetime" }, () =>
-      typeof value === "string" ? value : undefined,
-    )
-    .exhaustive();
+    .otherwise(({ type }) => {
+      // NaN stands for a number's text that isn't one yet, which its error refuses
+      const isOfType = isValueOfType(Number.isNaN(value) ? 0 : value, type);
+      return isOfType ? value : undefined;
+    });
 }
 
 /** Why `value` of `parameter` can't be sent: a number field's text that isn't a number. */

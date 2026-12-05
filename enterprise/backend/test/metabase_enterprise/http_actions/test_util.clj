@@ -90,7 +90,7 @@
                           :secrets    {:github_token "github_token_support"}
                           :parameters {:title {:max_length 120}}}})
 
-(def graphql-query
+(def ^:private graphql-query
   "A GraphQL query that reads."
   "query Issues($team: String!, $first: Int) {\n  issues(team: $team, first: $first) {nodes {title}}}")
 

@@ -3,16 +3,7 @@ import { useMemo } from "react";
 import { t } from "ttag";
 
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
-import {
-  ActionIcon,
-  Button,
-  Card,
-  Group,
-  Icon,
-  Stack,
-  Text,
-} from "metabase/ui";
+import { Card, Group, Stack, Text } from "metabase/ui";
 import type { ActionTestResult } from "metabase-types/api";
 
 import type {
@@ -22,16 +13,18 @@ import type {
 } from "../../hooks/use-http-request-form";
 import { GRAPHQL_DEFAULT_ERROR_MESSAGE, SHORT_INPUT_WIDTH } from "../../utils";
 import {
+  AddRowButton,
   ErrorList,
+  FormRowList,
+  FormSection,
   SelectField,
   TagsField,
   TextField,
   useFormReadOnly,
-  useRows,
 } from "../HttpActionForm";
 
 import { HttpFailureWhenSection } from "./HttpFailureWhenSection";
-import { HttpResponsePathPicker } from "./HttpResponsePathPicker";
+import { ResponsePathField } from "./HttpResponsePathPicker";
 import { type PickableResponse, getPickableResponse } from "./utils";
 
 const MIN_STATUS = 100;
@@ -63,16 +56,12 @@ export function HttpResponseEditor({
 }: HttpResponseEditorProps) {
   const { values } = useFormikContext<HttpRequestFormValues>();
   const { request, response } = values.http_action;
-  const readOnly = useFormReadOnly();
-  const { add } = useRows<ResultRow>(RESULT_KEY);
   const isGraphqlBody = request.body.type === "graphql";
   const testResponse = useMemo(() => getPickableResponse(testRun), [testRun]);
 
   return (
     <Stack gap="2.5rem" data-testid="http-response-editor">
-      <TitleSection
-        withCard={false}
-        asRegion
+      <FormSection
         label={t`Success statuses`}
         description={t`The statuses that count as success. With none, any 2xx does.`}
       >
@@ -89,10 +78,8 @@ export function HttpResponseEditor({
           prefix={SUCCESS_STATUS_KEY}
           fieldKeys={[SUCCESS_STATUS_KEY]}
         />
-      </TitleSection>
-      <TitleSection
-        withCard={false}
-        asRegion
+      </FormSection>
+      <FormSection
         label={t`Error message`}
         description={
           isGraphqlBody
@@ -108,29 +95,23 @@ export function HttpResponseEditor({
           }
           aria-label={t`Error message path`}
         />
-      </TitleSection>
-      <TitleSection
-        withCard={false}
-        asRegion
+      </FormSection>
+      <FormSection
         label={t`Result`}
         description={t`The fields of a successful response that reach the app. Nothing else of the response does. A field without a path is the top-level field of its name.`}
         actions={
-          !readOnly && (
-            <Button
-              leftSection={<Icon name="add" />}
-              onClick={() => add(EMPTY_RESULT_ROW)}
-            >
-              {t`Add field`}
-            </Button>
-          )
+          <AddRowButton
+            name={RESULT_KEY}
+            row={EMPTY_RESULT_ROW}
+            label={t`Add field`}
+          />
         }
       >
         <ResultRowList
           testResponse={testResponse}
           isTestRunStale={isTestRunStale}
         />
-        <ErrorList prefix={RESULT_KEY} withRows={false} />
-      </TitleSection>
+      </FormSection>
       <HttpFailureWhenSection
         isGraphqlBody={isGraphqlBody}
         testResponse={testResponse}
@@ -167,81 +148,60 @@ type ResultRowListProps = {
 };
 
 function ResultRowList({ testResponse, isTestRunStale }: ResultRowListProps) {
-  const { rows, remove } = useRows<ResultRow>(RESULT_KEY);
-  const { setFieldValue } = useFormikContext<HttpRequestFormValues>();
   const readOnly = useFormReadOnly();
 
-  if (rows.length === 0) {
-    return (
-      <Card p={0} shadow="none" withBorder>
-        <ListEmptyState
-          label={t`No result fields. The app gets an empty result.`}
-        />
-      </Card>
-    );
-  }
-
   return (
-    <Stack gap="sm">
-      <Group gap="sm" wrap="nowrap" pr={readOnly ? 0 : "2rem"}>
-        <Text flex={1} fw="bold">{t`Name`}</Text>
-        <Text flex={1} fw="bold">{t`Path`}</Text>
-        <Text w="10rem" fw="bold">{t`Type`}</Text>
-      </Group>
-      {rows.map((row, index) => {
-        const key = `${RESULT_KEY}[${index}]`;
-        return (
-          <Stack key={index} gap="xs">
-            <Group gap="sm" wrap="nowrap" align="flex-start">
-              <TextField
-                name={`${key}.name`}
-                errorKey={key}
-                flex={1}
-                placeholder="request_id"
-                aria-label={t`Field name`}
-              />
-              <TextField
-                name={`${key}.path`}
-                flex={1}
-                placeholder={row.name || "data.id"}
-                aria-label={t`Field path`}
-                rightSectionPointerEvents="all"
-                rightSection={
-                  <HttpResponsePathPicker
-                    response={testResponse}
-                    isStale={isTestRunStale}
-                    disabled={readOnly}
-                    onPick={(path) => setFieldValue(`${key}.path`, path)}
-                  />
-                }
-              />
-              <SelectField
-                name={`${key}.type`}
-                w="10rem"
-                data={getResultTypeOptions()}
-                allowDeselect={false}
-                aria-label={t`Field type`}
-              />
-              {!readOnly && (
-                <ActionIcon
-                  variant="subtle"
-                  aria-label={t`Remove`}
-                  onClick={() => remove(index)}
-                >
-                  <Icon name="close" />
-                </ActionIcon>
-              )}
-            </Group>
-            {row.type === "enum" && (
-              <TagsField
-                name={`${key}.values`}
-                placeholder={t`Values`}
-                aria-label={t`Field values`}
-              />
-            )}
-          </Stack>
-        );
-      })}
-    </Stack>
+    <FormRowList<ResultRow>
+      name={RESULT_KEY}
+      empty={
+        <Card p={0} shadow="none" withBorder>
+          <ListEmptyState
+            label={t`No result fields. The app gets an empty result.`}
+          />
+        </Card>
+      }
+      header={
+        <Group gap="sm" wrap="nowrap" pr={readOnly ? 0 : "2rem"}>
+          <Text flex={1} fw="bold">{t`Name`}</Text>
+          <Text flex={1} fw="bold">{t`Path`}</Text>
+          <Text w="10rem" fw="bold">{t`Type`}</Text>
+        </Group>
+      }
+      renderRow={(row, key) => (
+        <>
+          <TextField
+            name={`${key}.name`}
+            errorKey={key}
+            flex={1}
+            placeholder="request_id"
+            aria-label={t`Field name`}
+          />
+          <ResponsePathField
+            name={`${key}.path`}
+            flex={1}
+            placeholder={row.name || "data.id"}
+            aria-label={t`Field path`}
+            response={testResponse}
+            isStale={isTestRunStale}
+          />
+          <SelectField
+            name={`${key}.type`}
+            w="10rem"
+            data={getResultTypeOptions()}
+            allowDeselect={false}
+            aria-label={t`Field type`}
+          />
+        </>
+      )}
+      renderBelowRow={(row, key) =>
+        row.type === "enum" && (
+          <TagsField
+            name={`${key}.values`}
+            placeholder={t`Values`}
+            aria-label={t`Field values`}
+          />
+        )
+      }
+    />
   );
 }

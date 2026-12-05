@@ -4,7 +4,6 @@ import { useLatest } from "react-use";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { Stack, Text } from "metabase/ui";
 
 import {
@@ -13,13 +12,14 @@ import {
   type RequestValues,
 } from "../../hooks/use-http-request-form";
 import {
+  AddRowButton,
   CodeField,
   ErrorList,
+  FormSection,
   SelectField,
-  useFormReadOnly,
 } from "../HttpActionForm";
 
-import { AddEntryButton, HttpRequestEntryList } from "./HttpRequestEntryList";
+import { EMPTY_ROW, HttpRequestEntryList } from "./HttpRequestEntryList";
 import { getPlaceholderCompletionSource } from "./utils";
 
 const JSON_BODY_PLACEHOLDER = '{"deal_id": "{{params.deal_id}}"}';
@@ -41,20 +41,21 @@ export function HttpRequestBodyEditor({
   request: { method, body },
   placeholderOptions,
 }: HttpRequestBodyEditorProps) {
-  const readOnly = useFormReadOnly();
   const completion = usePlaceholderCompletion(placeholderOptions);
   const isGet = method === "GET";
 
   return (
-    <TitleSection
+    <FormSection
       label={t`Body`}
-      withCard={false}
-      asRegion
       description={getBodyDescription(body.type)}
       actions={
         <>
-          {!readOnly && body.type === "form" && (
-            <AddEntryButton name={FORM_KEY} label={t`Add form field`} />
+          {body.type === "form" && (
+            <AddRowButton
+              name={FORM_KEY}
+              row={EMPTY_ROW}
+              label={t`Add form field`}
+            />
           )}
           <SelectField
             name={`${BODY_KEY}.type`}
@@ -132,7 +133,7 @@ export function HttpRequestBodyEditor({
         fieldKeys={[QUERY_KEY]}
         except={[FORM_KEY, VARIABLES_KEY]}
       />
-    </TitleSection>
+    </FormSection>
   );
 }
 

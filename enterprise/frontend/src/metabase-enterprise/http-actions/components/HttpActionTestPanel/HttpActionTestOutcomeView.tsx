@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { Alert, Code, Group, Icon, Stack, Text } from "metabase/ui";
+
+import { FormSection } from "../HttpActionForm";
 
 import type { HttpActionTestOutcome } from "./types";
 import { getFailedConditionMessage, getRefusedTestError } from "./utils";
@@ -14,26 +15,26 @@ export function HttpActionTestOutcomeView({
 }) {
   if (outcome.type === "refused") {
     return (
-      <OutcomeSection
+      <FormSection
         label={t`Error`}
         description={t`The test endpoint refused the test.`}
       >
         <BodyCode>{toJson(getRefusedTestError(outcome.error))}</BodyCode>
-      </OutcomeSection>
+      </FormSection>
     );
   }
   const { request, response, result, error } = outcome.run;
   const failedCondition = error?.["failure-condition"];
   return (
     <>
-      <OutcomeSection
+      <FormSection
         label={t`Request`}
         description={t`As it was sent, with secrets masked.`}
       >
         <Code block>{`${request.method} ${request.url}`}</Code>
         <MessageParts headers={request.headers} body={request.body} />
-      </OutcomeSection>
-      <OutcomeSection
+      </FormSection>
+      <FormSection
         label={t`Raw response`}
         description={t`As it arrived, with secrets masked. The app never sees it.`}
       >
@@ -51,8 +52,8 @@ export function HttpActionTestOutcomeView({
         ) : (
           <Text c="text-secondary">{t`No response arrived.`}</Text>
         )}
-      </OutcomeSection>
-      <OutcomeSection
+      </FormSection>
+      <FormSection
         label={t`What the app gets`}
         description={
           error !== undefined
@@ -66,16 +67,12 @@ export function HttpActionTestOutcomeView({
           </WarningAlert>
         )}
         <BodyCode>{toJson(error ?? result ?? {})}</BodyCode>
-      </OutcomeSection>
+      </FormSection>
     </>
   );
 }
 
 type PartProps = { label: string; children: ReactNode };
-
-function OutcomeSection(props: PartProps & { description: string }) {
-  return <TitleSection {...props} withCard={false} asRegion />;
-}
 
 function MessageParts({
   headers,

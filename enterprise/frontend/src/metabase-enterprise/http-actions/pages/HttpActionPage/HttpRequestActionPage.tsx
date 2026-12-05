@@ -1,19 +1,13 @@
 import { useFormikContext } from "formik";
 import { useMemo, useState } from "react";
 import { match } from "ts-pattern";
-import { t } from "ttag";
 import _ from "underscore";
 
 import { FormProvider } from "metabase/forms";
-import { usePageTitle } from "metabase/hooks/use-page-title";
-import { Navigate } from "metabase/router";
 import { Alert, Icon } from "metabase/ui";
 import type { DataApp, HttpRequestAction } from "metabase-types/api";
 
-import {
-  ErrorList,
-  HttpActionFormFields,
-} from "../../components/HttpActionForm";
+import { ErrorList } from "../../components/HttpActionForm";
 import {
   HttpActionTestPanel,
   type HttpActionTestState,
@@ -31,25 +25,10 @@ import {
 } from "../../hooks/use-http-request-form";
 import { getEffectiveFailureWhen } from "../../utils";
 
-import {
-  HttpActionPageFrame,
-  useHttpActionAccess,
-} from "./HttpActionPageFrame";
-import { HttpActionUsedBy } from "./HttpActionUsedBy";
-import {
-  type HttpActionPageTab,
-  getHttpActionPageTab,
-  getHttpActionPageTabUrl,
-  getUnplacedErrorMessages,
-} from "./tabs";
+import { HttpActionPageFrame } from "./HttpActionPageFrame";
+import { getUnplacedErrorMessages } from "./tabs";
 
-const NEW_ACTION_TABS: HttpActionPageTab[] = [
-  "definition",
-  "parameters",
-  "response",
-  "test",
-];
-const SAVED_ACTION_TABS: HttpActionPageTab[] = [...NEW_ACTION_TABS, "used-by"];
+const TABS = ["definition", "parameters", "response", "test"] as const;
 
 type HttpRequestActionPageProps = {
   /** Undefined for a new action. */
@@ -77,11 +56,9 @@ function HttpRequestActionForm({
   apps,
   tabSegment,
 }: HttpRequestActionPageProps) {
-  usePageTitle(action?.name ?? t`New HTTP action`);
   const { values } = useFormikContext<HttpRequestFormValues>();
   const form = useHttpRequestForm(action);
   const { draft, errors, testBlocker } = form;
-  const access = useHttpActionAccess(action);
   const [testState, setTestState] = useState<HttpActionTestState>({
     values: {},
   });
@@ -94,27 +71,14 @@ function HttpRequestActionForm({
     draft?.type === "http_action" ? draft.http_action : undefined;
   const parameterItems = useMemo(() => getParameterItems(values), [values]);
   const { lastRun } = testState;
-
-  const tabs = action === undefined ? NEW_ACTION_TABS : SAVED_ACTION_TABS;
-  const tab = getHttpActionPageTab(tabSegment, tabs);
-  if (tab === undefined) {
-    return (
-      <Navigate
-        to={getHttpActionPageTabUrl(action?.id, "definition")}
-        replace
-      />
-    );
-  }
-
   const unplacedErrorMessages = getUnplacedErrorMessages(errors);
 
   return (
     <HttpActionPageFrame
       action={action}
       apps={apps}
-      tabs={tabs}
-      tab={tab}
-      access={access}
+      tabs={TABS}
+      tabSegment={tabSegment}
       form={form}
       banners={
         unplacedErrorMessages.length > 0 && (
@@ -124,8 +88,8 @@ function HttpRequestActionForm({
         )
       }
     >
-      <HttpActionFormFields errors={errors} readOnly={access.readOnly}>
-        {match(tab)
+      {(tab) =>
+        match(tab)
           .with("definition", () => <HttpRequestEditor />)
           .with("parameters", () => <HttpParametersEditor />)
           .with("response", () => (
@@ -150,9 +114,8 @@ function HttpRequestActionForm({
               onStateChange={setTestState}
             />
           ))
-          .with("used-by", () => <HttpActionUsedBy apps={apps} />)
-          .exhaustive()}
-      </HttpActionFormFields>
+          .exhaustive()
+      }
     </HttpActionPageFrame>
   );
 }

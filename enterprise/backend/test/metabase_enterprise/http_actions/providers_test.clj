@@ -7,7 +7,6 @@
    [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase-enterprise.http-request.core :as http-request]
-   [metabase.data-apps.core :as data-apps]
    [metabase.test :as mt]))
 
 (set! *warn-on-reflection* true)
@@ -118,11 +117,8 @@
     :http_action_provider (cond-> {:template template-ref}
                             config (assoc :config config))}
    handler opts
-   (fn [{:keys [id]} requests]
-     (mt/with-dynamic-fn-redefs [data-apps/http-action-grant (fn [_request _action _action-id] actions-rest.tu/app-grant)]
-       (f (fn [status parameters]
-            (mt/user-http-request :rasta :post status (format "action/%d/execute" id) {:parameters parameters}))
-          requests)))))
+   (fn [action requests]
+     (f #(:body (actions-rest.tu/call! :rasta %1 action %2)) requests))))
 
 (deftest slack-failure-when-test
   (testing "Slack's post_message fails on a 200 that says `ok: false`, and keeps its whole result on a success"

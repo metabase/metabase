@@ -2,17 +2,7 @@ import { useField, useFormikContext } from "formik";
 import { t } from "ttag";
 
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
-import {
-  ActionIcon,
-  Alert,
-  Button,
-  Card,
-  Group,
-  Icon,
-  Stack,
-  Text,
-} from "metabase/ui";
+import { Alert, Button, Card, Group, Icon, Stack, Text } from "metabase/ui";
 import type { HttpActionFailureCondition } from "metabase-types/api";
 
 import {
@@ -27,13 +17,15 @@ import {
   getFailureConditionLabel,
 } from "../../utils";
 import {
-  ErrorList,
+  AddRowButton,
+  FormRowList,
+  FormSection,
   SelectField,
   TextField,
   useFormReadOnly,
 } from "../HttpActionForm";
 
-import { HttpResponsePathPicker } from "./HttpResponsePathPicker";
+import { ResponsePathField } from "./HttpResponsePathPicker";
 import { type PickableResponse, acceptPartialData } from "./utils";
 
 const RESPONSE_KEY = "http_action.response";
@@ -63,48 +55,42 @@ export function HttpFailureWhenSection({
   const { values, setFieldValue } = useFormikContext<HttpRequestFormValues>();
   const readOnly = useFormReadOnly();
   const isGraphqlDefault = isGraphqlBody && rows === undefined;
-  const actions =
-    rows === undefined && isGraphqlBody ? (
-      <Group gap="sm">
-        <Button
-          onClick={() =>
-            setValue(GRAPHQL_DEFAULT_FAILURE_WHEN.map(toFailureRow))
-          }
-        >
-          {t`Customize`}
+  const actions = isGraphqlDefault ? (
+    <Group gap="sm">
+      <Button
+        onClick={() => setValue(GRAPHQL_DEFAULT_FAILURE_WHEN.map(toFailureRow))}
+      >
+        {t`Customize`}
+      </Button>
+      <Button
+        onClick={() =>
+          setFieldValue(
+            RESPONSE_KEY,
+            acceptPartialData(values.http_action.response),
+          )
+        }
+      >
+        {t`Accept partial data`}
+      </Button>
+      <Button onClick={() => setValue([])}>{t`No failure conditions`}</Button>
+    </Group>
+  ) : (
+    <Group gap="sm">
+      {isGraphqlBody && (
+        <Button onClick={() => setValue(undefined)}>
+          {t`Use the GraphQL default`}
         </Button>
-        <Button
-          onClick={() =>
-            setFieldValue(
-              RESPONSE_KEY,
-              acceptPartialData(values.http_action.response),
-            )
-          }
-        >
-          {t`Accept partial data`}
-        </Button>
-        <Button onClick={() => setValue([])}>{t`No failure conditions`}</Button>
-      </Group>
-    ) : (
-      <Group gap="sm">
-        {isGraphqlBody && (
-          <Button onClick={() => setValue(undefined)}>
-            {t`Use the GraphQL default`}
-          </Button>
-        )}
-        <Button
-          leftSection={<Icon name="add" />}
-          onClick={() => setValue([...(rows ?? []), EMPTY_ROW])}
-        >
-          {t`Add condition`}
-        </Button>
-      </Group>
-    );
+      )}
+      <AddRowButton
+        name={FAILURE_WHEN_KEY}
+        row={EMPTY_ROW}
+        label={t`Add condition`}
+      />
+    </Group>
+  );
 
   return (
-    <TitleSection
-      withCard={false}
-      asRegion
+    <FormSection
       label={t`Failure when`}
       description={getFailureWhenDescription({
         isGraphqlBody,
@@ -118,11 +104,56 @@ export function HttpFailureWhenSection({
           <FailureConditionSummary conditions={GRAPHQL_DEFAULT_FAILURE_WHEN} />
         </Stack>
       ) : (
-        <FailureRowList
-          rows={rows ?? []}
-          isGraphqlBody={isGraphqlBody}
-          testResponse={testResponse}
-          isTestRunStale={isTestRunStale}
+        <FormRowList<FailureRow>
+          name={FAILURE_WHEN_KEY}
+          empty={
+            <>
+              <Card p={0} shadow="none" withBorder>
+                <ListEmptyState
+                  label={
+                    isGraphqlBody
+                      ? t`No conditions, not even the GraphQL default. Only the status decides.`
+                      : t`No conditions. Only the status decides.`
+                  }
+                />
+              </Card>
+              {isGraphqlBody && (
+                <Alert color="warning" icon={<Icon name="warning" />}>
+                  {t`A response with errors counts as a success.`}
+                </Alert>
+              )}
+            </>
+          }
+          renderRow={(row, key) => (
+            <>
+              <ResponsePathField
+                name={`${key}.path`}
+                flex={1}
+                maw={SHORT_INPUT_WIDTH}
+                placeholder="ok"
+                aria-label={t`Condition path`}
+                response={testResponse}
+                isStale={isTestRunStale}
+              />
+              <SelectField
+                name={`${key}.kind`}
+                w="12rem"
+                data={getConditionKindOptions()}
+                allowDeselect={false}
+                aria-label={t`Condition type`}
+              />
+              {row.kind === "equals" && (
+                <TextField
+                  name={`${key}.value`}
+                  errorKey={`${key}.equals`}
+                  flex={1}
+                  maw={SHORT_INPUT_WIDTH}
+                  placeholder="false"
+                  aria-label={t`Condition value`}
+                />
+              )}
+            </>
+          )}
           // removing the rows of its own puts a GraphQL default back
           onRemove={(index) => {
             const rest = (rows ?? []).filter((_row, i) => i !== index);
@@ -130,8 +161,7 @@ export function HttpFailureWhenSection({
           }}
         />
       )}
-      <ErrorList prefix={FAILURE_WHEN_KEY} withRows={false} />
-    </TitleSection>
+    </FormSection>
   );
 }
 
@@ -166,100 +196,6 @@ function getConditionKindOptions(): { value: FailureKind; label: string }[] {
     { value: "equals", label: t`equals` },
     { value: "absent", label: t`is missing or null` },
   ];
-}
-
-type FailureRowListProps = {
-  rows: FailureRow[];
-  isGraphqlBody: boolean;
-  testResponse: PickableResponse;
-  isTestRunStale: boolean;
-  onRemove: (index: number) => void;
-};
-
-function FailureRowList({
-  rows,
-  isGraphqlBody,
-  testResponse,
-  isTestRunStale,
-  onRemove,
-}: FailureRowListProps) {
-  const { setFieldValue } = useFormikContext<HttpRequestFormValues>();
-  const readOnly = useFormReadOnly();
-
-  if (rows.length === 0) {
-    return (
-      <Stack gap="sm">
-        <Card p={0} shadow="none" withBorder>
-          <ListEmptyState
-            label={
-              isGraphqlBody
-                ? t`No conditions, not even the GraphQL default. Only the status decides.`
-                : t`No conditions. Only the status decides.`
-            }
-          />
-        </Card>
-        {isGraphqlBody && (
-          <Alert color="warning" icon={<Icon name="warning" />}>
-            {t`A response with errors counts as a success.`}
-          </Alert>
-        )}
-      </Stack>
-    );
-  }
-
-  return (
-    <Stack gap="sm">
-      {rows.map((row, index) => {
-        const key = `${FAILURE_WHEN_KEY}[${index}]`;
-        return (
-          <Group key={index} gap="sm" wrap="nowrap" align="flex-start">
-            <TextField
-              name={`${key}.path`}
-              flex={1}
-              maw={SHORT_INPUT_WIDTH}
-              placeholder="ok"
-              aria-label={t`Condition path`}
-              rightSectionPointerEvents="all"
-              rightSection={
-                <HttpResponsePathPicker
-                  response={testResponse}
-                  isStale={isTestRunStale}
-                  disabled={readOnly}
-                  onPick={(path) => setFieldValue(`${key}.path`, path)}
-                />
-              }
-            />
-            <SelectField
-              name={`${key}.kind`}
-              w="12rem"
-              data={getConditionKindOptions()}
-              allowDeselect={false}
-              aria-label={t`Condition type`}
-            />
-            {row.kind === "equals" && (
-              <TextField
-                name={`${key}.value`}
-                errorKey={`${key}.equals`}
-                flex={1}
-                maw={SHORT_INPUT_WIDTH}
-                placeholder="false"
-                aria-label={t`Condition value`}
-              />
-            )}
-            {!readOnly && (
-              <ActionIcon
-                variant="subtle"
-                aria-label={t`Remove`}
-                onClick={() => onRemove(index)}
-              >
-                <Icon name="close" />
-              </ActionIcon>
-            )}
-          </Group>
-        );
-      })}
-    </Stack>
-  );
 }
 
 type FailureConditionSummaryProps = {

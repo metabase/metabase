@@ -10,8 +10,6 @@ import type {
 } from "metabase-types/api";
 import { createMockActionTestResult } from "metabase-types/api/mocks";
 
-import { getEffectiveFailureWhen } from "../../utils";
-
 import { HttpActionTestPanel } from "./HttpActionTestPanel";
 import type {
   HttpActionTestParameter,
@@ -264,40 +262,28 @@ describe("HttpActionTestPanel", () => {
     expect(getBodyText(app)).toBe(JSON.stringify(error, null, 2));
   });
 
-  it.each([
-    {
-      conditions: [{ path: "ok", equals: false }],
-      label: "ok equals false",
-    },
-    {
-      conditions: getEffectiveFailureWhen("graphql", undefined),
-      label: "errors has a value",
-    },
-  ])(
-    "names the condition that failed the test: $label",
-    async ({ conditions, label }) => {
-      setup({
-        failureWhen: conditions,
-        run: createMockActionTestResult({
-          result: undefined,
-          error: {
-            message: "Rejected",
-            "error-code": "upstream-rejected",
-            "failure-condition": { index: 0, path: conditions[0].path },
-          },
-        }),
-      });
+  it("names the condition that failed the test", async () => {
+    setup({
+      failureWhen: [{ path: "ok", equals: false }],
+      run: createMockActionTestResult({
+        result: undefined,
+        error: {
+          message: "Rejected",
+          "error-code": "upstream-rejected",
+          "failure-condition": { index: 0, path: "ok" },
+        },
+      }),
+    });
 
-      await send();
+    await send();
 
-      const app = await screen.findByRole("region", {
-        name: "What the app gets",
-      });
-      expect(
-        within(app).getByText(`Failed: condition 1, ${label}`),
-      ).toBeInTheDocument();
-    },
-  );
+    const app = await screen.findByRole("region", {
+      name: "What the app gets",
+    });
+    expect(
+      within(app).getByText("Failed: condition 1, ok equals false"),
+    ).toBeInTheDocument();
+  });
 
   it("shows the error a test is refused with, without saying the app gets it", async () => {
     const error = {

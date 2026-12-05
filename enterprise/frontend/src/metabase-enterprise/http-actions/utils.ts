@@ -1,3 +1,4 @@
+import { match } from "ts-pattern";
 import { t } from "ttag";
 import _ from "underscore";
 import * as Yup from "yup";
@@ -8,6 +9,7 @@ import type {
   ActionProvider,
   HttpActionBody,
   HttpActionFailureCondition,
+  HttpActionParameter,
   IconName,
 } from "metabase-types/api";
 
@@ -119,7 +121,7 @@ export function parseOrigins(text: string): string[] {
     .filter((origin) => origin !== "");
 }
 
-export type PlaceholderNames = {
+type PlaceholderNames = {
   params: string[];
   secrets: string[];
   env: string[];
@@ -220,7 +222,7 @@ export function getPlaceholderOptions(names: PlaceholderNames): string[] {
   ];
 }
 
-export type PlaceholderSuggestions = {
+type PlaceholderSuggestions = {
   /** Where the `{{` of the placeholder being typed starts. */
   from: number;
   options: string[];
@@ -243,4 +245,17 @@ export function getPlaceholderSuggestions(
     from: match.index,
     options: options.filter((option) => option.startsWith(typed)),
   };
+}
+
+/** Whether `value` is a value of a parameter of `type`. NaN, a number input's text that isn't a number yet, isn't one. */
+export function isValueOfType(
+  value: unknown,
+  type: HttpActionParameter["type"],
+): boolean {
+  return match(type)
+    .with("string", "date", "datetime", "enum", () => typeof value === "string")
+    .with("integer", () => Number.isInteger(value))
+    .with("number", () => Number.isFinite(value))
+    .with("boolean", () => typeof value === "boolean")
+    .exhaustive();
 }

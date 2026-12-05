@@ -6,7 +6,7 @@ import {
   getNotNumberErrors,
   mergeErrors,
 } from "../../components/HttpActionForm";
-import { isIdentifier, parseJsonBody } from "../../utils";
+import { parseJsonBody } from "../../utils";
 
 import type {
   BodyValues,
@@ -79,16 +79,16 @@ const ROW_LISTS: RowList[] = [
 ];
 
 /**
- * What a save of `values` would lose, or what no server sees, keyed by the form path of its part: an invalid name, a
- * JSON body, GraphQL variables or a condition's value that doesn't parse, a row that would be lost or that repeats a
- * name, and a number input's text that isn't a number. The server checks the rest when the draft is resolved.
+ * What a save of `values` would lose, or what no server sees, keyed by the form path of its part: a JSON body, GraphQL
+ * variables or a condition's value that doesn't parse, a row that would be lost or that repeats a name, and a number
+ * input's text that isn't a number. The server checks the rest when the draft is resolved, and the name when it's
+ * saved.
  */
 export function getRequestClientErrors(
   values: HttpRequestFormValues,
 ): FormErrors {
   const { request, response } = values.http_action;
   return {
-    ...getHttpActionNameErrors(values.name),
     ...getBodyErrors(request.body),
     ...mergeErrors(
       ROW_LISTS.map(({ key, getRows, duplicateMessage }) =>
@@ -98,14 +98,6 @@ export function getRequestClientErrors(
     ...getFailureConditionErrors(response.failure_when ?? []),
     ...getNotNumberErrors(values.http_action, "http_action"),
   };
-}
-
-export function getHttpActionNameErrors(name: string): FormErrors {
-  return name.trim() === "" || isIdentifier(name)
-    ? {}
-    : {
-        name: t`The name must start with a letter and hold only letters, digits and underscores.`,
-      };
 }
 
 function getBodyErrors(body: BodyValues): FormErrors {

@@ -7,8 +7,7 @@ import {
 import { EditorView } from "@codemirror/view";
 import { useFormikContext } from "formik";
 
-import { act, renderWithProviders, screen } from "__support__/ui";
-import { FormProvider } from "metabase/forms";
+import { act, screen } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import type { HttpActionDefinition } from "metabase-types/api";
 
@@ -16,21 +15,14 @@ import {
   type HttpRequestFormValues,
   toFormValues,
 } from "../../hooks/use-http-request-form";
-import { HttpActionFormFields } from "../HttpActionForm";
+import { renderFormFields } from "../HttpActionForm/tests/setup";
 
 import { HttpRequestBodyEditor } from "./HttpRequestBodyEditor";
 
 function setup(definition: HttpActionDefinition | undefined) {
-  renderWithProviders(
-    <FormProvider
-      initialValues={toFormValues("", definition)}
-      onSubmit={jest.fn()}
-    >
-      <HttpActionFormFields errors={{}} readOnly={false}>
-        <BoundBodyEditor />
-      </HttpActionFormFields>
-    </FormProvider>,
-  );
+  renderFormFields(<BoundBodyEditor />, {
+    initialValues: toFormValues("", definition),
+  });
 }
 
 function BoundBodyEditor() {
