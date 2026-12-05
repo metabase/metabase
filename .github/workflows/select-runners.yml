@@ -28,7 +28,8 @@ name: Select runners
 # and passes the map down:
 #
 #   - to a workflow with several jobs as `runner-map`. That workflow's own
-#     runners job then skips its request and outputs the map it was given.
+#     runners job then makes no request and outputs the map it was given.
+#     Its select job still runs, so that the runners job counts as passed.
 #   - to a workflow with one job as `runner`, the label for that job, read
 #     from the map by that job's name. That workflow has no runners job, and
 #     its job uses `runs-on: ${{ inputs.runner }}`.
@@ -65,14 +66,22 @@ on:
 jobs:
   select:
     name: Select runners
-    if: ${{ inputs.map == '' }}
+    # This job runs even when `map` is set, and then only passes it on. If it
+    # were skipped, GitHub would report the caller's runners job as skipped,
+    # and every job that needs it, without a status function in its `if`,
+    # would be skipped too.
     # Not routed by ci-conductor: something has to run before it answers.
     runs-on: ubuntu-slim
     timeout-minutes: 2
     outputs:
       map: ${{ steps.select.outputs.map }}
     steps:
+      - name: Pass on the caller's map
+        if: ${{ inputs.map != '' }}
+        run: echo "Using the map from the calling workflow. No runner-select request."
+
       - name: Check out the workflow files
+        if: ${{ inputs.map == '' }}
         uses: actions/checkout@v7
         # The next step reports a missing file with a clearer error.
         continue-on-error: true
@@ -83,6 +92,7 @@ jobs:
 
       - name: Ask ci-conductor
         id: select
+        if: ${{ inputs.map == '' }}
         shell: bash
         env:
           BASE_URL: ${{ vars.CI_CONDUCTOR_BASE_URL }}
