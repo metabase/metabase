@@ -6,17 +6,18 @@
    [metabase.sql-parsing.sqlglot-java.references :as references]
    [metabase.sql-parsing.sqlglot-java.statements :as statements])
   (:import
-   (com.metabase.sqlglot.ast Expressions$Alias Expressions$Column Expressions$CTE Expressions$Dot Expressions$Final
-                             Expressions$From Expressions$Identifier Expressions$Join Expressions$Query
-                             Expressions$Select Expressions$SetOperation Expressions$Subquery Expressions$Table)
-   (com.metabase.sqlglot.reference Scope)
+   (com.metabase.sqlglot.expressions Expressions$Alias Expressions$Column Expressions$CTE Expressions$Dot
+                                     Expressions$Final Expressions$From Expressions$Identifier Expressions$Join
+                                     Expressions$Query Expressions$Select Expressions$SetOperation
+                                     Expressions$Subquery Expressions$Table)
+   (com.metabase.sqlglot.optimizer Scope)
    (java.util Collections IdentityHashMap Set)))
 
 (set! *warn-on-reflection* true)
 
 ;;; ------------------------------------------------- add-into-clause -------------------------------------------------
 
-(defn- select-star-from ^com.metabase.sqlglot.ast.Expr [table]
+(defn- select-star-from ^com.metabase.sqlglot.expressions.Expr [table]
   (ast/create "Select" {"expressions" [(ast/create "Star")]
                         "from_"       (ast/create "From" {"this" table})}))
 
