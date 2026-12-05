@@ -1428,7 +1428,10 @@
 
    You can think of this process as 'collapsing' the Collection hierarchy and removing nodes that aren't visible to
    the current User. This needs to be done so we can give a User a way to navigate to nodes that they are allowed to
-   access, but that are children of Collections they cannot access; in the example above, E and F are such nodes."
+   access, but that are children of Collections they cannot access; in the example above, E and F are such nodes.
+
+   The query includes personal Collections; a caller that must leave them out passes a `personal_owner_id` clause in
+   `additional-honeysql-where-clauses`."
   [collection :- CollectionWithLocationAndIDOrRoot
    visibility-config :- CollectionVisibilityConfig
    & additional-honeysql-where-clauses :- [:* ::funnysql.schema/expr]]
