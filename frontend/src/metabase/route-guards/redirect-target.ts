@@ -7,12 +7,53 @@ export const BACKEND_ONLY_PATH_PREFIXES = ["/oauth/", "/auth/sso/"];
 export const isBackendOnlyPath = (path: string): boolean =>
   BACKEND_ONLY_PATH_PREFIXES.some((prefix) => path.startsWith(prefix));
 
+const LOGIN_PATH = "/auth/login";
+const MAX_REDIRECT_PARAM_LENGTH = 2000;
+const REDIRECT_URL_STORAGE_KEY = "metabase.login-redirect-url";
+
+const storeRedirectUrl = (redirectUrl: string): boolean => {
+  try {
+    window.sessionStorage.setItem(REDIRECT_URL_STORAGE_KEY, redirectUrl);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const getStoredRedirectUrl = (): string | null => {
+  try {
+    return window.sessionStorage.getItem(REDIRECT_URL_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+};
+
+export const clearStoredRedirectUrl = (): void => {
+  try {
+    window.sessionStorage.removeItem(REDIRECT_URL_STORAGE_KEY);
+  } catch {}
+};
+
+export const getLoginUrl = (redirectUrl: string): string => {
+  const search = new URLSearchParams({ redirect: redirectUrl }).toString();
+  const isTooLongForUrl = search.length > MAX_REDIRECT_PARAM_LENGTH;
+
+  return isTooLongForUrl && storeRedirectUrl(redirectUrl)
+    ? LOGIN_PATH
+    : `${LOGIN_PATH}?${search}`;
+};
+
+export const getSsoRedirectUrl = (
+  redirectUrl: string | undefined,
+): string | undefined =>
+  redirectUrl ?? (getStoredRedirectUrl() !== null ? LOGIN_PATH : undefined);
+
 export const getRedirectUrl = () => {
   const params = new URLSearchParams(window.location.search);
-  const redirectUrlParam = params.get("redirect");
+  const redirectUrl = params.get("redirect") ?? getStoredRedirectUrl();
 
-  return redirectUrlParam != null && isSameOrSiteUrlOrigin(redirectUrlParam)
-    ? redirectUrlParam
+  return redirectUrl != null && isSameOrSiteUrlOrigin(redirectUrl)
+    ? redirectUrl
     : "/";
 };
 

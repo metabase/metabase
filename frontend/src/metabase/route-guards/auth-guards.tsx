@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { getUser, getUserIsAdmin } from "metabase/current-user";
 import { type Location, Navigate, Outlet } from "metabase/router";
@@ -10,6 +10,8 @@ import { isWithinIframe } from "metabase/utils/iframe";
 
 import { createGuard, createRedirectGuard } from "./create-guard";
 import {
+  clearStoredRedirectUrl,
+  getLoginUrl,
   getRedirectUrl,
   isBackendOnlyPath,
   resolveRedirectTarget,
@@ -22,11 +24,25 @@ function FullPageRedirect({ to }: { to: string }): null {
   return null;
 }
 
-const loginUrlWithRedirect = (location: Omit<Location, "query" | "action">) => {
-  const from = `${location.pathname}${location.search}${location.hash ?? ""}`;
-  const query = new URLSearchParams({ redirect: from }).toString();
-  return `/auth/login?${query}`;
-};
+function RedirectAfterLogin() {
+  const [{ href, path, isInAppOrigin }] = useState(() =>
+    resolveRedirectTarget(getRedirectUrl()),
+  );
+  const needsFullPageLoad = !isInAppOrigin || isBackendOnlyPath(path);
+
+  useEffect(() => {
+    clearStoredRedirectUrl();
+  }, []);
+
+  return needsFullPageLoad ? (
+    <FullPageRedirect to={href} />
+  ) : (
+    <Navigate to={path} replace />
+  );
+}
+
+const loginUrlWithRedirect = (location: Omit<Location, "query" | "action">) =>
+  getLoginUrl(`${location.pathname}${location.search}${location.hash ?? ""}`);
 
 /**
  * The building blocks features compose their own guards from. A feature guard
@@ -59,17 +75,7 @@ const UserIsNotAuthenticated = createGuard(
     isAuthenticating: (state) =>
       state.auth.loginPending || !state.auth.redirect,
   },
-  () => {
-    const { href, path, isInAppOrigin } =
-      resolveRedirectTarget(getRedirectUrl());
-    const needsFullPageLoad = !isInAppOrigin || isBackendOnlyPath(path);
-
-    return needsFullPageLoad ? (
-      <FullPageRedirect to={href} />
-    ) : (
-      <Navigate to={path} replace />
-    );
-  },
+  () => <RedirectAfterLogin />,
 );
 
 const UserCanAccessSettings = createRedirectGuard(
