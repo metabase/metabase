@@ -5,6 +5,9 @@
    [clojure.test :refer :all]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.query-processor :as qp]
    [metabase.test :as mt]))
 
 (defn- test-math-expression
@@ -102,6 +105,27 @@
   (mt/test-drivers (mt/normal-drivers-with-feature :percentile-aggregations)
     (aggregation= 3.0
                   [:percentile [:field (mt/id :venues :price) nil] 0.9])))
+
+;;; The values 1, 2, 3 and 10 have a continuous median (2.5) and 75th percentile (4.75) that are interpolated, so a
+;;; discrete percentile (2 and 3: the first value whose cumulative distribution reaches the percentile) is visibly
+;;; different. The test takes these values from the IDs of `venues` instead of from a dataset of its own, so it also
+;;; runs on drivers that cannot load a new dataset in CI, like Databricks.
+(deftest ^:parallel test-discrete-percentile
+  (mt/test-drivers (mt/normal-drivers-with-feature :percentile-aggregations/discrete)
+    (let [mp        (mt/metadata-provider)
+          venue-id  (lib.metadata/field mp (mt/id :venues :id))
+          aggregate (fn [clause]
+                      (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                          (lib/filter (lib/in venue-id 1 2 3 10))
+                          (lib/aggregate (lib/update-options clause assoc :percentile-type :discrete))
+                          qp/process-query
+                          mt/rows
+                          ffirst
+                          double))]
+      (testing "a discrete median returns an actual value from the column"
+        (is (= 2.0 (aggregate (lib/median venue-id)))))
+      (testing "a discrete percentile returns an actual value from the column"
+        (is (= 3.0 (aggregate (lib/percentile venue-id 0.75))))))))
 
 (deftest ^:parallel test-nesting
   (mt/test-drivers (mt/normal-drivers-with-feature :advanced-math-expressions)

@@ -1135,7 +1135,8 @@
       (let [{:keys [operator options args]} &match]
         #js {:operator (name operator)
              :options (fix-namespaced-values
-                       (clj->js (select-keys options [:case-sensitive :include-current :base-type :mode]) :keyword-fn u/qualified-name))
+                       (clj->js (select-keys options [:case-sensitive :include-current :percentile-type :base-type :mode])
+                                :keyword-fn u/qualified-name))
              :args (to-array (map #(if (keyword? %) (u/qualified-name %) %) args))}))))
 
 (defn ^:export string-filter-clause

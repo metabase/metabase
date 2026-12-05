@@ -13,6 +13,7 @@
    [metabase.driver.sql.query-processor :as sql.qp]
    [metabase.driver.sql.query-processor.util :as sql.qp.u]
    [metabase.driver.sql.util :as sql.u]
+   [metabase.lib.core :as lib]
    [metabase.lib.options :as lib.options]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
@@ -31,6 +32,8 @@
     ZonedDateTime]
    [java.util Arrays UUID]))
 ;; (set! *warn-on-reflection* true) ;; isn't enabled because of Arrays/toString call
+
+(comment metabase.driver.clickhouse-nippy/keep-me)
 
 (sql/register-dialect!
  ::clickhouse
@@ -387,19 +390,40 @@
   [driver [_ _opts field]]
   [:'log10 (sql.qp/->honeysql driver field)])
 
-(defn- format-quantile
-  [_fn [p field]]
+(defn- format-parametric-quantile
+  "Format a call to one of ClickHouse's parametric quantile aggregates. `template` is a format string that takes the
+  level and then the field, e.g. `quantile(%s)(%s)`."
+  [template [p field]]
   (let [[p-sql & p-args]         (sql/format-expr p {:nested true})
         [field-sql & field-args] (sql/format-expr field {:nested true})]
-    (into [(format "quantile(%s)(%s)" p-sql field-sql)]
+    (into [(format template p-sql field-sql)]
           cat
           [p-args field-args])))
 
+(defn- format-quantile
+  [_fn args]
+  (format-parametric-quantile "quantile(%s)(%s)" args))
+
 (sql/register-fn! ::quantile #'format-quantile)
 
+(defn- format-quantile-exact-weighted
+  "Every row gets a weight of 1."
+  [_fn args]
+  (format-parametric-quantile "quantileExactWeighted(%s)(%s, 1)" args))
+
+(sql/register-fn! ::quantile-exact-weighted #'format-quantile-exact-weighted)
+
+;; `quantile` interpolates. `quantileExactWeighted` with a weight of 1 for every row returns the first value whose
+;; cumulative weight reaches `ceil(p * n)`, which is the value `PERCENTILE_DISC` returns. `quantileExact` and
+;; `quantileExactLow` are not equivalent: they return the value at index `p * n`, which is one row too far whenever
+;; `p * n` is a whole number. `quantileExactLow` corrects that only for the median.
 (defmethod sql.qp/->honeysql [:clickhouse :percentile]
-  [driver [_ _opts field p]]
-  [::quantile (sql.qp/->honeysql driver p) (sql.qp/->honeysql driver field)])
+  [driver [_ _opts field p :as clause]]
+  [(case (lib/percentile-type clause)
+     :discrete   ::quantile-exact-weighted
+     :continuous ::quantile)
+   (sql.qp/->honeysql driver p)
+   (sql.qp/->honeysql driver field)])
 
 (defmethod sql.qp/->honeysql [:clickhouse :regex-match-first]
   [driver [_ _opts arg pattern]]
@@ -429,8 +453,10 @@
   [:'stddevPop (sql.qp/->honeysql driver field)])
 
 (defmethod sql.qp/->honeysql [:clickhouse :median]
-  [driver [_ _opts field]]
-  [:'median (sql.qp/->honeysql driver field)])
+  [driver [_ opts field :as clause]]
+  (case (lib/percentile-type clause)
+    :discrete   (sql.qp/->honeysql driver [:percentile opts field 0.5])
+    :continuous [:'median (sql.qp/->honeysql driver field)]))
 
 ;; Substring does not work for Enums, so we need to cast to String
 (defmethod sql.qp/->honeysql [:clickhouse :substring]
