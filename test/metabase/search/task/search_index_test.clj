@@ -80,27 +80,19 @@
             (t2/query {:drop-table [:if-exists table]})))))))
 
 (def ^:private search-index-lock-waiters-where
-  "Other sessions of this database whose search index statement, started at or after the parameter, waits on a lock."
+  "Other sessions of this database whose search index statement waits on a lock."
   "WHERE datname = current_database() AND pid <> pg_backend_pid()
-     AND wait_event_type = 'Lock' AND query ILIKE '%search_index%' AND query_start >= ?")
+     AND wait_event_type = 'Lock' AND query ILIKE '%search_index%'")
 
-(defn- app-db-now []
-  (:now (first (jdbc/query {:datasource (mdb/data-source)} ["SELECT now() AS now"]))))
-
-(defn- search-index-lock-waiters [since]
+(defn- search-index-lock-waiters []
   (jdbc/query {:datasource (mdb/data-source)}
-              [(str "SELECT pid FROM pg_stat_activity " search-index-lock-waiters-where) since]))
+              [(str "SELECT pid FROM pg_stat_activity " search-index-lock-waiters-where)]))
 
 (defn- cancel-search-index-lock-waiters!
-  "End a deadlock between search index writers that began at or after `since`, so that it does not outlive a
-  failing test."
-  [since]
+  "End a deadlock between search index writers, so that it does not outlive a failing test."
+  []
   (jdbc/query {:datasource (mdb/data-source)}
-              [(str "SELECT pg_cancel_backend(pid) FROM pg_stat_activity " search-index-lock-waiters-where) since]))
-
-(defn- pending-index-ids []
-  ;; `select-pks-set` returns nil, not an empty set, when no row matches
-  (set (t2/select-pks-set :model/SearchIndexMetadata :status :pending)))
+              [(str "SELECT pg_cancel_backend(pid) FROM pg_stat_activity " search-index-lock-waiters-where)]))
 
 (defn- outcome
   "What the future `f` returned, `::timeout` if it has not finished, or what it threw."
@@ -118,9 +110,7 @@
       ;; then resets the index while holding the index slot lock. While the job kept that row uncommitted in its lock
       ;; transaction, the reset's own pending row waited for the job, and the job waited for the slot lock.
       @(search/reindex! {:async? false})
-      (let [started-at    (app-db-now)
-            pending-ids   (pending-index-ids)
-            job-thread    (promise)
+      (let [job-thread    (promise)
             at-activation (promise)
             release       (promise)
             activate!     (mt/original-fn #'search.index/activate-table!)]
@@ -138,7 +128,7 @@
               (try
                 ;; let the re-init go as far as it can: it finishes, or it waits on a lock
                 (loop [tries 0]
-                  (when (and (< tries 200) (not (realized? re-init)) (empty? (search-index-lock-waiters started-at)))
+                  (when (and (< tries 200) (not (realized? re-init)) (empty? (search-index-lock-waiters)))
                     (Thread/sleep 100)
                     (recur (inc tries))))
                 (deliver release true)
@@ -156,10 +146,9 @@
                   (deliver release true)
                   (when-not (and (realized? job) (realized? re-init))
                     ;; A deadlock. Ending it leaves a pending index row whose table is gone, which would block the
-                    ;; index from rotating in later tests, so drop the pending rows this test created.
-                    (cancel-search-index-lock-waiters! started-at)
+                    ;; index from rotating in later tests, so drop that row too.
+                    (cancel-search-index-lock-waiters!)
                     (outcome job)
                     (outcome re-init)
-                    (when-let [new-ids (not-empty (remove pending-ids (pending-index-ids)))]
-                      (t2/delete! :model/SearchIndexMetadata :id [:in new-ids]))
+                    (t2/delete! :model/SearchIndexMetadata :status :pending)
                     (search/reset-tracking!)))))))))))
