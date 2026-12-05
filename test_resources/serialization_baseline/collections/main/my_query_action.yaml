@@ -1,0 +1,18 @@
+creator_id: admin@example.com
+entity_id: qUeRyAcTiOn00ExAmPlE1
+implicit: []
+model_id: sRcMoDeL00ExAmPlEx001
+name: My Query Action
+parameter_mappings: []
+parameters: []
+query:
+- database_id: Sample Database
+  dataset_query:
+    database: Sample Database
+    lib/type: mbql/query
+    stages:
+    - lib/type: mbql.stage/native
+      native: UPDATE ORDERS SET TOTAL = TOTAL
+type: query
+serdes/meta:
+- model: Action
