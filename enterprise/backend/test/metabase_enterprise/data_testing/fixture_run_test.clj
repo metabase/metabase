@@ -139,6 +139,33 @@
                 (is (= "passed" (:status (mt/user-http-request :crowberto :post 200
                                                                (str "ee/measure-test/" test-id "/run")))))))))))))
 
+(deftest measure-test-fixture-read-access-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (let [[{:keys [columns rows]}] (data-testing.test-util/google-segment-inputs-of-driver)]
+        (mt/with-temp [:model/Measure     {measure-id :id}                   (data-testing.test-util/from-google-measure)
+                       :model/TestFixture {fixture-eid :entity_id}
+                       {:name "secret google and twitter" :columns columns :fixture_rows rows}]
+          (mt/with-model-cleanup [:model/MeasureTest :model/DataTestRun]
+            (let [body       (fn [inputs]
+                               {:measure_id   measure-id
+                                :name         "Fixture test"
+                                :inputs       inputs
+                                :expectations data-testing.test-util/google-measure-expectations})
+                  {fixture-test-id :id} (mt/user-http-request :crowberto :post 200 "ee/measure-test"
+                                                              (body [(fixture-input fixture-eid)]))
+                  {inline-test-id :id}  (mt/user-http-request :crowberto :post 200 "ee/measure-test"
+                                                              (body (data-testing.test-util/google-segment-inputs-of-driver)))]
+              (testing "control: rasta runs a saved measure test whose input does not name a fixture"
+                (is (= "passed" (:status (mt/user-http-request :rasta :post 200
+                                                               (str "ee/measure-test/" inline-test-id "/run"))))))
+              (testing "rasta may not run a saved measure test whose input names a fixture"
+                (let [response (mt/user-http-request :rasta :post 403 (str "ee/measure-test/" fixture-test-id "/run"))]
+                  (is (= "measure-test.unreadable-fixture" (:error-code response)))))
+              (testing "control: crowberto, who reads fixtures, runs the same saved test"
+                (is (= "passed" (:status (mt/user-http-request :crowberto :post 200
+                                                               (str "ee/measure-test/" fixture-test-id "/run")))))))))))))
+
 (deftest transform-test-with-a-fixture-test
   (mt/test-driver :postgres
     (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
