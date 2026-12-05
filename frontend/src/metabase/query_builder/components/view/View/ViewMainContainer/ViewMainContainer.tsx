@@ -30,7 +30,10 @@ import type {
 import type { UpdateQuestionOpts } from "../../../../actions";
 import { useVisualizationResultQBProps } from "../../../../hooks";
 import { ObjectDetailSidesheet } from "../../../ObjectDetailSidesheet";
-import { useColumnFormulaBar } from "../../ColumnFormulaBar";
+import {
+  type ColumnFormulaChange,
+  useColumnFormulaBar,
+} from "../../ColumnFormulaBar";
 import { ViewFooter } from "../../ViewFooter";
 import {
   type SummarySidebarOpenedTriggeredFrom,
@@ -140,19 +143,27 @@ export const ViewMainContainer = (props: ViewMainContainerProps) => {
     },
     [dispatch, trackSummaryOpened],
   );
-  const columnFormula = useColumnFormulaBar({
-    question,
-    readOnly: props.readOnly,
-    isActive: queryBuilderMode === "view",
-    onQuestionChange: (nextQuestion, { isNewColumn }) => {
+  const handleColumnFormulaChange = useCallback(
+    (
+      nextQuestion: Question,
+      { isNewColumn, renameDetail }: ColumnFormulaChange,
+    ) => {
       if (isNewColumn) {
         dispatch(setUIControls({ scrollToLastColumn: true }));
       }
       updateQuestion(nextQuestion, {
         run: true,
         isInPlaceColumnChange: !isNewColumn,
+        renameDetail,
       });
     },
+    [dispatch, updateQuestion],
+  );
+  const columnFormula = useColumnFormulaBar({
+    question,
+    readOnly: props.readOnly,
+    isActive: queryBuilderMode === "view",
+    onQuestionChange: handleColumnFormulaChange,
     onEditSummaryFormula: handleEditSummaryFormula,
   });
   const { isNative } = Lib.queryDisplayInfo(question.query());
