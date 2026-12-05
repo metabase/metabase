@@ -47,7 +47,8 @@ Loop: author → `execute_query` `validate_only: true` (shape + ids, mints a `qu
 
 ## Two rules
 
-1. **Every clause is `["op", {}, ...args]`** — options map at position 1 even when empty: `["count", {}]`, never `["count"]`. (Repaired server-side, but write it so your query matches later reads.) Never put a stage key (`aggregation`, `filters`, …) at a clause head — clauses go inside those arrays.
+1. **Every clause is `["op", {}, ...args]`.** Include the options map even when empty, as in `["count", {}]`.
+   Put clauses inside stage arrays such as `aggregation` and `filters`.
 2. **A field ref is `["field", {}, <numeric id>]`.** In a later stage, reference a previous stage's column by its **machine name**: `["field", {}, "count"]`. An aggregation's output name is the bare function (`count`, `sum`, `avg`; a second `sum` is `sum_2`) unless its options set `"name"`; a breakout keeps the field's machine name even when bucketed. Never a display label ("Max of Total").
 
 Field options: `temporal-unit` (`"day"`, `"week"`, `"month"`, `"quarter"`, `"year"`, …), `binning` (`{"strategy": "num-bins", "num-bins": 10}` for histograms), `join-alias` (required on every explicitly-joined ref), `source-field` (implicit-FK disambiguation, a field id). Don't breakout the same field twice in one stage (bucketed and raw).
@@ -104,7 +105,9 @@ Ambiguous FK → add `{"source-field": <FK field id on the source table>}` to th
 
 ## Multi-stage
 
-Filter on an aggregation's result in the next stage, by output name:
+Filter on an aggregation's result in the next stage by output name.
+When the field reference omits `base-type`, both `execute_query` and inline `question_write` infer it from the
+previous stage's output.
 
 ```json
 "stages": [
@@ -149,7 +152,7 @@ A metric's or measure's output column is named for the aggregation inside its de
 
 - Don't guess ids — a wrong id that exists resolves to the wrong column with no error.
 - Don't order by a same-stage aggregation by name (`["field", {}, "count"]`) — `["aggregation", {}, <index>]`; name refs are for the next stage.
-- Don't omit the `{}` options slot — the server repairs it, so your query stops matching later reads.
+- Don't omit the `{}` options slot.
 - Don't reference a previous stage's column by display label ("Max of Total") — machine name only.
 - Don't turn "only / where X" into a breakout, or drop a stated constraint once the aggregation is in place.
 - Don't stop paging while `truncated` is true — follow `next_cursor`, or bound the result with a stage `limit: N`.
