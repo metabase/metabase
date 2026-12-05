@@ -107,7 +107,11 @@ type DataAppActionsServerOpts = {
   allowedActions: BaseEntityId[];
   /** What the app reports as missing, when it disagrees with the actions. */
   reportedMissingActions?: BaseEntityId[];
+  /** A list read that answers with a server error. */
+  failingRequest?: "http-actions" | "action-providers";
 };
+
+const SERVER_ERROR = { status: 500, body: { message: "Server error" } };
 
 /**
  * Keeps the app's allowed actions and the HTTP actions on a fake server, which
@@ -118,6 +122,7 @@ type DataAppActionsServerOpts = {
 function setupDataAppActionsServer({
   allowedActions,
   reportedMissingActions,
+  failingRequest,
 }: DataAppActionsServerOpts) {
   let allowed = allowedActions;
   let actions: HttpAction[] = HTTP_ACTIONS;
@@ -154,6 +159,9 @@ function setupDataAppActionsServer({
     },
   );
   fetchMock.get("path:/api/action", ({ url }) => {
+    if (failingRequest === "http-actions") {
+      return SERVER_ERROR;
+    }
     const params = new URL(url).searchParams;
     const archived = params.get("archived") === "true";
     return actions.filter(
@@ -169,7 +177,11 @@ function setupDataAppActionsServer({
     );
     return actions.find((action) => action.id === id);
   });
-  setupActionProvidersEndpoint([createMockActionProvider()]);
+  if (failingRequest === "action-providers") {
+    fetchMock.get("path:/api/ee/http-action/template", SERVER_ERROR);
+  } else {
+    setupActionProvidersEndpoint([createMockActionProvider()]);
+  }
   setupCollectionItemsEndpoint({
     collection: { id: SALES_APP.resource_collection_id },
     collectionItems: [ADD_DEAL],
@@ -208,12 +220,14 @@ type SetupOpts = Partial<DataAppActionsServerOpts> & {
 function setup({
   allowedActions = [REQUEST_DISCOUNT.entity_id, POST_UPDATE.entity_id],
   reportedMissingActions,
+  failingRequest,
   isRemoteSyncReadOnly = false,
   withAppList = false,
 }: SetupOpts = {}) {
   const server = setupDataAppActionsServer({
     allowedActions,
     reportedMissingActions,
+    failingRequest,
   });
   const state = createMockState({
     currentUser: createMockUser({ is_superuser: true }),
@@ -318,6 +332,35 @@ describe("DataAppActionsPage", () => {
     expect(within(updateRow).getByText("Needs setup")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Type" })).toBeVisible();
     expect(screen.queryByText("lookupDeal")).not.toBeInTheDocument();
+  });
+
+  it("says when the HTTP actions can't be read, lists none of them as missing, and offers none to allow", async () => {
+    setup({ failingRequest: "http-actions" });
+
+    expect(
+      await screen.findByText(
+        "The HTTP actions couldn't be loaded, so the app's allowed ones aren't listed.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(await findRow("addDeal")).getByText("Data action"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Missing action/)).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Allow HTTP action/ }),
+    ).toBeDisabled();
+  });
+
+  it("lists a template action by its template's id when the templates can't be read", async () => {
+    setup({ failingRequest: "action-providers" });
+
+    expect(
+      within(await findRow("postUpdate")).getByText("slack/post_message"),
+    ).toBeInTheDocument();
+    expect(await findRow("requestDiscount")).toBeInTheDocument();
+    expect(
+      within(await findRow("addDeal")).getByText("Data action"),
+    ).toBeInTheDocument();
   });
 
   it("opens an HTTP action's page from its row, and an app action's page from its own", async () => {

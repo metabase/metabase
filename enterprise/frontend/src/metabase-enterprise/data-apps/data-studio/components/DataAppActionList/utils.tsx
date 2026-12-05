@@ -28,7 +28,8 @@ const MENU_COLUMN_WIDTH = 48;
 type GetRowsOpts = {
   app: DataApp;
   collectionActions: CollectionItem[];
-  httpActions: HttpAction[];
+  /** `undefined` when the HTTP actions couldn't be read, which leaves the allowed ones out rather than missing. */
+  httpActions: HttpAction[] | undefined;
   providers: ActionProvider[];
 };
 
@@ -38,11 +39,6 @@ export function getRows({
   httpActions,
   providers,
 }: GetRowsOpts): DataAppActionRow[] {
-  const missingIds = new Set(app.missing_actions);
-  const httpActionsByEntityId = new Map(
-    httpActions.map((action) => [action.entity_id, action]),
-  );
-
   const collectionRows = collectionActions.map(
     (item): DataAppActionRow => ({
       kind: "collection-action",
@@ -51,6 +47,14 @@ export function getRows({
       typeLabel: t`Data action`,
       item,
     }),
+  );
+  if (httpActions === undefined) {
+    return collectionRows;
+  }
+
+  const missingIds = new Set(app.missing_actions);
+  const httpActionsByEntityId = new Map(
+    httpActions.map((action) => [action.entity_id, action]),
   );
   const allowedRows = app.allowed_actions.map((entityId): DataAppActionRow => {
     const action = httpActionsByEntityId.get(entityId);

@@ -7,7 +7,6 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
    [metabase.models.interface :as mi]
-   [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -32,15 +31,8 @@
   "Throw a 400 unless, ignoring case, no two of `rows` give the same name and no other stored HttpRequestEnv has a name
   one of them gives."
   [rows]
-  (let [lower  (comp u/lower-case-en :name)
-        named  (filter :name rows)
-        counts (frequencies (map lower named))
-        stored (group-by lower (http-request.db/envs-named-ignoring-case (vec (keys counts))))]
-    (when-let [{taken :name} (u/seek (fn [row]
-                                       (or (< 1 (counts (lower row)))
-                                           (some #(not= (:id %) (:id row)) (stored (lower row)))))
-                                     named)]
-      (throw (ex-info (tru "An env value named {0} already exists." taken) {:status-code 400 :name taken})))))
+  (when-let [taken (mi/taken-name-ignoring-case rows http-request.db/envs-named-ignoring-case)]
+    (throw (ex-info (tru "An env value named {0} already exists." taken) {:status-code 400 :name taken}))))
 
 (mu/defn create-http-request-envs! :- [:sequential ::http-request.schema/env]
   "Insert the HttpRequestEnv `rows` and return them in the order of `rows`."

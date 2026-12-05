@@ -175,14 +175,18 @@
       [k (-> doc (assoc :path path) (dissoc :row))])))
 
 (defn- in-export-layout
-  "`doc`, the loaded document a tree holds of an entity of `model`, with the text the export writes of the entity as its
-  `:yaml`, and the blob id of that text as its `:blob-id`, when the `:hand-written?` of the spec of `model` holds for
-  the entity. A file written by hand in another layout than the export's, with its keys in another order or flow
-  collections, then has the same content as the export of what it loads, so that importing it isn't a change."
+  "`doc`, the loaded document a tree holds of an entity of `model`, with the text the export writes of what the entity
+  loads as its `:yaml`, and the blob id of that text as its `:blob-id`, when the `:hand-written?` of the spec of `model`
+  holds for the entity: that of the entity [[serialization/as-exported]], without the `:hand-written-ignored-keys` of
+  the spec. A file written by hand in another layout than the export's, with its keys in another order or flow
+  collections, or with a key the export leaves out, then has the same content as the export of what it loads, so that
+  importing it isn't a change."
   [model {:keys [entity] :as doc}]
-  (let [hand-written? (:hand-written? (remote-sync/spec model) (constantly false))]
+  (let [{:keys [hand-written? hand-written-ignored-keys]
+         :or   {hand-written? (constantly false)}} (remote-sync/spec model)]
     (if (hand-written? entity)
-      (let [yaml (serialization/entity-yaml entity)]
+      (let [yaml (serialization/entity-yaml
+                  (serialization/as-exported model (apply dissoc entity hand-written-ignored-keys)))]
         (assoc doc :yaml yaml :blob-id (serialization/blob-id yaml)))
       doc)))
 

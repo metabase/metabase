@@ -36,13 +36,13 @@ secret, and stop it with `stopHttpActionsTestBackend`. Each test gets a fresh on
 
 - Metabase needs `MB_HTTP_REQUEST_ALLOWED_NETWORKS=allow-all`, since the default blocks localhost. The e2e runner
   sets it (`e2e/runner/cypress-runner-backend.js`).
-- Secret `crm_api_token` = `crm-test-token`, with allowed origin `http://127.0.0.1:4600`. The origin must say
-  `http://`, since https is the default.
+- Secret `crm_api_token` = `crm-test-token`, with allowed origin `http://127.0.0.1:4600`. The origin needs its
+  scheme, so write `http://127.0.0.1:4600`.
 - Env value `crm_base_url` = `http://127.0.0.1:4600`.
 - For `sign_identity`: JWT SSO configured with the same shared secret as `JWT_SHARED_SECRET`, and
   `http://127.0.0.1:4600` in `http-request-identity-allowed-origins`.
 
-The backend listens on `127.0.0.1` only, so use that address rather than `localhost`, which can resolve to `::1`.
+By default the backend listens on `127.0.0.1` only (see `HOST`), so use that address rather than `localhost`, which can resolve to `::1`.
 
 `actions/` holds the HTTP action YAML matching these endpoints:
 

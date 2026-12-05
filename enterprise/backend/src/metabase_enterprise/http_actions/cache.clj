@@ -12,6 +12,7 @@
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.analytics-interface.core :as analytics.interface]
    [metabase.analytics.core :as analytics]
+   [metabase.driver.util :as driver.u]
    [metabase.global-system.system :as system]
    [metabase.util :as u]
    [metabase.util.json :as json])
@@ -21,7 +22,6 @@
    (com.google.common.util.concurrent ExecutionError UncheckedExecutionException)
    (java.nio.charset StandardCharsets)
    (java.time Duration Instant)
-   (java.util Base64)
    (java.util.concurrent Callable ExecutionException)))
 
 (set! *warn-on-reflection* true)
@@ -88,9 +88,8 @@
   each call: who the user is, their groups and tenant, and the app and action that call. Its payload is read without
   checking the signature, as this node has just signed it."
   [^String token]
-  (-> (.decode (Base64/getUrlDecoder) ^String (second (str/split token #"\.")))
-      (String. StandardCharsets/UTF_8)
-      json/decode
+  (-> (driver.u/jwt-claims token)
+      (update-keys u/qualified-name)
       (dissoc "jti" "iat" "exp")))
 
 ;;; --------------------------------------------------- The store ----------------------------------------------------

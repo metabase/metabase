@@ -12,20 +12,18 @@
    [metabase.actions.core :as actions]
    [metabase.analytics.core :as analytics]
    [metabase.data-apps.core :as data-apps]
+   [metabase.driver.util :as driver.u]
    [metabase.global-system.mutable-component :as mc]
    [metabase.server.middleware.security :as mw.security]
    [metabase.test :as mt]
    [metabase.test.util.thread-local :as tu.thread-local]
    [metabase.util :as u]
-   [metabase.util.json :as json]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)
    (com.google.common.cache Cache)
    (java.lang Thread$State)
-   (java.nio.charset StandardCharsets)
    (java.time Instant)
-   (java.util Base64)
    (java.util.concurrent CountDownLatch TimeUnit)))
 
 (set! *warn-on-reflection* true)
@@ -156,12 +154,6 @@
          (is (= "Acme 1" (:name (:body (call! :rasta 200 action (deal 5))))))
          (is (= 2 (count @requests))))))))
 
-(defn- token-claims
-  "The claims of the JWT `token`, read without a check."
-  [^String token]
-  (json/decode (String. (.decode (Base64/getUrlDecoder) ^String (second (str/split token #"\.")))
-                        StandardCharsets/UTF_8)))
-
 (defn- sign-identity
   "A JWT like the one the EE signer makes from `identity-request`, with a new `jti`, `iat` and `exp` on each call."
   [{:keys [user app action]}]
@@ -179,7 +171,7 @@
 (defn- echo-identity
   "An upstream that answers with the claims of the identity it got."
   [request]
-  (json-response 200 (token-claims (get-in request [:headers "x-metabase-identity"]))))
+  (json-response 200 (driver.u/jwt-claims (get-in request [:headers "x-metabase-identity"]))))
 
 (deftest identity-scoped-test
   (do-with-http-action!

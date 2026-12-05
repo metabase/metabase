@@ -6,8 +6,10 @@
    [metabase-enterprise.data-apps.models.data-app :as data-app]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu
     :refer [app-yaml export! exported-app import! resource-collection-entity-id write-app-files!]]
+   [metabase-enterprise.dependencies.test-util :as deps.test]
    [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase-enterprise.serialization.test-util :as ts]
+   [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.serialization.core :as serialization]
@@ -123,6 +125,37 @@
           (is (= [(:id group)] (mapv :id (group-access/assigned-groups updated))))
           (is (= "console.log(2)" (bundle-text updated)))
           (is (not= (:bundle_hash app) (:bundle_hash updated))))))))
+
+(defn- updated-app-ids!
+  "The ids of the DataApps whose update `thunk` publishes, once for each change."
+  [thunk]
+  (into []
+        (comp (filter (comp #{:event/data-app-update} first))
+              (mapcat (comp :changes second))
+              (map (comp :id :object)))
+        (events.tu/published-events! thunk)))
+
+(deftest import-of-unchanged-app-publishes-no-update-test
+  (mt/with-premium-features #{:data-apps}
+    (ts/with-random-dump-dir [dump-dir "data-app-unchanged-"]
+      (mt/with-temp [:model/Collection {coll-id :id}        {:namespace :data-apps}
+                     :model/DataApp    {app-id :id :as app} {:slug "sales-ops" :resource_collection_id coll-id}
+                     :model/Action     {http :entity_id}    {:type :http_action :name "requestDiscount"}]
+        (let [write! (fn [& extra]
+                       (write-app-files! dump-dir "sales-ops"
+                                         (apply app-yaml (:entity_id app) "sales-ops"
+                                                :collection (resource-collection-entity-id app) extra)
+                                         {"dist/index.js" "console.log(1)"}))]
+          (write!)
+          (import! dump-dir)
+          (testing "an import of the same files again doesn't write the app's row"
+            (is (= [] (filterv #(re-find #"(?i)^UPDATE\s+[\"`]?data_app[\"`]?\s" %)
+                               (deps.test/app-db-statements #(import! dump-dir))))))
+          (testing "an import of the same files again publishes no update of the app"
+            (is (= [] (updated-app-ids! #(import! dump-dir)))))
+          (testing "an import that changes the allowed actions publishes one"
+            (write! :allowed_actions [http])
+            (is (= [app-id] (updated-app-ids! #(import! dump-dir))))))))))
 
 (deftest import-rejects-invalid-apps-test
   (mt/with-premium-features #{:data-apps}

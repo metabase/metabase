@@ -20,6 +20,7 @@
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
    [metabase.util.throttle :as u.throttle]
+   [throttle.core :as throttle]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)
@@ -371,6 +372,33 @@
              (is (=? {:error-code "upstream-unavailable" :upstream-status 503}
                      (call! 502 {"deal_id" 5 "discount_pct" 10}))))))))))
 
+(deftest endpoint-nested-value-refused-test
+  (testing "the endpoints refuse a value that is an object, or a list holding a list or an object, by its slug, and
+           send nothing"
+    (do-with-http-action!
+     (-> list-action
+         (update-in [:http_action :parameters] conj {:slug "reason" :type "string"})
+         (assoc-in [:http_action :request :body :content :reason] "{{params.reason}}"))
+     approved
+     (fn [action requests]
+       (with-app-grant
+         (doseq [[desc params errors] [["a list item that is a list" {"ids" [1] "tags" ["a" ["b"]]}
+                                        {:tags "Item 2: This value must be a string."}]
+                                       ["a list item that is an object" {"ids" [1] "tags" ["a" {"b" 1}]}
+                                        {:tags "Item 2: This value must be a string."}]
+                                       ["a scalar that is an object" {"ids" [1] "reason" {"k" 1}}
+                                        {:reason "This value must be a string."}]]]
+           (testing desc
+             (doseq [[endpoint user path body] [["POST /api/action/:id/execute" :rasta (execute-path action)
+                                                 {:parameters params}]
+                                                ["POST /api/ee/http-action/test" :crowberto "ee/http-action/test"
+                                                 {:action_id (:id action) :parameters params}]]]
+               (testing endpoint
+                 (let [response (mt/user-http-request user :post 400 path body)]
+                   (is (= "invalid-parameters" (:error-code response)))
+                   (is (= errors (:errors response)))))))))
+       (is (empty? @requests))))))
+
 (deftest ring-shaped-result-test
   (testing "result fields named like a Ring response are the 200's body, not the response"
     (let [action (assoc-in (request-discount) [:http_action :response :result]
@@ -498,6 +526,25 @@
                (is (= 2 (count @requests)))
                (testing "per user: another user isn't refused"
                  (call! :lucky 200 action))))))))))
+
+(deftest retry-after-at-least-one-test
+  (doseq [[tier handle] [["per call" (http-actions.api/http-action-throttle-handle)]
+                         ["upstream budget" (http-actions.impl/upstream-budget-handle)]]]
+    (testing (str tier ": in the last half second of its wait, the 429 still says to wait at least 1 s")
+      (do-with-http-action!
+       (request-discount) approved
+       (fn [action requests]
+         (mc/with-bindings* {handle (user-throttle 1)}
+           (fn []
+             (let [start (u.throttle/now-ms)]
+               (with-redefs [throttle/now-ms (constantly start)]
+                 (call! :rasta 200 action))
+               ;; 0.3 s before the first wait, throttle.core's 15 s, ends
+               (with-redefs [throttle/now-ms (constantly (+ start 14700))]
+                 (let [{:keys [body headers]} (call! :rasta 429 action)]
+                   (is (<= 1 (parse-long (get headers "Retry-After"))))
+                   (is (not (re-find #" 0 seconds" (:message body))))))
+               (is (= 1 (count @requests)))))))))))
 
 (deftest secret-origin-refusal-uncharged-test
   (testing "a call refused because a secret isn't bound to its origin spends no upstream budget"

@@ -30,11 +30,11 @@
   (ex-info message {:status-code 400 :error-code "not-configured"}))
 
 (defn- no-jwt-message []
-  (tru "Sending the user''s identity requires JWT authentication, which this instance doesn''t have."))
+  (tru "Sending the user''s identity requires JWT SSO, which isn''t available on your plan."))
 
 (defn- shared-secret-error []
   (when (str/blank? (sso-settings/jwt-shared-secret))
-    (tru "Sending the user''s identity requires the JWT shared secret, which isn''t set.")))
+    (tru "Sending the user''s identity requires the JWT SSO secret, which isn''t set.")))
 
 (defn- check-origin
   "Throws a 400 `not-configured` unless `request-origin` is among `http-request-identity-allowed-origins`."
@@ -116,5 +116,4 @@
           (remove nil?)
           [(shared-secret-error)
            (when (empty? (http-request.settings/http-request-identity-allowed-origins))
-             (tru "No origin is allowed to receive the user''s identity: add one to {0}."
-                  "http-request-identity-allowed-origins"))])))
+             (tru "No origin is allowed to receive the user''s identity: add one to Origins that receive the identity, on the Secrets tab."))])))

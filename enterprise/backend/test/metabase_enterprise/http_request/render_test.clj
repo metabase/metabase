@@ -304,6 +304,16 @@
     (testing [url query]
       (is (= expected (:url (render {:method "POST" :url url :query query} {"q" "a b"})))))))
 
+(deftest ^:parallel fragment-does-not-swallow-query-test
+  (testing "the query entries go before a fragment, which the client doesn't send, so the upstream gets them"
+    (doseq [[url expected raw-query] [["https://h.example/x#frag"     "https://h.example/x?a=1#frag"     "a=1"]
+                                      ["https://h.example/x?v=2#frag" "https://h.example/x?v=2&a=1#frag" "v=2&a=1"]
+                                      ["https://h.example/x#frag?b=2" "https://h.example/x?a=1#frag?b=2" "a=1"]]]
+      (testing url
+        (let [rendered (:url (render {:method "GET" :url url :query {"a" "{{params.v}}"}} {"v" "1"}))]
+          (is (= expected rendered))
+          (is (= raw-query (.getRawQuery (URI. ^String rendered)))))))))
+
 (deftest ^:parallel list-values-test
   (let [rendered (render {:method  "POST"
                           :url     "https://h/g/{{user.groups}}"
@@ -482,7 +492,11 @@
         (is (= refused? (contains? (render/request-template-errors {:method "POST" :url url}) [:url])))
         (when refused?
           (is (= "invalid-parameters"
-                 (error-code {:method "POST" :url url} {"h" "h" "a" "a"}))))))))
+                 (error-code {:method "POST" :url url} {"h" "h" "a" "a"})))))))
+  (testing "a placeholder in the host is refused at save and at render, as Data Studio names the values it may hold"
+    (let [message "The scheme and host of the URL must be literal or come from variables."]
+      (is (= {[:url] message} (render/request-template-errors {:method "POST" :url "https://{{params.h}}/x"})))
+      (is (= message (ex-message (render-error {:method "GET" :url "https://{{params.h}}/x"} {"h" "h"})))))))
 
 (defn- text-body
   "The text body that the template `content` renders to with `params`."

@@ -192,7 +192,7 @@
       (tru "A {0} request writes, so it can''t cache its result." method)
 
       (and (= "graphql" (some-> (:type body) u/qualified-name)) (http-request/graphql-writes? (:query body)))
-      (tru "A GraphQL mutation or subscription can''t cache its result. Rename anything else named so."))))
+      (tru "This query has the word mutation or subscription outside braces, so it counts as a write, which can''t cache its result. If it only reads, rename the operation, variable, fragment or type with that name."))))
 
 (defn- http-action-errors
   "The errors of `definition`, an `http_action` definition that its schema accepts, by the key of their path, `path`
@@ -415,7 +415,7 @@
    (binding-errors :secrets (:secrets provider) (stringify-keys secrets)
                    #(tru "The provider has no secret slot {0}." %))
    (binding-errors :env (:env provider) (stringify-keys env)
-                   #(tru "The provider has no env slot {0}." %))
+                   #(tru "The provider has no variable slot {0}." %))
    (some->> (cache-override-error (get-in template [:response :cache]) cache)
             (hash-map :http_action_provider.cache))))
 
@@ -473,19 +473,34 @@
     (assoc definition :response response)
     definition))
 
+(defn- definition-key
+  "The column that holds the definition of the HTTP `action`."
+  [action]
+  (if (= :http_action (keyword (:type action))) :http_action :http_action_provider))
+
+(defn- missing-definition-message [action]
+  (tru "An action of type {0} needs its {1}." (name (:type action)) (name (definition-key action))))
+
 (defn- resolution
-  "What the HTTP action `action` resolves to: `{:definition :env-defaults}`, as [[resolve-template]] says, for an
-  `http_action` its own definition and no defaults; `{:invalid-definition errors}`, by the key of their path, for an
-  `http_action` whose definition [[validate!]] would refuse, which an import without the data apps feature stores
-  unchecked; `{:unknown-template template-ref}` for a template action whose template is unknown; or
+  "What the HTTP action `action` resolves to: `{:missing-definition message}` for one whose row holds no definition,
+  which only a write past the write functions leaves; `{:definition :env-defaults}`, as [[resolve-template]] says,
+  for an `http_action` its own definition and no defaults; `{:invalid-definition errors}`, by the key of their path,
+  for an `http_action` whose definition [[validate!]] would refuse, which an import without the data apps feature
+  stores unchecked; `{:unknown-template template-ref}` for a template action whose template is unknown; or
   `{:errors errors}`, by the key of their path, for one whose definition doesn't narrow its template or doesn't resolve
   to a definition an `http_action` may have. The definition's response has the defaults of its body, as
   [[http-request/effective-response]] says."
   [{definition :http_action_provider :as action}]
-  (if (= :http_action (keyword (:type action)))
+  (cond
+    (nil? (get action (definition-key action)))
+    {:missing-definition (missing-definition-message action)}
+
+    (= :http_action (keyword (:type action)))
     (if-let [errors (not-empty (definition-errors [:http_action] (:http_action action)))]
       {:invalid-definition errors}
       {:definition (with-response-defaults (:http_action action)) :env-defaults {}})
+
+    :else
     (let [template-ref (:template definition)
           template     (when (string? template-ref) (providers/template template-ref))]
       (if-not template
@@ -515,7 +530,7 @@
   is false."
   [action import?]
   (let [action-type (keyword (:type action))
-        own-key     (if (= :http_action action-type) :http_action :http_action_provider)
+        own-key     (definition-key action)
         other-key   (if (= :http_action own-key) :http_action_provider :http_action)
         definition  (get action own-key)]
     (merge
@@ -525,7 +540,7 @@
        {other-key (tru "An action of type {0} has no {1}." (name action-type) (name other-key))})
      (cond
        (nil? definition)
-       {own-key (tru "An action of type {0} needs its {1}." (name action-type) (name own-key))}
+       {own-key (missing-definition-message action)}
 
        (= :http_action own-key)
        (definition-errors [:http_action] definition)
@@ -594,7 +609,7 @@
                 (when-let [twice (repeated secret-slots)]
                   {:secrets (tru "Each secret slot needs its own name: {0}." twice)})
                 (when-let [twice (repeated env-slots)]
-                  {:env (tru "Each env slot needs its own name: {0}." twice)})
+                  {:env (tru "Each variable slot needs its own name: {0}." twice)})
                 (when-let [twice (repeated (map :id templates))]
                   {:templates (tru "Each template needs its own id: {0}." twice)})
                 (map-indexed (fn [i {:keys [parameters request response config]}]
@@ -717,12 +732,15 @@
     (throw (not-allowed))))
 
 (defn- resolve!
-  "The [[resolution]] of the HTTP `action`, `{:definition :env-defaults}`. Throws a 400 `not-configured` for an
-  `http_action` whose definition is invalid, which an import without the data apps feature stores unchecked, and for a
-  template action whose template is unknown or doesn't resolve."
+  "The [[resolution]] of the HTTP `action`, `{:definition :env-defaults}`. Throws a 400 `not-configured` for an action
+  whose row holds no definition, for an `http_action` whose definition is invalid, which an import without the data
+  apps feature stores unchecked, and for a template action whose template is unknown or doesn't resolve."
   [action]
-  (let [{:keys [invalid-definition unknown-template errors] :as resolved} (resolution action)]
+  (let [{:keys [missing-definition invalid-definition unknown-template errors] :as resolved} (resolution action)]
     (cond
+      missing-definition
+      (throw (ex-info missing-definition {:status-code 400 :error-code "not-configured"}))
+
       invalid-definition
       (throw (ex-info (invalid-definition-message invalid-definition) {:status-code 400 :error-code "not-configured"}))
 
@@ -738,8 +756,8 @@
 (defn resolve-definition
   "The effective `http_action` definition of the HTTP `action`, which running it, testing it and a data app's schema
   read: an `http_action`'s own, or the one a template action's template resolves to, its response with the defaults of
-  its body. Throws a 400 `not-configured` for a template action whose template is unknown or doesn't resolve to a valid
-  definition."
+  its body. Throws a 400 `not-configured` for an action whose row holds no definition, and for a template action whose
+  template is unknown or doesn't resolve to a valid definition."
   [action]
   (:definition (resolve! action)))
 
@@ -1063,8 +1081,11 @@
   "The status of an HTTP action whose [[resolution]] is `resolved`, as [[status]] says, `set-names` being those of the
   names it uses that are set, as [[http-request/set-names]] answers, and `identity-errors` a delay of
   [[http-request/identity-setup-errors]]."
-  [{:keys [definition env-defaults errors invalid-definition] :as resolved} set-names identity-errors]
+  [{:keys [definition env-defaults errors invalid-definition missing-definition] :as resolved} set-names identity-errors]
   (cond
+    missing-definition
+    {:status :broken :reasons [missing-definition]}
+
     invalid-definition
     {:status :broken :reasons [(invalid-definition-message invalid-definition)]}
 
@@ -1101,9 +1122,9 @@
 (mu/defn status :- ::actions.schema/http-action.status
   "Whether the HTTP `action` can run on this instance, `{:status :reasons}`:
 
-  - `:broken` when it is a template action whose template is unknown, as one written by a newer Metabase, or that
-    doesn't resolve to a valid definition, or an `http_action` whose definition [[validate!]] would refuse, as one that
-    an import without the data apps feature stored unchecked
+  - `:broken` when its row holds no definition, when it is a template action whose template is unknown, as one
+    written by a newer Metabase, or that doesn't resolve to a valid definition, or when it is an `http_action` whose
+    definition [[validate!]] would refuse, as one that an import without the data apps feature stored unchecked
   - `:needs-setup` when a secret or env value its definition names isn't set, an env slot with a default counting as
     set, or when it signs the user's identity and [[http-request/identity-setup-errors]] says what keeps the instance
     from it

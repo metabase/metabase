@@ -46,15 +46,8 @@
   "Throw a 400 unless, ignoring case, no two of `rows` give the same name and no other stored HttpRequestSecret has a
   name one of them gives."
   [rows]
-  (let [lower  (comp u/lower-case-en :name)
-        named  (filter :name rows)
-        counts (frequencies (map lower named))
-        stored (group-by lower (http-request.db/secrets-named-ignoring-case (vec (keys counts))))]
-    (when-let [{taken :name} (u/seek (fn [row]
-                                       (or (< 1 (counts (lower row)))
-                                           (some #(not= (:id %) (:id row)) (stored (lower row)))))
-                                     named)]
-      (throw (ex-info (tru "A secret named {0} already exists." taken) {:status-code 400 :name taken})))))
+  (when-let [taken (mi/taken-name-ignoring-case rows http-request.db/secrets-named-ignoring-case)]
+    (throw (ex-info (tru "A secret named {0} already exists." taken) {:status-code 400 :name taken}))))
 
 (defn- check-allowed-hosts-changes
   "Throw a 400 unless each of `updates` that changes the allowed hosts of a secret of `id->stored` gives its value too,

@@ -682,6 +682,8 @@
   (let [actions-by-id
         (when-let [action-ids (seq (keep :action_id dashcards))]
           (as-> (remove actions.http-action/http-type? (select-actions-for-ids action-ids)) actions
+            ;; the state of an HTTP action's result cache, which a dashcard's action never has
+            (map #(dissoc % :cache_invalidated_at) actions)
             (map-assoc-database-enable-actions actions)
             (t2/hydrate actions :can_write)
             (m/index-by :id actions)))]
@@ -828,16 +830,9 @@
   "Throw a 400 unless, ignoring case, no two of the HTTP `actions` have the same name and no other stored HTTP action
   has the name of one of them."
   [actions]
-  (when (seq actions)
-    (let [lower  (comp u/lower-case-en :name)
-          counts (frequencies (map lower actions))
-          stored (group-by lower (actions.db/http-actions-named-ignoring-case (vec (keys counts))))]
-      (when-let [{taken :name} (u/seek (fn [action]
-                                         (or (< 1 (counts (lower action)))
-                                             (some #(not= (:id %) (:id action)) (stored (lower action)))))
-                                       actions)]
-        (let [msg (tru "An HTTP action named {0} already exists." taken)]
-          (throw (ex-info msg {:status-code 400 :errors {:name msg}})))))))
+  (when-let [taken (mi/taken-name-ignoring-case actions actions.db/http-actions-named-ignoring-case)]
+    (let [msg (tru "An HTTP action named {0} already exists." taken)]
+      (throw (ex-info msg {:status-code 400 :errors {:name msg}})))))
 
 (defn- check-action-creates
   "Throw unless every one of `rows`, new Actions with the model `cards` and `collections` they read, written by
@@ -1198,10 +1193,12 @@
 
 (defmethod remote-sync/spec :model/Action
   [_model]
-  {:synced-items         actions.db/synced-action-items
-   :synced-filter-clause actions.db/synced-actions-clause
+  {:synced-items              actions.db/synced-action-items
+   :synced-filter-clause      actions.db/synced-actions-clause
    ;; HTTP action files are written by hand in the synced repository, which is how an agent makes one
-   :hand-written?        actions.http-action/http-type?})
+   :hand-written?             actions.http-action/http-type?
+   ;; kept in step with [[actions.serialization/creator-transform]], which imports no creator of an HTTP action
+   :hand-written-ignored-keys #{:creator_id}})
 
 (defmethod search/spec :model/Action
   [_model]

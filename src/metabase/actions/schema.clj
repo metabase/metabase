@@ -59,13 +59,16 @@
 (def ^:private execute-parameter-values-message
   (deferred-tru "value must map parameter ids to scalar values."))
 
-(def ^:private execute-parameter-value
-  "A parameter value on an execute request. [[::lib.schema.parameter/parameter.value]] would do, but its normalizer
-  turns a collection into `nil` while the request is decoded, and the action would then run with the parameter missing
-  instead of the request being rejected."
-  [:or
-   [:ref ::lib.schema.parameter/parameter.value.scalar]
-   [:sequential [:ref ::lib.schema.parameter/parameter.value.scalar]]])
+;; Any JSON value, kept as it arrived: decoding drops the map entry of a value that the schema refuses, and the action
+;; would then run with the parameter missing instead of the request being refused. `execute-action!` refuses a value
+;; that is neither a scalar nor a list of scalars by its parameter, and an HTTP action checks each value against its
+;; parameter's type. The JSON schema says what runs.
+(mr/def ::execute-parameter-value
+  "A parameter value on an execute request: a string, a number, a boolean, null or a list of them."
+  (let [scalar {:anyOf [{:type "string"} {:type "number"} {:type "boolean"} {:type "null"}]}]
+    [:maybe
+     {:json-schema {:anyOf (conj (:anyOf scalar) {:type "array" :items scalar})}}
+     [:ref ::lib.schema.common/open-json]]))
 
 (mr/def ::execute-parameter-values
   "Parameter values for executing an action, keyed by the action's parameter names -- string-keyed, like every map whose
@@ -73,7 +76,7 @@
   (parameter-values-schema
    {:decoded-key-schema :string
     :key-schema         :string
-    :value-schema       execute-parameter-value
+    :value-schema       [:ref ::execute-parameter-value]
     :message            execute-parameter-values-message
     :decode             (fn [m] (cond-> m (map? m) (update-keys name)))}))
 
@@ -81,7 +84,7 @@
   (parameter-values-schema
    {:decoded-key-schema :string
     :key-schema         [:ref ::lib.schema.parameter/id]
-    :value-schema       execute-parameter-value
+    :value-schema       [:ref ::execute-parameter-value]
     :message            execute-parameter-values-message}))
 
 (def http-types
@@ -104,9 +107,9 @@
 
 (mr/def ::http-action.status
   "Whether an HTTP action can run on this instance, and why not: `ok`; `needs-setup` when a secret or env value it uses
-  isn't set, or it sends the user's identity and the instance can't sign it; `broken` when its template is unknown or
-  doesn't resolve to a valid definition, or when its definition was stored unchecked, by an import without the data
-  apps feature, and doesn't pass the checks."
+  isn't set, or it sends the user's identity and the instance can't sign it; `broken` when it has no definition, its
+  template is unknown or doesn't resolve to a valid definition, or its definition was stored unchecked, by an import
+  without the data apps feature, and doesn't pass the checks."
   [:map {:closed true}
    [:status  [:enum {:decode/normalize keyword} :ok :needs-setup :broken]]
    [:reasons [:sequential :string]]])

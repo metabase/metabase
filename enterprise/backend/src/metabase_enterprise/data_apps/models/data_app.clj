@@ -347,22 +347,21 @@
    (update-data-apps! updates nil))
   ([updates :- [:sequential ::data-apps.schema/data-app.update]
     opts    :- :metabase.events.schema/write-opts]
-   (app-db/update-batched! :model/DataApp updates
-                           {:before-update (fn [updates id->stored]
-                                             (check-data-app-updates updates id->stored)
-                                             (cond-> updates
-                                               (= :import (:writer opts)) (without-held-bundles id->stored)))
-                            :reread?       true
-                            :after-update  (fn [updates id->stored id->updated]
-                                             (let [event   (events/update-event id->stored updates {:objects id->updated})
-                                                   changed (into #{} (map (comp :id :object)) (:changes event))
-                                                   ;; An import changes the allowed actions as children and then
-                                                   ;; updates the app with no columns, which update-event leaves out.
-                                                   touched (when (= :import (:writer opts))
-                                                             (:changes (events/touch-event
-                                                                        (vec (vals (apply dissoc id->updated changed))) opts)))]
+   ;; An import changes the allowed actions as children and then updates the app with its id alone, which update-event
+   ;; leaves out. A row whose bundle the app already holds also ends up with its id alone, but changed nothing.
+   (let [children-changed (when (= :import (:writer opts))
+                            (into [] (comp (filter #(= [:id] (keys %))) (map :id)) updates))]
+     (app-db/update-batched! :model/DataApp updates
+                             {:before-update (fn [updates id->stored]
+                                               (check-data-app-updates updates id->stored)
+                                               (cond-> updates
+                                                 (= :import (:writer opts)) (without-held-bundles id->stored)))
+                              :reread?       true
+                              :after-update  (fn [updates id->stored id->updated]
                                                (events/publish-event! :event/data-app-update
-                                                                      (update event :changes into touched))))})))
+                                                                      (events/update-and-touch-event
+                                                                       id->stored updates children-changed
+                                                                       (assoc opts :objects id->updated))))}))))
 
 (defn- check-allowed-actions
   "Throw a 400 unless each of `entity-ids`, those an app's list of allowed actions gains, satisfies these rules:
@@ -424,10 +423,14 @@
 (defmethod app-db-copy/spec :model/DataApp [_model]
   {:skip? true})
 
-(defn- default-versions
-  "The load `items` of data apps, each with version 1 when its file declares none."
+(defn- with-file-defaults
+  "The load `items` of data apps, each with version 1 when its file declares none, and with no allowed hosts, `[]`, when
+  it names none, as a read of an app gives them, so that the import of an unchanged file finds nothing to update."
   [items]
-  (mapv #(update-in % [:row :version] (fnil identity 1)) items))
+  (mapv #(-> %
+             (update-in [:row :version] (fnil identity 1))
+             (update-in [:row :allowed_hosts] (fnil identity [])))
+        items))
 
 (defmethod serialization/spec :model/DataApp [_]
   {:schema              ::data-apps.schema/external-data-app
@@ -443,7 +446,7 @@
    :children            {:allowed_actions {:model       :model/DataAppAllowedAction
                                            :value       :action_entity_id
                                            :omit-empty? true}}
-   :before-load         default-versions
+   :before-load         with-file-defaults
    :insert!             create-data-apps!
    :update!             #(do (update-data-apps! % {:writer :import}) %)
    :delete!             delete-data-apps!
