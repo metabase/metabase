@@ -46,12 +46,24 @@
     (ast/create "Subquery" {"this"  self-union
                             "alias" (ast/create "TableAlias" {"this" table-alias})})))
 
+(def ^:private comment-form-text
+  "How a refusal names each comment form of [[statements/ambiguous-comment]]. Port of `_COMMENT_FORM_TEXT`."
+  {"nested-comment"       "a comment inside another comment"
+   "lone-carriage-return" "a carriage return with no line feed after it"
+   "executable-comment"   "an executable comment (`/*!`)"
+   "bare-dash-comment"    "a `--` with no space after it"})
+
 (defn- parse-one-nonempty
   "[[ast/parse-one]] of `sql` with its empty statements dropped (stray semicolons, and the comments the parser
   attaches to a semicolon): the one statement, or a Block of the statements when several are left. Throws an
-  [[ast/python-error]] named `ParseError`, an `ExceptionInfo` and not the parser's `ParseError` class, when none is
-  left. Port of `_parse_one_nonempty`."
+  [[ast/python-error]] named `ValueError` when `sql` holds a comment form that sqlglot and the database read
+  differently ([[statements/ambiguous-comment]]), since the statement would then not be the SQL the database runs,
+  and one named `ParseError`, an `ExceptionInfo` and not the parser's `ParseError` class, when no statement is left.
+  Port of `_parse_one_nonempty`."
   [sql dialect]
+  (when-let [form (statements/ambiguous-comment dialect sql)]
+    (throw (ast/python-error "ValueError" (str "The query holds " (get comment-form-text form form) ", which the "
+                                               "database and Metabase's SQL parser read differently"))))
   (let [stmts (ast/nonempty-statements (ast/parse sql dialect))]
     (case (count stmts)
       0 (throw (ast/python-error "ParseError" (str "No expression was parsed from '" sql "'")))
@@ -101,10 +113,12 @@
 ;;; ------------------------------------------------ add-insert-clause ------------------------------------------------
 
 (defn add-insert-clause
-  "`sql`, a query, as `INSERT INTO table-name <query>`. Any WITH clause of the query goes before INSERT INTO.
-  Port of `add_insert_clause`."
+  "`sql`, a query, as `INSERT INTO table-name <query>`. Any WITH clause of the query goes before INSERT INTO. Empty
+  statements around the query are skipped: stray semicolons (`;WITH ...`), and the comments the parser attaches to a
+  semicolon, which are dropped, such as a comment after the final semicolon (`SELECT ...; -- done`) or before a
+  leading semicolon. SQL with more than one non-empty statement is an error. Port of `add_insert_clause`."
   [dialect sql table-name]
-  (let [stmt (ast/parse-one sql dialect)]
+  (let [stmt (parse-one-nonempty sql dialect)]
     (when-not (instance? Expressions$Query stmt)
       (throw (ast/python-error "ValueError" "SQL must be a SELECT statement")))
     (ast/sql (ast/create "Insert" {"this" (ast/to-table table-name) "expression" stmt}) dialect)))

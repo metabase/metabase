@@ -383,10 +383,26 @@ def _wrap_base_table(table):
     )
     return self_union.subquery(alias=alias)
 
+_COMMENT_FORM_TEXT = {
+    "nested-comment": "a comment inside another comment",
+    "lone-carriage-return": "a carriage return with no line feed after it",
+    "executable-comment": "an executable comment (`/*!`)",
+    "bare-dash-comment": "a `--` with no space after it",
+}
+
+
 def _parse_one_nonempty(sql, dialect):
     """`sqlglot.parse_one` of `sql` with its empty statements dropped (stray semicolons, and the comments the parser
     attaches to a semicolon): the one statement, or a Block of the statements when several are left. Raises
-    `ParseError` when none is left."""
+    `ValueError` when `sql` holds a comment form that sqlglot and the database read differently
+    (`ambiguous_comment`), since the statement would then not be the SQL the database runs, and `ParseError` when no
+    statement is left."""
+    form = _ambiguous_comment_form(sql, dialect)
+    if form is not None:
+        raise ValueError(
+            f"The query holds {_COMMENT_FORM_TEXT.get(form, form)}, which the database and Metabase's SQL parser read "
+            "differently"
+        )
     stmts = _nonempty_statements(sqlglot.parse(sql, read=dialect))
     if not stmts:
         raise ParseError(f"No expression was parsed from '{sql}'")
@@ -481,6 +497,9 @@ def add_insert_clause(sql: str, table_name: str, dialect: str = None) -> str:
     Make an INSERT INTO statement that inserts the result of a SELECT statement into a table.
 
     If the SELECT has a WITH clause, the WITH clause goes before INSERT INTO, as SQL Server requires.
+    Empty statements around the SELECT are skipped: stray semicolons (`;WITH ...`), and the comments the parser
+    attaches to a semicolon, which are dropped, such as a comment after the final semicolon (`SELECT ...; -- done`) or
+    before a leading semicolon. SQL with more than one non-empty statement is an error.
 
     :param sql: The SELECT SQL query string
     :param table_name: The target table name (already formatted/quoted)
@@ -491,7 +510,7 @@ def add_insert_clause(sql: str, table_name: str, dialect: str = None) -> str:
         add_insert_clause("WITH c AS (SELECT 1 AS x) SELECT x FROM c", '"T"', "tsql")
         => 'WITH c AS (SELECT 1 AS x) INSERT INTO [T] SELECT x FROM c'
     """
-    ast = sqlglot.parse_one(sql, read=dialect)
+    ast = _parse_one_nonempty(sql, dialect)
 
     if not isinstance(ast, exp.Query):
         raise ValueError("SQL must be a SELECT statement")
@@ -2476,15 +2495,20 @@ def _nested_comment(sql: str, dialect: str) -> bool:
     return _NESTED_COMMENT.search(sql) is not None and _outside(_NESTED_COMMENT, sql, _quoted_spans(sql, dialect))
 
 
-def ambiguous_comment(sql: str, dialect: str = None) -> str:
+def _ambiguous_comment_form(sql: str, dialect: str = None):
     """The name of a comment form in `sql`, outside its string literals and quoted names, that sqlglot and some
-    database read differently, or null, as JSON. The forms are those of `_ambiguous_comment` for `dialect`, and in
-    every dialect "nested-comment": a `/* ... */` comment that holds a `/*` (`_nested_comment`). Some databases nest
+    database read differently, else None. The forms are those of `_ambiguous_comment` for `dialect`, and in every
+    dialect "nested-comment": a `/* ... */` comment that holds a `/*` (`_nested_comment`). Some databases nest
     comments, and sqlglot does not end every such comment where they do."""
     form = _ambiguous_comment(sql, dialect)
     if form is None and _nested_comment(sql, dialect):
         form = "nested-comment"
-    return json.dumps(form)
+    return form
+
+
+def ambiguous_comment(sql: str, dialect: str = None) -> str:
+    """`_ambiguous_comment_form` of `sql`, as JSON."""
+    return json.dumps(_ambiguous_comment_form(sql, dialect))
 
 
 def unparsed_commands(sql: str, dialect: str = None) -> str:
