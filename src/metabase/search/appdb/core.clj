@@ -26,8 +26,7 @@
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [methodical.core :as methodical]
-   [toucan2.core :as t2]
-   [toucan2.realize :as t2.realize])
+   [toucan2.core :as t2])
   (:import
    (java.time OffsetDateTime)))
 
@@ -85,9 +84,7 @@
                       percentiles (view-count-percentiles search.config/view-count-scaling-percentile)
                       scorers     (search.scoring/scorers search-ctx percentiles)]
                   (->> (search.instrumentation/with-stage search-ctx :query
-                         #(into []
-                                (comp (take search.config/*db-max-results*) (map t2.realize/realize))
-                                (search.db/scored-search-rows table search-ctx search-string scorers)))
+                         #(search.db/scored-search-rows table search-ctx search-string scorers))
                        (map (partial rehydrate weights (keys scorers))))))]
     ;; A missing index must not abort the caller's PostgreSQL transaction before the retry.
     (if (and (= :postgres (mdb/db-type)) (mdb/in-transaction?))
