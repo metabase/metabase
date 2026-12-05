@@ -2,12 +2,10 @@
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.middleware.fetch-source-query-test]}}}}}}
   (:require
    [clojure.test :refer :all]
-   [medley.core :as m]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.macros :as lib.tu.macros]
@@ -38,21 +36,10 @@
    :type     :query
    :query    query})
 
-(defn- remove-irrelevant-keys [col]
-  (as-> col col
-    (dissoc col :field_ref :source)
-    (m/filter-keys simple-keyword? col)))
-
-(defn- expected-stage-metadata
-  "Expected `:lib/stage-metadata` of a stage that returns `cols`, legacy results metadata such as
-  [[qp.preprocess/query->expected-cols]] returns."
-  [cols]
-  {:columns (mapv #(lib/normalize ::lib.schema.metadata/column (remove-irrelevant-keys %)) cols)})
-
-(defn- venues-stage-metadata
-  "Expected `:lib/stage-metadata` of a stage that returns the columns of the Venues Table."
-  []
-  (expected-stage-metadata (qp.preprocess/query->expected-cols (lib.tu.macros/mbql-query venues))))
+(def ^:private no-stage-metadata
+  "For `=?`: the stage of an MBQL Card carries none of the Card's saved metadata (see
+  [[saved-metadata-only-on-native-card-stages-test]])."
+  (symbol "nil #_\"key is not present.\""))
 
 (defn- mock-metadata-provider []
   (qp.test-util/metadata-provider-with-cards-with-metadata-for-queries
@@ -65,7 +52,7 @@
     (qp.store/with-metadata-provider (mock-metadata-provider)
       (is (=? {:database          (meta/id)
                :stages            [{:source-table       (meta/id :venues)
-                                    :lib/stage-metadata (venues-stage-metadata)}
+                                    :lib/stage-metadata no-stage-metadata}
                                    {:lib/type :mbql.stage/mbql}]
                :info              {:card-id 1}
                :qp/source-card-id 1}
@@ -79,7 +66,7 @@
       (testing "with aggregations/breakouts"
         (is (=? {:database          (meta/id)
                  :stages            [{:source-table       (meta/id :venues)
-                                      :lib/stage-metadata (venues-stage-metadata)}
+                                      :lib/stage-metadata no-stage-metadata}
                                      {:aggregation [[:count {}]]
                                       :breakout    [[:field {:base-type :type/Integer} "price"]]}]
                  :info              {:card-id 1}
@@ -96,9 +83,7 @@
       (testing "with filters"
         (is (=? {:database          (meta/id)
                  :stages            [{:source-table       (meta/id :checkins)
-                                      :lib/stage-metadata (expected-stage-metadata
-                                                           (qp.preprocess/query->expected-cols
-                                                            (lib.tu.macros/mbql-query checkins)))}
+                                      :lib/stage-metadata no-stage-metadata}
                                      {:filters [[:between {}
                                                  [:field {:base-type :type/Date} "date"]
                                                  "2015-01-01"
@@ -167,9 +152,9 @@
       (is (=? {:database          (meta/id)
                :stages            [{:source-table       (meta/id :venues)
                                     :limit              100
-                                    :lib/stage-metadata (venues-stage-metadata)}
+                                    :lib/stage-metadata no-stage-metadata}
                                    {:limit              50
-                                    :lib/stage-metadata (venues-stage-metadata)}
+                                    :lib/stage-metadata no-stage-metadata}
                                    {:limit 25}]
                :info              {:card-id 2}
                :qp/source-card-id 2}
@@ -236,7 +221,7 @@
                  :stages   [{:source-table $$venues
                              :joins        [{:stages     [{:source-table       $$categories
                                                            :limit              100
-                                                           :lib/stage-metadata (expected-stage-metadata joins-metadata)}
+                                                           :lib/stage-metadata no-stage-metadata}
                                                           {:lib/type :mbql.stage/mbql}]
                                              :alias      "c"
                                              :conditions [[:= {}
@@ -256,7 +241,7 @@
                  :stages   [{:source-table $$venues
                              :joins        [{:stages     [{:source-table       $$categories
                                                            :limit              100
-                                                           :lib/stage-metadata (expected-stage-metadata joins-metadata)}
+                                                           :lib/stage-metadata no-stage-metadata}
                                                           {:lib/type :mbql.stage/mbql}]
                                              :alias      "c"
                                              :conditions [[:= {}
@@ -276,7 +261,7 @@
                  :stages   [{:source-table $$venues
                              :joins        [{:stages     [{:source-table       $$categories
                                                            :limit              100
-                                                           :lib/stage-metadata (expected-stage-metadata joins-metadata)}
+                                                           :lib/stage-metadata no-stage-metadata}
                                                           {:lib/type :mbql.stage/mbql}]
                                              :alias      "c"
                                              :conditions [[:= {}
@@ -312,9 +297,9 @@
                                                            [:field {:join-alias "c"} %categories.id]]]
                                              :stages     [{:source-table       $$categories
                                                            :limit              100
-                                                           :lib/stage-metadata (expected-stage-metadata joins-metadata)}
+                                                           :lib/stage-metadata no-stage-metadata}
                                                           {:limit              200
-                                                           :lib/stage-metadata {:columns [{} {}]}}
+                                                           :lib/stage-metadata no-stage-metadata}
                                                           {:lib/type :mbql.stage/mbql}]}]}]})
               (resolve-source-cards
                (lib.tu.macros/mbql-query venues
@@ -384,7 +369,7 @@
                          :info {:card-id Integer/MAX_VALUE})]
         (is (=? {:database          (meta/id)
                  :stages            [{:source-table       (meta/id :venues)
-                                      :lib/stage-metadata (venues-stage-metadata)}
+                                      :lib/stage-metadata no-stage-metadata}
                                      {:lib/type :mbql.stage/mbql}]
                  :info              {:card-id Integer/MAX_VALUE}
                  :qp/source-card-id 1}
@@ -450,3 +435,26 @@
     (let [query (lib/query meta/metadata-provider (meta/table-metadata :venues))]
       (is (= query
              (resolve-source-cards (assoc query :qp/source-card-id 1)))))))
+
+(deftest ^:parallel saved-metadata-only-on-native-card-stages-test
+  (testing "A Card's saved result metadata is attached to its last stage only when that stage is native: it is the only
+            description of a native stage's columns, while an MBQL stage's columns come from its query, which the
+            saved metadata need not match"
+    (let [mbql-query (lib/query meta/metadata-provider (meta/table-metadata :venues))
+          columns    (lib/returned-columns mbql-query)
+          mp         (lib.tu/mock-metadata-provider
+                      meta/metadata-provider
+                      {:cards [{:id 1, :dataset-query mbql-query, :result-metadata columns}
+                               {:id              2
+                                :dataset-query   (lib/native-query meta/metadata-provider "SELECT * FROM venues")
+                                :result-metadata columns}]})]
+      (qp.store/with-metadata-provider mp
+        (let [stage-metadata (fn [card-id]
+                               (-> (lib/query mp (lib.metadata/card mp card-id))
+                                   fetch-source-query/resolve-source-cards
+                                   :stages
+                                   first
+                                   :lib/stage-metadata))]
+          (testing "positive control: the native Card has saved metadata, and its stage gets it"
+            (is (seq (:columns (stage-metadata 2)))))
+          (is (nil? (stage-metadata 1))))))))
