@@ -874,23 +874,22 @@
 ;; being described twice instead of using the alias.
 ;; Therefore, force the alias, but only for JSON fields to avoid ambiguity.
 ;; The alias names in JSON fields are unique wrt nfc path
+(defn- force-alias-for-json-field
+  "Rewrite `breakout` to use its column alias when it is a JSON field, and return it unchanged otherwise."
+  [[_tag _opts id-or-name :as breakout]]
+  (cond-> breakout
+    (and (integer? id-or-name)
+         (driver-api/json-field? (driver-api/field (driver-api/metadata-provider) id-or-name)))
+    (sql.qp/rewrite-fields-to-force-using-column-aliases {:is-breakout true})))
+
 (defmethod sql.qp/apply-top-level-clause
   [:postgres :breakout]
-  [driver clause honeysql-form {breakout-fields :breakout, _fields-fields :fields :as query}]
-  (let [stored-field-ids (map last breakout-fields)
-        stored-fields    (map #(when (integer? %)
-                                 (driver-api/field (driver-api/metadata-provider) %))
-                              stored-field-ids)
-        parent-method    (partial (get-method sql.qp/apply-top-level-clause [:sql :breakout])
-                                  driver clause honeysql-form)
-        qualified        (parent-method query)
-        unqualified      (parent-method (update query
-                                                :breakout
-                                                #(sql.qp/rewrite-fields-to-force-using-column-aliases % {:is-breakout true})))]
-    (if (some driver-api/json-field? stored-fields)
-      (merge qualified
-             (select-keys unqualified #{:group-by}))
-      qualified)))
+  [driver clause honeysql-form query]
+  (let [parent-method (partial (get-method sql.qp/apply-top-level-clause [:sql :breakout])
+                               driver clause honeysql-form)]
+    (merge (parent-method query)
+           (select-keys (parent-method (update query :breakout (partial mapv force-alias-for-json-field)))
+                        [:group-by]))))
 
 (defn- order-by-is-json-field?
   [clause n]
