@@ -486,6 +486,70 @@
                  (t2/delete! :model/DataTestRun :test_type "action" :test_id [:in (conj @created 0)])
                  (actions.models/delete-actions! [action-id]))))))))))
 
+(deftest impersonated-user-cannot-save-or-run-a-measure-test-test
+  (mt/with-premium-features #{:advanced-permissions :transforms-testing}
+    (do-with-unreachable-postgres
+     (fn [db-id]
+       (let [mp       (lib-be/application-database-metadata-provider db-id)
+             table-id (t2/select-one-pk :model/Table :db_id db-id)]
+         ;; Outside `mt/with-db`: the default attributes of a temporary Measure name a test-data Table.
+         (mt/with-temp [:model/Database    {other-db-id :id}  {}
+                        :model/Measure     {measure-id :id}   (data-testing.test-util/saveable-measure
+                                                               {:name       "orders"
+                                                                :table_id   table-id
+                                                                :definition (lib/aggregate (lib/query mp (lib.metadata/table mp table-id))
+                                                                                           (lib/count))})
+                        :model/MeasureTest {test-id :id}      {:measure_id   measure-id
+                                                               :name         "saved"
+                                                               :inputs       [sql-input]
+                                                               :expectations [output-expectation]}]
+           (mt/with-db (t2/select-one :model/Database :id db-id)
+             (let [path    (str "ee/measure-test/" test-id)
+                   body    {:measure_id measure-id :name "t" :inputs [sql-input] :expectations [output-expectation]}
+                   inputs  {:inputs [(assoc sql-input :sql "SELECT 2 AS id")]}
+                   created (atom [])
+                   ;; Sends the request with the warehouse replaced by a recorder, and keeps the id of a test it creates.
+                   request! (fn [method request-path & [request-body]]
+                              (let [recorded (with-recorder! #(apply mt/user-http-request :rasta method request-path
+                                                                     (when request-body [request-body])))]
+                                (when-let [id (and (= "ee/measure-test" request-path) (:id (:result recorded)))]
+                                  (swap! created conj id))
+                                recorded))]
+               (try
+                 (testing "control: rasta, impersonated on another Database, creates a test, changes its inputs and runs it"
+                   (impersonation.util-test/with-impersonations! {:impersonations [{:db-id other-db-id :attribute "role_attr"}]
+                                                                  :attributes     {"role_attr" "limited_role"}}
+                     (perms/set-database-permission! &group db-id :perms/view-data :unrestricted)
+                     (perms/set-database-permission! &group db-id :perms/create-queries :query-builder-and-native)
+                     (mt/with-data-analyst-role! (mt/user->id :rasta)
+                       (is (pos-int? (:id (:result (request! :post "ee/measure-test" body)))))
+                       (is (= test-id (:id (:result (request! :put path inputs)))))
+                       (let [{:keys [result sent]} (request! :post (str path "/run"))]
+                         (is (= "passed" (:status result)) (pr-str result))
+                         (is (seq sent))))))
+                 ;; As in `impersonated-user-cannot-save-or-run-a-data-test-test`, rasta's group is impersonated on the
+                 ;; Database, with unrestricted view-data and native query permission.
+                 (impersonation.util-test/with-impersonations! {:impersonations [{:db-id db-id :attribute "role_attr"}]
+                                                                :attributes     {"role_attr" "limited_role"}}
+                   (mt/with-data-analyst-role! (mt/user->id :rasta)
+                     (doseq [[description method request-path request-body]
+                             [["a create" :post "ee/measure-test" body]
+                              ["an update of the inputs" :put path (update-in inputs [:inputs 0 :sql] str ", 3 AS other")]
+                              ["a run" :post (str path "/run")]]]
+                       (testing (str description " by rasta is refused with the typed 403, and nothing reaches the warehouse")
+                         (let [{:keys [result sent roles]} (request! method request-path request-body)]
+                           (is (= "measure-test.impersonated-user" (:error-code result)) (pr-str result))
+                           (is (= [] sent))
+                           (is (= [] roles)))))
+                     (is (= "SELECT 2 AS id" (:sql (first (t2/select-one-fn :inputs :model/MeasureTest :id test-id))))
+                         "the refused update leaves the inputs as they were")
+                     (testing "a rename by rasta succeeds"
+                       (is (= "renamed" (:name (:result (request! :put path {:name "renamed"})))))
+                       (is (= "renamed" (t2/select-one-fn :name :model/MeasureTest :id test-id))))))
+                 (finally
+                   (t2/delete! :model/DataTestRun :test_type "measure" :test_id [:in (conj @created test-id)])
+                   (t2/delete! :model/MeasureTest :id [:in (conj @created 0)])))))))))))
+
 (defn- seen-by!
   "What `user` gets, with the warehouse replaced by a recorder: whether they may run each of `tests`, `[model id]`
   pairs, as their `:can_query` answers; the HTTP status and body of each of `run-paths`, and whether the run sent
