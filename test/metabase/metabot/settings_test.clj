@@ -118,20 +118,19 @@
     (testing "the rule defaults to the floor"
       (is (= :floor (metabot.settings/metabot-search-vector-selection))))
     (testing "a known rule is stored, from a keyword or a string"
-      (metabot.settings/metabot-search-vector-selection! "floor")
-      (is (= :floor (metabot.settings/metabot-search-vector-selection)))
-      (metabot.settings/metabot-search-vector-selection! :cutoff)
+      (metabot.settings/metabot-search-vector-selection! "cutoff")
       (is (= :cutoff (metabot.settings/metabot-search-vector-selection)))
       (metabot.settings/metabot-search-vector-selection! :floor)
       (is (= :floor (metabot.settings/metabot-search-vector-selection))))
     (testing "an unknown rule is refused, and the stored one kept"
+      (metabot.settings/metabot-search-vector-selection! :cutoff)
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must be one of cutoff, floor"
                             (metabot.settings/metabot-search-vector-selection! :top)))
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must be one of"
                             (metabot.settings/metabot-search-vector-selection! :nearest)))
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"must be one of"
                             (metabot.settings/metabot-search-vector-selection! :typo/floor)))
-      (is (= :floor (metabot.settings/metabot-search-vector-selection)))))
+      (is (= :cutoff (metabot.settings/metabot-search-vector-selection)))))
   (testing "an unknown rule from the environment reads as the default"
     (mt/with-temp-env-var-value! ["MB_METABOT_SEARCH_VECTOR_SELECTION" "top"]
       (is (= :floor (metabot.settings/metabot-search-vector-selection))))))

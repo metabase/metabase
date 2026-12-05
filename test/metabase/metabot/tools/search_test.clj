@@ -265,6 +265,11 @@
           (search/search {:semantic-queries ["orders"]})
           (is (=? [{:vector-selection :floor :vector-k 10}] @contexts)))
         (reset! contexts [])
+        (testing "a changed vector count reaches the search context"
+          (mt/with-temporary-setting-values [metabot-search-vector-k 20]
+            (search/search {:semantic-queries ["orders"]})
+            (is (=? [{:vector-selection :floor, :vector-k 20}] @contexts))))
+        (reset! contexts [])
         (testing "the cutoff rule leaves the context as it was"
           (mt/with-temporary-setting-values [metabot-search-vector-selection :cutoff]
             (search/search {:semantic-queries ["orders"]})
