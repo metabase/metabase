@@ -1,10 +1,12 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
   setupActionsEndpoints,
   setupCardDataset,
   setupDatabasesEndpoints,
+  setupExecuteActionEndpoint,
   setupPrefetchActionValuesEndpoint,
 } from "__support__/server-mocks";
 import { testDataset } from "__support__/testDataset";
@@ -16,6 +18,7 @@ import { createMetadataProvider } from "metabase-lib/test-helpers";
 import Question from "metabase-lib/v1/Question";
 import type { WritebackAction } from "metabase-types/api";
 import {
+  createMockActionParameter,
   createMockCard,
   createMockDatabase,
   createMockField,
@@ -195,6 +198,29 @@ const implicitUpdateAction = createMockImplicitQueryAction({
   database_id: databaseWithActionsEnabled.id,
   name: "Update",
   kind: "row/update",
+});
+
+const anotherIdParameter = createMockActionParameter({
+  id: "another_id",
+  "display-name": "Another ID",
+  type: "type/Integer",
+  "metabase.actions.models/pk?": true,
+});
+
+const anotherIdUpdateAction = createMockImplicitQueryAction({
+  id: getNextId(),
+  database_id: databaseWithActionsEnabled.id,
+  name: "Update",
+  kind: "row/update",
+  parameters: [anotherIdParameter],
+});
+
+const anotherIdDeleteAction = createMockImplicitQueryAction({
+  id: getNextId(),
+  database_id: databaseWithActionsEnabled.id,
+  name: "Delete",
+  kind: "row/delete",
+  parameters: [anotherIdParameter],
 });
 
 const implicitPublicUpdateAction = {
@@ -522,6 +548,62 @@ describe("ObjectDetailPanel", () => {
     ).toBeInTheDocument();
   });
 
+  it("should update a row by the primary key parameter of the action (metabase#73534)", async () => {
+    setupDatabasesEndpoints([databaseWithActionsEnabled]);
+    setupActionsEndpoints([anotherIdUpdateAction]);
+    setupPrefetchActionValuesEndpoint(anotherIdUpdateAction.id, {
+      another_id: 1,
+    });
+    setupExecuteActionEndpoint(anotherIdUpdateAction.id, {
+      body: { "rows-updated": [1] },
+    });
+    setup({ question: mockDataset, zoomedRowID: 1 });
+
+    const action = await findActionInActionMenu(anotherIdUpdateAction);
+    await userEvent.click(checkNotNull(action));
+    const modal = await screen.findByTestId("action-execute-modal");
+
+    await waitFor(() => {
+      expect(
+        getRequestBody(
+          `path:/api/action/${anotherIdUpdateAction.id}/execute/values`,
+        ),
+      ).toEqual({ parameters: { another_id: "1" } });
+    });
+
+    await userEvent.click(
+      await within(modal).findByRole("button", { name: "Update" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        getRequestBody(`path:/api/action/${anotherIdUpdateAction.id}/execute`),
+      ).toEqual({ parameters: { another_id: "1" } });
+    });
+  });
+
+  it("should delete a row by the primary key parameter of the action (metabase#73534)", async () => {
+    setupDatabasesEndpoints([databaseWithActionsEnabled]);
+    setupActionsEndpoints([anotherIdDeleteAction]);
+    setupExecuteActionEndpoint(anotherIdDeleteAction.id, {
+      body: { "rows-deleted": [1] },
+    });
+    setup({ question: mockDataset, zoomedRowID: 1 });
+
+    const action = await findActionInActionMenu(anotherIdDeleteAction);
+    await userEvent.click(checkNotNull(action));
+    const modal = await screen.findByTestId("delete-object-modal");
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Delete forever" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        getRequestBody(`path:/api/action/${anotherIdDeleteAction.id}/execute`),
+      ).toEqual({ parameters: { another_id: 1 } });
+    });
+  });
+
   describe("keyboard bindings", () => {
     it("should be added when showControls is true", async () => {
       const mockViewPreviousObjectDetail = jest.fn();
@@ -560,6 +642,11 @@ describe("ObjectDetailPanel", () => {
     });
   });
 });
+
+function getRequestBody(url: string): unknown {
+  const [call] = fetchMock.callHistory.calls(url, { method: "POST" });
+  return call ? JSON.parse(String(call.options.body)) : undefined;
+}
 
 async function findActionInActionMenu({ name }: Pick<WritebackAction, "name">) {
   const actionsMenu = await screen.findByTestId("actions-menu");
