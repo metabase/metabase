@@ -491,6 +491,20 @@
       me/with-spell-checking
       (me/humanize {:wrap mu/humanize-include-value})))
 
+(defn- schema-to-describe
+  "The schema to describe for an error at schema `path` in `schema`: the nearest schema on the path, going up from the
+  failing one, that carries a `:description`, or else the deepest schema on the path. This is necessary to prevent
+  overly large schemas being described which is very slow."
+  [schema path]
+  (loop [path path, deepest nil]
+    (if (seq path) ;; Prevent full schema to be returned which may be costly.
+      (let [subschema (malli.util/get-in schema path)]
+        (if (or (some-> subschema mc/type-properties :description)
+                (some-> subschema mc/properties :description))
+          subschema
+          (recur (pop path) (or deepest subschema))))
+      deepest)))
+
 (defn- invalid-params-errors [{:keys [schema], :as explanation}]
   (reduce
    (fn [m {:keys [path in], :as _explanation}]
@@ -500,17 +514,9 @@
        ;; probably won't make any sense (for some weird reason Malli `:and` schemas don't short-circut)
        (if (get-in m error-path)
          m
-         (let [nice-path     (loop [path (vec path)]
-                               (if (integer? (last path))
-                                 (recur (pop path))
-                                 path))
-               nested-schema (loop [path nice-path]
-                               (when (seq path)
-                                 (or (malli.util/get-in schema path)
-                                     (recur (pop path)))))]
-           (assoc-in m error-path (if nested-schema
-                                    (umd/describe nested-schema)
-                                    "unexpected key"))))))
+         (assoc-in m error-path (if-let [nested-schema (schema-to-describe schema (vec path))]
+                                  (umd/describe nested-schema)
+                                  "unexpected key")))))
    {}
    (:errors explanation)))
 

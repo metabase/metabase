@@ -971,7 +971,7 @@
   (testing "POST /api/card"
     (is (=? {:errors {:name          "value must be a non-blank string."
                       :dataset_query "value must be a valid MBQL query."
-                      :parameters    "nullable sequence of parameter must be a map with :id and :type keys"
+                      :parameters    "sequence of parameter must be a map with :id and :type keys"
                       :display       "value must be a non-blank string."}
              :specific-errors {:name          ["missing required key, received: nil"]
                                :dataset_query ["missing required key, received: nil"]
