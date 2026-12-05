@@ -38,10 +38,9 @@
       retry-seconds (assoc-in [:headers "Retry-After"] (str retry-seconds)))))
 
 (defn make-per-key-throttler
-  "A throttle that keeps a `throttle.core` throttler for each key, made with `exception-field-key` and `options` as
-  [[throttle/make-throttler]] takes them, so that [[check-per-key]] walks the attempts of its own key only. One
-  throttler keeps the attempts of every key in one list, which each check walks. A key's throttler is dropped once it
-  has gone unchecked for twice its `:attempt-ttl-ms`, by when it holds no attempt."
+  "A `throttle.core` throttler per key, made with `exception-field-key` and `options` as [[throttle/make-throttler]]
+  takes them, since one throttler keeps every key's attempts in one list that each check walks. A key's throttler is
+  dropped once unchecked for twice its `:attempt-ttl-ms`, when it holds no attempt."
   [exception-field-key & {:as options}]
   (let [new-throttler #(throttle/make-throttler exception-field-key options)]
     {:throttlers    (.. (CacheBuilder/newBuilder)

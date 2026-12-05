@@ -5,28 +5,23 @@
    [metabase-enterprise.http-actions.limits :as limits]
    [metabase-enterprise.http-request.test-util :as http-request.tu]
    [metabase.actions.core :as actions]
+   [metabase.data-apps.core :as data-apps]
    [metabase.global-system.mutable-component :as mc]
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.util.throttle :as u.throttle]
    [metabase.util.yaml :as yaml])
   (:import
    (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
 
-(defn- user-throttle
-  "A throttle of `threshold` calls a minute per user, as each tier of the calls of HTTP actions is."
-  [threshold]
-  (u.throttle/make-per-key-throttler :user-id :attempts-threshold threshold :attempt-ttl-ms 60000))
-
 (defn do-with-limits
   "Call `thunk` with new limits on calls of HTTP actions, no action held back, whose throttles take the thresholds
   `tier->threshold` gives the tiers, `:calls` and `:upstream`, a minute per user."
   [tier->threshold thunk]
-  (mc/with-bindings* {(limits/limits-handle) (into (limits/new-limits) (update-vals tier->threshold user-throttle))}
+  (mc/with-bindings* {@#'limits/limits (into (limits/new-limits) (update-vals tier->threshold #'limits/per-user))}
     thunk))
 
 (defmacro with-limits
@@ -39,7 +34,20 @@
   "Call `thunk` with new limits on calls of HTTP actions and no result stored, so the calls of earlier tests in the JVM
   don't count."
   [thunk]
-  (do-with-limits {} #(mc/with-bindings* {(http-cache/store-handle) (http-cache/new-store)} thunk)))
+  (do-with-limits {} #(mc/with-bindings* {@#'http-cache/store (http-cache/new-store)} thunk)))
+
+(defn do-with-stopped-clock!
+  "Call `f` with an atom of the nanos of [[http-cache/now-nanos]], the clock of the result cache and of the upstream
+  holds, which stands still unless `f` moves it, as [[move-clock!]] does."
+  [f]
+  (let [clock (atom (System/nanoTime))]
+    (mt/with-dynamic-fn-redefs [http-cache/now-nanos (fn [] @clock)]
+      (f clock))))
+
+(defn move-clock!
+  "Move `clock`, a [[do-with-stopped-clock!]] clock, `seconds` ahead."
+  [clock seconds]
+  (swap! clock + (long (* seconds 1e9))))
 
 (defn request-discount
   "An HTTP action modelled on the test backend's `actions/request_discount.yaml`, with a hidden parameter, and a name no
@@ -91,7 +99,7 @@
                           :secrets    {:github_token "github_token_support"}
                           :parameters {:title {:max_length 120}}}})
 
-(def graphql-query
+(def ^:private graphql-query
   "A GraphQL query that reads."
   "query Issues($team: String!, $first: Int) {\n  issues(team: $team, first: $first) {nodes {title}}}")
 
@@ -119,9 +127,12 @@
   (delay (slurp (io/resource "http_actions/request_discount.yaml"))))
 
 (defn request-discount-entity
-  "The HTTP action of [[request-discount-yaml]]."
-  []
-  (yaml/parse-string @request-discount-yaml))
+  "The HTTP action of [[request-discount-yaml]], or of the file `file-name` beside it in the test backend's `actions/`
+  folder."
+  ([]
+   (yaml/parse-string @request-discount-yaml))
+  ([file-name]
+   (yaml/parse-string (slurp (io/resource (str "http_actions/" file-name))))))
 
 (defn load-request-discount!
   "Load the HTTP action of [[request-discount-entity]] as an import does, returning its row."
@@ -168,6 +179,32 @@
   [user action params opts]
   (mt/with-test-user user
     (actions/execute-action! action params opts)))
+
+(defn do-with-app-grant
+  "Call `thunk` with every request granted as `grant`, a data app's, or refused with a 403 when it is nil."
+  [grant thunk]
+  (mt/with-dynamic-fn-redefs [data-apps/http-action-grant
+                              (fn [_request _action _action-id]
+                                (or grant
+                                    (throw (ex-info "This action can't be run here."
+                                                    {:status-code 403 :error-code "not-allowed"}))))]
+    (thunk)))
+
+(defmacro with-app-grant
+  "Run `body` with every request granted as [[app-grant]]."
+  [& body]
+  `(do-with-app-grant app-grant (fn [] ~@body)))
+
+(defn call!
+  "Run `action` through the execute endpoint as `user`, expecting `status`, and return the full response, with
+  `params` or valid ones and the rest of `body`, under its `:grant`, as [[do-with-app-grant]] takes it, [[app-grant]]
+  by default."
+  ([user status action]
+   (call! user status action {"deal_id" 5 "discount_pct" 10}))
+  ([user status action params & {:keys [grant] :or {grant app-grant} :as body}]
+   (do-with-app-grant grant #(mt/user-http-request-full-response
+                              user :post status (format "action/%d/execute" (:id action))
+                              (assoc (dissoc body :grant) :parameters params)))))
 
 (defn thrown
   "The ex-data of what `thunk` throws, with its `:message`, or nil when it returns."

@@ -1,6 +1,5 @@
 import { t } from "ttag";
 
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { Group, Stack, Switch, Text } from "metabase/ui";
 import { duration } from "metabase/utils/formatting";
 import type {
@@ -11,7 +10,12 @@ import type {
 
 import { NUMBER_INPUT_WIDTH } from "../../utils";
 import { HttpActionCacheClearButton } from "../HttpActionCache";
-import { ErrorList, NumberField, useHttpActionField } from "../HttpActionForm";
+import {
+  ErrorList,
+  FormSection,
+  NumberField,
+  useHttpActionField,
+} from "../HttpActionForm";
 
 import { CACHE_KEY } from "./utils";
 
@@ -40,9 +44,7 @@ export function TemplateCacheSection({
   const templateDuration = duration(templateCache.ttl_seconds * MS_PER_SECOND);
 
   return (
-    <TitleSection
-      withCard={false}
-      asRegion
+    <FormSection
       label={t`Cache`}
       description={t`How long a successful result is reused, in seconds. The action can only lower the template's, or turn it off. Every viewer shares a result, unless the request names the user or sends their identity.`}
     >
@@ -79,6 +81,6 @@ export function TemplateCacheSection({
         />
         <ErrorList prefix={CACHE_KEY} fieldKeys={[TTL_KEY]} />
       </Stack>
-    </TitleSection>
+    </FormSection>
   );
 }

@@ -1,7 +1,9 @@
 import {
   LINEAR_PROJECTS,
   REQUEST_DISCOUNT,
-} from "../../use-action/tests/fixtures";
+  // eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- the test fixtures the specs share
+} from "embedding-sdk-bundle/test/mocks/http-action";
+
 import { useActionInfiniteQuery } from "../use-action-infinite-query";
 
 export function useTypedPages() {

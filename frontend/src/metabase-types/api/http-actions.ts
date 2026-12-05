@@ -1,5 +1,6 @@
 import type {
   ActionExecutionResult,
+  ExecuteActionRequest,
   ParametersForActionExecution,
   WritebackActionId,
   WritebackParameter,
@@ -191,23 +192,25 @@ export type InvalidateHttpActionCacheResponse = {
   cache_invalidated_at: string;
 };
 
-export type ExecuteHttpActionRequest = {
-  id: WritebackActionId | BaseEntityId;
-  parameters: ParametersForActionExecution;
-  /** Sent as `X-Metabase-Request-Id`, the key an HTTP action's upstream deduplicates a submission by. */
-  requestId?: string;
-};
-
 /** A read of an HTTP action that caches. Its key is the action and the parameters. */
-export type QueryHttpActionRequest = Omit<
-  ExecuteHttpActionRequest,
-  "requestId"
-> & {
+export type QueryHttpActionRequest = Omit<ExecuteActionRequest, "requestId"> & {
   /** The app schema's TTL: a result is kept for the smaller of it and the server's. */
   maxTtlSeconds: number;
   /** Skips the server's stored result and stores a new one, for a superuser only. */
   fresh?: boolean;
-  /** Skips the result the frontend keeps, but not the server's. */
+};
+
+/** A reader's list of reads of an HTTP action, page after page. Its key is the reader, the action and the first page's parameters. */
+export type QueryHttpActionPagesRequest = QueryHttpActionRequest & {
+  /** Keeps each reader's list apart, as two lists of the same first page may read on differently. */
+  listId: string;
+  /** The next page's parameters, or `null` (or `undefined`) for none. */
+  getNextParams: (
+    lastPage: ActionExecutionResult,
+    pages: ActionExecutionResult[],
+    pageParams: ParametersForActionExecution[],
+  ) => ParametersForActionExecution | null | undefined;
+  /** Skips the pages the frontend keeps, but not the server's. */
   skipMemory?: boolean;
 };
 

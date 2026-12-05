@@ -1,6 +1,5 @@
 import { t } from "ttag";
 
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { Card, Group, Icon, Stack, Text } from "metabase/ui";
 import { useListHttpRequestEnvsQuery } from "metabase-enterprise/api";
 import type {
@@ -12,6 +11,7 @@ import type {
 import { getEffectiveFailureWhen, getProviderIconName } from "../../utils";
 import {
   ErrorList,
+  FormSection,
   type HttpActionFormResolution,
   useFormReadOnly,
 } from "../HttpActionForm";
@@ -71,10 +71,8 @@ export function TemplateActionDefinition({
 
   return (
     <Stack gap="2.5rem" data-testid="template-action-definition">
-      <TitleSection
+      <FormSection
         label={t`Template`}
-        withCard={false}
-        asRegion
         description={t`A template that this instance ships defines the request, the parameters and the response.`}
       >
         <Card withBorder>
@@ -88,7 +86,7 @@ export function TemplateActionDefinition({
           </Group>
         </Card>
         <ErrorList prefix={TEMPLATE_KEY} />
-      </TitleSection>
+      </FormSection>
       <TemplateConfigSection entries={template.config ?? []} />
       <TemplateBindings provider={provider} />
       <TemplateParameterOverrides parameters={template.parameters ?? []} />
@@ -98,14 +96,12 @@ export function TemplateActionDefinition({
         isDetachable={isDetachable}
       />
       {failureWhen.length > 0 && (
-        <TitleSection
+        <FormSection
           label={t`Failure when`}
-          withCard={false}
-          asRegion
           description={t`From the template, which the action can't change. A success status still fails when one of these matches.`}
         >
           <FailureConditionSummary conditions={failureWhen} />
-        </TitleSection>
+        </FormSection>
       )}
       {templateCache !== undefined && (
         <TemplateCacheSection templateCache={templateCache} action={action} />
@@ -130,10 +126,8 @@ function TemplateConfigSection({ entries }: TemplateConfigSectionProps) {
   const placeholderOptions = (envs ?? []).map(({ name }) => `env.${name}`);
 
   return (
-    <TitleSection
+    <FormSection
       label={t`Config`}
-      withCard={false}
-      asRegion
       description={t`Fixed when the action is defined. A text entry can use a variable, as {{env.name}}; a date or a number can't.`}
     >
       {entries.length > 0 ? (
@@ -160,6 +154,6 @@ function TemplateConfigSection({ entries }: TemplateConfigSectionProps) {
         prefix={CONFIG_KEY}
         fieldKeys={entries.map(({ slug }) => `${CONFIG_KEY}.${slug}`)}
       />
-    </TitleSection>
+    </FormSection>
   );
 }

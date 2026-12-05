@@ -1,4 +1,3 @@
-import { handleQueryFulfilled } from "metabase/api/utils/lifecycle";
 import type {
   ActionProvider,
   ActionTestResult,
@@ -99,7 +98,7 @@ export const httpActionApi = EnterpriseApi.injectEndpoints({
           idTag("action", id),
         ]),
     }),
-    // runtime state, not an edit, so the action's definition and lists stay as they are
+    // the action's cache_invalidated_at changes
     invalidateHttpActionCache: builder.mutation<
       InvalidateHttpActionCacheResponse,
       { id: WritebackActionId }
@@ -108,18 +107,8 @@ export const httpActionApi = EnterpriseApi.injectEndpoints({
         method: "POST",
         url: `/api/ee/http-action/${id}/cache/invalidate`,
       }),
-      onQueryStarted: ({ id }, { dispatch, queryFulfilled }) =>
-        handleQueryFulfilled(queryFulfilled, ({ cache_invalidated_at }) =>
-          dispatch(
-            httpActionApi.util.updateQueryData(
-              "getHttpAction",
-              { id },
-              (draft) => {
-                draft.cache_invalidated_at = cache_invalidated_at;
-              },
-            ),
-          ),
-        ),
+      invalidatesTags: (_result, error, { id }) =>
+        invalidateTags(error, [idTag("action", id)]),
     }),
     testAction: builder.mutation<ActionTestResult, TestHttpActionRequest>({
       query: (body) => ({

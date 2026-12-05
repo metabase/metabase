@@ -5,8 +5,6 @@ import { type ReactNode, useEffect, useState } from "react";
 
 import { screen, waitFor, within } from "__support__/ui";
 import { getLoginStatus } from "embedding-sdk-bundle/store/selectors";
-import { defer } from "metabase/utils/promise";
-
 import {
   type ExecuteResponse,
   LINEAR_PROJECTS,
@@ -15,7 +13,10 @@ import {
   getReadEntries,
   getRequestBodies,
   getRequestCount,
-} from "../use-action/tests/fixtures";
+} from "embedding-sdk-bundle/test/mocks/http-action";
+import { defer } from "metabase/utils/promise";
+
+import { useActionQuery } from "../use-action-query";
 import {
   type RenderReadersOpts,
   renderReaders,
@@ -32,9 +33,9 @@ type ProjectsParams = { first: number; after?: string };
 
 type ProjectsPage = { end_cursor?: string; has_next_page?: boolean };
 
-type Upstream = (
-  params: ProjectsParams,
-) => ExecuteResponse | Promise<ExecuteResponse>;
+type Response = ExecuteResponse | Promise<ExecuteResponse>;
+
+type Upstream = (params: ProjectsParams) => Response;
 
 // Each page by the cursor it is read after; the first page has none.
 const THREE_PAGES: Record<string, ExecuteResponse> = {
@@ -43,8 +44,13 @@ const THREE_PAGES: Record<string, ExecuteResponse> = {
   "c-2": cachedResult({ end_cursor: "c-3", has_next_page: false }),
 };
 
+const UPSTREAM_DOWN: ExecuteResponse = {
+  status: 500,
+  body: { message: "Upstream down" },
+};
+
 const byCursor =
-  (pages: Record<string, ExecuteResponse>): Upstream =>
+  (pages: Record<string, Response>): Upstream =>
   ({ after = "" }) => {
     const page = pages[after];
     if (page === undefined) {
@@ -52,6 +58,14 @@ const byCursor =
     }
     return page;
   };
+
+/** `THREE_PAGES`, except that the page after `cursor` answers `responses` in turn. */
+const queuedAt =
+  (cursor: string, responses: Response[]): Upstream =>
+  ({ after = "" }) =>
+    after === cursor
+      ? (responses.shift() ?? noResponse())
+      : byCursor(THREE_PAGES)({ first: 50, after });
 
 const getNextCursor = (lastPage: ProjectsPage): ProjectsParams | null =>
   lastPage.has_next_page === true && lastPage.end_cursor !== undefined
@@ -136,17 +150,63 @@ describe("useActionInfiniteQuery", () => {
     expect(getRequestCount()).toBe(2);
   });
 
+  it("reads a page once for a list and a useActionQuery of its parameters", async () => {
+    const { rerender } = setup(
+      <>
+        <ProjectsPager />
+        <ProjectsReader label="first page" parameters={{ first: 50 }} />
+      </>,
+      { upstream: byCursor(THREE_PAGES) },
+    );
+    await loadPages(["c-1", "c-2"]);
+    expect(getReaderData("first page")).toHaveTextContent('"c-1"');
+
+    rerender(
+      <>
+        <ProjectsPager />
+        <ProjectsReader
+          label="second page"
+          parameters={{ first: 50, after: "c-1" }}
+        />
+      </>,
+    );
+
+    await waitFor(() =>
+      expect(getReaderData("second page")).toHaveTextContent('"c-2"'),
+    );
+    expect(getRequestCount()).toBe(2);
+  });
+
+  it("keeps two lists with different getNextParams apart", async () => {
+    setup(
+      <>
+        <ProjectsPager label="first" />
+        <ProjectsPager label="second" getNextParams={() => null} />
+      </>,
+      { upstream: byCursor(THREE_PAGES) },
+    );
+
+    await loadPages(["c-1", "c-2", "c-3"], "first");
+
+    expect(getPages("second")).toHaveTextContent('["c-1"]');
+    expect(getPager("second").getByTestId("has-next")).toHaveTextContent(
+      "false",
+    );
+    expect(getRequestCount()).toBe(3);
+  });
+
   it("loads one page when fetchNextPage is called again while it loads", async () => {
     const secondPage = defer<ExecuteResponse>();
     setup(<ProjectsPager />, {
-      upstream: ({ after = "" }) =>
-        after === "c-1" ? secondPage.promise : THREE_PAGES[after],
+      upstream: queuedAt("c-1", [secondPage.promise]),
     });
     await waitForPages(["c-1"]);
 
     await clickPager("next twice");
     await waitFor(() => expect(getRequestCount()).toBe(2));
-    expect(getPager().getByTestId("fetching")).toHaveTextContent("fetching");
+    await waitFor(() =>
+      expect(getPager().getByTestId("fetching")).toHaveTextContent("fetching"),
+    );
     await clickPager("next");
     secondPage.resolve(THREE_PAGES["c-1"]);
 
@@ -156,16 +216,16 @@ describe("useActionInfiniteQuery", () => {
   });
 
   it("keeps the pages it has when a page fails, and sets error", async () => {
-    const notCacheable: ExecuteResponse = {
-      status: 400,
-      body: {
-        message: "This action doesn't cache its result.",
-        "error-code": "not-cacheable",
-      },
-    };
     setup(<ProjectsPager />, {
-      upstream: ({ after = "" }) =>
-        after === "c-2" ? notCacheable : THREE_PAGES[after],
+      upstream: queuedAt("c-2", [
+        {
+          status: 400,
+          body: {
+            message: "This action doesn't cache its result.",
+            "error-code": "not-cacheable",
+          },
+        },
+      ]),
     });
     await loadPages(["c-1", "c-2"]);
 
@@ -181,17 +241,10 @@ describe("useActionInfiniteQuery", () => {
   });
 
   it("reads a failed page again on fetchNextPage", async () => {
-    const responses = [
-      { status: 500, body: { message: "Upstream down" } },
-      THREE_PAGES["c-1"],
-    ];
     setup(<ProjectsPager />, {
-      upstream: ({ after = "" }) =>
-        after === "c-1"
-          ? (responses.shift() ?? noResponse())
-          : THREE_PAGES[after],
+      upstream: queuedAt("c-1", [UPSTREAM_DOWN, THREE_PAGES["c-1"]]),
     });
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
+    await waitForPages(["c-1"]);
     await clickPager("next");
     await waitFor(() =>
       expect(getPager().getByTestId("error")).toHaveTextContent(
@@ -201,23 +254,47 @@ describe("useActionInfiniteQuery", () => {
 
     await clickPager("next");
 
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-2"]'));
+    await waitForPages(["c-1", "c-2"]);
     expect(getPager().getByTestId("error")).toHaveTextContent("null");
     expect(getRequestCount()).toBe(3);
   });
 
-  it("refetch reads every page again in order, with the cursors of the pages it reads", async () => {
-    let pages = THREE_PAGES;
+  it("reads a failed page once from an effect keyed on fetchNextPage, with an inline getNextParams", async () => {
+    setup(<ProjectsPager />, { upstream: queuedAt("c-1", [UPSTREAM_DOWN]) });
+    await waitForPages(["c-1"]);
+
+    await clickPager("in view");
+
+    await waitFor(() =>
+      expect(getPager().getByTestId("error")).toHaveTextContent(
+        "Upstream down",
+      ),
+    );
+    await waitFor(() =>
+      expect(getPager().getByTestId("fetching")).toHaveTextContent("idle"),
+    );
+    expect(getRequestCount()).toBe(2);
+  });
+
+  it("refetch reads every page again in order, with the cursors of the pages it reads, and shows the old pages meanwhile", async () => {
+    let pages: Record<string, Response> = THREE_PAGES;
     setup(<ProjectsPager />, {
-      upstream: ({ after = "" }) => byCursor(pages)({ first: 50, after }),
+      upstream: (params) => byCursor(pages)(params),
     });
     await loadPages(["c-1", "c-2"]);
 
+    const firstPage = defer<ExecuteResponse>();
     pages = {
-      "": cachedResult({ end_cursor: "d-1", has_next_page: true }),
+      "": firstPage.promise,
       "d-1": cachedResult({ end_cursor: "d-2", has_next_page: true }),
     };
     await clickPager("refetch");
+    await waitFor(() =>
+      expect(getPager().getByTestId("fetching")).toHaveTextContent("fetching"),
+    );
+    expect(getPages()).toHaveTextContent('["c-1","c-2"]');
+
+    firstPage.resolve(cachedResult({ end_cursor: "d-1", has_next_page: true }));
 
     await waitForPages(["d-1", "d-2"]);
     expect(getPager().getByTestId("fetching")).toHaveTextContent("idle");
@@ -227,43 +304,12 @@ describe("useActionInfiniteQuery", () => {
     ]);
   });
 
-  it("refetch reads a later page that memory holds", async () => {
-    const secondRead = defer<ExecuteResponse>();
-    const secondPages = [THREE_PAGES["c-1"], secondRead.promise];
+  it("keeps the old list with the error when a refetch fails", async () => {
     setup(<ProjectsPager />, {
-      upstream: ({ after = "" }) =>
-        after === "c-1"
-          ? (secondPages.shift() ?? noResponse())
-          : THREE_PAGES[after],
-    });
-    await loadPages(["c-1", "c-2"]);
-
-    await clickPager("refetch");
-    await waitFor(() => expect(getRequestCount()).toBe(4));
-    expect(getPager().getByTestId("fetching")).toHaveTextContent("fetching");
-    expect(getPager().getByTestId("status")).toHaveTextContent("idle");
-    expect(getPages()).toHaveTextContent('["c-1","c-2"]');
-
-    secondRead.resolve(
-      cachedResult({ end_cursor: "c-2-refreshed", has_next_page: false }),
-    );
-
-    await waitForPages(["c-1", "c-2-refreshed"]);
-    expect(getPager().getByTestId("fetching")).toHaveTextContent("idle");
-    expect(getPager().getByTestId("has-next")).toHaveTextContent("false");
-  });
-
-  it("refetch stops at a page that fails, and keeps the pages before it", async () => {
-    let pages: Record<string, ExecuteResponse> = THREE_PAGES;
-    setup(<ProjectsPager />, {
-      upstream: ({ after = "" }) => byCursor(pages)({ first: 50, after }),
+      upstream: queuedAt("c-1", [THREE_PAGES["c-1"], UPSTREAM_DOWN]),
     });
     await loadPages(["c-1", "c-2", "c-3"]);
 
-    pages = {
-      "": cachedResult({ end_cursor: "d-1", has_next_page: true }),
-      "d-1": { status: 500, body: { message: "Upstream down" } },
-    };
     await clickPager("refetch");
 
     await waitFor(() =>
@@ -271,8 +317,26 @@ describe("useActionInfiniteQuery", () => {
         "Upstream down",
       ),
     );
-    expect(getPages()).toHaveTextContent('["d-1"]');
+    expect(getPages()).toHaveTextContent('["c-1","c-2","c-3"]');
     expect(getRequestCount()).toBe(5);
+  });
+
+  it("refetches after the next page it reads when refetch is called meanwhile", async () => {
+    const secondPage = defer<ExecuteResponse>();
+    setup(<ProjectsPager />, {
+      upstream: queuedAt("c-1", [secondPage.promise, THREE_PAGES["c-1"]]),
+    });
+    await waitForPages(["c-1"]);
+
+    await clickPager("next");
+    await clickPager("refetch");
+    secondPage.resolve(THREE_PAGES["c-1"]);
+
+    await waitFor(() => expect(getRequestCount()).toBe(4));
+    await waitFor(() =>
+      expect(getPager().getByTestId("fetching")).toHaveTextContent("idle"),
+    );
+    expect(getPages()).toHaveTextContent('["c-1","c-2"]');
   });
 
   it("refetch({ fresh: true }) sends fresh: true for every page", async () => {
@@ -291,14 +355,55 @@ describe("useActionInfiniteQuery", () => {
     ]);
   });
 
+  it("reads only the expired pages again when it reads an expired list once more", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    const { rerender } = setup(
+      <ProjectsPager definition={LINEAR_PROJECTS_FOR_AN_HOUR} />,
+      {
+        upstream: ({ first, after = "" }) =>
+          first === 10
+            ? cachedResult({ end_cursor: "e-1", has_next_page: false })
+            : byCursor({
+                "": cachedResult(
+                  { end_cursor: "c-1", has_next_page: true },
+                  { ttl: 60 },
+                ),
+                "c-1": cachedResult(
+                  { end_cursor: "c-2", has_next_page: false },
+                  { ttl: 3600 },
+                ),
+              })({ first, after }),
+      },
+    );
+    await loadPages(["c-1", "c-2"]);
+    rerender(
+      <ProjectsPager
+        definition={LINEAR_PROJECTS_FOR_AN_HOUR}
+        params={{ first: 10 }}
+      />,
+    );
+    await waitForPages(["e-1"]);
+
+    act(() => jest.advanceTimersByTime(61_000));
+    rerender(<ProjectsPager definition={LINEAR_PROJECTS_FOR_AN_HOUR} />);
+
+    await waitFor(() => expect(getRequestCount()).toBe(4));
+    await waitFor(() =>
+      expect(getPager().getByTestId("fetching")).toHaveTextContent("idle"),
+    );
+    expect(getPages()).toHaveTextContent('["c-1","c-2"]');
+    expect(getRequestBodies().at(-1)).toEqual({
+      parameters: { first: 50 },
+      read: true,
+    });
+  });
+
   it("keeps refetch and fetchNextPage the same across renders with an inline getNextParams and params, so an effect keyed on refetch reads once", async () => {
     const renders: PagerRender[] = [];
     setup(<ProjectsPager renders={renders} />, {
       upstream: byCursor(THREE_PAGES),
     });
-    await waitFor(() => expect(getPages()).toHaveTextContent('"c-1"'));
-    await clickPager("next");
-    await waitForPages(["c-1", "c-2"]);
+    await loadPages(["c-1", "c-2"]);
     const firstRender = renders.at(-1);
 
     await clickPager("render again");
@@ -318,9 +423,7 @@ describe("useActionInfiniteQuery", () => {
 
   it("refetches with the getNextParams of the last render", async () => {
     setup(<ProjectsPager />, { upstream: byCursor(THREE_PAGES) });
-    await waitFor(() => expect(getPages()).toHaveTextContent('"c-1"'));
-    await clickPager("next");
-    await waitForPages(["c-1", "c-2"]);
+    await loadPages(["c-1", "c-2"]);
 
     await clickPager("end the list");
     await clickPager("refetch");
@@ -329,28 +432,6 @@ describe("useActionInfiniteQuery", () => {
     expect(getRequestBodies().slice(2)).toEqual([
       { parameters: { first: 50 }, read: true },
     ]);
-  });
-
-  it("reads a failed page once from an effect keyed on fetchNextPage, with an inline getNextParams", async () => {
-    setup(<ProjectsPager />, {
-      upstream: ({ after = "" }) =>
-        after === "c-1"
-          ? { status: 500, body: { message: "Upstream down" } }
-          : THREE_PAGES[after],
-    });
-    await waitForPages(["c-1"]);
-
-    await clickPager("in view");
-
-    await waitFor(() =>
-      expect(getPager().getByTestId("error")).toHaveTextContent(
-        "Upstream down",
-      ),
-    );
-    await waitFor(() =>
-      expect(getPager().getByTestId("fetching")).toHaveTextContent("idle"),
-    );
-    expect(getRequestCount()).toBe(2);
   });
 
   it("sets fetchedAt to the oldest page's", async () => {
@@ -375,73 +456,33 @@ describe("useActionInfiniteQuery", () => {
     expect(fetchedAt).toBeLessThanOrEqual(receivedBy - 200_000);
   });
 
-  it("releases every page's subscription on unmount", async () => {
-    jest.useFakeTimers({ advanceTimers: true });
-    const { rerender, store } = setup(
-      <ProjectsPager definition={LINEAR_PROJECTS_FOR_AN_HOUR} />,
-      {
-        upstream: byCursor({
-          "": cachedResult(
-            { end_cursor: "c-1", has_next_page: true },
-            { ttl: 3600 },
-          ),
-          "c-1": cachedResult(
-            { end_cursor: "c-2", has_next_page: false },
-            { ttl: 3600 },
-          ),
-        }),
-      },
-    );
-    await loadPages(["c-1", "c-2"]);
-    await clickPager("refetch");
-    await waitFor(() => expect(getRequestCount()).toBe(4));
-    await waitFor(() =>
-      expect(getPager().getByTestId("fetching")).toHaveTextContent("idle"),
-    );
-
-    rerender(null);
-    act(() => jest.advanceTimersByTime(299_000));
-    expect(getReadEntries(store)).toHaveLength(2);
-
-    act(() => jest.advanceTimersByTime(2_000));
-    expect(getReadEntries(store)).toHaveLength(0);
-  });
-
-  it("releases the pages of params it no longer reads", async () => {
+  it("lets a list and its pages go 300 s after it reads other params or unmounts", async () => {
     jest.useFakeTimers({ advanceTimers: true });
     const { rerender, store } = setup(<ProjectsPager />, {
-      upstream: ({ first, after = "" }) =>
-        first === 10
-          ? cachedResult({ end_cursor: "e-1", has_next_page: false })
-          : THREE_PAGES[after],
+      upstream: byCursor(THREE_PAGES),
     });
     await loadPages(["c-1", "c-2"]);
 
-    rerender(<ProjectsPager params={{ first: 10 }} />);
-    await waitForPages(["e-1"]);
-    act(() => jest.advanceTimersByTime(301_000));
+    rerender(<ProjectsPager params={{ first: 50, after: "c-2" }} />);
+    await waitForPages(["c-3"]);
+    act(() => jest.advanceTimersByTime(299_000));
+    expect(getReadEntries(store)).toHaveLength(5);
 
-    expect(getReadEntries(store)).toHaveLength(1);
-  });
-
-  it("releases a page that refetch reads twice, when getNextParams repeats it", async () => {
-    jest.useFakeTimers({ advanceTimers: true });
-    const { rerender, store } = setup(
-      <ProjectsPager getNextParams={() => ({ first: 50 })} />,
-      { upstream: byCursor(THREE_PAGES) },
-    );
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1"]'));
-    await clickPager("next");
-    await waitFor(() => expect(getPages()).toHaveTextContent('["c-1","c-1"]'));
-    await clickPager("refetch");
-    await waitFor(() => expect(getRequestCount()).toBe(3));
-    await waitFor(() =>
-      expect(getPager().getByTestId("fetching")).toHaveTextContent("idle"),
-    );
+    act(() => jest.advanceTimersByTime(2_000));
+    expect(
+      getReadEntries(store).map((entry) => [
+        entry?.endpointName,
+        entry?.originalArgs,
+      ]),
+    ).toEqual([
+      [
+        "queryHttpActionPages",
+        expect.objectContaining({ parameters: { first: 50, after: "c-2" } }),
+      ],
+    ]);
 
     rerender(null);
     act(() => jest.advanceTimersByTime(301_000));
-
     expect(getReadEntries(store)).toHaveLength(0);
   });
 
@@ -464,7 +505,7 @@ describe("useActionInfiniteQuery", () => {
     expect(getRequestCount()).toBe(0);
   });
 
-  it("shows an error when the bundle has no queryHttpAction", async () => {
+  it("shows an error when the bundle has no queryHttpActionPages", async () => {
     setup(<ProjectsPager />, { bundleExports: { getLoginStatus } });
 
     await waitFor(() =>
@@ -572,10 +613,28 @@ function ProjectsPager({
   );
 }
 
+function ProjectsReader({
+  label,
+  parameters,
+}: {
+  label: string;
+  parameters: ProjectsParams;
+}) {
+  const { data } = useActionQuery(LINEAR_PROJECTS, parameters);
+
+  return (
+    <section aria-label={label}>
+      <div data-testid="data">{JSON.stringify(data?.end_cursor ?? null)}</div>
+    </section>
+  );
+}
+
 const getPager = (label = "pager") =>
   within(screen.getByRole("region", { name: label }));
 
 const getPages = (label?: string) => getPager(label).getByTestId("pages");
+
+const getReaderData = (label: string) => getPager(label).getByTestId("data");
 
 const clickPager = (name: string, label?: string) =>
   userEvent.click(getPager(label).getByRole("button", { name }));

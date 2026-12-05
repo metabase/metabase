@@ -16,8 +16,9 @@ function getCacheOffMessage() {
 }
 
 type UseHttpActionCacheOffConfirmationOpts = {
-  /** Whether the draft turns off the cache that the saved action has, while `apps` list it. */
+  /** Whether the draft turns off the cache that the saved action has. */
   isTurningCacheOff: boolean;
+  /** The apps that list the action. */
   apps: DataApp[];
   onSave: () => void;
 };
@@ -33,7 +34,7 @@ export function useHttpActionCacheOffConfirmation({
 }: UseHttpActionCacheOffConfirmationOpts) {
   const { modalContent, show } = useConfirmation();
   const save = () => {
-    if (!isTurningCacheOff) {
+    if (!isTurningCacheOff || apps.length === 0) {
       onSave();
       return;
     }

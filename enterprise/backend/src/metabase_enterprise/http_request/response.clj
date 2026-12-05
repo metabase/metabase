@@ -1,15 +1,16 @@
 (ns metabase-enterprise.http-request.response
   "An upstream response turned into the declared `result` fields, or into a normalized error."
   (:require
+   [buddy.core.codecs :as codecs]
    [clojure.string :as str]
    [metabase-enterprise.http-request.mask :as mask]
    [metabase-enterprise.http-request.path :as path]
+   [metabase-enterprise.http-request.send :as send]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
    [ring.util.time :as ring.time])
   (:import
-   (java.nio.charset StandardCharsets)
    (java.util Date)))
 
 (set! *warn-on-reflection* true)
@@ -18,20 +19,10 @@
 (def ^:private max-text-body-length 500)
 
 (def ^:private max-retry-after-seconds
-  "The longest wait an upstream's `Retry-After` is taken for, which is also the longest an upstream holds an action
-  back."
+  "The longest wait an upstream's `Retry-After` is taken for, and so the longest an upstream holds an action back."
   300)
 
-(def ^:private default-429-retry-after-seconds
-  "The wait of an upstream 429 without a valid `Retry-After`."
-  30)
-
-(defn- failure
-  ([status-code error-code message upstream-status]
-   (failure status-code error-code message upstream-status nil))
-  ([status-code error-code message upstream-status more]
-   (ex-info message (cond-> (merge {:status-code status-code :error-code error-code} more)
-                      upstream-status (assoc :upstream-status upstream-status)))))
+(def ^:private default-429-retry-after-seconds 30)
 
 (defn- get-path
   "Walk `ks` through decoded JSON: strings into objects, integers into lists, nil when a step finds nothing."
@@ -43,13 +34,10 @@
               :else                             (reduced nil)))
           body ks))
 
-(defn- body-string ^String [^bytes body-bytes]
-  (String. body-bytes StandardCharsets/UTF_8))
-
 (defn- decode-body
   "The decoded JSON body, or `::not-json`."
   [^bytes body-bytes]
-  (let [s (body-string body-bytes)]
+  (let [s (codecs/bytes->str body-bytes)]
     (if (str/blank? s)
       ::not-json
       (try
@@ -66,9 +54,8 @@
   (header-value headers "content-type"))
 
 (defn- retry-after-seconds
-  "The seconds the `Retry-After` header in `headers` says to wait, delta-seconds or an HTTP date less now (RFC 9110
-  §10.2.3), at least 1, so that the answer never says to retry at once, and at most [[max-retry-after-seconds]]; nil
-  when it is missing or malformed."
+  "The seconds the `Retry-After` header in `headers` says to wait (RFC 9110 §10.2.3), from 1, so that the answer never
+  says to retry at once, to [[max-retry-after-seconds]]; nil when it is missing or malformed."
   [headers]
   (when-let [value (some-> (header-value headers "retry-after") str/trim)]
     (some->> (if (re-matches #"\d+" value)
@@ -94,7 +81,7 @@
                       (let [v (get-path body ks)]
                         (when (and (string? v) (not (str/blank? v))) v))))
         text      (when (some-> (content-type headers) u/lower-case-en (str/starts-with? "text/plain"))
-                    (let [s (str/trim (body-string body-bytes))]
+                    (let [s (str/trim (codecs/bytes->str body-bytes))]
                       (when (and (seq s) (<= (count s) max-text-body-length)) s)))]
     (or from-path text fallback)))
 
@@ -149,12 +136,9 @@
     (mask/mask fields secret-values)))
 
 (defn effective-response
-  "`response-spec`, the `response` of an HTTP action whose `request` is `request-template`, with the defaults of its
-  body, each on its own: with a `graphql` body, `failure_when [{path: errors}]` when `response-spec` has no
-  `failure_when`, and `error_message errors[0].message` when it has no `error_message`. A GraphQL service answers a
-  query that failed, in whole or in part, with a success status and `errors`, which it leaves out when there are none.
-  An own `failure_when`, `[]` included, replaces the default rather than adding to it. Any other `response-spec` is
-  returned as it is."
+  "`response-spec`, the `response` of an HTTP action whose `request` is `request-template`, with a `graphql` body's
+  defaults for the keys it doesn't set: `failure_when [{path: errors}]`, as GraphQL answers a failed query with a
+  success status and `errors`, and `error_message errors[0].message`."
   [request-template response-spec]
   (if (= "graphql" (some-> (get-in request-template [:body :type]) u/qualified-name))
     (cond-> (or response-spec {})
@@ -163,24 +147,16 @@
     response-spec))
 
 (defn map-response
-  "The `result` map of a successful upstream `response`, `{:status :headers :body-bytes :truncated?}`, or an `ex-info`
-  with `{:status-code :error-code :upstream-status?}` when it failed.
-
-  `response-spec` has `success_status` (a vector of integers; nil means 200-299), `error_message` (a response path),
-  `failure_when` (conditions, as [[metabase-enterprise.http-request.schema/failure-condition]] describes them) and
-  `result` (a map of name to a type, or to `{:path :type}`), its keys and theirs keywords. A success status whose JSON
-  body matches a condition is a 400 `upstream-rejected` whose `:failure-condition` is the first match's `{:index
-  :path}`. Only the declared fields are returned, and a field that is not found is left out. Secrets are masked in the
-  message and in the result values.
-
-  Any other status is an error: a 429 is a 429 `too-many-requests`, a 5xx a 502 `upstream-unavailable`, and the rest a
-  400 `upstream-rejected`. The 429, and a 503 that sends a valid `Retry-After`, carry `:retry-after`, the seconds its
-  `Retry-After` says to wait, delta-seconds or an HTTP date, at most 300; 30 for a 429 without a valid one."
+  "`{:result}`, the fields `response-spec` declares read from the upstream `response`, those not found left out, or an
+  error with `:upstream-status` when it failed. A success status whose JSON body matches a `failure_when` condition
+  is a 400 `upstream-rejected` with the first match's `{:index :path}` as `:failure-condition`. A 429 is a 429
+  `too-many-requests`; it and a 503 carry the seconds of their `Retry-After` as `:retry-after`, a 429 without one 30.
+  Secrets are masked in the message and the result."
   [response-spec {:keys [status truncated?] :as response} secret-values]
   (when truncated?
-    (throw (failure 502 "upstream-response-too-large"
-                    (clean-message (tru "The request failed with status {0}" status) secret-values)
-                    status)))
+    (throw (send/error 502 "upstream-response-too-large"
+                       (clean-message (tru "The request failed with status {0}" status) secret-values)
+                       :upstream-status status)))
   (let [{success-status :success_status error-message :error_message conditions :failure_when :keys [result]}
         response-spec
 
@@ -191,18 +167,18 @@
                    (decode-body (:body-bytes response)))]
     (if success?
       (if-let [matched (matched-condition conditions body)]
-        (throw (failure 400 "upstream-rejected"
-                        (clean-message (upstream-message response error-message body
-                                                         (tru "The service reported an error."))
-                                       secret-values)
-                        status
-                        {:failure-condition matched}))
+        (throw (send/error 400 "upstream-rejected"
+                           (clean-message (upstream-message response error-message body
+                                                            (tru "The service reported an error."))
+                                          secret-values)
+                           :upstream-status status
+                           :failure-condition matched))
         (cond
           (empty? result)      {:result {}}
-          (= ::not-json body)  (throw (failure 502 "upstream-invalid-response"
-                                               (clean-message (tru "The request failed with status {0}" status)
-                                                              secret-values)
-                                               status))
+          (= ::not-json body)  (throw (send/error 502 "upstream-invalid-response"
+                                                  (clean-message (tru "The request failed with status {0}" status)
+                                                                 secret-values)
+                                                  :upstream-status status))
           :else                {:result (project result body secret-values)}))
       (let [message     (clean-message (upstream-message response error-message body
                                                          (tru "The request failed with status {0}" status))
@@ -210,8 +186,10 @@
             retry-after (when (#{429 503} status)
                           (retry-after-seconds (:headers response)))]
         (throw (cond
-                 (= 429 status)  (failure 429 "too-many-requests" message status
-                                          {:retry-after (or retry-after default-429-retry-after-seconds)})
-                 (>= status 500) (failure 502 "upstream-unavailable" message status
-                                          (when retry-after {:retry-after retry-after}))
-                 :else           (failure 400 "upstream-rejected" message status)))))))
+                 (= 429 status)  (send/error 429 "too-many-requests" message
+                                             :upstream-status status
+                                             :retry-after (or retry-after default-429-retry-after-seconds))
+                 (>= status 500) (send/error 502 "upstream-unavailable" message
+                                             (cond-> {:upstream-status status}
+                                               retry-after (assoc :retry-after retry-after)))
+                 :else           (send/error 400 "upstream-rejected" message :upstream-status status)))))))

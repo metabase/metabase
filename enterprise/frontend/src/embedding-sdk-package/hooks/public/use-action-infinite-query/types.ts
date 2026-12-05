@@ -34,7 +34,7 @@ export type UseActionInfiniteQueryOptions<
 export type UseActionInfiniteQueryResult<
   TDefinition extends CachedHttpActionDefinition,
 > = {
-  /** Each page's result, in order, up to the first page that hasn't arrived. */
+  /** Each page's result, in order. */
   pages: HttpActionResult<TDefinition["result"]>[];
   /** `true` when `getNextParams` gives parameters for a page after `pages`. */
   hasNextPage: boolean;
@@ -46,11 +46,11 @@ export type UseActionInfiniteQueryResult<
   fetchNextPage: () => Promise<void>;
   /** `true` while neither the first page nor an error has arrived. */
   isLoading: boolean;
-  /** `true` while a page is read, by this reader or another, or while `refetch` runs. */
+  /** `true` while the list reads a page, or while `refetch` runs. */
   isFetching: boolean;
   /**
-   * The error of the first page whose last read failed, or `null`. The pages
-   * before it stay in `pages`.
+   * The error of the list's last read, or `null` once a read succeeds.
+   * `pages` keeps what it held before that read.
    */
   error: ActionExecuteError | null;
   /**
@@ -63,9 +63,9 @@ export type UseActionInfiniteQueryResult<
   /**
    * Reads every page again, in order and without the results kept in this
    * app session, each with the parameters `getNextParams` gives for the page
-   * read before it. It stops at a page that fails, or that has no next page.
-   * The server may still answer with the results it stored, unless `fresh` is
-   * set.
+   * read before it, until a page has no next page. When a page fails, the list
+   * keeps the pages it had before, with the error. The server may still answer
+   * with the results it stored, unless `fresh` is set.
    */
   refetch: (options?: RefetchActionQueryOptions) => Promise<void>;
 };

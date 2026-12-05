@@ -1,15 +1,19 @@
 import { createSelector } from "@reduxjs/toolkit";
-import { QueryStatus } from "@reduxjs/toolkit/query";
+import { type InfiniteData, QueryStatus } from "@reduxjs/toolkit/query";
 
 import type { SdkStore, SdkStoreState } from "embedding-sdk-bundle/store/types";
 import type { SdkHttpActionDefinition } from "embedding-sdk-bundle/types/action";
 import {
   actionApi,
+  isUnexpiredRead,
   queryHttpAction as queryHttpActionEndpoint,
+  queryHttpActionPages as queryHttpActionPagesEndpoint,
 } from "metabase/api/action";
 import type {
   BaseEntityId,
+  HttpActionRead,
   ParametersForActionExecution,
+  QueryHttpActionPagesRequest,
   QueryHttpActionRequest,
 } from "metabase-types/api";
 
@@ -21,27 +25,51 @@ export type HttpActionReadTarget = {
   parameters: Record<string, unknown>;
 };
 
-export type QueryHttpActionParams = HttpActionReadTarget & {
+/** A reader's list of an HTTP action that caches, from the first page's parameters. */
+export type HttpActionPagesTarget = HttpActionReadTarget & {
+  /** Keeps each reader's list apart, as two lists of the same first page may read on differently. */
+  listId: string;
+  /** The next page's parameters, or `null` (or `undefined`) for none. */
+  getNextParams: (
+    lastPage: ExecuteActionResult,
+    pages: ExecuteActionResult[],
+    pageParams: Record<string, unknown>[],
+  ) => Record<string, unknown> | null | undefined;
+};
+
+type ReadOptions = {
   /** Asks the server for a new result, which it honors for a superuser only. */
   fresh?: boolean;
-  /** Skips the result kept in memory, but not the server's. */
+  /** Skips the results kept in memory, but not the server's. */
   skipMemory?: boolean;
 };
 
+export type QueryHttpActionParams = HttpActionReadTarget & ReadOptions;
+
+export type QueryHttpActionPagesParams = HttpActionPagesTarget &
+  ReadOptions & {
+    /** `"forward"` reads the page after the list's last one. */
+    direction?: "forward";
+  };
+
 export type QueryHttpActionResult = {
-  /** Settles when the read does, and never rejects: its outcome is in `getHttpActionReadSelector`'s snapshot. */
+  /** Settles when the read does, and never rejects: its outcome is in the read's selector's snapshot. */
   promise: Promise<void>;
   /** Lets the result go: unused, it is dropped after five minutes. */
   release: () => void;
 };
 
-export type HttpActionReadSnapshot = {
-  /** The last result, and when its upstream answered, in ms on this browser's clock. */
-  data: { result: ExecuteActionResult; fetchedAt: number } | null;
+export type HttpActionReadSnapshot<TData = HttpActionRead> = {
+  /** The last result, whose `fetchedAt` is when its upstream answered, in ms on this browser's clock. */
+  data: TData | null;
   /** The last read's error, or `undefined` after a success or while a read runs. */
   error: unknown;
   isFetching: boolean;
 };
+
+export type HttpActionPagesSnapshot = HttpActionReadSnapshot<
+  InfiniteData<HttpActionRead, Record<string, unknown>>
+>;
 
 const getQueryArgs = ({
   definition,
@@ -56,6 +84,46 @@ const getQueryArgs = ({
   maxTtlSeconds: definition.cache.ttlSeconds,
 });
 
+const getPagesArgs = ({
+  listId,
+  getNextParams,
+  ...target
+}: HttpActionPagesTarget): QueryHttpActionPagesRequest => ({
+  ...getQueryArgs(target),
+  listId,
+  // Loose for the same reason as the parameters.
+  getNextParams: getNextParams as QueryHttpActionPagesRequest["getNextParams"],
+});
+
+/**
+ * Dispatches `initiate` once `wait` settles, unless the read is released
+ * first, and holds what it starts until `release`.
+ */
+function startRead(
+  wait: Promise<unknown> | undefined,
+  initiate: () => PromiseLike<unknown> & { unsubscribe: () => void },
+): QueryHttpActionResult {
+  let subscription: { unsubscribe: () => void } | undefined;
+  let isReleased = false;
+
+  const start = async () => {
+    if (!isReleased) {
+      const started = initiate();
+      subscription = started;
+      await started;
+    }
+  };
+
+  return {
+    // Without a wait, the read starts now, so that a call right after joins it.
+    promise: wait === undefined ? start() : wait.then(start),
+    release: () => {
+      isReleased = true;
+      subscription?.unsubscribe();
+    },
+  };
+}
+
 /**
  * Starts a read of an HTTP action that caches, through the store's RTK Query
  * cache: identical reads join the one in flight, and a result is served again
@@ -69,53 +137,102 @@ export const queryHttpAction =
     skipMemory,
     ...target
   }: QueryHttpActionParams): QueryHttpActionResult => {
-    const args = getQueryArgs(target);
-    let subscription: { unsubscribe: () => void } | undefined;
-    let isReleased = false;
+    const args = { ...getQueryArgs(target), fresh };
 
-    const read = async () => {
-      if (fresh === true) {
-        // A read in flight would answer this one, without `fresh`.
-        await reduxStore.dispatch(
-          actionApi.util.getRunningQueryThunk("queryHttpAction", args),
-        );
-      }
-
-      if (!isReleased) {
-        const started = reduxStore.dispatch(
-          queryHttpActionEndpoint.initiate({ ...args, fresh, skipMemory }),
-        );
-        subscription = started;
-        await started;
-      }
-    };
-
-    return {
-      promise: read(),
-      release: () => {
-        isReleased = true;
-        subscription?.unsubscribe();
-      },
-    };
+    return startRead(
+      // A read in flight would answer this one, without `fresh`.
+      fresh === true
+        ? reduxStore.dispatch(
+            actionApi.util.getRunningQueryThunk("queryHttpAction", args),
+          )
+        : undefined,
+      () =>
+        reduxStore.dispatch(
+          queryHttpActionEndpoint.initiate(args, {
+            forceRefetch: fresh === true || skipMemory === true,
+          }),
+        ),
+    );
   };
+
+/**
+ * Starts a read of a reader's list of an HTTP action that caches, one entry
+ * for the list: its first page, the next page with `direction`, or every page
+ * again with `fresh` or `skipMemory`. Each page is a read like
+ * `queryHttpAction`'s, so a page another reader holds comes from memory. A
+ * list whose last read failed, or one of whose pages expired, is read again.
+ */
+export const queryHttpActionPages =
+  (reduxStore: SdkStore) =>
+  ({
+    direction,
+    fresh,
+    skipMemory,
+    ...target
+  }: QueryHttpActionPagesParams): QueryHttpActionResult => {
+    const args = { ...getPagesArgs(target), fresh, skipMemory };
+    const isRefetch = fresh === true || skipMemory === true;
+    // RTK never checks an infinite entry's own `forceRefetch`.
+    const isStale = () => {
+      const { data, status } = queryHttpActionPagesEndpoint.select(args)(
+        reduxStore.getState(),
+      );
+      return (
+        status === QueryStatus.rejected ||
+        (data?.pages.some((page) => !isUnexpiredRead(page)) ?? false)
+      );
+    };
+
+    return startRead(
+      // A read in flight would answer a refetch with the pages it replaces.
+      isRefetch
+        ? reduxStore.dispatch(
+            actionApi.util.getRunningQueryThunk("queryHttpActionPages", args),
+          )
+        : undefined,
+      () =>
+        reduxStore.dispatch(
+          queryHttpActionPagesEndpoint.initiate(args, {
+            direction,
+            initialPageParam: args.parameters,
+            forceRefetch: isRefetch || (direction === undefined && isStale()),
+          }),
+        ),
+    );
+  };
+
+const toSnapshot = <TData>({
+  data,
+  error,
+  status,
+}: {
+  data?: TData;
+  error?: unknown;
+  status: QueryStatus;
+}): HttpActionReadSnapshot<TData> => ({
+  data: data ?? null,
+  error: status === QueryStatus.rejected ? error : undefined,
+  isFetching: status === QueryStatus.pending,
+});
 
 /**
  * Selects what the store keeps for a read of an HTTP action that caches, so
  * that every reader of the same action and parameters shows the same result.
  * The selector returns the same object until the entry changes.
  */
-export function getHttpActionReadSelector(
+export const getHttpActionReadSelector = (
   target: HttpActionReadTarget,
-): (state: SdkStoreState) => HttpActionReadSnapshot {
-  return createSelector(
+): ((state: SdkStoreState) => HttpActionReadSnapshot) =>
+  createSelector(
     queryHttpActionEndpoint.select(getQueryArgs(target)),
-    ({ data, error, status }): HttpActionReadSnapshot => ({
-      data:
-        data === undefined
-          ? null
-          : { result: data.result, fetchedAt: data.fetchedAt },
-      error: status === QueryStatus.rejected ? error : undefined,
-      isFetching: status === QueryStatus.pending,
-    }),
+    toSnapshot<HttpActionRead>,
   );
-}
+
+/** Selects what the store keeps for a reader's list, as `getHttpActionReadSelector` does for a read. */
+export const getHttpActionPagesSelector = (
+  target: HttpActionPagesTarget,
+): ((state: SdkStoreState) => HttpActionPagesSnapshot) =>
+  createSelector(
+    queryHttpActionPagesEndpoint.select(getPagesArgs(target)),
+    toSnapshot<InfiniteData<HttpActionRead, Record<string, unknown>>>,
+  );

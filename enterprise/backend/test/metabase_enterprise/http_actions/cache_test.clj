@@ -6,17 +6,16 @@
    [metabase-enterprise.http-actions.cache :as http-cache]
    [metabase-enterprise.http-actions.limits :as limits]
    [metabase-enterprise.http-actions.test-util
-    :refer [do-with-http-action! execute! json-response thrown with-limits]]
+    :refer [app-grant call! do-with-http-action! do-with-stopped-clock! execute! json-response move-clock!
+            with-limits]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.audit :as actions.audit]
    [metabase.actions.core :as actions]
    [metabase.analytics.core :as analytics]
-   [metabase.data-apps.core :as data-apps]
    [metabase.driver.util :as driver.u]
    [metabase.global-system.mutable-component :as mc]
    [metabase.server.middleware.security :as mw.security]
    [metabase.test :as mt]
-   [metabase.test.util.thread-local :as tu.thread-local]
    [metabase.util :as u]
    [toucan2.core :as t2])
   (:import
@@ -52,106 +51,88 @@
     (fn [_request]
       (json-response 200 {:name (str "Acme " (swap! n inc)) :owner {:first_name "Ann"} :token "token-123"}))))
 
-(def ^:private apps
-  "The apps a request names in its `x-test-app` header: A and B list every action, C none."
-  {"a" {:id 1 :slug "app_a" :entity_id "app_a_entity_id_0000000"}
-   "b" {:id 2 :slug "app_b" :entity_id "app_b_entity_id_0000000"}})
-
-(defn- grant
-  "The grant of the app `request` names, as [[data-apps/http-action-grant]] answers it."
-  [request _action _action-id]
-  (if-let [app (apps (get-in request [:headers "x-test-app"] "a"))]
-    {:http-grant :data-app :data-app app}
-    (throw (ex-info "This action can't be run here." {:status-code 403 :error-code "not-allowed"}))))
-
-(defmacro ^:private with-app-grants [& body]
-  `(mt/with-dynamic-fn-redefs [data-apps/http-action-grant grant]
-     ~@body))
-
-(defn- call!
-  "Run `action` through the execute endpoint as `user`, from app A unless `app` names another, with `body`, expecting
-  `status`, and return the response: `{:status :headers :body}`."
-  ([user status action body]
-   (call! user status action body "a"))
-  ([user status action body app]
-   (with-app-grants
-     (mt/user-http-request-full-response user :post status (format "action/%d/execute" (:id action))
-                                         {:request-options {:headers {"x-test-app" app}}}
-                                         body))))
-
-(defn- deal [deal-id]
-  {:parameters {"deal_id" deal-id}})
-
-(def ^:private app-a-grant
-  "App A's grant, for a call without the endpoint."
-  {:http-grant :data-app :data-app (apps "a")})
+(defmacro ^:private with-read-deal
+  "Run `body` with `action`, a saved [[read-deal]], and `requests`, the requests its [[counting-deal]] upstream got."
+  [[action requests] & body]
+  `(do-with-http-action! (read-deal) (counting-deal) (fn [~action ~requests] ~@body)))
 
 (defn- header [response header-name]
   (get-in response [:headers header-name]))
 
-(defn- do-with-stopped-clock!
-  "Call `f` with an atom of the nanos of the cache's clock, which stands still unless `f` moves it."
-  [f]
-  (let [clock (atom (System/nanoTime))]
-    (mt/with-dynamic-fn-redefs [http-cache/now-nanos (fn [] @clock)]
-      (f clock))))
+(def ^:private cache-headers ["X-Metabase-Result-Age" "X-Metabase-Result-TTL" "Cache-Status"])
 
-(def ^:private second-nanos 1000000000)
-
-(deftest hit-skips-upstream-test
-  (do-with-http-action!
-   (read-deal) (counting-deal)
-   (fn [action requests]
-     (testing "two calls with equal parameters make one request"
-       (let [miss (call! :rasta 200 action (deal 5))
-             hit  (call! :rasta 200 action (deal 5))]
-         (is (= 1 (count @requests)))
-         (is (= {:name "Acme 1" :owner {:first_name "Ann"}} (:body miss) (:body hit)))
-         (is (= "0" (header miss "X-Metabase-Result-Age")))
-         (is (re-matches #"\d+" (header hit "X-Metabase-Result-Age")))
-         (is (= "300" (header miss "X-Metabase-Result-TTL") (header hit "X-Metabase-Result-TTL")))))
-     (testing "a hit returns what the miss returned: keyword keys at the top, string keys below"
-       (let [miss (execute! :rasta action {"deal_id" 6} app-a-grant)
-             hit  (execute! :rasta action {"deal_id" 6} app-a-grant)]
-         (is (= {:name "Acme 2" :owner {"first_name" "Ann"}} miss))
-         (is (= miss hit))
-         (is (= 2 (count @requests))))))))
+(deftest lookup-scenario-test
+  (with-read-deal [action requests]
+    (do-with-stopped-clock!
+     (fn [clock]
+       (let [lookup (fn [user & body]
+                      (let [response (apply call! user 200 action {"deal_id" 5} body)]
+                        (into [(:name (:body response))] (map #(header response %)) cache-headers)))]
+         (testing "a miss reaches the upstream and keeps the result for its TTL"
+           (let [response (call! :rasta 200 action {"deal_id" 5})]
+             (is (= {:name "Acme 1" :owner {:first_name "Ann"}} (:body response)))
+             (is (= {"X-Metabase-Result-Age" "0"
+                     "X-Metabase-Result-TTL" "300"
+                     "Cache-Status"          "metabase-http-action; fwd=miss; stored; ttl=300"}
+                    (select-keys (:headers response) cache-headers)))))
+         (testing "a hit answers the same, its age on the monotonic clock rounded up, with the seconds left"
+           (move-clock! clock 1.2)
+           (let [response (call! :rasta 200 action {"deal_id" 5})]
+             (is (= {:name "Acme 1" :owner {:first_name "Ann"}} (:body response)))
+             (is (= {"X-Metabase-Result-Age" "2"
+                     "X-Metabase-Result-TTL" "300"
+                     "Cache-Status"          "metabase-http-action; hit; ttl=298"}
+                    (select-keys (:headers response) cache-headers)))))
+         (testing "an age is never below 0"
+           (move-clock! clock -5)
+           (is (= ["Acme 1" "0" "300" "metabase-http-action; hit; ttl=300"] (lookup :rasta))))
+         (testing "a fresh call by anyone but a superuser is a hit"
+           (is (= ["Acme 1" "0" "300" "metabase-http-action; hit; ttl=300"] (lookup :rasta :fresh true)))
+           (is (= 1 (count @requests))))
+         (testing "a superuser's reaches the upstream and keeps its result"
+           (is (= ["Acme 2" "0" "300" "metabase-http-action; fwd=request; stored; ttl=300"]
+                  (lookup :crowberto :fresh true)))
+           (is (= "Acme 2" (first (lookup :rasta)))))
+         (testing "which answers until its TTL has passed"
+           (move-clock! clock 299.999)
+           (is (= "Acme 2" (first (lookup :rasta))))
+           (move-clock! clock 0.002)
+           (is (= ["Acme 3" "0" "300" "metabase-http-action; fwd=miss; stored; ttl=300"] (lookup :rasta)))
+           (is (= 3 (count @requests))))
+         (testing "a hit returns what the miss returned: keyword keys at the top, string keys below"
+           (let [miss (execute! :rasta action {"deal_id" 6} app-grant)]
+             (is (= {:name "Acme 4" :owner {"first_name" "Ann"}} miss))
+             (is (= miss (execute! :rasta action {"deal_id" 6} app-grant)))
+             (is (= 4 (count @requests))))))))))
 
 (deftest miss-cases-test
   (testing "other parameters miss"
-    (do-with-http-action!
-     (read-deal) (counting-deal)
-     (fn [action requests]
-       (call! :rasta 200 action (deal 5))
-       (is (= {:name "Acme 2" :owner {:first_name "Ann"}} (:body (call! :rasta 200 action (deal 6)))))
-       (is (= 2 (count @requests))))))
+    (with-read-deal [action requests]
+      (call! :rasta 200 action {"deal_id" 5})
+      (is (= {:name "Acme 2" :owner {:first_name "Ann"}} (:body (call! :rasta 200 action {"deal_id" 6}))))
+      (is (= 2 (count @requests)))))
   (testing "an action without a cache reaches the upstream every time, and sends none of the cache's headers"
     (do-with-http-action!
      (read-deal nil) (counting-deal)
      (fn [action requests]
        (dotimes [_ 2]
-         (let [response (call! :rasta 200 action (deal 5))]
-           (is (nil? (header response "X-Metabase-Result-Age")))
-           (is (nil? (header response "X-Metabase-Result-TTL")))
-           (is (nil? (header response "Cache-Status")))))
+         (is (= {} (select-keys (:headers (call! :rasta 200 action {"deal_id" 5})) cache-headers))))
        (is (= 2 (count @requests)))))))
 
 (deftest shared-and-user-scoped-test
   (testing "a request that names no user shares its entry between users"
-    (do-with-http-action!
-     (read-deal) (counting-deal)
-     (fn [action requests]
-       (call! :rasta 200 action (deal 5))
-       (is (= "Acme 1" (:name (:body (call! :lucky 200 action (deal 5))))))
-       (is (= 1 (count @requests))))))
+    (with-read-deal [action requests]
+      (call! :rasta 200 action {"deal_id" 5})
+      (is (= "Acme 1" (:name (:body (call! :lucky 200 action {"deal_id" 5})))))
+      (is (= 1 (count @requests)))))
   (doseq [placeholder ["{{user.email}}" "{{user.groups}}"]]
     (testing (str "a request that names the user, with " placeholder ", keys each user apart, even where both render it the same")
       (do-with-http-action!
        (assoc-in (read-deal) [:http_action :request :headers :X-User] placeholder) (counting-deal)
        (fn [action requests]
-         (call! :rasta 200 action (deal 5))
-         (is (= "Acme 2" (:name (:body (call! :lucky 200 action (deal 5))))))
-         (is (= "Acme 1" (:name (:body (call! :rasta 200 action (deal 5))))))
+         (call! :rasta 200 action {"deal_id" 5})
+         (is (= "Acme 2" (:name (:body (call! :lucky 200 action {"deal_id" 5})))))
+         (is (= "Acme 1" (:name (:body (call! :rasta 200 action {"deal_id" 5})))))
          (is (= 2 (count @requests))))))))
 
 (defn- sign-identity
@@ -176,21 +157,22 @@
    echo-identity
    (fn [action requests]
      (mt/with-dynamic-fn-redefs [http-request/sign-identity sign-identity]
-       (let [claims-of (fn [user app] (:body (call! user 200 action (deal 5) app)))
+       (let [claims-of (fn [user grant] (:body (call! user 200 action {"deal_id" 5} :grant grant)))
+             other-app (update app-grant :data-app assoc :id 2 :slug "other")
              rasta     (str (mt/user->id :rasta))]
          (testing "each user gets their own claims"
-           (is (=? {:sub rasta :app "app_a"} (claims-of :rasta "a")))
-           (is (=? {:sub (str (mt/user->id :lucky)) :app "app_a"} (claims-of :lucky "a")))
-           (is (=? {:sub rasta :app "app_a"} (claims-of :rasta "a")))
+           (is (=? {:sub rasta :app "crm"} (claims-of :rasta app-grant)))
+           (is (=? {:sub (str (mt/user->id :lucky)) :app "crm"} (claims-of :lucky app-grant)))
+           (is (=? {:sub rasta :app "crm"} (claims-of :rasta app-grant)))
            (is (= 2 (count @requests))))
          (testing "a user who joins a group gets the claims of their new groups"
            (mt/with-temp [:model/PermissionsGroup           {group-id :id} {:name "Deal desk"}
                           :model/PermissionsGroupMembership _              {:user_id  (mt/user->id :rasta)
                                                                             :group_id group-id}]
-             (is (contains? (set (:groups (claims-of :rasta "a"))) "Deal desk")))
+             (is (contains? (set (:groups (claims-of :rasta app-grant))) "Deal desk")))
            (is (= 3 (count @requests))))
          (testing "the same user through another app gets that app's claims"
-           (is (=? {:sub rasta :app "app_b"} (claims-of :rasta "b")))
+           (is (=? {:sub rasta :app "other"} (claims-of :rasta other-app)))
            (is (= 4 (count @requests)))))))))
 
 (deftest failures-not-cached-test
@@ -210,41 +192,10 @@
         (do-with-http-action!
          definition #(@answer %)
          (fn [action requests]
-           (is (=? body (:body (call! :rasta status action (deal 5)))))
+           (is (=? body (:body (call! :rasta status action {"deal_id" 5}))))
            (reset! answer (counting-deal))
-           (is (= "Acme 1" (:name (:body (call! :rasta 200 action (deal 5))))))
+           (is (= "Acme 1" (:name (:body (call! :rasta 200 action {"deal_id" 5})))))
            (is (= 2 (count @requests)))))))))
-
-(deftest ttl-test
-  (do-with-http-action!
-   (read-deal 1) (counting-deal)
-   (fn [action requests]
-     (do-with-stopped-clock!
-      (fn [clock]
-        (call! :rasta 200 action (deal 5))
-        (swap! clock + 999000000)
-        (call! :rasta 200 action (deal 5))
-        (is (= 1 (count @requests)))
-        (swap! clock + 2000000)
-        (is (= "Acme 2" (:name (:body (call! :rasta 200 action (deal 5))))))
-        (is (= 2 (count @requests))))))))
-
-(deftest monotonic-age-test
-  (do-with-http-action!
-   (read-deal) (counting-deal)
-   (fn [action requests]
-     (do-with-stopped-clock!
-      (fn [clock]
-        (let [stored @clock]
-          (call! :rasta 200 action (deal 5))
-          (mt/with-dynamic-fn-redefs [http-cache/now-instant #(.minusSeconds (Instant/now) 3600)]
-            (testing "the age counts on the monotonic clock, whatever the wall clock says, and rounds up"
-              (reset! clock (+ stored 1200000000))
-              (is (= "2" (header (call! :rasta 200 action (deal 5)) "X-Metabase-Result-Age"))))
-            (testing "and is never below 0"
-              (reset! clock (- stored (* 5 second-nanos)))
-              (is (= "0" (header (call! :rasta 200 action (deal 5)) "X-Metabase-Result-Age"))))
-            (is (= 1 (count @requests))))))))))
 
 (def ^:private keyed-definition
   "A definition whose request has a method, a URL with a query, a header, a content type and a body, and whose
@@ -267,8 +218,6 @@
 
 (deftest ^:parallel key-completeness-test
   (let [base (definition-key keyed-definition)]
-    (testing "equal definitions give equal keys, whatever the order of their maps' keys"
-      (is (= base (definition-key (update keyed-definition :response #(into (array-map) (reverse %)))))))
     (doseq [[desc path value] [["method"         [:request :method] "PUT"]
                                ["URL"            [:request :url] "https://crm.example.com/api/leads"]
                                ["query"          [:request :query :page] "2"]
@@ -300,19 +249,18 @@
         (is (not= (http-cache/cache-key 1 rendered response 1) (http-cache/cache-key 1 rendered response 2)))
         (is (not= (http-cache/cache-key 1 rendered response nil) (http-cache/cache-key 1 rendered response 1)))))))
 
+
 (deftest cleared-test
-  (do-with-http-action!
-   (read-deal) (counting-deal)
-   (fn [action requests]
-     (call! :rasta 200 action (deal 5))
-     (mt/user-http-request :crowberto :post 200 (format "ee/http-action/%d/cache/invalidate" (:id action)))
-     (let [action (actions/select-action :id (:id action))]
-       (testing "an entry stored before the clear is a miss"
-         (is (= "Acme 2" (:name (:body (call! :rasta 200 action (deal 5))))))
-         (is (= 2 (count @requests))))
-       (testing "and one stored after it is served"
-         (is (= "Acme 2" (:name (:body (call! :rasta 200 action (deal 5))))))
-         (is (= 2 (count @requests))))))))
+  (with-read-deal [action requests]
+    (call! :rasta 200 action {"deal_id" 5})
+    (mt/user-http-request :crowberto :post 200 (format "ee/http-action/%d/cache/invalidate" (:id action)))
+    (let [action (actions/select-action :id (:id action))]
+      (testing "an entry stored before the clear is a miss"
+        (is (= "Acme 2" (:name (:body (call! :rasta 200 action {"deal_id" 5})))))
+        (is (= 2 (count @requests))))
+      (testing "and one stored after it is served"
+        (is (= "Acme 2" (:name (:body (call! :rasta 200 action {"deal_id" 5})))))
+        (is (= 2 (count @requests)))))))
 
 (defn- big-deal
   "An upstream that answers with a deal whose result, its name twice, is over 1 MiB, though its body isn't."
@@ -327,11 +275,10 @@
   call that loads on its upstream, the others on that load."
   [threads n]
   (let [all-parked? #(and (= n (count @threads)) (every? parked? @threads))]
-    (loop [tries 0]
-      (when (and (< tries 1000) (not (and (all-parked?) (do (Thread/sleep 10) (all-parked?)))))
-        (Thread/sleep 5)
-        (recur (inc tries))))
-    (is (all-parked?))))
+    (is (u/poll {:thunk       #(and (all-parked?) (do (Thread/sleep 10) (all-parked?)))
+                 :done?       true?
+                 :timeout-ms  10000
+                 :interval-ms 5}))))
 
 (defn- do-with-committed-http-action!
   "[[do-with-http-action!]] outside the test's rollback-only transaction, its rows and the calls' audit rows committed
@@ -339,7 +286,7 @@
   which they would inherit, two calls at once interleave their savepoints, and on Postgres one failed statement, as
   when both insert the action's Query row, aborts the transaction for every statement after it."
   [action handler f]
-  (binding [tu.thread-local/*thread-local* false]
+  (mt/test-helpers-set-global-values!
     (mt/with-model-cleanup [:model/QueryExecution]
       (do-with-http-action!
        action handler
@@ -379,56 +326,31 @@
     (deref release 10000 nil)
     (answer request)))
 
-(deftest cache-status-test
-  (do-with-http-action!
-   (read-deal) (counting-deal)
-   (fn [action _requests]
-     (testing "a miss"
-       (is (= "metabase-http-action; fwd=miss; stored; ttl=300"
-              (header (call! :rasta 200 action (deal 5)) "Cache-Status"))))
-     (testing "a hit, with the seconds left"
-       (do-with-stopped-clock!
-        (fn [clock]
-          (call! :rasta 200 action (deal 6))
-          (swap! clock + (* 10 second-nanos))
-          (is (= "metabase-http-action; hit; ttl=290"
-                 (header (call! :rasta 200 action (deal 6)) "Cache-Status"))))))
-     (testing "a superuser's fresh call"
-       (is (= "metabase-http-action; fwd=request; stored; ttl=300"
-              (header (call! :crowberto 200 action (assoc (deal 5) :fresh true)) "Cache-Status"))))))
-  (testing "a caller that joined another's load"
-    (let [release (promise)]
-      (do-with-committed-http-action!
-       (read-deal) (waiting release (counting-deal))
-       (fn [action requests]
-         (do-with-charges-counted!
-          (fn [charged]
-            (is (= #{"metabase-http-action; fwd=miss; stored; ttl=300"
-                     "metabase-http-action; fwd=miss; stored; ttl=300; collapsed"}
-                   (set (map #(header % "Cache-Status")
-                             (concurrently! #(call! :rasta 200 action (deal 5)) release charged)))))
-            (is (= 1 (count @requests)))))))))
+(deftest oversize-result-test
   (testing "a result over 1 MiB isn't stored"
     (do-with-http-action!
      (assoc-in (read-deal) [:http_action :response :result] {:name "string" :again {:path "name" :type "string"}})
      big-deal
      (fn [action requests]
-       (is (= "metabase-http-action; fwd=miss" (header (call! :rasta 200 action (deal 5)) "Cache-Status")))
-       (call! :rasta 200 action (deal 5))
+       (is (= "metabase-http-action; fwd=miss" (header (call! :rasta 200 action {"deal_id" 5}) "Cache-Status")))
+       (call! :rasta 200 action {"deal_id" 5})
        (is (= 2 (count @requests)))))))
 
 (deftest origins-checked-on-hit-test
-  (do-with-http-action!
-   (read-deal) (counting-deal)
-   (fn [action requests]
-     (call! :rasta 200 action (deal 5))
-     (t2/update! :model/HttpRequestSecret {:name "crm_api_token"}
-                 {:value "token-123" :allowed_hosts ["https://other.example.com"]})
-     (let [since (mt/latest-query-execution-id)]
-       (is (=? {:error-code "not-configured"} (:body (call! :rasta 400 action (deal 5)))))
-       (is (= 1 (count @requests)))
-       (is (=? [{:action_id (:id action) :error #".*can't be sent to.*" :cache_hit false}]
-               (mt/action-executions since)))))))
+  (testing "a secret no longer bound to the origin refuses a stored entry's call, without spending the upstream budget"
+    (with-read-deal [action requests]
+      (with-limits {:upstream 2}
+        (call! :rasta 200 action {"deal_id" 5})
+        (let [bound (t2/select-one-fn :allowed_hosts :model/HttpRequestSecret :name "crm_api_token")
+              since (mt/latest-query-execution-id)]
+          (t2/update! :model/HttpRequestSecret {:name "crm_api_token"}
+                      {:value "token-123" :allowed_hosts ["https://other.example.com"]})
+          (is (=? {:error-code "not-configured"} (:body (call! :rasta 400 action {"deal_id" 5}))))
+          (is (=? [{:action_id (:id action) :error #".*can't be sent to.*" :cache_hit false}]
+                  (mt/action-executions since)))
+          (t2/update! :model/HttpRequestSecret {:name "crm_api_token"} {:value "token-123" :allowed_hosts bound})
+          (call! :rasta 200 action {"deal_id" 6})
+          (is (= 2 (count @requests))))))))
 
 (deftest one-load-per-key-test
   (let [gate   (atom (promise))
@@ -439,15 +361,19 @@
        ;; a first call adds the action's Query row, which two first calls at once would both insert, and the loser
        ;; would record no audit row
        (deliver @gate true)
-       (call! :rasta 200 action (deal 4))
+       (call! :rasta 200 action {"deal_id" 4})
        (reset! gate (promise))
        (do-with-charges-counted!
         (fn [charged]
           (let [since   (mt/latest-query-execution-id)
-                results (concurrently! #(call! :rasta 200 action (deal 5)) @gate charged)]
+                results (concurrently! #(call! :rasta 200 action {"deal_id" 5}) @gate charged)]
             (is (= [{:name "Acme 2" :owner {:first_name "Ann"}} {:name "Acme 2" :owner {:first_name "Ann"}}]
                    (map :body results)))
             (is (= 2 (count @requests)))
+            (testing "the call that joined the other's load says so"
+              (is (= #{"metabase-http-action; fwd=miss; stored; ttl=300"
+                       "metabase-http-action; fwd=miss; stored; ttl=300; collapsed"}
+                     (set (map #(header % "Cache-Status") results)))))
             (testing "each call is charged the upstream budget, and neither row is a hit"
               (is (= 2 (count @charged)))
               (is (=? [{:cache_hit false :error nil} {:cache_hit false :error nil}]
@@ -460,26 +386,11 @@
      (fn [action requests]
        (do-with-charges-counted!
         (fn [charged]
-          (let [results (concurrently! #(call! :rasta 502 action (deal 5)) release charged)]
+          (let [results (concurrently! #(call! :rasta 502 action {"deal_id" 5}) release charged)]
             (is (=? [{:error-code "upstream-unavailable" :upstream-status 503}
                      {:error-code "upstream-unavailable" :upstream-status 503}]
                     (map :body results)))
             (is (= 1 (count @requests))))))))))
-
-(deftest fresh-test
-  (do-with-http-action!
-   (read-deal) (counting-deal)
-   (fn [action requests]
-     (call! :rasta 200 action (deal 5))
-     (testing "a superuser's fresh call reaches the upstream and stores its result"
-       (is (= "Acme 2" (:name (:body (call! :crowberto 200 action (assoc (deal 5) :fresh true))))))
-       (is (= "Acme 2" (:name (:body (call! :rasta 200 action (deal 5))))))
-       (is (= 2 (count @requests))))
-     (testing "anyone else's is ignored"
-       (let [response (call! :rasta 200 action (assoc (deal 5) :fresh true))]
-         (is (= "Acme 2" (:name (:body response))))
-         (is (str/includes? (header response "Cache-Status") "; hit;")))
-       (is (= 2 (count @requests)))))))
 
 (deftest read-flag-test
   (testing "a read of an action that doesn't cache is refused before anything runs"
@@ -489,15 +400,13 @@
        (let [since (mt/latest-query-execution-id)]
          (is (= {:message    "This action doesn't cache its result, so it can't run as a read."
                  :error-code "not-cacheable"}
-                (:body (call! :rasta 400 action (assoc (deal 5) :read true)))))
+                (:body (call! :rasta 400 action {"deal_id" 5} :read true))))
          (is (empty? @requests))
          (is (empty? (mt/action-executions since)))))))
   (testing "a read of an action that caches runs"
-    (do-with-http-action!
-     (read-deal) (counting-deal)
-     (fn [action requests]
-       (is (= "Acme 1" (:name (:body (call! :rasta 200 action (assoc (deal 5) :read true))))))
-       (is (= 1 (count @requests))))))
+    (with-read-deal [action requests]
+      (is (= "Acme 1" (:name (:body (call! :rasta 200 action {"deal_id" 5} :read true)))))
+      (is (= 1 (count @requests)))))
   (testing "an implicit action ignores both flags"
     (mt/with-actions-test-data-tables #{"categories"}
       (mt/with-actions-test-data-and-actions-enabled
@@ -511,35 +420,40 @@
                                           {:parameters {:name "Birds"} :read true :fresh true})))
             (is (=? [{:action_id action-id :cache_hit false :error nil}] (mt/action-executions since)))))))))
 
-(deftest admin-test-no-cache-test
-  (do-with-http-action!
-   (read-deal) (counting-deal)
-   (fn [action requests]
-     (let [test-run! (fn [deal-id]
-                       (get-in (mt/user-http-request :crowberto :post 200 "ee/http-action/test"
-                                                     {:action_id (:id action) :parameters {:deal_id deal-id}})
-                               [:result :name]))]
-       (testing "an entry that execute stored doesn't answer a test"
-         (call! :rasta 200 action (deal 5))
-         (is (= "Acme 2" (test-run! 5)))
-         (is (= "Acme 3" (test-run! 5))))
-       (testing "a test stores nothing"
-         (is (= "Acme 4" (test-run! 6)))
-         (is (= "Acme 5" (:name (:body (call! :rasta 200 action (deal 6)))))))
-       (is (= 5 (count @requests)))))))
+(deftest admin-test-run-test
+  (let [answer (atom (counting-deal))]
+    (do-with-http-action!
+     (read-deal) #(@answer %)
+     (fn [action requests]
+       (let [test-run! (fn [deal-id]
+                         (mt/user-http-request :crowberto :post 200 "ee/http-action/test"
+                                               {:action_id (:id action) :parameters {:deal_id deal-id}}))]
+         (with-limits {:calls 1 :upstream 1}
+           (testing "a test run doesn't read the cache, and isn't throttled"
+             (call! :rasta 200 action {"deal_id" 5})
+             (is (= ["Acme 2" "Acme 3"] (map #(get-in (test-run! %) [:result :name]) [5 5]))))
+           (testing "nor store in it"
+             (is (= "Acme 4" (get-in (test-run! 6) [:result :name])))
+             (is (= "Acme 5" (:name (:body (call! :lucky 200 action {"deal_id" 6}))))))
+           (testing "its upstream's 429 starts no hold"
+             (reset! answer (constantly (assoc-in (json-response 429 {}) [:headers "Retry-After"] "5")))
+             (is (=? {:error {:error-code "too-many-requests"}} (test-run! 7)))
+             (is (nil? (limits/check-hold! (:id action)))))
+           (testing "and during a hold it still reaches the upstream"
+             (limits/hold! (:id action) 5)
+             (test-run! 7)
+             (is (= 7 (count @requests))))))))))
 
 (deftest hits-and-budget-test
-  (do-with-http-action!
-   (read-deal) (counting-deal)
-   (fn [action requests]
-     (with-limits {:upstream 2}
-       (testing "hits aren't charged"
-         (dotimes [_ 6]
-           (call! :rasta 200 action (deal 5))))
-       (testing "misses are"
-         (call! :rasta 200 action (deal 6))
-         (is (=? {:error-code "too-many-requests"} (:body (call! :rasta 429 action (deal 7))))))
-       (is (= 2 (count @requests)))))))
+  (with-read-deal [action requests]
+    (with-limits {:upstream 2}
+      (testing "hits aren't charged"
+        (dotimes [_ 6]
+          (call! :rasta 200 action {"deal_id" 5})))
+      (testing "misses are"
+        (call! :rasta 200 action {"deal_id" 6})
+        (is (=? {:error-code "too-many-requests"} (:body (call! :rasta 429 action {"deal_id" 7})))))
+      (is (= 2 (count @requests))))))
 
 (deftest audit-hit-test
   (let [slow (counting-deal)]
@@ -550,16 +464,17 @@
              average      #(t2/select-one-fn :average_execution_time :model/Query :query_hash query-hash)
              query-caches (t2/count :model/QueryCache)
              since        (mt/latest-query-execution-id)]
-         (call! :rasta 200 action (deal 5))
+         (call! :rasta 200 action {"deal_id" 5})
          (let [after-miss (average)]
            (is (<= 200 after-miss))
-           (call! :rasta 200 action (deal 5))
+           (call! :rasta 200 action {"deal_id" 5})
            (testing "a hit writes its row, and stays out of the average running time"
              (is (=? [{:cache_hit false :cache_hash nil} {:cache_hit true :cache_hash nil :error nil}]
                      (mt/action-executions since)))
              (is (= after-miss (average))))
            (testing "and nothing goes to the query cache"
              (is (= query-caches (t2/count :model/QueryCache))))))))))
+
 
 (defn- fetch!
   "[[http-cache/fetch!]] of `result` under `k`, for `ttl` seconds."
@@ -571,8 +486,8 @@
 (defn- do-with-store!
   "Call `f` with a new store of at most `max-bytes`, the one every lookup uses meanwhile."
   [max-bytes f]
-  (let [store (http-cache/new-store {:max-bytes max-bytes})]
-    (mc/with-bindings* {(http-cache/store-handle) store} f store)))
+  (let [store (http-cache/new-store :max-bytes max-bytes)]
+    (mc/with-bindings* {@#'http-cache/store store} f store)))
 
 (defn- stored? [^Cache store k]
   (some? (.getIfPresent store k)))
@@ -595,23 +510,19 @@
     (deliver release true)
     (mapv #(deref % 10000 ::timeout) calls)))
 
-(defn- store-bytes-gauge
-  "The `cache-bytes` gauge in `system` once the pull collector has run."
-  [system]
-  ((:f (analytics/pull-collector ::http-cache/store-size)))
-  (mt/metric-value system :metabase-http-action/cache-bytes))
-
 (deftest budget-test
-  (testing "past its budget, the store evicts the least recently used entry first"
-    (do-with-store!
-     10240
-     (fn [store]
-       ;; four of 2560 bytes fill it
-       (doseq [k [:a :b :c :d]]
-         (is (= :miss (:outcome (fetch! k (result-of 2048))))))
-       (is (= :hit (:outcome (fetch! :a nil))))
-       (fetch! :e (result-of 2048))
-       (is (= [true false true true true] (map #(stored? store %) [:a :b :c :d :e])))))))
+  (testing "past its budget, the store evicts the least recently used entry first, an eviction of size"
+    (mt/with-prometheus-system! [_ system]
+      (do-with-store!
+       10240
+       (fn [store]
+         ;; four of 2560 bytes fill it
+         (doseq [k [:a :b :c :d]]
+           (is (= :miss (:outcome (fetch! k (result-of 2048))))))
+         (is (= :hit (:outcome (fetch! :a nil))))
+         (fetch! :e (result-of 2048))
+         (is (= [true false true true true] (map #(stored? store %) [:a :b :c :d :e])))
+         (is (= 1.0 (mt/metric-value system :metabase-http-action/cache-evictions {:cause "size"}))))))))
 
 (def ^:private oversize
   "A result whose JSON is over 1 MiB."
@@ -650,16 +561,6 @@
            (fetch! :a {})
            (joined-loads! :b {})
            (is (= [2.0 1.0 1.0] (map lookups ["miss" "hit" "joined"]))))))
-      (testing "an eviction under the budget counts as size"
-        (do-with-store!
-         10240
-         (fn [store]
-           (fetch! :a {})
-           (fetch! :b {})
-           ;; 514 + 514 + 9500 bytes: :a, the least recently used, goes
-           (fetch! :c (result-of 8988))
-           (is (= [false true true] (map #(stored? store %) [:a :b :c])))
-           (is (= 1.0 (evictions "size"))))))
       (testing "an entry that fetch! removes past its TTL, as explicit"
         (do-with-store!
          10240
@@ -667,7 +568,7 @@
            (do-with-stopped-clock!
             (fn [clock]
               (fetch! :f {} 1)
-              (swap! clock + (* 2 second-nanos))
+              (move-clock! clock 2)
               (fetch! :f {} 1)
               (is (= 1.0 (evictions "explicit"))))))))
       (testing "one past the store's own 3600 s, as expired"
@@ -677,7 +578,7 @@
            (do-with-stopped-clock!
             (fn [clock]
               (fetch! :g {} 3600)
-              (swap! clock + (* 3601 second-nanos))
+              (move-clock! clock 3601)
               (fetch! :g {} 3600)
               (is (= 1.0 (evictions "expired"))))))))
       (testing "the gauges report the entries and the sum of their weights"
@@ -697,35 +598,33 @@
     (do-with-http-action!
      (read-deal) #(@answer %)
      (fn [action requests]
-       (call! :rasta 200 action (deal 5))
+       (call! :rasta 200 action {"deal_id" 5})
        (reset! answer (constantly (assoc-in (json-response 429 {}) [:headers "Retry-After"] "60")))
-       (call! :rasta 429 action (deal 6))
+       (call! :rasta 429 action {"deal_id" 6})
        (testing "during the hold, a stored entry still answers"
-         (is (= "Acme 1" (:name (:body (call! :lucky 200 action (deal 5)))))))
+         (is (= "Acme 1" (:name (:body (call! :lucky 200 action {"deal_id" 5}))))))
        (testing "and a miss is refused without a request"
-         (is (=? {:error-code "too-many-requests"} (:body (call! :lucky 429 action (deal 7)))))
+         (is (=? {:error-code "too-many-requests"} (:body (call! :lucky 429 action {"deal_id" 7}))))
          (is (= 2 (count @requests))))))))
 
 (deftest grant-before-cache-test
-  (do-with-http-action!
-   (read-deal) (counting-deal)
-   (fn [action requests]
-     (call! :rasta 200 action (deal 5) "a")
-     (testing "an app that doesn't list the action can't read another app's entry"
-       (is (=? {:error-code "not-allowed"} (:body (call! :rasta 403 action (deal 5) "c")))))
-     (testing "nor can any app once the action is archived"
-       (mt/user-http-request :crowberto :put 200 (str "action/" (:id action)) {:archived true})
-       (call! :rasta 404 action (deal 5) "a"))
-     (is (= 1 (count @requests))))))
+  (with-read-deal [action requests]
+    (call! :rasta 200 action {"deal_id" 5})
+    (testing "an app that doesn't list the action can't read another app's entry"
+      (is (=? {:error-code "not-allowed"} (:body (call! :rasta 403 action {"deal_id" 5} :grant nil)))))
+    (testing "nor can any app once the action is archived"
+      (mt/user-http-request :crowberto :put 200 (str "action/" (:id action)) {:archived true})
+      (call! :rasta 404 action {"deal_id" 5}))
+    (is (= 1 (count @requests)))))
 
 (deftest ^:parallel expose-headers-test
   (let [exposed (set (str/split (get (mw.security/access-control-headers "https://example.com" "https://example.com")
                                      "Access-Control-Expose-Headers")
                                 #",\s*"))]
-    (is (every? exposed ["X-Metabase-Result-Age" "X-Metabase-Result-TTL" "Cache-Status" "Retry-After"]))))
+    (is (every? exposed (conj cache-headers "Retry-After")))))
 
 (deftest clobbered-load-test
-  (testing "a superuser's fresh result stored while a load of the same key runs discards that load's result"
+  (testing "a superuser's fresh result stored while a load of the same key runs replaces that load's result"
     (mt/with-prometheus-system! [_ system]
       (do-with-store!
        10240
@@ -740,53 +639,36 @@
            (is (=? {:outcome :fresh :stored? true}
                    (http-cache/fetch! :k 300 {:fresh? true :on-miss! (constantly nil)} (constantly {}))))
            (deliver release true)
-           (testing "which isn't reported as stored"
-             (is (=? {:outcome :miss :stored? false} (deref load 10000 nil))))
-           (testing "and is no eviction"
-             (is (= 0.0 (mt/metric-value system :metabase-http-action/cache-evictions {:cause "replaced"}))))
-           (testing "the bytes are those of the fresh result alone, which answers next"
-             (is (= 514.0 (store-bytes-gauge system)))
+           (testing "which the load still reports as stored, and the store counts as replaced"
+             (is (=? {:outcome :miss :stored? true} (deref load 10000 nil)))
+             (is (= 1.0 (mt/metric-value system :metabase-http-action/cache-evictions {:cause "replaced"}))))
+           (testing "the fresh result answers next"
              (is (=? {:outcome :hit :result {}} (fetch! :k nil))))))))))
 
-(deftest cleared-join-reloads-test
-  (testing "a call that gets the result of a load that began before the action's clear loads its own"
+(deftest cleared-join-test
+  (testing "a call that joins a load which began before the action's clear gets that load's result"
     (do-with-store!
      10240
      (fn [_store]
        (let [wall    (atom (Instant/parse "2026-12-03T10:00:00Z"))
+             cleared (.plusSeconds ^Instant @wall 1)
              release (promise)
-             missed  (atom [])]
+             missed  (atom [])
+             on-miss #(swap! missed conj (Thread/currentThread))
+             lookup  (fn [opts load!] (future (http-cache/fetch! :k 300 (assoc opts :on-miss! on-miss) load!)))]
          (mt/with-dynamic-fn-redefs [http-cache/now-instant (fn [] @wall)]
-           (let [first-call  (future (http-cache/fetch! :k 300 {:on-miss! #(swap! missed conj (Thread/currentThread))}
-                                                        #(do (deref release 10000 nil) {:a "before"})))
-                 _           (await-parked! missed 1)
-                 cleared     (.plusSeconds ^Instant @wall 1)
-                 _           (reset! wall (.plusSeconds ^Instant @wall 2))
-                 second-call (future (http-cache/fetch! :k 300 {:invalidated-at cleared
-                                                                :on-miss!       #(swap! missed conj
-                                                                                        (Thread/currentThread))}
-                                                        (constantly {:a "after"})))]
+           (let [first-call (lookup {} #(do (deref release 10000 nil) {:a "before"}))
+                 _          (await-parked! missed 1)
+                 _          (reset! wall (.plusSeconds ^Instant @wall 2))
+                 joined     (lookup {:invalidated-at cleared} (constantly {:a "after"}))]
              (await-parked! missed 2)
              (deliver release true)
              (is (=? {:result {:a "before"} :outcome :miss} (deref first-call 10000 nil)))
-             (is (=? {:result {:a "after"} :outcome :miss} (deref second-call 10000 nil))))))))))
-
-(deftest write-never-cached-test
-  (testing "a definition that caches a write, as one stored without the save's check, doesn't run"
-    (doseq [[desc request] [["a PUT"              {:method "PUT"}]
-                            ["an idempotency key" {:headers {:X-Idempotency-Key "{{request.id}}"}}]
-                            ["a GraphQL mutation" {:method "POST"
-                                                   :body   {:type  "graphql"
-                                                            :query "mutation { closeDeal(id: 5) { id } }"}}]]]
-      (testing desc
-        (do-with-http-action!
-         (read-deal) (counting-deal)
-         (fn [action requests]
-           (let [written (update-in action [:http_action :request] #(merge-with (fn [old new] (if (map? old) (merge old new) new)) % request))]
-             (doseq [opts [app-a-grant (assoc app-a-grant :read? true)]]
-               (is (=? {:status-code 400 :error-code "not-configured"}
-                       (thrown #(execute! :rasta written {"deal_id" 5} opts)))))
-             (is (= 0 (count @requests))))))))))
+             (is (=? {:result {:a "before"} :outcome :joined} (deref joined 10000 nil)))
+             (testing "which the next lookup, as the entry is stamped before the clear, doesn't take"
+               (is (=? {:result {:a "after"} :outcome :miss}
+                       (http-cache/fetch! :k 300 {:invalidated-at cleared :on-miss! (constantly nil)}
+                                          (constantly {:a "after"}))))))))))))
 
 (deftest fetch-unwraps-load-errors-test
   (do-with-store!

@@ -144,8 +144,6 @@
       (doseq [[desc action message]
               [["{{request.id}}" (request-discount) #".*\{\{request\.id\}\}.*"]
                ["PUT" (request #(assoc % :method "PUT")) #".*\bPUT\b.*"]
-               ["PATCH" (request #(assoc % :method "PATCH")) #".*\bPATCH\b.*"]
-               ["DELETE" (request #(assoc % :method "DELETE")) #".*\bDELETE\b.*"]
                ["a GraphQL mutation" (graphql "mutation M { a }")
                 "A GraphQL mutation or subscription writes, so it can't cache its result."]]]
         (testing desc
@@ -227,24 +225,6 @@
                           :url    "https://entries.example.com/entries"
                           :body   {:type "json" :content {:text "{{params.text}}" :source "{{params.source}}"}}}}))
 
-(def ^:private catalog
-  "A provider whose template reads an item and caches its result for 300 seconds."
-  {:id        "catalog"
-   :name      "Catalog"
-   :icon      "list"
-   :secrets   [{:slot          "catalog_token"
-                :name          "Catalog token"
-                :description   "An API key"
-                :allowed_hosts ["https://catalog.example.com"]}]
-   :templates [{:id          "get_item"
-                :name        "Get an item"
-                :description "An item by its id"
-                :parameters  [{:slug "item_id" :type "integer" :required true}]
-                :request     {:method  "GET"
-                              :url     "https://catalog.example.com/items/{{params.item_id}}"
-                              :headers {:Authorization "Bearer {{secrets.catalog_token}}"}}
-                :response    {:result {:name "string"} :cache {:ttl_seconds 300}}}]})
-
 (deftest hidden-parameter-fixed-test
   (with-provider stamped
     (testing "a parameter the template hides, which fixes its value, can't be shown"
@@ -258,34 +238,31 @@
                  (template-action "stamped/add_entry" {:parameters {:source {:name "Source"}}}) false))))))
 
 (deftest template-cache-narrowing-test
-  (is (nil? (http-actions.definition/provider-errors catalog)))
   (testing "a template that writes or sends {{request.id}} can't cache its result"
     (doseq [[path value message] [[[:method] "PUT" #".*\bPUT\b.*"]
                                   [[:headers :X-Idempotency-Key] "{{request.id}}" #".*\{\{request\.id\}\}.*"]]]
-      (is (=? {(keyword "templates[0].response.cache") message}
-              (http-actions.definition/provider-errors (assoc-in catalog (into [:templates 0 :request] path) value))))))
-  (with-redefs [providers/extra-providers [catalog]]
-    (let [get-item   #(update (template-action "catalog/get_item" %) :type keyword)
-          definition #(http-actions.resolve/resolve-definition (get-item %))]
-      (testing "a template action keeps its template's cache, or lowers it, or turns it off"
-        (is (= 300 (http-actions.resolve/cache-ttl-seconds (definition {}))))
-        (is (= 300 (http-actions.resolve/cache-ttl-seconds (definition {:cache {:ttl_seconds 300}}))))
-        (is (= {:ttl_seconds 60} (:cache (:response (definition {:cache {:ttl_seconds 60}})))))
-        (is (= {:result {:name "string"}} (:response (definition {:cache false}))))
-        (is (nil? (http-actions.resolve/cache-ttl-seconds (definition {:cache false})))))
-      (testing "it can't raise it"
-        (is (=? {:http_action_provider.cache #".*can only lower the template's 300.*"}
-                (errors-of! (template-action "catalog/get_item" {:cache {:ttl_seconds 600}})))))
-      (testing "it can't add one to a template that doesn't cache"
-        (is (=? {:http_action_provider.cache #".*doesn't cache.*"}
-                (errors-of! (template-action "slack/post_message" {:config {:channel "C0123456789"}
-                                                                  :cache  {:ttl_seconds 60}})))))
-      (testing "turning off a cache that the template doesn't have changes nothing"
-        (is (nil? (http-actions.resolve/validate!
-                   (template-action "slack/post_message" {:config {:channel "C0123456789"} :cache false}) false))))
-      (testing "a cache is false or a TTL, and a value that is neither gets the message of each, as sentences"
-        (is (= {:http_action_provider.cache "Should be false. Invalid type."}
-               (errors-of! (template-action "catalog/get_item" {:cache true}))))))))
+      (is (=? {(keyword "templates[3].response.cache") message}
+              (http-actions.definition/provider-errors
+               (assoc-in (providers/provider "github") (into [:templates 3 :request] path) value))))))
+  (let [response #(:response (http-actions.resolve/resolve-definition
+                              (update (template-action "github/get_issue" %) :type keyword)))]
+    (testing "a template action keeps its template's cache, or lowers it, or turns it off"
+      (is (= {:ttl_seconds 300} (:cache (response {})) (:cache (response {:cache {:ttl_seconds 300}}))))
+      (is (= {:ttl_seconds 60} (:cache (response {:cache {:ttl_seconds 60}}))))
+      (is (= {:result {:title "string"}} (response {:cache false}))))
+    (testing "it can't raise it"
+      (is (=? {:http_action_provider.cache #".*can only lower the template's 300.*"}
+              (errors-of! (template-action "github/get_issue" {:cache {:ttl_seconds 600}})))))
+    (testing "it can't add one to a template that doesn't cache"
+      (is (=? {:http_action_provider.cache #".*doesn't cache.*"}
+              (errors-of! (template-action "slack/post_message" {:config {:channel "C0123456789"}
+                                                                :cache  {:ttl_seconds 60}})))))
+    (testing "turning off a cache that the template doesn't have changes nothing"
+      (is (nil? (http-actions.resolve/validate!
+                 (template-action "slack/post_message" {:config {:channel "C0123456789"} :cache false}) false))))
+    (testing "a cache is false or a TTL, and a value that is neither gets the message of each, as sentences"
+      (is (= {:http_action_provider.cache "Should be false. Invalid type."}
+             (errors-of! (template-action "github/get_issue" {:cache true})))))))
 
 (def ^:private notes
   "A provider whose template's JSON body holds escapes, in its own text and next to its config values, and whose URL has

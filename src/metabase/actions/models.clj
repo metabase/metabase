@@ -1115,9 +1115,9 @@
                                          (delete-action-tests-for-actions! (mapv :id actions)))}))
 
 (mu/defn invalidate-http-action-cache! :- [:maybe ms/TemporalInstant]
-  "Clear the result cache of the HTTP action with `action-id` on every node: set its `cache_invalidated_at` to now, on
-  the wall clock the cache stamps entries with, and return it; nil when no HTTP action has that id. Runtime state, like
-  a Card's `last_used_at`, not an edit: `updated_at` stays and no event is published."
+  "Clear the result cache of the HTTP action with `action-id` on every node: set its `cache_invalidated_at` to now and
+  return it, or nil when no HTTP action has that id. Runtime state, like a Card's `last_used_at`: `updated_at` stays
+  and no event is published."
   [action-id :- ::lib.schema.id/action]
   (let [now (mi/current-timestamp)]
     (when (pos? (actions.db/set-cache-invalidated-at! action-id now))

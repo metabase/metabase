@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
@@ -116,7 +116,7 @@ function ProjectsReader({
 }
 
 function ProjectsPager() {
-  const { pages, hasNextPage, fetchNextPage } = useActionInfiniteQuery(
+  const { pages, hasNextPage, fetchNextPage, refetch } = useActionInfiniteQuery(
     LINEAR_PROJECTS,
     {
       params: { first: 50 },
@@ -133,6 +133,7 @@ function ProjectsPager() {
       {hasNextPage && (
         <button onClick={() => fetchNextPage()}>Next page</button>
       )}
+      <button onClick={() => refetch()}>Refetch</button>
     </div>
   );
 }
@@ -261,7 +262,7 @@ describe("mockDataAppAction with an HTTP action", () => {
     });
   });
 
-  it("answers useActionInfiniteQuery with a page for each parameters", async () => {
+  it("answers useActionInfiniteQuery with a page for each parameters, and every page again on refetch", async () => {
     const linearProjects = mockDataAppAction(LINEAR_PROJECTS, ({ after }) =>
       after === undefined
         ? { end_cursor: "c-1", has_next_page: true }
@@ -284,6 +285,15 @@ describe("mockDataAppAction with an HTTP action", () => {
       { parameters: { first: 50 } },
       { parameters: { first: 50, after: "c-1" } },
     ]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Refetch" }));
+
+    await waitFor(() => expect(linearProjects.calls()).toHaveLength(4));
+    expect(linearProjects.calls().slice(2)).toEqual([
+      { parameters: { first: 50 } },
+      { parameters: { first: 50, after: "c-1" } },
+    ]);
+    expect(screen.getByText("Cursors c-1, c-2")).toBeInTheDocument();
   });
 
   it.each<[string, Record<string, unknown>, RegExp]>([

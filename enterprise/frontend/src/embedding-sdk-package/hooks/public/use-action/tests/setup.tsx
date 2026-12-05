@@ -3,8 +3,10 @@
 import type { ReactNode } from "react";
 
 import {
+  getHttpActionPagesSelector,
   getHttpActionReadSelector,
   queryHttpAction,
+  queryHttpActionPages,
 } from "embedding-sdk-bundle/lib/query-http-action";
 import { getLoginStatus } from "embedding-sdk-bundle/store/selectors";
 import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui";
@@ -23,6 +25,8 @@ export function renderReaders(
     bundleExports = {
       queryHttpAction,
       getHttpActionReadSelector,
+      queryHttpActionPages,
+      getHttpActionPagesSelector,
       getLoginStatus,
     },
   }: RenderReadersOpts = {},

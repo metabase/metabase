@@ -1,5 +1,9 @@
-// eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- reuse the shared abort/status error helpers rather than re-implementing them
-import { getErrorStatus, isAbortError } from "metabase/api/client/errors";
+import {
+  getErrorStatus,
+  isAbortError,
+  parseSeconds,
+  // eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- reuse the shared abort/status/seconds helpers rather than re-implementing them
+} from "metabase/api/client/errors";
 // eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- reuse the shared object guard to read the kebab-case keys of an error body
 import { isObject } from "metabase-types/guards";
 
@@ -63,7 +67,7 @@ export const toActionExecuteError = (error: unknown): ActionExecuteError => {
         ...(typeof upstreamStatus === "number" ? { upstreamStatus } : {}),
       },
       isCancelled: isAbort || Boolean(isCancelled),
-      ...(retryAfter !== undefined ? { retryAfter } : {}),
+      ...(retryAfter !== null ? { retryAfter } : {}),
     };
   }
 
@@ -73,15 +77,9 @@ export const toActionExecuteError = (error: unknown): ActionExecuteError => {
   };
 };
 
-/**
- * The seconds of the response's `Retry-After`, which the client keeps with the
- * error of a raw request. Metabase sends seconds, never an HTTP date.
- */
-function getRetryAfterSeconds(error: unknown): number | undefined {
+/** The seconds of the response's `Retry-After`, which the client keeps with the error of a raw request. */
+function getRetryAfterSeconds(error: unknown): number | null {
   const headers = isObject(error) ? error.headers : undefined;
-  const retryAfter = isObject(headers) ? headers["retry-after"] : undefined;
 
-  return typeof retryAfter === "string" && /^\d+$/.test(retryAfter)
-    ? Number(retryAfter)
-    : undefined;
+  return parseSeconds(isObject(headers) ? headers["retry-after"] : undefined);
 }

@@ -6,7 +6,6 @@ import {
   parseRequestBody,
   setupCreateHttpActionEndpoint,
   setupHttpActionsEndpoints,
-  setupInvalidateHttpActionCacheEndpoint,
   setupTestActionEndpoint,
 } from "__support__/server-mocks";
 import { screen, waitFor, within } from "__support__/ui";
@@ -231,17 +230,6 @@ const CACHED_LOOKUP_DEAL = createMockHttpRequestAction({
     response: {
       ...LOOKUP_DEAL.http_action.response,
       cache: { ttl_seconds: 300 },
-    },
-  },
-});
-
-const CREATE_ISSUE = createMockHttpRequestAction({
-  ...TEAM_NAME,
-  name: "createIssue",
-  http_action: {
-    request: {
-      ...TEAM_NAME.http_action.request,
-      body: { type: "graphql", query: "mutation { issueCreate { id } }" },
     },
   },
 });
@@ -1078,57 +1066,24 @@ describe("HttpActionPage", () => {
       });
 
       await userEvent.type(await findCacheInput(), "300");
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({
-          name: LOOKUP_DEAL.name,
-          http_action: {
-            ...LOOKUP_DEAL.http_action,
-            response: {
-              ...LOOKUP_DEAL.http_action.response,
-              cache: { ttl_seconds: 300 },
-            },
+      expect(await saveAndGetBody(PUT_ROUTE)).toEqual({
+        name: LOOKUP_DEAL.name,
+        http_action: {
+          ...LOOKUP_DEAL.http_action,
+          response: {
+            ...LOOKUP_DEAL.http_action.response,
+            cache: { ttl_seconds: 300 },
           },
-        }),
-      );
-    });
-
-    it("shows under the field what the server says of a cache for a GraphQL mutation", async () => {
-      const message =
-        "A GraphQL mutation or subscription writes, so it can't cache its result.";
-      setup({
-        action: CREATE_ISSUE,
-        initialRoute: "/data-studio/http-actions/1/response",
-        resolution: () => ({
-          status: 400,
-          body: { errors: { "http_action.response.cache": message } },
-        }),
-      });
-
-      const input = await findCacheInput();
-      expect(input).toBeEnabled();
-      await userEvent.type(input, "300");
-
-      expect(
-        await within(screen.getByRole("region", { name: "Cache" })).findByText(
-          message,
-        ),
-      ).toBeInTheDocument();
-      expect(getLastRequestBody("action-resolve")).toMatchObject({
-        action: { http_action: { response: { cache: { ttl_seconds: 300 } } } },
+        },
       });
     });
 
-    it("clears the cache after confirming, and shows when", async () => {
+    it("clears the cache after confirming, and shows when from the refetched action", async () => {
       setup({
         action: CACHED_LOOKUP_DEAL,
         initialRoute: "/data-studio/http-actions/1/response",
       });
-      setupInvalidateHttpActionCacheEndpoint(
-        CACHED_LOOKUP_DEAL.id,
-        "2026-12-03T10:00:00Z",
-      );
 
       await userEvent.click(
         await screen.findByRole("button", { name: "Clear cache" }),
@@ -1150,9 +1105,7 @@ describe("HttpActionPage", () => {
       expect(
         fetchMock.callHistory.calls("http-action-1-cache-invalidate"),
       ).toHaveLength(1);
-      expect(
-        await screen.findByText(/^Last cleared .*2026/),
-      ).toBeInTheDocument();
+      expect(await screen.findByText(/^Last cleared /)).toBeInTheDocument();
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
@@ -1219,16 +1172,15 @@ describe("HttpActionPage", () => {
       expect(screen.getAllByText("not-cacheable")).toHaveLength(1);
       expect(within(dialog).getByText("Sales")).toBeInTheDocument();
       expect(within(dialog).queryByText("Support")).not.toBeInTheDocument();
-      expect(getLastSaveBody("PUT")).toBeUndefined();
+      expect(getRouteRequestBodies(PUT_ROUTE)).toEqual([]);
       await userEvent.click(
         within(dialog).getByRole("button", { name: "Turn off and save" }),
       );
 
       await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({
-          name: LOOKUP_DEAL.name,
-          http_action: LOOKUP_DEAL.http_action,
-        }),
+        expect(getRouteRequestBodies(PUT_ROUTE)).toEqual([
+          { name: LOOKUP_DEAL.name, http_action: LOOKUP_DEAL.http_action },
+        ]),
       );
     });
 
@@ -1241,14 +1193,11 @@ describe("HttpActionPage", () => {
 
       await userEvent.clear(await findCacheInput());
       expect(screen.queryByText(/not-cacheable/)).not.toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
-      await waitFor(() =>
-        expect(getLastSaveBody("PUT")).toEqual({
-          name: LOOKUP_DEAL.name,
-          http_action: LOOKUP_DEAL.http_action,
-        }),
-      );
+      expect(await saveAndGetBody(PUT_ROUTE)).toEqual({
+        name: LOOKUP_DEAL.name,
+        http_action: LOOKUP_DEAL.http_action,
+      });
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 

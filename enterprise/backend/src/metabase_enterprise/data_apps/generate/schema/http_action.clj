@@ -46,8 +46,8 @@
   set, those that aren't hidden, and the fields of its result; and, when its result is kept, for how many seconds, as
   `:cache {:ttlSeconds n}`. Throws what [[metabase-enterprise.http-actions.core/resolve-definition]] throws."
   [{:keys [id entity_id] action-name :name :as action}]
-  (let [{:keys [parameters response] :as definition} (http-actions/resolve-definition action)
-        ttl-seconds                                  (http-actions/cache-ttl-seconds definition)]
+  (let [{:keys [parameters response]} (http-actions/resolve-definition action)
+        ttl-seconds                    (get-in response [:cache :ttl_seconds])]
     (cond-> {:type       "http-action"
              :key        action-name
              :id         id

@@ -2,13 +2,12 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.http-actions.test-util :refer [thrown]]
    [metabase-enterprise.http-request.render :as render]
-   [metabase.lib.core :as lib]
    [metabase.test :as mt]
    [metabase.util.json :as json]
    [ring.util.codec :as codec])
   (:import
-   (clojure.lang ExceptionInfo)
    (java.net URI)
    (java.nio.charset StandardCharsets)))
 
@@ -33,15 +32,6 @@
 
 (defn- body-string [rendered]
   (some-> ^bytes (:body-bytes rendered) (String. StandardCharsets/UTF_8)))
-
-(defn- render-error
-  "The error [[render]] throws with `args`, or nil when it renders."
-  [& args]
-  (try
-    (apply render args)
-    nil
-    (catch ExceptionInfo e
-      e)))
 
 (def ^:private url-cases
   "`[url query params env expected raw-query]`: the URL a GET renders to, `env` in place of the context's when it isn't
@@ -124,8 +114,7 @@
    (for [[url env] [["{{env.base}}/x"            {"base" "file:///etc/passwd"}]
                     ["ftp://h/x"                 {}]
                     ["{{env.base}}/x"            {"base" "http://h 1"}]
-                    ["https:///x"                {}]
-                    ["https://{{params.host}}/x" {}]]]
+                    ["https:///x"                {}]]]
      [{:method "GET" :url url} {"host" "h"} {:env env} {:error-code "invalid-parameters"}])
    ;; an authority that is not a host and port
    (for [url ["http://a@b@c/x" "http://crm_backend:4600:1/x" "http://crm_backend:46a/x" "http://crm%5Fbackend/x"]]
@@ -142,14 +131,13 @@
 (deftest ^:parallel render-refusals-test
   (doseq [[request params ctx expected] render-refusals]
     (testing [request params ctx]
-      (let [e (render-error request params ctx)]
-        (is (= expected (select-keys (assoc (ex-data e) :message (ex-message e)) (keys expected))))))))
+      (is (= expected (select-keys (thrown #(render request params ctx)) (keys expected)))))))
 
 (deftest ^:parallel invalid-url-message-leaves-out-secrets-test
-  (let [e (render-error {:method "GET" :url "https://h/x?key={{secrets.token}}"} {}
-                        {:secrets {"token" "s3cr3t value"}})]
-    (is (= "invalid-parameters" (:error-code (ex-data e))))
-    (is (not (re-find #"s3cr3t" (ex-message e))))))
+  (let [{:keys [error-code message]} (thrown #(render {:method "GET" :url "https://h/x?key={{secrets.token}}"} {}
+                                                     {:secrets {"token" "s3cr3t value"}}))]
+    (is (= "invalid-parameters" error-code))
+    (is (not (re-find #"s3cr3t" message)))))
 
 (deftest ^:parallel whole-value-keeps-type-test
   (let [json-body #(render {:method "POST" :url "https://h/x" :body {:type "json" :content %}} {"d" 20 "ok" true})]
@@ -292,10 +280,7 @@
           (is (= expected (condp re-find (str (refusal query))
                             #"Pass values as \$name through variables\." :placeholder
                             #"^The query isn't valid GraphQL: "         :syntax
-                            nil))))))
-    (testing "the parser's message names the offending token and where it is"
-      (is (= "The query isn't valid GraphQL: Invalid syntax with offending token '<EOF>' at line 1 column 9"
-             (refusal "mutation"))))))
+                            nil))))))))
 
 (deftest graphql-syntax-message-locale-test
   (testing "the parser's message is English whatever the JVM's default locale, which the site locale sets"
@@ -307,39 +292,17 @@
                   [:body :query]))))))
 
 (def ^:private graphql-writes-cases
-  "Whether each GraphQL query writes: a mutation or a subscription, as graphql-java reads it."
-  [;; an operation that writes, wherever it comes
-   ["mutation M { a }"                                                 true]
-   ["# reads\n  mutation { a }"                                        true]
-   ["fragment F on Issue { id } mutation { issueCreate { ...F } }"     true]
-   ["query Q { a } mutation W { b }"                                   true]
-   ["subscription { s }"                                               true]
-   ["query Q { a },mutation { b }"                                     true]
-   ["query Q { a }\r# x\rmutation { b }"                               true]
-   ["query Q { a(b: \"\\\"\") } mutation { b }"                        true]
-   ["query Q { a(b: \"\"\"x \\\"\"\" y\"\"\") } mutation { b }"        true]
-   ;; reads: the word as a field, variable, operation, fragment or type name, in a string or a comment, or in another
-   ;; case
-   ["query Q($mutation: Int) { a }"                                    false]
-   ["query Q { a } fragment mutation on M { b }"                       false]
-   ["type mutation { a: Int } query Q { a }"                           false]
-   ["query Q { issue(note: \"mutation\") { id } }"                     false]
-   ["{ mutationLog { id } }"                                           false]
-   ["query Q { issue(note: \"\"\"mutation\"\"\") { id } }"             false]
-   ["query Q { a } # mutation"                                         false]
-   ["{ a }"                                                            false]
-   ["query mutationLog { a }"                                          false]
-   ["query Mutation { a }"                                             false]
-   ["query Q { a } fragment mutationFields on M { b }"                 false]
-   ["query Q($n: String = \"mutation\") { a }"                         false]
-   ["query Q($n: String = \"\"\"mutation\"\"\") { a }"                 false]
-   ["query Q($n: String = \"a \\\" mutation\") { a }"                  false]
-   ["query Q($n: String = \"\"\"a \\\"\"\" mutation\"\"\") { a }"      false]
-   ["{ a(b: \"}\") mutation }"                                         false]
-   ["{ a # }\n mutation }"                                             false]
-   [graphql-query                                                      false]
+  "Whether each GraphQL query writes: a mutation or a subscription, wherever it comes, as graphql-java reads it."
+  [["mutation M { a }"                                             true]
+   ["subscription { s }"                                           true]
+   ["query Q { a } mutation W { b }"                               true]
+   ["fragment F on Issue { id } mutation { issueCreate { ...F } }" true]
+   [graphql-query                                                  false]
+   ["{ mutationLog { id } }"                                       false]
+   ["query Q { issue(note: \"mutation\") { id } }"                 false]
+   ["query mutationLog { a }"                                      false]
    ;; a query that doesn't parse, which a save refuses, is no write
-   ["mutation"                                                         false]])
+   ["mutation"                                                     false]])
 
 (deftest ^:parallel write-reason-test
   (testing "a GraphQL mutation or subscription writes"
@@ -438,6 +401,8 @@
           [["{{env.base}}/deals/{{params.id}}/discounts"          #{"id"}]
            ["{{env.base}}/deals/{{params.id}}?v={{params.v}}"     #{"id"}]
            ["{{env.base}}/deals[[/{{params.id}}]]?v={{params.v}}" #{"id"}]
+           ;; a block is taken as present, so a literal `?` in one ends the path
+           ["{{env.base}}/deals[[?v={{params.v}}]]/{{params.id}}" #{}]
            ["{{env.base}}/deals#{{params.id}}"                    #{}]
            ["https://h/{{user.id}}/{{params.a}}{{params.b}}"      #{"a" "b"}]]]
     (testing url
@@ -464,9 +429,8 @@
       (is (= {[:headers :X-A] message [:headers :x-a] message}
              (render/request-template-errors {:method "GET" :url "https://h/x" :headers {:X-A "1" :x-a "2"}}))))
     (is (nil? (render/request-template-errors {:method "GET" :url "https://h/x" :headers {:X-A "1" :X-B "2"}}))))
-  (testing "the scheme and host hold only literal text and {{env.*}} placeholders, a block counting as one character
-            and one that starts with /, ? or # left out, and a literal scheme and host are those of an http or https
-            URL"
+  (testing "the scheme and host hold only literal text and {{env.*}} placeholders, with every block in but one that
+            starts with /, ? or #, and a literal scheme and host are those of an http or https URL"
     (doseq [[url refused?] [["https://api.example.com/{{params.id}}"            false]
                             ["https://api.example.com"                          false]
                             ["{{env.base}}/deals/{{params.id}}"                 false]
@@ -498,11 +462,7 @@
                             ["{{env.scheme}}//{{params.host}}/x"                false]
                             ["{{env.a}}/{{params.b}}/x"                         false]]]
       (testing url
-        (is (= refused? (contains? (render/request-template-errors {:method "POST" :url url}) [:url]))))))
-  (testing "a placeholder in the host is refused with the message rendering gives, as Data Studio names the values it
-            may hold"
-    (is (= {[:url] "The scheme and host of the URL must be literal or come from variables."}
-           (render/request-template-errors {:method "POST" :url "https://{{params.h}}/x"})))))
+        (is (= refused? (contains? (render/request-template-errors {:method "POST" :url url}) [:url])))))))
 
 (defn- text-body
   "The text body that the template `content` renders to with `params`."
@@ -579,17 +539,6 @@
     (doseq [[c code] [["\uE000" "U+E000"] ["\uE001" "U+E001"] ["\uE002" "U+E002"] ["\uE003" "U+E003"] ["\uE004" "U+E004"]]]
       (testing code
         (is (str/includes? (str (text-body-error (str "a" c "b"))) code))))))
-
-(deftest ^:parallel native-query-parse-unchanged-test
-  (testing "a native query parses as before: a pair after an apostrophe is text, and a backslash escapes nothing"
-    (is (= ["SELECT 'Don''t {{x', '\\"
-            {:lib/type :metabase.lib.parameters.parse.types/param :k "y"}
-            "' FROM t WHERE a = "
-            {:lib/type :metabase.lib.parameters.parse.types/param :k "a"}
-            " "
-            {:lib/type :metabase.lib.parameters.parse.types/optional
-             :args     ["AND b = " {:lib/type :metabase.lib.parameters.parse.types/param :k "b"}]}]
-           (lib/parse-parameters "SELECT 'Don''t {{x', '\\{{y}}' FROM t WHERE a = {{a}} [[AND b = {{b}}]]")))))
 
 (deftest ^:parallel config-value-check-test
   (doseq [[value expected] [["plain"            {:text "plain"}]

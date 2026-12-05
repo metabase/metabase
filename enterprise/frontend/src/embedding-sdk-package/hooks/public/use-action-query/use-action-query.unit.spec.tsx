@@ -1,11 +1,8 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { screen, waitFor, within } from "__support__/ui";
 import { getLoginStatus } from "embedding-sdk-bundle/store/selectors";
-import { defer } from "metabase/utils/promise";
-
 import {
   type ExecuteResponse,
   LINEAR_PROJECTS,
@@ -13,7 +10,10 @@ import {
   cachedResult,
   getReadEntries,
   getRequestCount,
-} from "../use-action/tests/fixtures";
+  respondInOrder,
+} from "embedding-sdk-bundle/test/mocks/http-action";
+import { defer } from "metabase/utils/promise";
+
 import {
   type RenderReadersOpts,
   renderReaders,
@@ -291,14 +291,6 @@ function setup(
   readers: ReactNode,
   { responses = [], ...renderOpts }: SetupOpts = {},
 ) {
-  const pendingResponses = [...responses];
-  fetchMock.post(LINEAR_PROJECTS_EXECUTE_PATH, () => {
-    const response = pendingResponses.shift();
-    if (response === undefined) {
-      throw new Error("No response left for the HTTP action");
-    }
-    return response;
-  });
-
+  respondInOrder(LINEAR_PROJECTS_EXECUTE_PATH, responses);
   return renderReaders(readers, renderOpts);
 }

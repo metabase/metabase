@@ -1,4 +1,4 @@
-/* eslint-disable metabase/no-external-references-for-sdk-package-code */
+/* eslint-disable metabase/no-literal-metabase-strings -- the server's header names, in fetch mocks only */
 
 import fetchMock from "fetch-mock";
 
@@ -28,7 +28,6 @@ export const REQUEST_DISCOUNT = {
   name: "requestDiscount",
   parameters: {
     deal_id: { type: "integer", jsType: "number", required: true },
-    note: { type: "string", jsType: "string" },
   },
   result: {
     status: { type: "enum", jsType: "string", values: ["pending", "granted"] },
@@ -39,7 +38,7 @@ export const LINEAR_PROJECTS_EXECUTE_PATH = `path:/api/action/${LINEAR_PROJECTS.
 
 export type ExecuteResponse = {
   status: number;
-  body: Record<string, unknown>;
+  body: Record<string, unknown> | string;
   headers?: Record<string, string>;
 };
 
@@ -68,5 +67,19 @@ export function getRequestBodies(): unknown[] {
 // A read's entry appears in the store as it starts, before its request does.
 export const getReadEntries = (store: SdkStore) =>
   Object.values(store.getState()[Api.reducerPath].queries).filter(
-    (entry) => entry?.endpointName === "queryHttpAction",
+    (entry) => entry?.endpointName?.startsWith("queryHttpAction") === true,
   );
+
+export function respondInOrder(
+  path: string,
+  responses: (ExecuteResponse | Promise<ExecuteResponse>)[],
+) {
+  const pending = [...responses];
+  fetchMock.post(path, () => {
+    const response = pending.shift();
+    if (response === undefined) {
+      throw new Error(`No response left for ${path}`);
+    }
+    return response;
+  });
+}

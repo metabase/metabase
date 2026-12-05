@@ -2,7 +2,6 @@ import { useFormikContext } from "formik";
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
-import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
 import { Group, Text } from "metabase/ui";
 import type { ActionTestResult } from "metabase-types/api";
 
@@ -12,7 +11,7 @@ import {
   getCacheRefusal,
 } from "../../hooks/use-http-request-form";
 import { NUMBER_INPUT_WIDTH } from "../../utils";
-import { ErrorList, NumberField } from "../HttpActionForm";
+import { ErrorList, FormSection, NumberField } from "../HttpActionForm";
 
 import { getOverriddenCacheDirective } from "./utils";
 
@@ -46,9 +45,7 @@ export function HttpCacheSection({
       : undefined;
 
   return (
-    <TitleSection
-      withCard={false}
-      asRegion
+    <FormSection
       label={t`Cache`}
       description={[
         t`Reuse a successful result for this many seconds, up to ${MAX_CACHE_TTL_SECONDS}. Empty doesn't cache.`,
@@ -81,6 +78,6 @@ export function HttpCacheSection({
         </Text>
       )}
       <ErrorList prefix={CACHE_KEY} fieldKeys={[TTL_KEY]} />
-    </TitleSection>
+    </FormSection>
   );
 }

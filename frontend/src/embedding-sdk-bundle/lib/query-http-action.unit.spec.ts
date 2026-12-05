@@ -2,6 +2,15 @@ import fetchMock from "fetch-mock";
 
 import { getStore } from "__support__/entities-store";
 import type { SdkStore } from "embedding-sdk-bundle/store/types";
+import {
+  type ExecuteResponse,
+  LINEAR_PROJECTS,
+  LINEAR_PROJECTS_EXECUTE_PATH,
+  cachedResult,
+  getReadEntries,
+  getRequestBodies,
+  getRequestCount,
+} from "embedding-sdk-bundle/test/mocks/http-action";
 import { Api } from "metabase/api";
 import { defer } from "metabase/utils/promise";
 
@@ -10,24 +19,7 @@ import {
   queryHttpAction,
 } from "./query-http-action";
 
-const DEFINITION = {
-  type: "http-action",
-  entityId: "linearProjects0000001",
-  cache: { ttlSeconds: 3600 },
-} as const;
-
-const EXECUTE_PATH = `path:/api/action/${DEFINITION.entityId}/execute`;
-
-const CACHED_HEADERS = {
-  "X-Metabase-Result-Age": "0",
-  "X-Metabase-Result-TTL": "3600",
-};
-
-type ExecuteResponse = {
-  status: number;
-  body: Record<string, unknown> | string;
-  headers?: Record<string, string>;
-};
+const TARGET = { definition: LINEAR_PROJECTS, parameters: { first: 50 } };
 
 let activeStore: ReturnType<typeof getStore> | undefined;
 
@@ -39,16 +31,8 @@ function setup() {
   // The test store is built from the main-app `State`, so it does not carry the
   // SDK-only slices of `SdkStoreState`. The functions only touch `dispatch`,
   // `getState` and `subscribe`, and only the API slice of the state.
-  return { store, sdkStore: store as unknown as SdkStore };
+  return store as unknown as SdkStore;
 }
-
-function getRequestBodies(): unknown[] {
-  return fetchMock.callHistory
-    .calls(EXECUTE_PATH)
-    .map((call) => JSON.parse(String(call.options.body)));
-}
-
-const getRequestCount = () => fetchMock.callHistory.calls(EXECUTE_PATH).length;
 
 describe("queryHttpAction", () => {
   afterEach(() => {
@@ -59,22 +43,11 @@ describe("queryHttpAction", () => {
   });
 
   it("runs the action by its entity id as a read, with fresh only when asked and no request id", async () => {
-    fetchMock.post(EXECUTE_PATH, {
-      status: 200,
-      body: { nodes: [] },
-      headers: CACHED_HEADERS,
-    });
-    const { sdkStore } = setup();
+    fetchMock.post(LINEAR_PROJECTS_EXECUTE_PATH, cachedResult({ nodes: [] }));
+    const store = setup();
 
-    await queryHttpAction(sdkStore)({
-      definition: DEFINITION,
-      parameters: { first: 50 },
-    }).promise;
-    await queryHttpAction(sdkStore)({
-      definition: DEFINITION,
-      parameters: { first: 50 },
-      fresh: true,
-    }).promise;
+    await queryHttpAction(store)(TARGET).promise;
+    await queryHttpAction(store)({ ...TARGET, fresh: true }).promise;
 
     expect(getRequestBodies()).toEqual([
       { parameters: { first: 50 }, read: true },
@@ -82,7 +55,7 @@ describe("queryHttpAction", () => {
     ]);
     expect(
       fetchMock.callHistory
-        .calls(EXECUTE_PATH)
+        .calls(LINEAR_PROJECTS_EXECUTE_PATH)
         .map((call) =>
           new Headers(call.options.headers).get("x-metabase-request-id"),
         ),
@@ -91,26 +64,22 @@ describe("queryHttpAction", () => {
 
   it("selects the result, and when its upstream answered on this clock", async () => {
     let answeredAt = 0;
-    fetchMock.post(EXECUTE_PATH, () => {
+    fetchMock.post(LINEAR_PROJECTS_EXECUTE_PATH, () => {
       answeredAt = Date.now();
-      return {
-        status: 200,
-        body: { nodes: [{ id: "p-1" }] },
-        headers: { ...CACHED_HEADERS, "X-Metabase-Result-Age": "200" },
-      };
+      return cachedResult({ nodes: [{ id: "p-1" }] }, { age: 200 });
     });
-    const { sdkStore } = setup();
-    const target = { definition: DEFINITION, parameters: { first: 50 } };
-    const selectRead = getHttpActionReadSelector(target);
+    const store = setup();
+    const selectRead = getHttpActionReadSelector(TARGET);
 
-    await queryHttpAction(sdkStore)(target).promise;
+    await queryHttpAction(store)(TARGET).promise;
     const receivedBy = Date.now();
-    const snapshot = selectRead(sdkStore.getState());
+    const snapshot = selectRead(store.getState());
 
     expect(snapshot).toEqual({
       data: {
         result: { nodes: [{ id: "p-1" }] },
         fetchedAt: expect.any(Number),
+        ttlSeconds: 300,
       },
       error: undefined,
       isFetching: false,
@@ -119,7 +88,7 @@ describe("queryHttpAction", () => {
       answeredAt - 200_000,
     );
     expect(snapshot.data?.fetchedAt).toBeLessThanOrEqual(receivedBy - 200_000);
-    expect(selectRead(sdkStore.getState())).toBe(snapshot);
+    expect(selectRead(store.getState())).toBe(snapshot);
   });
 
   it.each([
@@ -130,12 +99,15 @@ describe("queryHttpAction", () => {
     },
     { name: "neither header", headers: {} },
   ])("keeps nothing of a response with $name", async ({ headers }) => {
-    fetchMock.post(EXECUTE_PATH, { status: 200, body: { nodes: [] }, headers });
-    const { sdkStore } = setup();
-    const target = { definition: DEFINITION, parameters: { first: 50 } };
+    fetchMock.post(LINEAR_PROJECTS_EXECUTE_PATH, {
+      status: 200,
+      body: { nodes: [] },
+      headers,
+    });
+    const store = setup();
 
-    await queryHttpAction(sdkStore)(target).promise;
-    await queryHttpAction(sdkStore)(target).promise;
+    await queryHttpAction(store)(TARGET).promise;
+    await queryHttpAction(store)(TARGET).promise;
 
     expect(getRequestCount()).toBe(2);
   });
@@ -144,26 +116,23 @@ describe("queryHttpAction", () => {
     {
       name: "the schema's TTL when it is the smaller",
       ttlSeconds: 60,
-      headers: CACHED_HEADERS,
+      response: cachedResult({ nodes: [] }, { ttl: 3600 }),
       keptMs: 60_000,
     },
     {
       name: "the server's TTL from when its upstream answered, when it is the smaller",
       ttlSeconds: 3600,
-      headers: {
-        "X-Metabase-Result-Age": "20",
-        "X-Metabase-Result-TTL": "120",
-      },
+      response: cachedResult({ nodes: [] }, { age: 20, ttl: 120 }),
       keptMs: 100_000,
     },
-  ])("keeps a result for $name", async ({ ttlSeconds, headers, keptMs }) => {
+  ])("keeps a result for $name", async ({ ttlSeconds, response, keptMs }) => {
     jest.useFakeTimers({ advanceTimers: true });
-    fetchMock.post(EXECUTE_PATH, { status: 200, body: { nodes: [] }, headers });
-    const { sdkStore } = setup();
+    fetchMock.post(LINEAR_PROJECTS_EXECUTE_PATH, response);
+    const store = setup();
     const read = () =>
-      queryHttpAction(sdkStore)({
-        definition: { ...DEFINITION, cache: { ttlSeconds } },
-        parameters: { first: 50 },
+      queryHttpAction(store)({
+        ...TARGET,
+        definition: { ...LINEAR_PROJECTS, cache: { ttlSeconds } },
       }).promise;
 
     await read();
@@ -178,17 +147,17 @@ describe("queryHttpAction", () => {
 
   it("shows a body that isn't JSON as the read's error", async () => {
     const consoleError = jest.spyOn(console, "error");
-    fetchMock.post(EXECUTE_PATH, {
-      status: 200,
+    const response = cachedResult({});
+    fetchMock.post(LINEAR_PROJECTS_EXECUTE_PATH, {
+      ...response,
       body: "<html>not json</html>",
-      headers: { ...CACHED_HEADERS, "Content-Type": "application/json" },
+      headers: { ...response.headers, "Content-Type": "application/json" },
     });
-    const { sdkStore } = setup();
-    const target = { definition: DEFINITION, parameters: { first: 50 } };
+    const store = setup();
 
-    await queryHttpAction(sdkStore)(target).promise;
+    await queryHttpAction(store)(TARGET).promise;
 
-    expect(getHttpActionReadSelector(target)(sdkStore.getState())).toEqual({
+    expect(getHttpActionReadSelector(TARGET)(store.getState())).toEqual({
       data: null,
       error: expect.any(Error),
       isFetching: false,
@@ -199,13 +168,12 @@ describe("queryHttpAction", () => {
   it("sends a fresh read once the read in flight settles", async () => {
     const firstPage = defer<ExecuteResponse>();
     const responses = [firstPage.promise, { status: 200, body: {} }];
-    fetchMock.post(EXECUTE_PATH, () => responses.shift());
-    const { sdkStore } = setup();
-    const target = { definition: DEFINITION, parameters: { first: 50 } };
+    fetchMock.post(LINEAR_PROJECTS_EXECUTE_PATH, () => responses.shift());
+    const store = setup();
 
-    const plain = queryHttpAction(sdkStore)(target);
-    const fresh = queryHttpAction(sdkStore)({ ...target, fresh: true });
-    firstPage.resolve({ status: 200, body: {}, headers: CACHED_HEADERS });
+    const plain = queryHttpAction(store)(TARGET);
+    const fresh = queryHttpAction(store)({ ...TARGET, fresh: true });
+    firstPage.resolve(cachedResult({}));
     await Promise.all([plain.promise, fresh.promise]);
 
     expect(getRequestBodies()).toEqual([
@@ -216,14 +184,13 @@ describe("queryHttpAction", () => {
 
   it("sends no fresh read released while it waits", async () => {
     const firstPage = defer<ExecuteResponse>();
-    fetchMock.post(EXECUTE_PATH, () => firstPage.promise);
-    const { sdkStore } = setup();
-    const target = { definition: DEFINITION, parameters: { first: 50 } };
+    fetchMock.post(LINEAR_PROJECTS_EXECUTE_PATH, () => firstPage.promise);
+    const store = setup();
 
-    const plain = queryHttpAction(sdkStore)(target);
-    const fresh = queryHttpAction(sdkStore)({ ...target, fresh: true });
+    const plain = queryHttpAction(store)(TARGET);
+    const fresh = queryHttpAction(store)({ ...TARGET, fresh: true });
     fresh.release();
-    firstPage.resolve({ status: 200, body: {}, headers: CACHED_HEADERS });
+    firstPage.resolve(cachedResult({}));
     await Promise.all([plain.promise, fresh.promise]);
 
     expect(getRequestCount()).toBe(1);
@@ -231,29 +198,20 @@ describe("queryHttpAction", () => {
 
   it("holds its entry until release, and the entry goes 300 s later", async () => {
     jest.useFakeTimers({ advanceTimers: true });
-    fetchMock.post(EXECUTE_PATH, {
-      status: 200,
-      body: { nodes: [] },
-      headers: CACHED_HEADERS,
-    });
-    const { store, sdkStore } = setup();
-    const countEntries = () =>
-      Object.keys(store.getState()[Api.reducerPath].queries).length;
+    fetchMock.post(LINEAR_PROJECTS_EXECUTE_PATH, cachedResult({ nodes: [] }));
+    const store = setup();
 
-    const { promise, release } = queryHttpAction(sdkStore)({
-      definition: DEFINITION,
-      parameters: { first: 50 },
-    });
+    const { promise, release } = queryHttpAction(store)(TARGET);
     await promise;
     jest.advanceTimersByTime(3_000_000);
 
-    expect(countEntries()).toBe(1);
+    expect(getReadEntries(store)).toHaveLength(1);
 
     release();
     jest.advanceTimersByTime(299_000);
-    expect(countEntries()).toBe(1);
+    expect(getReadEntries(store)).toHaveLength(1);
 
     jest.advanceTimersByTime(2_000);
-    expect(countEntries()).toBe(0);
+    expect(getReadEntries(store)).toHaveLength(0);
   });
 });
