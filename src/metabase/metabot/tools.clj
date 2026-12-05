@@ -17,6 +17,7 @@
    [metabase.metabot.tools.dashboard-card :as tools.dashboard-card]
    [metabase.metabot.tools.document :as tools.document]
    [metabase.metabot.tools.entity-retrieval :as tools.entity-retrieval]
+   [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.explorations :as tools.explorations]
    [metabase.metabot.tools.legacy :as tools.legacy]
    [metabase.metabot.tools.metadata :as tools.metadata]
@@ -42,9 +43,16 @@
  [tools.analyze-chart
   analyze-chart-tool
   analyze-chart-sql-tool]
- [tools.search search-tool
-  sql-search-tool
-  nlq-search-tool]
+ [tools.search
+  semantic-search-tool
+  fulltext-search-tool
+  substring-search-tool
+  sql-semantic-search-tool
+  sql-fulltext-search-tool
+  sql-substring-search-tool
+  nlq-semantic-search-tool
+  nlq-fulltext-search-tool
+  nlq-substring-search-tool]
  [tools.entity-retrieval
   retrieve-library-entities-tool]
  [tools.construct
@@ -130,6 +138,11 @@
                 (map :name))
           (vals (ns-publics 'metabase.metabot.tools)))))
 
+(def search-tool-names
+  "Tool names that search Metabase content: one per matcher, plus `search`, the single tool they replaced, which
+  older conversations still record."
+  (into #{"search"} tools.error/agent-loop-search-tool-names))
+
 (defn query-result-tool?
   "Whether the tool named `tool-name` returns query results, which may reach the model only while query execution
   is on."
@@ -144,7 +157,7 @@
 
   An entry keeps the keys the adapters and the system-message builder already read (`:tool-name`,
   `:doc`, `:schema`, `:title-fn`, `:prompt`, `:system-instructions`, `:capabilities`, `:scope`), and
-  `:runs-alone?`, which the tool executor reads. Its `:fn` performs the whole call through
+  `:runs-alone?` and `:replaces`, which the tool executor reads. Its `:fn` performs the whole call through
   `metabase.metabot.tools.runtime/invoke`. So argument coercion, argument validation, the scope
   check, the result check and error rendering all happen in one place, and `:fn` never throws.
 
@@ -174,25 +187,35 @@
           :prompt              (:metabot/prompt declaration)
           :system-instructions (:metabot/system-instructions declaration)
           :runs-alone?         (:metabot/runs-alone? declaration)
+          :replaces            (:metabot/replaces declaration)
           :fn                  (fn [arguments]
                                  (tools.runtime/invoke entries ctx tool-name arguments))})))))
 
 (def ^:private retrievers
-  "The read-only retrieval tools [[run-retriever]] can run, each with a profile that offers it."
-  {"general" {:tool search-tool,                    :profile-id :internal}
-   "library" {:tool retrieve-library-entities-tool, :profile-id :nlq}
-   "nlq"     {:tool nlq-search-tool,                :profile-id :nlq}
-   "sql"     {:tool sql-search-tool,                :profile-id :sql}})
+  "The read-only retrieval tools [[run-retriever]] can run, each with a profile that offers it. Each search tool is
+  named for its profile and matcher."
+  {"library"           {:tool retrieve-library-entities-tool, :profile-id :nlq}
+   "general-semantic"  {:tool semantic-search-tool,           :profile-id :internal}
+   "general-fulltext"  {:tool fulltext-search-tool,           :profile-id :internal}
+   "general-substring" {:tool substring-search-tool,          :profile-id :internal}
+   "nlq-semantic"      {:tool nlq-semantic-search-tool,       :profile-id :nlq}
+   "nlq-fulltext"      {:tool nlq-fulltext-search-tool,       :profile-id :nlq}
+   "nlq-substring"     {:tool nlq-substring-search-tool,      :profile-id :nlq}
+   "sql-semantic"      {:tool sql-semantic-search-tool,       :profile-id :sql}
+   "sql-fulltext"      {:tool sql-fulltext-search-tool,       :profile-id :sql}
+   "sql-substring"     {:tool sql-substring-search-tool,      :profile-id :sql}})
 
 (def retriever-names
   "The names [[run-retriever]] accepts."
   (sort (keys retrievers)))
 
 (def ^:private retriever-caller-error-codes
-  "Codes of the recoverable errors the retrieval tools raise for arguments that pass their schema but name nothing
-  to search."
+  "Codes of the recoverable errors the retrieval tools raise for arguments that pass their schema but can't be
+  searched."
   #{::tools.entity-retrieval/blank-search-prompt
-    ::tools.search/missing-query
+    ::tools.search/query-too-large
+    ::tools.search/query-matches-nothing
+    ::tools.search/query-matches-everything
     ::tools.search/unavailable-database})
 
 (defn retriever-caller-error?
@@ -204,20 +227,16 @@
 
 (defn run-retriever
   "Run the named retrieval tool once with `args`, as `metabot` and the current user, with no model.
-  Returns the `metabase.metabot.tools.runtime/invoke` outcome, which carries `:error` when the call failed.
-  A call that succeeded with some of its queries failing also carries those queries as `:failed-queries`."
+  Returns the `metabase.metabot.tools.runtime/invoke` outcome, which carries `:error` when the call failed."
   [retriever args metabot]
   (let [{:keys [tool profile-id]} (get retrievers retriever)
         entries                   (tools.core/entries (tools.legacy/adapt-all [tool]))
-        [tool-name]               (keys entries)
-        outcome                   (tools.runtime/invoke entries
-                                                        {:profile-id  profile-id
-                                                         :metabot     metabot
-                                                         :user-scope  #{scope/agent-search}
-                                                         :tool-names  #{tool-name}
-                                                         :memory-atom (atom {})}
-                                                        tool-name
-                                                        args)
-        failed-queries            (-> outcome :structured-output :data meta :failed-queries not-empty)]
-    (cond-> outcome
-      failed-queries (assoc :failed-queries failed-queries))))
+        [tool-name]               (keys entries)]
+    (tools.runtime/invoke entries
+                          {:profile-id  profile-id
+                           :metabot     metabot
+                           :user-scope  #{scope/agent-search}
+                           :tool-names  #{tool-name}
+                           :memory-atom (atom {})}
+                          tool-name
+                          args)))

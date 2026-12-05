@@ -16,6 +16,7 @@
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
+   [metabase.search.engine :as search.engine]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.spec :as search.spec]
    [metabase.search.test-util :as search.tu]
@@ -181,6 +182,54 @@
         (is (= [["card" 2 "Cafeteria"]
                 ["card" 1 "Cafés"]]
                (search-results :prefix "cafe")))))))
+
+(defn- expr-results
+  [expr & {:as raw-ctx}]
+  (mapv (juxt :model :id :name)
+        (search-results** (search/query-expr-search-string expr) (assoc raw-ctx :search-expr expr))))
+
+(deftest ^:parallel search-expr-matching-test
+  (when (search.engine/supported-engine? :search.engine/appdb)
+    (with-index-contents
+      [{:model "card" :id 1 :name "revenue forecast"}
+       {:model "card" :id 2 :name "income statement"}
+       {:model "card" :id 3 :name "gross margin by region"}
+       {:model "card" :id 4 :name "quarterly totals"}
+       {:model "card" :id 5 :name "order_items"}
+       {:model "card" :id 6 :name "o'brien report"}]
+      (testing "a structured query matches the way its tree says, not as a string"
+        (is (= #{1 2} (set (map second (expr-results {:op "or" :args ["revenue" "income"]})))))
+        (is (= [] (expr-results {:op "and" :args ["region" {:op "not" :args [{:op "phrase" :text "gross margin"}]}]})))
+        (is (= [3] (map second (expr-results {:op "and" :args ["region" {:op "phrase" :text "gross margin"}]})))))
+      (testing "a term with an underscore or an apostrophe matches it, though an engine may index it as a space"
+        (is (= [5] (map second (expr-results "order_items"))))
+        (is (= [6] (map second (expr-results "o'brien")))))
+      (testing "a prefix matches the start of a word, not the middle of one"
+        (is (= [4] (map second (expr-results {:op "prefix" :text "quart"}))))
+        (is (= [4] (map second (expr-results {:op "prefix" :text "tot"}))))
+        (is (= [] (expr-results {:op "prefix" :text "arter"})))))))
+
+(deftest ^:parallel search-expr-exact-test
+  (when (= :postgres (mdb/db-type))
+    (with-index-contents
+      [{:model "card" :id 1 :name "revenue income"}
+       {:model "card" :id 2 :name "income"}]
+      (testing "a flat `or` boosts an exact match on one alternative, not a name made of every alternative"
+        (is (= [["card" 2 "income"]
+                ["card" 1 "revenue income"]]
+               (search-results :exact "revenue income" :search-expr {:op "or" :args ["revenue" "income"]})))))))
+
+(deftest ^:parallel search-expr-deep-tree-no-name-boost-test
+  ;; The scorers dispatch on the app DB, which needs an app-db search specialization.
+  (when (search.engine/supported-engine? :search.engine/appdb)
+    (testing "a tree deeper than one flat node gets no exact or prefix name score"
+      (let [deep {:op "and" :args ["revenue" {:op "or" :args ["forecast" "projection"]}]}]
+        (is (= {:exact [:inline 0], :prefix [:inline 0]}
+               (select-keys (scoring/base-scorers {:search-expr     deep
+                                                   :search-string   "revenue forecast projection"
+                                                   :current-user-id 1}
+                                                  {})
+                            [:exact :prefix])))))))
 
 (deftest ^:parallel prefix-test
   (with-index-contents

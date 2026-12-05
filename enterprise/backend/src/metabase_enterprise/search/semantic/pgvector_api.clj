@@ -128,7 +128,9 @@
 ;; init-semantic-search! must be called on startup
 (defn- ensure-active-index-state [pgvector index-metadata]
   (or (semantic.index-metadata/get-active-index-state pgvector index-metadata)
-      (throw (ex-info "No active semantic search index found" {:index-metadata index-metadata}))))
+      ;; The marker is the search engine contract for a missing index; see `metabase.search.engine/results`.
+      (throw (ex-info "No active semantic search index found" {:index-metadata           index-metadata
+                                                               :search/index-not-found? true}))))
 
 (defn query
   "Executes a semantic search query against the active index. Returns results and metadata about filtering.

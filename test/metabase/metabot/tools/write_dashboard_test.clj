@@ -1547,7 +1547,7 @@
 
 (deftest profiles-test
   (testing "internal and NLQ Metabot offer the tool"
-    (doseq [profile-id [:internal :internal-sql :nlq :nlq-fallback]]
+    (doseq [profile-id [:internal :internal-sql :nlq]]
       (testing profile-id
         (is (some #{#'metabot.tools/write-dashboard-tool} (:tools (profiles/get-profile profile-id))))))))
 
