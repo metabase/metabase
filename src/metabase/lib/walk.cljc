@@ -11,6 +11,7 @@
    [metabase.lib.schema.expression :as lib.schema.expression]
    [metabase.lib.schema.join :as lib.schema.join]
    [metabase.lib.schema.mbql-clause :as lib.schema.mbql-clause]
+   [metabase.lib.set-operation :as lib.set-operation]
    [metabase.lib.util :as lib.util]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
@@ -49,17 +50,23 @@
     (walk-items-backward* query path-to-items walk-item-fn f)
     (walk-items-forward*  query path-to-items walk-item-fn f)))
 
-(declare walk-ctes*)
+(declare walk-ctes* walk-branches*)
 
 (defn- walk-join* [query path-to-join f opts]
-  (let [path-to-join-stages (conj (vec path-to-join) :stages)
-        path-to-join-ctes   (conj (vec path-to-join) :ctes)
+  (let [base-path (vec path-to-join)
+        path-to-join-stages   (conj base-path :stages)
+        path-to-join-ctes     (conj base-path :ctes)
+        path-to-join-branches (conj base-path :set-operation :branches)
         query' (cond-> query
                  (seq (get-in query path-to-join-ctes))
                  (walk-ctes* path-to-join-ctes f opts))
         query' (cond-> query'
                  (not (reduced? query'))
-                 (walk-stages* path-to-join-stages f opts))]
+                 (walk-stages* path-to-join-stages f opts))
+        query' (cond-> query'
+                 (and (not (reduced? query'))
+                      (seq (get-in query' path-to-join-branches)))
+                 (walk-branches* path-to-join-branches f opts))]
     (if (reduced? query')
       query'
       (f query' :lib.walk/join path-to-join))))
@@ -84,25 +91,57 @@
   (walk-items* query path-to-stages #(walk-stage* %1 %2 %3 opts) f opts))
 
 (defn- walk-cte* [query path-to-cte f opts]
-  (let [path-to-cte-body-stages (conj (vec path-to-cte) :query :stages)
-        path-to-cte-body-ctes   (conj (vec path-to-cte) :query :ctes)
+  (let [base-path (conj (vec path-to-cte) :query)
+        path-to-cte-body-stages   (conj base-path :stages)
+        path-to-cte-body-ctes     (conj base-path :ctes)
+        path-to-cte-body-branches (conj base-path :set-operation :branches)
         query' (cond-> query
                  (seq (get-in query path-to-cte-body-ctes))
-                 (walk-ctes* path-to-cte-body-ctes f opts))]
+                 (walk-ctes* path-to-cte-body-ctes f opts))
+        query' (cond-> query'
+                 (and (not (reduced? query'))
+                      (seq (get-in query' path-to-cte-body-stages)))
+                 (walk-stages* path-to-cte-body-stages f opts))]
     (cond-> query'
-      (not (reduced? query'))
-      (walk-stages* path-to-cte-body-stages f opts))))
+      (and (not (reduced? query'))
+           (seq (get-in query' path-to-cte-body-branches)))
+      (walk-branches* path-to-cte-body-branches f opts))))
 
 (defn- walk-ctes* [query path-to-ctes f opts]
   (walk-items* query path-to-ctes #(walk-cte* %1 %2 %3 opts) f opts))
 
+(defn- walk-branch* [query path-to-branch f opts]
+  (let [base-path (vec path-to-branch)
+        path-to-branch-ctes     (conj base-path :ctes)
+        path-to-branch-stages   (conj base-path :stages)
+        path-to-branch-branches (conj base-path :set-operation :branches)
+        query' (cond-> query
+                 (seq (get-in query path-to-branch-ctes))
+                 (walk-ctes* path-to-branch-ctes f opts))
+        query' (cond-> query'
+                 (and (not (reduced? query'))
+                      (seq (get-in query' path-to-branch-stages)))
+                 (walk-stages* path-to-branch-stages f opts))]
+    (cond-> query'
+      (and (not (reduced? query'))
+           (seq (get-in query' path-to-branch-branches)))
+      (walk-branches* path-to-branch-branches f opts))))
+
+(defn- walk-branches* [query path-to-branches f opts]
+  (walk-items* query path-to-branches #(walk-branch* %1 %2 %3 opts) f opts))
+
 (defn- walk-query* [query f opts]
   (let [query' (cond-> query
                  (seq (:ctes query))
-                 (walk-ctes* [:ctes] f opts))]
+                 (walk-ctes* [:ctes] f opts))
+        query' (cond-> query'
+                 (and (not (reduced? query'))
+                      (seq (:stages query')))
+                 (walk-stages* [:stages] f opts))]
     (cond-> query'
-      (not (reduced? query'))
-      (walk-stages* [:stages] f opts))))
+      (and (not (reduced? query'))
+           (seq (get-in query' [:set-operation :branches])))
+      (walk-branches* [:set-operation :branches] f opts))))
 
 (defn- splice-at-point
   "Splice multiple `new-items` into `m` at `path`.
@@ -242,15 +281,24 @@
    nat-int?
    [:= :query]])
 
-;;; A path to a specific stage, possibly nested inside CTE bodies and/or joins.
+(mr/def ::path.set-op-branches-part
+  [:cat
+   [:= :set-operation]
+   [:= :branches]
+   nat-int?])
+
+(mr/def ::path.descent-part
+  [:alt ::path.ctes-part ::path.set-op-branches-part])
+
+;;; A path to a specific stage, possibly nested inside CTE bodies, set-op branches, and/or joins.
 (mr/def ::stage-path
   [:cat
-   [:* ::path.ctes-part]
+   [:* ::path.descent-part]
    ::path.stages-part
    [:*
     [:cat
      ::path.joins-part
-     [:* ::path.ctes-part]
+     [:* ::path.descent-part]
      ::path.stages-part]]])
 
 ;; a path to a specific stage OR a specific join.
@@ -273,6 +321,12 @@
     :ctes
     (let [[_ctes cte-number _query-kw & more] stage-path]
       (recur (lib.cte/query-for-cte-body query (nth (:ctes query) cte-number))
+             (if (empty? more) [:stages 0] more)))
+
+    :set-operation
+    (let [[_set-op _branches-kw branch-number & more] stage-path
+          branch (nth (-> query :set-operation :branches) branch-number)]
+      (recur (lib.set-operation/query-for-branch query branch)
              (if (empty? more) [:stages 0] more)))
 
     :stages

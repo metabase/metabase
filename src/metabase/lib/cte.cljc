@@ -30,7 +30,9 @@
         (perf/some #(find-cte-in-tree (:query %) cte-uuid) (:ctes query-like))
         (perf/some (fn [stage]
                      (perf/some #(find-cte-in-tree % cte-uuid) (:joins stage)))
-                   (:stages query-like)))))
+                   (:stages query-like))
+        (perf/some #(find-cte-in-tree % cte-uuid)
+                   (-> query-like :set-operation :branches)))))
 
 (mu/defn find-cte :- [:maybe [:ref ::lib.schema/cte-definition]]
   "The CTE with `cte-uuid`, found by walking the tree rooted at `query-like`."
@@ -88,6 +90,8 @@
                    (vswap! acc conj! cte-uuid))
                  (doseq [join (:joins stage)]
                    (walk join)))
+               (doseq [branch (-> q :set-operation :branches)]
+                 (walk branch))
                (doseq [cte (:ctes q)]
                  (walk (:query cte))))]
     (walk query-like)
