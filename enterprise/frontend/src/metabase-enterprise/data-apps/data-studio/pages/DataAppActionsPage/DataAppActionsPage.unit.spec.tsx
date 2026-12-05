@@ -2,12 +2,12 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 import { P, isMatching } from "ts-pattern";
 
-import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupActionProvidersEndpoint,
   setupCollectionItemsEndpoint,
+  setupHttpActionsEndpoints,
 } from "__support__/server-mocks";
-import { mockSettings } from "__support__/settings";
+import { mockRemoteSyncSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
   act,
@@ -24,7 +24,6 @@ import { httpActionApi, useListDataAppsQuery } from "metabase-enterprise/api";
 import {
   type BaseEntityId,
   type DataApp,
-  type HttpAction,
   isBaseEntityID,
 } from "metabase-types/api";
 import {
@@ -33,7 +32,6 @@ import {
   createMockDataApp,
   createMockHttpProviderAction,
   createMockHttpRequestAction,
-  createMockTokenFeatures,
   createMockUser,
 } from "metabase-types/api/mocks";
 import { createMockEntityId } from "metabase-types/api/mocks/entity-id";
@@ -52,14 +50,9 @@ const ADD_DEAL = createMockCollectionItem({
   name: "addDeal",
 });
 
-const REQUEST_DISCOUNT = createMockHttpRequestAction({
-  id: 1,
-  name: "requestDiscount",
-});
+const REQUEST_DISCOUNT = createMockHttpRequestAction();
 
 const POST_UPDATE = createMockHttpProviderAction({
-  id: 2,
-  name: "postUpdate",
   status: {
     status: "needs-setup",
     reasons: ["These secrets aren't set: slack_bot_token."],
@@ -125,12 +118,18 @@ function setupDataAppActionsServer({
   failingRequest,
 }: DataAppActionsServerOpts) {
   let allowed = allowedActions;
-  let actions: HttpAction[] = HTTP_ACTIONS;
   let heldSave: Promise<void> | undefined;
   let heldAppRead: Promise<void> | undefined;
 
+  // the first route that matches answers
+  if (failingRequest !== undefined) {
+    fetchMock.get(FAILING_REQUEST_URLS[failingRequest], SERVER_ERROR);
+  }
+  const { getActions } = setupHttpActionsEndpoints(HTTP_ACTIONS);
   const isLive = (entityId: BaseEntityId) =>
-    actions.some((action) => action.entity_id === entityId && !action.archived);
+    getActions().some(
+      (action) => action.entity_id === entityId && !action.archived,
+    );
   const getApp = (): DataApp => ({
     ...SALES_APP,
     allowed_actions: allowed,
@@ -145,10 +144,6 @@ function setupDataAppActionsServer({
     return { promise: held.promise, release };
   };
 
-  // the first route that matches answers
-  if (failingRequest !== undefined) {
-    fetchMock.get(FAILING_REQUEST_URLS[failingRequest], SERVER_ERROR);
-  }
   fetchMock.get("path:/api/ee/apps", () => [getApp()]);
   fetchMock.get(`path:/api/ee/apps/${SALES_APP.slug}`, async () => {
     await heldAppRead;
@@ -162,22 +157,6 @@ function setupDataAppActionsServer({
       return getApp();
     },
   );
-  fetchMock.get("path:/api/action", ({ url }) => {
-    const params = new URL(url).searchParams;
-    const archived = params.get("archived") === "true";
-    return actions.filter(
-      (action) =>
-        action.type === params.get("type") && action.archived === archived,
-    );
-  });
-  fetchMock.put("express:/api/action/:id", ({ options, expressParams }) => {
-    const id = Number(expressParams?.id);
-    const { archived } = readBody(options.body, { archived: P.boolean });
-    actions = actions.map((action) =>
-      action.id === id ? { ...action, archived } : action,
-    );
-    return actions.find((action) => action.id === id);
-  });
   setupActionProvidersEndpoint([createMockActionProvider()]);
   setupCollectionItemsEndpoint({
     collection: { id: SALES_APP.resource_collection_id },
@@ -228,17 +207,8 @@ function setup({
   });
   const state = createMockState({
     currentUser: createMockUser({ is_superuser: true }),
-    settings: mockSettings({
-      "remote-sync-enabled": isRemoteSyncReadOnly,
-      "remote-sync-type": isRemoteSyncReadOnly ? "read-only" : undefined,
-      "token-features": createMockTokenFeatures({
-        remote_sync: isRemoteSyncReadOnly,
-      }),
-    }),
+    settings: mockRemoteSyncSettings(isRemoteSyncReadOnly),
   });
-  if (isRemoteSyncReadOnly) {
-    setupEnterpriseOnlyPlugin("remote_sync");
-  }
 
   const view = renderWithProviders(
     <>
@@ -367,8 +337,8 @@ describe("DataAppActionsPage", () => {
     );
   });
 
-  it("offers only the live HTTP actions that aren't on the list, and allows the one picked", async () => {
-    setup();
+  it("offers only the live HTTP actions that aren't on the list, and allows the one picked, saying so", async () => {
+    const { store } = setup();
 
     await userEvent.click(
       await screen.findByRole("button", { name: /Allow HTTP action/ }),
@@ -394,6 +364,36 @@ describe("DataAppActionsPage", () => {
       ],
     ]);
     expect(await findRow("lookupDeal")).toBeInTheDocument();
+    expect(store.getState().undo).toContainEqual(
+      expect.objectContaining({ message: "HTTP action allowed" }),
+    );
+  });
+
+  it("keeps the dialog open with the error in its footer when allowing fails", async () => {
+    fetchMock.put(
+      `path:/api/ee/apps/${SALES_APP.slug}/allowed-actions`,
+      SERVER_ERROR,
+    );
+    const { store } = setup();
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Allow HTTP action/ }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    await userEvent.click(within(dialog).getByLabelText("HTTP action"));
+    await userEvent.click(
+      await screen.findByRole("option", { name: "lookupDeal" }),
+    );
+    await userEvent.click(
+      within(dialog).getByRole("button", { name: "Allow" }),
+    );
+
+    expect(await within(dialog).findByText("Server error")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(
+      screen.queryByRole("row", { name: /lookupDeal/ }),
+    ).not.toBeInTheDocument();
+    expect(store.getState().undo).toEqual([]);
   });
 
   it("allows the action picked even once it leaves the list of HTTP actions while the dialog is open", async () => {

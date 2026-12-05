@@ -4,7 +4,6 @@ import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
 import { useListCollectionItemsQuery } from "metabase/api";
-import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { useMetadataToasts } from "metabase/common/hooks";
 import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
@@ -22,7 +21,7 @@ import type { BaseEntityId, DataApp } from "metabase-types/api";
 
 import { AllowHttpActionModal } from "./AllowHttpActionModal";
 import type { DataAppActionRow } from "./types";
-import { getColumns, getRowUrl, getRows } from "./utils";
+import { getColumns, getRows } from "./utils";
 
 type DataAppActionListProps = {
   app: DataApp;
@@ -92,13 +91,12 @@ export function DataAppActionList({ app }: DataAppActionListProps) {
   );
 
   const handleRowActivate = useCallback(
-    (row: Row<DataAppActionRow>) => {
-      const url = getRowUrl(app, row.original);
+    ({ original: { url } }: Row<DataAppActionRow>) => {
       if (url !== undefined) {
         navigate(url);
       }
     },
-    [app, navigate],
+    [navigate],
   );
 
   const isLoading =
@@ -106,25 +104,26 @@ export function DataAppActionList({ app }: DataAppActionListProps) {
     httpActionsQuery.isLoading ||
     providersQuery.isLoading;
 
-  if (collectionActionsQuery.error) {
-    return (
-      <LoadingAndErrorWrapper
-        loading={false}
-        error={collectionActionsQuery.error}
-      />
-    );
-  }
-
   return (
     <>
       <HttpListTable
         rows={rows}
         columns={columns}
         isLoading={isLoading}
+        error={collectionActionsQuery.error}
         emptyMessage={t`No actions yet`}
         notFoundMessage={t`Nothing found`}
         skeletonColumnWidths={[0.4, 0.3, 0.25, 0.05]}
-        banner={isRemoteSyncReadOnly && <ManagedInGitBanner />}
+        banner={
+          <>
+            {isRemoteSyncReadOnly && <ManagedInGitBanner />}
+            {httpActionsQuery.isError && (
+              <Alert color="error" icon={<Icon name="warning" />}>
+                {t`The HTTP actions couldn't be loaded, so the app's allowed ones aren't listed.`}
+              </Alert>
+            )}
+          </>
+        }
         toolbar={
           !isRemoteSyncReadOnly && (
             <Button
@@ -134,13 +133,6 @@ export function DataAppActionList({ app }: DataAppActionListProps) {
             >
               {t`Allow HTTP action`}
             </Button>
-          )
-        }
-        notice={
-          httpActionsQuery.isError && (
-            <Alert color="error" icon={<Icon name="warning" />}>
-              {t`The HTTP actions couldn't be loaded, so the app's allowed ones aren't listed.`}
-            </Alert>
           )
         }
         onRowActivate={handleRowActivate}

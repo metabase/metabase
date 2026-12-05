@@ -983,10 +983,7 @@
   those of `touched-ids` that they leave unchanged, whose details an import wrote, so that their records are made once,
   and nothing when there is none; `stored` holds the Actions as read before and `objects` as they are after."
   [stored objects rows touched-ids opts]
-  (let [event   (events/update-event stored rows (assoc opts :objects objects))
-        updated (into #{} (map (comp :id :object)) (:changes event))
-        touched (into [] (comp (remove updated) (distinct) (keep stored)) touched-ids)
-        event   (update event :changes into (:changes (events/touch-event touched)))]
+  (let [event (events/update-and-touch-event stored rows touched-ids (assoc opts :objects objects))]
     (when (seq (:changes event))
       (events/publish-event! :event/action-update event))))
 
@@ -1115,9 +1112,9 @@
                                          (delete-action-tests-for-actions! (mapv :id actions)))}))
 
 (mu/defn invalidate-http-action-cache! :- [:maybe ms/TemporalInstant]
-  "Clear the result cache of the HTTP action with `action-id` on every node: set its `cache_invalidated_at` to now, on
-  the wall clock the cache stamps entries with, and return it; nil when no HTTP action has that id. Runtime state, like
-  a Card's `last_used_at`, not an edit: `updated_at` stays and no event is published."
+  "Clear the result cache of the HTTP action with `action-id` on every node: set its `cache_invalidated_at` to now and
+  return it, or nil when no HTTP action has that id. Runtime state, like a Card's `last_used_at`: `updated_at` stays
+  and no event is published."
   [action-id :- ::lib.schema.id/action]
   (let [now (mi/current-timestamp)]
     (when (pos? (actions.db/set-cache-invalidated-at! action-id now))

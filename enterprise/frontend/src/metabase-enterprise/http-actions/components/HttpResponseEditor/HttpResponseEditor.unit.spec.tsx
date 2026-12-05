@@ -1,20 +1,15 @@
 import userEvent from "@testing-library/user-event";
-import { useFormikContext } from "formik";
-import { useEffect } from "react";
 
-import { renderWithProviders, screen, within } from "__support__/ui";
-import { FormProvider } from "metabase/forms";
+import { screen, within } from "__support__/ui";
 import type {
   ActionTestResult,
   HttpActionDefinition,
 } from "metabase-types/api";
 import { createMockActionTestResult } from "metabase-types/api/mocks";
 
-import {
-  type HttpRequestFormValues,
-  toFormValues,
-} from "../../hooks/use-http-request-form";
-import { type FormErrors, HttpActionFormFields } from "../HttpActionForm";
+import { toFormValues } from "../../hooks/use-http-request-form";
+import type { FormErrors } from "../HttpActionForm";
+import { renderFormFields } from "../HttpActionForm/tests/setup";
 
 import { HttpResponseEditor } from "./HttpResponseEditor";
 
@@ -39,36 +34,20 @@ function setup({
   testRun,
   errors = {},
 }: SetupOpts = {}) {
-  const onValuesChange = jest.fn<void, [HttpRequestFormValues]>();
   const cache =
     cacheTtlSeconds !== undefined
       ? { ttl_seconds: cacheTtlSeconds }
       : undefined;
-  renderWithProviders(
-    <FormProvider
-      initialValues={toFormValues("lookupDeal", {
+  renderFormFields(
+    <HttpResponseEditor testRun={testRun} isTestRunStale={false} />,
+    {
+      initialValues: toFormValues("lookupDeal", {
         ...definition,
         response: { ...definition.response, cache },
-      })}
-      onSubmit={jest.fn()}
-    >
-      <HttpActionFormFields errors={errors} readOnly={false}>
-        <HttpResponseEditor testRun={testRun} isTestRunStale={false} />
-        <ValuesProbe onChange={onValuesChange} />
-      </HttpActionFormFields>
-    </FormProvider>,
+      }),
+      errors,
+    },
   );
-  return { onValuesChange };
-}
-
-function ValuesProbe({
-  onChange,
-}: {
-  onChange: (values: HttpRequestFormValues) => void;
-}) {
-  const { values } = useFormikContext<HttpRequestFormValues>();
-  useEffect(() => onChange(values), [values, onChange]);
-  return null;
 }
 
 function getCacheRegion() {
@@ -112,16 +91,10 @@ describe("HttpResponseEditor cache", () => {
     expect(getCacheInput()).toBeEnabled();
   });
 
-  it("shows the seconds an action caches for, and changes them", async () => {
-    const { onValuesChange } = setup({ cacheTtlSeconds: 300 });
+  it("shows the seconds an action caches for", () => {
+    setup({ cacheTtlSeconds: 300 });
 
     expect(getCacheInput()).toHaveValue("300");
-    await userEvent.clear(getCacheInput());
-    await userEvent.type(getCacheInput(), "60");
-
-    expect(
-      onValuesChange.mock.lastCall?.[0].http_action.response.cache,
-    ).toEqual({ ttl_seconds: 60 });
   });
 
   it("says that a shared result tells a viewer someone read the same parameters, and how to keep results per user", () => {

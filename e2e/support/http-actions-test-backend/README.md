@@ -3,10 +3,8 @@
 A fake 3rd-party backend for the HTTP actions e2e tests: a CRM that checks the signed identity of the caller, and an
 echo endpoint. It logs every request, so a test can check exactly what Metabase sent.
 
-Node 22.18 or later runs `server.ts` as it is, and `jose` resolves from the repository root `node_modules`:
-`npm start` listens on `http://127.0.0.1:4600`. `PORT`, `HOST` (`0.0.0.0` when Metabase runs in Docker) and
-`JWT_SHARED_SECRET` (default `test-jwt-shared-secret`, Metabase's `jwt-shared-secret`) change that. The e2e specs start
-a fresh one per test with the `startHttpActionsTestBackend` task, on port 4600 with the e2e JWT shared secret.
+It runs in the Cypress process: the e2e specs start a fresh one per test with the `startHttpActionsTestBackend` task,
+on `http://127.0.0.1:4600` with the e2e JWT shared secret, and stop it with `stopHttpActionsTestBackend`.
 
 | Endpoint | What it does |
 | --- | --- |

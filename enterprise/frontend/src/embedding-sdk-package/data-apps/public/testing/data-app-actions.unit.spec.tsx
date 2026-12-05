@@ -1,7 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
+import {
+  LINEAR_PROJECTS,
+  REQUEST_DISCOUNT,
+} from "embedding-sdk-bundle/test/mocks/http-action";
 import {
   type ActionExecuteError,
   useDataAppAction,
@@ -9,10 +13,6 @@ import {
 import { useActionInfiniteQuery } from "embedding-sdk-package/hooks/public/use-action-infinite-query";
 import { useActionQuery } from "embedding-sdk-package/hooks/public/use-action-query";
 import { defineAction } from "embedding-sdk-package/hooks/public/use-action/define-action";
-import {
-  LINEAR_PROJECTS,
-  REQUEST_DISCOUNT,
-} from "embedding-sdk-package/hooks/public/use-action/tests/fixtures";
 import {
   type MetabaseTestOptions,
   MetabaseTestProvider,
@@ -112,7 +112,7 @@ function ProjectsReader({
 }
 
 function ProjectsPager() {
-  const { pages, hasNextPage, fetchNextPage } = useActionInfiniteQuery(
+  const { pages, hasNextPage, fetchNextPage, refetch } = useActionInfiniteQuery(
     LINEAR_PROJECTS,
     {
       params: { first: 50 },
@@ -129,6 +129,7 @@ function ProjectsPager() {
       {hasNextPage && (
         <button onClick={() => fetchNextPage()}>Next page</button>
       )}
+      <button onClick={() => refetch()}>Refetch</button>
     </div>
   );
 }
@@ -258,7 +259,7 @@ describe("mockDataAppAction with an HTTP action", () => {
     });
   });
 
-  it("answers useActionInfiniteQuery with a page for each parameters", async () => {
+  it("answers useActionInfiniteQuery with a page for each parameters, and every page again on refetch", async () => {
     const linearProjects = mockDataAppAction(LINEAR_PROJECTS, ({ after }) =>
       after === undefined
         ? { end_cursor: "c-1", has_next_page: true }
@@ -281,6 +282,15 @@ describe("mockDataAppAction with an HTTP action", () => {
       { parameters: { first: 50 } },
       { parameters: { first: 50, after: "c-1" } },
     ]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Refetch" }));
+
+    await waitFor(() => expect(linearProjects.calls()).toHaveLength(4));
+    expect(linearProjects.calls().slice(2)).toEqual([
+      { parameters: { first: 50 } },
+      { parameters: { first: 50, after: "c-1" } },
+    ]);
+    expect(screen.getByText("Cursors c-1, c-2")).toBeInTheDocument();
   });
 
   it("rejects parameters that the action doesn't have", async () => {

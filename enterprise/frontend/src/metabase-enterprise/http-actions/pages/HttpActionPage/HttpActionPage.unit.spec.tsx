@@ -1758,6 +1758,9 @@ describe("HttpActionPage", () => {
         expect(
           screen.queryAllByText("No data apps list this action"),
         ).toHaveLength(noneCount);
+        expect(
+          screen.queryAllByText(/Any app's dev preview can run it too/),
+        ).toHaveLength(noneCount);
       },
     );
   });
