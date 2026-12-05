@@ -157,11 +157,13 @@
   [schema  :- :metabase.api.macros/schema-form-or-instance
    in-fn   :- ifn?
    renames :- [:maybe [:map-of :string :string]]]
-  (let [schema (mr/resolve-schema schema)
-        schema (if (= :map (mc/type schema))
-                 (mut/select-keys schema (for [[k entry] (mc/entries schema)
-                                               :when (not (:openapi/hidden (mc/properties entry)))]
-                                           k))
+  (let [resolved (mc/deref (mc/schema schema))
+        hidden-keys (when (= :map (mc/type resolved))
+                      (for [[k entry] (mc/entries resolved)
+                            :when (:openapi/hidden (mc/properties entry))]
+                        k))
+        schema (if (seq hidden-keys)
+                 (reduce mut/dissoc resolved hidden-keys)
                  schema)
         {:keys [properties required]} (mjs-collect-definitions schema)
         required                      (set required)]

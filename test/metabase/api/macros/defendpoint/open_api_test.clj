@@ -210,3 +210,20 @@
     (testing "documentation metadata does not change validation"
       (is (mr/validate schema {:public "bird", :documented "tern", :internal "hidden"}))
       (is (not (mr/validate schema {:public "bird", :documented "tern"}))))))
+
+(mr/def ::parameters-with-internal
+  [:map
+   [:public ::non-blank-string]
+   [:internal {:openapi/hidden true} :int]])
+
+(deftest ^:parallel hidden-parameters-preserve-references-test
+  (doseq [schema [::parameters-with-internal [:map
+                                              [:public ::non-blank-string]
+                                              [:internal {:openapi/hidden true} :int]]]]
+    (binding [defendpoint.open-api/*definitions* (atom (sorted-map))]
+      (let [[param :as params] (#'defendpoint.open-api/schema->params* schema (constantly :query) nil)]
+        (is (= ["public"] (mapv :name params)))
+        (is (= "#/components/schemas/metabase.api.macros.defendpoint.open-api-test.non-blank-string"
+               (get-in param [:schema :$ref])))
+        (is (contains? @@#'defendpoint.open-api/*definitions*
+                       "metabase.api.macros.defendpoint.open-api-test.non-blank-string"))))))
