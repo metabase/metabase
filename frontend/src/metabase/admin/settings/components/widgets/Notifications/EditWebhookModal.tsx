@@ -4,7 +4,9 @@ import { t } from "ttag";
 import {
   useDeleteChannelMutation,
   useEditChannelMutation,
+  useLazyGetChannelUsageInfoQuery,
 } from "metabase/api/channel";
+import { useConfirmation } from "metabase/common/hooks/use-confirmation";
 import { Modal } from "metabase/ui";
 import type { NotificationChannel } from "metabase-types/api";
 
@@ -13,7 +15,7 @@ import {
   type WebhookFormProps,
   handleFieldError,
 } from "./WebhookForm";
-import { buildAuthInfo, channelToForm } from "./utils";
+import { buildAuthInfo, channelToForm, getDeleteWebhookMessage } from "./utils";
 
 interface CreateWebhookModalProps {
   isOpen: boolean;
@@ -28,6 +30,9 @@ export const EditWebhookModal = ({
 }: CreateWebhookModalProps) => {
   const [editChannel] = useEditChannelMutation();
   const [deleteChannel] = useDeleteChannelMutation();
+  const [fetchUsageInfo] = useLazyGetChannelUsageInfoQuery();
+  const { modalContent: confirmationModal, show: showConfirmation } =
+    useConfirmation();
 
   const handleSumbit = async (vals: WebhookFormProps) => {
     return editChannel({
@@ -51,9 +56,18 @@ export const EditWebhookModal = ({
   };
 
   const handleDelete = async () => {
-    await deleteChannel(channel.id).unwrap();
+    const { data: usageInfo } = await fetchUsageInfo(channel.id);
 
-    onClose();
+    showConfirmation({
+      title: t`Delete this webhook?`,
+      message: getDeleteWebhookMessage(usageInfo),
+      confirmButtonText: t`Delete`,
+      confirmButtonProps: { color: "negative" },
+      onConfirm: async () => {
+        await deleteChannel(channel.id).unwrap();
+        onClose();
+      },
+    });
   };
 
   const initialValues = useMemo(
@@ -70,20 +84,23 @@ export const EditWebhookModal = ({
   );
 
   return (
-    <Modal
-      density="relaxed"
-      opened={isOpen}
-      onClose={onClose}
-      size="36rem"
-      title={t`Edit this webhook`}
-    >
-      <WebhookForm
-        onSubmit={handleSumbit}
-        onCancel={onClose}
-        onDelete={handleDelete}
-        initialValues={initialValues}
-        submitLabel={t`Save changes`}
-      />
-    </Modal>
+    <>
+      <Modal
+        density="relaxed"
+        opened={isOpen}
+        onClose={onClose}
+        size="36rem"
+        title={t`Edit this webhook`}
+      >
+        <WebhookForm
+          onSubmit={handleSumbit}
+          onCancel={onClose}
+          onDelete={handleDelete}
+          initialValues={initialValues}
+          submitLabel={t`Save changes`}
+        />
+      </Modal>
+      {confirmationModal}
+    </>
   );
 };

@@ -316,6 +316,11 @@
   [notification-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select :model/NotificationHandler :notification_id [:in %]) notification-ids))
 
+(mu/defn handlers-for-channels
+  "The NotificationHandlers that send to the Channels with `channel-ids`."
+  [channel-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select :model/NotificationHandler :channel_id [:in %]) channel-ids))
+
 (mu/defn handler-notification-ids-for-email
   "The set of Notification IDs of the handlers whose recipients (joined to their user) have an exact, lower-cased
   `email` match, either directly (via the recipient's User) or among `raw-value-handler-ids` (handler IDs already
@@ -374,6 +379,18 @@
   "The NotificationRecipient with `recipient-id`, or nil."
   [recipient-id :- ms/PositiveInt]
   (t2/select-one :model/NotificationRecipient :id recipient-id))
+
+(mu/defn delete-handlers!
+  "Delete the NotificationHandlers with `handler-ids` with their NotificationRecipients, returning the number of
+  NotificationHandlers deleted."
+  [handler-ids :- [:sequential {:min 1} ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size
+                   (fn [chunk]
+                     ;; the recipients go with their handler through ON DELETE CASCADE, which the change log does not see
+                     (change-log/log-rows! :model/NotificationRecipient :delete :notification_handler_id [:in (vec chunk)])
+                     (change-log/log-rows! :model/NotificationHandler :delete :id [:in (vec chunk)])
+                     (t2/delete! :model/NotificationHandler :id [:in (vec chunk)]))
+                   handler-ids))
 
 (mu/defn delete-recipients!
   "Delete the NotificationRecipients with `recipient-ids`, returning the number deleted."
