@@ -1,5 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import _ from "underscore";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
@@ -46,6 +47,8 @@ import {
   PRODUCTS,
   PRODUCTS_ID,
   SAMPLE_DB_ID,
+  createPeopleIdField,
+  createPeopleTable,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
@@ -154,6 +157,59 @@ const setup = async ({
   await waitForLoaderToBeRemoved();
 
   return { onSave };
+};
+
+const setupHiddenColumn = async ({
+  policy,
+}: { policy?: GroupTableAccessPolicy } = {}) => {
+  mockGetBoundingClientRect();
+  const peopleFields = createPeopleTable().fields ?? [];
+  const database = createSampleDatabase({
+    tables: [
+      createPeopleTable({
+        fields: peopleFields.filter((field) => field.id !== PEOPLE.ID),
+      }),
+    ],
+  });
+  const databaseWithHiddenColumn = createSampleDatabase({
+    tables: [
+      createPeopleTable({
+        fields: peopleFields.map((field) =>
+          field.id === PEOPLE.ID
+            ? createPeopleIdField({ visibility_type: "sensitive" })
+            : field,
+        ),
+      }),
+    ],
+  });
+
+  setupDatabasesEndpoints([database]);
+  fetchMock.post("path:/api/dataset/query_metadata", async (call) => {
+    const body: unknown = await call.request?.json();
+    const includesHiddenColumns =
+      typeof body === "object" &&
+      body !== null &&
+      "settings" in body &&
+      _.isEqual(body.settings, { include_sensitive_fields: true });
+    return createMockCardQueryMetadata({
+      databases: [includesHiddenColumns ? databaseWithHiddenColumn : database],
+    });
+  });
+  fetchMock.get(
+    "path:/api/permissions/group/1",
+    createMockGroup({ name: "All Users", members: [] }),
+  );
+
+  renderWithProviders(
+    <EditSandboxingModal
+      onCancel={jest.fn()}
+      onSave={jest.fn()}
+      attributes={attributes}
+      params={params}
+      policy={policy}
+    />,
+  );
+  await waitForLoaderToBeRemoved();
 };
 
 const DATA_GROUP_ID = 4;
@@ -481,6 +537,41 @@ describe("EditSandboxingModal", () => {
       });
     });
   });
+  describe("columns hidden from users (metabase#26385)", () => {
+    it("should offer hidden column and name it in summary", async () => {
+      await setupHiddenColumn();
+
+      await userEvent.click(await screen.findByText("Pick a column"));
+      await userEvent.click(await screen.findByText("ID"));
+      await userEvent.click(
+        screen.getByPlaceholderText("Pick a user attribute"),
+      );
+      await userEvent.click(await screen.findByText("foo"));
+
+      const summary = await screen.findByLabelText("Summary");
+      expect(await within(summary).findByText("ID")).toBeInTheDocument();
+    });
+
+    it("should select hidden column of existing policy", async () => {
+      await setupHiddenColumn({
+        policy: {
+          id: 1,
+          table_id: PEOPLE_ID,
+          group_id: 1,
+          card_id: null,
+          permission_id: 50,
+          attribute_remappings: {
+            foo: ["dimension", ["field", PEOPLE.ID, null]],
+          },
+        },
+      });
+
+      expect(
+        await screen.findByRole("button", { name: "ID" }),
+      ).toBeInTheDocument();
+    });
+  });
+
   describe("matching the target of an existing policy", () => {
     beforeAll(() => {
       mockSettings({
