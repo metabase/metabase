@@ -75,7 +75,8 @@
   object job if a RemoteSyncObject was inserted."
   []
   (when (premium-features/has-feature? :dependencies)
-    (let [inserted (reduce + (keep (fn [{:keys [missing insert!]}] (some-> missing (sweep-batches! insert!))) (sweeps)))]
+    (let [inserted (reduce + (keep (fn [{:keys [missing insert!]}] (some-> missing (sweep-batches! insert!)))
+                                   (sweeps)))]
       (log/debugf "Inserted %d missing statuses" inserted)
       (when (pos? inserted)
         (task.dependency/trigger-dependency-job!)
@@ -95,7 +96,8 @@
   remote sync no longer syncs and of models that it no longer exports."
   []
   (when (premium-features/has-feature? :dependencies)
-    (let [deleted (reduce + (keep (fn [{:keys [deleted delete!]}] (some-> deleted (sweep-batches! delete!))) (sweeps)))]
+    (let [deleted (reduce + (keep (fn [{:keys [deleted delete!]}] (some-> deleted (sweep-batches! delete!)))
+                                  (sweeps)))]
       (log/debugf "Deleted the statuses of %d deleted entities" deleted)))
   (when (premium-features/has-feature? :remote-sync)
     (let [models (remote-sync/exported-models)]

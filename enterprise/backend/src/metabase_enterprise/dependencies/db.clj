@@ -1118,7 +1118,9 @@
                                        [:not [:exists ^:allow-subquery
                                               {:select [1]
                                                :from   [[(t2/table-name :model/RemoteSyncObject) :se]]
-                                               :where  [:and [:= :se.entity_type (name model)] [:= :se.entity_id pk]]}]]]
+                                               :where  [:and
+                                                        [:= :se.entity_type (name model)]
+                                                        [:= :se.entity_id pk]]}]]]
                             :order-by [[pk :asc]]
                             :limit    batch-size}))))
 
