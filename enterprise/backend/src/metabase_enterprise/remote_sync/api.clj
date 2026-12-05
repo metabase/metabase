@@ -341,8 +341,8 @@
 
 (api.macros/defendpoint :post "/stash" :- ::remote-sync.schema/stash-response
   "Push the synced content of the worktree the request works in, or of the main app, to `new_branch`, a new branch
-  created at the version of the last sync; the worktree or the main app still syncs the same branch, from the same
-  version."
+  created at the version of the last sync, or before the first sync at the tip of the synced branch; the worktree or the
+  main app still syncs the same branch, from the same version."
   [_route
    _query
    {new-branch :new_branch message :message} :- [:map {:closed true}

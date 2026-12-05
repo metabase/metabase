@@ -120,8 +120,8 @@ summary: Breaking changes to the Metabase API, listed by release.
   branch at the version of the last sync.
 
 - `POST /api/ee/remote-sync/stash` creates the branch `new_branch` at the version of the last sync, not at the tip of
-  the branch that `remote-sync-branch` names, and pushes the synced content to it. It no longer sets
-  `remote-sync-branch` to `new_branch`.
+  the branch that `remote-sync-branch` names, and pushes the synced content to it; before the first sync it still
+  creates the branch at that tip. It no longer sets `remote-sync-branch` to `new_branch`.
 
 - `POST /api/ee/remote-sync/import`, `POST /api/ee/remote-sync/export` and `GET /api/ee/remote-sync/export-preflight`
   ignore `branch`, and `POST /api/ee/remote-sync/import` ignores `expected_branch`, so none of them returns

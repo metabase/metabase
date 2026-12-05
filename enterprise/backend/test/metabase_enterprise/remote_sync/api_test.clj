@@ -360,7 +360,7 @@
     (remote-sync.tu/with-remote-sync [url :read-write]
       (mt/with-model-cleanup [:model/RemoteSyncTask]
         (mt/user-http-request :crowberto :post 200 "ee/remote-sync/create-branch" {:name "feature"})
-        (testing "a pull naming another branch pulls the synced branch and keeps it"
+        (testing "a pull naming another branch succeeds and keeps the synced branch"
           (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import"
                                                         {:branch "feature" :force true})]
             (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
