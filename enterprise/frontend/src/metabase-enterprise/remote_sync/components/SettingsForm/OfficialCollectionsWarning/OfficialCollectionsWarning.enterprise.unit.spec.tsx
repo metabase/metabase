@@ -13,7 +13,8 @@ import {
 
 import { OfficialCollectionsWarning } from "./OfficialCollectionsWarning";
 
-const TITLE = "Migrate your old Official collections to git";
+const TITLE =
+  "Official collections and verification are hidden with git integration";
 
 const OFFICIAL_COLLECTION = createMockCollection({
   id: 1,

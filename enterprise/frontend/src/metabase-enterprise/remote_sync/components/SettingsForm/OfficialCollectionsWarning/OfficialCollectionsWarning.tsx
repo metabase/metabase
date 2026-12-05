@@ -28,12 +28,12 @@ export function OfficialCollectionsWarning() {
 
   return (
     <SettingsSection
-      title={t`Migrate your old Official collections to git`}
+      title={t`Official collections and verification are hidden with git integration`}
       titleProps={SETTINGS_CARD_TITLE_PROPS}
       stackProps={SETTINGS_CARD_STACK_PROPS}
     >
       <Text>
-        {t`Git integration replaces the old Official Collections feature. Synced content is what's official now. When git integration is enabled, the old feature is hidden, including badges.`}
+        {t`With git integration on, synced collections are the official ones, and Official collections and content verification are hidden, including the Official and verified badges and the Verify actions. To keep content official, move it into a synced collection.`}
       </Text>
     </SettingsSection>
   );

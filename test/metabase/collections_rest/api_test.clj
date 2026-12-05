@@ -2932,7 +2932,7 @@
                       (filter #(str/includes? (:name %) "Personal Collection"))))))))))
 
 (deftest fetch-root-items-include-personal-collection-test
-  (testing "GET /api/collection/root/items?include-personal-collection=true"
+  (testing "GET /api/collection/root/items with and without include-personal-collection"
     (let [own-collection   (collection/user->personal-collection (mt/user->id :crowberto))
           other-collection (collection/user->personal-collection (mt/user->id :lucky))]
       (mt/with-temp [:model/Collection _ {:name     "Crowberto's Sub-Collection"
@@ -2948,7 +2948,8 @@
           (testing "Other users' personal collections are not"
             (is (not (contains? (ids-with-here :include-personal-collection true) (:id other-collection)))))
           (testing "Without the flag, no personal collection is included"
-            (is (not (contains? (ids-with-here) (:id own-collection))))))))))
+            (is (not (contains? (ids-with-here) (:id own-collection))))
+            (is (not (contains? (ids-with-here) (:id other-collection))))))))))
 
 (deftest fetch-root-items-is-sample-test
   (testing "GET /api/collection/root/items marks the collections that hold the sample content"
@@ -2961,7 +2962,7 @@
         (is (not (contains? (id->item regular-id) :is_sample)))))))
 
 (deftest fetch-root-items-here-ignores-archived-child-collections-test
-  (testing "GET /api/collection/root/items lists `collection` in `here` only for child collections that are not archived"
+  (testing "GET /api/collection/root/items lists `collection` in a collection's `here` only when it has a child collection that is not archived"
     (mt/with-temp [:model/Collection {archived-parent-id :id :as archived-parent} {:name "Parent of an archived collection"}
                    :model/Collection {regular-parent-id :id :as regular-parent}   {:name "Parent of a collection"}
                    :model/Collection _ {:name     "Archived child"

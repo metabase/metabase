@@ -289,7 +289,7 @@ describe("nav > containers > Navbar > Core App", () => {
       location: "/2/",
     });
 
-    it("should show the child collections of the selected collection", async () => {
+    it("should show child collections of selected collection", async () => {
       setupCollectionItemsEndpoint({
         collection: parentCollection,
         collectionItems: [

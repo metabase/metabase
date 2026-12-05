@@ -52,9 +52,9 @@
   For archived, we can either include only archived items (when archived is truthy) or exclude archived items (when
   archived is falsey).
 
-  The Trash Collection itself (the container for archived items) is *always* included.
+  The Trash Collection itself (the container for archived items) is left out when `archived` is false.
 
-  This will select only collections where `personal_owner_id` is not `nil`.
+  If `personal-only` is true, this selects only personal collections, those whose `personal_owner_id` is not `nil`.
 
   To include library collections and their descendants, pass in `include-library?` as `true`.
   By default, library-type collections are excluded.

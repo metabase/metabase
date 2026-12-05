@@ -97,9 +97,7 @@
                                              :personal-only                  personal-only
                                              :authority-level                authority-level
                                              :include-library?               true}) collections
-    ;; include Root Collection at beginning or results if archived or personal-only isn't `true`
     (t2/hydrate collections :can_write :is_personal :can_delete :is_remote_synced :parent_id)
-    ;; include Root Collection at beginning or results if archived, personal-only and authority-level aren't given
     (if (or archived personal-only authority-level)
       collections
       (let [root (root-collection namespace)]

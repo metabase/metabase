@@ -133,7 +133,7 @@ export function getNavbarTabs({
   const tabs: (NavbarTab | false)[] = [
     hasGettingStarted && {
       id: "getting-started",
-      label: t`Getting Started`,
+      label: t`Getting started`,
       icon: "learn",
     },
     hasOfficialCollections && {

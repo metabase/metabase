@@ -98,14 +98,14 @@ describe("useGetIcon (enterprise)", () => {
       ).toEqual({ name: "model_with_badge" });
     });
 
-    it("should return the regular icon for an official collection when remote sync is enabled", () => {
+    it("should return regular icon for official collection when remote sync is enabled", () => {
       const getIcon = createGetIcon({ isRemoteSyncEnabled: true });
       expect(
         getIcon({ model: "collection", authority_level: "official" }),
       ).toEqual({ name: "folder" });
     });
 
-    it("should return the regular icon for a verified model when remote sync is enabled", () => {
+    it("should return regular icon for verified model when remote sync is enabled", () => {
       const getIcon = createGetIcon({ isRemoteSyncEnabled: true });
       expect(
         getIcon({ model: "dataset", moderated_status: "verified" }),
