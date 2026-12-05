@@ -36,7 +36,7 @@ describe("scenarios > premium > content moderation", () => {
 
     cy.visit("/collection/root");
 
-    H.startNewCollectionFromSidebar();
+    H.MainNavbar.Collections.newCollectionButton().click();
     cy.findByTestId("new-collection-modal").within(() => {
       cy.findByPlaceholderText("My new fantastic collection").type(
         COLLECTION_NAME,
@@ -49,7 +49,7 @@ describe("scenarios > premium > content moderation", () => {
       authority_level: "official",
     });
 
-    H.navigationSidebar().findByText(COLLECTION_NAME).click();
+    H.MainNavbar.tabPanel().findByText(COLLECTION_NAME).click();
     assertOfficialCollection(true);
 
     cy.log("Remove the badge");
@@ -162,7 +162,7 @@ function assertOfficialCollection(isOfficial: boolean) {
   cy.findByTestId("official-collection-marker").should(
     isOfficial ? "exist" : "not.exist",
   );
-  H.navigationSidebar()
+  H.MainNavbar.tabPanel()
     .findByText(COLLECTION_NAME)
     .parent()
     .within(() => {

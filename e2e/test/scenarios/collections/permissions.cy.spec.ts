@@ -249,10 +249,7 @@ describe("collection permissions", () => {
 
     cy.signIn("nocollection");
     cy.visit("/");
-    H.navigationSidebar()
-      .findByLabelText("Create a new collection")
-      .should("be.visible")
-      .click();
+    H.MainNavbar.Collections.newCollectionButton().should("be.visible").click();
 
     cy.findByTestId("new-collection-modal").within(() => {
       cy.findByLabelText("Name").type("Foo");

@@ -54,7 +54,7 @@ describe("scenarios > organization > entity picker > shared-tenant-collection na
     setupTenantCollections().then(() => {
       cy.visit("/collection/root");
 
-      H.startNewCollectionFromSidebar();
+      H.MainNavbar.Collections.newCollectionButton().click();
 
       cy.findByTestId("new-collection-modal").within(() => {
         cy.findByPlaceholderText(/My new fantastic collection/).type(
@@ -82,8 +82,8 @@ describe("scenarios > organization > entity picker > shared-tenant-collection na
       });
 
       cy.reload();
-      H.navigationSidebar()
-        .findByRole("tree", { name: "tenant-collection-tree" })
+      H.MainNavbar.ExternalCollections.open();
+      H.MainNavbar.tabPanel()
         .findByText("New Collection In Tenant Root")
         .should("be.visible");
     });

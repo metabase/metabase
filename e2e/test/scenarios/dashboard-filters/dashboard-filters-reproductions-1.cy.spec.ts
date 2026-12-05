@@ -1116,7 +1116,10 @@ describe("issue 26230, issue 27356", () => {
     );
 
     cy.intercept("GET", "/api/dashboard/*").as("loadDashboard");
-    cy.findByRole("listitem", { name: PARAM_DASHBOARD_2 }).click();
+    H.MainNavbar.Bookmarks.open();
+    H.MainNavbar.Bookmarks.list()
+      .findByRole("listitem", { name: PARAM_DASHBOARD_2 })
+      .click();
     cy.wait("@loadDashboard");
 
     cy.findByRole("main")
@@ -1132,7 +1135,10 @@ describe("issue 26230, issue 27356", () => {
     // via the navigation sidebar should load cleanly, without erroring
     // (metabase#27356).
     H.openNavigationSidebar();
-    cy.findByRole("listitem", { name: REGULAR_DASHBOARD }).click();
+    H.MainNavbar.Bookmarks.open();
+    H.MainNavbar.Bookmarks.list()
+      .findByRole("listitem", { name: REGULAR_DASHBOARD })
+      .click();
     cy.wait("@loadDashboard");
 
     cy.findByRole("main")

@@ -63,37 +63,13 @@
   :type       :integer
   :default    nil)
 
-(defsetting expand-browse-in-nav
-  (deferred-tru "User preference for whether the ''Browse'' section of the nav is expanded.")
+(defsetting selected-tab-in-nav
+  (deferred-tru "User preference for which tab of the nav is open.")
   :user-local :only
+  :encryption :no
   :export?    false
   :visibility :authenticated
-  :type       :boolean
-  :default    true)
-
-(defsetting expand-bookmarks-in-nav
-  (deferred-tru "User preference for whether the ''Bookmarks'' section of the nav is expanded.")
-  :user-local :only
-  :export?    false
-  :visibility :authenticated
-  :type       :boolean
-  :default    true)
-
-(defsetting expand-collections-in-nav
-  (deferred-tru "User preference for whether the ''Collections'' section of the nav is expanded.")
-  :user-local :only
-  :export?    false
-  :visibility :authenticated
-  :type       :boolean
-  :default    true)
-
-(defsetting expand-library-in-nav
-  (deferred-tru "User preference for whether the ''Library'' section of the nav is expanded.")
-  :user-local :only
-  :export?    false
-  :visibility :authenticated
-  :type       :boolean
-  :default    true)
+  :type       :string)
 
 (defsetting browse-filter-only-verified-models
   (deferred-tru "User preference for whether the ''Browse models'' page should be filtered to show only verified models.")

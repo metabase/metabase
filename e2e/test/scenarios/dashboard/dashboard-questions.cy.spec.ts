@@ -375,12 +375,13 @@ describe("Dashboard > Dashboard Questions", () => {
       H.visitQuestion(S.ORDERS_QUESTION_ID);
       H.queryBuilderHeader().icon("bookmark").click();
       cy.findByTestId("sidebar-toggle").click();
-      H.navigationSidebar().findByText("Orders");
+      H.MainNavbar.Bookmarks.open();
+      H.MainNavbar.Bookmarks.list().findByText("Orders");
       H.openQuestionActions();
 
       // move it
       H.popover().findByText("Move").click();
-      H.navigationSidebar().findByText("Orders");
+      H.MainNavbar.Bookmarks.list().findByText("Orders");
       H.entityPickerModal().findByText("Orders in a dashboard").click();
       H.entityPickerModal().button("Move").click();
       // Quick check to ensure that the move confirmation modal doesn't hang around
@@ -392,20 +393,20 @@ describe("Dashboard > Dashboard Questions", () => {
       H.visitDashboard(S.ORDERS_DASHBOARD_ID);
       // it's still bookmarked
       cy.findByTestId("sidebar-toggle").click();
-      H.navigationSidebar().findByText("Orders");
+      H.MainNavbar.Bookmarks.open();
+      H.MainNavbar.Bookmarks.list().findByText("Orders");
       H.dashboardCards().findByText("Orders").click();
       H.appBar().findByText("Orders in a dashboard");
 
       // unbookmark it
       H.queryBuilderHeader().icon("bookmark_filled").click();
       H.openNavigationSidebar();
-      H.navigationSidebar().findByText("Collections").should("be.visible");
-      H.navigationSidebar().findByText("Orders").should("not.exist");
+      H.MainNavbar.Bookmarks.tab().should("not.exist");
 
       // bookmark it again
       H.queryBuilderHeader().icon("bookmark").click();
-      H.navigationSidebar().findByText("Collections").should("be.visible");
-      H.navigationSidebar().findByText("Orders").should("be.visible");
+      H.MainNavbar.Bookmarks.open();
+      H.MainNavbar.Bookmarks.list().findByText("Orders").should("be.visible");
     });
 
     it("can archive and unarchive a dashboard with cards saved inside it", () => {

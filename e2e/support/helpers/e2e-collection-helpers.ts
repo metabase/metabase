@@ -7,13 +7,6 @@ import {
 } from "e2e/support/helpers";
 import type { CollectionId } from "metabase-types/api";
 
-export function startNewCollectionFromSidebar() {
-  return navigationSidebar()
-    .findByLabelText("Create a new collection")
-    .should("be.visible")
-    .click();
-}
-
 export function getCollectionActions() {
   return cy.findByTestId("collection-menu");
 }
@@ -29,10 +22,6 @@ export function displaySidebarChildOf(collectionName: string) {
     .find(".Icon-chevronright")
     .eq(0) // there may be more nested icons, but we need the top level one
     .click();
-}
-
-export function getSidebarSectionTitle(name: string | RegExp) {
-  return cy.findAllByRole("heading", { name });
 }
 
 export function visitCollection(id: CollectionId) {

@@ -13,7 +13,8 @@ export type DataAppsPlugin = {
     value: string | null;
     onChange: (path: string) => void;
   }>;
-  MainNavbarSection: ComponentType<{ onItemSelect: () => void }>;
+  MainNavbarTab: ComponentType;
+  useMainNavbarTabState: () => { isVisible: boolean; isLoading: boolean };
   /**
    * The data apps the user can read. `data` is undefined until the list loads, and always without the data apps
    * feature. With `skip`, or without the feature, it sends no request.
@@ -29,7 +30,8 @@ const getDefaultPluginDataApps = (): DataAppsPlugin => ({
   isEnabled: false,
   getRoutes: () => null,
   getDataStudioRoutes: () => null,
-  MainNavbarSection: PluginPlaceholder,
+  MainNavbarTab: PluginPlaceholder,
+  useMainNavbarTabState: () => ({ isVisible: false, isLoading: false }),
   EmbedDataAppPicker: PluginPlaceholder,
   useDataApps: () => ({ data: undefined, isLoading: false }),
 });

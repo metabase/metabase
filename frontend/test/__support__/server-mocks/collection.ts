@@ -1,7 +1,7 @@
 import fetchMock from "fetch-mock";
 
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
-import type { StaleCollectionItem } from "metabase-enterprise/clean_up/types";
+import type { StaleCollectionItem } from "metabase-enterprise/collection-cleanup/types";
 import type {
   Collection,
   CollectionId,
@@ -57,6 +57,7 @@ export function setupCollectionsEndpoints({
 
       const excludeOtherUserCollections =
         url.searchParams.get("exclude-other-user-collections") === "true";
+      const authorityLevel = url.searchParams.get("authority-level");
 
       return collections.filter((collection) => {
         // Filter out other users' personal collections if requested
@@ -65,6 +66,13 @@ export function setupCollectionsEndpoints({
           excludeOtherUserCollections &&
           typeof collection.personal_owner_id === "number" &&
           collection.personal_owner_id !== currentUserId
+        ) {
+          return false;
+        }
+
+        if (
+          authorityLevel != null &&
+          collection.authority_level !== authorityLevel
         ) {
           return false;
         }

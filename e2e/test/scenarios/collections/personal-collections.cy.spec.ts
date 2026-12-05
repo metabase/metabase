@@ -43,11 +43,13 @@ describe("personal collections", () => {
           cy.signIn(user);
 
           cy.visit("/collection/root");
-          H.navigationSidebar().findByText("Your personal collection").click();
+          H.MainNavbar.tabPanel()
+            .findByText("Your personal collection")
+            .click();
 
           // Create initial collection inside the personal collection and navigate to it
           addNewCollection("Foo");
-          H.navigationSidebar().as("sidebar").findByText("Foo").click();
+          H.MainNavbar.tabPanel().as("sidebar").findByText("Foo").click();
         });
 
         it("should be able to edit and trash collection(s) inside personal collection (metabase#15343)", () => {
@@ -97,7 +99,7 @@ describe("personal collections", () => {
 });
 
 function addNewCollection(name: string) {
-  H.startNewCollectionFromSidebar();
+  H.MainNavbar.Collections.newCollectionButton().click();
   cy.findByPlaceholderText("My new fantastic collection").type(name, {
     delay: 0,
   });

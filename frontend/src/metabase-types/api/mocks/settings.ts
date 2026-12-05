@@ -274,8 +274,6 @@ export const createMockSettings = (
   "enable-nested-queries": true,
   "enable-pivoted-exports": true,
   "enable-sandboxes?": true,
-  "expand-browse-in-nav": true,
-  "expand-bookmarks-in-nav": true,
   "query-caching-ttl-ratio": 10,
   "query-caching-min-ttl": 60,
   "enable-password-login": true,

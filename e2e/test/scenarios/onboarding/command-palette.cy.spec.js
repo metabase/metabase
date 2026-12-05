@@ -392,7 +392,7 @@ describe("shortcuts", () => {
       H.navigationSidebar().should("be.visible");
 
       cy.log("Mantine modals");
-      H.startNewCollectionFromSidebar();
+      H.MainNavbar.Collections.newCollectionButton().click();
       cy.findByTestId("new-collection-modal")
         .should("be.visible")
         .findByLabelText(/collection it's saved in/i)
@@ -475,15 +475,12 @@ describe("shortcuts", () => {
     cy.realPress("o");
     cy.wait("@bookmarkDashboard");
     H.openNavigationSidebar();
-    H.navigationSidebar()
-      .findByRole("section", { name: "Bookmarks" })
-      .should("contain.text", "Test Dashboard");
+    H.MainNavbar.Bookmarks.open();
+    H.MainNavbar.Bookmarks.list().should("contain.text", "Test Dashboard");
 
     cy.realPress("o");
     cy.wait("@unbookmarkDashboard");
-    H.navigationSidebar()
-      .findByRole("section", { name: "Bookmarks" })
-      .should("not.exist");
+    H.MainNavbar.Bookmarks.tab().should("not.exist");
 
     cy.realPress("e");
     cy.findByTestId("edit-bar").should(

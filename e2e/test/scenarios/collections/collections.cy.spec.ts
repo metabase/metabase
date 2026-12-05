@@ -19,7 +19,6 @@ describe("scenarios > collection defaults", () => {
   beforeEach(() => {
     H.restore();
     cy.signInAsAdmin();
-    cy.intercept("GET", "/api/collection/tree**").as("getTree");
     cy.intercept("GET", "/api/collection/*/items?**").as("getCollectionItems");
   });
 
@@ -66,7 +65,7 @@ describe("scenarios > collection defaults", () => {
         .should("be.visible");
 
       cy.log("Track the collection initiation from the main navbar");
-      H.navigationSidebar().findByLabelText("Create a new collection").click();
+      H.MainNavbar.Collections.newCollectionButton().click();
       cy.findByTestId("new-collection-modal").should("be.visible");
       H.expectUnstructuredSnowplowEvent({
         event: "plus_button_clicked",
@@ -89,7 +88,7 @@ describe("scenarios > collection defaults", () => {
 
       cy.viewport(800, 500);
 
-      H.startNewCollectionFromSidebar();
+      H.MainNavbar.Collections.newCollectionButton().click();
       cy.findByTestId("new-collection-modal").within(() => {
         cy.findByPlaceholderText("My new fantastic collection").type(
           "Test collection",
@@ -400,9 +399,8 @@ describe("scenarios > collection defaults", () => {
       });
 
       H.entityPickerModal().should("not.exist");
-      cy.wait("@getTree");
 
-      H.navigationSidebar().within(() => {
+      H.MainNavbar.tabPanel().within(() => {
         ensureCollectionHasNoChildren("First collection");
 
         // Should be expanded automatically
@@ -416,9 +414,8 @@ describe("scenarios > collection defaults", () => {
       );
 
       H.moveOpenedCollectionTo(NEW_COLLECTION);
-      cy.wait("@getTree");
 
-      H.navigationSidebar().within(() => {
+      H.MainNavbar.tabPanel().within(() => {
         ensureCollectionHasNoChildren("Second collection");
 
         ensureCollectionIsExpanded(NEW_COLLECTION, {
@@ -622,7 +619,7 @@ function visitRootCollection() {
 }
 
 function ensureCollectionHasNoChildren(collection: string) {
-  cy.findByText(collection)
+  cy.findByRole("treeitem", { name: collection })
     .closest("li")
     .icon("chevronright")
     .should("be.hidden");
@@ -632,7 +629,7 @@ function ensureCollectionIsExpanded(
   collection: string,
   { children = [] }: { children?: string[] } = {},
 ) {
-  cy.findByText(collection)
+  cy.findByRole("treeitem", { name: collection })
     .closest("[data-testid=sidebar-collection-link-root]")
     .as("root")
     .within(() => {
