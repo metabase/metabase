@@ -55,10 +55,10 @@ Here's the data shape for a treemap of order count by category (the parent categ
 
 To build a nested treemap:
 
-1. In the query builder, click **Summarize**.
-2. Select a metric, such as **Count of rows**.
-3. Group by a first dimension, such as **Category**.
-4. Add a second grouping, such as **Vendor**.
+1. On the results page of a query builder question, click **Summarize** to open the summarize sidebar.
+2. In **Summarize by**, select a metric, such as **Count of rows**.
+3. In **Group by**, select a first dimension, such as **Category**.
+4. In **Group by**, add a second grouping, such as **Vendor**.
 5. In the visualization picker, select **Treemap**.
 
 The order of the groupings matters. The first grouping determines the outer rectangles, and the second grouping determines the leaves nested in each outer rectangle.
