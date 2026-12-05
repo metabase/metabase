@@ -43,6 +43,7 @@ import { ExplainAccess } from "./ExplainAccess/ExplainAccess";
 import { PreviewEnded } from "./PreviewEnded";
 import { PreviewFrame } from "./PreviewFrame";
 import {
+  type PreviewTab,
   PreviewTargetSidebar,
   isPreviewable,
   isPreviewableGroup,
@@ -99,7 +100,9 @@ export function PreviewAccessPage() {
       ) : (
         <>
           <PreviewTargetSidebar
-            initialKind={link?.kind ?? "user"}
+            // Remount once the linked person loads, so a tenant user's link opens on Tenant users
+            key={isLinkLoading ? "loading" : "loaded"}
+            initialTab={getInitialTab(link, linkedTarget)}
             target={target}
             onSelect={handleSelect}
           />
@@ -160,6 +163,18 @@ function useLinkedTarget(link: TargetLink | null): {
     return { linkedTarget: { kind: "group", group }, isLinkLoading };
   }
   return { linkedTarget: null, isLinkLoading };
+}
+
+function getInitialTab(
+  link: TargetLink | null,
+  linkedTarget: PreviewTarget | null,
+): PreviewTab {
+  if (link?.kind === "group") {
+    return "group";
+  }
+  const isTenantUser =
+    linkedTarget?.kind === "user" && Boolean(linkedTarget.user.tenant_id);
+  return isTenantUser ? "tenant-user" : "user";
 }
 
 function isSameTarget(first: PreviewTarget, second: PreviewTarget) {

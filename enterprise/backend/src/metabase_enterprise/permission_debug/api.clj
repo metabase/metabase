@@ -1,11 +1,13 @@
 (ns metabase-enterprise.permission-debug.api
   "`/api/ee/permission_debug/` routes"
   (:require
+   [metabase-enterprise.permission-debug.db :as permission-debug.db]
    [metabase-enterprise.permission-debug.impl :as permission-debug.impl]
    [metabase-enterprise.permission-debug.stand-in :as stand-in]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.request.core :as request]
    [metabase.session.core :as session]
    [metabase.users.schema :as users.schema]
    [metabase.util.i18n :refer [tru]]
@@ -89,6 +91,29 @@
    {:user-id user_id
     :model-id model_id
     :action-type action_type}))
+
+;; `GET /api/user` can't leave out admins or users of a deactivated tenant, and dropping them in the browser would make
+;; pages short and the total wrong
+(api.macros/defendpoint :get "/preview/users" :- [:map {:closed true}
+                                                  [:data   [:sequential :map]]
+                                                  [:total  :int]
+                                                  [:limit  [:maybe :int]]
+                                                  [:offset [:maybe :int]]]
+  "The active users that can be previewed, sorted by first name, admins left out: with `tenancy` `internal` the users
+  with no tenant, with `external` the users of an active tenant. Takes `query` to match a name or email, and `limit`
+  and `offset` to page."
+  [_route-params
+   {:keys [tenancy query]} :- [:map {:closed true}
+                               [:tenancy [:enum :internal :external]]
+                               [:query   {:optional true} [:maybe :string]]]]
+  (let [filters {:tenancy tenancy
+                 :query   query
+                 :limit   (request/limit)
+                 :offset  (request/offset)}]
+    {:data   (permission-debug.db/previewable-users filters)
+     :total  (permission-debug.db/previewable-user-count filters)
+     :limit  (request/limit)
+     :offset (request/offset)}))
 
 (defn- check-session-can-start-preview
   "Throw a 403 unless `request` is authenticated by a login session, not an API key, and not a full-app embedding

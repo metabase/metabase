@@ -3,10 +3,16 @@ import type { RegularCollectionId } from "./collection";
 import type { DashboardId } from "./dashboard";
 import type { DatabaseId } from "./database";
 import type { GroupId } from "./group";
+import type { PaginationRequest } from "./pagination";
 import type { TableId } from "./table";
 import type { UserId } from "./user";
 
 export type PermissionPreviewId = number;
+
+export type ListPreviewableUsersRequest = {
+  tenancy: "internal" | "external";
+  query?: string;
+} & PaginationRequest;
 
 export type StartPermissionPreviewRequest =
   | { user_id: UserId }

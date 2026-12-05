@@ -4735,6 +4735,7 @@
                     :model/PermissionsGroupMembership
                     :model/Sandbox
                     :model/Table
+                    :model/Tenant
                     :model/User}}
 
   enterprise/permissions.impersonation

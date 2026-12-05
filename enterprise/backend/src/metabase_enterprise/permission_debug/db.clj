@@ -2,10 +2,15 @@
   "Application database queries for the permission-debug module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module never talks to `toucan2.core` itself."
   (:require
+   [honey.sql.helpers :as sql.helpers]
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.permissions.core :as perms]
    [metabase.permissions.schema :as permissions.schema]
+   [metabase.users.core :as users]
+   [metabase.users.models.user :as user]
+   [metabase.util :as u]
+   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -14,6 +19,42 @@
   "Whether the User with `user-id` is a superuser."
   [user-id :- ::lib.schema.id/user]
   (t2/select-one-fn :is_superuser :model/User :id user-id))
+
+(def ^:private PreviewableUserFilters
+  [:map {:closed true}
+   [:tenancy [:enum :internal :external]]
+   [:query   {:optional true} [:maybe :string]]
+   [:limit   {:optional true} [:maybe ms/IntGreaterThanOrEqualToZero]]
+   [:offset  {:optional true} [:maybe ms/IntGreaterThanOrEqualToZero]]])
+
+(defn- previewable-users-clauses
+  [{:keys [tenancy query limit offset]}]
+  (let [user-column #(u/qualified-key (t2/table-name :model/User) %)]
+    (cond-> (sql.helpers/where (user/filter-clauses {:query         query
+                                                     :tenant-filter (when (= tenancy :external) :external)
+                                                     :sort          :first-name
+                                                     :limit         limit
+                                                     :offset        offset})
+                               [:not (user-column :is_superuser)])
+      ;; the User model lets a User be active while their Tenant isn't
+      (= tenancy :external)
+      (sql.helpers/where [:exists ^:allow-subquery {:select [1]
+                                                    :from   [[(t2/table-name :model/Tenant) :tenant]]
+                                                    :where  [:and
+                                                             [:= :tenant.id (user-column :tenant_id)]
+                                                             [:= :tenant.is_active true]]}]))))
+
+(mu/defn previewable-users
+  "The active, non-superuser Users matching `filters`, sorted by first name: with `:tenancy` `:internal` those with no
+  Tenant, with `:external` those of an active Tenant. `:query` matches the name or email; `:limit` and `:offset` page."
+  [filters :- PreviewableUserFilters]
+  (t2/select (into [:model/User] user/admin-or-self-visible-columns)
+             (h2x/assert-map-or-nil! (previewable-users-clauses filters))))
+
+(mu/defn previewable-user-count :- :int
+  "The number of Users [[previewable-users]] returns for `filters`, ignoring `:limit` and `:offset`."
+  [filters :- PreviewableUserFilters]
+  (t2/count :model/User (h2x/assert-map-or-nil! (users/filter-clauses-without-paging (previewable-users-clauses filters)))))
 
 (mu/defn stand-in
   "The `:id` of the stand-in user with `email`, as a one-column row, or nil."

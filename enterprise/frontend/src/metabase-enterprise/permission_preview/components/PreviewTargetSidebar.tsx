@@ -1,8 +1,9 @@
 import { forwardRef, useMemo, useState } from "react";
 import { msgid, ngettext, t } from "ttag";
 
-import { useListPermissionsGroupsQuery, useListUsersQuery } from "metabase/api";
+import { useListPermissionsGroupsQuery } from "metabase/api";
 import { EmptyState } from "metabase/common/components/EmptyState";
+import { PaginationControls } from "metabase/common/components/PaginationControls";
 import { useDebouncedValue } from "metabase/common/hooks/use-debounced-value";
 import { useScrollOnMount } from "metabase/common/hooks/use-scroll-on-mount";
 import { useSetting } from "metabase/settings";
@@ -11,20 +12,27 @@ import {
   Flex,
   Icon,
   Input,
-  SegmentedControl,
-  Stack,
+  Tabs,
   Text,
   TextInput,
   UnstyledButton,
 } from "metabase/ui";
-import { useListTenantsQuery } from "metabase-enterprise/api";
-import type { GroupInfo, IconName, User } from "metabase-types/api";
+import {
+  useListPreviewableUsersQuery,
+  useListTenantsQuery,
+} from "metabase-enterprise/api";
+import type {
+  GroupInfo,
+  IconName,
+  ListPreviewableUsersRequest,
+  User,
+} from "metabase-types/api";
 
 import S from "./PreviewTargetSidebar.module.css";
 import type { PreviewTarget } from "./types";
 
 const SEARCH_DEBOUNCE_MS = 300;
-const USER_LIMIT = 100;
+const USER_PAGE_SIZE = 25;
 
 interface RowData {
   id: number;
@@ -35,53 +43,67 @@ interface RowData {
   target: PreviewTarget;
 }
 
+export type PreviewTab = "user" | "tenant-user" | "group";
+
 interface PreviewTargetSidebarProps {
-  initialKind: PreviewTarget["kind"];
+  initialTab: PreviewTab;
   target: PreviewTarget | null;
   onSelect: (target: PreviewTarget) => void;
 }
 
 export function PreviewTargetSidebar({
-  initialKind,
+  initialTab,
   target,
   onSelect,
 }: PreviewTargetSidebarProps) {
-  const [kind, setKind] = useState(initialKind);
+  const hasTenants = useSetting("use-tenants");
+  const [tab, setTab] = useState(initialTab);
   const [search, setSearch] = useState("");
 
-  const searchLabel =
-    kind === "user" ? t`Search for a user` : t`Search for a group`;
+  const searchLabel = {
+    user: t`Search for a user`,
+    "tenant-user": t`Search for a tenant user`,
+    group: t`Search for a group`,
+  }[tab];
 
   return (
     <Flex
       component="aside"
       direction="column"
       flex="0 0 auto"
-      w="18.75rem"
+      w="20.75rem"
       style={{ borderRight: "1px solid var(--mb-color-border-neutral)" }}
     >
-      <Stack gap="sm" pt="md" px="xl" flex="0 0 auto">
-        <SegmentedControl
-          fullWidth
-          aria-label={t`Preview as`}
-          value={kind}
-          onChange={(value) => {
-            setKind(value === "group" ? "group" : "user");
-            setSearch("");
-          }}
-          data={[
-            { value: "user", label: t`User` },
-            { value: "group", label: t`Group` },
-          ]}
-        />
-        {kind === "group" && (
-          <Text fz="sm" c="text-secondary">
+      {/* Laid out like the Data permissions sidebar (PermissionsSidebarContent.tsx), so the pills sit at the same height */}
+      <Box pt="md" px="xl" flex="0 0 auto">
+        <Box mt="0.5rem" />
+        <Box py="0.25rem">
+          <Tabs
+            variant="pills"
+            value={tab}
+            onChange={(value) => {
+              if (isPreviewTab(value)) {
+                setTab(value);
+                setSearch("");
+              }
+            }}
+          >
+            <Tabs.List className={S.tabList}>
+              <Tabs.Tab value="user">{t`Users`}</Tabs.Tab>
+              <Tabs.Tab value="group">{t`Groups`}</Tabs.Tab>
+              {hasTenants && (
+                <Tabs.Tab value="tenant-user">{t`Tenant users`}</Tabs.Tab>
+              )}
+            </Tabs.List>
+          </Tabs>
+        </Box>
+        {tab === "group" && (
+          <Text fz="sm" c="text-secondary" pt="sm">
             {t`Previews a stand-in member, not a real user.`}
           </Text>
         )}
-      </Stack>
+      </Box>
       <TextInput
-        size="lg"
         py="md"
         px="xl"
         flex="0 0 auto"
@@ -101,14 +123,24 @@ export function PreviewTargetSidebar({
         onChange={(event) => setSearch(event.currentTarget.value)}
       />
       <Box flex={1} mih={0} style={{ overflowY: "auto" }}>
-        {kind === "user" ? (
-          <UserList search={search} target={target} onSelect={onSelect} />
-        ) : (
+        {tab === "group" ? (
           <GroupList search={search} target={target} onSelect={onSelect} />
+        ) : (
+          <UserList
+            key={tab}
+            tenancy={tab === "user" ? "internal" : "external"}
+            search={search}
+            target={target}
+            onSelect={onSelect}
+          />
         )}
       </Box>
     </Flex>
   );
+}
+
+function isPreviewTab(value: string | null): value is PreviewTab {
+  return value === "user" || value === "tenant-user" || value === "group";
 }
 
 interface ListProps {
@@ -117,17 +149,28 @@ interface ListProps {
   onSelect: (target: PreviewTarget) => void;
 }
 
-function UserList({ search, target, onSelect }: ListProps) {
+interface UserListProps extends ListProps {
+  tenancy: ListPreviewableUsersRequest["tenancy"];
+}
+
+function UserList({ tenancy, search, target, onSelect }: UserListProps) {
   const query = useDebouncedValue(search, SEARCH_DEBOUNCE_MS);
-  const hasTenants = useSetting("use-tenants");
-  const usersResult = useListUsersQuery({
-    tenancy: "all",
+  const [page, setPage] = useState(0);
+  const [pageQuery, setPageQuery] = useState(query);
+  // Any change to the search, clearing it included, starts again at the first page
+  if (pageQuery !== query) {
+    setPageQuery(query);
+    setPage(0);
+  }
+  const usersResult = useListPreviewableUsersQuery({
+    tenancy,
     query,
-    limit: USER_LIMIT,
+    limit: USER_PAGE_SIZE,
+    offset: page * USER_PAGE_SIZE,
   });
   const tenantsResult = useListTenantsQuery(
     { status: "active" },
-    { skip: !hasTenants },
+    { skip: tenancy === "internal" },
   );
 
   const tenantNames = useMemo(
@@ -145,43 +188,31 @@ function UserList({ search, target, onSelect }: ListProps) {
     return null;
   }
 
-  const users = (usersResult.data?.data ?? []).filter((user) =>
-    isPreviewable(user, tenantNames),
-  );
+  const users = usersResult.data?.data ?? [];
   if (users.length === 0) {
     return <NoResults />;
   }
-
-  const internalUsers = users
-    .filter((user) => !user.tenant_id)
-    .sort((first, second) =>
-      first.common_name.localeCompare(second.common_name),
-    );
-  const tenantUsers = users
-    .filter((user) => user.tenant_id)
-    .sort(
-      (first, second) =>
-        getTenantName(first, tenantNames).localeCompare(
-          getTenantName(second, tenantNames),
-        ) || first.common_name.localeCompare(second.common_name),
-    );
 
   const selectedId = target?.kind === "user" ? target.user.id : undefined;
 
   return (
     <>
-      <Section
-        title={hasTenants ? t`Internal users` : null}
-        rows={getUserRows(internalUsers, tenantNames)}
+      <PreviewRows
+        rows={getUserRows(users, tenantNames)}
         selectedId={selectedId}
         onSelect={onSelect}
       />
-      <Section
-        title={hasTenants ? t`Tenant users` : null}
-        rows={getUserRows(tenantUsers, tenantNames)}
-        selectedId={selectedId}
-        onSelect={onSelect}
-      />
+      <Flex justify="flex-end" px="xl" py="sm">
+        <PaginationControls
+          showTotal
+          total={usersResult.data?.total}
+          itemsLength={users.length}
+          page={page}
+          pageSize={USER_PAGE_SIZE}
+          onNextPage={() => setPage(page + 1)}
+          onPreviousPage={() => setPage(page - 1)}
+        />
+      </Flex>
     </>
   );
 }
@@ -245,8 +276,7 @@ function GroupList({ search, target, onSelect }: ListProps) {
   const selectedId = target?.kind === "group" ? target.group.id : undefined;
 
   return (
-    <Section
-      title={null}
+    <PreviewRows
       rows={getGroupRows(previewableGroups)}
       selectedId={selectedId}
       onSelect={onSelect}
@@ -281,35 +311,13 @@ function getGroupIcon(group: GroupInfo): IconName {
   return group.magic_group_type ? "bolt" : "group";
 }
 
-interface SectionProps {
-  title: string | null;
+interface PreviewRowsProps {
   rows: RowData[];
   selectedId: number | undefined;
   onSelect: (target: PreviewTarget) => void;
 }
 
-function Section({ title, ...rowsProps }: SectionProps) {
-  if (rowsProps.rows.length === 0) {
-    return null;
-  }
-
-  return (
-    <>
-      {title && (
-        <Text fw="bold" c="text-secondary" px="xl" pt="md" pb="sm">
-          {title}
-        </Text>
-      )}
-      <PreviewRows {...rowsProps} />
-    </>
-  );
-}
-
-function PreviewRows({
-  rows,
-  selectedId,
-  onSelect,
-}: Omit<SectionProps, "title">) {
+function PreviewRows({ rows, selectedId, onSelect }: PreviewRowsProps) {
   const selectedRef = useScrollOnMount<HTMLButtonElement>();
 
   return (

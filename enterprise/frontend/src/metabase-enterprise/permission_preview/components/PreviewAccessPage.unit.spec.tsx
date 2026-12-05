@@ -7,6 +7,7 @@ import {
   setupGroupTableAccessPoliciesEndpoint,
   setupGroupsEndpoint,
   setupPermissionDebugEndpoints,
+  setupPreviewableUsersEndpoint,
   setupTenantEntpoints,
   setupUserEndpoints,
   setupUsersEndpoints,
@@ -38,6 +39,7 @@ import {
   createMockCard,
   createMockDatabase,
   createMockGroup,
+  createMockTenant,
   createMockUser,
 } from "metabase-types/api/mocks";
 
@@ -69,6 +71,15 @@ const USERS = [
   }),
 ];
 
+const ACME = createMockTenant({ id: 8, name: "Acme" });
+
+const TENANT_USER = createMockUser({
+  id: 7,
+  common_name: "Terry Tenant",
+  email: "terry@acme.example",
+  tenant_id: ACME.id,
+});
+
 const GROUPS = [
   createMockGroup({
     id: 1,
@@ -86,6 +97,7 @@ interface SetupOpts {
   /** The user attributes the Sales group's row and column security reads */
   policyAttributes?: string[];
   initialRoute?: string;
+  hasTenants?: boolean;
 }
 
 function setup({
@@ -94,9 +106,12 @@ function setup({
   hasAllUsersRules = false,
   policyAttributes = ["region"],
   initialRoute = PAGE_PATH,
+  hasTenants = false,
 }: SetupOpts = {}) {
-  setupUsersEndpoints(USERS);
-  setupTenantEntpoints([]);
+  const tenantUsers = hasTenants ? [TENANT_USER] : [];
+  setupUsersEndpoints(USERS, { tenantUsers });
+  setupPreviewableUsersEndpoint({ internalUsers: USERS, tenantUsers });
+  setupTenantEntpoints(hasTenants ? [ACME] : []);
   setupGroupsEndpoint(GROUPS);
   setupDatabasesEndpoints(
     hasAllUsersRules
@@ -153,7 +168,7 @@ function setup({
 
   const { unmount, router } = renderWithProviders(<PreviewAccessPage />, {
     storeInitialState: createMockState({
-      settings: mockSettings({ "use-tenants": false }),
+      settings: mockSettings({ "use-tenants": hasTenants }),
       currentUser: createMockUser({ is_superuser: true }),
     }),
     withRouter: true,
@@ -373,7 +388,7 @@ describe("PreviewAccessPage", () => {
 
   it("leaves 8px between the group info button's icon and its text, as core's permission options do", async () => {
     setup();
-    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Groups" }));
     await userEvent.click(await screen.findByText("Sales"));
     await getFrame("Sales");
 
@@ -384,7 +399,7 @@ describe("PreviewAccessPage", () => {
 
   it("previews a picked group as its stand-in member, and keeps that preview until another row is picked", async () => {
     setup();
-    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Groups" }));
 
     await userEvent.click(await screen.findByText("Sales"));
 
@@ -400,7 +415,7 @@ describe("PreviewAccessPage", () => {
       "A stand-in, not a real userIn this group and All internal users only. Where a rule reads an attribute, it uses the value you pick.Real members may see more through their other groups.",
     );
 
-    await userEvent.click(screen.getByRole("radio", { name: "User" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Users" }));
     expect(await getFrame("Sales")).toBeInTheDocument();
     await userEvent.click(await screen.findByText("Sandy Sales"));
 
@@ -417,7 +432,7 @@ describe("PreviewAccessPage", () => {
       "card/download-data": createAnswer(),
     });
     setup();
-    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Groups" }));
     await userEvent.click(await screen.findByText("Sales"));
     const frame = await getFrame("Sales");
     sendMessage(createLocationMessage("question/13"), frame.contentWindow);
@@ -459,7 +474,7 @@ describe("PreviewAccessPage", () => {
 
   it("keeps a group's preview running when Apply leaves an attribute value as it was", async () => {
     setup();
-    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Groups" }));
     await userEvent.click(await screen.findByText("Sales"));
     await getFrame("Sales");
 
@@ -496,7 +511,7 @@ describe("PreviewAccessPage", () => {
 
   it("also shows chips for the rules of All Users, which the group's stand-in is in too", async () => {
     setup({ hasAllUsersRules: true });
-    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Groups" }));
     await userEvent.click(await screen.findByText("Sales"));
 
     expect(
@@ -518,7 +533,7 @@ describe("PreviewAccessPage", () => {
       "card/download-data": createAnswer(),
     });
     const { holdNextStarts, releaseStart } = setup();
-    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Groups" }));
     await userEvent.click(await screen.findByText("Sales"));
     const frame = await getFrame("Sales");
     sendMessage(createLocationMessage("question/13"), frame.contentWindow);
@@ -621,7 +636,7 @@ describe("PreviewAccessPage", () => {
       "card/download-data": createAnswer(),
     });
     setup({ policyAttributes: ["region", "plan"] });
-    await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Groups" }));
     await userEvent.click(await screen.findByText("Sales"));
     const frame = await getFrame("Sales");
     sendMessage(createLocationMessage("question/13"), frame.contentWindow);
@@ -1113,7 +1128,26 @@ describe("PreviewAccessPage", () => {
 
       await getFrame("Sales");
       expect(startedBodies()).toEqual([JSON.stringify({ group_id: 4 })]);
-      expect(screen.getByRole("radio", { name: "Group" })).toBeChecked();
+      expect(screen.getByRole("tab", { name: "Groups" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+
+    it("starts the preview of the tenant user it names, with the list on tenant users and them selected", async () => {
+      setup({ hasTenants: true, initialRoute: `${PAGE_PATH}?user=7` });
+
+      await getFrame("Terry Tenant");
+      expect(startedBodies()).toEqual([JSON.stringify({ user_id: 7 })]);
+      expect(screen.getByRole("tab", { name: "Tenant users" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      expect(
+        await within(screen.getByRole("complementary")).findByRole("button", {
+          name: "Terry Tenant",
+        }),
+      ).toHaveAttribute("aria-current", "true");
     });
 
     it("starts a group's preview with the attribute values it names, in a single start", async () => {
@@ -1168,7 +1202,7 @@ describe("PreviewAccessPage", () => {
       await userEvent.click(await screen.findByText("Sandy Sales"));
       expect(router.location.search).toBe("?user=2");
 
-      await userEvent.click(screen.getByRole("radio", { name: "Group" }));
+      await userEvent.click(screen.getByRole("tab", { name: "Groups" }));
       await userEvent.click(await screen.findByText("Sales"));
       expect(router.location.search).toBe("?group=4");
     });

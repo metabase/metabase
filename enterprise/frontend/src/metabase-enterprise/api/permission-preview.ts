@@ -1,4 +1,7 @@
+import { provideUserListTags } from "metabase/api/tags";
 import type {
+  ListPreviewableUsersRequest,
+  ListUsersResponse,
   PermissionDebugAnswer,
   PermissionDebugRequest,
   PermissionPreviewId,
@@ -16,6 +19,18 @@ export function getPermissionPreviewSessionUrl(id: PermissionPreviewId) {
 
 export const permissionPreviewApi = EnterpriseApi.injectEndpoints({
   endpoints: (builder) => ({
+    listPreviewableUsers: builder.query<
+      ListUsersResponse,
+      ListPreviewableUsersRequest
+    >({
+      query: (params) => ({
+        method: "GET",
+        url: "/api/ee/permission_debug/preview/users",
+        params,
+      }),
+      providesTags: (response) =>
+        response ? provideUserListTags(response.data) : [],
+    }),
     startPermissionPreview: builder.mutation<
       PermissionPreviewSession,
       StartPermissionPreviewRequest
@@ -48,6 +63,7 @@ export const permissionPreviewApi = EnterpriseApi.injectEndpoints({
 });
 
 export const {
+  useListPreviewableUsersQuery,
   useGetPermissionDebugQuery,
   useStartPermissionPreviewMutation,
   useEndPermissionPreviewMutation,
