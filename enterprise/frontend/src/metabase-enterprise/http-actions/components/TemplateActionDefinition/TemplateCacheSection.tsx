@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { t } from "ttag";
 
 import { TitleSection } from "metabase/common/data-studio/components/TitleSection";
@@ -7,39 +6,36 @@ import { duration } from "metabase/utils/formatting";
 import type {
   HttpActionCache,
   HttpActionProviderDefinition,
+  HttpProviderAction,
 } from "metabase-types/api";
 
-import {
-  type HttpActionErrors,
-  getErrorMessages,
-} from "../../hooks/use-http-action-draft";
-import { CACHE_KEY } from "../../hooks/use-http-provider-action-draft";
 import { NUMBER_INPUT_WIDTH } from "../../utils";
-import { HttpActionErrorList } from "../HttpActionErrorList";
-import { OptionalNumberInput } from "../OptionalNumberInput";
+import { HttpActionCacheClearButton } from "../HttpActionCache";
+import { ErrorList, NumberField, useHttpActionField } from "../HttpActionForm";
 
+import { CACHE_KEY } from "./utils";
+
+const TTL_KEY = `${CACHE_KEY}.ttl_seconds`;
 const MS_PER_SECOND = 1000;
 
 type TemplateCacheSectionProps = {
   templateCache: HttpActionCache;
-  /** How the action narrows the template's cache. */
-  cache: HttpActionProviderDefinition["cache"];
-  errors: HttpActionErrors;
-  readOnly: boolean;
-  /** Shown beside the field: what can be done with the saved action's cache. */
-  cacheActions?: ReactNode;
-  onChange: (cache: HttpActionProviderDefinition["cache"]) => void;
+  /** The saved action, whose cache can be cleared while it keeps results; undefined for a new one. */
+  action: HttpProviderAction | undefined;
 };
 
 /** The cache of a template that caches its result, which the action can only lower or turn off. */
 export function TemplateCacheSection({
   templateCache,
-  cache,
-  errors,
-  readOnly,
-  cacheActions,
-  onChange,
+  action,
 }: TemplateCacheSectionProps) {
+  const {
+    value: cache,
+    setValue,
+    readOnly,
+  } = useHttpActionField<HttpActionProviderDefinition["cache"]>(CACHE_KEY, {
+    keepBlank: true,
+  });
   const isOff = cache === false;
   const templateDuration = duration(templateCache.ttl_seconds * MS_PER_SECOND);
 
@@ -53,36 +49,35 @@ export function TemplateCacheSection({
       <Stack gap="md">
         <Group gap="md">
           <Group gap="sm" wrap="nowrap">
-            <OptionalNumberInput
+            <NumberField
+              name={TTL_KEY}
               maw={NUMBER_INPUT_WIDTH}
-              value={typeof cache === "object" ? cache.ttl_seconds : undefined}
               placeholder={String(templateCache.ttl_seconds)}
               allowDecimal={false}
               allowNegative={false}
-              disabled={readOnly || isOff}
+              disabled={isOff}
               aria-label={t`Reuse a successful result for`}
-              onChange={(ttlSeconds) =>
-                onChange(
-                  ttlSeconds !== undefined
-                    ? { ttl_seconds: ttlSeconds }
-                    : undefined,
-                )
-              }
             />
             <Text>{t`seconds`}</Text>
           </Group>
           <Text c="text-secondary">{t`${templateDuration}, from the template`}</Text>
-          {cacheActions}
+          {action !== undefined &&
+            action.http_action_provider.cache !== false && (
+              <HttpActionCacheClearButton
+                actionId={action.id}
+                invalidatedAt={action.cache_invalidated_at}
+              />
+            )}
         </Group>
         <Switch
           label={t`Don't cache`}
           checked={isOff}
           disabled={readOnly}
           onChange={(event) =>
-            onChange(event.currentTarget.checked ? false : undefined)
+            setValue(event.currentTarget.checked ? false : undefined)
           }
         />
-        <HttpActionErrorList messages={getErrorMessages(errors, CACHE_KEY)} />
+        <ErrorList prefix={CACHE_KEY} fieldKeys={[TTL_KEY]} />
       </Stack>
     </TitleSection>
   );

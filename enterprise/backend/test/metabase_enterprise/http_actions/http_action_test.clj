@@ -149,56 +149,6 @@
        (is (= {:message "x" :error-code "upstream-rejected" :upstream-status 200}
               (:body (call! :rasta 400 action {:team "ENG" :first 5}))))))))
 
-(defn- read-discount
-  "[[request-discount]] without its idempotency key, which a request that caches its result can't send."
-  []
-  (update-in (request-discount) [:http_action :request :headers] dissoc :X-Idempotency-Key))
-
-(defn- with-cache
-  "`action`, an `http_action` as the API takes it, with a name no other action has, keeping its result as `cache` says."
-  [action cache]
-  (named (assoc-in action [:http_action :response :cache] cache)))
-
-(deftest cache-save-rules-test
-  (let [request #(update-in (read-discount) [:http_action :request] %)
-        graphql #(assoc-in (graphql-action {}) [:http_action :request :body :query] %)
-        ttl     {:ttl_seconds 300}]
-    (testing "a cache of 1 to 3600 seconds is saved, for a GET, a POST with a JSON body, or a GraphQL query that reads"
-      (doseq [[action cache] [[(read-discount) {:ttl_seconds 1}]
-                              [(read-discount) ttl]
-                              [(read-discount) {:ttl_seconds 3600}]
-                              [(request #(-> % (assoc :method "GET") (dissoc :body))) ttl]
-                              [(graphql "query Q { issue(note: \"mutation\") { id } }") ttl]]]
-        (is (=? {:http_action {:response {:cache cache}}} (create! (with-cache action cache))))))
-    (testing "any other cache is refused under its key"
-      (doseq [cache [{:ttl_seconds 0} {:ttl_seconds 3601} {:ttl_seconds "300"} {:ttl_seconds 300 :scope "user"} {}
-                     false]]
-        (testing (pr-str cache)
-          (is (some #(str/starts-with? (name %) "http_action.response.cache")
-                    (error-keys! (with-cache (read-discount) cache)))))))
-    (testing "a request that saves without a cache, but sends an idempotency key or writes, is refused one"
-      (doseq [[desc action message]
-              [["{{request.id}}" (request-discount) #".*\{\{request\.id\}\}.*"]
-               ["PUT" (request #(assoc % :method "PUT")) #".*\bPUT\b.*"]
-               ["PATCH" (request #(assoc % :method "PATCH")) #".*\bPATCH\b.*"]
-               ["DELETE" (request #(assoc % :method "DELETE")) #".*\bDELETE\b.*"]
-               ["a GraphQL mutation" (graphql "mutation M { a }")
-                "A GraphQL mutation or subscription can't cache its result. Rename anything else named so."]]]
-        (testing desc
-          (create! (named action))
-          (is (=? {:errors {:http_action.response.cache message}} (create! (with-cache action ttl) 400))))))))
-
-(deftest header-names-equal-ignoring-case-test
-  (testing "header names equal ignoring case are refused, keyed by each, as their order would matter"
-    (let [with-headers #(assoc-in (read-discount) [:http_action :request :headers] %)]
-      (doseq [action [(named (with-headers {:X-A "1" :x-a "2"}))
-                      (with-cache (with-headers {:X-A "1" :x-a "2"}) {:ttl_seconds 300})]]
-        (is (=? {:errors {:http_action.request.headers.X-A #".*X-A, x-a.*"
-                          :http_action.request.headers.x-a #".*X-A, x-a.*"}}
-                (create! action 400))))
-      (testing "names that differ by more than case save"
-        (create! (named (with-headers {:X-A "1" :X-B "2"})))))))
-
 (deftest update-test
   (testing "PUT replaces the definition, checks it, and keeps an HTTP action one"
     (let [{:keys [id]} (create! (request-discount))

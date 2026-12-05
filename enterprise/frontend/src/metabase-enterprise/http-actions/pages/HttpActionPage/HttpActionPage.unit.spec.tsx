@@ -1096,7 +1096,7 @@ describe("HttpActionPage", () => {
 
     it("shows under the field what the server says of a cache for a GraphQL mutation", async () => {
       const message =
-        "A GraphQL mutation or subscription can't cache its result. Rename anything else named so.";
+        "A GraphQL mutation or subscription writes, so it can't cache its result.";
       setup({
         action: CREATE_ISSUE,
         initialRoute: "/data-studio/http-actions/1/response",
@@ -1156,40 +1156,39 @@ describe("HttpActionPage", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
-    it("offers no Clear cache for an unsaved action or one that doesn't cache", async () => {
-      setup({
+    it.each([
+      {
+        offers:
+          "no Clear cache for an action whose saved version doesn't cache",
         action: LOOKUP_DEAL,
-        initialRoute: "/data-studio/http-actions/1/response",
-      });
+        route: "1/response",
+        clearButtonCount: 0,
+      },
+      {
+        offers: "no Clear cache for a new action",
+        action: undefined,
+        route: "new/response",
+        clearButtonCount: 0,
+      },
+      {
+        offers:
+          "Clear cache without a last clear when the action's payload has no cache_invalidated_at",
+        action: { ...CACHED_LOOKUP_DEAL, cache_invalidated_at: undefined },
+        route: "1/response",
+        clearButtonCount: 1,
+      },
+    ])(
+      "offers $offers, while seconds are typed",
+      async ({ action, route, clearButtonCount }) => {
+        setup({ action, initialRoute: `/data-studio/http-actions/${route}` });
 
-      await findCacheInput();
-      expect(
-        screen.queryByRole("button", { name: "Clear cache" }),
-      ).not.toBeInTheDocument();
-    });
-
-    it("offers no Clear cache for a new action", async () => {
-      setup({ initialRoute: "/data-studio/http-actions/new/response" });
-
-      await userEvent.type(await findCacheInput(), "300");
-      expect(
-        screen.queryByRole("button", { name: "Clear cache" }),
-      ).not.toBeInTheDocument();
-    });
-
-    it("says nothing of a last clear when the action's payload has no cache_invalidated_at", async () => {
-      const { cache_invalidated_at: _, ...withoutInvalidatedAt } =
-        CACHED_LOOKUP_DEAL;
-      setup({
-        action: withoutInvalidatedAt,
-        initialRoute: "/data-studio/http-actions/1/response",
-      });
-
-      expect(
-        await screen.findByRole("button", { name: "Clear cache" }),
-      ).toBeInTheDocument();
-      expect(screen.queryByText(/Last cleared/)).not.toBeInTheDocument();
-    });
+        await userEvent.type(await findCacheInput(), "300");
+        expect(
+          screen.queryAllByRole("button", { name: "Clear cache" }),
+        ).toHaveLength(clearButtonCount);
+        expect(screen.queryByText(/Last cleared/)).not.toBeInTheDocument();
+      },
+    );
 
     it("lets an admin clear the cache under a read-only remote sync", async () => {
       setup({
@@ -1253,32 +1252,24 @@ describe("HttpActionPage", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
 
-    it("says that a test always calls the upstream for an action that caches", async () => {
-      setup({
-        action: CACHED_LOOKUP_DEAL,
-        initialRoute: "/data-studio/http-actions/1/test",
-      });
+    it.each([
+      { kind: "caches", action: CACHED_LOOKUP_DEAL, noteCount: 1 },
+      { kind: "doesn't cache", action: LOOKUP_DEAL, noteCount: 0 },
+    ])(
+      "says on the Test tab that a test always calls the service $noteCount times for an action that $kind",
+      async ({ action, noteCount }) => {
+        setup({ action, initialRoute: "/data-studio/http-actions/1/test" });
 
-      expect(
-        await screen.findByText(
-          "A test always calls the service, even though the action caches its result.",
-        ),
-      ).toBeInTheDocument();
-    });
-
-    it("says nothing of the cache on the Test tab of an action that doesn't cache", async () => {
-      setup({
-        action: LOOKUP_DEAL,
-        initialRoute: "/data-studio/http-actions/1/test",
-      });
-
-      expect(
-        await screen.findByRole("button", { name: /Send/ }),
-      ).toBeInTheDocument();
-      expect(
-        screen.queryByText(/A test always calls the service/),
-      ).not.toBeInTheDocument();
-    });
+        expect(
+          await screen.findByRole("button", { name: /Send/ }),
+        ).toBeInTheDocument();
+        expect(
+          screen.queryAllByText(
+            "A test always calls the service, even though the action caches its result.",
+          ),
+        ).toHaveLength(noteCount);
+      },
+    );
   });
 
   describe("test", () => {

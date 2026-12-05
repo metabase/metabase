@@ -21,7 +21,6 @@
    (com.google.common.util.concurrent ExecutionError UncheckedExecutionException)
    (java.nio.charset StandardCharsets)
    (java.time Duration Instant)
-   (java.util Base64)
    (java.util.concurrent Callable ExecutionException)))
 
 (set! *warn-on-reflection* true)
@@ -83,21 +82,11 @@
                             scope])
               {:key @hmac-key :alg :hmac+sha256}))])
 
-(defn identity-claims
-  "The claims of `token`, the JWT a call sends as the user's identity, but for `jti`, `iat` and `exp`, which are new on
-  each call: who the user is, their groups and tenant, and the app and action that call. Its payload is read without
-  checking the signature, as this node has just signed it."
-  [^String token]
-  (-> (.decode (Base64/getUrlDecoder) ^String (second (str/split token #"\.")))
-      (String. StandardCharsets/UTF_8)
-      json/decode
-      (dissoc "jti" "iat" "exp")))
-
 ;;; --------------------------------------------------- The store ----------------------------------------------------
 
 (defn now-nanos
   "The clock of the entries' ages and TTLs, of the store's own expiry and of the upstream holds of
-  [[metabase-enterprise.http-actions.impl]]: monotonic, so a step of the wall clock never makes an age negative."
+  [[metabase-enterprise.http-actions.limits]]: monotonic, so a step of the wall clock never makes an age negative."
   []
   (System/nanoTime))
 

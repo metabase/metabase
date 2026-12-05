@@ -2,22 +2,21 @@ import type {
   ActionProvider,
   ActionProviderTemplate,
   ActionTestResult,
+  HttpAction,
   HttpProviderAction,
   HttpRequestAction,
   StoredHttpRequestEnv,
   StoredHttpRequestSecret,
+  UserInfo,
 } from "metabase-types/api";
 
 import { createMockEntityId } from "./entity-id";
 import { createMockUserInfo } from "./user";
 
-export const createMockHttpRequestAction = ({
-  creator = createMockUserInfo(),
-  ...opts
-}: Partial<HttpRequestAction> = {}): HttpRequestAction => ({
-  id: 1,
+const createMockHttpActionBase = (
+  creator: UserInfo,
+): Omit<HttpAction, "id" | "name" | "type"> => ({
   entity_id: createMockEntityId(),
-  name: "requestDiscount",
   description: null,
   status: { status: "ok", reasons: [] },
   archived: false,
@@ -28,6 +27,15 @@ export const createMockHttpRequestAction = ({
   updated_at: new Date().toISOString(),
   can_write: true,
   cache_invalidated_at: null,
+});
+
+export const createMockHttpRequestAction = ({
+  creator = createMockUserInfo(),
+  ...opts
+}: Partial<HttpRequestAction> = {}): HttpRequestAction => ({
+  ...createMockHttpActionBase(creator),
+  id: 1,
+  name: "requestDiscount",
   http_action: {
     request: { method: "POST", url: "https://crm.acme.com/discounts" },
   },
@@ -39,19 +47,9 @@ export const createMockHttpProviderAction = ({
   creator = createMockUserInfo(),
   ...opts
 }: Partial<HttpProviderAction> = {}): HttpProviderAction => ({
+  ...createMockHttpActionBase(creator),
   id: 2,
-  entity_id: createMockEntityId(),
   name: "postUpdate",
-  description: null,
-  status: { status: "ok", reasons: [] },
-  archived: false,
-  collection_id: null,
-  creator_id: creator.id,
-  creator,
-  created_at: new Date().toISOString(),
-  updated_at: new Date().toISOString(),
-  can_write: true,
-  cache_invalidated_at: null,
   http_action_provider: {
     template: "slack/post_message",
     config: { channel: "C0123456789" },

@@ -43,7 +43,7 @@ function createNoActionMockError(input: SdkActionInput) {
   );
 }
 
-const getReadKey = ({ definition, parameters = {} }: HttpActionReadTarget) =>
+const getReadKey = ({ definition, parameters }: HttpActionReadTarget) =>
   stableStringifyQuery([definition.entityId, parameters]);
 
 export function createActionHandlers(
@@ -77,7 +77,7 @@ export function createActionHandlers(
         respond(actionId, parameters),
     queryHttpAction:
       () =>
-      ({ definition, parameters = {} }) => {
+      ({ definition, parameters }) => {
         const key = getReadKey({ definition, parameters });
         const { data } = reads.get(key) ?? NO_READ;
         setRead(key, { data, error: undefined, isFetching: true });

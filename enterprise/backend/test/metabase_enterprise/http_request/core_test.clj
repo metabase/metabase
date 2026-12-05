@@ -64,4 +64,12 @@
         (is (= {:name "Acme"} (call! (response 200 {:name "Acme" :secret "s3cr3t"}) {:trace trace})))
         (is (= [(:rendered prepared) {:timeout-ms 10000 :secrets secrets :identity-header "jwt"}] @sent))
         (testing "the trace gets the raw response"
-          (is (=? {:response {:status 200}} @trace)))))))
+          (is (=? {:response {:status 200}} @trace)))))
+    (testing "a response that says when to retry calls on-retry-after with the seconds, and the error is thrown"
+      (let [waits (atom [])]
+        (is (=? {:status-code 429 :error-code "too-many-requests" :retry-after 120}
+                (thrown #(call! (response 429 {} :headers {"Retry-After" "120"})
+                                {:on-retry-after (partial swap! waits conj)}))))
+        (is (= [120] @waits))
+        (is (=? {:error-code "upstream-rejected"} (thrown #(call! (response 400 {}) {:on-retry-after (partial swap! waits conj)}))))
+        (is (= [120] @waits))))))

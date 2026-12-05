@@ -53,6 +53,7 @@ const REQUEST_DISCOUNT: HttpActionDefinition = {
       status: { type: "enum", values: ["approved", "pending_approval"] },
       total: "number",
     },
+    cache: { ttl_seconds: 300 },
   },
 };
 
@@ -199,6 +200,15 @@ describe("toFormValues and buildDefinition", () => {
       expect(getDefinition(values)).toBeUndefined();
     },
   );
+
+  it("leaves out a cache whose seconds are cleared", () => {
+    const values = withResponse(toFormValues("", AUTH_TEST), {
+      failure_when: undefined,
+      cache: {},
+    });
+
+    expect(getDefinition(values)).not.toHaveProperty("response");
+  });
 });
 
 describe("buildKeepingStored with the stored definition", () => {
@@ -223,7 +233,7 @@ describe("buildKeepingStored with the stored definition", () => {
       body: { type: "none" },
       sign_identity: false,
     },
-    response: { result: { id: { type: "string" } } },
+    response: { result: { id: { type: "string" } }, cache: { ttl_seconds: 5 } },
   };
 
   it("writes back each part the values don't change as it's stored", () => {

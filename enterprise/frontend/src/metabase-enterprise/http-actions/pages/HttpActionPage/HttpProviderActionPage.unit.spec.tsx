@@ -1348,7 +1348,19 @@ describe("HttpProviderActionPage", () => {
     }
 
     it("shows the template's cache and lets the action lower it or turn it off", async () => {
-      setup({ action: LIST_TICKETS, providers: [READER_PROVIDER] });
+      const message = "ttl_seconds can only lower the template's 300.";
+      setup({
+        action: LIST_TICKETS,
+        providers: [READER_PROVIDER],
+        resolution: (definition) =>
+          typeof definition.cache === "object" &&
+          definition.cache.ttl_seconds > 300
+            ? {
+                status: 400,
+                body: { errors: { "http_action_provider.cache": message } },
+              }
+            : resolve(definition),
+      });
 
       const cache = await findCacheRegion();
       expect(
@@ -1358,14 +1370,13 @@ describe("HttpProviderActionPage", () => {
       expect(getCacheInput()).toHaveAttribute("placeholder", "300");
 
       await userEvent.type(getCacheInput(), "301");
-      expect(
-        within(cache).getByText(
-          "Enter a whole number of seconds from 1 to 300.",
-        ),
-      ).toBeInTheDocument();
+      expect(await within(cache).findByText(message)).toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
 
       await replaceText(getCacheInput(), "60");
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
+      );
       await save();
       await waitFor(() =>
         expect(getLastSaveBody()).toEqual({
@@ -1450,40 +1461,47 @@ describe("HttpProviderActionPage", () => {
       );
     });
 
-    it("offers Clear cache for a template action that caches under a read-only remote sync", async () => {
-      setup({
-        action: LIST_TICKETS,
-        providers: [READER_PROVIDER],
-        isRemoteSyncReadOnly: true,
-      });
+    it.each([
+      {
+        action: "caches, under a read-only remote sync",
+        opts: { action: LIST_TICKETS, isRemoteSyncReadOnly: true },
+        offSwitchCount: 0,
+        clearButtonCount: 1,
+      },
+      {
+        action: "doesn't cache",
+        opts: {
+          action: createMockHttpProviderAction({
+            ...LIST_TICKETS,
+            http_action_provider: {
+              ...LIST_TICKETS.http_action_provider,
+              cache: false,
+            },
+          }),
+        },
+        offSwitchCount: 1,
+        clearButtonCount: 0,
+      },
+    ])(
+      "offers Clear cache only for a template action that caches: one that $action",
+      async ({ opts, offSwitchCount, clearButtonCount }) => {
+        setup({ ...opts, providers: [READER_PROVIDER] });
 
-      const cache = await findCacheRegion();
-      expect(getCacheInput()).toBeDisabled();
-      expect(
-        within(cache).getByRole("button", { name: "Clear cache" }),
-      ).toBeEnabled();
-    });
-
-    it("offers no Clear cache for a template action that doesn't cache", async () => {
-      setup({
-        action: createMockHttpProviderAction({
-          ...LIST_TICKETS,
-          http_action_provider: {
-            ...LIST_TICKETS.http_action_provider,
-            cache: false,
-          },
-        }),
-        providers: [READER_PROVIDER],
-      });
-
-      const cache = await findCacheRegion();
-      expect(
-        within(cache).getByRole("switch", { name: "Don't cache" }),
-      ).toBeChecked();
-      expect(
-        within(cache).queryByRole("button", { name: "Clear cache" }),
-      ).not.toBeInTheDocument();
-    });
+        const cache = await findCacheRegion();
+        expect(getCacheInput()).toBeDisabled();
+        expect(
+          within(cache).queryAllByRole("switch", {
+            name: "Don't cache",
+            checked: true,
+          }),
+        ).toHaveLength(offSwitchCount);
+        const clearButtons = within(cache).queryAllByRole("button", {
+          name: "Clear cache",
+        });
+        expect(clearButtons).toHaveLength(clearButtonCount);
+        clearButtons.forEach((button) => expect(button).toBeEnabled());
+      },
+    );
 
     it("says that a test always calls the upstream for an action that caches", async () => {
       setup({

@@ -4,28 +4,26 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.cache :as http-cache]
-   [metabase-enterprise.http-actions.impl :as http-actions.impl]
+   [metabase-enterprise.http-actions.limits :as limits]
    [metabase-enterprise.http-actions.test-util
-    :refer [do-with-http-action! execute! json-response thrown with-upstream-budget]]
+    :refer [do-with-http-action! execute! json-response thrown with-limits]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.audit :as actions.audit]
    [metabase.actions.core :as actions]
    [metabase.analytics.core :as analytics]
    [metabase.data-apps.core :as data-apps]
+   [metabase.driver.util :as driver.u]
    [metabase.global-system.mutable-component :as mc]
    [metabase.server.middleware.security :as mw.security]
    [metabase.test :as mt]
    [metabase.test.util.thread-local :as tu.thread-local]
    [metabase.util :as u]
-   [metabase.util.json :as json]
    [toucan2.core :as t2])
   (:import
    (clojure.lang ExceptionInfo)
    (com.google.common.cache Cache)
    (java.lang Thread$State)
-   (java.nio.charset StandardCharsets)
    (java.time Instant)
-   (java.util Base64)
    (java.util.concurrent CountDownLatch TimeUnit)))
 
 (set! *warn-on-reflection* true)
@@ -156,30 +154,19 @@
          (is (= "Acme 1" (:name (:body (call! :rasta 200 action (deal 5))))))
          (is (= 2 (count @requests))))))))
 
-(defn- token-claims
-  "The claims of the JWT `token`, read without a check."
-  [^String token]
-  (json/decode (String. (.decode (Base64/getUrlDecoder) ^String (second (str/split token #"\.")))
-                        StandardCharsets/UTF_8)))
-
 (defn- sign-identity
-  "A JWT like the one the EE signer makes from `identity-request`, with a new `jti`, `iat` and `exp` on each call."
+  "What the EE signer returns for `identity-request`: a JWT with a new `jti`, `iat` and `exp` on each call, and its other
+  claims."
   [{:keys [user app action]}]
-  (let [now (u/now-epoch-seconds)]
-    (jwt/sign {:sub    (str (:id user))
-               :email  (:email user)
-               :groups (:groups user)
-               :app    app
-               :action action
-               :jti    (str (random-uuid))
-               :iat    now
-               :exp    (+ now 60)}
-              "test-secret")))
+  (let [now    (u/now-epoch-seconds)
+        claims {"sub" (str (:id user)) "email" (:email user) "groups" (:groups user) "app" app "action" action}]
+    {:token  (jwt/sign (assoc claims "jti" (str (random-uuid)) "iat" now "exp" (+ now 60)) "test-secret")
+     :claims claims}))
 
 (defn- echo-identity
   "An upstream that answers with the claims of the identity it got."
   [request]
-  (json-response 200 (token-claims (get-in request [:headers "x-metabase-identity"]))))
+  (json-response 200 (driver.u/jwt-claims (get-in request [:headers "x-metabase-identity"]))))
 
 (deftest identity-scoped-test
   (do-with-http-action!
@@ -259,23 +246,6 @@
               (is (= "0" (header (call! :rasta 200 action (deal 5)) "X-Metabase-Result-Age"))))
             (is (= 1 (count @requests))))))))))
 
-(deftest key-follows-changes-test
-  (do-with-http-action!
-   (read-deal) (counting-deal)
-   (fn [action requests]
-     (call! :rasta 200 action (deal 5))
-     (testing "a saved change of the result's projection"
-       (mt/user-http-request :crowberto :put 200 (str "action/" (:id action))
-                             {:http_action (assoc-in (:http_action action) [:response :result :token] "string")})
-       (let [action (actions/select-action :id (:id action))]
-         (is (= {:name "Acme 2" :owner {:first_name "Ann"} :token "***"} (:body (call! :rasta 200 action (deal 5)))))
-         (is (= 2 (count @requests)))
-         (testing "a new value of the action's secret"
-           (t2/update! :model/HttpRequestSecret {:name "crm_api_token"} {:value "token-456"})
-           (is (= "Acme 3" (:name (:body (call! :rasta 200 action (deal 5))))))
-           (is (= "Bearer token-456" (get-in (last @requests) [:headers "authorization"])))
-           (is (= 3 (count @requests)))))))))
-
 (def ^:private keyed-definition
   "A definition whose request has a method, a URL with a query, a header, a content type and a body, and whose
   response has every key."
@@ -313,6 +283,16 @@
         (is (not= base (definition-key (assoc-in keyed-definition path value))))))
     (testing "a change of timeout_ms doesn't"
       (is (= base (definition-key (assoc-in keyed-definition [:request :timeout_ms] 5000)))))
+    (testing "a secret's value is in the key, through the request it renders"
+      (let [key-with (fn [value]
+                       (http-cache/cache-key 1
+                                             (http-request/render-request
+                                              {:method "GET" :url "https://crm.example.com/deals"
+                                               :headers {:Authorization "Bearer {{secrets.t}}"}}
+                                              {:secrets {"t" value}})
+                                             (:response keyed-definition)
+                                             nil))]
+        (is (not= (key-with "token-123") (key-with "token-456")))))
     (testing "the action and the scope are in the key"
       (let [rendered (http-request/render-request (:request keyed-definition) {})
             response (:response keyed-definition)]
@@ -386,10 +366,10 @@
   "Call `f` with an atom of the threads charged the upstream budget, one per charge."
   [f]
   (let [charged (atom [])
-        charge! (mt/original-fn #'http-actions.impl/charge-upstream-budget!)]
-    (mt/with-dynamic-fn-redefs [http-actions.impl/charge-upstream-budget! (fn [opts]
-                                                                            (swap! charged conj (Thread/currentThread))
-                                                                            (charge! opts))]
+        charge! (mt/original-fn #'limits/charge-upstream!)]
+    (mt/with-dynamic-fn-redefs [limits/charge-upstream! (fn []
+                                                          (swap! charged conj (Thread/currentThread))
+                                                          (charge!))]
       (f charged))))
 
 (defn- waiting
@@ -552,7 +532,7 @@
   (do-with-http-action!
    (read-deal) (counting-deal)
    (fn [action requests]
-     (with-upstream-budget 2
+     (with-limits {:upstream 2}
        (testing "hits aren't charged"
          (dotimes [_ 6]
            (call! :rasta 200 action (deal 5))))
@@ -743,13 +723,6 @@
                                      "Access-Control-Expose-Headers")
                                 #",\s*"))]
     (is (every? exposed ["X-Metabase-Result-Age" "X-Metabase-Result-TTL" "Cache-Status" "Retry-After"]))))
-
-(deftest ^:parallel identity-claims-test
-  (testing "the claims of a token, without those that are new on each call"
-    (is (= {"sub" "1" "app" "crm"}
-           (http-cache/identity-claims (jwt/sign {:sub "1" :app "crm" :jti "x" :iat 1 :exp 61} "test-secret")))))
-  (testing "a token that isn't a JWT is an error, not a key shared by everyone"
-    (is (thrown? Exception (http-cache/identity-claims "signed-token")))))
 
 (deftest clobbered-load-test
   (testing "a superuser's fresh result stored while a load of the same key runs discards that load's result"

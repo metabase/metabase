@@ -683,6 +683,8 @@
   (let [actions-by-id
         (when-let [action-ids (seq (keep :action_id dashcards))]
           (as-> (remove actions.http-action/http-type? (select-actions-for-ids action-ids)) actions
+            ;; the state of an HTTP action's result cache, which a dashcard's action never has
+            (map #(dissoc % :cache_invalidated_at) actions)
             (map-assoc-database-enable-actions actions)
             (t2/hydrate actions :can_write)
             (m/index-by :id actions)))]
@@ -1114,11 +1116,8 @@
 
 (mu/defn invalidate-http-action-cache! :- [:maybe ms/TemporalInstant]
   "Clear the result cache of the HTTP action with `action-id` on every node: set its `cache_invalidated_at` to now, on
-  the JVM's wall clock that the cache stamps its entries with, and return that time, so that each lookup treats a
-  result stored before it as a miss; nil when no HTTP action has that id. The time is runtime state, like a Card's
-  `last_used_at`, and no edit: the statement goes to the table, so `updated_at` stays, and no update event is
-  published, so nothing that follows edits of actions, such as the dependency graph or search, reacts, and remote
-  sync, whose serialization skips the column, sees no change."
+  the wall clock the cache stamps entries with, and return it; nil when no HTTP action has that id. Runtime state, like
+  a Card's `last_used_at`, not an edit: `updated_at` stays and no event is published."
   [action-id :- ::lib.schema.id/action]
   (let [now (mi/current-timestamp)]
     (when (pos? (actions.db/set-cache-invalidated-at! action-id now))

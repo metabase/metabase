@@ -8,17 +8,17 @@ import {
   queryHttpAction as queryHttpActionEndpoint,
 } from "metabase/api/action";
 import type {
+  BaseEntityId,
   ParametersForActionExecution,
   QueryHttpActionRequest,
 } from "metabase-types/api";
-import { isBaseEntityID } from "metabase-types/api";
 
 import type { ExecuteActionResult } from "./execute-action";
 
 export type HttpActionReadTarget = {
   /** An entry of the app's schema that declares a cache. */
   definition: SdkHttpActionDefinition & { cache: { ttlSeconds: number } };
-  parameters?: Record<string, unknown>;
+  parameters: Record<string, unknown>;
 };
 
 export type QueryHttpActionParams = HttpActionReadTarget & {
@@ -36,31 +36,25 @@ export type QueryHttpActionResult = {
 };
 
 export type HttpActionReadSnapshot = {
-  /** The last result read, and when its upstream answered, in ms on this browser's clock. */
+  /** The last result, and when its upstream answered, in ms on this browser's clock. */
   data: { result: ExecuteActionResult; fetchedAt: number } | null;
-  /** The error of the last read, or `undefined` after a success or while a read runs. */
+  /** The last read's error, or `undefined` after a success or while a read runs. */
   error: unknown;
   isFetching: boolean;
 };
 
-function getQueryArgs({
+const getQueryArgs = ({
   definition,
-  parameters = {},
-}: HttpActionReadTarget): QueryHttpActionRequest | Error {
-  const { entityId } = definition;
-
-  if (!isBaseEntityID(entityId)) {
-    return new Error(`Invalid action id: ${entityId}`);
-  }
-
-  return {
-    id: entityId,
-    // Forwarded unchanged: the SDK keeps the parameter bag loose, and the
-    // endpoint validates the values server-side.
-    parameters: parameters as ParametersForActionExecution,
-    maxTtlSeconds: definition.cache.ttlSeconds,
-  };
-}
+  parameters,
+}: HttpActionReadTarget): QueryHttpActionRequest => ({
+  // The schema generator writes the entity id the server gave the action. The
+  // server checks the id: one it doesn't take answers 400, the read's error.
+  id: definition.entityId as BaseEntityId,
+  // Forwarded unchanged: the SDK keeps the parameter bag loose, and the
+  // endpoint validates the values server-side.
+  parameters: parameters as ParametersForActionExecution,
+  maxTtlSeconds: definition.cache.ttlSeconds,
+});
 
 /**
  * Starts a read of an HTTP action that caches, through the store's RTK Query
@@ -76,11 +70,6 @@ export const queryHttpAction =
     ...target
   }: QueryHttpActionParams): QueryHttpActionResult => {
     const args = getQueryArgs(target);
-
-    if (args instanceof Error) {
-      return { promise: Promise.resolve(), release: () => undefined };
-    }
-
     let subscription: { unsubscribe: () => void } | undefined;
     let isReleased = false;
 
@@ -118,15 +107,8 @@ export const queryHttpAction =
 export function getHttpActionReadSelector(
   target: HttpActionReadTarget,
 ): (state: SdkStoreState) => HttpActionReadSnapshot {
-  const args = getQueryArgs(target);
-
-  if (args instanceof Error) {
-    const snapshot = { data: null, error: args, isFetching: false };
-    return () => snapshot;
-  }
-
   return createSelector(
-    queryHttpActionEndpoint.select(args),
+    queryHttpActionEndpoint.select(getQueryArgs(target)),
     ({ data, error, status }): HttpActionReadSnapshot => ({
       data:
         data === undefined

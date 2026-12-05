@@ -67,6 +67,16 @@ describe("buildKeepingStored of a template action", () => {
     expect(getDraftDefinition(edited, STORED)).toEqual(sent);
   });
 
+  it.each([{ ttl_seconds: 60 }, false as const])(
+    "keeps a cache set in git, %j, when another field changes",
+    (cache) => {
+      const stored = { ...STORED, cache };
+      expect(
+        getDraftDefinition({ ...stored, config: { project: "app" } }, stored),
+      ).toEqual({ ...stored, config: { project: "app" } });
+    },
+  );
+
   it("leaves out of a new action's definition what is undefined or empty", () => {
     expect(
       getDraftDefinition(
@@ -74,10 +84,11 @@ describe("buildKeepingStored of a template action", () => {
           template: "tracker/create_ticket",
           config: {},
           parameters: { ids: {} },
+          cache: false,
         },
         undefined,
       ),
-    ).toEqual({ template: "tracker/create_ticket" });
+    ).toEqual({ template: "tracker/create_ticket", cache: false });
   });
 });
 

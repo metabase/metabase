@@ -48,11 +48,7 @@ type RunHttpActionRequest = {
   headers?: Record<string, string>;
 };
 
-/**
- * Runs an HTTP action through `runBaseQuery` on the raw response, so that the
- * headers of a success reach `toData`, and an error keeps its own, such as
- * `Retry-After`.
- */
+/** Runs an HTTP action on the raw response: `toData` gets a success's headers, and an error keeps its own. */
 async function runHttpAction<TData>(
   runBaseQuery: (
     args: Parameters<typeof baseQuery>[0],
@@ -90,11 +86,7 @@ async function runHttpAction<TData>(
 const parseSeconds = (value: string | null): number | null =>
   value !== null && /^\d+$/.test(value) ? Number(value) : null;
 
-/**
- * `fetchedAt` is the receipt less the result's age, so no server clock is
- * compared. Without both of the server's headers nothing says how long the
- * result may be kept, so it isn't.
- */
+/** `fetchedAt` comes from the result's age, not a server clock; without both of the server's headers the result isn't kept. */
 function toHttpActionRead(
   result: ActionExecutionResult,
   headers: Headers,
