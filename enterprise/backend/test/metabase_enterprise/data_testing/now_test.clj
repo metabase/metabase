@@ -195,8 +195,7 @@
     (outcome! :segment (t2/select-one :model/Segment :id segment-id) :model/SegmentTest test-id)))
 
 (deftest segment-reads-the-pinned-clock-test
-  ;; Not on H2: the change that runs data-test SQL as written (#87670) refuses every data test there.
-  (mt/test-drivers (disj (mt/normal-drivers-with-feature :transforms/testing) :h2)
+  (mt/test-drivers (mt/normal-drivers-with-feature :transforms/testing)
     (let [mp         (mt/metadata-provider)
           definition (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
                          (lib/filter (lib/time-interval (created-at) -30 :day)))

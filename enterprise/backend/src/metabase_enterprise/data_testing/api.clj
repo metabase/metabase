@@ -5,6 +5,7 @@
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
@@ -76,11 +77,7 @@
    body :- ::update-request]
   (let [transform-test (api/read-check :model/TransformTest id)]
     (api/update-check transform-test body)
-    (when (some #(contains? body %) (cons :transform_id data-testing.runner/definition-keys))
-      (let [{:keys [transform_id] :as merged} (merge transform-test body)]
-        (refusing #(data-testing.runner/validate-test :transform
-                                                      (data-testing.db/transform transform_id)
-                                                      (data-testing.runner/test-definition merged)))))
+    (refusing #(data-testing.models/check-edit :model/TransformTest (merge transform-test body) (vec (keys body))))
     (when (seq body)
       (data-testing.models/update-transform-tests! [(assoc body :id id)])))
   (data-testing.db/transform-test id))
@@ -111,7 +108,7 @@
                     [:id ms/PositiveInt]]]
   (let [transform-test (api/read-check :model/TransformTest id)
         transform      (api/read-check :model/Transform (:transform_id transform-test))]
-    (refusing #(data-testing.runner/check-not-impersonated (transforms-base.i/source-db-id transform)))
+    (refusing #(data-testing.subject/check-not-impersonated (transforms-base.i/source-db-id transform)))
     (api/check-403 (mi/can-query? (t2/hydrate transform-test :can_query)))
     (refusing #(data-testing.runner/run-test! :transform transform transform-test))))
 

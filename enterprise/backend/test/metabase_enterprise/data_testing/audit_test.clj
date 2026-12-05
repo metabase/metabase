@@ -2,6 +2,7 @@
   (:require
    [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase-enterprise.data-testing.models :as data-testing.models]
+   [metabase-enterprise.data-testing.models.action-test :as data-testing.models.action-test]
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
    [metabase-enterprise.data-testing.models.data-test-run]
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
@@ -221,6 +222,81 @@
             (data-testing.models.card-test/delete-card-tests! [card-test-id])
             (is (=? {:user_id (mt/user->id :rasta)}
                     (mt/latest-audit-log-entry :card-test-delete card-test-id)))))))))
+
+(deftest action-test-audit-events-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                      {:keys [action-id]} {}]
+      (let [{action-test-id :id} (first (data-testing.models.action-test/create-action-tests!
+                                         [{:action_id    action-id
+                                           :creator_id   (mt/user->id :crowberto)
+                                           :name         "Original"
+                                           :description  "Checks the table"
+                                           :inputs       []
+                                           :expectations []}]))]
+        (testing "create"
+          (is (= {:model_id action-test-id
+                  :user_id  (mt/user->id :crowberto)
+                  :details  {:action_id   action-id
+                             :name        "Original"
+                             :description "Checks the table"}
+                  :topic    :action-test-create
+                  :model    "ActionTest"}
+                 (mt/latest-audit-log-entry :action-test-create action-test-id))))
+        (testing "update"
+          (data-testing.models.action-test/update-action-tests! [{:id action-test-id :name "Renamed"}])
+          (is (=? {:details {:previous {:name "Original"} :new {:name "Renamed"}}
+                   :topic   :action-test-update
+                   :model   "ActionTest"}
+                  (mt/latest-audit-log-entry :action-test-update action-test-id))))
+        (testing "delete"
+          (data-testing.models.action-test/delete-action-tests! [action-test-id])
+          (is (=? {:details {:name "Renamed"} :topic :action-test-delete :model "ActionTest"}
+                  (mt/latest-audit-log-entry :action-test-delete action-test-id))))))))
+
+(deftest a-refused-write-of-an-action-test-is-logged-with-the-test-s-action-and-name-test
+  (mt/with-premium-features #{:audit-app :transforms-testing}
+    (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                      {:keys [action-id]} {}]
+      (mt/with-temp [:model/ActionTest {action-test-id :id} {:action_id   action-id
+                                                             :name        "Refused"
+                                                             :description "Checks the table"}]
+        (let [path     (str "ee/action-test/" action-test-id)
+              expected {:action_id action-id :name "Refused" :description "Checks the table"}]
+          (testing "premise: the user reads the test"
+            (mt/user-http-request :rasta :get 200 path))
+          (testing "a refused update"
+            (mt/user-http-request :rasta :put 403 path {:name "Renamed"})
+            (is (= expected (:details (mt/latest-audit-log-entry :update-permission-failure action-test-id)))))
+          (testing "a refused delete"
+            (mt/user-http-request :rasta :delete 403 path)
+            (is (= expected (:details (mt/latest-audit-log-entry :write-permission-failure action-test-id))))))))))
+
+(deftest action-test-run-audit-events-test
+  (mt/with-current-user (mt/user->id :crowberto)
+    (mt/with-actions [_                   {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                      {:keys [action-id]} {}]
+      (mt/with-temp [:model/ActionTest {action-test-id :id} {:action_id action-id}]
+        (let [initiated-by (mt/user->id :rasta)
+              {run-id :id} (data-testing.run-tracking/start-run! :action action-test-id initiated-by)]
+          (try
+            (testing "start, under the action-test topic"
+              (is (= {:model_id run-id
+                      :user_id  initiated-by
+                      :details  {:test_type "action"
+                                 :test_id   action-test-id
+                                 :status    "started"}
+                      :topic    :action-test-run-start
+                      :model    "DataTestRun"}
+                     (mt/latest-audit-log-entry :action-test-run-start run-id))))
+            (testing "cluster reaping records the timeout under the action-test topic"
+              (t2/update! :model/DataTestRun :id run-id {:last_heartbeat (minutes-ago 10)})
+              (is (= [run-id] (mapv :id (data-testing.run-tracking/reap-orphaned-runs! 5))))
+              (is (=? {:details {:test_type "action" :status "timeout"} :topic :action-test-run-timeout}
+                      (mt/latest-audit-log-entry :action-test-run-timeout run-id))))
+            (finally
+              (data-testing.run-tracking/finish-run! run-id :timeout)
+              (t2/delete! :model/DataTestRun :id run-id))))))))
 
 (deftest segment-test-audit-events-test
   (mt/with-current-user (mt/user->id :crowberto)
