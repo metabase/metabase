@@ -224,8 +224,8 @@
    [:vector_search_max_scan_tuples       {:optional true, :openapi/hidden true} [:maybe [:int {:min 1 :max 2147483647}]]]
    [:vector_search_explain               {:optional true, :openapi/hidden true} [:maybe :boolean]]
    [:search_native_query                 {:optional true} [:maybe :boolean]]
-   [:curated                             {:optional true} [:maybe true?]]
-   [:verified                            {:optional true} [:maybe true?]]
+   [:curated                             {:optional true} [:maybe [true? {:json-schema/const true}]]]
+   [:verified                            {:optional true} [:maybe [true? {:json-schema/const true}]]]
    [:calculate_available_models          {:optional true} [:maybe true?]]
    [:include_dashboard_questions         {:default false} [:maybe :boolean]]
    [:include_metadata                    {:default false} [:maybe :boolean]]])

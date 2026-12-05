@@ -2938,3 +2938,11 @@
                    (->> (mt/user-http-request :crowberto :get 200 "search" :q search-term
                                               :search_engine (name engine) param true)
                         :data (map :id) set)))))))))
+
+(deftest ^:parallel curated-openapi-values-test
+  (let [paths (:paths (open-api/open-api-spec search.api/routes "/api/search"))]
+    (doseq [path ["/api/search" "/api/search/debug"]
+            param ["curated" "verified"]
+            :let [parameter (some #(when (= param (:name %)) %) (get-in paths [path :get :parameters]))]]
+      (testing (str path " " param)
+        (is (= {:anyOf [{:type :boolean, :const true} {:type :null}]} (:schema parameter)))))))
