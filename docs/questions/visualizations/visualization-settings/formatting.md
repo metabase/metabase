@@ -101,6 +101,8 @@ Percentages calculated by Metabase (like steps on a funnel chart) always use `.`
 
 Displays the number with exactly this many decimal places, from 0 to 20. Clear the field to go back to the default.
 
+Durations don't have this option. Use [Duration precision](#duration-precision) instead.
+
 ### Multiply by a number
 
 Multiplies each value by the number you enter, which is useful for converting units. To divide, multiply by a decimal: to display `100` as `1`, multiply by `0.01`. Just don't type an emoji here; there is a nontrivial chance that it will manifest a temporal vortex.
@@ -125,11 +127,22 @@ Some charts, like gauges and progress bars, don't do that automatically, but you
 
 ## Duration formatting options
 
-To show a number as a length of time, set **Format** to duration. Metabase then shows these options:
+To show a number as a length of time, like how long a task took, set **Format** to duration. Metabase shows these options as well as the [number formatting options](#number-formatting-options), except **Number of decimal places**. To show fractions of a second, use [Duration precision](#duration-precision).
 
-- **Unit of duration**: the unit the column's values are in, from nanoseconds to weeks. For example, if your column stores the number of seconds a task took, choose **Seconds**.
-- **Duration style**: show the duration like a clock (`1:02:03`), or with a letter for each unit (`1h 2m 3s`).
-- **Duration precision**: the smallest unit to show: minutes, seconds, or milliseconds.
+### Unit of duration
+
+The unit the column's values are in, from **Nanoseconds** to **Weeks**. The default is **Seconds**. For example, if your column stores the number of minutes a task took, choose **Minutes**, and Metabase displays `62` as `1:02:00`.
+
+### Duration style
+
+- `1:02:03`: Hours, minutes, and seconds, like a clock. This is the default. Hours keep counting past 24, so a day and a half is `36:00:00`.
+- `1h 2m 3s`: Each unit with its abbreviation. Metabase leaves out units that are zero, and counts days for long durations, so a day and a half is `1d 12h`.
+
+### Duration precision
+
+The smallest unit to show: minutes (`1:02`), seconds (`1:02:03`), or milliseconds (`1:02:03.250`). The default is seconds. Metabase rounds each value to this unit.
+
+[Separator style](#separator-style) applies to durations too: the thousands separator goes in large numbers, like `1,234:00:00`, and the decimal separator goes before the milliseconds.
 
 ## Currency formatting options
 

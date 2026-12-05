@@ -114,12 +114,13 @@ Only applies to table visualizations. Displays a bar for each value to show how 
 
 ### Format
 
-Lets you choose to display the number as a plain number, a percent, as a currency, or in scientific notation. Each option shows an example of how the same value would look, using the field's separator style and currency symbol:
+Lets you choose to display the number as a plain number, a percent, a currency, scientific notation, or a duration. Each option shows an example of how the same value would look, using the field's separator style and currency symbol:
 
 - `1.23` - Display as a regular number
 - `123%` - Display as a percentage
 - `$1.23` - Display with currency formatting
 - `1.23e+0` - Display in scientific notation
+- `1:02:03` - Display as a duration. See [Duration formatting options](../../questions/visualizations/visualization-settings/formatting.md#duration-formatting-options).
 
 ### Currency label style
 
@@ -143,7 +144,7 @@ This gives you various options for how commas and periods are used to separate t
 
 ### Number of decimal places
 
-Forces the number to be displayed with exactly this many decimal places (from 0 to 20). Clear the field to go back to the default.
+Forces the number to be displayed with exactly this many decimal places (from 0 to 20). Clear the field to go back to the default. Durations don't have this option. Use [Duration precision](../../questions/visualizations/visualization-settings/formatting.md#duration-precision) instead.
 
 ### Multiply by a number
 

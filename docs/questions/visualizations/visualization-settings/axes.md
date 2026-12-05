@@ -129,6 +129,8 @@ Each interval has a value and a grid line at its top and bottom, so the axis sho
 
 Metabase treats the number as a target, not an exact count, so the axis might not show exactly the number of intervals you set. Metabase adjusts the intervals to keep the values on the axis round.
 
+When the y-axis shows a [duration](./formatting.md#duration-formatting-options) on a **Linear** scale, Metabase places tick marks at round durations, like every 15 minutes or every 6 hours, so the axis can show fewer intervals than you set.
+
 This option is hidden when **Show lines and tick marks** is set to **Hide**.
 
 ## Use dual y-axes
