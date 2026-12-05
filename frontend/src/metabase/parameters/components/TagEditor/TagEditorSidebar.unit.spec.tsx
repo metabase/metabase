@@ -109,6 +109,26 @@ describe("TagEditorSidebar", () => {
     ).toBeInTheDocument();
   });
 
+  it("lets user switch back to Settings tab when query has only unrecognized variable names (metabase#73229)", async () => {
+    setup({ query: "SELECT {{顧客名}}, {{my-var}}" });
+
+    await userEvent.click(screen.getByRole("tab", { name: "Help" }));
+    expect(screen.getByRole("tab", { name: "Help" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText("What's this for?")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(screen.getByRole("tab", { name: "Settings" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(
+      screen.getByText(/Add a variable to your query/),
+    ).toBeInTheDocument();
+  });
+
   it("shows the variable's settings when the query has a variable", () => {
     setup({
       query: "SELECT {{x}}",
