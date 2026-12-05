@@ -389,9 +389,9 @@
                                                  (.resetMeta {:instrument/args true})))))
       (let [{:syms [f f2 anon mm leaky]} (eval-in-fresh-ns! {:instrument/args true} args-only-probes
                                                             '[f f2 anon mm leaky])
-            calls {"mu/defn"             #(f %)
+            calls {"mu/defn"             f
                    "mu/defn, 2nd arity"  #(f2 % 1)
-                   "mu.fn/fn"            #(anon %)
+                   "mu.fn/fn"            anon
                    "mu/defmethod"        #(mm :k %)}]
         (doseq [[kind call] calls]
           (testing kind
