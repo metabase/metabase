@@ -93,7 +93,6 @@
     :model/ContentTranslation
     :model/Session
     :model/User
-    :model/CustomVizPlugin
     :model/DataComplexityScore
     :model/Undo
     :model/DataPermissions
