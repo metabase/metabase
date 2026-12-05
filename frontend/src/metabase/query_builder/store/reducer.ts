@@ -145,9 +145,10 @@ const uiControls = createReducer<QueryBuilderUIControls>(
         (state, action) => ({
           ...DEFAULT_UI_CONTROLS,
           isRunning: state.isRunning,
-          isShowingSummarySidebar:
-            action.payload?.keepSummarySidebar === true &&
-            state.isShowingSummarySidebar,
+          ...(action.payload?.keepSummarySidebar && {
+            isShowingSummarySidebar: state.isShowingSummarySidebar,
+            summaryGeneratedExpressions: state.summaryGeneratedExpressions,
+          }),
         }),
       )
       .addCase<

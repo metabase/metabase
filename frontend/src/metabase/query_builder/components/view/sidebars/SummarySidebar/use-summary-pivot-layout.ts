@@ -2,7 +2,7 @@ import { useDisclosure } from "@mantine/hooks";
 import { useMemo, useState } from "react";
 import _ from "underscore";
 
-import { isNotNull, isNullOrUndefined } from "metabase/utils/types";
+import { isNotNull } from "metabase/utils/types";
 import type * as Lib from "metabase-lib";
 import type { ColumnNameColumnSplitSetting } from "metabase-types/api";
 
@@ -52,8 +52,7 @@ export function useSummaryPivotLayout({
     );
     // Ignore the stored layout if it would turn a regular table into a pivot table.
     const isStaleLayout =
-      isNullOrUndefined(pivotColumnSplit) &&
-      isNotNull(getPivotSplit(nextLayout));
+      pivotColumnSplit === undefined && isNotNull(getPivotSplit(nextLayout));
     return isStaleLayout
       ? getPivotLayout(query, stageIndex, NO_PIVOT_LAYOUT)
       : nextLayout;

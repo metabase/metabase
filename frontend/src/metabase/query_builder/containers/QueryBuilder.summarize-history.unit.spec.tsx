@@ -1,17 +1,12 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import {
-  setupAlertsEndpoints,
-  setupCardEndpoints,
-  setupCardQueryEndpoints,
-  setupCardQueryMetadataEndpoint,
-  setupGenerateCustomExpressionEndpoint,
-} from "__support__/server-mocks";
+import { setupGenerateCustomExpressionEndpoint } from "__support__/server-mocks";
 import { type TestRouter, act, screen, waitFor, within } from "__support__/ui";
 import { serializeCardForUrl } from "metabase/common/utils/card";
 import { navigate } from "metabase/router";
 import { defer } from "metabase/utils/promise";
+import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -24,8 +19,6 @@ import type {
 } from "metabase-types/api";
 import {
   createMockCard,
-  createMockCardQueryMetadata,
-  createMockDataset,
   createMockUnsavedCard,
 } from "metabase-types/api/mocks";
 import {
@@ -34,13 +27,20 @@ import {
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
 
-import { setup } from "./test-utils";
+import { getChipLabels } from "../components/view/sidebars/SummarySidebar/tests/wells";
+import { getQuestion } from "../store/selectors";
+
+import {
+  QUERY_RUN_PATH,
+  TEST_UNSAVED_STRUCTURED_CARD,
+  findSummarizeButton,
+  openSummarySidebar,
+  setup,
+} from "./test-utils";
 
 registerVisualizations();
 
 const DATABASE = createSampleDatabase({ auto_run_queries: true });
-
-const QUERY_RUN_PATH = /^\/api\/(card\/\d+\/query|dataset)$/;
 
 const GENERATE_FORMULA_PATH = "path:/api/metabot/custom-expression/generate";
 
@@ -81,12 +81,9 @@ const UNSAVED_PRODUCTS_CARD = createMockUnsavedCard({
   dataset_query: createTableQuery(PRODUCTS_ID),
 });
 
-const UNSAVED_ORDERS_CARD = createMockUnsavedCard({
-  dataset_query: createTableQuery(ORDERS_ID),
-});
-
 type SetupOpts = {
   card: Card | UnsavedCard;
+  additionalCards?: Card[];
   initialRoute?: string;
   settings?: Partial<Settings>;
 };
@@ -97,17 +94,6 @@ function setupQueryBuilder(opts: SetupOpts) {
 
 function getUnsavedCardUrl(card: UnsavedCard) {
   return `/question#${serializeCardForUrl(card)}`;
-}
-
-/** Mocks what the query builder loads for a saved card other than the one `setup` opens. */
-function setupSavedCardEndpoints(card: Card) {
-  setupCardEndpoints(card);
-  setupCardQueryMetadataEndpoint(
-    card,
-    createMockCardQueryMetadata({ databases: [DATABASE] }),
-  );
-  setupCardQueryEndpoints(card, createMockDataset());
-  setupAlertsEndpoints(card, []);
 }
 
 function getQueryRunCount() {
@@ -135,23 +121,6 @@ function goForward(router: TestRouter) {
   return waitForQueryRun(() => act(() => router.forward()));
 }
 
-async function findSummarizeButton() {
-  return within(await screen.findByTestId("qb-header")).findByRole("button", {
-    name: /Summarize/,
-  });
-}
-
-function getSidebarGroupings() {
-  return within(screen.getByTestId("summary-well-columns"))
-    .queryAllByTestId("summary-well-item")
-    .map((chip) => chip.textContent);
-}
-
-async function openSummarySidebar() {
-  await userEvent.click(await findSummarizeButton());
-  await screen.findByTestId("summary-sidebar");
-}
-
 async function groupByCreatedAt() {
   const ordersSection = await within(
     screen.getByTestId("summary-field-list"),
@@ -161,7 +130,7 @@ async function groupByCreatedAt() {
       within(ordersSection).getByRole("button", { name: "Created At" }),
     ),
   );
-  expect(getSidebarGroupings()).toEqual([GROUPING]);
+  expect(getChipLabels("columns")).toEqual([GROUPING]);
 }
 
 /** Opens a question from a link, as a search result does, and groups it by Created At. */
@@ -182,10 +151,46 @@ describe("QueryBuilder > Summarize sidebar and browser history", () => {
     await groupByCreatedAt();
 
     await goBack(router);
-    expect(getSidebarGroupings()).toEqual([]);
+    expect(getChipLabels("columns")).toEqual([]);
 
     await goForward(router);
-    expect(getSidebarGroupings()).toEqual([GROUPING]);
+    expect(getChipLabels("columns")).toEqual([GROUPING]);
+  });
+
+  it("removes the custom column when its formula grouping is removed after Back", async () => {
+    setupGenerateCustomExpressionEndpoint({
+      expression: "[Total] * 2",
+      name: "Double total",
+    });
+    const { router, store } = await setupQueryBuilder({
+      card: ORDERS_CARD,
+      settings: AI_SETTINGS,
+    });
+    await openSummarySidebar();
+    await groupByCreatedAt();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "Add a grouping by name" }),
+      "double the total",
+    );
+    await waitForQueryRun(async () => {
+      await userEvent.keyboard("{Enter}");
+    });
+    await waitForQueryRun(() =>
+      userEvent.click(
+        screen.getByRole("button", { name: `Remove ${GROUPING}` }),
+      ),
+    );
+
+    await goBack(router);
+    const expressions = () =>
+      Lib.expressions(checkNotNull(getQuestion(store.getState())).query(), -1);
+    expect(expressions()).toHaveLength(1);
+    await waitForQueryRun(() =>
+      userEvent.click(
+        screen.getByRole("button", { name: /Remove Double total/ }),
+      ),
+    );
+    expect(expressions()).toHaveLength(0);
   });
 
   it("keeps the sidebar closed after the user closes it, while Back and Forward undo and redo a grouping", async () => {
@@ -205,12 +210,14 @@ describe("QueryBuilder > Summarize sidebar and browser history", () => {
   });
 
   it("closes the sidebar when Back reaches a trashed question that was opened before", async () => {
-    setupSavedCardEndpoints(ORDERS_CARD);
-    const { router } = await setupQueryBuilder({ card: TRASHED_CARD });
+    const { router } = await setupQueryBuilder({
+      card: TRASHED_CARD,
+      additionalCards: [ORDERS_CARD],
+    });
     await openQuestionAndGroup(router, `/question/${ORDERS_CARD.id}`);
 
     await goBack(router);
-    expect(getSidebarGroupings()).toEqual([]);
+    expect(getChipLabels("columns")).toEqual([]);
 
     await goBack(router);
     expect(screen.getByDisplayValue(TRASHED_CARD.name)).toBeInTheDocument();
@@ -224,10 +231,13 @@ describe("QueryBuilder > Summarize sidebar and browser history", () => {
 
   it("closes the sidebar when Back reaches an unsaved question that was opened before", async () => {
     const { router } = await setupQueryBuilder({ card: UNSAVED_PRODUCTS_CARD });
-    await openQuestionAndGroup(router, getUnsavedCardUrl(UNSAVED_ORDERS_CARD));
+    await openQuestionAndGroup(
+      router,
+      getUnsavedCardUrl(TEST_UNSAVED_STRUCTURED_CARD),
+    );
 
     await goBack(router);
-    expect(getSidebarGroupings()).toEqual([]);
+    expect(getChipLabels("columns")).toEqual([]);
 
     await goBack(router);
     expect(screen.queryByTestId("summary-sidebar")).not.toBeInTheDocument();
@@ -246,7 +256,7 @@ describe("QueryBuilder > Summarize sidebar and browser history", () => {
     await openQuestionAndGroup(router, questionUrl);
 
     await goBack(router);
-    expect(getSidebarGroupings()).toEqual([]);
+    expect(getChipLabels("columns")).toEqual([]);
   });
 
   it("keeps the sidebar open on Back after Back and Forward between the notebook and the results", async () => {
@@ -264,7 +274,7 @@ describe("QueryBuilder > Summarize sidebar and browser history", () => {
     await groupByCreatedAt();
 
     await goBack(router);
-    expect(getSidebarGroupings()).toEqual([]);
+    expect(getChipLabels("columns")).toEqual([]);
   });
 
   it("closes the sidebar when Back reaches the trashed state of a question that was restored", async () => {
@@ -288,7 +298,7 @@ describe("QueryBuilder > Summarize sidebar and browser history", () => {
 
   it("closes the sidebar on Forward between history entries that an earlier release wrote", async () => {
     const { router } = await setupQueryBuilder({ card: ORDERS_CARD });
-    [UNSAVED_PRODUCTS_CARD, UNSAVED_ORDERS_CARD].forEach((card) =>
+    [UNSAVED_PRODUCTS_CARD, TEST_UNSAVED_STRUCTURED_CARD].forEach((card) =>
       act(() => navigate(getUnsavedCardUrl(card), { state: { card } })),
     );
     await goBack(router);
@@ -318,7 +328,7 @@ describe("QueryBuilder > Summarize sidebar and browser history", () => {
       act(() => router.back());
       firstResponse.resolve(GENERATED_FORMULA);
     });
-    expect(getSidebarGroupings()).toEqual([]);
+    expect(getChipLabels("columns")).toEqual([]);
     expect(screen.queryByText(GENERATED_FORMULA.name)).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
@@ -331,7 +341,7 @@ describe("QueryBuilder > Summarize sidebar and browser history", () => {
       act(() => router.forward());
       secondResponse.resolve(GENERATED_FORMULA);
     });
-    expect(getSidebarGroupings()).toEqual([GROUPING]);
+    expect(getChipLabels("columns")).toEqual([GROUPING]);
     expect(screen.queryByText(GENERATED_FORMULA.name)).not.toBeInTheDocument();
 
     setupGenerateCustomExpressionEndpoint(GENERATED_FORMULA);
