@@ -219,7 +219,7 @@
 
 (deftest create-dashboard-validation-test-2
   (testing "POST /api/dashboard"
-    (is (= {:errors {:parameters "nullable sequence of parameter must be a map with :id and :type keys"}
+    (is (= {:errors {:parameters "sequence of parameter must be a map with :id and :type keys"}
             :specific-errors {:parameters ["invalid type, received: \"abc\""]}}
            (mt/user-http-request :crowberto :post 400 "dashboard" {:name       "Test"
                                                                    :parameters "abc"})))))
@@ -4337,7 +4337,7 @@
                                          {:parameters [{:id    "_THIS_PARAMETER_DOES_NOT_EXIST_"
                                                         :value 3}]}))))
           (testing "Should return sensible error message for invalid parameter input"
-            (is (= {:errors {:parameters "nullable sequence of parameter must be a map with an :id key"},
+            (is (= {:errors {:parameters "sequence of parameter must be a map with an :id key"},
                     :specific-errors {:parameters ["invalid type, received: {:_PRICE_ 3}"]}}
                    (mt/user-http-request :rasta :post 400 url
                                          {:parameters {"_PRICE_" 3}}))))

@@ -140,7 +140,7 @@
 
 (deftest update-input-validation-test
   (testing "PUT /api/segment/:id"
-    (is (=? {:errors {:name "nullable value must be a non-blank string."}}
+    (is (=? {:errors {:name "value must be a non-blank string."}}
             (mt/user-http-request :crowberto :put 400 "segment/1" {:name "" :revision_message "abc"})))
     (is (=? {:errors {:revision_message "value must be a non-blank string."}}
             (mt/user-http-request :crowberto :put 400 "segment/1" {:name "abc"})))

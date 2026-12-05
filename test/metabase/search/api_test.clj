@@ -1527,7 +1527,7 @@
                           card-id-2)))))
             (testing "error if creator_id is not an integer"
               (let [resp (mt/user-http-request :crowberto :get 400 "search" :q search-term :created_by "not-a-valid-user-id")]
-                (is (= {:created_by "nullable vector of value must be an integer greater than zero."}
+                (is (= {:created_by "value must be an integer greater than zero."}
                        (:errors resp)))))))))))
 
 (deftest filter-by-last-edited-by-test
@@ -1617,7 +1617,7 @@
                               set))))))
             (testing "error if last_edited_by is not an integer"
               (let [resp (mt/user-http-request :crowberto :get 400 "search" :q search-term :last_edited_by "not-a-valid-user-id")]
-                (is (= {:last_edited_by "nullable vector of value must be an integer greater than zero."}
+                (is (= {:last_edited_by "value must be an integer greater than zero."}
                        (:errors resp)))))))))))
 
 (deftest verified-filter-test
@@ -1668,7 +1668,7 @@
                                 (map (juxt :id :model :name))
                                 set))))))
               (testing "Returns schema error if attempt to search for non-verified items"
-                (is (= {:verified "nullable true"}
+                (is (= {:verified "true"}
                        (:errors (mt/user-http-request :crowberto :get 400 "search" :q "x" :verified false)))))
               (testing "Works with models filter"
                 (testing "return intersections of supported models with provided models"
