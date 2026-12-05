@@ -1,4 +1,4 @@
-(ns metabase.explorations.db
+(ns ^{:instrument/args true} metabase.explorations.db
   "Application database queries for the explorations module. Every function here is a direct Toucan 2 call with no
   additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration methods,
   and transactions."

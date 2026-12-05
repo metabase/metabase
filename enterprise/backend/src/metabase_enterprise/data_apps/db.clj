@@ -1,4 +1,4 @@
-(ns metabase-enterprise.data-apps.db
+(ns ^{:instrument/args true} metabase-enterprise.data-apps.db
   "Application database queries for the data-apps module, so the rest of the module only touches `toucan2.core` for
   model definitions and hydration methods."
   (:require

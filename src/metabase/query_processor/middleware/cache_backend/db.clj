@@ -1,4 +1,4 @@
-(ns metabase.query-processor.middleware.cache-backend.db
+(ns ^{:instrument/args true} metabase.query-processor.middleware.cache-backend.db
   (:require
    [java-time.api :as t]
    [metabase.cache.models.query-cache :as query-cache]
