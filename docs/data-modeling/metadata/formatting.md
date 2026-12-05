@@ -137,6 +137,12 @@ For currency fields, choose where to show the currency symbol:
 - **In the column heading** - Show the currency symbol in the table header
 - **In every table cell** - Show the currency symbol next to each value
 
+### Currency label position
+
+For currency fields, choose whether to show the currency label **Before amount** or **After amount**. If **Currency label style** is **Name**, the position options are turned off, because currency names always appear after the amount.
+
+This option appears only when **Where to display the unit of currency** is set to **In every table cell**. By default, the unit appears in the column heading.
+
 ### Separator style
 
 This gives you various options for how commas and periods are used to separate the number (e.g., 100,000.00, 100.000,00, 100 000.00).
