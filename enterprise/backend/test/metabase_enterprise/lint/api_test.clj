@@ -525,9 +525,10 @@
                                                  :type          :model
                                                  :dataset_query (deps.test/table-query :orders)}
                      :model/Card      metric    {:name "Lint metric" :type :metric :dataset_query (metric-query)}
-                     :model/Segment   segment   (data-testing.tu/segment-on (mt/id :people) "Lint segment")]
+                     :model/Segment   segment   (data-testing.tu/segment-on (mt/id :people) "Lint segment")
+                     :model/Measure   measure   (data-testing.tu/measure-on (mt/id :people) "Lint measure")]
         (let [report (lint-report)]
-          (is (set/subset? (set (map :entity_id [transform model metric segment])) (warned-entity-ids report)))
+          (is (set/subset? (set (map :entity_id [transform model metric segment measure])) (warned-entity-ids report)))
           (is (= [{:ruleId    "no-tests"
                    :entity_id (:entity_id model)
                    :message   "The model has no tests"
@@ -535,11 +536,14 @@
                    :cause     nil}]
                  (card-results report model)))
           (testing "naming each entity by its kind"
-            (is (= ["The transform has no tests" "The metric has no tests" "The segment has no tests"]
-                   (map #(:message (first (card-results report %))) [transform metric segment]))))
+            (is (= ["The transform has no tests" "The metric has no tests" "The segment has no tests"
+                    "The measure has no tests"]
+                   (map #(:message (first (card-results report %))) [transform metric segment measure]))))
           (is (= {:id (:id segment) :type "segment" :data {:name "Lint segment" :collection_id nil}}
                  (get-in report [:entities (keyword (:entity_id segment))])))
-          (is (= {:severity "warning" :description "A transform, model, metric or segment has no tests."}
+          (is (= {:id (:id measure) :type "measure" :data {:name "Lint measure" :collection_id nil}}
+                 (get-in report [:entities (keyword (:entity_id measure))])))
+          (is (= {:severity "warning" :description "A transform, model, metric, segment or measure has no tests."}
                  (get-in report [:rules :no-tests]))))))))
 
 (deftest ^:synchronized tested-and-untestable-content-not-warned-test
@@ -553,6 +557,8 @@
                      :model/CardTest    _                {:card_id (:id tested-model)}
                      :model/Segment     tested-segment   (data-testing.tu/segment-on (mt/id :people) "Lint tested")
                      :model/SegmentTest _                {:segment_id (:id tested-segment)}
+                     :model/Measure     tested-measure   (data-testing.tu/measure-on (mt/id :people) "Lint tested measure")
+                     :model/MeasureTest _                {:measure_id (:id tested-measure)}
                      :model/Transform   python-transform {:name   "Lint python"
                                                           :source {:type            :python
                                                                    :source-database (mt/id)
@@ -574,6 +580,9 @@
                      :model/Segment     archived-segment (assoc (data-testing.tu/segment-on (mt/id :people)
                                                                                             "Lint archived")
                                                                 :archived true)
+                     :model/Measure     archived-measure (assoc (data-testing.tu/measure-on (mt/id :people)
+                                                                                            "Lint archived measure")
+                                                                :archived true)
                      :model/Table       inactive-table   {:db_id (mt/id) :name "LINT_INACTIVE" :active false}
                      :model/Segment     inactive-segment (data-testing.tu/segment-on (mt/id :people) "Lint inactive")
                      :model/Card        empty-model      {:type :model :dataset_query (deps.test/table-query :orders)}
@@ -586,8 +595,9 @@
                        :where  [:= :id (:id empty-model)]})
         (data-testing.tu/empty-definition! :model/Segment (:id empty-segment))
         (let [warned (warned-entity-ids (lint-report))]
-          (doseq [entity [tested-transform tested-model tested-segment python-transform question archived-model
-                          internal-model archived-segment inactive-segment empty-model empty-segment]]
+          (doseq [entity [tested-transform tested-model tested-segment tested-measure python-transform question
+                          archived-model internal-model archived-segment archived-measure inactive-segment empty-model
+                          empty-segment]]
             (testing (:name entity)
               (is (not (contains? warned (:entity_id entity)))))))))))
 
