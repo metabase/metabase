@@ -31,12 +31,12 @@
   [[1 10] [2 100]])
 
 (defn- measure
-  "Measure attributes for `aggregation` over the orders table, after `filters`."
-  [aggregation & filters]
-  (let [mp     (mt/metadata-provider)
-        orders (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
-    {:name       "Revenue"
-     :definition (lib/aggregate (reduce lib/filter orders filters) aggregation)}))
+  "Measure attributes for `aggregation` over the orders table."
+  [aggregation]
+  (let [mp (mt/metadata-provider)]
+    (data-testing.test-util/saveable-measure
+     {:name       "Revenue"
+      :definition (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :orders))) aggregation)})))
 
 (defn- run-measure-test!
   "Save a Measure with the attributes `measure` and a MeasureTest of it with `inputs` and `expectations`, and run the
@@ -72,11 +72,11 @@
                (data-testing.test-util/outcomes result)))
         (is (= :failed (:status result)))))))
 
-(deftest measure-filter-and-aggregation-test
+(deftest measure-condition-and-aggregation-test
   (mt/test-drivers (data-testing.test-util/data-test-drivers)
-    (testing "a measure's filter applies to the input rows"
+    (testing "the condition of a measure's conditional aggregation applies to the input rows"
       (is (= {"one large order" :passed}
-             (data-testing.test-util/outcomes (run-measure-test! (measure (lib/count) (lib/> (orders-field :total) 50))
+             (data-testing.test-util/outcomes (run-measure-test! (measure (lib/count-where (lib/> (orders-field :total) 50)))
                                                                  [(orders-rows two-orders)]
                                                                  [{:type :equals :name "one large order" :format :sql
                                                                    :sql  "SELECT 1 AS result"}])))))

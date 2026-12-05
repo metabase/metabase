@@ -310,6 +310,9 @@
 (defn- metric-measure
   "A measure on the people table whose one aggregation is the metric card `card-id`."
   [card-id]
+  ;; The measure schema refuses a metric, so no user could save this; `mt/with-temp` writes it past that check. The test
+  ;; needs a user with native queries on the measure's Database who may not run the measure, and no definition that
+  ;; the schema accepts was found that denies such a user.
   (let [mp (mt/metadata-provider)]
     {:name       "Metric measure"
      :table_id   (mt/id :people)

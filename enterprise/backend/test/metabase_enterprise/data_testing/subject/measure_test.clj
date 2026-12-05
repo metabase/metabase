@@ -27,6 +27,11 @@
   []
   (lib.metadata/field (mt/metadata-provider) (mt/id :orders :total)))
 
+(defn- orders-measure
+  "Measure attributes for a measure named `measure-name` of `aggregation` over the orders table."
+  [measure-name aggregation]
+  (data-testing.test-util/saveable-measure {:name measure-name :definition (lib/aggregate (orders-query) aggregation)}))
+
 (defn- selected-columns
   "The column aliases the compiled SQL of `plan` selects."
   [plan]
@@ -40,8 +45,7 @@
 
 (deftest measure-plan-test
   (mt/test-driver :postgres
-    (mt/with-temp [:model/Measure {measure-id :id} {:name       "Revenue"
-                                                    :definition (lib/aggregate (orders-query) (lib/sum (orders-total)))}]
+    (mt/with-temp [:model/Measure {measure-id :id} (orders-measure "Revenue" (lib/sum (orders-total)))]
       (let [plan (plan-of measure-id [])]
         (testing "a measure runs on its table's database"
           (is (= (mt/id) (get-in plan [:database :id]))))
@@ -56,43 +60,33 @@
 
 (deftest measure-output-column-is-result-test
   (mt/test-driver :postgres
-    (let [query (orders-query)
-          total (orders-total)]
+    (let [total (orders-total)]
       (doseq [[description aggregation] [["a sum, which the query names sum"           (lib/sum total)]
                                          ["a count, which the query names count"       (lib/count)]
                                          ["an unnamed custom expression"                (lib/* (lib/sum total) 2)]
                                          ["an aggregation with a name of its own"       (lib/with-expression-name (lib/sum total) "Revenue")]]]
-        (mt/with-temp [:model/Measure {measure-id :id} {:name "M" :definition (lib/aggregate query aggregation)}]
+        (mt/with-temp [:model/Measure {measure-id :id} (orders-measure "M" aggregation)]
           (testing (str description ": the output's one column is `result`")
             (is (= ["result"] (selected-columns (plan-of measure-id []))))))))))
 
-(deftest measure-keeps-its-filter-test
+(deftest measure-keeps-the-condition-of-its-aggregation-test
   (mt/test-driver :postgres
-    (let [query (orders-query)
-          total (orders-total)]
-      (mt/with-temp [:model/Measure {measure-id :id} {:name       "Large orders"
-                                                      :definition (-> query
-                                                                      (lib/filter (lib/> total 10))
-                                                                      (lib/aggregate (lib/count)))}]
-        (let [sql (get-in (plan-of measure-id []) [:compiled :query])]
-          (testing "a filter in the measure's definition stays in the compiled SQL"
-            (is (re-find #"\"total\" > 10" sql) sql)))))))
+    (mt/with-temp [:model/Measure {measure-id :id} (orders-measure "Large orders" (lib/count-where (lib/> (orders-total) 10)))]
+      (let [sql (get-in (plan-of measure-id []) [:compiled :query])]
+        (testing "the condition of the measure's conditional aggregation stays in the compiled SQL"
+          (is (re-find #"\"total\" > 10" sql) sql))))))
 
 (deftest measure-using-a-measure-plan-test
   (mt/test-driver :postgres
-    (let [query (orders-query)]
-      (mt/with-temp [:model/Measure {inner-id :id} {:name       "Revenue"
-                                                    :definition (lib/aggregate query (lib/sum (orders-total)))}]
-        (mt/with-temp [:model/Measure {outer-id :id} {:name       "Revenue"
-                                                      :definition (lib/aggregate
-                                                                   query
-                                                                   (lib/* (lib.metadata/measure (mt/metadata-provider) inner-id) 2))}]
-          (let [plan (plan-of outer-id [])
-                sql  (get-in plan [:compiled :query])]
-            (testing "the inner measure is expanded into the compiled SQL"
-              (is (re-find #"SUM\(\"public\"\.\"orders\"\.\"total\"\) \* 2" sql) sql))
-            (testing "the output's one column is still `result`"
-              (is (= ["result"] (selected-columns plan))))))))))
+    (mt/with-temp [:model/Measure {inner-id :id} (orders-measure "Revenue" (lib/sum (orders-total)))]
+      (mt/with-temp [:model/Measure {outer-id :id} (orders-measure "Revenue"
+                                                                   (lib/* (lib.metadata/measure (mt/metadata-provider) inner-id) 2))]
+        (let [plan (plan-of outer-id [])
+              sql  (get-in plan [:compiled :query])]
+          (testing "the inner measure is expanded into the compiled SQL"
+            (is (re-find #"SUM\(\"public\"\.\"orders\"\.\"total\"\) \* 2" sql) sql))
+          (testing "the output's one column is still `result`"
+            (is (= ["result"] (selected-columns plan)))))))))
 
 (deftest measure-without-one-aggregation-is-refused-test
   (mt/test-driver :postgres
@@ -116,25 +110,21 @@
 
 (deftest measure-whose-definition-cannot-compile-is-refused-test
   (mt/test-driver :postgres
-    (let [query (orders-query)]
-      (mt/with-temp [:model/Measure {measure-id :id} {:name       "Missing field"
-                                                      :definition (lib/aggregate query (lib/sum [:field
-                                                                                                 {:lib/uuid  (str (random-uuid))
-                                                                                                  :base-type :type/Float}
-                                                                                                 Integer/MAX_VALUE]))}
-                     :model/Measure {control-id :id} {:name       "Revenue"
-                                                      :definition (lib/aggregate query (lib/sum (orders-total)))}]
-        (testing "control: a measure whose fields exist compiles"
-          (is (nil? (data-testing.test-util/refusal #(plan-of control-id [])))))
-        (testing "a measure whose definition names a field that does not exist is refused as uncompilable"
-          (let [{:keys [error-type message]} (data-testing.test-util/refusal #(plan-of measure-id []))]
-            (is (= ::data-testing.errors/uncompilable-subject error-type))
-            (is (re-find #"^The query under test could not be compiled to SQL: " (str message)) message)))))))
+    (mt/with-temp [:model/Measure {measure-id :id} (orders-measure "Missing field" (lib/sum [:field
+                                                                                             {:lib/uuid  (str (random-uuid))
+                                                                                              :base-type :type/Float}
+                                                                                             Integer/MAX_VALUE]))
+                   :model/Measure {control-id :id} (orders-measure "Revenue" (lib/sum (orders-total)))]
+      (testing "control: a measure whose fields exist compiles"
+        (is (nil? (data-testing.test-util/refusal #(plan-of control-id [])))))
+      (testing "a measure whose definition names a field that does not exist is refused as uncompilable"
+        (let [{:keys [error-type message]} (data-testing.test-util/refusal #(plan-of measure-id []))]
+          (is (= ::data-testing.errors/uncompilable-subject error-type))
+          (is (re-find #"^The query under test could not be compiled to SQL: " (str message)) message))))))
 
 (deftest measure-on-a-database-without-testing-is-refused-test
   (mt/test-driver :postgres
-    (mt/with-temp [:model/Measure {measure-id :id} {:name       "Revenue"
-                                                    :definition (lib/aggregate (orders-query) (lib/count))}]
+    (mt/with-temp [:model/Measure {measure-id :id} (orders-measure "Revenue" (lib/count))]
       (let [supports? driver/database-supports?]
         (with-redefs [driver/database-supports? (fn [driver feature database]
                                                   (and (not= :transforms/testing feature)

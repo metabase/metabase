@@ -2,6 +2,7 @@
   "Helpers shared by the data-testing tests."
   (:require
    [clojure.string :as str]
+   [malli.error :as me]
    [medley.core :as m]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
@@ -10,7 +11,9 @@
    [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.schema.measure :as lib.schema.measure]
    [metabase.test :as mt]
+   [metabase.util.malli.registry :as mr]
    [next.jdbc]
    [toucan2.core :as t2]))
 
@@ -211,14 +214,23 @@
      :definition (lib/filter (lib/query mp (lib.metadata/table mp table-id))
                              (lib/= 1 1))}))
 
+(defn saveable-measure
+  "`measure`, Measure attributes, after checking that a user could save its `:definition`. Throws when the Measure
+  definition schema refuses it, which `mt/with-temp` and `t2/insert!` do not check."
+  [measure]
+  (when-let [error (mr/explain ::lib.schema.measure/definition (:definition measure))]
+    (throw (ex-info "No user could save this Measure definition" {:measure measure :error (me/humanize error)})))
+  measure)
+
 (defn from-google-measure
   "Measure attributes for a measure on the people table: the count of the people whose source is Google."
   []
   (let [mp (mt/metadata-provider)]
-    {:name       "Google people"
-     :table_id   (mt/id :people)
-     :definition (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
-                     (lib/aggregate (lib/count-where (lib/= (lib.metadata/field mp (mt/id :people :source)) "Google"))))}))
+    (saveable-measure
+     {:name       "Google people"
+      :table_id   (mt/id :people)
+      :definition (-> (lib/query mp (lib.metadata/table mp (mt/id :people)))
+                      (lib/aggregate (lib/count-where (lib/= (lib.metadata/field mp (mt/id :people :source)) "Google"))))})))
 
 (def google-measure-inputs
   "Test inputs for a measure test of [[from-google-measure]]: a people table of one person from Google and one from
@@ -233,9 +245,10 @@
   "Measure attributes for a measure named `measure-name` on the table `table-id`, counting every row."
   [table-id measure-name]
   (let [mp (mt/metadata-provider)]
-    {:name       measure-name
-     :definition (-> (lib/query mp (lib.metadata/table mp table-id))
-                     (lib/aggregate (lib/count)))}))
+    (saveable-measure
+     {:name       measure-name
+      :definition (-> (lib/query mp (lib.metadata/table mp table-id))
+                      (lib/aggregate (lib/count)))})))
 
 (defn empty-definition!
   "Stores an empty definition on the row `id` of `model`, a Segment or a Measure, which the model refuses to save but

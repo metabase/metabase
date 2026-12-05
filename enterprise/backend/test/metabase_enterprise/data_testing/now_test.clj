@@ -153,7 +153,8 @@
   "Save a measure with `definition` and a test of it with `inputs`, one expectation and the further `test-fields`, then
   run the test. Returns its [[outcome!]]."
   [definition test-fields inputs [expectation]]
-  (mt/with-temp [:model/Measure     {measure-id :id} {:name "Recent orders" :definition definition}
+  (mt/with-temp [:model/Measure     {measure-id :id} (data-testing.test-util/saveable-measure
+                                                      {:name "Recent orders" :definition definition})
                  :model/MeasureTest {test-id :id}    (merge {:measure_id   measure-id
                                                              :inputs       inputs
                                                              :expectations [expectation]}
