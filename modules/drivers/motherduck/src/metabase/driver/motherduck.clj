@@ -444,6 +444,22 @@
   Use `DOUBLE` to preserve the precision of the floating-point values parsed by Jackson."
   {"decimal" "double"})
 
+(defn- json-cast-type
+  "SQL type for an unfolded JSON field.
+
+  Sync records every JSON number as database type `\"decimal\"` (see `db-type-map`). [[json-cast-types]]
+  turns that into `double`, because DuckDB's default `DECIMAL(18,3)` would round the fraction.
+
+  A `double` cannot represent integers above 2^53. JSON integers are synced with base type
+  `:type/Integer`, and `:type/BigInteger` derives from it, so those fields cast to `hugeint`.
+  DuckDB reads that cast exactly, the same way it reads a HUGEINT column. A decimal with no
+  integer base type stays `double`."
+  [database-type base-type]
+  (if (and (= database-type "decimal")
+           (isa? base-type :type/Integer))
+    "hugeint"
+    (get json-cast-types database-type database-type)))
+
 (defn- json-pointer
   "Return the RFC 6901 JSON Pointer for the keys in `path`, e.g. `[\"a/b\" \"c\"]` -> `\"/a~1b/c\"`."
   [path]
@@ -454,9 +470,9 @@
                    (->> (str "/"))))))
 
 (defmethod sql.qp/json-query :motherduck
-  [_driver unwrapped-identifier {:keys [database-type nfc-path] :as nfc-field}]
+  [_driver unwrapped-identifier {:keys [database-type base-type nfc-path] :as nfc-field}]
   {:pre [(h2x/identifier? unwrapped-identifier)]}
-  (h2x/cast (get json-cast-types database-type database-type)
+  (h2x/cast (json-cast-type database-type base-type)
             [:json_extract_string
              (sql.qp.u/nfc-field->parent-identifier unwrapped-identifier nfc-field)
              [:inline (json-pointer (rest nfc-path))]]))
