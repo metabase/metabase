@@ -66,6 +66,7 @@
    :model/PermissionsGroup "group"
    :model/Segment          "segment"
    :model/SegmentTest      "segment-test"
+   :model/TestFixture      "test-fixture"
    :model/TestSuite        "test-suite"
    :model/TransformTest    "transform-test"})
 
