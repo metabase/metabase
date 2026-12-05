@@ -830,6 +830,139 @@ describe("SmartScalar", () => {
     });
   });
 
+  describe("comparison value compacting (metabase#87050)", () => {
+    const rows = [
+      ["2019-09-01T00:00:00", 12345.67],
+      ["2019-10-01T00:00:00", 45683.68],
+      ["2019-11-01T00:00:00", 30759.47],
+    ];
+    const insights = createMockInsights([{ unit: "month", col: "Count" }]);
+    const compactSettings = { "scalar.compact_primary_number": true };
+    const threeComparisons = [
+      PREVIOUS_PERIOD_COMPARISON,
+      { id: "2", type: "periodsAgo" as const, value: 2 },
+      { id: "3", type: "staticNumber" as const, value: 80, label: "Goal" },
+    ];
+
+    const getComparison = () =>
+      within(screen.getByTestId("scalar-previous-value"));
+    const getListedComparisons = () =>
+      within(screen.getByTestId("scalar-comparison-list")).getAllByTestId(
+        "scalar-previous-value",
+      );
+
+    it("should show full value on dashcard that fits it when Compact number is off", () => {
+      setup({ series: series({ rows, insights }), width: 400, height: 200 });
+
+      expect(getComparison().getByText("(45,683.68)")).toBeInTheDocument();
+    });
+
+    it("should compact value on dashcard when Compact number is on", () => {
+      setup({
+        series: series({ rows, insights, settings: compactSettings }),
+        width: 400,
+        height: 200,
+      });
+
+      expect(getComparison().getByText("(45.7k)")).toBeInTheDocument();
+    });
+
+    it("should compact value that does not fit narrow dashcard", () => {
+      setup({ series: series({ rows, insights }), width: 170, height: 126 });
+
+      expect(getComparison().getByText("(45.7k)")).toBeInTheDocument();
+    });
+
+    it.each([
+      { comparisonCount: 1, value: "(45,683.68)" },
+      { comparisonCount: 2, value: "(45.7k)" },
+    ])(
+      "should leave room for comparison count badge ($comparisonCount comparisons)",
+      ({ comparisonCount, value }) => {
+        setup({
+          series: series({
+            rows,
+            insights,
+            comparisonTypes: threeComparisons.slice(0, comparisonCount),
+          }),
+          width: 265,
+          height: 126,
+        });
+
+        expect(getComparison().getByText(value)).toBeInTheDocument();
+      },
+    );
+
+    it("should show full values in hover panel when Compact number is off", async () => {
+      setup({
+        series: series({ rows, insights, comparisonTypes: threeComparisons }),
+        width: 400,
+        height: 200,
+      });
+
+      await userEvent.hover(screen.getByTestId("scalar-previous-value"));
+      const tooltip = within(await screen.findByRole("tooltip"));
+
+      expect(tooltip.getByText("45,683.68")).toBeInTheDocument();
+      expect(tooltip.getByText("12,345.67")).toBeInTheDocument();
+    });
+
+    it.each([
+      { width: 400, height: 264, value: "(45,683.68)" },
+      { width: 200, height: 240, value: "(45.7k)" },
+    ])(
+      "should fit each listed value to $width px wide dashcard",
+      ({ width, height, value }) => {
+        setup({
+          series: series({
+            rows,
+            insights,
+            comparisonTypes: [
+              PREVIOUS_PERIOD_COMPARISON,
+              { id: "2", type: "previousValue" },
+            ],
+          }),
+          width,
+          height,
+        });
+
+        const [primaryLine, secondaryLine] = getListedComparisons();
+        expect(primaryLine).toHaveTextContent(value);
+        expect(secondaryLine).toHaveTextContent(value);
+      },
+    );
+
+    it("should compact value in query builder when Compact number is on", () => {
+      renderWithProviders(
+        <Visualization
+          rawSeries={series({ rows, insights, settings: compactSettings })}
+          width={800}
+          isQueryBuilder
+        />,
+      );
+
+      expect(getComparison().getByText("(45.7k)")).toBeInTheDocument();
+    });
+
+    it("should show full values in query builder list when Compact number is off", () => {
+      renderWithProviders(
+        <Visualization
+          rawSeries={series({
+            rows,
+            insights,
+            comparisonTypes: threeComparisons.slice(0, 2),
+          })}
+          width={800}
+          isQueryBuilder
+        />,
+      );
+
+      const [previousPeriod, periodsAgo] = getListedComparisons();
+      expect(previousPeriod).toHaveTextContent("(45,683.68)");
+      expect(periodsAgo).toHaveTextContent("(12,345.67)");
+    });
+  });
+
   describe("scalar.show_comparison_value", () => {
     const rows = [
       ["2019-10-01T00:00:00", 50],
