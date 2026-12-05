@@ -241,6 +241,13 @@
   "An `empty` expectation of a transform test, which reads the transform's target, `public.orders_summary`."
   {:type "empty" :name "check" :sql "SELECT * FROM public.orders_summary WHERE 1 = 0"})
 
+(def ^:private test-type
+  "The `test_type` of a run of a test of each model."
+  {:model/CardTest      "card"
+   :model/TransformTest "transform"
+   :model/SegmentTest   "segment"
+   :model/MeasureTest   "measure"})
+
 (deftest impersonated-user-cannot-save-or-run-a-test-of-any-subject-test
   (data-testing.test-util/with-transforms-enabled #{:advanced-permissions :transforms-testing :transforms-basic}
     (do-with-unreachable-postgres
@@ -327,7 +334,14 @@
                      (finally
                        (doseq [[model id] @created]
                          (t2/delete! model :id id))
-                       (t2/delete! :model/DataTestRun :test_id [:in [card-test-id transform-test-id segment-test-id measure-test-id]])))))))))))))
+                       ;; The admin's creations and updates, through the API, record Revisions.
+                       (doseq [[model id] (concat [[:model/CardTest card-test-id]
+                                                   [:model/TransformTest transform-test-id]
+                                                   [:model/SegmentTest segment-test-id]
+                                                   [:model/MeasureTest measure-test-id]]
+                                                  @created)]
+                         (t2/delete! :model/DataTestRun :test_type (test-type model) :test_id id)
+                         (t2/delete! :model/Revision :model (name model) :model_id id))))))))))))))
 
 (deftest impersonated-user-cannot-run-a-data-test-in-a-suite-or-revert-one-test
   (mt/with-premium-features #{:advanced-permissions :transforms-testing :transforms-basic}
@@ -551,6 +565,7 @@
                        (is (= "renamed" (t2/select-one-fn :name :model/MeasureTest :id test-id))))))
                  (finally
                    (t2/delete! :model/DataTestRun :test_type "measure" :test_id [:in (conj @created test-id)])
+                   (t2/delete! :model/Revision :model "MeasureTest" :model_id [:in (conj @created test-id)])
                    (t2/delete! :model/MeasureTest :id [:in (conj @created 0)])))))))))))
 
 (defn- seen-by!
