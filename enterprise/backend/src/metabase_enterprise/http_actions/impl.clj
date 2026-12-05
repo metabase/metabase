@@ -215,10 +215,10 @@
                    false))
     (throw (not-allowed))))
 
-(defn- definition
-  "The `http_action` definition that `action` runs. Throws a 400 `not-configured` for a template action, whose template
-  is unknown, and for a definition that [[validate!]] would refuse, which an import without the data apps feature
-  stores unchecked."
+(defn resolve-definition
+  "The effective `http_action` definition of the HTTP `action`, which both running it and a data app's schema read.
+  Throws a 400 `not-configured` for a template action, whose template is unknown, and for a definition that
+  [[validate!]] would refuse, which an import without the data apps feature stores unchecked."
   [action]
   (if (= :http_action (keyword (:type action)))
     (let [http-action (:http_action action)]
@@ -363,7 +363,7 @@
   (check-enabled)
   (check-grant opts)
   (try
-    (let [{:keys [parameters request response]} (definition action)
+    (let [{:keys [parameters request response]} (resolve-definition action)
           values     (parameter-values parameters request request-parameters)
           user       (current-user)
           id         (request-id (:id user) (when (= :data-app http-grant) client-request-id))

@@ -4,7 +4,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-apps.models.data-app :as data-app]
-   [metabase-enterprise.data-apps.test-util :as data-apps.tu]
+   [metabase-enterprise.data-apps.test-util :as data-apps.tu
+    :refer [app-yaml export! exported-app import! resource-collection-entity-id write-app-files!]]
    [metabase-enterprise.serialization.core :as ee.serialization]
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase.lib.core :as lib]
@@ -20,46 +21,8 @@
   "The bundle of the apps these tests export and import."
   (.getBytes "console.log(1)" "UTF-8"))
 
-(defn- export!
-  "Export the data apps, with the collection each owns (what its export contains) when `with-collections?`."
-  [dir & {:keys [with-collections?]}]
-  (ee.serialization/store! (if with-collections?
-                             (ee.serialization/extract {:targets       (ee.serialization/make-targets-of-type
-                                                                        :model/DataApp (t2/select-pks-vec :model/DataApp))
-                                                        :no-settings   true
-                                                        :no-data-model true})
-                             (serialization/export :model/DataApp (ee.serialization/select-rows :model/DataApp {})))
-                           (ee.serialization/file-writer dir)))
-
-(defn- import! [dir]
-  (ee.serialization/load-metabase! (ee.serialization/ingest-yaml dir)))
-
 (defn- bundle-text [app]
   (String. ^bytes (t2/select-one-fn :bundle [:model/DataApp :bundle] :id (:id app)) "UTF-8"))
-
-(defn- write-app-files!
-  "Write a serialized data app with `yaml` fields and the `files` next to it under `data_apps/<dir>/`."
-  [dump-dir dir yaml-fields files]
-  (let [app-dir (io/file dump-dir "data_apps" dir)]
-    (.mkdirs app-dir)
-    (spit (io/file app-dir "data_app.yaml") (yaml/generate-string yaml-fields))
-    (doseq [[path content] files
-            :let [f (io/file app-dir ^String path)]]
-      (io/make-parents f)
-      (spit f content))))
-
-(defn- resource-collection-entity-id
-  "The entity id of the resource collection of `app`, which an import never changes."
-  [app]
-  (t2/select-one-fn :entity_id :model/Collection :id (:resource_collection_id app)))
-
-(defn- app-yaml [entity-id slug & {:as extra}]
-  (merge {:serdes/meta [{:model "DataApp"}]
-          :entity_id   entity-id
-          :slug        slug
-          :name        "Sales"
-          :path        "dist/index.js"}
-         extra))
 
 (deftest export-writes-the-manifest-and-the-bundle-file-test
   (ts/with-random-dump-dir [dump-dir "data-app-export-"]
@@ -77,8 +40,7 @@
                 :path          "dist/index.js"
                 :allowed_hosts ["https://api.example.com"]
                 :collection    (t2/select-one-fn :entity_id :model/Collection :id (:resource_collection_id app))}
-               (dissoc (yaml/from-file (io/file dump-dir "data_apps" "sales-ops" "data_app.yaml"))
-                       :created_at))))
+               (dissoc (exported-app dump-dir "sales-ops") :created_at))))
       (testing "the bundle is a plain file at its path next to the manifest"
         (is (= "console.log(1)"
                (slurp (io/file dump-dir "data_apps" "sales-ops" "dist" "index.js"))))))))

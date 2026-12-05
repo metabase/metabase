@@ -131,6 +131,75 @@ describe("executeAction", () => {
     });
   });
 
+  describe("an HTTP action definition", () => {
+    const HTTP_ACTION_ENTITY_ID = "httpAction00000000012";
+    const HTTP_EXECUTE_PATH = `path:/api/action/${HTTP_ACTION_ENTITY_ID}/execute`;
+    const REQUEST_ID = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed";
+    const definition = {
+      type: "http-action" as const,
+      entityId: HTTP_ACTION_ENTITY_ID,
+    };
+
+    it.each([
+      { name: "a data app", isDataAppDev: false },
+      { name: "the dev preview", isDataAppDev: true },
+    ])(
+      "runs the action by its entity ID with the request id in $name",
+      async ({ isDataAppDev }) => {
+        EMBEDDING_SDK_CONFIG.isDataApp = true;
+        EMBEDDING_SDK_CONFIG.isDataAppDev = isDataAppDev;
+        fetchMock.post(HTTP_EXECUTE_PATH, {
+          status: 200,
+          body: { request_id: "r-1" },
+        });
+
+        const result = await executeAction(setup())({
+          actionId: definition,
+          parameters: { deal_id: 1 },
+          requestId: REQUEST_ID,
+        });
+
+        expect(result).toEqual({ request_id: "r-1" });
+        const calls = fetchMock.callHistory.calls(HTTP_EXECUTE_PATH);
+        expect(calls).toHaveLength(1);
+        expect(JSON.parse(String(calls[0].options.body))).toEqual({
+          parameters: { deal_id: 1 },
+        });
+        expect(calls[0].options.headers).toHaveProperty(
+          "x-metabase-request-id",
+          REQUEST_ID,
+        );
+        expect(
+          fetchMock.callHistory.calls("path:/api/eid-translation/translate"),
+        ).toHaveLength(0);
+        expect(
+          fetchMock.callHistory.calls("path:/api/action/execute"),
+        ).toHaveLength(0);
+      },
+    );
+  });
+
+  it("sends no request id for an action that isn't an HTTP action", async () => {
+    fetchMock.post(`path:/api/action/${NUMERIC_ID}/execute`, {
+      status: 200,
+      body: { "rows-affected": 7 },
+    });
+
+    await executeAction(setup())({
+      actionId: NUMERIC_ID,
+      parameters: { id: 1 },
+      requestId: "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed",
+    });
+
+    const calls = fetchMock.callHistory.calls(
+      `path:/api/action/${NUMERIC_ID}/execute`,
+    );
+    expect(calls).toHaveLength(1);
+    expect(calls[0].options.headers).not.toHaveProperty(
+      "x-metabase-request-id",
+    );
+  });
+
   it("POSTs to /api/action/:id/execute with the given parameters", async () => {
     fetchMock.post(`path:/api/action/${NUMERIC_ID}/execute`, {
       status: 200,

@@ -2,7 +2,13 @@
   "The data apps feature's side of the hooks that [[metabase.actions.http-action]] declares."
   (:require
    [metabase-enterprise.http-actions.impl :as impl]
-   [metabase.premium-features.core :refer [defenterprise]]))
+   [metabase.premium-features.core :refer [defenterprise]]
+   [potemkin :as p]))
+
+(p/import-vars
+ [impl
+  request-id
+  resolve-definition])
 
 (defenterprise validate!
   "Throws what [[metabase-enterprise.http-actions.impl/validate!]] throws for `action`, an HTTP action about to be

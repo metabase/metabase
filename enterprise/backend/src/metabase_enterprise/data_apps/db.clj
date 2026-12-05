@@ -3,6 +3,7 @@
   model definitions and hydration methods."
   (:require
    [clojure.set :as set]
+   [metabase.actions.core :as actions]
    [metabase.app-db.core :as mdb]
    [metabase.data-apps.core :as data-apps]
    [metabase.data-apps.schema :as data-apps.schema]
@@ -277,6 +278,41 @@
                                     :archived false)
                         collection-ids)
     []))
+
+(mu/defn allowed-actions-by-data-app-ids :- [:sequential ::data-apps.schema/data-app-allowed-action]
+  "The DataAppAllowedActions of the DataApps with `data-app-ids`."
+  [data-app-ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select :model/DataAppAllowedAction :data_app_id [:in %]) data-app-ids))
+
+(mu/defn action-exists? :- :boolean
+  "Whether an action of any type, archived or not, has the entity id `entity-id`."
+  [entity-id :- :string]
+  (t2/exists? :model/Action :entity_id entity-id))
+
+(mu/defn allows-action? :- :boolean
+  "Whether the DataApp with `data-app-id` lists the action with `action-entity-id` among the HTTP actions it may call."
+  [data-app-id      :- ms/PositiveInt
+   action-entity-id :- ::data-apps.schema/allowed-action-entity-id]
+  (t2/exists? :model/DataAppAllowedAction :data_app_id data-app-id :action_entity_id action-entity-id))
+
+(mu/defn missing-allowed-actions :- [:sequential [:map
+                                                  [:data_app_id      ms/PositiveInt]
+                                                  [:action_entity_id ::data-apps.schema/allowed-action-entity-id]]]
+  "The `:data_app_id` and `:action_entity_id` of the DataAppAllowedActions of the DataApps with `data-app-ids` whose
+  entity id names no unarchived HTTP action."
+  [data-app-ids :- [:sequential ms/PositiveInt]]
+  (let [allowed-action-table (t2/table-name :model/DataAppAllowedAction)]
+    (mdb/select-batched
+     #(t2/select [:model/DataAppAllowedAction :data_app_id :action_entity_id]
+                 {:where [:and
+                          [:in :data_app_id %]
+                          [:not [:exists ^:allow-subquery
+                                 {:select [1]
+                                  :from   [[(t2/table-name :model/Action) :a]]
+                                  :where  [:and
+                                           [:= :a.entity_id (u/qualified-key allowed-action-table :action_entity_id)]
+                                           (actions/unarchived-http-action-clause :a)]}]]]})
+     data-app-ids)))
 
 (mu/defn synced-data-app-items :- [:sequential ::data-apps.schema/data-app]
   "The DataApps with `ids`, as remote sync lists them."
