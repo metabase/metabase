@@ -4,7 +4,7 @@
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
    [clojure.string :as str]
-   [clojure.test :refer [are deftest is testing]]
+   [clojure.test :refer [are deftest is testing use-fixtures]]
    [honey.sql :as sql]
    [java-time.api :as t]
    [metabase.driver :as driver]
@@ -27,12 +27,12 @@
    [metabase.lib.test-util.metadata-providers.mock :as providers.mock]
    [metabase.query-processor :as qp]
    [metabase.query-processor.compile :as qp.compile]
-   [metabase.query-processor.middleware.nest-for-pivot :as nest-for-pivot]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.sync.core :as sync]
    [metabase.sync.sync-metadata.tables :as sync-tables]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
+   [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.honey-sql-2 :as h2x]
    [toucan2.core :as t2])
@@ -44,6 +44,8 @@
    (org.postgresql.util PSQLException PSQLState)))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
 
 (deftest ^:parallel prettify-native-form-test
   (testing "operators and parameters that DuckDB shares with Postgres survive formatting"
@@ -1252,41 +1254,29 @@
                   "    CAST("
                   "      JSON_EXTRACT_STRING(\"json_table\".\"payload\", '/category') AS text"
                   "    ) AS \"category\","
-                  "    \"json_table\".\"region\" AS \"region\","
-                  "    CAST("
-                  "      JSON_EXTRACT_STRING(\"json_table\".\"payload\", '/category') AS text"
-                  "    ) AS \"__mb_pivot_nfc\""
+                  "    \"json_table\".\"region\" AS \"region\""
                   "  FROM"
                   "    \"json_table\""
                   ")"
                   "SELECT"
-                  "  \"__mb_source\".\"__mb_pivot_nfc\" AS \"__mb_pivot_nfc\","
+                  "  \"__mb_source\".\"category\" AS \"category\","
                   "  \"__mb_source\".\"region\" AS \"region\","
-                  "  GROUPING("
-                  "    \"__mb_source\".\"region\","
-                  "    \"__mb_source\".\"__mb_pivot_nfc\""
-                  "  ) AS \"pivot-grouping\","
+                  "  GROUPING(\"__mb_source\".\"region\", \"__mb_source\".\"category\") AS \"pivot-grouping\","
                   "  COUNT(*) AS \"count\""
                   "FROM"
                   "  \"__mb_stage_0\" AS \"__mb_source\""
                   "GROUP BY"
                   "  GROUPING SETS ("
-                  "    ("
-                  "      \"__mb_source\".\"__mb_pivot_nfc\","
-                  "      \"__mb_source\".\"region\""
-                  "    ),"
+                  "    (\"__mb_source\".\"category\", \"__mb_source\".\"region\"),"
                   "    (\"__mb_source\".\"region\"),"
-                  "    (\"__mb_source\".\"__mb_pivot_nfc\"),"
+                  "    (\"__mb_source\".\"category\"),"
                   "    ()"
                   "  )"
                   "ORDER BY"
-                  "  GROUPING("
-                  "    \"__mb_source\".\"region\","
-                  "    \"__mb_source\".\"__mb_pivot_nfc\""
-                  "  ) DESC,"
-                  "  \"__mb_source\".\"__mb_pivot_nfc\" ASC,"
+                  "  GROUPING(\"__mb_source\".\"region\", \"__mb_source\".\"category\") DESC,"
+                  "  \"__mb_source\".\"category\" ASC,"
                   "  \"__mb_source\".\"region\" ASC"]
                  (str/split-lines
                   (driver/prettify-native-form
                    :motherduck
-                   (:query (qp.compile/compile (nest-for-pivot/wrap-nested-field-breakouts pivot-q))))))))))))
+                   (:query (qp.compile/compile pivot-q)))))))))))
