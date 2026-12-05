@@ -13,6 +13,7 @@
    [metabase.search.db :as search.db]
    [metabase.search.engine :as search.engine]
    [metabase.search.impl :as search.impl]
+   [metabase.search.permissions :as search.permissions]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
@@ -129,6 +130,17 @@
                                :search-engine              "appdb"
                                :calculate-available-models? true
                                :limit                      2}))
+
+(deftest indexed-keyword-table-permission-probe-test
+  (let [ctx    (assoc (timing-search-context) :is-superuser? false :is-data-analyst? false)
+        column [:cast :search_index.model_id :integer]
+        probe? (fn [ctx]
+                 (boolean (some #{[:= :mt.id column]}
+                                (tree-seq coll? seq (search.permissions/permitted-tables-clause ctx column)))))]
+    (is (= (= :postgres (mdb/db-type)) (probe? ctx)))
+    (is (false? (probe? (assoc ctx :search-string nil))))
+    (is (false? (probe? (assoc ctx :search-engine :search.engine/in-place))))
+    (is (false? (probe? (assoc ctx :is-superuser? true))))))
 
 (deftest search-stage-timings-test
   (search.tu/with-temp-index-table
