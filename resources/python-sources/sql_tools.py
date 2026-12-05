@@ -11,6 +11,7 @@ logging.getLogger("sqlglot").setLevel(logging.CRITICAL)
 import sqlglot.optimizer as optimizer
 from sqlglot import exp
 from sqlglot.dialects.clickhouse import ClickHouse
+from sqlglot.dialects.dialect import Dialect
 from sqlglot.errors import ParseError
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 
@@ -103,8 +104,34 @@ def table_parts(table):
         return None
     return (table.catalog or None, table.db or None, temp_table_prefix(table) + name)
 
-def shadowing_cte_names(node):
-    """The CTE names that shadow a table at `node`: those declared by a query `node` sits inside."""
+def write_target(node):
+    """Whether the table `node` is the table an INSERT, UPDATE, DELETE or MERGE writes."""
+    parent = node.parent
+    # An INSERT with a column list keeps its target inside a Schema node: `INSERT INTO t (a, b)`.
+    if isinstance(parent, exp.Schema) and parent.this is node:
+        node, parent = parent, parent.parent
+    return isinstance(parent, (exp.Insert, exp.Update, exp.Delete, exp.Merge)) and parent.this is node
+
+
+def resolved_name(node, dialect=None):
+    """The name the table or CTE `node` declares or refers to, as `dialect` resolves an identifier: in Postgres an
+    unquoted name is folded to lower case and a quoted one is kept as written, in Snowflake an unquoted name is folded
+    to upper case, and in T-SQL case is ignored. Two nodes name the same thing iff their resolved names are equal."""
+    identifier = node.args.get("alias").this if isinstance(node, exp.CTE) else node.this
+    if not isinstance(identifier, exp.Identifier):
+        identifier = exp.to_identifier(node.alias if isinstance(node, exp.CTE) else node.name)
+    return Dialect.get_or_raise(dialect).normalize_identifier(identifier.copy()).name
+
+
+def shadowing_cte_names(node, dialect=None):
+    """The CTE names that shadow a table at `node`: those declared by a query `node` sits inside, each as
+    `resolved_name` gives it.
+
+    No CTE name shadows the table an INSERT, UPDATE, DELETE or MERGE writes, except in T-SQL and MySQL: Postgres and
+    the rest write the real table of that name, T-SQL writes through the CTE to the table it reads, and MySQL refuses
+    the write, since a CTE cannot be written."""
+    if dialect not in ("tsql", "mysql") and write_target(node):
+        return set()
     names = set()
     own = set()
     current = node
@@ -114,12 +141,12 @@ def shadowing_cte_names(node):
         if isinstance(current, exp.CTE) and current.alias:
             declaration = current.parent
             if not (isinstance(declaration, exp.With) and declaration.args.get("recursive")):
-                own.add(current.alias.lower())
+                own.add(resolved_name(current, dialect))
         # Found by type rather than by arg name, which sqlglot spells `with_` in some versions and `with` in
         # others.
         for value in current.args.values():
             if isinstance(value, exp.With):
-                names.update(cte.alias.lower() for cte in value.expressions if cte.alias)
+                names.update(resolved_name(cte, dialect) for cte in value.expressions if cte.alias)
         current = current.parent
     return names - own
 
@@ -139,12 +166,12 @@ def _nonempty_statements(stmts):
     return [s for s in stmts if s is not None and not isinstance(s, exp.Semicolon)]
 
 
-def table_references(ast):
+def table_references(ast, dialect=None):
     """Every table the statement `ast` names, as sqlglot Table nodes.
 
     A CTE reference, a derived table, a VALUES clause, a table function and a name after a lock's `OF` are not
     tables and are left out; the table a statement writes -- an INSERT, UPDATE, DELETE or MERGE target -- is one, and
-    is included.
+    is included, even when a CTE of the statement has its name (see `shadowing_cte_names`).
     """
     for table in ast.find_all(exp.Table):
         if table_parts(table) is None:
@@ -152,7 +179,7 @@ def table_references(ast):
         # `FOR UPDATE OF o` names a table or an alias of the query's FROM.
         if isinstance(table.parent, exp.Lock):
             continue
-        if not table.db and not table.catalog and table.name.lower() in shadowing_cte_names(table):
+        if not table.db and not table.catalog and resolved_name(table, dialect) in shadowing_cte_names(table, dialect):
             continue
         yield table
 
@@ -181,7 +208,7 @@ def referenced_tables(sql: str, dialect: str = "postgres") -> str:
     """
     tables = {table_parts(table)
               for ast in statements(sql, dialect)
-              for table in table_references(ast)}
+              for table in table_references(ast, dialect)}
     # Sort for deterministic output (nulls sort first via empty string)
     return json.dumps(sorted(tables, key=lambda x: (x[0] or "", x[1] or "", x[2])))
 
@@ -625,7 +652,7 @@ def replace_names(sql: str, replacements_json: str, dialect: str = None) -> str:
                 # A CTE name shadows a real table of the same name, so an unqualified reference to one declared in an
                 # enclosing query names the CTE and must be left alone — renaming it would point the query at the
                 # replacement table and silently skip the CTE.
-                if not db and not schema and table.lower() in shadowing_cte_names(node):
+                if not db and not schema and resolved_name(node, dialect) in shadowing_cte_names(node, dialect):
                     return node
                 replacement = _find_table_replacement(table_map, db, schema, table, _quoted_parts(node, "this"))
                 if replacement:
@@ -754,6 +781,35 @@ def _query_source(table):
     return isinstance(parent, (exp.From, exp.Join, exp.Subquery))
 
 
+def _swapped_name(node, table_arg, replacement, dialect):
+    """The name that `node`, a table reference or a column whose qualifier names a table, takes under `replacement`,
+    as SQL in `dialect`. `node` keeps the table's name under `table_arg`."""
+    swapped = exp.Table(
+        **{to: exp.Identifier(this=part.this, quoted=part.quoted)
+           for arg, to in (("catalog", "catalog"), ("db", "db"), (table_arg, "this"))
+           for part in [node.args.get(arg)]
+           if isinstance(part, exp.Identifier)}
+    )
+    _replace_table(swapped, replacement, "catalog", "db", "this", dialect)
+    return swapped.sql(dialect=dialect)
+
+
+def _swap_refusal(reason, detail):
+    return json.dumps({"reason": reason, "reason_detail": detail})
+
+
+def _renamed_replacement(name, unaliased, other_names):
+    """`(replacement, None)` for `name`, a renamed table name, folded, where it stands alone as a column qualifier or
+    a lock target; or `(None, refusal)` when `name` is also one of `other_names`, or names tables with different
+    replacements. `unaliased` holds each replaced reference that has no alias, with its replacement."""
+    if name in other_names:
+        return None, _swap_refusal("unaliased-name-reused", name)
+    candidates = {json.dumps(r, sort_keys=True) for table, r in unaliased if table.name.lower() == name}
+    if len(candidates) > 1:
+        return None, _swap_refusal("ambiguous-table-name", name)
+    return json.loads(candidates.pop()), None
+
+
 # The words Postgres takes as a table name after a schema's dot and not as a table alias: its reserved key words, and
 # those it allows only as function or type names. SQLGlot's generator knows the reserved words of MySQL and Redshift,
 # and has no list for Postgres.
@@ -822,15 +878,26 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
       - An unquoted table name that the dialect reserves is quoted where it becomes an alias or loses its schema,
         in the case the database folds it to: on Postgres, `FROM public.Order` becomes `FROM mb_tmp AS "order"`, and
         `public.order.id` becomes `"order".id`.
+      - A replaced reference that has no alias and is not in FROM or a JOIN, such as the table an INSERT, UPDATE
+        or DELETE writes, becomes the replacement's name with no alias, since not every dialect takes one there.
+        Its table name is then called renamed. In that statement, no other unaliased reference to a table of that
+        name takes an alias, and each column qualifier that names it, `orders.id` or `public.orders.id`, becomes
+        the replacement's name, unquoted even for a reserved word: `UPDATE orders SET n = 0 WHERE orders.id = 1`
+        and `UPDATE public.order SET n = 0 WHERE public.order.id = 1` both become
+        `UPDATE mb_tmp SET n = 0 WHERE mb_tmp.id = 1`.
 
     A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
+    A renamed name there becomes the replacement's name, as a column qualifier does.
 
     Reasons:
       - "reference-not-located", detail the table, or None when two replaced spans overlap: the parser recorded no
         position for one of the reference's name parts, the text at that position is not that name, something other
         than a dot stands between two parts (a comment), or the reference is a T-SQL `#` temp table.
       - "ambiguous-table-name", detail the table name: two references in FROM or a JOIN without an alias have the
-        same table name and different replacements, so one alias cannot stand for both.
+        same table name and different replacements, so one alias cannot stand for both; or a column qualifier
+        without a schema has a renamed name that two replaced tables with different replacements have.
+      - "unaliased-name-reused", detail the table name: a column qualifier without a schema, or a lock target, has
+        a renamed name that the statement also gives to an alias, a CTE or a table that is not replaced.
 
     Raises ValueError when `replacements_json` holds `schemas` or `columns`.
     """
@@ -851,30 +918,29 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
     # The parse reads `ONLY name` where the text has `ONLY (name)`: no offset moves.
     parsed_sql = _blanked(sql, [offset for pair in only_parens for offset in pair])
     for ast in statements(_split_placeholder_casts(parsed_sql, dialect), dialect):
-        for table in table_references(ast):
+        replaced = []
+        for table in table_references(ast, dialect):
             replacement = _find_table_replacement(
                 table_map, table.catalog or None, table.db, table.name, _quoted_parts(table, "this")
             )
-            if not replacement:
-                continue
+            if replacement:
+                replaced.append((table, replacement))
+        unaliased = [(table, replacement) for table, replacement in replaced if table.args.get("alias") is None]
+        # The table names, folded, of the references that are given no alias. An alias on another reference of
+        # that name would take over the qualifiers that name this one.
+        renamed = {table.name.lower() for table, _ in unaliased if not _query_source(table)}
+        for table, replacement in replaced:
             label = ".".join(part for part in table_parts(table) if part)
             try:
                 if temp_table_prefix(table):
                     raise _NotLocated()
                 spans = _located_parts(table, ("catalog", "db", "this"), sql, tokens_by_start, inserts)
             except _NotLocated:
-                return json.dumps({"reason": "reference-not-located", "reason_detail": label})
-            swapped = exp.Table(
-                **{arg: exp.Identifier(this=part.this, quoted=part.quoted)
-                   for arg in ("catalog", "db", "this")
-                   for part in [table.args.get(arg)]
-                   if part is not None}
-            )
-            _replace_table(swapped, replacement, "catalog", "db", "this", dialect)
-            text = swapped.sql(dialect=dialect)
+                return _swap_refusal("reference-not-located", label)
+            text = _swapped_name(table, "this", replacement, dialect)
             name_start, name_end = spans[-1]
             end = name_end
-            if table.args.get("alias") is None and _query_source(table):
+            if table.args.get("alias") is None and table.name.lower() not in renamed:
                 # An inheritance star, `orders*`, and the parenthesis that closes `ONLY (orders)` come before the
                 # alias.
                 suffix = following.get(name_end)
@@ -886,34 +952,69 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
                 )
                 alias_replacements.setdefault(table.name.lower(), set()).add(json.dumps(replacement, sort_keys=True))
             edits.append((spans[0][0], end, text))
+        # What else a qualifier with a renamed name could name: an alias, a CTE, or a table that is not replaced.
+        replaced_ids = {id(table) for table, _ in replaced}
+        other_names = {alias.name.lower() for alias in ast.find_all(exp.TableAlias)} | {
+            table.name.lower()
+            for table in ast.find_all(exp.Table)
+            if table.args.get("alias") is None
+            and id(table) not in replaced_ids
+            and not isinstance(table.parent, exp.Lock)
+        }
         for column in ast.find_all(exp.Column):
-            # A qualifier without a schema names the table as the reference's alias does, and stays as written.
-            if not (column.table and column.db):
+            if not column.table:
                 continue
-            if not _find_table_replacement(
-                table_map, column.catalog or None, column.db, column.table, _quoted_parts(column, "table")
-            ):
+            name = column.table.lower()
+            if column.db:
+                replacement = _find_table_replacement(
+                    table_map, column.catalog or None, column.db, column.table, _quoted_parts(column, "table")
+                )
+                if not replacement:
+                    continue
+            elif name in renamed:
+                replacement, refusal = _renamed_replacement(name, unaliased, other_names)
+                if refusal:
+                    return refusal
+            else:
+                # A qualifier without a schema names the table as the reference's alias does, and stays as written.
                 continue
             try:
                 spans = _located_parts(column, ("catalog", "db", "table"), sql, tokens_by_start, inserts)
             except _NotLocated:
                 label = ".".join(part for part in (column.catalog, column.db, column.table) if part)
-                return json.dumps({"reason": "reference-not-located", "reason_detail": label})
+                return _swap_refusal("reference-not-located", label)
             name_start, name_end = spans[-1]
-            written = sql[name_start:name_end]
-            alias = _table_alias(column.args["table"], written, dialect)
-            if alias == written:
-                edits.append((spans[0][0], name_start, ""))
+            if name in renamed:
+                edits.append((spans[0][0], name_end, _swapped_name(column, "table", replacement, dialect)))
             else:
-                edits.append((spans[0][0], name_end, alias))
+                # The reference took the table's name as its alias, and an alias has no schema.
+                written = sql[name_start:name_end]
+                alias = _table_alias(column.args["table"], written, dialect)
+                if alias == written:
+                    edits.append((spans[0][0], name_start, ""))
+                else:
+                    edits.append((spans[0][0], name_end, alias))
+        # A lock target names a table as its query's FROM shows it. A renamed table has no alias there.
+        for lock in ast.find_all(exp.Lock):
+            for target in lock.expressions:
+                if not isinstance(target, exp.Table) or target.db or target.name.lower() not in renamed:
+                    continue
+                replacement, refusal = _renamed_replacement(target.name.lower(), unaliased, other_names)
+                if refusal:
+                    return refusal
+                try:
+                    spans = _located_parts(target, ("this",), sql, tokens_by_start, inserts)
+                except _NotLocated:
+                    return _swap_refusal("reference-not-located", target.name)
+                edits.append((spans[0][0], spans[-1][1], _swapped_name(target, "this", replacement, dialect)))
     for name, replaced_by in sorted(alias_replacements.items()):
         if len(replaced_by) > 1:
-            return json.dumps({"reason": "ambiguous-table-name", "reason_detail": name})
+            return _swap_refusal("ambiguous-table-name", name)
     edits.sort()
     parts, last = [], 0
     for start, end, text in edits:
         if start < last:
-            return json.dumps({"reason": "reference-not-located", "reason_detail": None})
+            return _swap_refusal("reference-not-located", None)
         parts.extend((sql[last:start], text))
         last = end
     parts.append(sql[last:])
@@ -2384,6 +2485,16 @@ def ambiguous_comment(sql: str, dialect: str = None) -> str:
     if form is None and _nested_comment(sql, dialect):
         form = "nested-comment"
     return json.dumps(form)
+
+
+def unparsed_commands(sql: str, dialect: str = None) -> str:
+    """The command word of each unparsed command in `sql`, in order, as a JSON array; empty when `sql` holds none.
+    An unparsed command is a statement, or a part of one, that sqlglot keeps as text (`exp.Command`) and lists no
+    table for: `CALL`, MySQL's `REPLACE INTO`, Postgres's `VACUUM`. The word is as sqlglot gives it, in upper case:
+    `"LOCK TABLES"` for MySQL's `LOCK TABLES`, `"LOCK"` for Postgres's `LOCK TABLE`."""
+    return json.dumps(
+        [str(command.this) for ast in statements(sql, dialect) for command in ast.find_all(exp.Command)]
+    )
 
 
 def _hidden_sql(sql: str, dialect: str, select: bool):

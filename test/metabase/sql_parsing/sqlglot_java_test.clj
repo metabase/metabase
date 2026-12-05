@@ -40,6 +40,7 @@
              (protocol/replace-names java-parser "postgres" "SELECT id FROM orders"
                                      {:tables [[{:table "orders"} "archived_orders"]]})))
       (is (= "executable-comment" (protocol/ambiguous-comment java-parser "mysql" "SELECT id /*! , 1 */ FROM orders")))
+      (is (= ["CALL"] (protocol/unparsed-commands java-parser "postgres" "CALL refund_order(1)")))
       (is (true? (:allowed_stmt_type? (protocol/single-stmt-of-type java-parser "postgres" "SELECT id FROM orders" "read" false))))
       (is (= "success" (:status (protocol/transpile-sql java-parser "SELECT id FROM orders" "postgres" "mysql")))))
     (testing "a parse error is the same call-failed-ex the GraalPy parser throws"
@@ -114,6 +115,20 @@
             (is (= (protocol/single-stmt-of-type graal dialect sql stmt-type true)
                    result))))))))
 
+(deftest referenced-tables-matches-graalpy-test
+  (testing "both parsers find the same tables in each referenced_tables case that expects no error"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)
+          norm  (fn [tables]
+                  (sort (mapv (fn [[catalog schema table]]
+                                [(some-> catalog u/lower-case-en) (some-> schema u/lower-case-en) (u/lower-case-en table)])
+                              tables)))]
+      (doseq [{:keys [name sql dialect tables error]} (case-files/expanded-cases "referenced_tables")
+              :when (not error)]
+        (testing (str name ", dialect " (pr-str dialect))
+          (is (= (norm tables) (norm (protocol/referenced-tables graal dialect sql))) "GraalPy")
+          (is (= (norm tables) (norm (protocol/referenced-tables java dialect sql))) "Java"))))))
+
 (deftest swap-tables-matches-graalpy-test
   (testing "both parsers swap the tables of each swap_tables case into the same text, or refuse it for the same reason"
     (let [graal (sql-parsing/parser :sqlglot)
@@ -125,6 +140,15 @@
         (testing (str name ", dialect " (pr-str dialect))
           (is (= result (protocol/swap-tables graal dialect sql replacements)) "GraalPy")
           (is (= result (protocol/swap-tables java dialect sql replacements)) "Java"))))))
+
+(deftest unparsed-commands-matches-graalpy-test
+  (testing "both parsers give the same command words for each unparsed_commands case"
+    (let [graal (sql-parsing/parser :sqlglot)
+          java  (sql-parsing/parser :sqlglot-java)]
+      (doseq [{:keys [name sql dialect commands]} (case-files/expanded-cases "unparsed_commands")]
+        (testing (str name ", dialect " (pr-str dialect) ", " (pr-str sql))
+          (is (= commands (protocol/unparsed-commands graal dialect sql)) "GraalPy")
+          (is (= commands (protocol/unparsed-commands java dialect sql)) "Java"))))))
 
 (defn- python-word-set
   "The words of the frozenset that `sql_tools.py` binds to `set-name`."

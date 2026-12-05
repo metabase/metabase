@@ -522,12 +522,17 @@
   "`sql` with each table reference that [[replace-names]] would replace under the `:tables` of `replacements` written
   as its replacement, and every other character as given. A replaced table in FROM or a JOIN that has no alias takes
   its own name as alias, so `orders.id` still resolves; `public.orders.id` loses its schema. A name the dialect
-  reserves is quoted in both places. A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written.
+  reserves is quoted in both places. A replaced table with no alias that is not in FROM or a JOIN, such as the table
+  a statement writes, is given no alias, since not every dialect takes one there; no unaliased reference to a table
+  of that name then takes an alias in that statement, and `orders.id` and `public.orders.id` become
+  `<replacement>.id`. A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written, or becomes
+  `<replacement>` when it names a table given no alias.
 
   Returns `{:sql swapped}`, or `{:reason reason :detail detail}` when a reference cannot be replaced in the text:
-  `\"reference-not-located\"`, with the table as detail, or nil when two replaced spans overlap; or
-  `\"ambiguous-table-name\"`, when two references in FROM or a JOIN without an alias share a table name and have
-  different replacements.
+  `\"reference-not-located\"`, with the table as detail, or nil when two replaced spans overlap;
+  `\"ambiguous-table-name\"`, when two unaliased references share a table name and have different replacements, and
+  one alias or one qualifier would have to name both; or `\"unaliased-name-reused\"`, when `orders.id` would become
+  `<replacement>.id` and the statement also has an alias, a CTE or an unreplaced table named `orders`.
 
   SECURITY: as for [[replace-names]], replacement values must be system-generated."
   [parser dialect sql replacements]
@@ -550,6 +555,16 @@
   reads. A form inside a string literal or a quoted name does not count."
   [parser dialect sql]
   (some-> (protocol/ambiguous-comment parser dialect sql) keyword))
+
+(defn unparsed-commands
+  "The command word of each unparsed command in `sql`, in order, as a vector of strings; empty when `sql` holds none.
+  An unparsed command is a statement, or a part of one, that sqlglot keeps as text and does not read: it lists no
+  table for it, whatever tables the text names. `CALL` is one in every dialect, as are MySQL's `REPLACE INTO`,
+  `RENAME TABLE`, `LOCK TABLES` and `OPTIMIZE TABLE`, and Postgres's `LOCK TABLE`, `REFRESH MATERIALIZED VIEW`,
+  `REINDEX`, `VACUUM` and `DO`. The word is as sqlglot gives it, in upper case: `\"REPLACE\"`, `\"LOCK TABLES\"`.
+  Throws a parse error when `sql` does not parse."
+  [parser dialect sql]
+  (vec (protocol/unparsed-commands parser dialect sql)))
 
 ;;; --------------------------------------- Single-statement classification ----------------------------------------
 
