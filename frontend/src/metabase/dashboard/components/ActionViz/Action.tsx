@@ -27,6 +27,7 @@ import type {
 import ActionButtonView from "./ActionButtonView";
 import { ActionVizForm } from "./ActionVizForm";
 import {
+  getDashcardParamListValues,
   getDashcardParamValues,
   getMappedActionParameters,
   getNotProvidedActionParameters,
@@ -68,6 +69,11 @@ const ActionComponent = ({
     [dashcard, parameterValues],
   );
 
+  const dashcardParamListValues = useMemo(
+    () => getDashcardParamListValues(dashcard, parameterValues),
+    [dashcard, parameterValues],
+  );
+
   const missingParameters = useMemo(() => {
     if (!dashcard.action) {
       return [];
@@ -101,7 +107,7 @@ const ActionComponent = ({
       const result = await executeRowAction({
         dashboard,
         dashcard,
-        parameters,
+        parameters: { ...parameters, ...dashcardParamListValues },
         dispatch,
         shouldToast: shouldDisplayButton,
       });
@@ -112,7 +118,13 @@ const ActionComponent = ({
 
       return result;
     },
-    [dashboard, dashcard, dispatch, shouldDisplayButton],
+    [
+      dashboard,
+      dashcard,
+      dashcardParamListValues,
+      dispatch,
+      shouldDisplayButton,
+    ],
   );
 
   return (
