@@ -1,3 +1,4 @@
+import { useFormikContext } from "formik";
 import { type ReactNode, useCallback, useRef } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
@@ -19,17 +20,17 @@ import {
   useCreateHttpActionMutation,
   useUpdateHttpActionMutation,
 } from "metabase-enterprise/api";
-import type { DataApp, HttpAction, HttpActionDraft } from "metabase-types/api";
+import type { DataApp, HttpAction } from "metabase-types/api";
 
 import type { HttpActionArchiveChange } from "../../components/HttpActionArchiveModal";
 import { useHttpActionCacheOffConfirmation } from "../../components/HttpActionCache";
-import { HttpActionErrorList } from "../../components/HttpActionErrorList";
-import { ManagedInGitBanner } from "../../components/ManagedInGitBanner";
 import {
-  type HttpActionErrors,
+  ErrorList,
+  type HttpActionFormState,
   getErrorMessages,
-  getHttpActionSaveErrors,
-} from "../../hooks/use-http-action-draft";
+  getSaveErrors,
+} from "../../components/HttpActionForm";
+import { ManagedInGitBanner } from "../../components/ManagedInGitBanner";
 import { HTTP_ACTION_NAME_MAX_LENGTH } from "../../utils";
 
 import {
@@ -55,51 +56,36 @@ export function useHttpActionAccess(action: HttpAction | undefined) {
   };
 }
 
-type HttpActionPageFrameProps<Draft extends { name: string }> = {
+type HttpActionPageFrameProps<V> = {
   action: HttpAction | undefined;
   apps: DataApp[];
   tabs: HttpActionPageTab[];
   tab: HttpActionPageTab;
   newTemplateRef?: string;
   access: ReturnType<typeof useHttpActionAccess>;
-  draft: Draft;
-  errors: HttpActionErrors;
-  saveBlocker: string | undefined;
-  isDirty: boolean;
+  /** The state of the page's form, inside whose `FormProvider` the frame is. */
+  form: HttpActionFormState<V>;
   isTurningCacheOff: boolean;
-  /** What a save of `draft` sends besides the name; undefined when it can't be built, which saves nothing. */
-  getDefinitionBody: (draft: Draft) => HttpActionDraft | undefined;
-  setDraft: (update: (current: Draft) => Draft) => void;
-  setSaved: (draft: Draft) => void;
-  setSaveErrors: (draft: Draft, errors: HttpActionErrors) => void;
-  discardChanges: () => void;
   /** Shown after the archived banner. */
   banners?: ReactNode;
-  modals?: ReactNode;
   children: ReactNode;
 };
 
-export function HttpActionPageFrame<Draft extends { name: string }>({
+/** The header, banners, save and leave confirmation of an action's page, around its tab. */
+export function HttpActionPageFrame<V extends { name: string }>({
   action,
   apps,
   tabs,
   tab,
   newTemplateRef,
   access: { isRemoteSyncReadOnly, isArchived, canWrite, readOnly },
-  draft,
-  errors,
-  saveBlocker,
-  isDirty,
+  form: { draft, errors, isDirty, saveBlocker, onSaved, onSaveRefused, cancel },
   isTurningCacheOff,
-  getDefinitionBody,
-  setDraft,
-  setSaved,
-  setSaveErrors,
-  discardChanges,
   banners,
-  modals,
   children,
-}: HttpActionPageFrameProps<Draft>) {
+}: HttpActionPageFrameProps<V>) {
+  const { values, setFieldValue } = useFormikContext<V>();
+  const setName = (name: string) => setFieldValue("name", name);
   const [createHttpAction, { isLoading: isCreating }] =
     useCreateHttpActionMutation();
   const [updateHttpAction, { isLoading: isUpdating }] =
@@ -139,32 +125,30 @@ export function HttpActionPageFrame<Draft extends { name: string }>({
   );
 
   const handleSave = async () => {
-    const submittedDraft = draft;
-    const body = getDefinitionBody(submittedDraft);
-    if (body === undefined) {
+    if (draft === undefined) {
       return;
     }
     try {
       if (action === undefined) {
         const savedAction = await createHttpAction({
-          name: submittedDraft.name,
-          ...body,
+          name: values.name,
+          ...draft,
         }).unwrap();
         sendSuccessToast(t`HTTP action created`);
         leave(getHttpActionPageTabUrl(savedAction.id, tab));
       } else {
-        const { type: _type, ...definition } = body;
-        await updateHttpAction({
+        const { type: _type, ...definition } = draft;
+        const savedAction = await updateHttpAction({
           id: action.id,
-          name: submittedDraft.name,
+          name: values.name,
           ...definition,
         }).unwrap();
-        setSaved(submittedDraft);
+        onSaved(values, savedAction);
         sendSuccessToast(t`HTTP action updated`);
       }
     } catch (error) {
-      const saveErrors = getHttpActionSaveErrors(error);
-      setSaveErrors(submittedDraft, saveErrors);
+      const saveErrors = getSaveErrors(error);
+      onSaveRefused(values, saveErrors);
       sendErrorToast(
         Object.keys(saveErrors).length > 0
           ? t`The HTTP action wasn't saved. Fix what's marked and save again.`
@@ -179,9 +163,6 @@ export function HttpActionPageFrame<Draft extends { name: string }>({
     onSave: handleSave,
   });
 
-  const setName = (name: string) =>
-    setDraft((current) => ({ ...current, name }));
-
   return (
     <>
       <PageContainer data-testid="http-action-page" gap="xl">
@@ -192,7 +173,7 @@ export function HttpActionPageFrame<Draft extends { name: string }>({
           title={
             <Stack gap="xs">
               <PaneHeaderInput
-                initialValue={draft.name}
+                initialValue={values.name}
                 placeholder={t`Name`}
                 maxLength={HTTP_ACTION_NAME_MAX_LENGTH}
                 // optional, so that clearing it doesn't put back a name the draft no longer has
@@ -201,9 +182,7 @@ export function HttpActionPageFrame<Draft extends { name: string }>({
                 onChange={setName}
                 onContentChange={setName}
               />
-              <HttpActionErrorList
-                messages={getErrorMessages(errors, "name")}
-              />
+              <ErrorList messages={getErrorMessages(errors, "name")} />
             </Stack>
           }
           tabs={tabs}
@@ -229,7 +208,7 @@ export function HttpActionPageFrame<Draft extends { name: string }>({
                 onCancel={() =>
                   action === undefined
                     ? navigate(Urls.dataStudioHttpActions())
-                    : discardChanges()
+                    : cancel()
                 }
               />
             )
@@ -247,7 +226,6 @@ export function HttpActionPageFrame<Draft extends { name: string }>({
       </PageContainer>
       {archiveModal}
       {cacheOffModal}
-      {modals}
       <LeaveRouteConfirmModal
         isEnabled={isDirty}
         isLocationAllowed={isLocationAllowed}

@@ -58,8 +58,7 @@
   [:map {:closed true}
    [:context             {:optional true} [:maybe :keyword]]
    [:dashboard-id        {:optional true} [:maybe ms/PositiveInt]]
-   ;; any keyword, so that a grant no endpoint gives is refused by the HTTP branch rather than by this schema, which
-   ;; production doesn't check
+   ;; any keyword: the HTTP branch refuses a grant no endpoint gives, as production doesn't check this schema
    [:http-grant          {:optional true} [:maybe :keyword]]
    [:data-app            {:optional true} [:maybe [:map
                                                    [:id        {:optional true} ms/PositiveInt]

@@ -4529,7 +4529,6 @@
            api
            api.eid-translation
            data-apps
-           driver
            global-system
            lib.schema
            premium-features
