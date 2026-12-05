@@ -229,6 +229,50 @@ When a function has an arity that returns a transducer and one that returns a la
 collection to `into`. The lazy seq is an intermediate allocation `into` has to walk; the transducer form skips it, and
 several steps compose with `comp`.
 
+**Define types, records and protocols with Potemkin's `deftype+`, `defrecord+` and `defprotocol+`:**
+
+```clojure
+;; bad — every reload of the namespace makes a new class or a new protocol
+(deftype BirdFeeder [seeds]
+  ...)
+
+(defrecord Bird [species]
+  ...)
+
+(defprotocol Feedable
+  (feed [this seeds]))
+
+;; good, in a `.clj` file
+(:require
+ [potemkin :as p])
+
+(p/deftype+ BirdFeeder [seeds]
+  ...)
+
+(p/defrecord+ Bird [species]
+  ...)
+
+(p/defprotocol+ Feedable
+  (feed [this seeds]))
+
+;; good, in a `.cljc` file — Potemkin is JVM-only, so ClojureScript keeps the core macros
+(:require
+ #?@(:clj ([potemkin :as p])))
+
+(#?(:clj p/deftype+ :cljs deftype) BirdFeeder [seeds]
+  ...)
+
+(#?(:clj p/defrecord+ :cljs defrecord) Bird [species]
+  ...)
+
+(#?(:clj p/defprotocol+ :cljs defprotocol) Feedable
+  (feed [this seeds]))
+```
+
+When a namespace is reloaded in the REPL, the Potemkin macros keep the existing class or protocol unless its
+definition has changed. The core macros replace it on every reload, which breaks the instances and the
+implementations of it that already exist in the REPL session.
+
 ## Tests
 
 **Organization:**
@@ -741,6 +785,7 @@ Other useful map ops:
 - **Plain `defn` when the function has any real contract** — `mu/defn` (or `mu/defn-`) with `:- schema` on the return and each param is the house default; reserve plain `defn` for trivial dev/helper code.
 - **`(:import (java.time …))` + `(LocalDate/now)`** in new code — use `[java-time.api :as t]` + `[metabase.util.date-2 :as u.date]`. Direct `java.time` interop only when a Java API genuinely needs the class.
 - **Vanilla `defmethod`** — use `methodical/defmethod` (it takes a docstring; the codebase uses it uniformly).
+- **Plain `deftype`, `defrecord` or `defprotocol`** — use Potemkin's `p/deftype+`, `p/defrecord+` and `p/defprotocol+`, or `(#?(:clj p/deftype+ :cljs deftype) …)` and its siblings in a `.cljc` file. A reload in the REPL then keeps the class or protocol, and what already uses it, unless the definition changed. See "Style Conventions".
 - **`(when (premium/has-feature? :flag) …)` in code** — gate via `defenterprise` so OSS/EE bodies live in their respective namespaces; never sprinkle runtime feature checks.
 - **`(set! *warn-on-reflection* true)` missing from a file that does Java interop, or present in one that does not** — the line is there to surface reflective calls, so it follows the interop, not the convention of neighbouring files. In `.cljc`, it is `#?(:clj (set! *warn-on-reflection* true))` when a `:clj` branch does interop. See the `*warn-on-reflection*` paragraph under "Code Organization".
 - **`(ns … (:require [a :as a] [b :as b]))` on one line; `(:import java.io.File java.net.URI)` bare** — both wrong shapes. Requires one per line under `:require`, imports as `(Package Class)` lists.
