@@ -5,6 +5,7 @@
                                  :deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.dashboard-test]}}}}}}
   (:require
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.dashboards-rest.api-test :as api.dashboard-test]
    [metabase.driver.common :as driver.common]
    [metabase.lib-metric.core :as lib-metric]
@@ -821,3 +822,47 @@
         (is (= 1
                (count (mt/rows (run-query-for-dashcard dashboard-id nested-id dashcard-id
                                                        :parameters [{:id "_ID_" :value 3}])))))))))
+
+(deftest model-fk-dashboard-filters-without-database-fk-test
+  (testing "dashboard filters through FKs set in a model's metadata work when the database Field is not an FK (#82791)"
+    (let [mp        (mt/metadata-provider)
+          model-fks {"PRODUCT_ID" [(mt/id :orders :product_id) (mt/id :products :id)]
+                     "USER_ID"    [(mt/id :orders :user_id) (mt/id :people :id)]}]
+      (doseq [[model-kind model-query] {"native" (lib/native-query mp "SELECT * FROM ORDERS")
+                                        "MBQL"   (lib/query mp (lib.metadata/table mp (mt/id :orders)))}]
+        (testing model-kind
+          (mt/with-temp [:model/Card {model-id :id} {:type            :model
+                                                     :dataset_query   model-query
+                                                     :result_metadata (mapv (fn [{col-name :name, :as col}]
+                                                                              (if-let [[id fk-target-id] (model-fks col-name)]
+                                                                                (assoc col :id id :semantic_type :type/FK :fk_target_field_id fk-target-id)
+                                                                                col))
+                                                                            (-> (qp/process-query model-query) :data :results_metadata :columns))}]
+            (let [question (-> (lib/query mp (lib.metadata/card mp model-id))
+                               (lib/aggregate (lib/count)))
+                  target   (fn [table-key field-key fk-field-key]
+                             (let [column (m/find-first #(and (= (:id %) (mt/id table-key field-key))
+                                                              (= (:fk-field-id %) (mt/id :orders fk-field-key)))
+                                                        (lib/filterable-columns question))]
+                               [:dimension (lib.convert/->legacy-MBQL-ref (lib/ref column)) {:stage-number 0}]))]
+              (mt/with-temp [:model/Card {question-id :id} {:dataset_query question}
+                             :model/Dashboard {dashboard-id :id} {:parameters [{:id "_STATE_", :name "State", :slug "state", :type "string/="}
+                                                                               {:id "_CATEGORY_", :name "Category", :slug "category", :type "string/="}]}
+                             :model/DashboardCard {dashcard-id :id} {:dashboard_id       dashboard-id
+                                                                     :card_id            question-id
+                                                                     :parameter_mappings [{:parameter_id "_STATE_"
+                                                                                           :card_id      question-id
+                                                                                           :target       (target :people :state :user_id)}
+                                                                                          {:parameter_id "_CATEGORY_"
+                                                                                           :card_id      question-id
+                                                                                           :target       (target :products :category :product_id)}]}]
+                (let [state            {:id "_STATE_", :value ["TX"]}
+                      category         {:id "_CATEGORY_", :value ["Gizmo"]}
+                      filter-sets      {"State" [state], "Category" [category], "State and Category" [state category]}
+                      run              #(mt/rows (run-query-for-dashcard dashboard-id question-id dashcard-id :parameters %))
+                      with-database-fk (update-vals filter-sets run)]
+                  (mt/with-temp-vals-in-db :model/Field (mt/id :orders :product_id) {:semantic_type nil, :fk_target_field_id nil}
+                    (doseq [[filter-set parameters] filter-sets]
+                      (testing filter-set
+                        (is (= (with-database-fk filter-set)
+                               (run parameters)))))))))))))))

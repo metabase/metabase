@@ -241,6 +241,7 @@
      :converted-timezone
      :description
      :display-name
+     :fk-target-field-id
      :id
      :semantic-type
      :settings

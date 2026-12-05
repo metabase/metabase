@@ -62,22 +62,30 @@
 (mu/defn- fk-field-infos->joins :- [:maybe [:sequential ::join]]
   "Given `fk-field-infos`, return a sequence of maps containing IDs and and other info needed to generate corresponding
   `joined-field` and `:joins` clauses."
-  [metadata-providerable :- ::lib.schema.metadata/metadata-providerable
-   fk-field-infos        :- [:maybe [:sequential ::fk-field-info]]]
+  [metadata-providerable    :- ::lib.schema.metadata/metadata-providerable
+   stage-fk-target-field-id :- [:=> [:cat ::fk-field-info] [:maybe ::lib.schema.id/field]]
+   fk-field-infos           :- [:maybe [:sequential ::fk-field-info]]]
   (when (seq fk-field-infos)
-    (let [fk-field-ids     (into #{} (map :fk-field-id) fk-field-infos)
-          fk-fields        (lib.metadata/bulk-metadata-or-throw metadata-providerable :metadata/column fk-field-ids)
-          target-field-ids (into #{} (keep :fk-target-field-id) fk-fields)
-          target-fields    (when (seq target-field-ids)
-                             (lib.metadata/bulk-metadata-or-throw metadata-providerable :metadata/column target-field-ids))
-          target-table-ids (into #{} (keep :table-id) target-fields)]
+    (let [fk-field-ids         (into #{} (map :fk-field-id) fk-field-infos)
+          fk-fields            (lib.metadata/bulk-metadata-or-throw metadata-providerable :metadata/column fk-field-ids)
+          id->fk-field         (m/index-by :id fk-fields)
+          fk-field-info->pk-id (into {}
+                                     (keep (fn [{:keys [fk-field-id], :as fk-field-info}]
+                                             (when-some [pk-id (or (stage-fk-target-field-id fk-field-info)
+                                                                   (:fk-target-field-id (id->fk-field fk-field-id)))]
+                                               [fk-field-info pk-id])))
+                                     fk-field-infos)
+          target-field-ids     (set (vals fk-field-info->pk-id))
+          target-fields        (when (seq target-field-ids)
+                                 (lib.metadata/bulk-metadata-or-throw metadata-providerable :metadata/column target-field-ids))
+          target-table-ids     (into #{} (keep :table-id) target-fields)]
       ;; this is for cache-warming purposes.
       (when (seq target-table-ids)
         (lib.metadata/bulk-metadata-or-throw metadata-providerable :metadata/table target-table-ids))
-      (for [{:keys [fk-field-id fk-field-name fk-join-alias]} fk-field-infos
+      (for [{:keys [fk-field-id fk-field-name fk-join-alias], :as fk-field-info} fk-field-infos
             :let                                              [fk-field (lib.metadata/field metadata-providerable fk-field-id)]
             :when                                             fk-field
-            :let                                              [{pk-id :fk-target-field-id} fk-field]
+            :let                                              [pk-id (fk-field-info->pk-id fk-field-info)]
             :when                                             pk-id]
         (let [{source-table-id :table-id}          (lib.metadata/field metadata-providerable pk-id)
               {table-name :name, :as source-table} (lib.metadata/table metadata-providerable source-table-id)
@@ -125,6 +133,7 @@
 (mu/defn- implicitly-joined-fields->joins :- [:sequential ::join]
   "Create implicit join maps for a set of `field-clauses-with-source-field`."
   [metadata-providerable           :- ::lib.schema.metadata/metadata-providerable
+   stage-fk-target-field-id        :- [:=> [:cat ::fk-field-info] [:maybe ::lib.schema.id/field]]
    field-clauses-with-source-field :- [:sequential :mbql.clause/field]]
   (let [fk-field-infos (->> field-clauses-with-source-field
                             (keep (fn [clause]
@@ -135,7 +144,7 @@
                             not-empty)
         joins          (into []
                              (distinct)
-                             (fk-field-infos->joins metadata-providerable fk-field-infos))
+                             (fk-field-infos->joins metadata-providerable stage-fk-target-field-id fk-field-infos))
         unique-name-fn (lib/non-truncating-unique-name-generator)]
     (mapv (fn [{join-alias :alias, :as join}]
             (let [deduplicated-alias (unique-name-fn join-alias)]
@@ -143,6 +152,21 @@
                 (not= join-alias deduplicated-alias)
                 (rename-join deduplicated-alias))))
           joins)))
+
+(mu/defn- stage-fk-target-field-id :- [:maybe ::lib.schema.id/field]
+  "FK target of the column of `fk-field-info` as resolved at the stage at `path`, where a model's metadata can set one
+  that its database Field lacks."
+  [query                               :- ::lib.schema/query
+   path                                :- ::lib.walk/path
+   {:keys [fk-field-id fk-join-alias]} :- ::fk-field-info]
+  (:fk-target-field-id
+   (lib.walk/apply-f-for-stage-at-path
+    (fn [query stage-number]
+      (lib/metadata query stage-number [:field
+                                        (m/assoc-some {:lib/uuid (str (random-uuid))} :join-alias fk-join-alias)
+                                        fk-field-id]))
+    query
+    path)))
 
 (mu/defn- visible-joins :- [:sequential ::lib.schema.join/join]
   "Set of all joins that are visible in the current level of the query or in a nested source query."
@@ -350,7 +374,9 @@
    path  :- ::lib.walk/path
    stage :- ::lib.schema/stage]
   (let [implicitly-joined-fields (implicitly-joined-fields stage)
-        new-joins                (implicitly-joined-fields->joins query implicitly-joined-fields)
+        new-joins                (implicitly-joined-fields->joins query
+                                                                  (partial stage-fk-target-field-id query path)
+                                                                  implicitly-joined-fields)
         required-joins           (remove #(already-has-join? query path stage %) new-joins)
         reused-join-aliases      (into #{} (map :alias) (set/difference (set new-joins) (set required-joins)))]
     (-> stage
