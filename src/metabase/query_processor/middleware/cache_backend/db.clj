@@ -70,7 +70,7 @@
         boundary))))
 
 (defenterprise-schema strategy->invalidated-at :- [:maybe [:fn {:error/message "a java.time value"}
-                                                            #(instance? java.time.temporal.Temporal %)]]
+                                                           #(instance? java.time.temporal.Temporal %)]]
   "Freshness boundary timestamp for `strategy`: cache entries with `updated_at` strictly older than this are stale and
   must be refreshed. Returns nil when nothing can be served from cache for this strategy (e.g. on OSS for a non-`:ttl`
   strategy). EE overrides this to also handle `:duration` and `:schedule`."
