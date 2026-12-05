@@ -1,4 +1,4 @@
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { t } from "ttag";
 import _ from "underscore";
 
@@ -100,6 +100,11 @@ const CollectionPermissionsModalBody = ({
     useListCollectionsTreeQuery(collectionsQuery);
   useListCollectionsQuery(namespace != null ? { namespace } : skipToken);
 
+  // state, not a ref, so that the table renders again once the element exists
+  const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(
+    null,
+  );
+
   const originalPermissionsState = useSelector(
     ({ admin }) => admin.permissions.originalCollectionPermissions,
   );
@@ -151,11 +156,12 @@ const CollectionPermissionsModalBody = ({
 
   return (
     <Modal opened size="lg" title={modalTitle} onClose={onClose}>
-      <div className={S.PermissionTableContainer}>
+      <div ref={setScrollElement} className={S.PermissionTableContainer}>
         {permissionEditor && (
           <PermissionsTable
             {...permissionEditor}
             onChange={handlePermissionChange}
+            scrollElement={scrollElement}
           />
         )}
       </div>
