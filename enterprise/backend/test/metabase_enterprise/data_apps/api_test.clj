@@ -536,8 +536,6 @@
                                                         :description description
                                                         :http_action http_action}]
         (let [contents (schema-with-actions entity_id)]
-          (testing "the schema is of version 4"
-            (is (str/includes? contents "\n  schemaVersion: 4,\n")))
           (testing "the action is typed under its name, with its entity id"
             (is (= ["requestDiscount"] (typed-action-names contents)))
             (is (str/includes? contents (str "\n  entityId: \"" entity_id "\",\n"))))

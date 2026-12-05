@@ -163,22 +163,20 @@
   (ex-info message {:status-code 403 :error-code "not-allowed"}))
 
 (defn- action-missing
-  "A 404 `action-missing` for the action with entity id `action-entity-id`, which an app lists, or a dev preview names,
-  but can't run, as it is archived, deleted, or not an HTTP action."
+  "A 404 `action-missing` for `action-entity-id`, which an app lists or a dev preview names, of no live HTTP action."
   [action-entity-id]
   (ex-info (tru "The action {0} no longer exists." action-entity-id) {:status-code 404 :error-code "action-missing"}))
 
 (defn- unknown-action
-  "A 404 `action-missing` for `action-entity-id`, an entity id that a dev preview names and no action has, which it may
-  never have had."
+  "A 404 `action-missing` for `action-entity-id`, which a dev preview names and no action may ever have had."
   [action-entity-id]
   (ex-info (tru "No HTTP action has the entity id {0}." action-entity-id)
            {:status-code 404 :error-code "action-missing"}))
 
 (defn- preview-runs-http-actions?
-  "Whether a dev preview's `request`, which names the action by `action-id`, may run HTTP actions: it names it by entity
-  id, the data-app scope middleware marked it, and an API key of a superuser authenticated it. A session takes
-  precedence over a key, so a request that carries both has no `:api-key-id`."
+  "Whether a dev preview's `request` may run the HTTP action `action-id`: an entity id, in a request the data-app scope
+  middleware marked that a superuser's API key authenticated. A session takes precedence over a key, so a request that
+  carries both has no `:api-key-id`."
   [request action-id]
   (boolean (and (string? action-id)
                 (:data-app-scoped? request)
@@ -186,16 +184,11 @@
                 (:is-superuser? request))))
 
 (defenterprise http-action-grant
-  "The grant under which a data app's `request`, which names the HTTP `action` by `action-id`, runs it, when the request
-  is confined to the data-app scope by the data-app scope middleware, its app is checked as [[request-data-app]] checks
-  it, and the action isn't archived:
-
-  - `{:http-grant :data-app :data-app app}`, when the app lists the action;
-  - `{:http-grant :dev-preview :data-app {:slug slug}}` for a dev preview that an admin's API key authenticated and that
-    names the action by entity id, with no list, as the app it previews needn't exist on the instance.
-
-  A request whose token scopes alone grant the data-app scope, an OAuth, agent or MCP token's, is no app's. Otherwise
-  throws a 403 `not-allowed`, or a 404 `action-missing` for an archived action that the request may run otherwise."
+  "The grant under which a data app's `request`, confined to the data-app scope by its middleware, runs the live HTTP
+  `action` it names by `action-id`: `{:http-grant :data-app :data-app app}` when the app, as [[request-data-app]] checks
+  it, lists the action, or `{:http-grant :dev-preview :data-app {:slug slug}}` when [[preview-runs-http-actions?]], as
+  the app a preview builds needn't exist. A request that token scopes alone confine, an OAuth, agent or MCP token's, is
+  no app's. Otherwise throws a 403 `not-allowed`, or a 404 `action-missing` for an action it may run but isn't live."
   :feature :data-apps
   [request action action-id]
   (let [app              (when (:data-app-scoped? request)
@@ -214,10 +207,9 @@
     {:http-grant (if (preview? app) :dev-preview :data-app) :data-app app}))
 
 (defenterprise-schema check-listed-action-live :- :nil
-  "Throws a 404 `action-missing` when `request`'s `data-app`, an app, lists the action with entity id `action-id` and no
-  live HTTP action has it: none, an archived one, or one of another type; or when `data-app` is a dev preview that may
-  run HTTP actions as [[http-action-grant]] says, which has no list, and no action has it. Does nothing for a numeric
-  `action-id`, or for any other dev preview."
+  "Throws a 404 `action-missing` when `request`'s `data-app` lists the action with entity id `action-id` and no live
+  HTTP action has it, or is a dev preview that [[preview-runs-http-actions?]] and no action has it, as a lookup by
+  entity id would only say it isn't found. Does nothing for a numeric `action-id`."
   :feature :data-apps
   [request   :- :map
    data-app  :- ::data-apps.schema/data-app-info

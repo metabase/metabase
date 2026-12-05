@@ -152,12 +152,10 @@
 
 (defn unarchived-http-action-clause
   "The condition of the unarchived HTTP actions on the columns of the Action table, or of `table`, a name or an alias of
-  it, when given."
-  ([]
-   (unarchived-http-action-clause nil))
-  ([table]
-   (let [column #(cond->> % table (u/qualified-key table))]
-     [:and [:in (column :type) actions.schema/http-type-names] [:= (column :archived) false]])))
+  it, when not nil."
+  [table]
+  (let [column #(cond->> % table (u/qualified-key table))]
+    [:and [:in (column :type) actions.schema/http-type-names] [:= (column :archived) false]]))
 
 (def ^:private unarchived-http-action-columns
   [:model/Action :id :entity_id :name :type :http_action :http_action_provider])
@@ -169,10 +167,10 @@
                                                   [:type      :keyword]]]
   "The id, entity id, name, type and definitions of each unarchived HTTP action, or of those that `entity-ids` name."
   ([]
-   (t2/select unarchived-http-action-columns {:where (unarchived-http-action-clause)}))
+   (t2/select unarchived-http-action-columns {:where (unarchived-http-action-clause nil)}))
   ([entity-ids :- [:sequential ms/NanoIdString]]
    (app-db/select-batched #(t2/select unarchived-http-action-columns
-                                      {:where [:and [:in :entity_id %] (unarchived-http-action-clause)]})
+                                      {:where [:and [:in :entity_id %] (unarchived-http-action-clause nil)]})
                           entity-ids)))
 
 (mu/defn insert-actions!

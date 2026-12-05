@@ -184,10 +184,9 @@
   app)
 
 (defn- check-allowed-actions-live
-  "Refuse an app whose allowed actions name one that it can't run, as none, an archived one or one of another type has
-  its entity id, with a 409 carrying `:error-code \"data-app-action-missing\"`, rather than let it open and fail later.
-  Superusers get the entity ids, also as `:missing-action-ids`; other users are told to ask an admin. Applied where
-  [[check-not-outdated]] is, and for the same reason superusers still read the metadata, which lists the ids."
+  "Refuse an app whose allowed actions name an action it can't run with a 409 `data-app-action-missing`, rather than let
+  it open and fail later. Superusers get the entity ids, also as `:missing-action-ids`; others are told to ask an
+  admin. Applied where [[check-not-outdated]] is: superusers still read the metadata, which lists the ids."
   [app]
   (when-let [missing (not-empty (:missing_actions (t2/hydrate app :missing_actions)))]
     (throw (if api/*is-superuser?*

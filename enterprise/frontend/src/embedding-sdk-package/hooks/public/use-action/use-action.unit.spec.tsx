@@ -11,50 +11,18 @@ import type { SdkActionId } from "embedding-sdk-bundle/types/action";
 import { defer } from "metabase/utils/promise";
 import { isUuid } from "metabase/utils/uuid";
 
+import { type ExecuteResponse, REQUEST_DISCOUNT } from "./tests/fixtures";
 import { useAction, useDataAppAction } from "./use-action";
 
 const TEST_ACTION_ID = 42;
 const EXECUTE_PATH = `path:/api/action/${TEST_ACTION_ID}/execute`;
 
-// The data app schema's entry for an HTTP action, as the schema generator writes it. Its types are checked in
-// `tests/type-contract.ts`.
-const REQUEST_DISCOUNT = {
-  type: "http-action",
-  entityId: "httpAction00000000012",
-  name: "requestDiscount",
-  parameters: {
-    deal_id: {
-      type: "integer",
-      jsType: "number",
-      required: true,
-    },
-    priority: {
-      type: "enum",
-      jsType: "string",
-      required: true,
-      values: ["low", "normal", "high"],
-    },
-  },
-  result: {
-    request_id: {
-      type: "string",
-      jsType: "string",
-    },
-    approved: {
-      type: "boolean",
-      jsType: "boolean",
-    },
-  },
-} as const;
-
 const HTTP_EXECUTE_PATH = `path:/api/action/${REQUEST_DISCOUNT.entityId}/execute`;
 const CALLER_REQUEST_ID = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed";
 
-type ExecuteResponse = { status: number; body: Record<string, unknown> };
-
 const SUCCESS: ExecuteResponse = {
   status: 200,
-  body: { request_id: "r-1", approved: true },
+  body: { status: "granted" },
 };
 
 const UPSTREAM_REJECTED: ExecuteResponse = {
@@ -174,7 +142,7 @@ describe("useAction", () => {
 
       await userEvent.click(screen.getByText("deal 1"));
       await waitFor(() =>
-        expect(screen.getByTestId("result")).toHaveTextContent('"r-1"'),
+        expect(screen.getByTestId("result")).toHaveTextContent('"granted"'),
       );
 
       const [requestId, ...retryIds] = getRequestIds();
@@ -195,7 +163,7 @@ describe("useAction", () => {
 
       await userEvent.click(screen.getByText("deal 1"));
       await waitFor(() =>
-        expect(screen.getByTestId("result")).toHaveTextContent('"r-1"'),
+        expect(screen.getByTestId("result")).toHaveTextContent('"granted"'),
       );
       await userEvent.click(screen.getByText("deal 1"));
       await waitFor(() => expect(getRequestIds()).toHaveLength(2));
@@ -276,19 +244,10 @@ const HttpActionTestComponent = () => {
 
   return (
     <div>
-      <button onClick={() => submit({ deal_id: 1, priority: "high" })}>
-        deal 1
-      </button>
-      <button onClick={() => submit({ deal_id: 2, priority: "high" })}>
-        deal 2
-      </button>
+      <button onClick={() => submit({ deal_id: 1 })}>deal 1</button>
+      <button onClick={() => submit({ deal_id: 2 })}>deal 2</button>
       <button
-        onClick={() =>
-          submit(
-            { deal_id: 1, priority: "high" },
-            { requestId: CALLER_REQUEST_ID },
-          )
-        }
+        onClick={() => submit({ deal_id: 1 }, { requestId: CALLER_REQUEST_ID })}
       >
         deal 1 with own id
       </button>

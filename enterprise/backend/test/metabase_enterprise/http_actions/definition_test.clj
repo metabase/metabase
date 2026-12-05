@@ -76,7 +76,7 @@
     (let [action (-> (template-action "github/create_issue" {:config github-config :bogus 1})
                      (update :type keyword))]
       (is (=? {:status-code 400 :error-code "not-configured" :message #".*bogus.*"}
-              (thrown #(http-actions.resolve/resolve-action action)))))))
+              (thrown #(http-actions.resolve/resolve-definition action)))))))
 
 (deftest unexpected-resolve-error-propagates-test
   (testing "an error that isn't a refusal of the definition doesn't make the action valid: it propagates"
