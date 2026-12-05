@@ -1,4 +1,4 @@
-(ns metabase.oauth-server.db
+(ns ^{:instrument/args true} metabase.oauth-server.db
   "Application database queries for the OAuth server module. Every function here is a direct Toucan 2 call with no
   additional logic, so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require

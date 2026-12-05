@@ -1,4 +1,4 @@
-(ns metabase.driver.bigquery-cloud-sdk.db
+(ns ^{:instrument/args true} metabase.driver.bigquery-cloud-sdk.db
   "Application database queries for the bigquery-cloud-sdk driver. Every function here is a direct Toucan 2 call with
   no additional logic, so the rest of the driver never talks to `toucan2.core` itself."
   (:require

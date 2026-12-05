@@ -1,4 +1,4 @@
-(ns metabase.dynamic-goals.db
+(ns ^{:instrument/args true} metabase.dynamic-goals.db
   "App-DB reads of the dynamic-goals module."
   (:require
    [metabase.app-db.core :as mdb]

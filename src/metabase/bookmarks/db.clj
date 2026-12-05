@@ -1,4 +1,4 @@
-(ns metabase.bookmarks.db
+(ns ^{:instrument/args true} metabase.bookmarks.db
   "Application database queries for the bookmarks module, plus a thin (model, id, user-id) dispatch tier over them,
   so no other namespace in the module runs a query itself (model definitions still use `toucan2.core`)."
   (:require

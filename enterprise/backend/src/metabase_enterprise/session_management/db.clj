@@ -1,4 +1,4 @@
-(ns metabase-enterprise.session-management.db
+(ns ^{:instrument/args true} metabase-enterprise.session-management.db
   "Application database queries for session management, so that no other namespace in the module runs a query itself.
   The HoneySQL they are assembled from lives in [[metabase-enterprise.session-management.query]]."
   (:require
