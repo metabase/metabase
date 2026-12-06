@@ -1,0 +1,113 @@
+import type { ReactNode, Ref } from "react";
+
+import type { IconName } from "metabase-types/api";
+
+import type { FilterStages, FilterTree } from "./model/tree";
+
+export type { FilterStages, FilterTree };
+
+export type FilterColumn = {
+  value: unknown;
+  label: string;
+  icon: IconName;
+};
+
+export type ValueKind = "none" | "single" | "range" | "multi";
+
+export type FilterOperator = {
+  operator: string;
+  displayName: string;
+  symbol?: string;
+  valueKind: ValueKind;
+};
+
+export type FilterOperatorGroup = readonly FilterOperator[];
+
+export type FilterParts = {
+  column: FilterColumn;
+  operator: FilterOperator;
+  values: readonly unknown[];
+};
+
+type PartsPillContent = { type: "parts"; parts: FilterParts };
+type OpaquePillContent = {
+  type: "opaque";
+  displayName: string;
+  icon: IconName;
+  editor?: string;
+};
+type ExpressionPillContent = {
+  type: "expression";
+  expression: string;
+  editor?: string;
+};
+
+export type PillContent =
+  | PartsPillContent
+  | OpaquePillContent
+  | ExpressionPillContent;
+
+export type ColumnItem<F> =
+  | { type: "column"; column: FilterColumn; targetStage?: number }
+  | { type: "filter"; filter: F; label: string; icon: IconName }
+  | {
+      type: "externalEditor";
+      editor: string;
+      label: string;
+      icon: IconName;
+      targetStage?: number;
+    };
+
+export type ColumnSection<F> = {
+  label?: string;
+  items: readonly ColumnItem<F>[];
+};
+
+export type ColumnGroup<F> = {
+  header?: { label: string; icon: IconName };
+  sections: readonly ColumnSection<F>[];
+};
+
+export type ExternalEditorProps<F> = {
+  editor: string;
+  filter?: F;
+  onChange: (filter: F) => void;
+  onClose: () => void;
+};
+
+export type FilterBarStageAdapter<F> = {
+  columnGroups: () => readonly ColumnGroup<F>[];
+  operators: (column: FilterColumn) => readonly FilterOperatorGroup[];
+  toFilter: (parts: FilterParts) => F | null;
+  toPill: (filter: F) => PillContent;
+  formatValues: (parts: FilterParts) => string;
+  renderExternalEditor?: (props: ExternalEditorProps<F>) => ReactNode;
+};
+
+export type FilterBarAdapter<F> = {
+  stage: (index: number) => FilterBarStageAdapter<F>;
+};
+
+export type FilterBarHandle<F> = {
+  setValue: (stages: FilterStages<F>) => void;
+};
+
+export type FilterBarProps<F> = {
+  defaultValue?: FilterStages<F>;
+  onChange: (stages: FilterStages<F>) => void;
+  adapter: FilterBarAdapter<F>;
+  autoFocus?: boolean;
+  ref?: Ref<FilterBarHandle<F>>;
+};
+
+export const isPartsPillContent = (
+  content: PillContent,
+): content is PartsPillContent => content.type === "parts";
+
+export const isOpaquePillContent = (
+  content: PillContent,
+): content is OpaquePillContent => content.type === "opaque";
+
+export const isExpressionPillContent = (
+  content: PillContent,
+): content is ExpressionPillContent => content.type === "expression";

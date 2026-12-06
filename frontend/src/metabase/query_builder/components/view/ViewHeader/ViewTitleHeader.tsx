@@ -21,10 +21,12 @@ import ViewTitleHeaderS from "./ViewTitleHeader.module.css";
 import {
   AdHocQuestionLeftSide,
   QueryBuilderBackButton,
+  QuestionFilterBarHeader,
   QuestionFiltersHeader,
   SavedQuestionLeftSide,
   ViewTitleHeaderRightSide,
 } from "./components";
+import { useIsQueryFilterBarEnabled } from "./use-is-query-filter-bar-enabled";
 
 interface ViewTitleHeaderProps {
   question: Question;
@@ -116,6 +118,7 @@ export function ViewTitleHeader({
     { turnOn: expandFilters, turnOff: collapseFilters },
   ] = useToggle(!question?.isSaved());
 
+  const isFilterBarEnabled = useIsQueryFilterBarEnabled();
   const previousQuestion = usePrevious(question);
 
   const query = question.query();
@@ -211,19 +214,25 @@ export function ViewTitleHeader({
           onCollapseFilters={collapseFilters}
         />
       </ViewSection>
-
       <Box className={ViewTitleHeaderS.FormulaBarAndFilters}>
         {!isFormulaBarOpen &&
           QuestionFiltersHeader.shouldRender({
             question,
             queryBuilderMode,
-          }) && (
+          }) &&
+          (isFilterBarEnabled ? (
+            <QuestionFilterBarHeader
+              expanded={areFiltersExpanded}
+              question={question}
+              updateQuestion={updateQuestion}
+            />
+          ) : (
             <QuestionFiltersHeader
               expanded={areFiltersExpanded}
               question={question}
               updateQuestion={updateQuestion}
             />
-          )}
+          ))}
         <FormulaBarSlotTarget className={ViewTitleHeaderS.FormulaBarSlot} />
       </Box>
     </>
