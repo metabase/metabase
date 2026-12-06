@@ -2,8 +2,7 @@ import { useFormikContext } from "formik";
 import { type ReactNode, useMemo } from "react";
 import { t } from "ttag";
 
-import { ListEmptyState } from "metabase/common/components/ListEmptyState";
-import { Card, Group, Stack, Text } from "metabase/ui";
+import { Group, Stack, Text } from "metabase/ui";
 import type { ActionTestResult } from "metabase-types/api";
 
 import type {
@@ -158,13 +157,7 @@ function ResultRowList({ testResponse, isTestRunStale }: ResultRowListProps) {
   return (
     <FormRowList<ResultRow>
       name={RESULT_KEY}
-      empty={
-        <Card p={0} shadow="none" withBorder>
-          <ListEmptyState
-            label={t`No result fields. The app gets an empty result.`}
-          />
-        </Card>
-      }
+      emptyMessage={t`No result fields. The app gets an empty result.`}
       header={
         <Group gap="sm" wrap="nowrap" pr={readOnly ? 0 : "2rem"}>
           <Text flex={1} fw="bold">{t`Name`}</Text>

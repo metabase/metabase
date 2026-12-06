@@ -220,6 +220,27 @@ describe("HttpResponseEditor cache", () => {
   });
 });
 
+describe("HttpResponseEditor result fields", () => {
+  it("says in plain text that the app gets an empty result until a field is added, which brings the column names", async () => {
+    setup({ definition: { ...LOOKUP_DEAL, response: {} } });
+    const result = screen.getByRole("region", { name: "Result" });
+    const emptyMessage = "No result fields. The app gets an empty result.";
+
+    expect(within(result).getByText(emptyMessage)).toBeInTheDocument();
+    expect(
+      within(result).queryByRole("img", { name: "Empty dashboard" }),
+    ).not.toBeInTheDocument();
+    expect(within(result).queryByText("Path")).not.toBeInTheDocument();
+
+    await userEvent.click(
+      within(result).getByRole("button", { name: /Add field/ }),
+    );
+
+    expect(within(result).queryByText(emptyMessage)).not.toBeInTheDocument();
+    expect(within(result).getByText("Path")).toBeInTheDocument();
+  });
+});
+
 describe("HttpResponseEditor result path picker", () => {
   it("shows only the first 10 items of a list", async () => {
     setup({

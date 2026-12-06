@@ -12,6 +12,7 @@
    [metabase.analytics.snowplow-test :as snowplow-test]
    [metabase.request.core :as request]
    [metabase.test :as mt]
+   [metabase.users.core :as users]
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
@@ -95,26 +96,51 @@
 
 (deftest identity-header-test
   (testing "an action that signs the user's identity sends it, signed for the rendered request"
-    (do-with-http-action!
-     (assoc-in (request-discount) [:http_action :request :sign_identity] true) approved
-     (fn [action requests]
-       (let [signed (atom nil)]
-         (mt/with-dynamic-fn-redefs [http-request/sign-identity (fn [identity-request]
-                                                                  (reset! signed identity-request)
-                                                                  {:token "signed-token" :claims {}})]
-           (is (= approved-result (execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant))))
-         (let [sent (last @requests)]
-           (is (= "signed-token" (get-in sent [:headers "x-metabase-identity"])))
-           (is (mr/validate ::http-request.schema/identity-request @signed))
-           (is (=? {:user       {:id (mt/user->id :rasta) :email "rasta@metabase.com" :first_name "Rasta"}
-                    :method     :post
-                    :url        #".*/api/v2/deals/5/discounts"
-                    :app        "crm"
-                    :action     (:entity_id action)
-                    :request-id (get-in sent [:headers "x-idempotency-key"])}
-                   @signed))
-           (testing "with the names of the user's groups"
-             (is (some #{"All Users"} (get-in @signed [:user :groups]))))))))))
+    (mt/with-temp [:model/Tenant {tenant-id :id} {:name "Acme" :slug "acme"}]
+      (mt/with-temp-vals-in-db :model/User (mt/user->id :rasta) {:tenant_id tenant-id}
+        (do-with-http-action!
+         (assoc-in (request-discount) [:http_action :request :sign_identity] true) approved
+         (fn [action requests]
+           (let [signed (atom nil)]
+             (mt/with-dynamic-fn-redefs [http-request/sign-identity (fn [identity-request]
+                                                                      (reset! signed identity-request)
+                                                                      {:token "signed-token" :claims {}})]
+               (is (= approved-result (execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant))))
+             (let [sent (last @requests)]
+               (is (= "signed-token" (get-in sent [:headers "x-metabase-identity"])))
+               (is (mr/validate ::http-request.schema/identity-request @signed))
+               (is (=? {:user       {:id         (mt/user->id :rasta)
+                                     :email      "rasta@metabase.com"
+                                     :first_name "Rasta"
+                                     :tenant_id  tenant-id}
+                        :method     :post
+                        :url        #".*/api/v2/deals/5/discounts"
+                        :app        "crm"
+                        :action     (:entity_id action)
+                        :request-id (get-in sent [:headers "x-idempotency-key"])}
+                       @signed))
+               (testing "with the names of the user's groups"
+                 (is (some #{"All Users"} (get-in @signed [:user :groups]))))))))))))
+
+(deftest groups-read-only-when-sent-test
+  (testing "a call reads the user's groups only when its request names `{{user.groups}}` or sends their identity"
+    (let [reads (atom 0)]
+      (mt/with-dynamic-fn-redefs [users/user-group-names (fn [_user-id]
+                                                           (swap! reads inc)
+                                                           ["All Users" "Sales"])]
+        (testing "neither"
+          (do-with-http-action!
+           (request-discount) approved
+           (fn [action _requests]
+             (execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant)
+             (is (zero? @reads)))))
+        (testing "a header that names them"
+          (do-with-http-action!
+           (assoc-in (request-discount) [:http_action :request :headers :X-Groups] "{{user.groups}}") approved
+           (fn [action requests]
+             (execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant)
+             (is (= 1 @reads))
+             (is (= "All Users,Sales" (get-in (last @requests) [:headers "x-groups"]))))))))))
 
 (deftest ^:parallel request-id-test
   (let [client (str (random-uuid))]

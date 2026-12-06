@@ -4,7 +4,6 @@
   (:require
    [buddy.core.codecs :as codecs]
    [metabase-enterprise.http-actions.cache :as http-cache]
-   [metabase-enterprise.http-actions.db :as http-actions.db]
    [metabase-enterprise.http-actions.limits :as limits]
    [metabase-enterprise.http-actions.parameter :as parameter]
    [metabase-enterprise.http-actions.resolve :as resolve]
@@ -14,6 +13,7 @@
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.premium-features.core :refer [defenterprise]]
+   [metabase.users.core :as users]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.malli :as mu]
@@ -56,14 +56,16 @@
   (not= :admin-test http-grant))
 
 (defn- current-user
-  "The current user as an identity request names them: `groups` are the names of their groups."
-  []
-  (let [{:keys [id email first_name last_name]} @api/*current-user*]
-    {:id         id
-     :email      email
-     :first_name first_name
-     :last_name  last_name
-     :groups     (http-actions.db/user-group-names id)}))
+  "The current user as an identity request names them, with `groups`, the names of their groups, only when `groups?`.
+  `tenant_id` comes from the user read from the app DB for this request, never from the caller."
+  [groups?]
+  (let [{:keys [id email first_name last_name tenant_id]} @api/*current-user*]
+    (cond-> {:id         id
+             :email      email
+             :first_name first_name
+             :last_name  last_name
+             :tenant_id  tenant_id}
+      groups? (assoc :groups (users/user-group-names id)))))
 
 (defn- call!
   "Run the call of the HTTP `action` that the map describes: `{:result}`, or with `ttl`, what [[http-cache/fetch!]]
@@ -133,9 +135,9 @@
           {:keys [parameters request]}      definition
           _          (check-cacheable definition opts)
           values     (parameter/request-values parameters request-parameters (http-request/path-parameter-names request))
-          user       (current-user)
-          id         (request-id (:id user) (when (= :data-app http-grant) client-request-id))
           names      (http-request/template-names request)
+          user       (current-user (or (contains? (:user names) "groups") (:sign_identity request)))
+          id         (request-id (:id user) (when (= :data-app http-grant) client-request-id))
           secrets    (http-request/secret-values (:secrets names))
           ;; the admin test shows the raw response, which no stored result keeps
           ttl        (when (metered? opts) (get-in definition [:response :cache :ttl_seconds]))

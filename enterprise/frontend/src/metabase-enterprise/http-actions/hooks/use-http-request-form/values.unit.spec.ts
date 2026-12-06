@@ -202,7 +202,7 @@ describe("toFormValues and buildDefinition", () => {
   );
 
   it("leaves out a cache whose seconds are cleared", () => {
-    const values = withResponse(toFormValues("", AUTH_TEST), {
+    const values = withPart(toFormValues("", AUTH_TEST), "response", {
       failure_when: undefined,
       cache: {},
     });

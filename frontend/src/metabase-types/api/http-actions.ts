@@ -21,14 +21,17 @@ export type HttpActionBody =
   | { type: "graphql"; query: string; variables?: Record<string, unknown> }
   | { type: "none" };
 
-export type HttpActionRequestTemplate = {
+type HttpActionRunSettings = {
+  timeout_ms?: number;
+  sign_identity?: boolean;
+};
+
+export type HttpActionRequestTemplate = HttpActionRunSettings & {
   method: HttpRequestMethod;
   url: string;
   headers?: Record<string, string>;
   query?: Record<string, string>;
   body?: HttpActionBody;
-  timeout_ms?: number;
-  sign_identity?: boolean;
 };
 
 type HttpActionParameterBase = {
@@ -103,11 +106,10 @@ export type HttpActionDefinition = {
   response?: HttpActionResponse;
 };
 
-export type HttpActionProviderParameter = {
-  name?: string;
-  description?: string | null;
-  required?: boolean;
-  hidden?: boolean;
+export type HttpActionProviderParameter = Omit<
+  HttpActionParameterBase,
+  "slug"
+> & {
   default?: string | number | boolean;
   min?: number;
   max?: number;
@@ -117,15 +119,13 @@ export type HttpActionProviderParameter = {
 
 export type HttpActionProviderConfigValue = string | number | boolean;
 
-export type HttpActionProviderDefinition = {
+export type HttpActionProviderDefinition = HttpActionRunSettings & {
   /** `provider/template` */
   template: string;
   config?: Record<string, HttpActionProviderConfigValue>;
   secrets?: Record<string, string>;
   env?: Record<string, string>;
   parameters?: Record<string, HttpActionProviderParameter>;
-  timeout_ms?: number;
-  sign_identity?: boolean;
   /** How the action narrows its template's cache: `false` keeps no result, and a TTL lowers the template's. */
   cache?: false | HttpActionCache;
 };
@@ -347,16 +347,14 @@ export type ActionProviderEnvSlot = {
   default?: string;
 };
 
-export type ActionProviderTemplate = {
+export type ActionProviderTemplate = HttpActionRunSettings & {
   id: string;
   name: string;
   description: string;
   config?: (HttpActionScalarParameter & { name: string })[];
   parameters?: HttpActionParameter[];
-  request: Omit<HttpActionRequestTemplate, "timeout_ms" | "sign_identity">;
+  request: Omit<HttpActionRequestTemplate, keyof HttpActionRunSettings>;
   response: HttpActionResponse;
-  timeout_ms?: number;
-  sign_identity?: boolean;
 };
 
 export type ActionProvider = {
