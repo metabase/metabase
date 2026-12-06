@@ -224,6 +224,16 @@
   [{card-id :id}]
   (not (non-admin-affects-sandboxing? :card card-id)))
 
+(defenterprise sandbox-protected-cards
+  "The Cards of `cards` that the current user may not delete: for a non-admin, those in the sandbox dependency set,
+  which is computed once for all of them."
+  :feature :sandboxes
+  [cards]
+  (if (and (seq cards) api/*current-user-id* (not api/*is-superuser?*))
+    (let [protected (get (sandbox-dependency-set) :card)]
+      (filterv (comp protected :id) cards))
+    []))
+
 (defenterprise sandboxes-allow-snippet-update?
   "Whether sandboxing lets the current user apply `changes` to a snippet: only an admin may change the `:content`,
   `:name` or `:archived` of one in the sandbox dependency set."

@@ -706,9 +706,17 @@
            (publish-update! id->stored rows (keys id->stored) opts)))))
    nil))
 
+(mu/defn questions-of-dashboards
+  "The `:id` and `:name` of the Cards saved in the Dashboards with `dashboard-ids`."
+  [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
+  (dashboards.db/questions-of-dashboards dashboard-ids))
+
 (defn- delete-dashboard-dependents!
-  "Delete the rows that depend on the Dashboards with `dashboard-ids`, one batch of a call."
+  "Delete the rows that depend on the Dashboards with `dashboard-ids`, one batch of a call. The Cards saved in them go
+  through [[card/delete-cards!]], which a cascade of the foreign key would skip, so that their revisions, parameter
+  cards and alerts are deleted too."
   [dashboard-ids]
+  (card/delete-cards! (mapv :id (dashboards.db/questions-of-dashboards dashboard-ids)) {:writer :cascade})
   (parameter-card/delete-parameter-cards-for-objects! "dashboard" dashboard-ids [])
   (revision/delete-revisions-for-entities! "Dashboard" dashboard-ids)
   (cache-config/delete-cache-configs! (cache-config/cache-config-ids-for-targets "dashboard" dashboard-ids))
@@ -721,8 +729,8 @@
   (run! delete-dashboard-dependents! (map vec (partition-all app-db/delete-partition-size (map :id dashboards)))))
 
 (mu/defn delete-dashboards! :- :nil
-  "Delete the Dashboards with `dashboard-ids` along with their ParameterCards, Revisions, cache configs and Pulses,
-  which go through their model so that the triggers of their subscriptions are removed too, in one transaction,
+  "Delete the Dashboards with `dashboard-ids` along with their Cards, ParameterCards, Revisions, cache configs and
+  Pulses, which go through their model so that the triggers of their subscriptions are removed too, in one transaction,
   publishing their delete event right before the first statement."
   ([dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
    (delete-dashboards! dashboard-ids nil))
