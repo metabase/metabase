@@ -122,9 +122,10 @@
           (try (when-not (.getAutoCommit conn)
                  (.rollback conn))
                (catch Throwable _))
-          (if (and (not allow?) (not retry?) (not is-open))
-            (sql-jdbc.sync.interface/have-select-privilege? driver conn table-schema table-name :retry? true)
-            allow?))))))
+          (cond
+            (or allow? is-open) allow?
+            retry?              (throw e)
+            :else               (sql-jdbc.sync.interface/have-select-privilege? driver conn table-schema table-name :retry? true)))))))
 
 (defn- jdbc-get-tables
   [driver ^DatabaseMetaData metadata catalog schema-pattern tablename-pattern types]

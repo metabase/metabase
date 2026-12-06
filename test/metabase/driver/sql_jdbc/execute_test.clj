@@ -98,7 +98,8 @@
     (mt/test-drivers (disj (descendants driver/hierarchy :sql-jdbc)
                            ;; too tricky to stub the connection
                            :presto-jdbc :databricks :starburst :clickhouse)
-      (let [connection-option-calls (volatile! [])
+      (let [test-db-id              (mt/id)
+            connection-option-calls (volatile! [])
             is-default-options
             (identical? (get-method sql-jdbc.execute/do-with-connection-with-options :sql-jdbc)
                         (get-method sql-jdbc.execute/do-with-connection-with-options driver/*driver*))
@@ -142,7 +143,7 @@
                                           (vswap! connection-option-calls conj [:recursive-connection-check ret])
                                           ret)))]
           (driver/do-with-resilient-connection
-           driver/*driver* (mt/id)
+           driver/*driver* test-db-id
            (fn [driver _db]
              (let [result (sql-jdbc.execute/try-ensure-open-conn! driver closed-conn)]
                ;; Should return the new connection
