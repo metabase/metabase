@@ -12,6 +12,7 @@ import {
   HttpActionTestPanel,
   type HttpActionTestState,
   type HttpActionTestTarget,
+  getDraftTestTarget,
   isTestRequestChanged,
 } from "../../components/HttpActionTestPanel";
 import { HttpParametersEditor } from "../../components/HttpParametersEditor";
@@ -63,9 +64,11 @@ function HttpRequestActionForm({
     values: {},
   });
   // the draft as the test endpoint runs it, so a new action and unsaved changes can be tested too
+  const actionId = action?.id;
   const testTarget = useMemo<HttpActionTestTarget | undefined>(
-    () => (draft !== undefined ? { action: draft } : undefined),
-    [draft],
+    () =>
+      draft !== undefined ? getDraftTestTarget(draft, actionId) : undefined,
+    [draft, actionId],
   );
   const definition =
     draft?.type === "http_action" ? draft.http_action : undefined;

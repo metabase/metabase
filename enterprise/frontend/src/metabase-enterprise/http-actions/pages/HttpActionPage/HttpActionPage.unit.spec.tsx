@@ -1033,7 +1033,7 @@ describe("HttpActionPage", () => {
       ).toEqual(["Definition", "Parameters", "Response", "Test", "Used by"]);
     });
 
-    it("sends the draft, unsaved edits included, to the test endpoint", async () => {
+    it("sends the draft, unsaved edits included, as a draft of the saved action to the test endpoint", async () => {
       setupTestActionEndpoint(TEST_RUN);
       setup();
       const url = "https://crm.acme.com/v2/deals/{{params.deal_id}}";
@@ -1044,6 +1044,7 @@ describe("HttpActionPage", () => {
 
       await waitFor(() =>
         expect(getLastTestBody()).toEqual({
+          action_id: REQUEST_DISCOUNT.id,
           action: {
             type: "http_action",
             http_action: {
@@ -1055,6 +1056,24 @@ describe("HttpActionPage", () => {
         }),
       );
       expect(fetchMock.callHistory.calls("action-test")).toHaveLength(1);
+    });
+
+    it("names the saved action in a test of it without unsaved changes", async () => {
+      setupTestActionEndpoint(TEST_RUN);
+      setup({ initialRoute: "/data-studio/http-actions/1/test" });
+
+      await sendTest();
+      await waitFor(() =>
+        expect(fetchMock.callHistory.calls("action-test")).toHaveLength(1),
+      );
+
+      expect(
+        screen.queryByRole("button", { name: "Save" }),
+      ).not.toBeInTheDocument();
+      expect(getLastTestBody()).toMatchObject({
+        action_id: REQUEST_DISCOUNT.id,
+        action: { type: "http_action" },
+      });
     });
 
     it("sends a new action that has no name yet", async () => {

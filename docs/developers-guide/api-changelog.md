@@ -39,42 +39,46 @@ summary: Breaking changes to the Metabase API, listed by release.
     SSO or the identity origins aren't set up, or `broken` when its template is unknown or doesn't resolve, or its definition was stored unchecked, by an
     import without the data apps feature, and doesn't pass the checks. `reasons` say what is missing or wrong.
   - `POST /api/action/:id/execute` runs an HTTP action only for a data app that lists it in its `allowed_actions`,
-    called by a user who can open the app, and answers `403` with the `error-code` `not-allowed` otherwise. Success is
-    a `200` whose body holds only the result fields the action declares. An error's body is
+    called by a user who can open the app, or for a data app's dev preview that a superuser's API key authenticates
+    and that names the action by its entity id, with no list. It answers `403` with the `error-code` `not-allowed`
+    otherwise. Success is a `200` whose body holds only the result fields the action declares. An error's body is
     `{message, error-code, upstream-status?, errors?}`. The codes are `action-missing` (`404`) for an action the app
-    lists that is archived or no longer exists, `invalid-parameters` (`400`, with `errors` by parameter),
-    `not-configured` and `host-not-allowed` (`400`),
+    lists, or the dev preview names, that is archived, no longer exists or has no HTTP type,
+    `invalid-parameters` (`400`, with `errors` by parameter), `not-configured` and `host-not-allowed` (`400`),
     `upstream-rejected` (`400`), `upstream-unavailable`, `upstream-response-too-large` and
     `upstream-invalid-response` (`502`), `upstream-timeout` (`504`), and `too-many-requests` (`429`, with
     `Retry-After`) for a user who runs HTTP actions more than 60 times a minute.
   - `POST /api/action/execute` answers an ad-hoc HTTP action with `400` and the `error-code` `invalid-parameters`, and
     `POST /api/action/:id/public_link` answers an HTTP action with `400`.
-  - The new `POST /api/ee/http-action/test` runs an HTTP action for a superuser: the saved one with `action_id`, or a
-    draft, `action: {type, http_action}` or `action: {type, http_action_provider}`, with `parameters`. A draft is
-    checked as a save would check it, but for its name, and is not saved. The answer is a `200` with `request: {method,
-    url, headers, body}`, the request as sent, `response: {status, headers, body, truncated}`, the raw response when
-    one arrived, and either `result`, the declared result fields, or `error: {message, error-code}` when the request
-    failed. When a success status failed because a condition of the response's `failure_when` matched its body,
-    `error` also has `failure-condition: {index, path}`, the condition's index in `failure_when` and its `path`; the
-    execute endpoint's error never names it. The values of the secrets that the request uses, and of the
-    `X-Metabase-Identity` header, are `***` everywhere in it. What stops the request from being built, such as invalid
-    parameters or a secret that isn't set, is answered as an error of the endpoint. A data app can't call it: it
-    answers `403`.
+  - The new `POST /api/ee/http-action/test` runs an HTTP action for a superuser, with `parameters`: the saved one with
+    `action_id`, a draft, `action: {type, http_action}` or `action: {type, http_action_provider}`, or both, a draft of
+    the saved action. A draft of a saved action runs as that action, so its audit row and `{{action.entity_id}}` name
+    it. A draft is checked as a save would check it, but for its name, and is not saved. The answer is a `200` with
+    `request: {method, url, headers, body}`, the request as sent, `response: {status, headers, body, truncated}`, the
+    raw response when one arrived, and either `result`, the declared result fields, or
+    `error: {message, error-code}` when the request failed. When a success status failed because a condition of the
+    response's `failure_when` matched its body, `error` also has `failure-condition: {index, path}`, the condition's
+    index in `failure_when` and its `path`; the execute endpoint's error never names it. The values of the secrets that
+    the request uses, and of the `X-Metabase-Identity` header, are `***` everywhere in it. What stops the request from
+    being built, such as invalid parameters or a secret that isn't set, is answered as an error of the endpoint. A
+    data app can't call it: it answers `403`.
   - The new `GET /api/ee/http-action/template` lists, for superusers only, the providers of the templates that an
     action of type `http_action_provider` names as `provider/template`, such as `slack/post_message`. Each provider
-    has `id`,
-    `name`, `icon`, `secrets`, its secret slots `{slot, name, description, allowed_hosts}`, `env`, its env slots
-    `{slot, name, description, default?}`, whose `default` is the API root used when the instance hasn't set the
+    has `id`, `name`, `icon`, `secrets`, its secret slots `{slot, name, description, allowed_hosts}`, `env`, its env
+    slots `{slot, name, description, default?}`, whose `default` is the API root used when the instance hasn't set the
     value, and `templates`. Each template has `id`, `name`, `description`, `config` and `parameters`, typed parameters
     as in an `http_action`, `request` and `response`, as in an `http_action` but with the request's `timeout_ms` and
     `sign_identity` on the template itself, where they are optional. A data app can't call it: it answers `403`.
     Without the data apps feature it answers `402`, for a non-superuser too.
-  - The new `POST /api/ee/http-action/resolve` takes `action: {type, http_action_provider}`, a saved template
-    action's map or a draft, and answers, for superusers only, `http_action`, the definition the template resolves to,
-    which an action of type `http_action` may have as it is, and `env_defaults`, the defaults of the provider's env
-    slots that it relies on, by env name after the action's bindings. A draft that a save would refuse, including an
-    unknown template, is a `400` with `errors` by the key of their path. A data app can't call it: it answers
-    `403`. Without the data apps feature it answers `402`, for a non-superuser too.
+  - The new `POST /api/ee/http-action/resolve` takes `action`, a draft or a saved action's map, as
+    `{type, http_action}` or `{type, http_action_provider}`, and checks it as a save would, but for its name. It
+    answers, for superusers only, `{http_action, env_defaults}`. `http_action` is the definition the action runs as:
+    an `http_action`'s own, or the one a template action's template resolves to, which an action of type
+    `http_action` may save as it is. `env_defaults` maps each env name that the definition reads, after the action's
+    bindings, to its provider slot's default, which applies while the instance hasn't set it; it is empty for an
+    `http_action`. An action that a save would refuse, including one with an unknown template, is a `400` whose
+    `errors` map the path of each wrong part to what is wrong. A data app can't call it: it answers `403`. Without
+    the data apps feature it answers `402`, for a non-superuser too.
   - A dashcard can't hold an HTTP action: `PUT /api/dashboard/:id` answers a dashcard with the `action_id` of one with
     `400`, and a serialization import refuses it. The dashcards of `GET /api/dashboard/:id` have no `action` for one.
   - The new `/api/ee/http-request/secret` and `/api/ee/http-request/env` endpoints manage, for superusers only, the
@@ -82,18 +86,24 @@ summary: Breaking changes to the Metabase API, listed by release.
     `PUT /:id` changes one and `DELETE /:id` deletes one. A secret's `value` is never returned. Its `allowed_hosts`, origins
     such as `https://api.example.com`, are where it may be sent, and a `PUT` that changes them needs the `value`
     again. Each item has `set: true` and `used_by`, the actions that name it, and a list ends with
-    `{name, set: false, used_by}` for each name that actions use and no item has.
-  - The data apps of `GET /api/ee/apps` and `GET /api/ee/apps/:slug` have `allowed_actions` for superusers: the entity
-    ids of the HTTP actions the app may call, sorted. The new `PUT /api/ee/apps/:slug/allowed-actions` takes
-    `{entity_ids}` and replaces the list, for superusers only, and answers with the app. An id the list doesn't hold
-    yet must name an HTTP action that isn't archived, or the answer is `400`; ids it already holds are kept as they
-    are. Under read-only remote sync, and for a data app, it answers `403`.
+    `{name, set: false, used_by}` for each name that actions use and no item has. A `used_by` item of an env value
+    has `default` when the action's template gives one: the value the action falls back to while the env value isn't
+    set.
+  - The data apps of `GET /api/ee/apps`, `GET /api/ee/apps/:slug` and `PUT /api/ee/apps/:slug` have
+    `allowed_actions` for superusers: the entity ids of the HTTP actions the app may call, sorted. The new
+    `PUT /api/ee/apps/:slug/allowed-actions` takes `{entity_ids}` and replaces the list, for superusers only, and
+    answers with the app. An id the list doesn't hold yet must name an HTTP action that isn't archived, or the answer
+    is `400`; ids it already holds are kept as they are. It answers `403` under read-only remote sync and to a
+    request from a data app.
+  - `GET /api/ee/apps/generate/schema` takes `action-ids`, the entity ids of the HTTP actions to type, and answers
+    `schemaVersion: 4`, with `httpActions`: each action's `entityId`, `name`, `parameters` and `result`. An id that
+    names no HTTP action that isn't archived is skipped.
   - A data app whose `allowed_actions` names an action that doesn't exist, is archived, or isn't an HTTP action no
     longer opens. `GET /api/ee/apps/:slug` answers other users with `409` and the `error-code`
     `data-app-action-missing`, and `GET /api/ee/apps/:slug/bundle` answers everyone that way, also for a matching
     `If-None-Match`; for superusers its body also has `missing-action-ids`. Superusers still read the app: the data
-    apps of `GET /api/ee/apps` and `GET /api/ee/apps/:slug` have `missing_actions` for them, those of the entity ids
-    in `allowed_actions` that name no live HTTP action, sorted.
+    apps of `GET /api/ee/apps`, `GET /api/ee/apps/:slug` and `PUT /api/ee/apps/:slug` have `missing_actions` for
+    them, those of the entity ids in `allowed_actions` that name no live HTTP action, sorted.
 
 ## Metabase 0.66.0
 
