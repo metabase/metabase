@@ -451,7 +451,14 @@ describe("DataPickerModal", () => {
         getCollectionItems(cards, collection);
       await setup({
         currentUser: NORMAL_USER,
-        collections: [ROOT, FIRST_COLLECTION, NORMAL_PERSONAL_COLLECTION],
+        collections: [
+          ROOT,
+          FIRST_COLLECTION,
+          {
+            ...NORMAL_PERSONAL_COLLECTION,
+            here: ["card", "dataset", "metric"],
+          },
+        ],
         collectionItems: [
           {
             collection: ROOT,
@@ -832,6 +839,36 @@ describe("DataPickerModal", () => {
         await within(getLevel(3)).findByText("Orders"),
       ).toBeInTheDocument();
       expect(screen.queryByText("Third collection")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("personal collection (metabase#51793)", () => {
+    it("does not list personal collection holding only collection without questions", async () => {
+      await setup({
+        currentUser: NORMAL_USER,
+        collections: [
+          ROOT,
+          { ...NORMAL_PERSONAL_COLLECTION, here: ["collection"] },
+        ],
+        collectionItems: [
+          {
+            collection: NORMAL_PERSONAL_COLLECTION,
+            items: [
+              createMockCollectionItem({
+                id: 30,
+                name: "Empty collection",
+                model: "collection",
+                location: `/${NORMAL_PERSONAL_COLLECTION.id}/`,
+              }),
+            ],
+          },
+        ],
+      });
+
+      expect(await screen.findByText("Our analytics")).toBeInTheDocument();
+      expect(
+        screen.queryByText(NORMAL_PERSONAL_COLLECTION.name),
+      ).not.toBeInTheDocument();
     });
   });
 
