@@ -2,6 +2,7 @@
   (:require
    #?@(:cljs ([metabase.test-runner.assert-exprs.approximately-equal]))
    [clojure.test :refer [are deftest is testing]]
+   [medley.core :as m]
    [metabase.lib.convert :as lib.convert]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -272,6 +273,73 @@
                           (lib/aggregate (lib/count))
                           (lib/append-stage)
                           (lib/aggregate (lib/count))))))
+
+(defn- model-query
+  "A query of `table` that returns all of its columns but the `removed` ones."
+  [table & removed]
+  (let [query (lib/query meta/metadata-provider (meta/table-metadata table))]
+    (lib/with-fields query (into []
+                                 (remove (comp (set (map #(meta/id table %) removed)) :id))
+                                 (lib/fieldable-columns query)))))
+
+(defn- provider-with-models
+  "A metadata provider with Model A, Card 1, of `model-a-query` and Model B, Card 2, of `model-b-query`."
+  [model-a-query model-b-query]
+  (-> meta/metadata-provider
+      (lib.tu/metadata-provider-with-card-from-query 1 model-a-query {:name "Model A", :type :model})
+      (lib.tu/metadata-provider-with-card-from-query 2 model-b-query {:name "Model B", :type :model})))
+
+(defn- column-named [columns column-name source]
+  (m/find-first #(and (= (:name %) column-name) (= (:lib/source %) source)) columns))
+
+(deftest ^:parallel can-save?-refuses-unresolvable-field-refs-test
+  (let [mp            (provider-with-models (model-query :orders) (model-query :products))
+        on-model-a    (lib/query mp (lib.metadata/card mp 1))
+        model-b       (lib.metadata/card mp 2)
+        question      (lib/join on-model-a (lib/join-clause model-b (lib/suggested-join-conditions on-model-a model-b)))
+        with-models   (fn [query model-a-query model-b-query]
+                        (lib/query (provider-with-models model-a-query model-b-query) query))]
+    (testing "a question joining two models can be saved"
+      (is (lib/can-save? question :question)))
+    (testing "removing a column the question does not use from a model keeps it saveable"
+      (is (lib/can-save? (with-models question (model-query :orders :tax) (model-query :products)) :question)))
+    (testing "removing the column of the join condition from the source model makes the question unsaveable, not unrunnable (#65778)"
+      (let [broken (with-models question (model-query :orders :product-id) (model-query :products))]
+        (is (not (lib/can-save? broken :question)))
+        (is (lib/can-run broken :question))))
+    (testing "removing the column of the join condition from the joined model makes the question unsaveable, even when the source model has a column of the same name"
+      (is (not (lib/can-save? (with-models question (model-query :orders) (model-query :products :id)) :question))))
+    (testing "removing a column a filter uses from the source model makes the question unsaveable"
+      (let [query (lib/filter question (lib/> (column-named (lib/filterable-columns question) "TAX" :source/card) 1))]
+        (is (not (lib/can-save? (with-models query (model-query :orders :tax) (model-query :products)) :question)))))
+    (testing "removing a column a filter uses from the joined model makes the question unsaveable, even when the source model has a column of the same name"
+      (let [query (lib/filter question (lib/> (column-named (lib/filterable-columns question) "CREATED_AT" :source/joins)
+                                              "2024-01-01"))]
+        (is (not (lib/can-save? (with-models query (model-query :orders) (model-query :products :created-at)) :question))))))
+  (testing "removing the column of the join condition from the source model makes the question unsaveable when the joined model has a column of the same name (#65778)"
+    (let [mp         (provider-with-models (model-query :orders) (model-query :reviews))
+          on-model-a (lib/query mp (lib.metadata/card mp 1))
+          model-b    (lib.metadata/card mp 2)
+          question   (lib/join on-model-a (lib/join-clause model-b [(lib/= (column-named (lib/join-condition-lhs-columns on-model-a model-b nil nil)
+                                                                                         "PRODUCT_ID" :source/card)
+                                                                           (column-named (lib/join-condition-rhs-columns on-model-a model-b nil nil)
+                                                                                         "PRODUCT_ID" :source/joins))]))]
+      (is (=? [[:= {}
+                [:field {:join-alias (symbol "nil #_\"key is not present.\"")} "PRODUCT_ID"]
+                [:field {:join-alias "Model B - Product"} "PRODUCT_ID"]]]
+              (lib/join-conditions (first (lib/joins question)))))
+      (is (lib/can-save? question :question))
+      (is (not (lib/can-save? (lib/query (provider-with-models (model-query :orders :product-id) (model-query :reviews)) question)
+                              :question)))))
+  (let [mp     (lib.tu/merged-mock-metadata-provider meta/metadata-provider
+                                                     {:fields [{:id (meta/id :orders :tax), :active false}]})
+        orders (lib/query mp (meta/table-metadata :orders))]
+    (testing "a filter on a column removed from the database makes the query unsaveable"
+      (is (not (lib/can-save? (lib/filter orders (lib/> (lib.metadata/field mp (meta/id :orders :tax)) 1)) :question))))
+    (testing "selecting a column removed from the database keeps the query saveable, as the query processor drops it"
+      (is (lib/can-save? (lib/with-fields orders [(lib.metadata/field mp (meta/id :orders :id))
+                                                  (lib.metadata/field mp (meta/id :orders :tax))])
+                         :question)))))
 
 (def ^:private query-for-preview
   "\"Christmas tree\" query with anything and everything hanging from its branches, for testing [[preview-query]]."
