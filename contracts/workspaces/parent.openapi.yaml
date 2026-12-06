@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Workspaces manager API (parent Metabase)
-  version: 2026-12-01
+  version: 2026-12-04
   description: |
     The API a caller uses to create a workspace on the parent Metabase. The callers are MB Code (Metabase Code, the
     desktop app) and CI.
@@ -44,18 +44,14 @@ info:
     Every route needs a session, an API key, or a scoped credential (see `components.securitySchemes`),
     the `:workspaces` premium feature (402 otherwise), and a superuser (403 otherwise).
 
-    Contract version (#86790, decision 0021). Every response that these routes build carries
-    `X-Metabase-Workspaces-Version: 3`: a 2xx, the 401, and every error that an endpoint throws (400, 403, 404,
-    409, 412, 422, 500). A client can read the version from any of them.
-    Responses the server builds before a request reaches these routes carry no header and say nothing about the
-    version: the 402 for a missing `:workspaces` feature, the 404 of a path or method no route matches, and the 400
-    for a body that is not valid JSON.
-    Version 3 is what a server with #88664 implements: the items of this contract tagged `master` or `hardening`,
-    and none tagged `proposed`. Version 2 is the same without changeWorkspaceSchemas (#88664). Version 3 has no
-    `input_schemas` on create (a 400), no `config_revision` and no dry run. #86790 sets the header.
-    Any other response without the header comes from a server that predates the header. Read that as version 1.
-    A version 1 server can be older than commit 31cfd83a122 and lack some of the behavior tagged `master`. So do
-    not assume that behavior from a missing header: read each response by its shape.
+    Release version. Detect what a parent supports by its Metabase release, in the `X-Metabase-Version` header
+    (for example `v1.67.0`). Every response of these routes carries it: a 2xx, the 401, the 402, every error that
+    an endpoint throws, and the 404 of a path that no route matches. A tag that is not a release (`-SNAPSHOT`,
+    `vLOCAL_DEV`, `vUNKNOWN`) is a build of a branch and can have anything.
+    The workspaces API needs Metabase 1.66 or later. changeWorkspaceSchemas ships in 1.67.0 and in a 1.66.x patch
+    (backport #89030; the patch number is not known yet). So a client of a 1.66 parent tries the route, and a 404
+    for a workspace that exists means "not built".
+    createWorkspace refuses `input_schemas` with 400. There is no `config_revision` and no dry run.
 
     Request bodies are marked `additionalProperties: false`, but the server does not reject unknown keys: it strips
     undeclared keys. A misspelled optional key is ignored, so the request succeeds and that key changes nothing. A
@@ -111,8 +107,6 @@ paths:
       responses:
         "200":
           description: Every workspace, each with its databases. No credentials.
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/Workspace" } }
@@ -204,8 +198,6 @@ paths:
           x-pr: [86601]
           description: |
             The workspace. Only returned when every database is `provisioned` (#86601).
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Workspace" }
@@ -222,8 +214,6 @@ paths:
             whitespace (#86825).
 
             Also a `name` longer than 254 UTF-16 code units (#87214, decision 0022).
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             text/plain: { schema: { type: string } }
             application/json: { schema: { $ref: "#/components/schemas/ValidationError" } }
@@ -261,8 +251,6 @@ paths:
             - SQL Server (#86801): a login or a database user with the workspace user's name, or a schema with the
               output namespace's name, already exists.
           x-pr: [86587, 86601, 86797, 86798, 86801, 86825, 87217, 87242]
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json:
               schema:
@@ -305,8 +293,6 @@ paths:
             answers. When that teardown fails, the answer is the 500 with `cleanup_required: true` and
             `workspace_id`, not the 412.
           x-pr: [86588, 86601, 86797, 86798, 86801, 87047, 87217]
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json: { schema: { $ref: "#/components/schemas/CreateFailure" } }
         "500":
@@ -325,8 +311,6 @@ paths:
             `cleanup_required: true`. Its `message` is fixed and is not the first create's error: "The workspace
             created with this idempotency key is not fully provisioned: its create failed or stopped, or a later
             delete failed. Delete the workspace (`workspace_id`), then create again with a new key."
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json: { schema: { $ref: "#/components/schemas/CreateFailure" } }
 
@@ -340,8 +324,6 @@ paths:
       x-source: EE/api/workspace_manager.clj:110
       responses:
         "200":
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json: { schema: { $ref: "#/components/schemas/Workspace" } }
           description: The workspace.
@@ -372,8 +354,6 @@ paths:
                     longer name is a 400 (#87214, decision 0022).
       responses:
         "200":
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json: { schema: { $ref: "#/components/schemas/Workspace" } }
           description: The renamed workspace.
@@ -448,8 +428,6 @@ paths:
       responses:
         "204":
           description: Gone from the parent and the warehouse.
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "402": { $ref: "#/components/responses/FeatureMissing" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -485,8 +463,6 @@ paths:
             ends. On SQL Server the 409 comes only when the lock timeout (error 1222) is the first statement error
             of the teardown; otherwise the answer is that first error.
           x-pr: [86789, 86587, 86797, 86801]
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json:
               schema:
@@ -506,8 +482,6 @@ paths:
             The failed databases are `teardown_failed`, or keep the status they had when the failure came before
             the warehouse call (#86788).
           x-pr: [86587, 86788]
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json: { schema: { $ref: "#/components/schemas/ErrorBody" } }
 
@@ -554,7 +528,6 @@ paths:
           headers:
             Content-Disposition:
               schema: { type: string, const: 'attachment; filename="config.yml"' }
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/x-yaml:
               schema: { $ref: "./config.schema.json" }
@@ -574,8 +547,6 @@ paths:
             #86788). DELETE answers 409 `workspace_busy` for it until 15 minutes pass without an update to the
             workspace's databases, and tears it down after that.
           x-pr: [86788, 86789]
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           x-source: EE/config.clj:421
           content:
             text/plain: { schema: { type: string } }
@@ -601,8 +572,6 @@ paths:
               tunnel. The message names the first such database. Here no admin has to change the database:
               download the config with an unscoped admin credential.
           x-pr: [86584, 86585, 86787, 86791, 87214]
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             text/plain: { schema: { type: string } }
 
@@ -616,8 +585,8 @@ paths:
         Adds the schemas `add` to the input schemas of one database of the workspace and removes the schemas
         `remove` (blocking). The parent revokes the workspace user's read access on each removed schema, grants it on
         each added schema, then records the new `input_schemas`. Output namespaces, workspace users and table
-        remappings do not change. `GET /{id}/config` reflects the new list. A version 3 server has this route; a
-        version 2 server does not.
+        remappings do not change. `GET /{id}/config` reflects the new list. Metabase 1.67.0 and a 1.66.x patch
+        have this route: see "Release version" in the description.
 
         A running sidecar keeps working without a restart. To sync the new list there, the caller sets the sidecar
         database's schema filter (on ClickHouse, its database filter) with `PUT /api/database/{id}`, then syncs it
@@ -674,8 +643,6 @@ paths:
                 remove: { type: array, items: { type: string, pattern: "\\S" } }
       responses:
         "200":
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json: { schema: { $ref: "#/components/schemas/Workspace" } }
           description: The workspace with its new `input_schemas`.
@@ -699,16 +666,12 @@ paths:
               `remove`. There is no dry run, so a request that asks for one changes nothing rather than change the
               grants;
             - a remove on a driver that cannot remove input schemas.
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             text/plain: { schema: { type: string } }
             application/json: { schema: { $ref: "#/components/schemas/ValidationError" } }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404":
           description: No such workspace, or the workspace has no database with `database_id`. Plain-text body.
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             text/plain: { schema: { type: string } }
         "409":
@@ -741,8 +704,6 @@ paths:
             read added schemas that `input_schemas` does not list until a repeat succeeds. A grant that times out
             comes after a revoke that stays, and `input_schemas` then drops the removed schemas, unless that would
             leave none.
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json:
               schema:
@@ -774,8 +735,6 @@ paths:
               `input_schemas` still names the schema. Revoke what the message names and retry, or send the schema in
               `add` to keep it.
             - a grant precondition, as for createWorkspace (Postgres and Redshift).
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             text/plain: { schema: { type: string } }
         "500":
@@ -787,8 +746,6 @@ paths:
             REVOKEs or GRANTs may have run and stay. Read the workspace, then repeat the request once the cause is
             fixed; leave out the removes that `input_schemas` no longer names, unless their schemas still have synced
             tables.
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json: { schema: { $ref: "#/components/schemas/ErrorBody" } }
 
@@ -823,21 +780,6 @@ components:
           scopes:
             mb:workspace-manager: The workspace-manager routes, and nothing else.
 
-  headers:
-    WorkspacesVersion:
-      description: |
-        The workspaces contract version this parent implements (#86790, decision 0021). On every 2xx,
-        on the 401, and on every error an endpoint throws. Not on the 402, on the 404 of a path or method no route
-        matches, or on the 400 for a body that is not valid JSON; those say nothing about the version. Any other
-        response without it comes from a server that predates the header (version 1): see "Contract version" in
-        the description.
-      x-status: master
-      x-pr: [86790, 88664]
-      schema:
-        type: string
-        const: "3"
-        description: "#88664 changes it from 2 to 3."
-
   parameters:
     WorkspaceId:
       name: id
@@ -848,19 +790,15 @@ components:
   responses:
     Unauthenticated:
       description: |
-        No valid session or API key. Body is the plain-text `Unauthenticated`. Carries the version header
-        (#86790), which the workspaces routes add outside the auth check.
+        No valid session or API key. Body is the plain-text `Unauthenticated`.
       x-source: src/metabase/api/routes/common.clj:87
-      headers:
-        X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
       content:
         text/plain: { schema: { type: string } }
     FeatureMissing:
       description: |
         The instance's token lacks the `:workspaces` feature. Body has `message` and
         `status: "error-premium-feature-not-available"`, or only `{"message": "Something went wrong"}` when the
-        instance hides stack traces. The server builds this response before the request reaches the workspaces
-        routes, so it carries no version header.
+        instance hides stack traces.
       x-source: src/metabase/premium_features/token_check.clj:817
       content:
         application/json: { schema: { $ref: "#/components/schemas/ErrorBody" } }
@@ -871,8 +809,6 @@ components:
         Also a scoped credential whose scope does not cover the route (#86791). The body is then JSON,
         `{"error": "unsupported_scope", "message": "Insufficient scope for this operation."}`.
       x-pr: [86791]
-      headers:
-        X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
       content:
         text/plain: { schema: { type: string } }
         application/json:
@@ -885,16 +821,12 @@ components:
       description: |
         No such workspace or database. Body is the plain-text message. On routes with `{id}`, the row is read
         before the superuser check, so a non-superuser gets 404 for a missing id and 403 for an existing one.
-        A path or method that no route matches also answers 404, without the version header.
-      headers:
-        X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+        A path or method that no route matches also answers 404.
       content:
         text/plain: { schema: { type: string } }
     Invalid:
       description: |
-        The body failed validation. A body that is not valid JSON also answers 400, without the version header.
-      headers:
-        X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+        The body failed validation. A body that is not valid JSON also answers 400.
       content:
         application/json: { schema: { $ref: "#/components/schemas/ValidationError" } }
 

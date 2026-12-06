@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Workspace instance API (sidecar Metabase)
-  version: 2026-12-01
+  version: 2026-12-04
   description: |
     The API that MB Code (Metabase Code, the desktop app) uses on a sidecar to put it in workspace mode and to
     inspect its table remappings. Same terms and the same `x-status` and `x-source` conventions as
@@ -53,16 +53,11 @@ info:
     feature (402 otherwise), and a superuser on the sidecar (403 otherwise). The two core routes at the end of
     `paths` (#86735) need no premium feature.
 
-    Contract version (#86790, decision 0021). Every response that the `/api/ee/workspace-instance`
-    routes build carries `X-Metabase-Workspaces-Version: 3`: a 2xx, the 401, and every error that an endpoint
-    throws (400, 403, 500). A client can read the version from any of them.
-    The sidecar routes are the same in versions 2 and 3; version 3 adds a parent route (#88664).
-    Responses the server builds before a request reaches these routes carry no header and say nothing about the
-    version: the 402 for a missing `:workspaces` feature, the 404 of a path or method no route matches, and the 400
-    for a body that is not valid JSON.
-    Any other response from these routes without the header comes from a server that predates the header. Read
-    that as version 1, as `parent.openapi.yaml` describes. The two core routes at the end of `paths` never carry
-    the header.
+    Release version. Detect what a sidecar supports by its Metabase release, in the `X-Metabase-Version` header,
+    as "Release version" in `parent.openapi.yaml` describes. Every response of the `/api/ee/workspace-instance`
+    routes carries it: a 2xx, the 401, the 402, every error that an endpoint throws, and the 404 of a path that no
+    route matches. A tag that is not a release (`-SNAPSHOT`, `vLOCAL_DEV`, `vUNKNOWN`) is a build of a branch and
+    can have anything. The workspaces API needs Metabase 1.66 or later.
 
     Workspace mode is two ordinary settings (#86735), so the settings API, env vars and `config.yml` set it as
     well as `/current`:
@@ -141,8 +136,6 @@ paths:
         say which workspace of the parent the sidecar serves (decision 0034).
       responses:
         "200":
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json:
               schema:
@@ -188,8 +181,6 @@ paths:
             schema: { $ref: "#/components/schemas/WorkspaceInstanceSettings" }
       responses:
         "200":
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WorkspaceInstanceSettings" }
@@ -199,8 +190,6 @@ paths:
             Invalid body. The other causes are an unknown database id, a parent, `MB_WORKSPACES_ENABLED=false`,
             and a schema change while `MB_WORKSPACES_ENABLED` is set (see the operation's description).
           x-pr: 86735
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "402": { $ref: "#/components/responses/FeatureMissing" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -221,14 +210,10 @@ paths:
       responses:
         "204":
           description: Not in workspace mode.
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
         "400":
           description: |
             Only while `MB_WORKSPACES_ENABLED=true`.
           x-pr: 86735
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "402": { $ref: "#/components/responses/FeatureMissing" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -241,8 +226,6 @@ paths:
       x-source: EE/api/workspace_instance.clj:83
       responses:
         "200":
-          headers:
-            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
             application/json:
               schema: { type: array, items: { $ref: "#/components/schemas/TableRemapping" } }
@@ -286,7 +269,6 @@ paths:
         "204": { description: Remap row gone. }
 
   # Two Metabase core routes, outside /api/ee/workspace-instance. They set workspace mode without /current (#86735).
-  # Their responses never carry X-Metabase-Workspaces-Version.
   /database/{id}:
     servers:
       - url: "{sidecar}/api"
@@ -407,44 +389,25 @@ paths:
             Or the boolean value other than the env var's while `MB_WORKSPACES_ENABLED` is set ("workspaces-enabled
             is set to <value> by the MB_WORKSPACES_ENABLED env var and can't be changed at runtime."). A write of
             `null` is not refused.
-        "403": { description: Not a superuser on the sidecar. Plain-text body. No version header. }
+        "403": { description: Not a superuser on the sidecar. Plain-text body. }
 
 components:
   securitySchemes:
     session: { type: apiKey, in: header, name: X-Metabase-Session }
     apiKey: { type: apiKey, in: header, name: X-API-KEY }
 
-  headers:
-    WorkspacesVersion:
-      x-status: master
-      x-pr: 86790
-      description: |
-        The contract version this instance implements (decision 0021). On every 2xx of the
-        `/api/ee/workspace-instance` routes, on their 401, and on every error one of their endpoints throws. Not on
-        the 402, on the 404 of a path or method no route matches, or on the 400 for a body that is not valid JSON;
-        those say nothing about the version. Any other response of these routes without it comes from a server
-        that predates the header (version 1). The two core routes never carry it.
-      schema:
-        type: string
-        const: "3"
-        description: "#88664 changes it from 2 to 3. The routes of this spec are the same in both."
-
   responses:
     Unauthenticated:
       description: |
-        No valid session or API key. Body is the plain-text `Unauthenticated`. Carries the version header
-        (#86790).
+        No valid session or API key. Body is the plain-text `Unauthenticated`.
       x-source: src/metabase/api/routes/common.clj:87
-      headers:
-        X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
       content:
         text/plain: { schema: { type: string } }
     FeatureMissing:
       description: |
         The instance's token lacks the `:workspaces` feature. Body has `message` and
         `status: "error-premium-feature-not-available"`, or only `{"message": "Something went wrong"}` when the
-        instance hides stack traces. The server builds this response before the request reaches the workspace
-        routes, so it carries no version header.
+        instance hides stack traces.
       x-source: enterprise/backend/src/metabase_enterprise/api_routes/routes.clj:173, src/metabase/premium_features/token_check.clj:817
       content:
         application/json:
@@ -454,9 +417,7 @@ components:
               message: { type: string }
               status: { type: string }
     Forbidden:
-      description: Not a superuser on the sidecar. Plain-text body. Carries the version header (#86790).
-      headers:
-        X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+      description: Not a superuser on the sidecar. Plain-text body.
       content:
         text/plain: { schema: { type: string } }
 
