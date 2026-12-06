@@ -294,7 +294,18 @@
            (is (=? [{:status "aborted" :finished_at finished-at}] (tool-calls tracking-opts))))
          (testing "a tool that ends after the turn writes its own end over aborted"
            (call-records/record-tool-call-end! tool-call-id {:result "12:00"})
-           (is (=? [{:status "ok" :output "12:00"}] (tool-calls tracking-opts)))))))))
+           (is (=? [{:status "ok" :output "12:00"}] (tool-calls tracking-opts))))))))
+  (testing "an open row ends at this server's time, which also gave its start, not at the message's finished_at"
+    (do-with-turn!
+     (fn [{:keys [message-id] :as tracking-opts}]
+       (call-records/record-llm-call-start! (assoc tracking-opts :model model) 1)
+       ;; an app database whose clock is an hour behind this server's
+       (let [created-at (t/minus (t2/select-one-fn :created_at :model/MetabotMessage :id message-id) (t/hours 1))]
+         (metabot.persistence/finalize-assistant-turn!
+          message-id [] :finished? false :created-at created-at :elapsed-ms 1000)
+         (let [[{:keys [started_at finished_at]}] (llm-calls tracking-opts)]
+           (is (some? finished_at))
+           (is (not (t/before? finished_at started_at)))))))))
 
 (deftest source-with-no-message-test
   (testing "a structured call outside a conversation gets a row with no message and no conversation"

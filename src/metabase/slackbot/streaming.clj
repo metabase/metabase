@@ -394,7 +394,7 @@
         ;; turn ordering before any retry can sneak in earlier-timestamped rows.
         ;; `:user-id` stamps the author on both rows so participation-based
         ;; conversation read permissions work for multi-user Slack threads.
-        {:keys [assistant-msg-id assistant-external-id]}
+        {:keys [assistant-msg-id assistant-external-id assistant-created-at turn-timer]}
         (metabot.persistence/with-conversation-lock conversation-id
           (metabot.persistence/start-turn! conversation-id "slackbot" message
                                            :channel-id      channel-id
@@ -507,6 +507,9 @@
            :prompt-fingerprint    (some-> @memory-atom memory/prompt-fingerprint)
            :prompt-snapshots      (some-> @memory-atom memory/prompt-snapshots)
            :context-window-tokens window
+           ;; The reply's duration, on this server's clock at both ends.
+           :created-at            assistant-created-at
+           :elapsed-ms            (metabot.persistence/turn-elapsed-ms turn-timer)
            ;; A thrown error is more authoritative, but the agent loop catches most
            ;; failures internally and emits an `:error` part instead of throwing. Without
            ;; the fallback such a turn persists as a clean `finished` row, and

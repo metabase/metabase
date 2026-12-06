@@ -612,22 +612,37 @@
         (is (not (contains? (client-message {:role :user :data [{:type "text" :text "hi"}] :created_at created-at})
                             :elapsedMs)))))))
 
-(deftest finalize-assistant-turn-stores-given-finished-at-test
-  (testing "start-turn! returns the reply's created_at, and finalize-assistant-turn! stores :finished-at as given"
+(deftest finalize-assistant-turn-stores-created-at-plus-elapsed-ms-test
+  (testing "start-turn! returns the reply's created_at and a timer, and finalize-assistant-turn! stores finished_at as
+            created_at plus :elapsed-ms"
     (with-rasta-tx
       (let [conversation-id (str (random-uuid))
-            {:keys [assistant-msg-id assistant-created-at]}
-            (metabot-persistence/start-turn! conversation-id "internal" {:role "user" :content "hi"})
-            finished-at     (t/plus (t/offset-date-time assistant-created-at) (t/millis 7250))]
+            {:keys [assistant-msg-id assistant-created-at turn-timer]}
+            (metabot-persistence/start-turn! conversation-id "internal" {:role "user" :content "hi"})]
         (is (some? assistant-created-at))
+        (is (nat-int? (metabot-persistence/turn-elapsed-ms turn-timer)))
         (metabot-persistence/finalize-assistant-turn!
-         assistant-msg-id [{:type :text :text "Hello"}] :finished-at finished-at)
+         assistant-msg-id [{:type :text :text "Hello"}] :created-at assistant-created-at :elapsed-ms 7250)
         (let [row (t2/select-one :model/MetabotMessage :id assistant-msg-id)]
           (is (= assistant-created-at (:created_at row)))
-          (is (= 7250 (metabot-persistence/elapsed-ms assistant-created-at finished-at)
-                 (metabot-persistence/elapsed-ms (:created_at row) (:finished_at row)))
-              "the stored row gives the number that the live turn computed")))))
-  (testing "with no :finished-at, finished_at is the time of the call"
+          (is (= 7250 (metabot-persistence/elapsed-ms (:created_at row) (:finished_at row)))
+              "the stored row gives the number that the live turn measured")))))
+  (testing "the duration does not depend on the app database's clock"
+    (doseq [drift-ms [-30000 30000]]
+      (with-rasta-tx
+        (let [conversation-id (str (random-uuid))
+              {:keys [assistant-msg-id assistant-created-at]}
+              (metabot-persistence/start-turn! conversation-id "internal" {:role "user" :content "hi"})
+              created-at      (t/plus assistant-created-at (t/millis drift-ms))]
+          (t2/update! :model/MetabotMessage :id assistant-msg-id {:created_at created-at})
+          (metabot-persistence/finalize-assistant-turn!
+           assistant-msg-id [{:type :text :text "Hello"}] :created-at created-at :elapsed-ms 20000)
+          (let [row (t2/select-one :model/MetabotMessage :id assistant-msg-id)]
+            (is (= 20000 (metabot-persistence/elapsed-ms (:created_at row) (:finished_at row)))
+                (format "created_at is %d ms from this server's time" drift-ms)))))))
+  (testing "turn-elapsed-ms of no timer is nil"
+    (is (nil? (metabot-persistence/turn-elapsed-ms nil))))
+  (testing "with no :elapsed-ms, finished_at is the time of the call"
     (with-rasta-tx
       (let [conversation-id (str (random-uuid))
             {:keys [assistant-msg-id]}
@@ -1033,11 +1048,14 @@
           (let [{a-pk :assistant-msg-id user-ext :user-external-id}
                 (metabot-persistence/start-turn! conversation-id "internal" {:role "user" :content "hi"})
                 _ (metabot-persistence/soft-delete-messages! {:id a-pk} (mt/user->id :rasta))
-                {:keys [assistant-external-id]}
+                {:keys [assistant-external-id assistant-created-at turn-timer]}
                 (metabot-persistence/retry-turn! conversation-id "internal" user-ext)
                 rows (t2/select :model/MetabotMessage :conversation_id conversation-id)]
             (is (= [a-pk] (map :id (filter :deleted_at rows)))
                 "retry soft-deleted nothing new")
+            (is (some? assistant-created-at))
+            (is (nat-int? (metabot-persistence/turn-elapsed-ms turn-timer))
+                "retry returns a timer, as start-turn! does")
             (is (= assistant-external-id
                    (metabot-persistence/leaf-external-id conversation-id)))))))))
 

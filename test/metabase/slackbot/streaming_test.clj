@@ -416,6 +416,36 @@
       (is (str/includes? text "Something went wrong. Please try again."))
       (is (not (str/includes? text "sk-ant-oops"))))))
 
+(deftest ^:synchronized slackbot-reply-duration-uses-turn-timer-test
+  (testing "a Slack reply finalizes with the row's created_at and the time on the turn's timer"
+    (tu/with-slackbot-setup
+      (let [event-body tu/base-dm-event
+            created-at (java.time.OffsetDateTime/now)
+            finalized  (atom nil)]
+        (tu/with-slackbot-mocks
+          {}
+          (fn [{:keys [stop-stream-calls]}]
+            (mt/with-dynamic-fn-redefs [agent/run-agent-loop
+                                        (fn [_opts]
+                                          (reify clojure.lang.IReduceInit
+                                            (reduce [_ rf init]
+                                              (rf init {:type :text :text "hi"}))))
+                                        metabot.persistence/start-turn!
+                                        (fn [& _] {:assistant-msg-id      1
+                                                   :assistant-external-id "ext"
+                                                   :assistant-created-at  created-at
+                                                   :turn-timer            (u/start-timer)})
+                                        metabot.persistence/finalize-assistant-turn!
+                                        (fn [_msg-id _parts & {:as kwargs}] (reset! finalized kwargs) nil)]
+              (mt/client :post 200 "metabot/slack/events"
+                         (tu/slack-request-options event-body)
+                         event-body)
+              (u/poll {:thunk      #(and (pos? (count @stop-stream-calls)) (some? @finalized))
+                       :done?      true?
+                       :timeout-ms 5000})
+              (is (= created-at (:created-at @finalized)))
+              (is (nat-int? (:elapsed-ms @finalized))))))))))
+
 (deftest ^:synchronized slackbot-dm-posts-permission-copy-when-metabot-access-denied-test
   (testing "the 403 the agent loop's access check throws reaches the DM as access copy"
     (let [run-agent-loop (mt/original-fn #'agent/run-agent-loop)]
