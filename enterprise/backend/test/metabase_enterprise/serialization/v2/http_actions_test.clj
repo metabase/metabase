@@ -63,8 +63,8 @@
   (testing "an import drops a key a failure condition doesn't declare, as for the rest of the definition"
     (mt/with-premium-features #{:data-apps}
       (let [yaml (with-text-after @http-actions.tu/request-discount-yaml
-                                  "    error_message: error.message\n"
-                                  "    failure_when: [{ path: error, equals: false }]\n")]
+                   "    error_message: error.message\n"
+                   "    failure_when: [{ path: error, equals: false }]\n")]
         (is (= (stored! yaml :http_action "2cfpNUk0Pb5sItOz4jVAg")
                (stored! (with-text-after yaml "{ path: error, equals: false" ", note: x")
                         :http_action

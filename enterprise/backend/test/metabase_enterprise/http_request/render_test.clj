@@ -146,7 +146,7 @@
 
 (deftest ^:parallel invalid-url-message-leaves-out-secrets-test
   (let [{:keys [error-code message]} (thrown #(render {:method "GET" :url "https://h/x/{{secrets.token}}"} {}
-                                                     {:secrets {"token" "s3cr3t value"}}))]
+                                                      {:secrets {"token" "s3cr3t value"}}))]
     (is (= "invalid-parameters" error-code))
     (is (not (re-find #"s3cr3t" message)))))
 
