@@ -238,12 +238,17 @@
       :else
       (let [can-check-writable?          (driver/database-supports? driver :metadata/table-writable-check {:connection conn})
             check-writable-privilege-map (when can-check-writable?
-                                           (build-privilege-map driver conn))]
+                                           (try
+                                             (build-privilege-map driver conn)
+                                             (catch Exception e
+                                               (log/warnf "Could not read table privileges for %s, leaving table writability unknown: %s"
+                                                          driver (ex-message e))
+                                               nil)))]
         (fn [{schema :schema table :name} privilege]
           (assert (#{:select :write} privilege))
           (case privilege
             :select (sql-jdbc.sync.interface/have-select-privilege? driver conn schema table)
-            :write  (when can-check-writable?
+            :write  (when check-writable-privilege-map
                       (contains? (get-in check-writable-privilege-map [schema table] #{}) privilege))))))))
 
 (defn fast-active-tables
