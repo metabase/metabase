@@ -1,10 +1,15 @@
+import userEvent from "@testing-library/user-event";
+import fetchMock, { type RouteResponse } from "fetch-mock";
+
 import {
   setupRemoteSyncDirtyEndpoint,
   setupRemoteSyncDirtyEndpointError,
+  setupRemoteSyncExportEndpoint,
   setupRemoteSyncExportPreflightEndpoint,
   setupRemoteSyncExportPreflightEndpointError,
 } from "__support__/server-mocks";
-import { renderWithProviders, screen } from "__support__/ui";
+import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import type { ExportPreflightResponse } from "metabase-types/api";
 import {
   createMockExportPreflightResponse,
   createMockRemoteSyncDirtyItem,
@@ -14,16 +19,33 @@ import type { SyncTask } from "../types";
 
 import { PushModal } from "./PushModal";
 
+const PREFLIGHT_PATH = "path:/api/ee/remote-sync/export-preflight";
+
+const CONFLICTING_PREFLIGHT = createMockExportPreflightResponse({
+  has_changes: true,
+  clean: false,
+  conflicts: ["Orders"],
+});
+
+const CLEAN_PREFLIGHT = createMockExportPreflightResponse({
+  has_changes: true,
+  clean: true,
+});
+
 type SetupOpts = {
   hasChangesError?: boolean;
   hasPreflightError?: boolean;
+  preflight?: ExportPreflightResponse;
   preflightDelay?: number;
+  refetchedPreflight?: RouteResponse;
 };
 
 function setup({
   hasChangesError = false,
   hasPreflightError = false,
+  preflight = createMockExportPreflightResponse(),
   preflightDelay,
+  refetchedPreflight,
 }: SetupOpts = {}) {
   if (hasChangesError) {
     setupRemoteSyncDirtyEndpointError();
@@ -32,21 +54,57 @@ function setup({
       createMockRemoteSyncDirtyItem({ model: "card", name: "Revenue" }),
     ]);
   }
-  if (hasPreflightError) {
+  if (refetchedPreflight !== undefined) {
+    fetchMock.get(PREFLIGHT_PATH, hasPreflightError ? 500 : preflight, {
+      repeat: 1,
+    });
+    fetchMock.get(PREFLIGHT_PATH, refetchedPreflight);
+  } else if (hasPreflightError) {
     setupRemoteSyncExportPreflightEndpointError();
   } else {
-    setupRemoteSyncExportPreflightEndpoint(
-      createMockExportPreflightResponse(),
-      { delay: preflightDelay },
-    );
+    setupRemoteSyncExportPreflightEndpoint(preflight, {
+      delay: preflightDelay,
+    });
   }
-  renderWithProviders(
+  setupRemoteSyncExportEndpoint();
+
+  const onTaskStarted = jest.fn<void, [SyncTask]>();
+  const onClose = jest.fn<void, []>();
+  const getModal = (opened: boolean) => (
     <PushModal
-      opened
-      onTaskStarted={jest.fn<void, [SyncTask]>()}
-      onClose={jest.fn<void, []>()}
-    />,
+      opened={opened}
+      onTaskStarted={onTaskStarted}
+      onClose={onClose}
+    />
   );
+  const { rerender } = renderWithProviders(getModal(true));
+
+  const reopen = async () => {
+    rerender(getModal(false));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
+    );
+    rerender(getModal(true));
+  };
+
+  return { onTaskStarted, reopen };
+}
+
+function getMergeRadio() {
+  return screen.getByRole("radio", {
+    name: "Merge the branch changes and push",
+  });
+}
+
+function getOverwriteRadio() {
+  return screen.getByRole("radio", {
+    name: "Overwrite the branch with your content",
+  });
+}
+
+async function getExportRequestBody(): Promise<unknown> {
+  const [call] = fetchMock.callHistory.calls("path:/api/ee/remote-sync/export");
+  return call?.request?.json();
 }
 
 describe("PushModal", () => {
@@ -76,4 +134,32 @@ describe("PushModal", () => {
       ).not.toBeInTheDocument();
     },
   );
+
+  it("selects push strategy of fresh preflight over cached one when reopened", async () => {
+    const { onTaskStarted, reopen } = setup({
+      preflight: CONFLICTING_PREFLIGHT,
+      refetchedPreflight: CLEAN_PREFLIGHT,
+    });
+    expect(await screen.findByLabelText("Commit message")).toBeInTheDocument();
+    expect(getMergeRadio()).toBeDisabled();
+    expect(getOverwriteRadio()).toBeChecked();
+
+    await reopen();
+
+    expect(
+      await screen.findByText(
+        "Your changes and the branch changes don't overlap.",
+      ),
+    ).toBeInTheDocument();
+    expect(getMergeRadio()).toBeChecked();
+    expect(getOverwriteRadio()).not.toBeChecked();
+
+    await userEvent.click(screen.getByRole("button", { name: "Push" }));
+    await waitFor(() => expect(onTaskStarted).toHaveBeenCalledTimes(1));
+    expect(await getExportRequestBody()).toEqual({
+      message: "Exported from Metabase",
+      merge: true,
+      force: false,
+    });
+  });
 });
