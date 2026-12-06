@@ -45,7 +45,8 @@
    :where     [:and
                (synced-actions-filter-clause :action nil)
                [:or
-                (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil :data-actions :data-apps]})
+                (remote-sync/synced-filter-clause :model/Collection :collection
+                                                  {:namespaces [nil :data-actions :data-apps]})
                 [:and [:= :action.collection_id nil] [:= :action.model_id nil]]]]})
 
 (mu/defn synced-query-action-ids-query :- [:fn map?]
@@ -59,7 +60,8 @@
    :where     [:and
                (synced-actions-filter-clause :action nil)
                [:or
-                (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil :data-actions :data-apps]})
+                (remote-sync/synced-filter-clause :model/Collection :collection
+                                                  {:namespaces [nil :data-actions :data-apps]})
                 [:and [:= :action.collection_id nil] [:= :action.model_id nil]]]]})
 
 (mu/defn synced-implicit-action-ids-query :- [:fn map?]
@@ -73,7 +75,8 @@
    :where     [:and
                (synced-actions-filter-clause :action nil)
                [:or
-                (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil :data-actions :data-apps]})
+                (remote-sync/synced-filter-clause :model/Collection :collection
+                                                  {:namespaces [nil :data-actions :data-apps]})
                 [:and [:= :action.collection_id nil] [:= :action.model_id nil]]]]})
 
 (mu/defn database-for-action

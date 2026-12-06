@@ -477,7 +477,8 @@
    :where     [:and
                (remote-sync/synced-filter-clause :model/Action :action nil)
                [:or
-                (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil :data-actions :data-apps]})
+                (remote-sync/synced-filter-clause :model/Collection :collection
+                                                  {:namespaces [nil :data-actions :data-apps]})
                 [:and [:= :action.collection_id nil] [:= :action.model_id nil]]]]})
 
 (mu/defn synced-test-suite-ids-query :- [:fn map?]

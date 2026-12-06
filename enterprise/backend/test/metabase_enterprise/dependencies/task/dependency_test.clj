@@ -244,10 +244,11 @@
       (mt/with-premium-features #{:dependencies}
         (mt/with-model-cleanup [:model/DependencyStatus]
           (mt/with-temp [:model/Card {card-id :id} {:dataset_query (deps.test/table-query :orders)}]
-            (t2/insert! :model/DependencyStatus {:entity_type      :table
-                                                 :entity_id        (mt/id :orders)
-                                                 :stale            1
-                                                 :analysis_version dependencies.model/current-dependency-analysis-version})
+            (t2/insert! :model/DependencyStatus
+                        {:entity_type      :table
+                         :entity_id        (mt/id :orders)
+                         :stale            1
+                         :analysis_version dependencies.model/current-dependency-analysis-version})
             (dotimes [_ 2]
               (backfill-dependencies-single-trigger!))
             (assert-processed :card card-id)
@@ -576,7 +577,8 @@
         (mt/with-dynamic-fn-redefs [dependencies.db/app-db-reachable? (constantly false)]
           (run-while-card-reads-fail! #{card1-id card2-id} (ex-info "connection lost" {})
                                       #(dotimes [_ (deps.settings/dependency-max-failures)]
-                                         (is (thrown-with-msg? Exception #"connection lost" (backfill-dependencies-single-trigger!))))))
+                                         (is (thrown-with-msg? Exception #"connection lost"
+                                                               (backfill-dependencies-single-trigger!))))))
         (is (not (counted-failure? card1-id card2-id)))
         (testing "and the entities compute once reads work again"
           (backfill-dependencies-single-trigger!)
@@ -612,7 +614,8 @@
         (mt/with-temp [:model/Card {good-id :id} {:dataset_query (deps.test/table-query :orders)}
                        :model/Card {bad-id :id}  {:dataset_query (deps.test/table-query :products)}]
           (run-while-card-reads-fail! #{bad-id} e
-                                      #(is (thrown-with-msg? Exception (re-pattern (ex-message e)) (backfill-dependencies-single-trigger!))))
+                                      #(is (thrown-with-msg? Exception (re-pattern (ex-message e))
+                                                             (backfill-dependencies-single-trigger!))))
           (is (not (counted-failure? good-id bad-id)))
           (assert-pending :card good-id))))))
 
