@@ -4,17 +4,17 @@ import { Checkbox } from "metabase/ui";
 import { titleize } from "metabase/utils/formatting/strings";
 
 import {
-  type ParameterValue,
+  type HttpParameterValue,
   ParameterValueField,
 } from "../HttpParameterInputs";
 
 import type { HttpActionTestParameter } from "./types";
-import { getTestValueError, isUnsettableBoolean } from "./utils";
+import { isUnsettableBoolean } from "./utils";
 
 type HttpActionTestInputProps = {
   parameter: HttpActionTestParameter;
-  value: ParameterValue | undefined;
-  onChange: (value: ParameterValue | undefined) => void;
+  value: HttpParameterValue | undefined;
+  onChange: (value: HttpParameterValue | undefined) => void;
 };
 
 /** A parameter's input as a test sets it: a boolean that can't be left unset is a checkbox. */
@@ -43,7 +43,7 @@ export function HttpActionTestInput({
       label={label}
       description={description}
       required={parameter.required ?? false}
-      error={getTestValueError(parameter, value)}
+      error={Number.isNaN(value) ? t`Enter a number.` : undefined}
       placeholder={parameter.type === "boolean" ? t`Not set` : undefined}
       min={parameter.min}
       max={parameter.max}

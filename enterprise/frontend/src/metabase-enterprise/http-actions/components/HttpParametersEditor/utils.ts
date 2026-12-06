@@ -4,39 +4,15 @@ import _ from "underscore";
 import type {
   HttpActionListItemType,
   HttpActionParameter,
-  HttpActionProviderListItems,
-  HttpActionProviderParameter,
   HttpActionScalarParameter,
 } from "metabase-types/api";
 
 import { isValueOfType } from "../../utils";
-import type { HttpParameterType } from "../HttpParameterInputs";
-
-/** Every field a parameter of any type can have. */
-export type HttpActionParameterFields = Omit<
-  HttpActionProviderParameter,
-  "items"
-> & {
-  slug: string;
-  type: HttpParameterType;
-  /** Changes to a list's items, merged into its items as `changes` are into the parameter. */
-  items?: HttpActionProviderListItems & { type?: HttpActionListItemType };
-};
-
-/**
- * The keys a parameter of each type has besides those of every parameter, its default and a list's items, which have
- * the keys of their own type.
- */
-const TYPE_KEYS: Record<HttpParameterType, readonly string[]> = {
-  string: ["max_length"],
-  integer: ["min", "max"],
-  number: ["min", "max"],
-  boolean: [],
-  date: [],
-  datetime: [],
-  enum: ["values"],
-  list: ["min_items", "max_items"],
-};
+import {
+  type HttpActionParameterFields,
+  type HttpParameterType,
+  LIMIT_FIELDS,
+} from "../HttpParameterInputs";
 
 const SHARED_KEYS = ["slug", "name", "description", "required", "hidden"];
 
@@ -72,7 +48,7 @@ export function updateHttpActionParameter(
           value.every((item) => isValueOfType(item, items.type)))
       : // NaN stands for text that isn't a number yet, which the errors refuse, so it stays where a number would
         isValueOfType(Number.isNaN(value) ? 0 : value, fields.type);
-  // the table keeps exactly the keys of `fields.type`, which TypeScript can't follow through a lookup
+  // the keys picked are exactly those of `fields.type`, which TypeScript can't follow through a lookup
   return {
     ...pickTypeKeys(fields, SHARED_KEYS),
     ...(items !== undefined ? { items } : {}),
@@ -85,7 +61,11 @@ function pickTypeKeys<T extends { type: HttpParameterType }>(
   fields: T,
   sharedKeys: readonly string[] = [],
 ) {
-  const keys = [...sharedKeys, ...TYPE_KEYS[fields.type]];
+  const keys = [
+    ...sharedKeys,
+    ...LIMIT_FIELDS[fields.type],
+    ...(fields.type === "enum" ? ["values"] : []),
+  ];
   const picked = _.pick(
     fields,
     (value, key) => value !== undefined && keys.includes(key),

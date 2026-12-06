@@ -10,11 +10,7 @@ import {
   type TreeNodeData,
   type TreeTableColumnDef,
 } from "metabase/ui";
-import type {
-  ActionProvider,
-  HttpAction,
-  HttpActionStatus,
-} from "metabase-types/api";
+import type { ActionProvider, HttpAction } from "metabase-types/api";
 
 import type { HttpActionUsages } from "../../hooks/use-http-action-usages";
 import { findProviderTemplate, getUrlTemplateHost } from "../../utils";
@@ -22,7 +18,7 @@ import {
   type HttpActionArchiveChange,
   getHttpActionChangeLabel,
 } from "../HttpActionArchiveModal";
-import { getRowMenuColumn } from "../HttpListTable";
+import { getRowMenuColumn, getStatusColumn } from "../HttpListTable";
 
 import { HttpActionStatusBadge } from "./HttpActionStatusBadge";
 import type { HttpActionRow } from "./types";
@@ -80,22 +76,6 @@ export function getNameColumn<
   };
 }
 
-export function getStatusColumn<TData extends TreeNodeData>(
-  getStatus: (row: TData) => HttpActionStatus | undefined,
-): TreeTableColumnDef<TData> {
-  return {
-    id: "status",
-    header: t`Status`,
-    minWidth: 120,
-    cell: ({ row }) => {
-      const status = getStatus(row.original);
-      return status === undefined ? null : (
-        <HttpActionStatusBadge status={status} />
-      );
-    },
-  };
-}
-
 type GetColumnsOpts = {
   /** What each row's menu offers; nothing leaves the menu out. */
   changes: readonly HttpActionArchiveChange[];
@@ -139,7 +119,9 @@ export function getColumns({
         return ngettext(msgid`${count} app`, `${count} apps`, count);
       },
     },
-    getStatusColumn((row) => row.action.status),
+    getStatusColumn(({ action: { status } }) =>
+      status === undefined ? null : <HttpActionStatusBadge status={status} />,
+    ),
   ];
 
   if (changes.length === 0) {

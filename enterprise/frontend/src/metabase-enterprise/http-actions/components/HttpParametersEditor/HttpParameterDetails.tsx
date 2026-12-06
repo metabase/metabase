@@ -21,17 +21,14 @@ import type { ParameterItem } from "../../hooks/use-http-request-form";
 import { SHORT_INPUT_WIDTH } from "../../utils";
 import { ErrorList, useFormErrors, useFormReadOnly } from "../HttpActionForm";
 import {
+  type HttpActionParameterFields,
   ParameterLimitInputs,
   ParameterValueField,
   getParameterLimits,
   getTextOrUndefined,
 } from "../HttpParameterInputs";
 
-import {
-  type HttpActionParameterFields,
-  getListItemTypeOptions,
-  getParameterTypeOptions,
-} from "./utils";
+import { getListItemTypeOptions, getParameterTypeOptions } from "./utils";
 
 /** The fields that show their own errors; the pane lists the parameter's other errors above them. */
 const FIELDS_WITH_ERRORS = [
@@ -191,16 +188,14 @@ export function HttpParameterDetails({
         <ParameterLimitInputs
           type={parameter.items.type}
           limits={getParameterLimits(parameter.items)}
-          getError={(field) => errors[`${errorKey}.items.${field}`]}
-          readOnly={readOnly}
+          errorKey={`${errorKey}.items`}
           onChange={(items) => update({ items })}
         />
       )}
       <ParameterLimitInputs
         type={parameter.type}
         limits={getParameterLimits(parameter)}
-        getError={(field) => errors[`${errorKey}.${field}`]}
-        readOnly={readOnly}
+        errorKey={errorKey}
         onChange={update}
       />
     </Stack>

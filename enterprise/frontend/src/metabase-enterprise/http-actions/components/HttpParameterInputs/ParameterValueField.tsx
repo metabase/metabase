@@ -14,8 +14,6 @@ import {
 } from "metabase/ui";
 import type {
   HttpActionListItemType,
-  HttpActionListItems,
-  HttpActionScalarParameter,
   HttpParameterListValue,
 } from "metabase-types/api";
 
@@ -24,32 +22,29 @@ import {
   SHORT_INPUT_WIDTH,
   isValueOfType,
 } from "../../utils";
-import { OptionalNumberInput, useHttpActionField } from "../HttpActionForm";
+import {
+  type FieldInputProps,
+  OptionalNumberInput,
+  useFieldInput,
+} from "../HttpActionForm";
 import { PlaceholderInput } from "../HttpRequestEditor";
 
 import {
+  type HttpActionParameterFields,
   type HttpParameterValue,
   INLINE_INPUT_WRAPPER_ORDER,
   getBooleanOptions,
   getTextOrUndefined,
-  parseBooleanOption,
 } from "./utils";
 
 const MAX_SHORT_TEXT_LENGTH = 255;
 
-/** What chooses a value's input: its type, an enum's values, and a list's items. */
-export type ValueParameter =
-  | { type: HttpActionScalarParameter["type"]; values?: readonly string[] }
-  | { type: "list"; items: HttpActionListItems };
-
-/** A value as its input reports it: a number item of a list that isn't one stays as its text, so it can be shown. */
-export type ParameterValue = HttpParameterValue | HttpParameterListValue;
-
 type ParameterValueFieldProps = {
-  parameter: ValueParameter;
-  value: ParameterValue | undefined;
+  /** What chooses the input: its type, an enum's values, and a list's items. */
+  parameter: Pick<HttpActionParameterFields, "type" | "values" | "items">;
+  value: HttpParameterValue | undefined;
   /** Called with undefined when the input is cleared, or a list's last item is removed. */
-  onChange: (value: ParameterValue | undefined) => void;
+  onChange: (value: HttpParameterValue | undefined) => void;
   label: string;
   description?: string;
   error?: string;
@@ -136,7 +131,9 @@ export function ParameterValueField({
         data={getBooleanOptions()}
         value={typeof value === "boolean" ? String(value) : null}
         clearable
-        onChange={(option) => onChange(parseBooleanOption(option))}
+        onChange={(option) =>
+          onChange(option === null ? undefined : option === "true")
+        }
       />
     ))
     .with("enum", () => (
@@ -199,9 +196,11 @@ export function ParameterValueField({
 }
 
 /** How to type a date and time, or a list's date: a single date is picked natively. */
-function getFormatHint(parameter: ValueParameter): string | undefined {
+function getFormatHint(
+  parameter: ParameterValueFieldProps["parameter"],
+): string | undefined {
   return match(
-    parameter.type === "list" ? parameter.items.type : parameter.type,
+    parameter.type === "list" ? parameter.items?.type : parameter.type,
   )
     .with("date", () =>
       parameter.type === "list"
@@ -215,31 +214,21 @@ function getFormatHint(parameter: ValueParameter): string | undefined {
     .otherwise(() => undefined);
 }
 
-type FormParameterValueFieldProps = Omit<
-  ParameterValueFieldProps,
-  "value" | "onChange" | "error" | "readOnly"
-> & {
-  /** The value's Formik path. */
-  name: string;
-  /** Where its error is, when that isn't `name`. */
-  errorKey?: string;
-};
-
 /** [[ParameterValueField]] bound to the Formik value at `name`; a cleared value removes the key. */
-export function FormParameterValueField({
-  name,
-  errorKey,
-  ...fieldProps
-}: FormParameterValueFieldProps) {
+export function FormParameterValueField(
+  props: FieldInputProps<Omit<ParameterValueFieldProps, "readOnly">>,
+) {
   // every value the input reports means what it says: `false` and `[]` are values, and a cleared input is undefined
-  const { value, setValue, error, readOnly } =
-    useHttpActionField<ParameterValue>(name, { errorKey, keepBlank: true });
+  const {
+    value,
+    setValue,
+    inputProps: { disabled, ...fieldProps },
+  } = useFieldInput<HttpParameterValue, typeof props>(props, true);
   return (
     <ParameterValueField
       {...fieldProps}
       value={value}
-      error={error}
-      readOnly={readOnly}
+      readOnly={disabled}
       onChange={setValue}
     />
   );
@@ -259,7 +248,7 @@ type SharedInputProps = Pick<
 >;
 
 type ListValueInputProps = {
-  items: HttpActionListItems;
+  items: HttpActionParameterFields["items"];
   value: Readonly<HttpParameterListValue> | undefined;
   withEmptyListCheckbox: boolean;
   inputProps: SharedInputProps;
@@ -284,13 +273,13 @@ function ListValueInput({
     onChange: (texts: string[]) =>
       onChange(
         texts.length > 0
-          ? texts.map((text) => parseListItem(text, items.type))
+          ? texts.map((text) => parseListItem(text, items?.type))
           : undefined,
       ),
   };
   const input =
-    items.type === "enum" ? (
-      <MultiSelect {...listProps} data={items.values} />
+    items?.type === "enum" ? (
+      <MultiSelect {...listProps} data={items.values ?? []} />
     ) : (
       // an item can hold a comma, as a name or a decimal comma does, so only Enter and blur end one
       <TagsInput {...listProps} splitChars={[]} />
@@ -319,8 +308,10 @@ function ListValueInput({
 /** `text` as an item of `itemType`: the number in it for a number item, else the text as typed. */
 function parseListItem(
   text: string,
-  itemType: HttpActionListItemType,
+  itemType: HttpActionListItemType | undefined,
 ): string | number {
   const number = Number(text);
-  return isValueOfType(number, itemType) ? number : text;
+  return itemType !== undefined && isValueOfType(number, itemType)
+    ? number
+    : text;
 }
