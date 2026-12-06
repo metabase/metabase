@@ -232,6 +232,25 @@
         new-breakouts
         old-breakouts))
 
+(mu/defn- nest-pivot-stage :- ::lib.schema/query
+  "Split the last stage of `query`, a pivot stage with breakouts, into two as [[nest-pivot-joins]] describes."
+  [query :- ::lib.schema/query]
+  (let [path       [:stages (dec (count (:stages query)))]
+        last-stage (get-in query path)
+        [first-stage second-stage] (nest-breakouts-in-stage query path last-stage)
+        second-breakouts (reattach-remap-keys (:breakout second-stage) (:breakout last-stage))
+        uuid-map         (zipmap (mapv lib.options/uuid (:breakout last-stage))
+                                 (mapv lib.options/uuid second-breakouts))
+        rekey            (fn [uuids] (mapv #(get uuid-map % %) uuids))
+        second-stage'    (-> second-stage
+                             (assoc :breakout second-breakouts)
+                             (update-in [:pivot :rows]    rekey)
+                             (update-in [:pivot :columns] rekey))]
+    (update query :stages
+            (fn [stages]
+              (-> (subvec stages 0 (dec (count stages)))
+                  (conj first-stage second-stage'))))))
+
 (mu/defn nest-pivot-joins :- ::lib.schema/query
   "Split `query`'s last stage into two via [[nest-breakouts-in-stage]] when it carries `:pivot`, joins, and
   breakouts; the first stage takes the source/joins/filters and projects the fields the second needs, and
@@ -242,22 +261,21 @@
   breakouts."
   {:added "0.64.0"}
   [query :- ::lib.schema/query]
-  (let [path       [:stages (dec (count (:stages query)))]
-        last-stage (get-in query path)]
-    (if (and (some? (:pivot last-stage))
-             (seq (:joins last-stage))
-             (stage-has-breakout? last-stage))
-      (let [[first-stage second-stage] (nest-breakouts-in-stage query path last-stage)
-            second-breakouts (reattach-remap-keys (:breakout second-stage) (:breakout last-stage))
-            uuid-map         (zipmap (mapv lib.options/uuid (:breakout last-stage))
-                                     (mapv lib.options/uuid second-breakouts))
-            rekey            (fn [uuids] (mapv #(get uuid-map % %) uuids))
-            second-stage'    (-> second-stage
-                                 (assoc :breakout second-breakouts)
-                                 (update-in [:pivot :rows]    rekey)
-                                 (update-in [:pivot :columns] rekey))]
-        (update query :stages
-                (fn [stages]
-                  (-> (subvec stages 0 (dec (count stages)))
-                      (conj first-stage second-stage')))))
-      query)))
+  (let [last-stage (peek (:stages query))]
+    (cond-> query
+      (and (some? (:pivot last-stage))
+           (seq (:joins last-stage))
+           (stage-has-breakout? last-stage))
+      nest-pivot-stage)))
+
+(mu/defn nest-pivot-nested-field-breakouts :- ::lib.schema/query
+  "Split `query`'s last stage as [[nest-pivot-joins]] does when it carries `:pivot` and a breakout on a nested-field
+  (e.g. JSON-unfolded) column of a table, so that the pivot groups by a plain column of the first stage."
+  {:added "0.66.0"}
+  [query :- ::lib.schema/query]
+  (cond-> query
+    (and (some? (:pivot (peek (:stages query))))
+         (some #(and (:nfc-path %)
+                     (not (#{:source/previous-stage :source/card} (:lib/source %))))
+               (lib/breakouts-metadata query)))
+    nest-pivot-stage))
