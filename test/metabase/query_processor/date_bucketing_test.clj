@@ -1516,22 +1516,11 @@
                             [:= [:field $timestamp nil] "2019-01-16"]
                             [:= [:field $id nil] 6]]}))))))))
 
-(defmethod driver/database-supports? [::driver/driver ::empty-results-wrong-because-of-issue-5419]
-  [_driver _feature _database]
-  false)
-
-;;; Mongo returns empty row for count = 0. We should fix that (#5419)
-(defmethod driver/database-supports? [:mongo ::empty-results-wrong-because-of-issue-5419]
-  [_driver _feature _database]
-  true)
-
 (deftest ^:parallel default-bucketing-test-4
   (mt/test-drivers (mt/normal-drivers-with-feature :test/dynamic-dataset-loading)
     (testing "if datetime string is not yyyy-MM-dd no date bucketing should take place, and thus we should get no (exact) matches"
       (mt/dataset checkins:1-per-day
-        (is (= (if (driver/database-supports? driver/*driver* ::empty-results-wrong-because-of-issue-5419 (mt/db))
-                 []
-                 [[0]])
+        (is (= [[0]]
                (mt/formatted-rows
                 [int]
                 (mt/run-mbql-query checkins
@@ -1792,9 +1781,7 @@
                     {:aggregation [[:count]]
                      :filter [:= !quarter.date [:relative-datetime :now]]})]
         (mt/with-native-query-testing-context query
-          (is (= (if (driver/database-supports? driver/*driver* ::empty-results-wrong-because-of-issue-5419 (mt/db))
-                   []
-                   [[0]])
+          (is (= [[0]]
                  (mt/formatted-rows
                   [int] (qp/process-query query)))))))))
 

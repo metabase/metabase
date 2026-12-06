@@ -198,15 +198,6 @@
    (mt/normal-drivers-with-feature :date-arithmetics)
    (timezones-test/timezone-aware-column-drivers)))
 
-(defmethod driver/database-supports? [::driver/driver ::empty-results-wrong-because-of-issue-5419]
-  [_driver _feature _database]
-  false)
-
-;;; Mongo returns empty row for count = 0. We should fix that (#5419)
-(defmethod driver/database-supports? [:mongo ::empty-results-wrong-because-of-issue-5419]
-  [_driver _feature _database]
-  true)
-
 (deftest ^:parallel temporal-arithmetic-test
   (testing "Should be able to use temporal arithmetic expressions in filters (#22531)"
     (mt/test-drivers (timezone-arithmetic-drivers)
@@ -233,10 +224,7 @@
               (let [[[result]] (mt/formatted-rows
                                 [int]
                                 (qp/process-query query))]
-                (if (driver/database-supports? driver/*driver* ::empty-results-wrong-because-of-issue-5419 (mt/db))
-                  (is (or (nil? result)
-                          (pos-int? result)))
-                  (is (nat-int? result)))))))))))
+                (is (nat-int? result))))))))))
 
 (deftest ^:parallel nonstandard-temporal-arithmetic-test
   (testing "Nonstandard temporal arithmetic should also be supported"
@@ -269,10 +257,7 @@
               (let [[[result]] (mt/formatted-rows
                                 [int]
                                 (qp/process-query query))]
-                (if (driver/database-supports? driver/*driver* ::empty-results-wrong-because-of-issue-5419 (mt/db))
-                  (is (or (nil? result)
-                          (pos-int? result)))
-                  (is (nat-int? result)))))))))))
+                (is (nat-int? result))))))))))
 
 (deftest ^:parallel or-test
   (mt/test-drivers (mt/normal-drivers)
@@ -841,15 +826,6 @@
       (is (= 7
              (count-with-filter-clause checkins [:= !week.date "2015-06-21T07:00:00.000000000-00:00"]))))))
 
-(defmethod driver/database-supports? [::driver/driver ::empty-results-wrong-because-of-issue-5419]
-  [_driver _feature _database]
-  false)
-
-;;; Mongo returns empty row for count = 0. We should fix that (#5419)
-(defmethod driver/database-supports? [:mongo ::empty-results-wrong-because-of-issue-5419]
-  [_driver _feature _database]
-  true)
-
 (deftest ^:parallel string-escape-test
   ;; test `:sql` drivers that support native parameters
   (mt/test-drivers (mt/normal-drivers-with-feature :native-parameters)
@@ -865,10 +841,7 @@
                         {:aggregation [[:count]]
                          :filter      [:= $name v]})]
             (testing (format "\nquery = %s" (pr-str (:query (qp.compile/compile-with-inline-parameters query))))
-              (is (= (if (and (zero? expected-count)
-                              (driver/database-supports? driver/*driver* ::empty-results-wrong-because-of-issue-5419 (mt/db)))
-                       []
-                       [[expected-count]])
+              (is (= [[expected-count]]
                      (mt/formatted-rows
                       [int]
                       (qp/process-query query)))))))))))
@@ -1275,9 +1248,7 @@
         query (-> (lib/query mp (lib.metadata/table mp (mt/id table)))
                   (lib/aggregate (lib/count))
                   (lib/filter (filter-fn mp)))]
-    ;; mongo returns no rows instead of 0 for an empty count (#5419)
-    (or (ffirst (mt/formatted-rows [int] (qp/process-query query)))
-        0)))
+    (ffirst (mt/formatted-rows [int] (qp/process-query query)))))
 
 (deftest ^:parallel does-not-contain-keeps-null-rows-test
   (mt/test-drivers (mt/normal-drivers)
