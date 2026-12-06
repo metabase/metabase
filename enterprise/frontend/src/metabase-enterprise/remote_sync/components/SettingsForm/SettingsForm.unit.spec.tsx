@@ -5,7 +5,14 @@ import {
   setupCollectionItemsEndpoint,
   setupLibraryEndpoints,
   setupPropertiesEndpoints,
-  setupRemoteSyncEndpoints,
+  setupRemoteSyncCurrentTaskEndpoint,
+  setupRemoteSyncDirtyEndpoint,
+  setupRemoteSyncIsDirtyEndpoint,
+  setupRemoteSyncSettingsEndpoint,
+  setupRemoteSyncSettingsEndpointError,
+  setupRemoteSyncTestConnectionEndpoint,
+  setupRemoteSyncWorktreesEndpoint,
+  setupRemoteSyncWorktreesEndpointError,
   setupRootCollectionItemsEndpoint,
   setupSettingsEndpoints,
 } from "__support__/server-mocks";
@@ -21,8 +28,14 @@ import type {
   RemoteSyncWorktree,
 } from "metabase-types/api";
 import {
+  createMockCollection,
   createMockCollectionItem,
+  createMockRemoteSyncCardData,
+  createMockRemoteSyncDashboardData,
   createMockRemoteSyncDirtyItem,
+  createMockRemoteSyncIsDirtyResponse,
+  createMockRemoteSyncItem,
+  createMockRemoteSyncUnsyncedDependenciesErrorData,
   createMockRemoteSyncWorktree,
   createMockSettingDefinition,
   createMockSettings,
@@ -33,6 +46,32 @@ import {
 import { SettingsForm } from "./SettingsForm";
 
 const REPOSITORY_URL = "https://github.com/acme/metabase.git";
+
+const UNSYNCED_DEPENDENCIES_ERROR =
+  createMockRemoteSyncUnsyncedDependenciesErrorData({
+    unsynced_dependencies: [
+      createMockRemoteSyncItem({
+        model: "card",
+        data: createMockRemoteSyncCardData({
+          name: "Revenue",
+          collection_id: 31,
+          collection: createMockCollection({
+            id: 31,
+            name: "Reports",
+            effective_ancestors: [
+              createMockCollection({ id: 30, name: "Sales" }),
+            ],
+          }),
+        }),
+        used_by: [
+          createMockRemoteSyncItem({
+            model: "dashboard",
+            data: createMockRemoteSyncDashboardData({ name: "Overview" }),
+          }),
+        ],
+      }),
+    ],
+  });
 
 const LIBRARY = createMockCollectionItem({
   id: 10,
@@ -137,19 +176,29 @@ function setup({
     });
   }
   setupLibraryEndpoints({ hasLibrary: true, library });
-  setupRemoteSyncEndpoints({
-    dirty,
-    worktrees,
-    hasWorktreesError,
-    hasSettingsError,
-    hasUnsyncedDependenciesError,
-    settingsResponse: () => {
+  setupRemoteSyncCurrentTaskEndpoint();
+  setupRemoteSyncDirtyEndpoint(dirty);
+  setupRemoteSyncIsDirtyEndpoint(
+    createMockRemoteSyncIsDirtyResponse({ is_dirty: dirty.length > 0 }),
+  );
+  if (hasWorktreesError) {
+    setupRemoteSyncWorktreesEndpointError();
+  } else {
+    setupRemoteSyncWorktreesEndpoint(worktrees);
+  }
+  setupRemoteSyncTestConnectionEndpoint();
+  if (hasSettingsError) {
+    setupRemoteSyncSettingsEndpointError();
+  } else if (hasUnsyncedDependenciesError) {
+    setupRemoteSyncSettingsEndpointError(UNSYNCED_DEPENDENCIES_ERROR);
+  } else {
+    setupRemoteSyncSettingsEndpoint(() => {
       serverSettings = { ...serverSettings, "remote-sync-enabled": true };
       return createMockUpdateRemoteSyncSettingsResponse(
         settingsTaskId != null ? { task_id: settingsTaskId } : {},
       );
-    },
-  });
+    });
+  }
 
   renderWithProviders(
     <>

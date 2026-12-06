@@ -5,54 +5,24 @@ import type {
   GetBranchesResponse,
   HasRemoteChangesResponse,
   RemoteSyncDirtyItem,
+  RemoteSyncIsDirtyResponse,
   RemoteSyncTask,
   RemoteSyncUnsyncedDependenciesErrorData,
   RemoteSyncWorktree,
   UpdateRemoteSyncSettingsResponse,
 } from "metabase-types/api";
 import {
-  createMockCollection,
   createMockExportChangesResponse,
   createMockExportPreflightResponse,
   createMockGetBranchesResponse,
   createMockHasRemoteChangesResponse,
   createMockImportChangesResponse,
-  createMockRemoteSyncCardData,
   createMockRemoteSyncChangesResponse,
-  createMockRemoteSyncDashboardData,
   createMockRemoteSyncIsDirtyResponse,
-  createMockRemoteSyncItem,
-  createMockRemoteSyncUnsyncedDependenciesErrorData,
   createMockStashChangesResponse,
   createMockTestRemoteSyncConnectionResponse,
   createMockUpdateRemoteSyncSettingsResponse,
 } from "metabase-types/api/mocks";
-
-const UNSYNCED_DEPENDENCIES_ERROR =
-  createMockRemoteSyncUnsyncedDependenciesErrorData({
-    unsynced_dependencies: [
-      createMockRemoteSyncItem({
-        model: "card",
-        data: createMockRemoteSyncCardData({
-          name: "Revenue",
-          collection_id: 31,
-          collection: createMockCollection({
-            id: 31,
-            name: "Reports",
-            effective_ancestors: [
-              createMockCollection({ id: 30, name: "Sales" }),
-            ],
-          }),
-        }),
-        used_by: [
-          createMockRemoteSyncItem({
-            model: "dashboard",
-            data: createMockRemoteSyncDashboardData({ name: "Overview" }),
-          }),
-        ],
-      }),
-    ],
-  });
 
 export function setupRemoteSyncBranchesEndpoint(
   response: GetBranchesResponse = createMockGetBranchesResponse(),
@@ -71,15 +41,16 @@ export function setupRemoteSyncDirtyEndpoint(
     "path:/api/ee/remote-sync/dirty",
     createMockRemoteSyncChangesResponse({ dirty }),
   );
-  fetchMock.get(
-    "path:/api/ee/remote-sync/is-dirty",
-    createMockRemoteSyncIsDirtyResponse({ is_dirty: dirty.length > 0 }),
-  );
 }
 
 export function setupRemoteSyncDirtyEndpointError() {
   fetchMock.get("path:/api/ee/remote-sync/dirty", 500);
-  fetchMock.get("path:/api/ee/remote-sync/is-dirty", 500);
+}
+
+export function setupRemoteSyncIsDirtyEndpoint(
+  response: RemoteSyncIsDirtyResponse = createMockRemoteSyncIsDirtyResponse(),
+) {
+  fetchMock.get("path:/api/ee/remote-sync/is-dirty", response);
 }
 
 export function setupRemoteSyncHasRemoteChangesEndpoint(
@@ -175,58 +146,4 @@ export function setupRemoteSyncWorktreesEndpoint(
 
 export function setupRemoteSyncWorktreesEndpointError() {
   fetchMock.get("path:/api/ee/remote-sync/worktree", 500);
-}
-
-type SetupRemoteSyncEndpointsOpts = {
-  dirty?: RemoteSyncDirtyItem[];
-  hasRemoteChanges?: boolean;
-  currentTask?: RemoteSyncTask | null;
-  settingsResponse?:
-    | UpdateRemoteSyncSettingsResponse
-    | (() => UpdateRemoteSyncSettingsResponse);
-  hasSettingsError?: boolean;
-  hasUnsyncedDependenciesError?: boolean;
-  worktrees?: RemoteSyncWorktree[];
-  hasWorktreesError?: boolean;
-};
-
-export function setupRemoteSyncEndpoints({
-  dirty = [],
-  hasRemoteChanges = false,
-  currentTask = null,
-  settingsResponse = createMockUpdateRemoteSyncSettingsResponse(),
-  hasSettingsError = false,
-  hasUnsyncedDependenciesError = false,
-  worktrees = [],
-  hasWorktreesError = false,
-}: SetupRemoteSyncEndpointsOpts = {}) {
-  setupRemoteSyncBranchesEndpoint(
-    createMockGetBranchesResponse({ items: ["main", "develop"] }),
-  );
-  setupRemoteSyncDirtyEndpoint(dirty);
-  setupRemoteSyncHasRemoteChangesEndpoint(
-    createMockHasRemoteChangesResponse({
-      has_changes: hasRemoteChanges,
-      local_version: hasRemoteChanges ? "local" : "remote",
-    }),
-  );
-  setupRemoteSyncCurrentTaskEndpoint(currentTask);
-  setupRemoteSyncCancelTaskEndpoint();
-  setupRemoteSyncExportPreflightEndpoint();
-  setupRemoteSyncImportEndpoint();
-  setupRemoteSyncExportEndpoint();
-  setupRemoteSyncStashEndpoint();
-  if (hasSettingsError) {
-    setupRemoteSyncSettingsEndpointError();
-  } else if (hasUnsyncedDependenciesError) {
-    setupRemoteSyncSettingsEndpointError(UNSYNCED_DEPENDENCIES_ERROR);
-  } else {
-    setupRemoteSyncSettingsEndpoint(settingsResponse);
-  }
-  setupRemoteSyncTestConnectionEndpoint();
-  if (hasWorktreesError) {
-    setupRemoteSyncWorktreesEndpointError();
-  } else {
-    setupRemoteSyncWorktreesEndpoint(worktrees);
-  }
 }

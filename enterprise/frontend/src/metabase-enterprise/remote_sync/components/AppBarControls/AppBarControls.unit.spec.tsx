@@ -1,13 +1,19 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupRemoteSyncEndpoints } from "__support__/server-mocks";
+import {
+  setupRemoteSyncCurrentTaskEndpoint,
+  setupRemoteSyncHasRemoteChangesEndpoint,
+  setupRemoteSyncImportEndpoint,
+  setupRemoteSyncIsDirtyEndpoint,
+} from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
-import type { RemoteSyncDirtyItem, RemoteSyncType } from "metabase-types/api";
+import type { RemoteSyncType } from "metabase-types/api";
 import {
-  createMockRemoteSyncDirtyItem,
+  createMockHasRemoteChangesResponse,
+  createMockRemoteSyncIsDirtyResponse,
   createMockRemoteSyncTask,
   createMockRemoteSyncWorktree,
   createMockSettings,
@@ -18,20 +24,28 @@ import { AppBarControls } from "./AppBarControls";
 
 type SetupOpts = {
   syncType?: RemoteSyncType;
-  dirty?: RemoteSyncDirtyItem[];
+  isDirty?: boolean;
   hasRemoteChanges?: boolean;
 };
 
 function setup({
   syncType = "read-write",
-  dirty = [],
+  isDirty = false,
   hasRemoteChanges = false,
 }: SetupOpts = {}) {
-  setupRemoteSyncEndpoints({
-    dirty,
-    hasRemoteChanges,
-    currentTask: createMockRemoteSyncTask({ id: 1, progress: 0.5 }),
-  });
+  setupRemoteSyncCurrentTaskEndpoint(
+    createMockRemoteSyncTask({ id: 1, progress: 0.5 }),
+  );
+  setupRemoteSyncHasRemoteChangesEndpoint(
+    createMockHasRemoteChangesResponse({
+      has_changes: hasRemoteChanges,
+      local_version: hasRemoteChanges ? "local" : "remote",
+    }),
+  );
+  setupRemoteSyncIsDirtyEndpoint(
+    createMockRemoteSyncIsDirtyResponse({ is_dirty: isDirty }),
+  );
+  setupRemoteSyncImportEndpoint();
 
   renderWithProviders(<AppBarControls />, {
     storeInitialState: createMockState({
@@ -114,7 +128,7 @@ describe("AppBarControls", () => {
 
   it("enables pulling and pushing when there are changes", async () => {
     setup({
-      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
+      isDirty: true,
       hasRemoteChanges: true,
     });
     await openSyncMenu();
@@ -148,7 +162,7 @@ describe("AppBarControls", () => {
 
   it("asks what to do with unpushed changes before pulling", async () => {
     setup({
-      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
+      isDirty: true,
       hasRemoteChanges: true,
     });
     await openSyncMenu();
