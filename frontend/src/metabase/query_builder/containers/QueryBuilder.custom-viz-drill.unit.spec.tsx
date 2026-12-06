@@ -1,7 +1,10 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import _ from "underscore";
 
+import { setupCardQueryEndpoints } from "__support__/server-mocks";
 import { act, screen, waitFor, within } from "__support__/ui";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type {
@@ -12,7 +15,13 @@ import { registerVisualization } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import { isDate } from "metabase-lib/v1/types/utils/isa";
-import type { CustomVizDisplayType, DatasetData } from "metabase-types/api";
+import type {
+  CardId,
+  CustomVizDisplayType,
+  Dataset,
+  DatasetData,
+  Series,
+} from "metabase-types/api";
 import {
   createMockCard,
   createMockCategoryColumn,
@@ -105,7 +114,26 @@ const CARD = createMockCard({
   ),
 });
 
-function DemoVisualization({ onVisualizationClick }: VisualizationProps) {
+const DIMENSION_SETTING = "drill-demo-viz.dimension";
+
+type DrawnQuestion = {
+  cardId: CardId | undefined;
+  columns: string[];
+  dimension: unknown;
+};
+
+const drawnQuestions: DrawnQuestion[] = [];
+
+function DemoVisualization({
+  series,
+  settings,
+  onVisualizationClick,
+}: VisualizationProps) {
+  drawnQuestions.push({
+    cardId: series[0].card.id,
+    columns: series[0].data.cols.map((col) => col.name),
+    dimension: settings[DIMENSION_SETTING],
+  });
   const [createdAt, count] = DATASET.data.rows[0];
 
   return (
@@ -141,7 +169,11 @@ registerVisualizations();
 const DemoViz = Object.assign(DemoVisualization, {
   identifier: DISPLAY,
   getUiName: () => "Drill demo viz",
-  settings: {},
+  settings: {
+    [DIMENSION_SETTING]: {
+      getDefault: ([{ data }]: Series) => data.cols.find(isDate)?.name,
+    },
+  },
   checkRenderable: ([{ data }]: { data?: DatasetData }[]) => {
     if (!data?.cols.some(isDate)) {
       throw new Error("Needs a date column");
@@ -170,7 +202,41 @@ async function expectFallbackChart() {
   expect(screen.queryByText("Custom viz rendered")).not.toBeInTheDocument();
 }
 
+function getCardQueryCount() {
+  return fetchMock.callHistory.calls(`path:/api/card/${CARD.id}/query`).length;
+}
+
+function setupPendingRestoredResult() {
+  const restoredResult = defer<Dataset>();
+  setupCardQueryEndpoints(CARD, () =>
+    getCardQueryCount() > 1 ? restoredResult.promise : DATASET,
+  );
+  return restoredResult;
+}
+
+async function goBackToPendingSavedQuestion(router: { back: () => void }) {
+  act(() => router.back());
+  await waitFor(() => expect(getCardQueryCount()).toBe(2));
+  expect(
+    await within(await screen.findByTestId("qb-header")).findByText(CARD.name),
+  ).toBeInTheDocument();
+}
+
+function getDistinctDrawnQuestions() {
+  return _.uniq(drawnQuestions, false, (drawn) => JSON.stringify(drawn));
+}
+
+const SAVED_QUESTION_DRAWN_WITH_ITS_RESULT: DrawnQuestion = {
+  cardId: CARD.id,
+  columns: ["CREATED_AT", "count"],
+  dimension: "CREATED_AT",
+};
+
 describe("query builder > custom visualization drill-through", () => {
+  beforeEach(() => {
+    drawnQuestions.length = 0;
+  });
+
   it("should keep the custom visualization selected after drilling (metabase#GDGT-2286)", async () => {
     const { store } = await setup({ card: CARD, dataset: DATASET });
 
@@ -200,6 +266,62 @@ describe("query builder > custom visualization drill-through", () => {
     act(() => router.forward());
 
     await expectFallbackChart();
+  });
+
+  it("should draw restored question only with its own result after drill and Back (metabase#79503)", async () => {
+    const restoredResult = setupPendingRestoredResult();
+    const { router } = await setup({ card: CARD, dataset: DATASET });
+
+    fetchMock.modifyRoute("dataset-post", { response: CATEGORY_DATASET });
+    await drillFromCustomViz(/See this month by week/);
+    await expectFallbackChart();
+
+    await goBackToPendingSavedQuestion(router);
+
+    restoredResult.resolve(DATASET);
+    expect(await screen.findByText("Custom viz rendered")).toBeInTheDocument();
+    expect(getDistinctDrawnQuestions()).toEqual([
+      SAVED_QUESTION_DRAWN_WITH_ITS_RESULT,
+    ]);
+  });
+
+  it("should not show error of failed drill after Back (metabase#79503)", async () => {
+    const restoredResult = setupPendingRestoredResult();
+    const { router } = await setup({ card: CARD, dataset: DATASET });
+
+    fetchMock.modifyRoute("dataset-post", { response: 500 });
+    await drillFromCustomViz(/See this month by week/);
+    expect(
+      await screen.findByText("We're experiencing server issues"),
+    ).toBeInTheDocument();
+
+    await goBackToPendingSavedQuestion(router);
+    expect(
+      screen.queryByText("We're experiencing server issues"),
+    ).not.toBeInTheDocument();
+
+    restoredResult.resolve(DATASET);
+    expect(await screen.findByText("Custom viz rendered")).toBeInTheDocument();
+  });
+
+  it("should keep result when Back restores question with same query (metabase#79503)", async () => {
+    const { router } = await setup({ card: CARD, dataset: DATASET });
+    expect(await screen.findByText("Custom viz rendered")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByTestId("viz-type-button"));
+    const sidebar = await screen.findByTestId("chart-type-sidebar");
+    await userEvent.click(within(sidebar).getByTestId("Table-button"));
+    await waitFor(() =>
+      expect(screen.queryByText("Custom viz rendered")).not.toBeInTheDocument(),
+    );
+
+    act(() => router.back());
+
+    expect(await screen.findByText("Custom viz rendered")).toBeInTheDocument();
+    expect(getCardQueryCount()).toBe(1);
+    expect(getDistinctDrawnQuestions()).toEqual([
+      SAVED_QUESTION_DRAWN_WITH_ITS_RESULT,
+    ]);
   });
 
   it("should still switch to a table for the underlying records drill", async () => {
