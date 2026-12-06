@@ -42,8 +42,8 @@
 (set! *warn-on-reflection* true)
 
 (def max-sources
-  "[[viz.dynamic-goals/max-sources]], how many sources one call runs at most."
-  viz.dynamic-goals/max-sources)
+  "How many sources one call runs at most. A chart needs a handful; past this is a client bug or a fan-out attempt."
+  20)
 
 (def ^:private max-requested-sources
   "A sanity cap on the sources one request lists; past [[max-sources]] distinct ones, a source fails on its own."

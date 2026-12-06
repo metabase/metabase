@@ -3454,14 +3454,13 @@
                  (is (= dash-id
                         (:dashboard_id (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
                                                              {:dashboard_id dash-id}))))))))
-         (testing "private: the same user can move the card"
+         (testing "private: the same user can't move the card either"
            (mt/with-temp [:model/Card {card-id :id} {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
                                                      :display                :gauge
                                                      :visualization_settings viz-settings}
                           :model/Dashboard {dash-id :id} {}]
-             (is (= dash-id
-                    (:dashboard_id (mt/user-http-request :rasta :put 200 (str "card/" card-id)
-                                                         {:dashboard_id dash-id})))))))))))
+             (mt/user-http-request :rasta :put 403 (str "card/" card-id) {:dashboard_id dash-id})
+             (is (nil? (t2/select-one-fn :dashboard_id :model/Card :id card-id))))))))))
 
 (deftest archived-card-with-restricted-goal-on-shared-dashboard-test
   (testing "PUT /api/card/:id moving an archived card onto a shared dashboard unarchives and autoplaces it, so it still needs goal read access"
@@ -3484,15 +3483,14 @@
                  (is (=? {:archived false, :dashboard_id dash-id}
                          (mt/user-http-request :crowberto :put 200 (str "card/" card-id) {:dashboard_id dash-id})))
                  (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id))))))))
-         (testing "private: the same user can move it"
+         (testing "private: the same user can't move it either"
            (mt/with-temp [:model/Card {card-id :id} {:dataset_query          (mt/mbql-query venues {:aggregation [[:count]]})
                                                      :display                :gauge
                                                      :archived               true
                                                      :visualization_settings viz-settings}
                           :model/Dashboard {dash-id :id} {}]
-             (is (=? {:archived false, :dashboard_id dash-id}
-                     (mt/user-http-request :rasta :put 200 (str "card/" card-id) {:dashboard_id dash-id})))
-             (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))))))
+             (mt/user-http-request :rasta :put 403 (str "card/" card-id) {:dashboard_id dash-id})
+             (is (empty? (t2/select :model/DashboardCard :dashboard_id dash-id))))))))))
 
 (deftest copy-card-onto-public-dashboard-timeline-permissions-test
   (testing "POST /api/card/:id/copy autoplaces the copy on the source's dashboard, so it needs timeline read access"
