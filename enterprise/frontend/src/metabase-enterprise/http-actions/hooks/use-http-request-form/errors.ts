@@ -1,18 +1,13 @@
 import { t } from "ttag";
 import _ from "underscore";
 
-import {
-  type FormErrors,
-  getNotNumberErrors,
-  mergeErrors,
-} from "../../components/HttpActionForm";
+import { type FormErrors, mergeErrors } from "../../components/HttpActionForm";
 import { parseJsonBody } from "../../utils";
 
 import type {
   BodyValues,
   FailureRow,
   HttpRequestFormValues,
-  RequestValues,
   ResultRow,
   Row,
 } from "./types";
@@ -23,22 +18,13 @@ export const FORM_KEY = `${BODY_KEY}.form`;
 const FAILURE_WHEN_KEY = "http_action.response.failure_when";
 
 /**
- * What the values don't have yet: a name, which only a save needs, then a URL and a GraphQL query, which a test and a
- * resolve need too.
+ * What the values don't have yet that a test, a resolve and a save need: a URL, then a GraphQL body's query. Undefined
+ * when they have them.
  */
-export function getMissing({ name, http_action }: HttpRequestFormValues) {
-  const test = getMissingRequestMessage(http_action.request);
-  return { save: getMissingNameMessage(name) ?? test, test };
-}
-
-export function getMissingNameMessage(name: string): string | undefined {
-  return name.trim() === "" ? t`The action needs a name.` : undefined;
-}
-
-function getMissingRequestMessage({
-  url,
-  body,
-}: RequestValues): string | undefined {
+export function getMissingRequestMessage({
+  http_action,
+}: HttpRequestFormValues): string | undefined {
+  const { url, body } = http_action.request;
   if (url.trim() === "") {
     return t`The request needs a URL.`;
   }
@@ -79,10 +65,9 @@ const ROW_LISTS: RowList[] = [
 ];
 
 /**
- * What a save of `values` would lose, or what no server sees, keyed by the form path of its part: a JSON body, GraphQL
- * variables or a condition's value that doesn't parse, a row that would be lost or that repeats a name, and a number
- * input's text that isn't a number. The server checks the rest when the draft is resolved, and the name when it's
- * saved.
+ * What a save of `values` would lose, keyed by the form path of its part: a JSON body, GraphQL variables or a
+ * condition's value that doesn't parse, and a row that would be lost or that repeats a name. The server checks the rest
+ * when the draft is resolved, and the name when it's saved.
  */
 export function getRequestClientErrors(
   values: HttpRequestFormValues,
@@ -96,7 +81,6 @@ export function getRequestClientErrors(
       ),
     ),
     ...getFailureConditionErrors(response.failure_when ?? []),
-    ...getNotNumberErrors(values.http_action, "http_action"),
   };
 }
 

@@ -1,4 +1,5 @@
 import { screen } from "__support__/ui";
+import type { HttpActionBody } from "metabase-types/api";
 
 import { renderFormFields } from "../../components/HttpActionForm/tests/setup";
 
@@ -15,7 +16,13 @@ function FormBlockers() {
 }
 
 describe("useHttpRequestForm", () => {
-  it.each([
+  it.each<{
+    missing: string;
+    name: string;
+    url: string;
+    body?: HttpActionBody;
+    blockers?: Record<string, string>;
+  }>([
     { missing: "nothing", name: "lookupDeal", url: "https://crm.acme.com" },
     {
       missing: "a name, which only a save needs",
@@ -32,9 +39,21 @@ describe("useHttpRequestForm", () => {
         testBlocker: "The request needs a URL.",
       },
     },
-  ])("says what's missing: $missing", ({ name, url, blockers = {} }) => {
+    {
+      missing: "a GraphQL query",
+      name: "lookupDeal",
+      url: "https://crm.acme.com",
+      body: { type: "graphql", query: " " },
+      blockers: {
+        saveBlocker: "The GraphQL body needs a query.",
+        testBlocker: "The GraphQL body needs a query.",
+      },
+    },
+  ])("says what's missing: $missing", ({ name, url, body, blockers = {} }) => {
     renderFormFields(<FormBlockers />, {
-      initialValues: toFormValues(name, { request: { method: "GET", url } }),
+      initialValues: toFormValues(name, {
+        request: { method: "POST", url, body },
+      }),
     });
 
     const shown: unknown = JSON.parse(

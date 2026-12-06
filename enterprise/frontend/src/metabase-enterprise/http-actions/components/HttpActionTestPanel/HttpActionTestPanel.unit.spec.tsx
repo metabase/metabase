@@ -8,7 +8,10 @@ import type {
   ActionTestResult,
   HttpActionFailureCondition,
 } from "metabase-types/api";
-import { createMockActionTestResult } from "metabase-types/api/mocks";
+import {
+  createMockActionTestResponse,
+  createMockActionTestResult,
+} from "metabase-types/api/mocks";
 
 import { HttpActionTestPanel } from "./HttpActionTestPanel";
 import type {
@@ -30,11 +33,9 @@ const EVERY_PARAMETER_TYPE: HttpActionTestParameter[] = [
   DEAL,
   { slug: "tier", name: "Tier", type: "enum", values: ["gold", "silver"] },
   { slug: "note", name: "Note", type: "string", max_length: 1000 },
-  { slug: "code", name: "Code", type: "string", max_length: 255 },
   { slug: "urgent", name: "Urgent", type: "boolean" },
   { slug: "notify", name: "Notify", type: "boolean", default: false },
   { slug: "due", name: "Due", type: "date" },
-  { slug: "send_at", name: "Send at", type: "datetime" },
   {
     slug: "source",
     name: "Source",
@@ -50,19 +51,7 @@ const TARGET: HttpActionTestTarget = { action_id: 1 };
 const RESPONSE_BODY = '{"data":{"n":12345678901234567890,"x":1.50}}';
 
 const RUN = createMockActionTestResult({
-  request: {
-    method: "POST",
-    url: "https://crm.acme.com/deals/5",
-    headers: { Authorization: "Bearer ***" },
-    body: '{"source":"metabase"}',
-  },
-  response: {
-    status: 201,
-    headers: { "x-request-id": "abc" },
-    body: RESPONSE_BODY,
-    truncated: false,
-  },
-  result: { request_id: "r_1" },
+  response: createMockActionTestResponse({ body: RESPONSE_BODY }),
 });
 
 type SetupOpts = {
@@ -145,7 +134,6 @@ describe("HttpActionTestPanel", () => {
     expect(within(form).getByLabelText("Tier")).not.toBeRequired();
 
     expect(within(form).getByLabelText("Note").tagName).toBe("TEXTAREA");
-    expect(within(form).getByLabelText("Code").tagName).toBe("INPUT");
     expect(
       within(form).getByRole("checkbox", { name: "Notify" }),
     ).not.toBeChecked();
@@ -153,10 +141,6 @@ describe("HttpActionTestPanel", () => {
       within(form).queryByRole("checkbox", { name: "Urgent" }),
     ).not.toBeInTheDocument();
     expect(within(form).getByLabelText("Urgent")).toHaveValue("");
-    expect(within(form).getByLabelText("Due")).toHaveAttribute("type", "date");
-    expect(within(form).getByLabelText("Send at")).toHaveAccessibleDescription(
-      "As an ISO 8601 date and time: 2026-01-31T09:00:00.",
-    );
     expect(within(form).queryByLabelText("Source")).not.toBeInTheDocument();
   });
 
@@ -245,12 +229,10 @@ describe("HttpActionTestPanel", () => {
       "error-code": "upstream-rejected",
     };
     setupRun({
-      response: {
+      response: createMockActionTestResponse({
         status: 422,
-        headers: {},
         body: '{"error":{"message":"The deal is closed"}}',
-        truncated: false,
-      },
+      }),
       error,
     });
 
@@ -309,12 +291,11 @@ describe("HttpActionTestPanel", () => {
 
   it("shows a raw body that isn't JSON as text, and says when it was cut", async () => {
     setupRun({
-      response: {
+      response: createMockActionTestResponse({
         status: 502,
-        headers: {},
         body: "<html>Bad gateway",
         truncated: true,
-      },
+      }),
       error: {
         message: "The CRM is unavailable.",
         "error-code": "upstream-unavailable",

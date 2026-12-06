@@ -2,8 +2,12 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [clojure.test.check.clojure-test :refer [defspec]]
+   [clojure.test.check.generators :as gen]
+   [clojure.test.check.properties :as prop]
    [metabase-enterprise.http-actions.test-util :refer [thrown]]
    [metabase-enterprise.http-request.render :as render]
+   [metabase.lib.core :as lib]
    [metabase.test :as mt]
    [metabase.util.json :as json]
    [ring.util.codec :as codec])
@@ -36,12 +40,17 @@
 (def ^:private url-cases
   "`[url query params env expected raw-query]`: the URL a GET renders to, `env` in place of the context's when it isn't
   nil, and the raw query `java.net.URI` reads from it when `raw-query` isn't nil."
-  [;; params, user, request and config values are url-encoded, `+` too; env values and secrets go raw
+  [;; params, user, request and config values are url-encoded, `+` too; env values and secrets go raw before the URL's
+   ;; first `?`, so a base URL or a secret path works, and url-encoded after it, as a query value needs
    ["{{env.base}}/deals/{{params.id}}"             nil {"id" "a/b c"} nil "http://h:4600/deals/a%2Fb%20c"]
    ["{{env.base}}/u/{{user.email}}/{{request.id}}" nil {}             nil "http://h:4600/u/ada%40example.com/req-1"]
    ["{{env.base}}/c/{{config.path}}"               nil {}             nil "http://h:4600/c/x%2Fy"]
    ["{{env.base}}/p?n={{params.n}}"                nil {"n" "1+1"}    nil "http://h:4600/p?n=1%2B1"]
-   ["{{env.base}}/s?key={{secrets.token}}"         nil {}             nil "http://h:4600/s?key=t+k/n"]
+   ["{{env.base}}/s?key={{secrets.token}}"         nil {}             nil "http://h:4600/s?key=t%2Bk%2Fn"]
+   ["{{env.base}}/hooks/{{secrets.token}}"         nil {}             nil "http://h:4600/hooks/t+k/n"]
+   ["https://h/x[[?key={{secrets.token}}]]"        nil {}             nil "https://h/x?key=t%2Bk%2Fn"]
+   ["{{env.base}}/{{secrets.token}}"               nil {}             {"base" "http://h:4600/s?v=1"}
+    "http://h:4600/s?v=1/t%2Bk%2Fn"]
    ;; query entries go after a literal query with &, else after ?, and nothing for none
    ["https://h/search?v=2" {"q" "{{params.q}}"} {"q" "a b"} nil "https://h/search?v=2&q=a+b"]
    ["https://h/search"     {"q" "{{params.q}}"} {"q" "a b"} nil "https://h/search?q=a+b"]
@@ -71,7 +80,9 @@
 (deftest ^:parallel url-test
   (doseq [[url query params env expected raw-query] url-cases]
     (testing [url query params]
-      (let [rendered (:url (render {:method "GET" :url url :query query} params (if env {:env env} {})))]
+      (let [rendered (:url (render (cond-> {:method "GET" :url url} query (assoc :query query))
+                                   params
+                                   (if env {:env env} {})))]
         (is (= expected rendered))
         (when raw-query
           (is (= raw-query (.getRawQuery (URI. ^String rendered))))))))
@@ -134,10 +145,24 @@
       (is (= expected (select-keys (thrown #(render request params ctx)) (keys expected)))))))
 
 (deftest ^:parallel invalid-url-message-leaves-out-secrets-test
-  (let [{:keys [error-code message]} (thrown #(render {:method "GET" :url "https://h/x?key={{secrets.token}}"} {}
+  (let [{:keys [error-code message]} (thrown #(render {:method "GET" :url "https://h/x/{{secrets.token}}"} {}
                                                      {:secrets {"token" "s3cr3t value"}}))]
     (is (= "invalid-parameters" error-code))
     (is (not (re-find #"s3cr3t" message)))))
+
+(deftest ^:parallel missing-non-parameter-value-renders-empty-test
+  (testing "a missing value that isn't a parameter's, as a user's last name or the app in a test, is empty text, and a
+            whole value is left out, as a missing parameter is"
+    (let [rendered (render {:method  "POST"
+                            :url     "https://h/x?app={{app.slug}}"
+                            :headers {:x-user "{{user.id}} {{user.last_name}}" :x-last "{{user.last_name}}"}
+                            :body    {:type    "json"
+                                      :content {:who "{{user.first_name}} {{user.last_name}}" :last "{{user.last_name}}"}}}
+                           {}
+                           {:app {}})]
+      (is (= "https://h/x?app=" (:url rendered)))
+      (is (= {"x-user" "7 "} (:headers rendered)))
+      (is (= {"who" " "} (json/decode (body-string rendered)))))))
 
 (deftest ^:parallel whole-value-keeps-type-test
   (let [json-body #(render {:method "POST" :url "https://h/x" :body {:type "json" :content %}} {"d" 20 "ok" true})]
@@ -324,7 +349,7 @@
 (deftest ^:parallel template-names-test
   (let [request {:method  "POST"
                  :url     "{{env.base}}/deals/{{params.id}}[[?v={{params.v}}]]"
-                 :headers {"Authorization" "Bearer {{secrets.token}}" "X-Key" "{{request.id}}" "X-N" 1}
+                 :headers {"Authorization" "Bearer {{secrets.token}}" "X-Key" "{{request.id}}"}
                  :query   {"app" "{{app.slug}}"}
                  :body    {:type    "json"
                            :content {"by"   {"id" "{{user.id}}" "groups" ["{{user.groups}}"]}
@@ -563,6 +588,54 @@
       (is (= {:env #{"a}"} :secrets #{"b}"}}
              (select-keys (render/template-names {:method "POST" :url "https://h/x" :body {:type "text" :content filled}})
                           [:env :secrets]))))))
+
+(def ^:private read-template #'render/tokens)
+
+(def ^:private write-template #'render/tokens->template)
+
+(def ^:private text-gen
+  "Short text of the characters that the template syntax and its escapes are made of."
+  (gen/fmap str/join (gen/vector (gen/elements [\a \\ \{ \} \[ \] \' \space]) 0 6)))
+
+(def ^:private placeholder-gen
+  (gen/fmap #(assoc (first (read-template "{{params.p}}")) :k (str "params." (str/join %)))
+            (gen/vector (gen/elements [\a \\ \{ \} \[ \]]) 1 5)))
+
+(def ^:private block-gen
+  (gen/fmap #(assoc (first (read-template "[[{{params.p}}]]")) :args %)
+            (gen/tuple text-gen placeholder-gen text-gen)))
+
+(defn- joined
+  "`template-tokens` with adjacent strings joined and empty ones dropped, in blocks too."
+  [template-tokens]
+  (reduce (fn [acc token]
+            (cond
+              (= "" token)                               acc
+              (and (string? token) (string? (peek acc))) (conj (pop acc) (str (peek acc) token))
+              (lib/parsed-optional-param? token)         (conj acc (update token :args joined))
+              :else                                      (conj acc token)))
+          []
+          template-tokens))
+
+(defn- unwritable?
+  "Whether `template-tokens` hold what no escape can write: text that ends in a lone `[` before a block, or a block's
+  text that ends in a lone `]`."
+  [template-tokens]
+  (let [template-tokens (joined template-tokens)]
+    (or (some (fn [[a b]] (and (string? a) (lib/parsed-optional-param? b) (re-find #"(?:^|[^\[])\[$" a)))
+              (partition 2 1 template-tokens))
+        (some (fn [token]
+                (when (lib/parsed-optional-param? token)
+                  (let [last-arg (peek (:args token))]
+                    (or (and (string? last-arg) (re-find #"(?:^|[^\]])\]$" last-arg))
+                        (unwritable? (:args token))))))
+              template-tokens))))
+
+(defspec ^:parallel template-writer-round-trip-test {:num-tests 2000 :seed 20261206}
+  (prop/for-all [template-tokens (gen/such-that (complement unwritable?)
+                                                (gen/vector (gen/one-of [text-gen placeholder-gen block-gen]) 0 5)
+                                                100)]
+    (= (joined template-tokens) (joined (read-template (write-template template-tokens))))))
 
 (def ^:private notes-request
   "A template's request whose JSON body holds escapes, in its own text and next to its config values."

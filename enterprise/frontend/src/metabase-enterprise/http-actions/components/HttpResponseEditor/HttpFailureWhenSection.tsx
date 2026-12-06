@@ -1,7 +1,6 @@
 import { useField, useFormikContext } from "formik";
 import { t } from "ttag";
 
-import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { Alert, Button, Card, Group, Icon, Stack, Text } from "metabase/ui";
 import type { HttpActionFailureCondition } from "metabase-types/api";
 
@@ -106,23 +105,10 @@ export function HttpFailureWhenSection({
       ) : (
         <FormRowList<FailureRow>
           name={FAILURE_WHEN_KEY}
-          empty={
-            <>
-              <Card p={0} shadow="none" withBorder>
-                <ListEmptyState
-                  label={
-                    isGraphqlBody
-                      ? t`No conditions, not even the GraphQL default. Only the status decides.`
-                      : t`No conditions. Only the status decides.`
-                  }
-                />
-              </Card>
-              {isGraphqlBody && (
-                <Alert color="warning" icon={<Icon name="warning" />}>
-                  {t`A response with errors counts as a success.`}
-                </Alert>
-              )}
-            </>
+          emptyMessage={
+            isGraphqlBody
+              ? t`No conditions, not even the GraphQL default. Only the status decides.`
+              : t`No conditions. Only the status decides.`
           }
           renderRow={(row, key) => (
             <>
@@ -160,6 +146,11 @@ export function HttpFailureWhenSection({
             setValue(rest.length > 0 ? rest : undefined);
           }}
         />
+      )}
+      {isGraphqlBody && rows?.length === 0 && (
+        <Alert color="warning" icon={<Icon name="warning" />}>
+          {t`A response with errors counts as a success.`}
+        </Alert>
       )}
     </FormSection>
   );

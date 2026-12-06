@@ -20,7 +20,7 @@ import { FailureConditionSummary } from "../HttpResponseEditor";
 
 import { ResolvedRequestSection } from "./ResolvedRequestSection";
 import { TemplateActionDetachSection } from "./TemplateActionDetach";
-import { TemplateBindings } from "./TemplateBindings";
+import { TemplateBindings, TemplateListSection } from "./TemplateBindings";
 import { TemplateParameterOverrides } from "./TemplateParameterOverrides";
 import {
   CONFIG_KEY,
@@ -118,34 +118,27 @@ function TemplateConfigSection({ entries }: TemplateConfigSectionProps) {
   const placeholderOptions = (envs ?? []).map(({ name }) => `env.${name}`);
 
   return (
-    <FormSection
+    <TemplateListSection
       label={t`Config`}
       description={t`Fixed when the action is defined. A text entry can use a variable, as {{env.name}}; a date or a number can't.`}
+      emptyText={t`This template has no config.`}
+      prefix={CONFIG_KEY}
+      slugs={entries.map(({ slug }) => slug)}
     >
-      {entries.length > 0 ? (
-        <Stack gap="md">
-          {entries.map((entry) => (
-            <FormParameterValueField
-              key={entry.slug}
-              name={`${CONFIG_KEY}.${entry.slug}`}
-              parameter={entry}
-              label={entry.name}
-              description={entry.description ?? undefined}
-              placeholder={
-                entry.default !== undefined ? String(entry.default) : undefined
-              }
-              required={entry.required}
-              placeholderOptions={placeholderOptions}
-            />
-          ))}
-        </Stack>
-      ) : (
-        <Text c="text-secondary">{t`This template has no config.`}</Text>
-      )}
-      <ErrorList
-        prefix={CONFIG_KEY}
-        fieldKeys={entries.map(({ slug }) => `${CONFIG_KEY}.${slug}`)}
-      />
-    </FormSection>
+      {entries.map((entry) => (
+        <FormParameterValueField
+          key={entry.slug}
+          name={`${CONFIG_KEY}.${entry.slug}`}
+          parameter={entry}
+          label={entry.name}
+          description={entry.description ?? undefined}
+          placeholder={
+            entry.default !== undefined ? String(entry.default) : undefined
+          }
+          required={entry.required}
+          placeholderOptions={placeholderOptions}
+        />
+      ))}
+    </TemplateListSection>
   );
 }
