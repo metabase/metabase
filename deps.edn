@@ -841,12 +841,25 @@
   :build/all
   {:exec-fn build/build-cli}
 
+  ;; Build a lean Metabase Sidecar uberjar (skips translations/licenses/static-viz/sourcemaps/PDF fonts,
+  ;; defaults MB_BOOT_PROFILE=sidecar, keeps all DB drivers lazy-loaded or external via :drivers-mode :external).
+  ;;
+  ;;    clojure -X:drivers:build:build/sidecar
+  ;;    clojure -X:drivers:build:build/sidecar :drivers-mode :external
+  :build/sidecar
+  {:exec-fn   build/build-cli
+   :exec-args {:edition :ee
+               :profile :sidecar}}
+
   ;; build just the uberjar (without i18n, drivers, etc.)
   ;;
   ;; clojure -X:build:build/uberjar
   ;; clojure -X:build:build/uberjar :edition :ee
   :build/uberjar
   {:exec-fn build.uberjar/uberjar}
+
+  :build/sidecar-uberjar
+  {:exec-fn build.uberjar/sidecar-uberjar}
 
   ;; List dependencies without a license. Not really 100% sure why this needs `:dev`
   ;;

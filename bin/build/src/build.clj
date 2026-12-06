@@ -20,12 +20,24 @@
     "ee"  :ee
     nil   :oss))
 
-(defn- build-frontend! [edition]
+(defn- profile-from-env-var []
+  (case (env/env :mb-build-profile)
+    "sidecar" :sidecar
+    "full"    :full
+    nil       :full))
+
+(defn- drivers-mode-from-env-var []
+  (case (env/env :mb-drivers-mode)
+    "external" :external
+    "all"      :all
+    nil        :all))
+
+(defn- build-frontend! [edition profile]
   {:pre [(#{:oss :ee} edition)]}
   (let [mb-edition (case edition
                      :ee "ee"
                      :oss "oss")]
-    (u/step (format "Build frontend with MB_EDITION=%s" mb-edition)
+    (u/step (format "Build frontend with MB_EDITION=%s (profile=%s)" mb-edition (name profile))
       (when-not (env/env :ci)
         (u/step "Run 'bun install' to download JavaScript dependencies"
           (u/sh {:dir u/project-root-directory} "bun" "install")))
@@ -38,13 +50,14 @@
                      "EMIT_BUNDLE_STATS" (or (env/env :emit-bundle-stats) "false")
                      "INSTRUMENT_COVERAGE" (or (env/env :instrument-coverage) "false")}}
               "bun" "run" "build-release"))
-      (u/step "Build static viz"
-        (u/sh {:dir u/project-root-directory
-               :env {"PATH"       (env/env :path)
-                     "HOME"       (env/env :user-home)
-                     "WEBPACK_BUNDLE"   "production"
-                     "MB_EDITION" mb-edition}}
-              "bun" "run" "build-release:static-viz"))
+      (when-not (= profile :sidecar)
+        (u/step "Build static viz"
+          (u/sh {:dir u/project-root-directory
+                 :env {"PATH"       (env/env :path)
+                       "HOME"       (env/env :user-home)
+                       "WEBPACK_BUNDLE"   "production"
+                       "MB_EDITION" mb-edition}}
+                "bun" "run" "build-release:static-viz")))
       (u/announce "Frontend built successfully."))))
 
 (defn- build-licenses!
@@ -72,33 +85,46 @@
 (defn- build-uberjar!
   "Build the uberjar. If `basis` is passed, the sources were already compiled in the background (see
   [[start-background-compile!]]), so only package them."
-  [edition basis]
+  [edition basis opts]
   {:pre [(#{:oss :ee} edition)]}
   (u/delete-file-if-exists! uberjar/uberjar-filename)
-  (u/step (format "Build uberjar with profile %s" edition)
+  (u/step (format "Build uberjar with edition %s (profile=%s, drivers=%s)"
+                  edition (name (:profile opts)) (name (:drivers-mode opts)))
     (if basis
-      (uberjar/package! basis)
-      (uberjar/uberjar {:edition edition}))
+      (uberjar/package! basis opts)
+      (uberjar/uberjar (assoc opts :edition edition)))
     (u/assert-file-exists uberjar/uberjar-filename)
     (u/announce "Uberjar built successfully.")))
+
+(defn- build-external-drivers! [edition]
+  (let [plugins-out (u/filename u/project-root-directory "target" "uberjar" "plugins")
+        aliases     (if (= edition :ee)
+                      "-X:build:drivers:ee:build/drivers"
+                      "-X:build:drivers:build/drivers")]
+    (u/step (format "Build external driver plugin JARs into %s" plugins-out)
+      (u/create-directory-unless-exists! plugins-out)
+      (u/sh {:dir u/project-root-directory}
+            "clojure" aliases
+            ":edition" (pr-str edition)
+            ":target-dir" (pr-str plugins-out)))))
 
 (def ^:private all-steps
   "These build steps are run in order during the build process."
   (ordered-map/ordered-map
-   :version      (fn [{:keys [edition version]}]
-                   (version-properties/generate-version-properties-file! edition version))
-   :translations (fn [_]
-                   (u/sh {:dir u/project-root-directory} "bin/i18n/build-translation-resources"))
-   :frontend     (fn [{:keys [edition]}]
-                   (build-frontend! edition))
-   :licenses     (fn [{:keys [edition]}]
-                   (build-licenses! edition))
-   #_#_:drivers      (fn [{:keys [edition]}]
-                       (build-drivers/build-drivers! edition))
-   :python       (fn [{:keys [edition]}]
-                   (build.python/build-python-deps! edition))
-   :uberjar      (fn [{:keys [edition basis]}]
-                   (build-uberjar! edition basis))))
+   :version          (fn [{:keys [edition version]}]
+                       (version-properties/generate-version-properties-file! edition version))
+   :translations     (fn [_]
+                       (u/sh {:dir u/project-root-directory} "bin/i18n/build-translation-resources"))
+   :frontend         (fn [{:keys [edition profile]}]
+                       (build-frontend! edition profile))
+   :licenses         (fn [{:keys [edition]}]
+                       (build-licenses! edition))
+   :external-drivers (fn [{:keys [edition]}]
+                       (build-external-drivers! edition))
+   :python           (fn [{:keys [edition]}]
+                       (build.python/build-python-deps! edition))
+   :uberjar          (fn [{:keys [edition basis profile drivers-mode]}]
+                       (build-uberjar! edition basis {:profile profile, :drivers-mode drivers-mode}))))
 
 (defn- github-actions? []
   (= (System/getenv "GITHUB_ACTIONS") "true"))
@@ -122,10 +148,11 @@
 
   This process's output goes to an in-memory buffer. The compiler runs in a child JVM, so its output goes to files
   under `target/`; those survive if the job is killed before the output is printed."
-  [edition]
+  [edition opts]
   (let [buffer (java.io.StringWriter.)
-        logs   {:out-file (str u/project-root-directory "/target/compile.out.log")
-                :err-file (str u/project-root-directory "/target/compile.err.log")}]
+        logs   (merge {:out-file (str u/project-root-directory "/target/compile.out.log")
+                       :err-file (str u/project-root-directory "/target/compile.err.log")}
+                      opts)]
     (io/make-parents (:out-file logs))
     {:buffer buffer
      :logs   logs
@@ -165,17 +192,27 @@
                            #(print-background-compile-output! compile))
         basis))))
 
+(defn- default-steps-for [profile drivers-mode]
+  (case profile
+    :sidecar (cond-> [:version :frontend :uberjar]
+               (= drivers-mode :external) (conj :external-drivers))
+    [:version :translations :frontend :licenses :python :uberjar]))
+
 (defn build!
   "Programmatic entrypoint."
   ([]
    (build! nil))
 
-  ([{:keys [version edition steps]
-     :or   {edition (edition-from-env-var)
-            steps   (keys all-steps)}}]
-   (let [version  (or version
-                      (version-properties/current-snapshot-version edition))
-         timer    (u/start-timer)
+  ([{:keys [version edition steps profile drivers-mode]
+     :or   {edition      (edition-from-env-var)
+            profile      (profile-from-env-var)
+            drivers-mode (drivers-mode-from-env-var)}}]
+   (let [profile      (u/parse-as-keyword profile)
+         drivers-mode (u/parse-as-keyword drivers-mode)
+         steps        (or steps (default-steps-for profile drivers-mode))
+         version      (or version
+                          (version-properties/current-snapshot-version edition))
+         timer        (u/start-timer)
          ;; AOT compilation doesn't need the frontend, so it starts with the frontend step and `:uberjar` waits for it.
          ;; Not any earlier: `:translations` rewrites `resources/locales.clj`, which the compile reads while it looks for
          ;; namespaces, and a half-written file fails the build.
@@ -184,12 +221,14 @@
          ;; to get the background compile locally.
          background-compile (when (and (not (u/interactive?))
                                        (every? (set (map u/parse-as-keyword steps)) [:frontend :uberjar]))
-                              (delay (start-background-compile! edition)))]
-     (u/step (format "Running build steps for %s version %s: %s"
+                              (delay (start-background-compile! edition {:profile profile, :drivers-mode drivers-mode})))]
+     (u/step (format "Running build steps for %s version %s (profile=%s, drivers=%s): %s"
                      (case edition
                        :oss "Community (OSS) Edition"
                        :ee  "Enterprise Edition")
                      version
+                     (name profile)
+                     (name drivers-mode)
                      (str/join ", " (map name steps)))
        (doseq [step-name steps
                :let      [step-fn (or (get all-steps (u/parse-as-keyword step-name))
@@ -202,7 +241,11 @@
                        :uberjar  (some-> background-compile force await-background-compile!)
                        nil)]
            (do-with-log-group (name step-name)
-                              #(step-fn {:version version, :edition edition, :basis basis})))
+                              #(step-fn {:version      version
+                                         :edition      edition
+                                         :profile      profile
+                                         :drivers-mode drivers-mode
+                                         :basis        basis})))
          (u/announce "Did %s in %d ms." step-name (u/since-ms timer)))
        (u/announce "All build steps finished.")))))
 

@@ -26,7 +26,7 @@
 (s/def ::contact-info (spell/keys :req-un [::name]
                                   :opt-un [::address]))
 
-(def ^:private property-types #{"string" "text" "textFile" "boolean" "secret" "info" "schema-filters" "section" "password"})
+(def ^:private property-types #{"string" "text" "textFile" "boolean" "secret" "info" "schema-filters" "section" "password" "select" "integer"})
 
 (s/def ::display-name string?)
 (s/def ::default any?)
@@ -36,11 +36,15 @@
 
 (s/def ::required boolean?)
 (s/def ::placeholder any?)
+(s/def ::helper-text string?)
+(s/def ::message string?)
+(s/def ::secret-kind string?)
+(s/def ::options (s/coll-of map?))
 (s/def ::type #(contains? property-types %))
 (s/def ::visible-if (s/map-of keyword? any?))
 
 (s/def ::connection-property-map (spell/keys :opt-un [::display-name ::default ::required ::placeholder ::type
-                                                      ::visible-if]))
+                                                      ::visible-if ::helper-text ::message ::secret-kind ::options]))
 
 (s/def ::raw-property-name-ref string?)
 (s/def ::merge (s/cat :property-name ::raw-property-name-ref
@@ -67,6 +71,8 @@
 (s/def ::driver (s/or :single-driver ::single-driver :multiple-drivers (s/coll-of ::single-driver)))
 
 (s/def ::init (s/coll-of (s/multi-spec init-step-type #(get % :step))))
+(s/def ::dependencies (s/coll-of map?))
+(s/def ::extra map?)
 
 (s/def ::plugin-manifest
-  (spell/keys :req-un [::info ::driver] :opt-un [::contact-info ::init]))
+  (spell/keys :req-un [::info ::driver] :opt-un [::contact-info ::init ::dependencies ::extra]))

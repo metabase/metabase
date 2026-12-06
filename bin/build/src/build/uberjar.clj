@@ -46,10 +46,14 @@
       (fn [~duration-ms-binding]
         ~last-form))))
 
-(defn- create-basis [edition]
-  {:pre [(#{:ee :oss} edition)]}
-  (b/create-basis {:project "deps.edn",
-                   :aliases #{edition :drivers}}))
+(defn- create-basis
+  ([edition]
+   (create-basis edition :all))
+  ([edition drivers-mode]
+   {:pre [(#{:ee :oss} edition) (#{:all :external} drivers-mode)]}
+   (b/create-basis {:project "deps.edn",
+                    :aliases (cond-> #{edition}
+                               (= drivers-mode :all) (conj :drivers))})))
 
 (defn- all-paths [basis]
   (concat (:paths basis)
@@ -96,31 +100,34 @@
                   (not (contains? drivers-excluded-from-aot (.getName d))))))
        (map (comp symbol #(str "metabase.driver." %) #(.getName ^File %)))))
 
-(defn- metabase-namespaces-in-topo-order [basis]
-  (let [ns-decls   (into []
-                         (comp (map io/file)
-                               (mapcat ns.find/find-ns-decls-in-dir))
-                         (all-paths basis))
-        ns-symbols (into #{} (map ns.parse/name-from-ns-decl) ns-decls)
-        sorted     (->> (dependencies-graph ns-decls)
-                        ns.deps/topo-sort
-                        (filter ns-symbols))
-        orphans    (remove (set sorted) ns-symbols)
-        all        (concat orphans sorted (all-drivers))]
-    (assert (contains? (set all) 'metabase.core.bootstrap))
-    (when (contains? ns-symbols 'metabase-enterprise.core.dummy-namespace)
-      (assert (contains? (set all) 'metabase-enterprise.core.dummy-namespace)))
-    all))
+(defn- metabase-namespaces-in-topo-order
+  ([basis]
+   (metabase-namespaces-in-topo-order basis :all))
+  ([basis drivers-mode]
+   (let [ns-decls   (into []
+                          (comp (map io/file)
+                                (mapcat ns.find/find-ns-decls-in-dir))
+                          (all-paths basis))
+         ns-symbols (into #{} (map ns.parse/name-from-ns-decl) ns-decls)
+         sorted     (->> (dependencies-graph ns-decls)
+                         ns.deps/topo-sort
+                         (filter ns-symbols))
+         orphans    (remove (set sorted) ns-symbols)
+         all        (concat orphans sorted (when (= drivers-mode :all) (all-drivers)))]
+     (assert (contains? (set all) 'metabase.core.bootstrap))
+     (when (contains? ns-symbols 'metabase-enterprise.core.dummy-namespace)
+       (assert (contains? (set all) 'metabase-enterprise.core.dummy-namespace)))
+     all)))
 
 (defn- compile-sources!
   "AOT-compile the sources in `basis`. The compiler runs in a child JVM; pass `:out-file` and `:err-file` to write its
   output to those files instead of inheriting this process's stdout and stderr."
-  [basis {:keys [out-file err-file]}]
+  [basis {:keys [out-file err-file drivers-mode], :or {drivers-mode :all}}]
   (u/step "Compile Clojure source files"
     (let [paths    (all-paths basis)
           _        (u/announce "Compiling Clojure files in %s" (pr-str paths))
           ns-decls (u/step "Determine compilation order for Metabase files"
-                     (metabase-namespaces-in-topo-order basis))]
+                     (metabase-namespaces-in-topo-order basis drivers-mode))]
       (with-duration-ms [duration-ms]
         (b/compile-clj (cond-> {:basis      basis
                                 :src-dirs   paths
@@ -152,16 +159,61 @@
    ;; sources are build inputs only. They are ~27 MB and nothing reads them at runtime.
    #"^frontend_client/app/locales/"])
 
-(defn- copy-resources! [basis]
-  (u/step "Copy resources"
-    ;; put module config file on classpath for log team attribution
-    (b/copy-file {:src ".clj-kondo/config/modules/config.edn"
-                  :target "resources/metabase/config/modules.edn"})
-    (doseq [path (all-paths basis)]
-      (u/step (format "Copy resources from %s" path)
-        (b/copy-dir {:target-dir class-dir
-                     :src-dirs   [path]
-                     :ignores    resource-ignore-patterns})))))
+(def ^:private sidecar-resource-ignore-patterns
+  "Extra resource exclusions for `:sidecar` builds (source maps and CJK PDF fonts not needed by headless sidecars)."
+  [#"^frontend_client/.*\.map$"
+   #"^fonts/pdf/"])
+
+(defn- bundled-manifest-resource-paths
+  "Collect relative classpath paths of all `metabase/*/metabase-plugin.yaml` files that will be packaged into
+  the uberjar, so runtime plugin discovery can skip scanning the full uberjar ZIP filesystem."
+  [basis]
+  (let [roots (cons class-dir (:classpath-roots basis))]
+    (->> roots
+         (map io/file)
+         (filter #(.isDirectory ^File %))
+         (mapcat (fn [^File root]
+                   (let [mb-dir (io/file root "metabase")]
+                     (when (.isDirectory mb-dir)
+                       (for [^File sub (.listFiles mb-dir)
+                             :when (.isDirectory sub)
+                             :let  [manifest (io/file sub "metabase-plugin.yaml")]
+                             :when (.isFile manifest)]
+                         (str "metabase/" (.getName sub) "/metabase-plugin.yaml"))))))
+         distinct
+         sort
+         vec)))
+
+(defn- write-build-metadata!
+  "Write build-time metadata files into `class-dir` (`bundled-manifests.edn` and, for `:sidecar` profile,
+  `build-profile.edn`)."
+  [basis {:keys [profile], :or {profile :full}}]
+  (let [manifests-file (io/file class-dir "metabase" "plugins" "bundled-manifests.edn")
+        manifests      (bundled-manifest-resource-paths basis)]
+    (io/make-parents manifests-file)
+    (spit manifests-file (pr-str manifests))
+    (u/announce "Indexed %d bundled plugin manifest(s)." (count manifests)))
+  (when (= profile :sidecar)
+    (let [profile-file (io/file class-dir "metabase" "config" "build-profile.edn")]
+      (io/make-parents profile-file)
+      (spit profile-file (pr-str {:boot-profile :sidecar}))
+      (u/announce "Wrote default :sidecar boot profile metadata."))))
+
+(defn- copy-resources!
+  ([basis]
+   (copy-resources! basis nil))
+  ([basis {:keys [profile], :or {profile :full}}]
+   (u/step "Copy resources"
+     (let [ignores (cond-> resource-ignore-patterns
+                     (= profile :sidecar) (into sidecar-resource-ignore-patterns))]
+       ;; put module config file on classpath for log team attribution
+       (b/copy-file {:src ".clj-kondo/config/modules/config.edn"
+                     :target "resources/metabase/config/modules.edn"})
+       (doseq [path (all-paths basis)]
+         (u/step (format "Copy resources from %s" path)
+           (b/copy-dir {:target-dir class-dir
+                        :src-dirs   [path]
+                        :ignores    ignores})))))))
 
 (def ^:private dependency-ignore-patterns
   "Files to ignore when copying resources from our dependencies."
@@ -240,17 +292,20 @@
         :when  (.isFile f)]
     [(str/replace (str (.relativize (.toPath src-dir) (.toPath f))) \\ \/) f]))
 
-(defn- create-uberjar! [basis]
-  (u/step "Create uberjar"
-    (with-duration-ms [duration-ms]
-      (uber/uber {:class-dir         class-dir
-                  :uber-file         uberjar-filename
-                  :conflict-handlers conflict-handlers
-                  :basis             basis
-                  :exclude           dependency-ignore-patterns
-                  :manifest          (manifest)
-                  :extra-files       (non-aot-driver-sources)})
-      (u/announce "Created uberjar in %.1f seconds." (/ duration-ms 1000.0)))))
+(defn- create-uberjar!
+  ([basis]
+   (create-uberjar! basis nil))
+  ([basis {:keys [drivers-mode], :or {drivers-mode :all}}]
+   (u/step "Create uberjar"
+     (with-duration-ms [duration-ms]
+       (uber/uber {:class-dir         class-dir
+                   :uber-file         uberjar-filename
+                   :conflict-handlers conflict-handlers
+                   :basis             basis
+                   :exclude           dependency-ignore-patterns
+                   :manifest          (manifest)
+                   :extra-files       (if (= drivers-mode :all) (non-aot-driver-sources) [])})
+       (u/announce "Created uberjar in %.1f seconds." (/ duration-ms 1000.0))))))
 
 (defn compile!
   "Clean the build output and AOT-compile the Clojure sources for `edition`. Returns the basis to pass to
@@ -258,27 +313,39 @@
   for `options`."
   ([edition]
    (compile! edition nil))
-  ([edition options]
+  ([edition {:keys [drivers-mode], :or {drivers-mode :all}, :as options}]
    (clean!)
-   (doto (create-basis edition)
+   (doto (create-basis edition drivers-mode)
      (compile-sources! options))))
 
 (defn package!
   "Package the output of [[compile!]] and the resources, including the built frontend, into the uberjar."
-  [basis]
-  (with-duration-ms [duration-ms]
-    (copy-resources! basis)
-    (create-uberjar! basis)
-    (u/announce "Built %s in %.1f seconds." uberjar-filename (/ duration-ms 1000.0))))
+  ([basis]
+   (package! basis nil))
+  ([basis options]
+   (with-duration-ms [duration-ms]
+     (copy-resources! basis options)
+     (write-build-metadata! basis options)
+     (create-uberjar! basis options)
+     (u/announce "Built %s in %.1f seconds." uberjar-filename (/ duration-ms 1000.0)))))
 
 (defn uberjar
   "Build just the uberjar (no i18n, FE, or anything else). You can run this from the CLI like:
 
     clojure -X:build:build/uberjar
-    clojure -X:build:build/uberjar :edition :ee"
-  [{:keys [edition], :or {edition :oss}}]
-  (u/step (format "Build %s uberjar" edition)
-    (package! (compile! edition))))
+    clojure -X:build:build/uberjar :edition :ee
+    clojure -X:build:build/uberjar :edition :ee :profile :sidecar"
+  [{:keys [edition profile drivers-mode], :or {edition :oss, profile :full, drivers-mode :all}}]
+  (let [profile      (u/parse-as-keyword profile)
+        drivers-mode (u/parse-as-keyword drivers-mode)
+        opts         {:profile profile, :drivers-mode drivers-mode}]
+    (u/step (format "Build %s uberjar (profile=%s, drivers=%s)" edition (name profile) (name drivers-mode))
+      (package! (compile! edition opts) opts))))
+
+(defn sidecar-uberjar
+  "Build just the sidecar uberjar (defaults to `:edition :ee :profile :sidecar :drivers-mode :all`)."
+  [options]
+  (uberjar (merge {:edition :ee, :profile :sidecar, :drivers-mode :all} options)))
 
 (defn detect-class-conflicts
   "Run [[uber/uber]] against `basis` (no AOT, no resources) and return a seq of
