@@ -50,7 +50,7 @@
    [toucan2.core :as t2])
   (:import
    (java.io File)
-   (java.sql Connection SQLException SQLTransientConnectionException)
+   (java.sql Connection DatabaseMetaData PreparedStatement SQLException SQLTimeoutException SQLTransientConnectionException)
    (java.util Properties)
    (org.mariadb.jdbc UrlParser)))
 
@@ -1344,26 +1344,63 @@
          "webapp@localhost"
          "SET ROLE 'webapp'@'localhost';")))))
 
+(defn- timeout-recording-connection
+  "A MariaDB Connector/J `Connection` to a MySQL `version` server whose statements record their query timeouts."
+  ^Connection [^String version timeouts]
+  (let [metadata  (reify DatabaseMetaData
+                    (getDriverName [_] "MariaDB Connector/J")
+                    (getDatabaseProductVersion [_] version)
+                    (getDatabaseMajorVersion [_] (parse-long (first (str/split version #"\.")))))
+        statement (fn [conn]
+                    (reify PreparedStatement
+                      (getConnection [_] conn)
+                      (setQueryTimeout [_ seconds] (swap! timeouts conj seconds))
+                      (setObject [_ _ _])))]
+    (reify Connection
+      (getMetaData [_] metadata)
+      (createStatement [this _ _ _] (statement this))
+      (prepareStatement [this _ _ _ _] (statement this)))))
+
+(defn- statement-query-timeouts
+  "The query timeouts set on the statement that sql-jdbc creates with `params` for a MySQL `version` server."
+  [version params]
+  (let [timeouts (atom [])]
+    (sql-jdbc.execute/statement-or-prepared-statement
+     :mysql (timeout-recording-connection version timeouts) "SELECT 1" params nil)
+    @timeouts))
+
+(deftest mysql-26-statements-carry-no-query-timeout-test
+  (binding [driver.settings/*query-timeout-ms* 7000]
+    (doseq [[statement-type params] [["statement" []] ["prepared statement" ["shop"]]]]
+      (testing statement-type
+        (testing "a MySQL 9 server gets the query timeout"
+          (is (= [7] (statement-query-timeouts "9.7.1" params))))
+        (testing "a MySQL 26 server gets none, since MariaDB Connector/J would send it as SQL MySQL 26 rejects (#83703)"
+          (is (= [] (statement-query-timeouts "26.7.0" params))))))))
+
 (deftest ^:synchronized cancel-slow-mysql-query-via-query-timeout-test
   (mt/test-driver :mysql
-    (testing "Slow MySQL query is cancelled server-side when *query-timeout-ms* elapses (GHY-3266)"
-      ;; `SELECT SLEEP(60)` would normally take 60s. With `*query-timeout-ms*` of 2s the canceled-chan timer fires
-      ;; (and `Statement.setQueryTimeout` also fires); both reach the MariaDB Connector/J `.cancel()` path which
-      ;; issues `KILL QUERY` on a side connection. The query should error within a few seconds, not run to
-      ;; completion. Cancellation evidence: the query throws AND finishes far short of 60s. We don't assert on the
-      ;; exception message because QP output-schema middleware wraps the underlying SQLException — the timing is
-      ;; the load-bearing assertion.
-      (binding [driver.settings/*query-timeout-ms* 2000]
-        (let [timer   (u/start-timer)
-              query   (mt/native-query {:query "SELECT SLEEP(60) AS s"})
-              result  (try
-                        (qp/process-query query)
-                        (catch Throwable e e))
-              elapsed (u/since-ms timer)]
-          (is (instance? Throwable result)
-              "query should throw rather than completing normally")
-          (is (< elapsed 30000)
-              (format "query should be cancelled well before SLEEP(60) completes naturally — took %.0f ms" elapsed)))))))
+    (testing "Slow MySQL query is cancelled server-side when *query-timeout-ms* elapses (GHY-3266, #59070)"
+      (let [spec            (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+            running-queries #(jdbc/query spec [(str "SELECT ID FROM information_schema.PROCESSLIST"
+                                                    " WHERE ID <> CONNECTION_ID() AND INFO LIKE '%timeout_probe%'")])]
+        (binding [driver.settings/*query-timeout-ms* 2000]
+          (let [timer  (u/start-timer)
+                query  (lib/native-query (mt/metadata-provider)
+                                         (str "SELECT x AS timeout_probe FROM (SELECT 1 AS x UNION ALL SELECT 2 AS x) t"
+                                              " WHERE SLEEP(30) = 0"))
+                result (future
+                         (try
+                           (qp/process-query query)
+                           (catch Throwable e e)))]
+            (is (seq (u/poll {:thunk running-queries, :done? seq, :timeout-ms 10000}))
+                "the query runs on the server before the timeout")
+            (is (some #(instance? SQLTimeoutException %) (u/full-exception-chain @result))
+                "the query fails with a timeout, which MySQL raises only when a row follows the interrupted SLEEP")
+            (is (< (u/since-ms timer) 30000)
+                "the query fails well before its 60 seconds of SLEEP complete")
+            (is (some? (u/poll {:thunk running-queries, :done? empty?}))
+                "the query no longer runs on the server")))))))
 
 (deftest ^:parallel compile-create-index-test
   (testing "btree renders with backticks; UNIQUE only when asked, direction only on btree"
