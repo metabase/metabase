@@ -650,6 +650,15 @@
             (fn [emails]
               (is (empty? emails)))}))))))
 
+(deftest send-once-stays-active-while-email-is-not-set-up-test
+  (notification.tu/with-card-notification
+    [notification {:notification-card {:send_once true}
+                   :handlers          [@notification.tu/default-email-handler]}]
+    (mt/with-temporary-setting-values [email-smtp-host nil]
+      (notification/send-notification! (t2/select-one :model/Notification :id (:id notification)))
+      (testing "the email was skipped, not sent, so the alert must send once email is set up"
+        (is (true? (t2/select-one-fn :active :model/Notification :id (:id notification))))))))
+
 (deftest send-once-with-goal-test
   (notification.tu/with-card-notification
     [notification {:card              {:dataset_query          (mt/mbql-query
@@ -863,7 +872,8 @@
                                                                                         :user_id (mt/user->id :rasta)}
                                                                                        {:type :notification-recipient/raw-value
                                                                                         :details {:value "ngoc@metabase.com"}}]}]}]
-         (notification/send-notification! notification :notification/sync? true)
+         (notification.tu/with-captured-channel-send!
+           (notification/send-notification! notification :notification/sync? true))
          (is (=? {:topic    :alert-send
                   :user_id  (mt/user->id :crowberto)
                   :model    "Pulse"

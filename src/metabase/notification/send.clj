@@ -5,6 +5,7 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
    [metabase.channel.core :as channel]
+   [metabase.channel.settings :as channel.settings]
    [metabase.config.core :as config]
    [metabase.notification.db :as notification.db]
    [metabase.notification.models :as models.notification]
@@ -174,6 +175,14 @@
                     :response/keys   #{:failed-handlers})
              e)))
 
+(defn- unsendable-handler-fn
+  "A predicate for the handlers that cannot send at all now: the email handlers while email is not set up. They are
+  skipped, not failed: a retry cannot help, and an instance with no email would log an error on every scheduled send."
+  []
+  (if (channel.settings/email-configured?)
+    (constantly false)
+    #(= :channel/email (:channel_type %))))
+
 (defn- hydrate-notification
   [notification-info]
   (case (:payload_type notification-info)
@@ -232,6 +241,8 @@
         (let [hydrated-notification (-> (hydrate-notification notification-info)
                                         (update :handlers models.notification/remove-disallowed-email-recipients))
               handlers              (:handlers hydrated-notification)
+              unsendable?           (unsendable-handler-fn)
+              sendable              (remove unsendable? handlers)
               failures              (volatile! [])]
           (task-history/with-task-history {:task          "notification-send"
                                            :task_details {:notification_id       id
@@ -241,12 +252,16 @@
             (let [notification-payload (-> hydrated-notification
                                            notification.payload/notification-payload
                                            (dissoc :handlers))
-                  skip-reason          (notification.payload/skip-reason notification-payload)]
+                  skip-reason          (or (notification.payload/skip-reason notification-payload)
+                                           (when (and (seq handlers) (empty? sendable))
+                                             :email-not-configured))]
               (if skip-reason
                 (log/info "Skipping" {:skip-reason skip-reason})
                 (do
                   (log/debugf "Found %d handlers" (count handlers))
-                  (doseq [handler handlers]
+                  (when-let [skipped (seq (filter unsendable? handlers))]
+                    (log/info "Skipping email handlers: email is not set up" {:handler-ids (map :id skipped)}))
+                  (doseq [handler sendable]
                     (log/with-context {:handler_id   (:id handler)
                                        :channel_type (:channel_type handler)}
                       (try
