@@ -194,6 +194,8 @@
                  {:term-queries     (or (coerce-query-list term-queries) [])
                   :semantic-queries (or (coerce-query-list semantic-queries) [])
                   :entity-types     ["table" "metric" "model" "question" "dashboard" "collection"]
+                  ;; Weak hits are outside this endpoint's response contract.
+                  :vector-selection :cutoff
                   :limit            (or (request/limit) 50)})]
     {:data        results
      :total_count (count results)}))
