@@ -96,6 +96,40 @@
         (is (= all-columns
                (field-names :crowberto)))))))
 
+(defn- native-sandbox-with-required-variable [attributes]
+  {:gtaps      {:venues {:query      (lib/native-query (mt/metadata-provider)
+                                                       "SELECT ID, NAME, CATEGORY_ID FROM VENUES WHERE CATEGORY_ID = {{cat}}")
+                         :remappings {:cat [:variable [:template-tag "cat"]]}}}
+   :attributes attributes})
+
+(defn- sandbox-card-column-names [group]
+  (some->> (t2/select-one-fn :card_id :model/Sandbox :group_id (u/the-id group))
+           (t2/select-one-fn :result_metadata :model/Card :id)
+           (into #{} (map :name))))
+
+(deftest query-metadata-native-sandbox-without-result-metadata-test
+  (testing "GET /api/table/:id/query_metadata for a native sandbox question that has no result metadata"
+    (met/with-gtaps! (native-sandbox-with-required-variable {:cat "50"})
+      (testing "the sandbox question starts with no result metadata"
+        (is (nil? (sandbox-card-column-names &group))))
+      (testing "the sandboxed user sees the columns of the sandbox question on the first request"
+        (is (= #{"CATEGORY_ID" "ID" "NAME"}
+               (field-names :rasta))))
+      (testing "the sandbox question keeps those columns"
+        (is (= #{"CATEGORY_ID" "ID" "NAME"}
+               (sandbox-card-column-names &group))))
+      (testing "an admin still sees every column"
+        (is (= all-columns
+               (field-names :crowberto))))))
+  (testing "GET /api/table/:id/query_metadata for a native sandbox question that cannot run for the user"
+    (met/with-gtaps! (native-sandbox-with-required-variable {})
+      (testing "the sandboxed user sees no columns"
+        (is (= []
+               (:fields (mt/user-http-request :rasta :get 200
+                                              (format "table/%d/query_metadata" (mt/id :venues)))))))
+      (testing "the sandbox question still has no result metadata"
+        (is (nil? (sandbox-card-column-names &group)))))))
+
 (deftest query-metadata-sandbox-without-restricted-columns-test
   (testing "GET /api/table/:id/query_metadata"
     (testing (str "If a GTAP has a question, but that question doesn't include a clause to restrict the columns that "

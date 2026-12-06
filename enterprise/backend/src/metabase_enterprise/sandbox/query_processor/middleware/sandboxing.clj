@@ -243,6 +243,15 @@
               (lib/update-query-stage query 0 assoc :lib/stage-metadata (lib/->normalized-stage-metadata cols))))))
       query))
 
+(mu/defn sandbox-card-columns! :- [:maybe [:sequential ::lib.schema.metadata/column]]
+  "Return the columns of the native Card of `sandbox` for the current user, saving them on the Card when it has none."
+  [metadata-providerable          :- ::lib.schema.metadata/metadata-providerable
+   {card-id :card_id :as sandbox} :- ::sandbox]
+  (-> (card-sandbox->query metadata-providerable sandbox)
+      (ensure-native-queries-have-metadata card-id)
+      (lib/query-stage 0)
+      (get-in [:lib/stage-metadata :columns])))
+
 (mu/defn- sandbox->query :- ::lib.schema/query
   "Get the query associated with a `sandbox`."
   [metadata-providerable           :- ::lib.schema.metadata/metadata-providerable

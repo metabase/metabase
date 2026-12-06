@@ -8,9 +8,11 @@
 
   ## Fail-closed semantics
 
-  If `find-sandbox-source-cards` returns a card for the given (user, table) but that
-  card's `:result_metadata` is `nil` or `[]`, the allowed-column set is empty and every
-  field is filtered out. This is intentional.
+  A native card without `:result_metadata`, such as one whose required variable only the
+  sandbox fills, gets it the way a sandboxed query gets it: computed for the current user
+  and saved on the card. If `find-sandbox-source-cards` returns a card for the given
+  (user, table) whose `:result_metadata` is still `nil` or `[]`, the allowed-column set is
+  empty and every field is filtered out. This is intentional.
 
   *Fail-open* (returning all columns when the allowed set is unknowable) would silently
   degrade a sandbox stuck in failed-metadata-extraction state into no column restriction
@@ -23,11 +25,13 @@
   card — which is what we want, given the alternative is leaking every column."
   (:require
    [metabase-enterprise.sandbox.db :as sandbox.db]
+   [metabase-enterprise.sandbox.query-processor.middleware.sandboxing :as sandboxing]
    [metabase.lib.core :as lib]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.queries.schema :as queries.schema]
    [metabase.util :as u]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
@@ -55,6 +59,19 @@
     [:id   {:optional true} ms/PositiveInt]
     [:name {:optional true} :string]]])
 
+(defn- assoc-native-result-metadata!
+  "Return `card` with the columns its native query returns for the current user as its `:result_metadata` when it has
+  none, saving them on the Card, or `card` unchanged when they cannot be computed."
+  [{query :dataset_query :as card} sandbox]
+  (if (and (empty? (:result_metadata card))
+           (some-> query lib/native-only-query?))
+    (try
+      (assoc card :result_metadata (sandboxing/sandbox-card-columns! query sandbox))
+      (catch Throwable e
+        (log/warnf "Error computing the columns of Sandbox Card %d: %s" (:id card) (ex-message e))
+        card))
+    card))
+
 (mu/defn find-sandbox-source-cards :- [:map-of ms/PositiveInt :map]
   "Return `{table-id => sandbox-source-card}` for the `table-ids` that have a Card-backed sandbox for the current user.
   Tables with no sandbox, or with attribute-only sandboxes (no `card_id`), are absent. Reads `perms/sandboxes-for-user`,
@@ -65,9 +82,9 @@
     (if (seq card-ids)
       (let [cards-by-id (sandbox.db/cards-by-id card-ids)]
         (into {}
-              (keep (fn [{:keys [table_id card_id]}]
+              (keep (fn [{:keys [table_id card_id] :as sandbox}]
                       (when-let [card (get cards-by-id card_id)]
-                        [table_id card])))
+                        [table_id (assoc-native-result-metadata! card sandbox)])))
               sandboxes))
       {})))
 
