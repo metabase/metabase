@@ -27,15 +27,7 @@
      (when-not (:include-archived? opts)
        [:= (column :archived) false])
      [:or
-      [:exists ^:allow-subquery {:select [[[:inline 1] :one]]
-                                 :from   [[(t2/table-name :model/Collection) :synced_root]]
-                                 :where  [:and
-                                          [:= :synced_root.is_remote_synced true]
-                                          [:= :synced_root.location "/"]
-                                          [:or
-                                           [:= :synced_root.id (column :id)]
-                                           [:like (column :location)
-                                            [:concat [:literal "/"] :synced_root.id [:literal "/%"]]]]]}]
+      [:= (column :is_remote_synced) true]
       [:in (column :namespace) (mapv name always-synced)]]]))
 
 (mu/defn collection

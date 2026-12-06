@@ -152,14 +152,6 @@
     (remote-sync.db/worktree-branch worktree-id)
     (setting/get :remote-sync-branch)))
 
-(defn set-branch!
-  "Make `new-branch` the branch the current request syncs: its worktree's, or the `remote-sync-branch` setting in the
-  main app."
-  [new-branch]
-  (if-let [worktree-id (when (mdb/non-default-worktree?) (mdb/worktree-id))]
-    (remote-sync.db/update-worktree! worktree-id {:branch new-branch})
-    (setting/set! :remote-sync-branch new-branch)))
-
 (defn repository
   "The repository of the remote sync settings, which the caller must close."
   ^java.io.Closeable []

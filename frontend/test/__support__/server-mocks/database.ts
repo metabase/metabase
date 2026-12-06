@@ -284,6 +284,21 @@ export const setupSchemaEndpoints = (db: Database) => {
   });
 };
 
+export const setupSchemaTablesNotFoundEndpoint = (
+  databaseId: DatabaseId,
+  schema: SchemaName,
+) => {
+  const isQueryParam = shouldSchemaBePassedAsQueryParam(schema);
+  fetchMock.get({
+    url: isQueryParam
+      ? `path:/api/database/${databaseId}/schema/`
+      : `path:/api/database/${databaseId}/schema/${encodeURIComponent(schema)}`,
+    ...(isQueryParam && { query: { schema } }),
+    response: { status: 404, body: "Not found." },
+    name: `database-${databaseId}-schema-${schema}`,
+  });
+};
+
 export const setupListDatabaseSchemasEndpoint = (
   databaseId: DatabaseId,
   schemaNames: SchemaName[],
