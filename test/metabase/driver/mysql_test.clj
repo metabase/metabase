@@ -1533,3 +1533,32 @@
                    nil
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
+
+(deftest ^:parallel temporal-parameter-runs-as-previewed-typed-literal-test
+  (testing "A temporal parameter runs as the typed literal the SQL preview shows, not as an untyped string (#46680)"
+    (mt/test-driver :mysql
+      (mt/with-results-timezone-id "America/Los_Angeles"
+        (doseq [[value literal base-type] [["2025-12-17"                 "date '2025-12-17'"                      :type/Date]
+                                           ["2025-12-17T10:00:00"        "timestamp '2025-12-17 10:00:00'"        :type/DateTime]
+                                           ["2025-12-17T10:00:00.123456" "timestamp '2025-12-17 10:00:00.123456'" :type/DateTime]
+                                           ["2025-12-17T10:00:00+07:00"  "timestamp '2025-12-16 19:00:00'"        :type/DateTime]]]
+          (testing value
+            (let [query    (-> (lib/native-query (mt/metadata-provider) "SELECT {{t}} AS t")
+                               (lib/with-template-tags {"t" {:id "t", :name "t", :display-name "T", :type :date}})
+                               (assoc :parameters [{:type   :date/single
+                                                    :target [:variable [:template-tag "t"]]
+                                                    :value  value}]))
+                  expected {:query (str "SELECT " literal " AS t"), :params []}]
+              (is (= expected (select-keys (qp.compile/compile query) [:query :params])))
+              (is (= expected (select-keys (qp.compile/compile-with-inline-parameters query) [:query :params])))
+              (is (= [base-type] (map :base_type (mt/cols (qp/process-query query))))))))))))
+
+(deftest ^:parallel temporal-value-compiles-to-typed-literal-test
+  (testing "Zoned date-times and times compile to typed literals too (#46680)"
+    (driver/with-driver :mysql
+      (mt/with-results-timezone-id "America/Los_Angeles"
+        (doseq [[t literal] [[#t "2025-12-17T10:00:00+07:00[Asia/Bangkok]" "timestamp '2025-12-16 19:00:00'"]
+                             [#t "10:00:00.5"                              "time '10:00:00.5'"]
+                             [#t "10:00:00+07:00"                          "time '03:00:00'"]]]
+          (testing (pr-str t)
+            (is (= [literal] (sql.qp/format-honeysql :mysql (sql.qp/->honeysql :mysql t))))))))))
