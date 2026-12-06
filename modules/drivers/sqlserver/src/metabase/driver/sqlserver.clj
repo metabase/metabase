@@ -228,8 +228,14 @@
   [_driver base-type]
   (type->database-type base-type))
 
+(defn- additional-options-set-encrypt?
+  "Whether the additional options string sets `encrypt`. mssql-jdbc property names are case-insensitive."
+  [additional-options]
+  (contains? (into #{} (map str/trim) (keys (sql-jdbc.common/additional-options->map additional-options :semicolon)))
+             "encrypt"))
+
 (defmethod sql-jdbc.conn/connection-details->spec :sqlserver
-  [_ {:keys [user password db host port instance domain ssl auth-mode
+  [_ {:keys [user password db host port instance domain ssl auth-mode additional-options
              ad-client-id ad-client-secret ad-managed-identity-client-id]
       :or   {user "dbuser", password "dbpassword", db "", host "localhost"
              auth-mode "sql"}
@@ -245,7 +251,6 @@
                     ;; Wait up to 10 seconds for connection success. If we get no response by then, consider the
                     ;; connection failed.
                     :loginTimeout       10
-                    :encrypt            (boolean ssl)
                     ;; only crazy people would want this. See
                     ;; https://docs.microsoft.com/en-us/sql/connect/jdbc/configuring-how-java-sql-time-values-are-sent-to-the-server?view=sql-server-ver15
                     :sendTimeAsDatetime false}
@@ -298,7 +303,12 @@
         ;; initiates SQL Server Browser lookup, which breaks Microsoft Fabric / Synapse serverless endpoints
         ;; that drop the connection whenever the property is present (#81270)
         (merge (when port {:port port})
-               (when-not (str/blank? instance) {:instanceName instance}))
+               (when-not (str/blank? instance) {:instanceName instance})
+               ;; mssql-jdbc gives Properties precedence over URL options, so `:encrypt` would override an
+               ;; `encrypt` in the additional options, such as `encrypt=strict` (TDS 8.0), which the SSL toggle
+               ;; cannot express.
+               (when-not (additional-options-set-encrypt? additional-options)
+                 {:encrypt (boolean ssl)}))
         (sql-jdbc.common/handle-additional-options details, :seperator-style :semicolon))))
 
 (def ^:private sqlserver-disallowed-parameters
