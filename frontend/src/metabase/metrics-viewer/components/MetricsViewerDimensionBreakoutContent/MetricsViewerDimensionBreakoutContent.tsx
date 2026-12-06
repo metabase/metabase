@@ -18,11 +18,16 @@ import type { MetricSlot } from "metabase/metrics-viewer/utils/metric-slots";
 import { Box, Flex, Stack } from "metabase/ui";
 import { getObjectKeys } from "metabase/utils/objects";
 import type { OnBrush } from "metabase/visualizations/types";
+import type { VisualizationGridSize } from "metabase/viz-core";
 import type { DimensionMetadata, MetricDefinition } from "metabase-lib/metric";
 import * as LibMetric from "metabase-lib/metric";
 import { isDateWithoutTime } from "metabase-lib/v1/types/utils/isa";
 
-export function MetricsViewerDimensionBreakoutContent() {
+export function MetricsViewerDimensionBreakoutContent({
+  gridSize,
+}: {
+  gridSize?: VisualizationGridSize;
+}) {
   const {
     definitions,
     formulaEntities,
@@ -164,6 +169,7 @@ export function MetricsViewerDimensionBreakoutContent() {
   return (
     <Stack flex="1 0 auto" gap={0}>
       <MetricsViewerVisualization
+        gridSize={gridSize}
         onBrush={isTimeDimensionBreakout ? handleBrush : undefined}
         chartColumnLabelsByEntityIndex={
           showPerMapColumnLabels ? dimensionItemsByEntityIndex : undefined

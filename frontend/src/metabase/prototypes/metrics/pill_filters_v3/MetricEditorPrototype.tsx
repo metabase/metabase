@@ -1,0 +1,1166 @@
+/* eslint-disable boundaries/element-types -- throwaway prototype: embeds the real Metric Explorer's parts. */
+import cx from "classnames";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+
+import { useListMeasuresQuery } from "metabase/api";
+import { PillTabNavigation } from "metabase/common/components/PillTabNavigation";
+import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
+import {
+  PaneHeader,
+  PaneHeaderActions,
+  PaneHeaderInput,
+  PanelHeaderTitle,
+} from "metabase/common/data-studio/components/PaneHeader";
+import { BreakoutLegend } from "metabase/metrics-viewer/components/BreakoutLegend/BreakoutLegend";
+import { DimensionPickerSidebar } from "metabase/metrics-viewer/components/DimensionPickerSidebar";
+import {
+  MetricsViewerEmptyState,
+  MetricsViewerNoDimensionBreakoutEmptyState,
+} from "metabase/metrics-viewer/components/EmptyState";
+import { MetricsViewerDimensionBreakoutContent } from "metabase/metrics-viewer/components/MetricsViewerDimensionBreakoutContent";
+import {
+  MetricsViewerProvider,
+  useMetricsViewerContext,
+} from "metabase/metrics-viewer/context";
+import { useViewerState } from "metabase/metrics-viewer/hooks";
+import PageS from "metabase/metrics-viewer/pages/MetricsViewerPage/MetricsViewerPage.module.css";
+import type {
+  ExpressionSubToken,
+  MetricSourceId,
+  MetricsViewerFormulaEntity,
+} from "metabase/metrics-viewer/types/viewer-state";
+import { getDimensionBreakoutLabel } from "metabase/metrics-viewer/utils/dimension-breakouts";
+import { stampMetricCounts } from "metabase/metrics-viewer/utils/expression";
+import { useLocation, useNavigate } from "metabase/router";
+import {
+  ActionIcon,
+  Box,
+  Breadcrumbs,
+  Card,
+  Center,
+  Flex,
+  Group,
+  Icon,
+  Loader,
+  SegmentedControl,
+  Stack,
+  Text,
+} from "metabase/ui";
+import type * as LibMetric from "metabase-lib/metric";
+import type { Card as CardType, MathOperator } from "metabase-types/api";
+
+import { MetricTabContent, isRealTab } from "../MetricTabContent";
+import {
+  filterLabels,
+  useMetricFilters,
+} from "../definition_variants/metricFilters";
+import {
+  MetricsList,
+  useMetrics,
+} from "../explorer_v2/MetricExplorerPrototype";
+import { EXAMPLE_PARAM_PREFIX, ExamplesBar } from "../explorer_v3/ExamplesBar";
+import S from "../explorer_v3/Explorer.module.css";
+import { MissingMeasures } from "../explorer_v3/MissingMeasures";
+import { NewSegmentModal } from "../explorer_v3/NewSegmentModal";
+import type { BarItem } from "../explorer_v3/TokenBar";
+import {
+  COLUMNS,
+  MEASURE_COLUMNS,
+  MEASURE_TABLES,
+} from "../explorer_v3/catalog";
+import {
+  EMPTY_MAPPING,
+  type MetricDimensions,
+  type Resolver,
+  dimensionLabelOf,
+  findFilterProblem,
+  flattenDraft,
+  metricDimensions,
+  pillOf,
+  pillsOf,
+  tableDimensions,
+} from "../explorer_v3/dimensions";
+import {
+  COMPOSITE_IDS,
+  COMPOSITE_PREFIX,
+  EXAMPLES,
+  type MetricExample,
+  applyFilters,
+  exampleDraft,
+  measuresOf,
+  suggestFilters,
+} from "../explorer_v3/examples";
+import {
+  type FormulaProblem,
+  type FormulaToken,
+  type MetricDraft,
+  type Op,
+  findProblem,
+  isComplete,
+  newKey,
+} from "../explorer_v3/formula";
+import {
+  NEW_SEGMENT_PREFIX,
+  SEGMENTS,
+  type Segment,
+  expandSegments,
+  segmentItems,
+  toSegments,
+} from "../explorer_v3/segments";
+import { TABLES as EXTENDED_TABLES } from "../extended_mapping/catalog";
+import { InvestigationCanvas } from "../investigation/InvestigationModePrototype";
+import { SessionStore, useSessionState } from "../sessionStore";
+
+import {
+  ComponentDimensionsTab,
+  EMPTY_MATCH_STATE,
+  type MatchState,
+} from "./ComponentDimensionsTab";
+import { DefinitionEditor } from "./DefinitionEditor";
+import { MetricYamlTab } from "./MetricYamlTab";
+import { NewMeasureModal } from "./NewMeasureModal";
+import { metricTreeOf } from "./metricTree";
+
+const TABS = [
+  "About",
+  "Overview",
+  "Definition",
+  "Dimensions",
+  "Dependencies",
+  "Metric tree",
+  "YAML",
+];
+const NEW_TABS = ["Definition", "Dimensions"];
+const NEW = "new";
+const NEW_SEGMENT_SEP = "::";
+const EXAMPLE = EXAMPLE_PARAM_PREFIX;
+
+const OP_TO_MATH: Record<Op, MathOperator> = {
+  "+": "+",
+  "−": "-",
+  "×": "*",
+  "÷": "/",
+};
+
+const EMPTY_DRAFT: MetricDraft = {
+  name: "",
+  formula: [],
+  where: [],
+  mapping: EMPTY_MAPPING,
+};
+
+const COMPOSITES = EXAMPLES.filter(({ id }) => COMPOSITE_IDS.includes(id));
+
+/** Measures and metrics on this instance, as the bar's options. */
+function useSourceItems() {
+  const { metrics, isLoading: isLoadingMetrics } = useMetrics();
+  const { data: measures = [], isLoading: isLoadingMeasures } =
+    useListMeasuresQuery();
+
+  const items = useMemo((): BarItem[] => {
+    const measureItems = measures
+      .filter((measure) => !measure.archived)
+      .map(
+        (measure): BarItem => ({
+          id: `measure:${measure.id}`,
+          label: measure.name,
+          icon: "ruler",
+          info:
+            measure.description ?? measure.definition_description ?? undefined,
+          section: MEASURE_TABLES[measure.name] ?? "Measures",
+          sectionIcon: "table",
+        }),
+      )
+      .toSorted((a, b) => (a.section ?? "").localeCompare(b.section ?? ""));
+    const metricItems = metrics.map(
+      (metric): BarItem => ({
+        id: `metric:${metric.id}`,
+        label: metric.name,
+        icon: "metric",
+        section: "Metrics",
+        sectionIcon: "metric",
+      }),
+    );
+    // Only the ones this instance has every measure for.
+    const compositeItems = COMPOSITES.filter((example) =>
+      measuresOf(example).every((name) =>
+        measures.some((m) => m.name === name && !m.archived),
+      ),
+    ).map(
+      (example): BarItem => ({
+        id: `${COMPOSITE_PREFIX}${example.id}`,
+        label: example.name,
+        icon: "metric",
+        info: "Math over measures, used here as one pill.",
+        section: "Metrics",
+        sectionIcon: "metric",
+      }),
+    );
+    return [...measureItems, ...compositeItems, ...metricItems];
+  }, [measures, metrics]);
+
+  const nameOf = (id: string) =>
+    items.find((item) => item.id === id)?.label ?? id;
+  /** The example's measures this instance doesn't have, by name. */
+  const missingFor = (example: MetricExample) =>
+    measuresOf(example).filter(
+      (name) => !measures.some((m) => m.name === name && !m.archived),
+    );
+
+  const idOf = useCallback(
+    (measureName: string) =>
+      `measure:${measures.find((m) => m.name === measureName)?.id}`,
+    [measures],
+  );
+
+  /** What each pill is: its table's dimensions, or the pills it's math over. */
+  const resolver = useMemo((): Resolver => {
+    const inner = new Map(
+      COMPOSITES.map((example) => [
+        `${COMPOSITE_PREFIX}${example.id}`,
+        exampleDraft(example, idOf),
+      ]),
+    );
+    const tableOfMeasure = (measure?: { name: string }) =>
+      measure ? MEASURE_TABLES[measure.name] : undefined;
+    const tableOf = (id: string) => {
+      const [type, rawId] = id.split(":");
+      if (type === "measure") {
+        return tableOfMeasure(measures.find((m) => String(m.id) === rawId));
+      }
+      const metric = metrics.find((card) => String(card.id) === rawId);
+      return tableOfMeasure(
+        measures.find(
+          (m) =>
+            metric != null &&
+            m.table_id === metric.table_id &&
+            m.name in MEASURE_TABLES,
+        ),
+      );
+    };
+    return {
+      inner: (id) => inner.get(id) ?? null,
+      leaf: (id) => {
+        const item = items.find((candidate) => candidate.id === id);
+        const table = tableOf(id);
+        return item
+          ? {
+              id,
+              name: item.label,
+              dimensions: table ? tableDimensions(table) : [],
+            }
+          : null;
+      },
+    };
+  }, [items, measures, metrics, idOf]);
+
+  return {
+    metrics,
+    measures,
+    items,
+    nameOf,
+    resolver,
+    idOf,
+    missingFor,
+    isLoading: isLoadingMetrics || isLoadingMeasures,
+  };
+}
+
+/**
+ * The instance's metrics aren't measure math yet, so start each one from the
+ * measure on its table that it's named after, like Number of Orders → Orders.
+ */
+function initialDraftFor(
+  metric: CardType,
+  measures: { id: number; name: string; table_id: number | string }[],
+  /** The metric's own filters, as text for the pill of the measure it starts from. */
+  filtersFor: (measureName: string) => string[] = () => [],
+): MetricDraft {
+  const onTable = measures.filter((m) => m.table_id === metric.table_id);
+  const measure =
+    onTable.find((m) =>
+      metric.name.toLowerCase().includes(m.name.toLowerCase()),
+    ) ??
+    onTable[0] ??
+    measures[0];
+  const id = measure ? `measure:${measure.id}` : `metric:${metric.id}`;
+  return {
+    name: metric.name,
+    formula: [
+      {
+        key: newKey(),
+        kind: "term",
+        measureId: id,
+        filters: measure ? filtersFor(measure.name) : [],
+      },
+    ],
+    where: [],
+    mapping: EMPTY_MAPPING,
+  };
+}
+
+/** Comparable form of a draft, without the tokens' keys. */
+const signature = ({ name, formula, where, mapping }: MetricDraft) =>
+  JSON.stringify({
+    name,
+    formula: formula.map(({ key: _, ...token }) => token),
+    where: where.map(({ filter }) => filter),
+    mapping,
+  });
+
+/**
+ * Iteration 3: filters live inside the pill, as segments or filters on its
+ * dimensions, with New segment and New measure on the spot. The Dimensions
+ * tab lists dimensions by component and makes matching them a visible job.
+ */
+export function FiltersInPillPrototype() {
+  return <SegmentsEditorPrototype />;
+}
+
+/** V3's Dimensions tab alone, with + Add instead of the list of the rest. */
+export function DimensionsVariantPrototype() {
+  return <SegmentsEditorPrototype dimensionsOnly />;
+}
+
+const DEFAULT_EXAMPLE_ID = "revenue-per-new-customer";
+
+function SegmentsEditorPrototype({
+  dimensionsOnly = false,
+}: {
+  dimensionsOnly?: boolean;
+}) {
+  const defaultExampleId = DEFAULT_EXAMPLE_ID;
+  const sources = useSourceItems();
+  const { metrics, isLoading } = sources;
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
+  const [view, setView] = useState<"list" | "metric">("metric");
+  /** The segment catalog, with the ones created here. */
+  const [segments, setSegments] = useState<Segment[]>(SEGMENTS);
+  const tableOf = (id: string) => MEASURE_TABLES[sources.nameOf(id)];
+  /** Saved definitions, by metric id or by the new metric's name. */
+  const [saved, setSaved] = useState<Record<string, MetricDraft>>({});
+
+  const param = new URLSearchParams(search).get("metric");
+  const isNew = param === NEW || (param?.startsWith(`${NEW}-`) ?? false);
+  const selected = metrics.find((card) => String(card.id) === param);
+  const example = EXAMPLES.find(({ id }) => `${EXAMPLE}${id}` === param);
+
+  // Drop the Explorer's hash so each metric opens fresh.
+  const open = (next: string) => {
+    setView("metric");
+    navigate(`${pathname}?metric=${next}`);
+  };
+
+  useEffect(() => {
+    if (view === "metric" && !isNew && !selected && !example) {
+      navigate(`${pathname}?metric=${EXAMPLE}${defaultExampleId}`, {
+        replace: true,
+      });
+    }
+  }, [view, isNew, selected, example, pathname, navigate, defaultExampleId]);
+
+  const savedDraft = param ? saved[param] : undefined;
+  const missingMeasures = example ? sources.missingFor(example) : [];
+
+  return (
+    <Stack gap="sm">
+      <Group justify="space-between" wrap="nowrap" align="flex-start">
+        <ExamplesBar
+          activeId={example?.id}
+          onSelect={(id) => open(`${EXAMPLE}${id}`)}
+        />
+        <Group
+          gap="sm"
+          wrap="nowrap"
+          display={dimensionsOnly ? "none" : undefined}
+        >
+          <SegmentedControl
+            value={view}
+            onChange={(value) => setView(value === "list" ? "list" : "metric")}
+            data={[
+              { value: "list", label: "Metrics page" },
+              { value: "metric", label: "Definition tab" },
+            ]}
+          />
+        </Group>
+      </Group>
+      <Box
+        bd="1px solid var(--mb-color-border-neutral)"
+        style={{ borderRadius: 8, overflow: "hidden" }}
+      >
+        {isLoading ? (
+          <Loader m="xl" />
+        ) : view === "list" ? (
+          <MetricsList
+            metrics={metrics}
+            onNew={() => open(`${NEW}-${newKey()}`)}
+            onOpen={(id) => open(String(id))}
+          />
+        ) : missingMeasures.length > 0 ? (
+          <MissingMeasures names={missingMeasures} />
+        ) : isNew || selected || example ? (
+          <MetricEditorPage
+            key={param}
+            dimensionsOnly={dimensionsOnly}
+            cardId={
+              selected?.id ??
+              metrics.find((m) => m.name === example?.name)?.id ??
+              metrics[0]?.id
+            }
+            collection={selected?.collection?.name ?? "Our analytics"}
+            isNew={isNew && savedDraft == null}
+            initial={
+              savedDraft ??
+              (example
+                ? toSegments(
+                    exampleDraft(example, sources.idOf),
+                    segments,
+                    tableOf,
+                  )
+                : selected
+                  ? initialDraftFor(selected, sources.measures)
+                  : EMPTY_DRAFT)
+            }
+            items={sources.items}
+            nameOf={sources.nameOf}
+            resolver={sources.resolver}
+            onSave={(draft) =>
+              param && setSaved((prev) => ({ ...prev, [param]: draft }))
+            }
+            onCancelNew={() => setView("list")}
+            segments={segments}
+            onCreateSegment={(segment) =>
+              setSegments((prev) => [...prev, segment])
+            }
+          />
+        ) : (
+          <Text p="xl" c="text-secondary">
+            No metrics in this instance yet. Create one from the Metrics page.
+          </Text>
+        )}
+      </Box>
+    </Stack>
+  );
+}
+
+const DRAFTS = new SessionStore<MetricDraft>();
+const MATCH_STATES = new SessionStore<MatchState>();
+const REVISIONS = new SessionStore<number>();
+const SEGMENT_CATALOG = new SessionStore<Segment[]>();
+
+/**
+ * The Definition or Dimensions tab of a real metric, in Data Studio: this
+ * prototype's editor, started from the example of the same name or from the
+ * measure the metric is named after. Both tabs share the edits kept for the
+ * session under `sessionKey`.
+ */
+export function FiltersInPillDefinition({
+  card,
+  exampleId,
+  sessionKey,
+  tab,
+  renderHeader,
+}: {
+  card: CardType;
+  /** The example to start from; by default the one named like the metric. */
+  exampleId?: string;
+  sessionKey: string;
+  tab: "Definition" | "Dimensions";
+  renderHeader: (actions: ReactNode) => ReactNode;
+}) {
+  const sources = useSourceItems();
+  const [segments, setSegments] = useSessionState(
+    SEGMENT_CATALOG,
+    "catalog",
+    SEGMENTS,
+  );
+  const example = EXAMPLES.find(({ id, name }) =>
+    exampleId ? id === exampleId : name === card.name,
+  );
+  const metricFilters = useMetricFilters(card);
+  const missingMeasures = example ? sources.missingFor(example) : [];
+
+  if (sources.isLoading) {
+    return <Loader m="xl" />;
+  }
+  return missingMeasures.length > 0 ? (
+    <PageContainer>
+      {renderHeader(null)}
+      <MissingMeasures names={missingMeasures} />
+    </PageContainer>
+  ) : (
+    <MetricEditorPage
+      key={sessionKey}
+      dimensionsOnly={false}
+      cardId={card.id}
+      collection={card.collection?.name ?? "Our analytics"}
+      isNew={false}
+      initial={
+        example
+          ? toSegments(
+              exampleDraft(example, sources.idOf),
+              segments,
+              (id) => MEASURE_TABLES[sources.nameOf(id)],
+            )
+          : initialDraftFor(card, sources.measures, (name) =>
+              filterLabels(metricFilters, COLUMNS, MEASURE_TABLES[name]),
+            )
+      }
+      items={sources.items}
+      nameOf={sources.nameOf}
+      resolver={sources.resolver}
+      onSave={() => undefined}
+      onCancelNew={() => undefined}
+      segments={segments}
+      onCreateSegment={(segment) => setSegments([...segments, segment])}
+      sessionKey={sessionKey}
+      fixedTab={tab}
+      renderHeader={renderHeader}
+    />
+  );
+}
+
+/**
+ * The New metric page as V4: this prototype's Definition editor under the
+ * app's header, with the editable name, Cancel and Save. Starts blank or from
+ * an example. Nothing is saved to the backend.
+ */
+export function FiltersInPillNewMetric({
+  exampleId,
+  sessionKey,
+  onCancel,
+  renderHeader,
+}: {
+  exampleId?: string;
+  sessionKey: string;
+  onCancel: () => void;
+  renderHeader: (actions: ReactNode, nameInput?: ReactNode) => ReactNode;
+}) {
+  const sources = useSourceItems();
+  const [segments, setSegments] = useSessionState(
+    SEGMENT_CATALOG,
+    "catalog",
+    SEGMENTS,
+  );
+  const example = EXAMPLES.find(({ id }) => id === exampleId);
+  const missingMeasures = example ? sources.missingFor(example) : [];
+
+  if (sources.isLoading) {
+    return <Loader m="xl" />;
+  }
+  return missingMeasures.length > 0 ? (
+    <PageContainer>
+      {renderHeader(null)}
+      <MissingMeasures names={missingMeasures} />
+    </PageContainer>
+  ) : (
+    <MetricEditorPage
+      key={sessionKey}
+      dimensionsOnly={false}
+      cardId={undefined}
+      collection="Our analytics"
+      isNew
+      initial={
+        example
+          ? toSegments(
+              exampleDraft(example, sources.idOf),
+              segments,
+              (id) => MEASURE_TABLES[sources.nameOf(id)],
+            )
+          : EMPTY_DRAFT
+      }
+      items={sources.items}
+      nameOf={sources.nameOf}
+      resolver={sources.resolver}
+      onSave={() => undefined}
+      onCancelNew={onCancel}
+      segments={segments}
+      onCreateSegment={(segment) => setSegments([...segments, segment])}
+      sessionKey={sessionKey}
+      fixedTab="Definition"
+      renderHeader={renderHeader}
+    />
+  );
+}
+
+function MetricEditorPage({
+  sessionKey,
+  fixedTab,
+  renderHeader,
+  cardId,
+  collection,
+  isNew,
+  initial,
+  items,
+  nameOf,
+  resolver,
+  onSave,
+  onCancelNew,
+  segments,
+  onCreateSegment,
+  dimensionsOnly,
+}: {
+  /** Keeps the edits for the session; without it they live as long as the page. */
+  sessionKey?: string;
+  /** The one tab shown, when the app's own tabs switch between them. */
+  fixedTab?: string;
+  /** Replaces the prototype's own header, given the Save and Cancel buttons and, for a new metric, the name field. */
+  renderHeader?: (actions: ReactNode, nameInput?: ReactNode) => ReactNode;
+  dimensionsOnly: boolean;
+  segments: Segment[];
+  onCreateSegment: (segment: Segment) => void;
+  cardId: CardType["id"] | undefined;
+  collection: string;
+  isNew: boolean;
+  initial: MetricDraft;
+  items: BarItem[];
+  nameOf: (id: string) => string;
+  resolver: Resolver;
+  onSave: (draft: MetricDraft) => void;
+  onCancelNew: () => void;
+}) {
+  const [localKey] = useState(newKey);
+  const key = sessionKey ?? localKey;
+  const [base, setBase] = useSessionState(DRAFTS, `${key}:base`, initial);
+  const [draft, setDraft] = useSessionState(DRAFTS, `${key}:draft`, initial);
+  // Remounts the name field and the bar on Cancel, so they show `base` again.
+  const [revision, setRevision] = useSessionState(REVISIONS, key, 0);
+  const [selectedTab, setTab] = useState(
+    dimensionsOnly ? "Dimensions" : "Definition",
+  );
+  const tab = fixedTab ?? selectedTab;
+  const [matchState, setMatchState] = useSessionState(
+    MATCH_STATES,
+    key,
+    EMPTY_MATCH_STATE,
+  );
+  const tabs = isNew ? NEW_TABS : TABS;
+
+  const isDirty = isNew || signature(draft) !== signature(base);
+  const filterProblem = findFilterProblem(
+    expandSegments(draft, segments),
+    resolver,
+  );
+  const problem =
+    draft.name.trim() === ""
+      ? "Give the metric a name"
+      : !isComplete(draft.formula) || findProblem(draft.formula, nameOf) != null
+        ? "Finish the definition"
+        : filterProblem != null
+          ? "Fix the filters"
+          : undefined;
+
+  const handleCancel = () => {
+    if (isNew) {
+      onCancelNew();
+      return;
+    }
+    setDraft(base);
+    setRevision(revision + 1);
+  };
+
+  const handleSave = () => {
+    setBase(draft);
+    onSave(draft);
+  };
+
+  const actions = (
+    <PaneHeaderActions
+      isDirty={isDirty}
+      isValid={problem == null}
+      errorMessage={problem}
+      onSave={handleSave}
+      onCancel={handleCancel}
+    />
+  );
+
+  const nameInput = (
+    <PaneHeaderInput
+      key={revision}
+      initialValue={draft.name}
+      placeholder="New metric"
+      onContentChange={(name) => setDraft({ ...draft, name })}
+    />
+  );
+
+  return (
+    <PageContainer {...(renderHeader ? {} : { pt: "md", h: "auto" })}>
+      {renderHeader ? (
+        renderHeader(actions, isNew ? nameInput : undefined)
+      ) : (
+        <PaneHeader
+          icon="metric"
+          breadcrumbs={
+            <Breadcrumbs
+              separator={<Icon size={12} name="chevronright" />}
+              fz="sm"
+              c="text-secondary"
+            >
+              <Text size="sm" c="inherit">
+                {collection}
+              </Text>
+            </Breadcrumbs>
+          }
+          title={
+            isNew ? nameInput : <PanelHeaderTitle>{base.name}</PanelHeaderTitle>
+          }
+          tabs={
+            <PillTabNavigation
+              tabs={tabs.map((label) => ({
+                label,
+                onClick: () =>
+                  (!dimensionsOnly || label === "Dimensions") && setTab(label),
+                isSelected: label === tab,
+              }))}
+            />
+          }
+          menu={
+            isNew ? undefined : (
+              <Group gap="xs" wrap="nowrap">
+                <ActionIcon variant="subtle" c="text-secondary">
+                  <Icon name="bookmark" />
+                </ActionIcon>
+                <ActionIcon variant="subtle" c="text-secondary">
+                  <Icon name="ellipsis" />
+                </ActionIcon>
+              </Group>
+            )
+          }
+          actions={actions}
+        />
+      )}
+      {tab === "Metric tree" && (
+        <InvestigationCanvas
+          isIteration3
+          tree={metricTreeOf(draft, {
+            nameOf,
+            resolver,
+            segmentName: (id) =>
+              segments.find((segment) => segment.id === id)?.name ?? id,
+          })}
+        />
+      )}
+      {tab === "YAML" && (
+        <MetricYamlTab
+          draft={draft}
+          nameOf={nameOf}
+          segments={segments}
+          dimensions={metricDimensions(draft, resolver)}
+          state={matchState}
+        />
+      )}
+      {tab === "Dimensions" ? (
+        <ComponentDimensionsTab
+          pills={pillsOf(draft, resolver)}
+          dimensions={metricDimensions(draft, resolver)}
+          state={matchState}
+          onChangeState={setMatchState}
+          withAddButton={dimensionsOnly || fixedTab != null}
+        />
+      ) : (
+        isRealTab(tab) &&
+        !isNew && <MetricTabContent tab={tab} cardId={cardId} />
+      )}
+      {(fixedTab == null || fixedTab === "Definition") && (
+        <Card
+          withBorder
+          shadow="none"
+          p={0}
+          h={680}
+          display={tab === "Definition" ? undefined : "none"}
+        >
+          <EmbeddedExplorer
+            key={revision}
+            draft={draft}
+            items={items}
+            nameOf={nameOf}
+            resolver={resolver}
+            filterProblem={filterProblem}
+            segments={segments}
+            onCreateSegment={onCreateSegment}
+            onChange={setDraft}
+            autoFocus={isNew}
+          />
+        </Card>
+      )}
+    </PageContainer>
+  );
+}
+
+const parseSourceId = (id: string) => {
+  const [sourceType, rawId] = id.split(":");
+  return {
+    id: Number(rawId),
+    sourceType: sourceType === "metric" ? "metric" : "measure",
+  } as const;
+};
+
+const toSourceId = (id: string): MetricSourceId => {
+  const source = parseSourceId(id);
+  return source.sourceType === "metric"
+    ? `metric:${source.id}`
+    : `measure:${source.id}`;
+};
+
+/**
+ * The flattened definition as the Explorer's formula: one source, or one
+ * expression. Each measure already carries every filter that applies to it.
+ */
+function toFormulaEntities(
+  formula: FormulaToken[],
+  name: string,
+  baseDefinition: (id: string) => LibMetric.MetricDefinition | null,
+): MetricsViewerFormulaEntity[] {
+  const filtered = ({
+    measureId,
+    filters,
+  }: FormulaToken & { kind: "term" }) => {
+    const base = baseDefinition(measureId);
+    return base && filters.length > 0 ? applyFilters(base, filters) : null;
+  };
+  const isSingleTerm = formula.length === 1 && formula[0].kind === "term";
+  if (isSingleTerm && formula[0].kind === "term") {
+    return [
+      {
+        type: "metric",
+        id: toSourceId(formula[0].measureId),
+        definition: filtered(formula[0]),
+      },
+    ];
+  }
+  const tokens = formula.map((token): ExpressionSubToken => {
+    switch (token.kind) {
+      case "term":
+        return {
+          type: "metric",
+          sourceId: toSourceId(token.measureId),
+          occurrenceCount: 0,
+          definition: filtered(token) ?? undefined,
+        };
+      case "op":
+        return { type: "operator", op: OP_TO_MATH[token.op] };
+      case "paren":
+        return { type: token.side === "(" ? "open-paren" : "close-paren" };
+    }
+  });
+  return [
+    {
+      id: "expression:draft",
+      type: "expression",
+      name: name || "New metric",
+      tokens: stampMetricCounts(tokens),
+    },
+  ];
+}
+
+/**
+ * The real Explorer with our definition bar in place of its search bar and
+ * Filter button. Everything under the bar is the Explorer's own.
+ */
+function EmbeddedExplorer({
+  draft,
+  items,
+  nameOf,
+  resolver,
+  filterProblem,
+  segments,
+  onCreateSegment,
+  onChange,
+  autoFocus = false,
+}: {
+  autoFocus?: boolean;
+  segments: Segment[];
+  onCreateSegment: (segment: Segment) => void;
+  draft: MetricDraft;
+  items: BarItem[];
+  nameOf: (id: string) => string;
+  resolver: Resolver;
+  filterProblem: FormulaProblem | null;
+  onChange: (draft: MetricDraft) => void;
+}) {
+  const viewerState = useViewerState();
+  const {
+    initialLoadComplete,
+    definitions,
+    addMetric,
+    removeMetric,
+    setFormulaEntities,
+  } = viewerState;
+  const [newMeasure, setNewMeasure] = useState<{
+    table: string;
+    name: string;
+    insert: (measureId: string) => void;
+  } | null>(null);
+  /** The pill a New segment is being made for, and its suggested name. */
+  const [newSegment, setNewSegment] = useState<{
+    termKey: string;
+    table: string;
+    name: string;
+  } | null>(null);
+
+  // Math over measures only: metrics that are math themselves are replaced
+  // by their parts, and each measure carries every filter that applies to it.
+  const flat = flattenDraft(expandSegments(draft, segments), resolver);
+  const sourceIds = [
+    ...new Set(
+      flat.flatMap((token) => (token.kind === "term" ? [token.measureId] : [])),
+    ),
+  ];
+  const loadedCount = sourceIds.filter(
+    (id) => definitions[toSourceId(id)]?.definition != null,
+  ).length;
+  const isValid =
+    isComplete(draft.formula) &&
+    findProblem(draft.formula, nameOf) == null &&
+    filterProblem == null;
+  const draftKey = JSON.stringify(flat.map(({ key: _, ...token }) => token));
+  const hasFilters = flat.some(
+    (token) => token.kind === "term" && token.filters.length > 0,
+  );
+  const isLoaded = loadedCount === sourceIds.length;
+
+  const namePills = ({ unshared }: MetricDimensions) =>
+    unshared.map(({ dimension, pills }) => ({ label: dimension.label, pills }));
+  const filtersForTerm = (id: string, query: string, exclude: string[]) => {
+    const inner = resolver.inner(id);
+    return suggestFilters(
+      pillOf(id, resolver)?.dimensions ?? [],
+      query,
+      exclude,
+      inner
+        ? {
+            hint: "Only the dimensions its measures share. To filter one of them, add it to the formula on its own.",
+            unshared: namePills(metricDimensions(inner, resolver)),
+          }
+        : { first: MEASURE_COLUMNS[nameOf(id)], alias: nameOf(id) },
+    );
+  };
+
+  /** Segments of the pill's table; for a metric over tables, the ones its dimensions fit. */
+  const tableOfTerm = (id: string): string | undefined =>
+    MEASURE_TABLES[nameOf(id)] ?? EXTENDED_TABLES[nameOf(id)];
+  const availableSegments = (id: string) => {
+    const table = tableOfTerm(id);
+    if (table) {
+      return segments.filter((segment) => segment.table === table);
+    }
+    const labels = (pillOf(id, resolver)?.dimensions ?? []).map(
+      (dimension) => dimension.label,
+    );
+    return segments.filter((segment) =>
+      segment.conditions.every((condition) => {
+        const label = dimensionLabelOf(condition);
+        return label != null && labels.includes(label);
+      }),
+    );
+  };
+  /**
+   * A pill's segments, by table, with New segment at the end of each
+   * table's section.
+   */
+  const segmentsForTerm = (id: string, query: string, exclude: string[]) => {
+    const available = availableSegments(id);
+    const ownTable = tableOfTerm(id);
+    const segmentTables = [
+      ...new Set(available.map((segment) => segment.table)),
+    ];
+    // Always offer New segment, even when the pill has none to pick.
+    const fallbackTables =
+      segmentTables.length > 0 ? segmentTables : [nameOf(id)];
+    const tables = ownTable ? [ownTable] : fallbackTables;
+    const segmentOptions = tables.flatMap((table) =>
+      segmentItems(
+        available.filter((segment) => segment.table === table),
+        query,
+        exclude,
+      ).map((item) => ({
+        ...item,
+        id: item.id.startsWith(NEW_SEGMENT_PREFIX)
+          ? `${NEW_SEGMENT_PREFIX}${table}${NEW_SEGMENT_SEP}${item.id.slice(NEW_SEGMENT_PREFIX.length)}`
+          : item.id,
+        section: undefined,
+        sectionIcon: undefined,
+        isAction: item.id.startsWith(NEW_SEGMENT_PREFIX),
+      })),
+    );
+    return segmentOptions;
+  };
+  const segmentName = (id: string) =>
+    segments.find((segment) => segment.id === id)?.name ?? id;
+  const newSegmentTerm = draft.formula.find(
+    (token) => token.kind === "term" && token.key === newSegment?.termKey,
+  );
+
+  // Load what the bar references and unload what it dropped; then hand the
+  // Explorer the formula. Re-run once everything loaded, so the Explorer
+  // picks its default dimensions from loaded definitions.
+  useEffect(() => {
+    if (!initialLoadComplete) {
+      return;
+    }
+    for (const id of sourceIds) {
+      const source = parseSourceId(id);
+      addMetric({ ...source, name: nameOf(id) });
+    }
+    for (const id of Object.keys(definitions)) {
+      if (!sourceIds.includes(id)) {
+        const source = parseSourceId(id);
+        removeMetric(source.id, source.sourceType);
+      }
+    }
+    // Filters need the measures' definitions; wait for them.
+    if (isValid && (isLoaded || !hasFilters)) {
+      setFormulaEntities(
+        toFormulaEntities(
+          flat,
+          draft.name,
+          (id) => definitions[toSourceId(id)]?.definition ?? null,
+        ),
+      );
+    } else if (draft.formula.length === 0) {
+      setFormulaEntities([]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the formula's content
+  }, [initialLoadComplete, draftKey, loadedCount, isValid]);
+
+  if (!initialLoadComplete) {
+    return (
+      <Center h="100%">
+        <Loader />
+      </Center>
+    );
+  }
+
+  return (
+    <MetricsViewerProvider value={viewerState}>
+      <Stack px="xxl" h="100%" gap={0} className={PageS.root}>
+        <Box pt="xxl" flex="0 0 auto">
+          {
+            <DefinitionEditor
+              draft={draft}
+              onChange={onChange}
+              measureItems={items}
+              measureName={nameOf}
+              segmentsForTerm={segmentsForTerm}
+              segmentName={segmentName}
+              onNewSegment={(termKey, payload) => {
+                const [table, name = ""] = payload.split(NEW_SEGMENT_SEP);
+                setNewSegment({ termKey, table, name });
+              }}
+              onNewMeasure={(table, name, insert) =>
+                setNewMeasure({ table, name, insert })
+              }
+              extraProblem={filterProblem}
+              autoFocus={autoFocus}
+            />
+          }
+        </Box>
+        {newSegment && newSegmentTerm?.kind === "term" && (
+          <NewSegmentModal
+            initialName={newSegment.name}
+            table={newSegment.table}
+            getItems={(query, exclude) =>
+              filtersForTerm(newSegmentTerm.measureId, query, exclude)
+            }
+            onClose={() => setNewSegment(null)}
+            onSave={(segment) => {
+              onCreateSegment(segment);
+              onChange({
+                ...draft,
+                formula: draft.formula.map((token) =>
+                  token.key === newSegmentTerm.key && token.kind === "term"
+                    ? { ...token, filters: [...token.filters, segment.id] }
+                    : token,
+                ),
+              });
+              setNewSegment(null);
+            }}
+          />
+        )}
+        {newMeasure && (
+          <NewMeasureModal
+            table={newMeasure.table}
+            initialName={newMeasure.name}
+            onClose={() => setNewMeasure(null)}
+            onCreated={(measureId) => {
+              newMeasure.insert(measureId);
+              setNewMeasure(null);
+            }}
+          />
+        )}
+        <ExplorerBody />
+      </Stack>
+    </MetricsViewerProvider>
+  );
+}
+
+/** MetricsViewerPage's body without its search panel. */
+function ExplorerBody({
+  withoutSidebar = false,
+}: {
+  withoutSidebar?: boolean;
+}) {
+  const { definitions, activeDimensionBreakout, isSidebarOpen, metricSlots } =
+    useMetricsViewerContext();
+  // The breakout is set in the dimensions panel: under the chart it's a label.
+  const breakoutLabel =
+    activeDimensionBreakout && activeDimensionBreakout.type !== "scalar"
+      ? getDimensionBreakoutLabel(
+          activeDimensionBreakout,
+          definitions,
+          metricSlots,
+        )
+      : null;
+  // CSSProperties has no index signature for custom properties.
+  const labelStyle = {
+    "--breakout-label": JSON.stringify(breakoutLabel ?? ""),
+  } as CSSProperties;
+
+  const hasDefinitions = Object.keys(definitions).length > 0;
+  const hasLoadedDefinitions = Object.values(definitions).some(
+    (entry) => entry.definition != null,
+  );
+  const showDimensionPickerSidebar =
+    !withoutSidebar && isSidebarOpen && activeDimensionBreakout;
+  const showBreakoutLegend =
+    !showDimensionPickerSidebar && activeDimensionBreakout?.type !== "scalar";
+
+  return (
+    <Flex flex="1 1 auto" mih={0} pt="md">
+      <Flex
+        direction="column"
+        pt="lg"
+        pb="xxl"
+        flex={1}
+        miw={0}
+        className={cx(PageS.content, { [S.staticBreakout]: withoutSidebar })}
+        style={withoutSidebar ? labelStyle : undefined}
+      >
+        {!hasDefinitions ? (
+          <MetricsViewerEmptyState
+            hideTitle
+            description="Use the expression bar above to build your metric."
+          />
+        ) : activeDimensionBreakout ? (
+          <MetricsViewerDimensionBreakoutContent />
+        ) : hasLoadedDefinitions ? (
+          <MetricsViewerNoDimensionBreakoutEmptyState />
+        ) : null}
+      </Flex>
+      {showBreakoutLegend && <BreakoutLegend />}
+      {showDimensionPickerSidebar && (
+        <DimensionPickerSidebar
+          activeDimensionBreakout={activeDimensionBreakout}
+        />
+      )}
+    </Flex>
+  );
+}

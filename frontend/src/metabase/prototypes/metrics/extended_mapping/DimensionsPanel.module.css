@@ -1,0 +1,34 @@
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-xs);
+  width: 100%;
+  padding: var(--mantine-spacing-sm) var(--mantine-spacing-md);
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-md);
+}
+
+.clickable {
+  cursor: pointer;
+}
+
+.clickable:hover {
+  border-color: var(--mb-color-core-brand);
+}
+
+.active,
+.active:hover {
+  border-color: var(--mb-color-core-brand);
+  background-color: var(--mb-color-background_surface-brand-subtle);
+}
+
+/* Still to match: stands out from the rows that are settled. */
+.todo {
+  border-color: var(--mb-color-feedback-warning);
+}
+
+.job {
+  padding: var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-background_surface-warning);
+}

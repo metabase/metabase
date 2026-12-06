@@ -1,0 +1,216 @@
+import cx from "classnames";
+
+import {
+  DEFINITION_VARIANTS,
+  DIMENSION_VARIANTS,
+  type DefinitionVariant,
+  ITERATIONS,
+  setDefinitionVariant,
+  setDimensionVariant,
+  useDefinitionVariant,
+  useDimensionVariant,
+} from "metabase/common/metrics/definition-prototype";
+import type { MetricPageParams } from "metabase/common/metrics/types";
+import { useParams } from "metabase/router";
+import {
+  FixedSizeIcon,
+  Group,
+  Menu,
+  Text,
+  Tooltip,
+  UnstyledButton,
+} from "metabase/ui";
+
+import S from "./DefinitionVariantBar.module.css";
+import {
+  EXAMPLES_BY_VARIANT,
+  type PrototypeVariant,
+  useChosenExample,
+} from "./exampleChoice";
+
+/**
+ * Floating controls at the bottom: which example a prototype starts the
+ * metric from, and which metric definition prototype the tabs show.
+ */
+export function DefinitionVariantBar({
+  options = DEFINITION_VARIANTS,
+  value,
+  onChange = setDefinitionVariant,
+  exampleScope,
+  emptyLabel = "This metric",
+  withDimensionVariants = false,
+}: {
+  /** Also offer the Dimensions-tab-only prototypes. */
+  withDimensionVariants?: boolean;
+  options?: ReadonlyArray<{
+    value: DefinitionVariant;
+    label: string;
+    iteration: number;
+  }>;
+  /** Defaults to the metric tabs' shared choice. */
+  value?: DefinitionVariant;
+  onChange?: (variant: DefinitionVariant) => void;
+  /** Whose examples the picker sets; defaults to the metric in the URL. */
+  exampleScope?: string;
+  /** What starting from no example is called. */
+  emptyLabel?: string;
+}) {
+  const sharedVariant = useDefinitionVariant();
+  const dimensionVariant = useDimensionVariant();
+  const isDimensionVariant =
+    withDimensionVariants && dimensionVariant !== "none";
+  const definitionVariant = value ?? sharedVariant;
+  const variant: PrototypeVariant = isDimensionVariant
+    ? dimensionVariant
+    : definitionVariant;
+  const allOptions: ReadonlyArray<{
+    value: PrototypeVariant;
+    label: string;
+    iteration: number;
+    onSelect: () => void;
+  }> = [
+    ...options.map((option) => ({
+      ...option,
+      onSelect: () => {
+        setDimensionVariant("none");
+        onChange(option.value);
+      },
+    })),
+    ...(withDimensionVariants ? DIMENSION_VARIANTS : []).map((option) => ({
+      ...option,
+      onSelect: () => setDimensionVariant(option.value),
+    })),
+  ];
+  const { cardId } = useParams<MetricPageParams>();
+  const scope = exampleScope ?? cardId;
+  const iteration =
+    allOptions.find((option) => option.value === variant)?.iteration ?? 4;
+  const shownOptions = allOptions.filter(
+    (option) => option.iteration === iteration,
+  );
+
+  return (
+    <Group className={S.controls} gap="xs" wrap="nowrap">
+      {variant !== "current" && scope != null && (
+        <ExamplePicker
+          key={variant}
+          variant={
+            withDimensionVariants && variant === "v5"
+              ? "v5-dimensions"
+              : variant
+          }
+          cardId={scope}
+          emptyLabel={emptyLabel}
+        />
+      )}
+      <Menu position="top" shadow="md">
+        <Menu.Target>
+          <UnstyledButton className={S.bar} px="md" py={9}>
+            <Group gap="xs" wrap="nowrap">
+              <Text size="sm" fw={700}>
+                Iteration {iteration}
+              </Text>
+              <FixedSizeIcon name="chevronup" c="text-secondary" />
+            </Group>
+          </UnstyledButton>
+        </Menu.Target>
+        <Menu.Dropdown>
+          {ITERATIONS.map((value) => (
+            <Menu.Item
+              key={value}
+              rightSection={
+                value === iteration && <FixedSizeIcon name="check" />
+              }
+              onClick={() =>
+                value !== iteration &&
+                allOptions
+                  .find((option) => option.iteration === value)
+                  ?.onSelect()
+              }
+            >
+              Iteration {value}
+            </Menu.Item>
+          ))}
+        </Menu.Dropdown>
+      </Menu>
+      <Group className={S.bar} gap={2} p={3} wrap="nowrap">
+        {shownOptions.map(({ value, label, onSelect }) => (
+          <UnstyledButton
+            key={value}
+            className={cx(S.option, { [S.selected]: value === variant })}
+            px="md"
+            py={6}
+            aria-pressed={value === variant}
+            onClick={onSelect}
+          >
+            <Text size="sm" c="inherit" fw={value === variant ? 700 : 400}>
+              {label}
+            </Text>
+          </UnstyledButton>
+        ))}
+      </Group>
+    </Group>
+  );
+}
+
+function ExamplePicker({
+  variant,
+  cardId,
+  emptyLabel,
+}: {
+  variant: PrototypeVariant;
+  cardId: string;
+  emptyLabel: string;
+}) {
+  const [exampleId, setExampleId] = useChosenExample(variant, cardId);
+  const examples = EXAMPLES_BY_VARIANT[variant];
+  const chosen = examples.find(({ id }) => id === exampleId);
+
+  return (
+    <Menu position="top" shadow="md" width={320}>
+      <Menu.Target>
+        <UnstyledButton className={S.bar} px="md" py={9}>
+          <Group gap="xs" wrap="nowrap">
+            <FixedSizeIcon name="metric" c="text-secondary" />
+            <Text size="sm" fw={700} truncate maw="14rem">
+              {chosen?.name ?? emptyLabel}
+            </Text>
+            <FixedSizeIcon name="chevronup" c="text-secondary" />
+          </Group>
+        </UnstyledButton>
+      </Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Label>Start the definition from</Menu.Label>
+        <Menu.Item
+          leftSection={<FixedSizeIcon name="metric" />}
+          rightSection={chosen == null && <FixedSizeIcon name="check" />}
+          onClick={() => setExampleId(undefined)}
+        >
+          {emptyLabel}
+        </Menu.Item>
+        <Menu.Divider />
+        <Menu.Label>Examples</Menu.Label>
+        {examples.map((example) => (
+          <Tooltip
+            key={example.id}
+            label={example.hint}
+            disabled={example.hint === ""}
+            position="right"
+            maw="24rem"
+            multiline
+            openDelay={300}
+          >
+            <Menu.Item
+              rightSection={
+                example.id === exampleId && <FixedSizeIcon name="check" />
+              }
+              onClick={() => setExampleId(example.id)}
+            >
+              {example.name}
+            </Menu.Item>
+          </Tooltip>
+        ))}
+      </Menu.Dropdown>
+    </Menu>
+  );
+}

@@ -1,0 +1,34 @@
+.column {
+  container-type: inline-size;
+}
+
+.preview div:has(> [data-testid="metrics-viewer-controls"]) {
+  display: none;
+}
+
+.frame {
+  height: 280px;
+}
+
+.frame[data-display="map"] {
+  height: calc(100cqi / 1.55);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .frame {
+    transition: height 180ms ease-out;
+  }
+}
+
+.frame[data-display="scalar"] {
+  height: 96px;
+}
+
+.frame[data-size="large"]:not([data-display="scalar"]) {
+  height: 100%;
+  min-height: 280px;
+}
+
+.frame[data-display="map"] [data-testid="chart-legend-spacer"] {
+  display: none;
+}
