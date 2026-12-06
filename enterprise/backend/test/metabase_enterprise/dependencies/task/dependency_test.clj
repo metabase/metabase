@@ -63,7 +63,8 @@
     (#'task.dependency/update-dependencies! {})))
 
 (defn- forget-status!
-  "Delete the dependency status of an entity, so the dependency job computes its dependencies again."
+  "Delete the dependency status of an entity, so the next status sync inserts one and the job computes its
+  dependencies again."
   [entity-type entity-id]
   (t2/delete! :model/DependencyStatus :entity_type entity-type :entity_id entity-id))
 
@@ -237,8 +238,8 @@
                           :to_entity_type :table :to_entity_id (mt/id :orders))))))))
 
 (deftest ^:synchronized pending-status-of-uncomputed-type-deleted-by-batch-test
-  (testing "a batch deletes the pending DependencyStatus it takes of a type the job doesn't compute, so that it takes no
-           batch after it"
+  (testing "a batch deletes each pending DependencyStatus it takes of a type the job doesn't compute, so the status
+           takes no place in a later batch"
     (backfill-all-existing-entities!)
     (with-redefs [env/env (assoc env/env :mb-dependency-backfill-batch-size "1")]
       (mt/with-premium-features #{:dependencies}

@@ -123,8 +123,8 @@
   {:order-by [[:id :asc]]})
 
 (mu/defn synced-table-user-settings-filter-clause :- [:maybe [:fn vector?]]
-  "The clause over the TableUserSettings table aliased `alias` that the settings remote sync syncs meet, those in a
-  Collection, which only a published table can be in, and nil with `:built-in?`, since no table is built in."
+  "The condition over the TableUserSettings table aliased `alias` that every TableUserSettings remote sync syncs meets:
+  the table is in a Collection, which only a published table can be. Nil with `:built-in?`."
   [alias               :- :keyword
    {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
   (when-not built-in?

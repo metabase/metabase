@@ -35,8 +35,8 @@
     (while (#'task.dependency/update-dependencies! {}))))
 
 (defn run-analysis-finding-job!
-  "Run batches of the analysis finding job until one takes nothing, or up to 20 of them, returning whether the last one
-  took anything."
+  "Insert the missing AnalysisFindingStatuses, then run batches of the analysis finding job until one takes nothing,
+  or up to 20 of them, returning whether the last one took anything."
   []
   (#'task.analysis-finding/sync-statuses!)
   (loop [runs 1]

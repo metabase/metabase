@@ -172,7 +172,7 @@
 
 (mu/defn sync-statuses! :- :nil
   "Delete the ResultMetadataStatuses of the cards the job no longer re-derives, and insert one for each card it
-  re-derives without one, which writes without a lifecycle event leave behind."
+  re-derives that has none."
   []
   (models.result-metadata-status/sync-result-metadata-statuses!))
 
@@ -190,8 +190,8 @@
 (mu/defn update-result-metadata! :- nat-int?
   "Re-derive up to `batch-size` MBQL cards whose ResultMetadataStatus counts a write or is outdated, clearing each
   one's `stale` count unless a write raised it meanwhile, or counting its failure, and delete the statuses it takes of
-  cards it doesn't re-derive, returning how many statuses it took, the re-derived metadata stored together, or for
-  each card when that fails."
+  cards it doesn't re-derive. Store the re-derived metadata together, or each card's alone when that fails, and return
+  how many statuses the job took."
   [batch-size :- ms/PositiveInt
    opts       :- ::dependencies.schema/job-opts]
   (let [taken    (dependencies.db/pending-result-metadata-statuses

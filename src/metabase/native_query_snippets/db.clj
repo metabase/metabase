@@ -15,8 +15,8 @@
    [toucan2.core :as t2]))
 
 (mu/defn synced-snippets-filter-clause :- [:maybe [:fn vector?]]
-  "The clause over the NativeQuerySnippet table aliased `alias` that the snippets remote sync syncs meet, the unarchived
-  ones, and nil with `:built-in?`, since no snippet is built in."
+  "The condition over the NativeQuerySnippet table aliased `alias` that every snippet remote sync syncs meets: the
+  snippet is not archived. Nil with `:built-in?`."
   [alias               :- :keyword
    {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
   (when-not built-in?

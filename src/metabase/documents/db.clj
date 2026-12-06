@@ -44,8 +44,8 @@
     [:inline false]))
 
 (mu/defn synced-documents-filter-clause :- [:maybe [:fn vector?]]
-  "The clause over the Document table aliased `alias` that the documents remote sync syncs meet, the unarchived ones of
-  no exploration, and nil with `:built-in?`, since no document is built in."
+  "The condition over the Document table aliased `alias` that every document remote sync syncs meets: the document is
+  not archived and belongs to no exploration. Nil with `:built-in?`."
   [alias               :- :keyword
    {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
   (when-not built-in?

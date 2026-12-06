@@ -553,8 +553,8 @@
 
 (mu/defn- mark-stale!
   "Count one more write in the statuses in the status `model` of the entities `type->ids`, with fresh attempts, so the
-  job processes them until it clears a count no write raised meanwhile; an entity without a status is processed
-  anyway."
+  job processes them until it clears a count no write raised meanwhile; an entity without a status keeps none until
+  a status sync inserts one."
   [model      :- StatusModel
    type->ids  :- ::dependencies.schema/type->ids]
   (doseq [[entity-type ids] type->ids
@@ -691,7 +691,7 @@
 
 (def ^:private PendingStatusesOpts
   "The options of a status read: the job's options and `dependency-version`, which keeps the entities whose
-  dependencies the analysis of that version computed."
+  dependencies the dependency logic of that version computed."
   [:merge ::dependencies.schema/job-opts
    [:map {:closed true}
     [:dependency-version {:optional true} ms/PositiveInt]]])
@@ -705,10 +705,10 @@
    (mi/non-internal-filter-clause :model/Card table-alias)])
 
 (mu/defn- narrowing-clauses :- [:sequential ::funnysql.schema/expr]
-  "The Honey SQL conditions that narrow the statuses in the table aliased `:status` of the entities of `entity-types`:
-  by `dependency-version` to the entities whose dependencies are current, by `depended-on-only?` to the ones that an
-  entity the analysis checks depends on, directly or through what it expands inline, by `reported-only?` to the ones
-  that are neither archived nor internal content, and by `synced-only?` to the ones remote sync syncs."
+  "The Honey SQL conditions that narrow the statuses in the table aliased `:status`: by `dependency-version` to the
+  entities whose dependencies are current, by `depended-on-only?` to the ones that an entity the analysis checks
+  depends on, directly or through what it expands inline, by `reported-only?` to those of `entity-types` that are
+  neither archived nor internal content, and by `synced-only?` to those of `entity-types` that remote sync syncs."
   [entity-types :- [:sequential ::deps.dependency-types/dependency-types]
    {:keys [dependency-version reported-only? depended-on-only? synced-only?]} :- PendingStatusesOpts]
   (cond-> []
@@ -728,7 +728,7 @@
                     (conj (synced-clause entity-type :status.entity_id))))))))
 
 (mu/defn- clear-statuses!
-  "Record that a job processed the entities `entity-type` whose ids are the keys of `id->stale` with the logic of
+  "Record that a job processed the entities of `entity-type` whose ids are the keys of `id->stale` with the logic of
   `current-version`, clearing each count of `stale` writes in their statuses in `model` unless a write raised it, with
   one update for each distinct count and partition of ids."
   [model           :- StatusModel
@@ -742,15 +742,16 @@
 
 (def ^:private StatusTarget
   "The rows of one type that a status table tracks: the `:entity-type` their statuses store, their `:entity-table`, and
-  `:scope`, the Honey SQL condition over the table aliased `:entity` that the rows the job processes meet, nil for
-  every row."
+  `:scope`, the Honey SQL condition over the table aliased `:entity` that the rows the job processes meet, or nil when
+  the job processes every row."
   [:map {:closed true}
    [:entity-type  :string]
    [:entity-table :keyword]
    [:scope        [:maybe ::funnysql.schema/expr]]])
 
 (mu/defn- type-target :- StatusTarget
-  "The [[StatusTarget]] of the entities of `entity-type` within the condition `scope`, nil for every entity."
+  "The [[StatusTarget]] of the entities of `entity-type` that meet the condition `scope`, or of every entity when
+  `scope` is nil."
   [entity-type :- ::deps.dependency-types/dependency-types
    scope       :- [:maybe ::funnysql.schema/expr]]
   {:entity-type  (name entity-type)
@@ -758,7 +759,7 @@
    :scope        scope})
 
 (def ^:private sync-page-size
-  "How many ids one read of a status sync covers, so that each read stays within a range of an index."
+  "How many ids one read of a status sync, or one write of [[mark-remote-sync-object-page-stale!]], covers."
   10000)
 
 (mu/defn- pages :- [:sequential ::dependencies.schema/id-page]
@@ -838,7 +839,7 @@
 
 (mu/defn insert-statuses! :- :nil
   "Insert a status in `status-model` counting one write, with the constant columns of `row`, for each of `entities`,
-  or count one more write, with fresh attempts, in one another runner inserted meanwhile, with one statement for each
+  or count one more write, with fresh attempts, in the one it has, with one statement for each
   `mdb/create-partition-size` of them."
   [status-model :- StatusModel
    row          :- :map
@@ -928,8 +929,8 @@
   (t2/select [:model/DependencyStatus :entity_type :entity_id] :terminal true))
 
 (mu/defn clear-dependency-statuses!
-  "Record that the dependency job computed the dependencies of the entities `entity-type` whose ids are the keys of
-  `id->stale` with the analysis of `current-version`, clearing each count of `stale` writes unless a write raised it,
+  "Record that the dependency job computed the dependencies of the entities of `entity-type` whose ids are the keys
+  of `id->stale` with the analysis of `current-version`, clearing each count of `stale` writes unless a write raised it,
   with one update for each distinct count and partition of ids."
   [entity-type     :- ::dependencies.schema/entity-type
    id->stale       :- [:map-of ms/PositiveInt ms/IntGreaterThanOrEqualToZero]
@@ -937,8 +938,9 @@
   (clear-statuses! :model/DependencyStatus entity-type id->stale current-version))
 
 (mu/defn pending-dependency-statuses :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `limit` DependencyStatuses, of entities of `entity-types` when `opts` narrow them by their entity, that count a
-  write or record a version of the dependency logic below `current-version`, narrowed by `opts`, outdated ones last."
+  "Up to `limit` DependencyStatuses that the job has not given up on and that count a write or record a version of
+  the dependency logic below `current-version`, narrowed by `opts`, outdated ones last. Only `:reported-only?` and
+  `:synced-only?` keep them to the entities of `entity-types`."
   [entity-types    :- [:sequential ::deps.dependency-types/dependency-types]
    limit           :- ms/PositiveInt
    current-version :- ms/PositiveInt
@@ -965,13 +967,14 @@
   (removed-statuses :model/ResultMetadataStatus (result-metadata-target) page))
 
 (mu/defn missing-result-metadata-statuses :- [:sequential ::dependencies.schema/status-entity]
-  "The entities of the MBQL cards Metabase did not create itself with an id in `page` without a ResultMetadataStatus."
+  "The entities of the MBQL cards with an id in `page` that Metabase did not create itself and that have no
+  ResultMetadataStatus."
   [page :- ::dependencies.schema/id-page]
   (missing-statuses :model/ResultMetadataStatus (result-metadata-target) page))
 
 (mu/defn result-metadata-card-ids :- [:set ::lib.schema.id/card]
-  "Those of the Cards with `card-ids` whose result metadata the job re-derives, the MBQL cards Metabase did not create
-  itself."
+  "The ids among `card-ids` of the Cards whose result metadata the job re-derives, the MBQL cards Metabase did not
+  create itself."
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (into #{} (mdb/select-batched #(t2/select-fn-vec :id [:model/Card :entity.id]
                                                    {:from  [[(t2/table-name :model/Card) :entity]]
@@ -979,9 +982,9 @@
                                 card-ids)))
 
 (mu/defn pending-result-metadata-statuses :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `limit` ResultMetadataStatuses that count a write or record a version of the logic below `current-version`, of
-  cards whose dependencies the dependency logic of `dependency-version` computed, narrowed by `opts`, outdated ones
-  last."
+  "Up to `limit` ResultMetadataStatuses that the job has not given up on and that count a write or record a version
+  of the logic below `current-version`, of cards whose dependencies the dependency logic of `dependency-version`
+  computed, narrowed by `opts`, outdated ones last."
   [limit              :- ms/PositiveInt
    current-version    :- ms/PositiveInt
    dependency-version :- ms/PositiveInt
@@ -1104,9 +1107,10 @@
   (missing-statuses :model/AnalysisFindingStatus (type-target entity-type nil) page))
 
 (mu/defn pending-analysis-finding-statuses :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `limit` AnalysisFindingStatuses that count a write or record an analysis below `current-version`, of entities
-  of `entity-types` whose dependencies the analysis of `dependency-version` computed, narrowed by `opts`, outdated ones
-  last."
+  "Up to `limit` AnalysisFindingStatuses that the job has not given up on and that count a write or record an
+  analysis below `current-version`, of entities whose dependencies the dependency logic of `dependency-version`
+  computed, narrowed by `opts`, outdated ones last. Only `:reported-only?` and `:synced-only?` keep them to the
+  entities of `entity-types`."
   [entity-types       :- [:sequential ::deps.dependency-types/dependency-types]
    limit              :- ms/PositiveInt
    current-version    :- ms/PositiveInt
@@ -1125,7 +1129,7 @@
   (record-failure! :model/AnalysisFindingStatus entity-type entity-id max-failures))
 
 (mu/defn clear-analysis-finding-statuses!
-  "Record that the analysis job analyzed the entities `entity-type` whose ids are the keys of `id->stale` with the
+  "Record that the analysis job analyzed the entities of `entity-type` whose ids are the keys of `id->stale` with the
   analysis of `current-version`, clearing each count of `stale` writes unless a write raised it, with one update for
   each distinct count and partition of ids."
   [entity-type     :- ::dependencies.schema/entity-type
@@ -1212,8 +1216,8 @@
              :where     [:and [:= :status.entity_type (name model)] [:= :synced.id nil]]}))
 
 (mu/defn missing-remote-sync-objects :- [:sequential ::dependencies.schema/status-entity]
-  "The entities of the rows of `model` that remote sync syncs without a RemoteSyncObject, in one read of those rows
-  against their RemoteSyncObjects."
+  "The entities of the rows of `model` that remote sync syncs and that have no RemoteSyncObject, in one read of those
+  rows against their RemoteSyncObjects."
   [model :- :keyword]
   (mapv (fn [{:keys [id]}] {:entity_type (name model) :entity_id id})
         (t2/query {:select    [:synced.id]
@@ -1224,8 +1228,9 @@
                    :where     [:= :status.id nil]})))
 
 (mu/defn pending-remote-sync-objects :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `limit` RemoteSyncObjects that count a write or were exported by another version than `current-version` or
-  never, those that count a write and were exported by `current-version` first and those that count none last."
+  "Up to `limit` RemoteSyncObjects that the job has not given up on and that count a write or were exported by
+  another version than `current-version` or never, those that count a write and were exported by `current-version`
+  first and those that count none last."
   [current-version :- :string
    limit           :- ms/PositiveInt]
   (let [not-current [:or

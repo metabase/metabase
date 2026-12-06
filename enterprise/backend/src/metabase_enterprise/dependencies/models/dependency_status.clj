@@ -22,7 +22,8 @@
   {:entity_type mi/transform-keyword})
 
 (mu/defn has-pending-entities? :- :boolean
-  "Returns true if there are any entities whose dependencies are stale or computed by an older analysis."
+  "Returns true if there are any entities whose dependencies are stale or computed by an older analysis, and that the
+  job has not given up on."
   []
   (boolean (seq (dependencies.db/pending-dependency-statuses (deps.calculation/computed-types)
                                                              1

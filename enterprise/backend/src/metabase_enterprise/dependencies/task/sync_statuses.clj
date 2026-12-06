@@ -46,7 +46,7 @@
   (sync-statuses!))
 
 (mu/defn trigger-sync-statuses-job! :- :any
-  "Run the SyncStatuses job now, as when a premium token enables the features whose writes go unmarked while disabled."
+  "Run the SyncStatuses job now."
   []
   (task/trigger-now! (jobs/key job-key)))
 

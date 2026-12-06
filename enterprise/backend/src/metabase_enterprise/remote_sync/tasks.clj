@@ -38,9 +38,9 @@
   (remote-sync.task/last-version))
 
 (defn- finish!
-  "Records `result` on the task with `task-id`, a success always, as its changes landed, with the version it synced
-  when it has one, and a conflict or error unless the task already ended, and on success publishes the `event` of the
-  task."
+  "Records `result` on the task with `task-id`: a success even when the task already ended, with the version of
+  `result` when `result` has one, and a conflict or an error only when the task has not ended. On success, publishes
+  the `event` of the task."
   [task-id {:keys [branch event user-id]} {:keys [status version conflicts outcome message]}]
   (let [recorded? (t2/with-transaction [_conn]
                     (when (or (= :success status) (not (:ended_at (remote-sync.db/task task-id))))
@@ -82,9 +82,9 @@
       (remote-sync.task/create-sync-task! task-type user-id))))
 
 (defn start!
-  "Starts a task of `:type`, \"import\" or \"export\", of the user with `:user-id` that runs `f` (see [[run-task!]]) on a
-  virtual thread and on success publishes `:event` with `:branch`, returning it, or nil when another task is
-  running."
+  "Starts a task of `:type`, \"import\" or \"export\", of the user with `:user-id` that runs `f` (see [[run-task!]])
+  on a virtual thread and on success publishes `:event` with `:branch`. Returns the task, or nil when another task
+  is running."
   [{task-type :type :keys [user-id] :as opts} f]
   (when-let [task (create-task! task-type user-id)]
     (u.jvm/in-virtual-thread* (run-task! (:id task) opts f))

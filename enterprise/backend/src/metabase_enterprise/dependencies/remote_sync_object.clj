@@ -92,8 +92,8 @@
     (count statuses)))
 
 (mu/defn sync-remote-sync-objects! :- :nil
-  "Delete the RemoteSyncObjects of the rows remote sync no longer syncs, and insert one for each row it syncs without
-  one, which writes without a lifecycle event leave behind."
+  "Delete the RemoteSyncObjects of the rows remote sync no longer syncs, and insert one for each row it syncs that has
+  none."
   []
   (models.remote-sync-object/sync-remote-sync-objects! (remote-sync/exported-models)))
 
@@ -258,11 +258,11 @@
                (merge-with into owners (into {} own)))))))
 
 (mu/defn mark-events!
-  "Mark stale the RemoteSyncObjects whose YAML the row `events`, those [[marked-events]] keeps, change: those of the
-  exported rows they create, change or delete, which a created row gets and a deleted one loses, and of the rows whose
-  child rows they write, then those whose own or child rows refer to the deleted rows, which the app DB deletes or
-  changes with them, and those that depend on a deleted or renamed row in the dependency graph, or every one when an
-  event changes a name that exports refer to, with a number of statements that does not grow with the events."
+  "Mark stale, with a number of statements that does not grow with the events, the RemoteSyncObjects whose YAML is
+  changed by the row `events` that [[marked-events]] keeps: those of the exported rows the events create, change or
+  delete (a created row gets one, a deleted row loses its own), of the rows whose child rows they write, of the rows
+  whose own or child rows refer to a deleted row, and of the rows that depend on a deleted or renamed row in the
+  dependency graph, or every one when an event changes a name that exports refer to."
   [events :- [:sequential :map]]
   (let [model-parents (child-parents)
         exported      (set (remote-sync/exported-models))

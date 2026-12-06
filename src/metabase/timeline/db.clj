@@ -17,8 +17,8 @@
    [toucan2.core :as t2]))
 
 (mu/defn synced-timelines-filter-clause :- [:maybe [:fn vector?]]
-  "The clause over the Timeline table aliased `alias` that the timelines remote sync syncs meet, the unarchived ones,
-  and nil with `:built-in?`, since no timeline is built in."
+  "The condition over the Timeline table aliased `alias` that every timeline remote sync syncs meets: the timeline is
+  not archived. Nil with `:built-in?`."
   [alias               :- :keyword
    {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
   (when-not built-in?

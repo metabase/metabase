@@ -56,7 +56,8 @@
 
 (mu/defn sync-result-metadata-statuses! :- :nil
   "Delete the ResultMetadataStatuses of the Cards that are deleted, native or created by Metabase itself, and insert
-  one counting a write for each MBQL card Metabase did not create itself without one, a range of ids at a time."
+  one counting a write for each MBQL card that Metabase did not create itself and that has none, a range of ids at a
+  time."
   []
   (doseq [page (dependencies.db/result-metadata-status-pages)]
     (delete-result-metadata-statuses! (dependencies.db/removed-result-metadata-statuses page))

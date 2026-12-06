@@ -72,8 +72,8 @@
   nil)
 
 (mu/defn sync-statuses! :- :nil
-  "Delete the AnalysisFindingStatuses of the entities the job no longer analyzes, and insert one for each entity it
-  analyzes without one, which writes without a lifecycle event leave behind."
+  "Delete the AnalysisFindingStatuses of the deleted entities of the types the job analyzes, and insert one for each
+  entity of those types that has none."
   []
   (models.analysis-finding-status/sync-analysis-finding-statuses! (analyzed-types)))
 
@@ -109,8 +109,8 @@
 
 (mu/defn- analyze-entities! :- nat-int?
   "Analyze the entities of `entity-type` whose pending `statuses` the job took, clearing each one's `stale` count unless
-  a write raised it meanwhile, or counting its failure, and delete the statuses of those that are gone, returning how
-  many statuses it took, the findings stored together, or for each entity when that fails."
+  a write raised it meanwhile, or counting its failure, and delete the statuses of those that are gone. Store the
+  findings together, or each entity's alone when that fails, and return how many statuses the job took."
   [entity-type :- ::deps.dependency-types/dependency-types
    statuses    :- [:sequential ::dependencies.schema/pending-status]
    opts        :- ::dependencies.schema/job-opts]
@@ -146,8 +146,8 @@
 (mu/defn analyze-batch! :- nat-int?
   "Analyze up to `batch-size` analyzable entities whose AnalysisFindingStatus counts a write or is outdated, clearing
   each one's `stale` count unless a write raised it meanwhile, or counting its failure, and delete the statuses it
-  takes of entities that are gone or of types the job doesn't analyze, returning how many statuses it took, the
-  findings of each type stored together, or for each entity when that fails."
+  takes of entities that are gone or of types the job doesn't analyze. Store the findings of each type together, or
+  each entity's alone when that fails, and return how many statuses the job took."
   [batch-size :- pos-int?
    opts       :- ::dependencies.schema/job-opts]
   (let [entity-types (analyzed-types)

@@ -618,7 +618,7 @@ describe("SettingsForm", () => {
     });
   });
 
-  it("offers to sync collections synced content depends on", async () => {
+  it("offers to sync collections that synced content depends on", async () => {
     const { onSaved } = setup({
       isEnabled: true,
       collections: [MARKETING, SALES],

@@ -1,10 +1,9 @@
 (ns metabase-enterprise.dependencies.task.util
   "The scheduling the dependencies module's self-rescheduling jobs share, each job described by a map of its
   `:job-type`, `:job-key`, `:trigger-key` and `:job-name`, the getters of its `:batch-size`, `:delay-minutes` and
-  `:variance-minutes` settings, `:sync!`, which brings its statuses in line with the rows where writes without a
-  lifecycle event left them, in the status sync job and before the batches of a drain, and `:run-batch!`, which
-  processes a batch of its statuses with a `::dependencies.schema/job-opts` map and returns how many seconds from now
-  to run again, or nil to stop."
+  `:variance-minutes` settings, `:sync!`, which brings its statuses in line with the rows and runs in the status sync
+  job and once before the batches of a drain, and `:run-batch!`, which processes a batch of its statuses with a
+  `::dependencies.schema/job-opts` map and returns how many seconds from now to run again, or nil to stop."
   (:require
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.triggers :as triggers]
@@ -54,8 +53,7 @@
   (get (swap! batch-locks update job-key #(or % (ReentrantLock. true))) job-key))
 
 (mu/defn- run-locked! :- :any
-  "Call `f` once no other runner of `job` on this node is running one, and return its result. Two runners taking a
-  batch at once would process the same entities."
+  "Call `f` while this thread holds the lock of `job` on this node, and return what `f` returns."
   [job :- Job
    f   :- [:fn {:error/message "a function"} ifn?]]
   (let [lock (batch-lock job)]
@@ -181,9 +179,8 @@
   (* 60 60 1000))
 
 (mu/defn drain! :- [:enum :drained :disabled :limited]
-  "Bring the statuses of each of `jobs` in line with the rows once, as the status sync job does daily, so a row created
-  meanwhile waits for the next run, then run batches of them in place, a batch of each in turn, until each in a row
-  finds nothing to do, so no work one leaves for a later one is left pending, until one is disabled, or until
+  "Bring the statuses of each of `jobs` in line with the rows once, then take the jobs in turn, running batches of a
+  job until a batch finds nothing to do. Stop when every job in a row finds nothing to do, a job is disabled, or
   [[drain-millis]] passed."
   [jobs :- [:sequential ::in-place-job]]
   (run! #((:sync! %)) jobs)

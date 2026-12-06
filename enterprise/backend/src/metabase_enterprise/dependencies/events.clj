@@ -299,9 +299,9 @@
 (defn- flush-marks!
   "Write, with a number of statements that does not grow with the writes of the batch, the statuses that `marks`
   hold: first those of the created entities and of the Cards the result metadata job now re-derives or not, then the
-  marks of the entities' own, the transitive dependents of the measures and snippets, the dependents, the data apps of
-  the resource collections, the remapped Tables and the remap targets, and last the deletes of the statuses of the
-  deleted entities, with the Dependencies from them."
+  marks of the entities' own statuses, the transitive dependents of the measures and snippets, the dependents, the
+  data apps of the resource collections, the remapped Tables and the remap targets, and last the deletes of the
+  statuses of the deleted entities, with the Dependencies from them."
   [{:keys [created deleted result-metadata-cards dependency analysis transitive dependents data-app-collections
            remapped-tables remap-targets]}]
   (when (seq created)
@@ -362,8 +362,8 @@
     nil))
 
 (mu/defn- mark-delete!
-  "Mark what deleting `row` of `model` changes: the statuses of a deleted entity, which go with it, the entity it is a
-  part of and what reads it."
+  "Mark what deleting `row` of `model` changes: the statuses of the deleted entity, which go with it, the entity `row`
+  is a part of, and what reads `row`."
   [batched :- Marks
    lookups :- Lookups
    model   :- :keyword
@@ -454,8 +454,7 @@
 (events/derive! :event/premium-token-update ::premium-token)
 
 (methodical/defmethod events/publish-event! ::premium-token
-  "Restart every job, since they stop while the dependencies feature is disabled, and bring their statuses in line
-  with the rows, since the writes made meanwhile marked none."
+  "When the dependencies feature is enabled, trigger the SyncStatuses job, then every job."
   [_topic _event]
   (when (premium-features/has-feature? :dependencies)
     (task.sync-statuses/trigger-sync-statuses-job!)

@@ -24,8 +24,8 @@
 (declare ^:private job)
 
 (mu/defn- sync-remote-sync-objects! :- :nil
-  "Delete the RemoteSyncObjects of the rows remote sync no longer syncs, and insert one for each row it syncs without
-  one."
+  "Delete the RemoteSyncObjects of the rows remote sync no longer syncs, and insert one for each row it syncs that has
+  none."
   []
   (when (premium-features/has-feature? :remote-sync)
     (deps.remote-sync-object/sync-remote-sync-objects!))
@@ -41,7 +41,8 @@
         1))))
 
 (task/defjob UpdateRemoteSyncObjects
-  "Export the rows remote sync syncs whose RemoteSyncObject is missing or not current, and delete those of other rows."
+  "Export the rows remote sync syncs whose RemoteSyncObject counts a write or was exported by another version, and
+  delete those of other rows."
   {:saved-class    "metabase_enterprise.dependencies.task.remote_sync_object.UpdateRemoteSyncObjects"
    :concurrent?    false
    :worktree-scope :each}

@@ -2,7 +2,7 @@ databaseChangeLog:
   - changeSet:
       id: qzze2n
       author: ranquild
-      comment: Index the collections remote sync syncs by their flag, in id order, in which a merge join with the tables published into them reads only those
+      comment: Index every collection by worktree, is_remote_synced and id, so a merge join reads only the synced ones
       changes:
         - createIndex:
             tableName: collection
@@ -18,7 +18,7 @@ databaseChangeLog:
   - changeSet:
       id: h7rq4k
       author: ranquild
-      comment: Index the collections remote sync syncs by their namespace
+      comment: Index every collection by worktree and namespace, for remote sync's reads of the synced ones
       changes:
         - createIndex:
             tableName: collection

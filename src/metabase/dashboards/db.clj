@@ -28,8 +28,8 @@
    [toucan2.core :as t2]))
 
 (mu/defn synced-dashboards-filter-clause :- [:maybe [:fn vector?]]
-  "The clause over the Dashboard table aliased `alias` that the Dashboards remote sync syncs meet, the unarchived ones,
-  and nil with `:built-in?`, since no Dashboard is built in."
+  "The condition over the Dashboard table aliased `alias` that every Dashboard remote sync syncs meets: the Dashboard
+  is not archived. Nil with `:built-in?`."
   [alias               :- :keyword
    {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
   (when-not built-in?

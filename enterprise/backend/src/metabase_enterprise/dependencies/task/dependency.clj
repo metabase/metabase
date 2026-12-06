@@ -1,6 +1,6 @@
 (ns metabase-enterprise.dependencies.task.dependency
-  "The job that computes the dependencies of the entities whose dependency_status counts a write, records an older
-  analysis_version or is missing, clearing each count afterwards unless a write raised it meanwhile."
+  "The job that computes the dependencies of the entities whose dependency_status counts a write or records an older
+  analysis_version, clearing each count afterwards unless a write raised it meanwhile."
   (:require
    [clojurewerkz.quartzite.scheduler :as qs]
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
@@ -126,8 +126,8 @@
 (mu/defn- update-entity-batch! :- ms/IntGreaterThanOrEqualToZero
   "Compute the dependencies of the entities of `entity-type` whose pending `statuses` the job took, clearing each one's
   `stale` count unless a write raised it meanwhile, or counting its failure, and delete the statuses of those that are
-  gone, with the Dependencies from them, returning how many statuses it took, the dependencies stored together, or for
-  each entity when that fails."
+  gone, with the Dependencies from them. Store the dependencies together, or each entity's alone when that fails, and
+  return how many statuses the job took."
   [entity-type :- ::deps.dependency-types/dependency-types
    statuses    :- [:sequential ::deps.schema/pending-status]
    opts        :- ::deps.schema/job-opts]
@@ -163,7 +163,7 @@
 
 (mu/defn- sync-statuses! :- :nil
   "Delete the DependencyStatuses of deleted entities, with the Dependencies from them, and insert one for each entity
-  without one, which writes without a lifecycle event leave behind."
+  without one."
   []
   (when (premium-features/has-feature? :dependencies)
     (models.dependency-status/sync-statuses!))

@@ -52,7 +52,7 @@ describe("SyncTaskModal", () => {
     expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
   });
 
-  it("shows error when task can't be loaded, which can be dismissed", async () => {
+  it("shows dismissible error when task can't be loaded", async () => {
     const { onClose } = setup({ hasTaskError: true });
 
     expect(await screen.findByText("An error occurred")).toBeInTheDocument();

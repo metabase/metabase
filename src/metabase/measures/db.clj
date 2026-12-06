@@ -14,8 +14,8 @@
    [toucan2.core :as t2]))
 
 (mu/defn synced-measures-filter-clause :- [:maybe [:fn vector?]]
-  "The clause over the Measure table aliased `alias` that the measures remote sync syncs meet, the unarchived ones, and
-  nil with `:built-in?`, since no measure is built in."
+  "The condition over the Measure table aliased `alias` that every measure remote sync syncs meets: the measure is not
+  archived. Nil with `:built-in?`."
   [alias               :- :keyword
    {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
   (when-not built-in?

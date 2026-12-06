@@ -8,8 +8,8 @@
 
 (mr/def ::synced-filter-opts
   "The options of a synced filter clause: with `:built-in?`, it selects instead the rows every instance has with the
-  same entity id, which synced content can depend on without syncing them; with `:namespaces`, nil for the main one,
-  the Collection one keeps to the collections of those namespaces."
+  same entity id, which synced content can depend on without syncing them; with `:namespaces`, where nil stands for
+  the main namespace, the clause of Collection keeps to the collections of those namespaces."
   [:maybe [:map {:closed true}
            [:built-in?  {:optional true} :boolean]
            [:namespaces {:optional true} [:sequential {:min 1} [:maybe :keyword]]]]])

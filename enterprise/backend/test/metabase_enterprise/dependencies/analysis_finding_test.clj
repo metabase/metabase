@@ -59,7 +59,7 @@
     @analyzed))
 
 (defn- analyze-batch!
-  "Run the analysis job once, as a scheduled run does: insert the missing statuses, then analyze a batch."
+  "Insert the missing AnalysisFindingStatuses, as a status sync does, then analyze a batch."
   ([]
    (analyze-batch! {}))
   ([opts]

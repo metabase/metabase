@@ -318,7 +318,7 @@ literal map such as `{:track [...] :skip [...] :schema ::segments.schema/segment
 | `app-db-copy/spec` | always: every model | `:skip?` (always given, `true` or `false`), `:select`, `:transform`, `:sequence` |
 | `change-log/spec` | the change log tracks it | `:track`, `:skip` |
 | `serialization/spec` | it is exported | `:schema`, `:copy`, `:skip`, `:transform`, `:defaults`, `:identity`, `:children`, `:parent`, and the fns `:storage-paths`, `:resource-paths`, `:export-dependencies`, `:import-dependencies`, `:loaded-entities`, `:before-load`, `:after-load`, `:entity-ref`, `:rows-by-refs`, `:rows-by-parent-pks`, and the write functions `:insert!`, `:update!`, `:delete!` |
-| `remote-sync/spec` | remote sync syncs it | `:synced-items` (unless it is a SerDes child), `:name`, `:synced-filter-clause`, `:built-in-filter-clause`, `:synced-ids` |
+| `remote-sync/spec` | remote sync syncs it | `:synced-ids-query` (required), `:synced-items` (unless it is a SerDes child), `:name`, `:synced-filter-clause`, `:ensure-built-ins` |
 | `revisions/spec` | it has revisions; a child has none, its parent's `:schema` nests it | `:track`, `:skip`, `:schema`, `:same?`, `:snapshot`, `:defaults`, `:before-revert`, `:revert!`, `:describe`, `:diff-columns`, `:authorize` |
 | `audit/spec` | a user's write of it records an audit row | `:track`, `:track-redacted`, `:skip`, `:hydrate`, `:details`, `:state`, `:same?`, `:topics`, `:parent`, `:moments`, `:subject`, `:context-details?`, `:touch` |
 | `search/spec` | it is searchable | per search model name: `:attrs`, `:search-terms`, `:embedding-exclude`, `:render-terms`, `:visibility`, `:where`, `:bookmark`, `:joins` |

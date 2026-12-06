@@ -29,8 +29,8 @@
 ;;; ------------------------------------------------ Cards ------------------------------------------------
 
 (mu/defn synced-cards-filter-clause :- [:maybe [:fn vector?]]
-  "The clause over the Card table aliased `alias` that the Cards remote sync syncs meet, the unarchived ones, and nil
-  with `:built-in?`, since no Card is built in."
+  "The condition over the Card table aliased `alias` that every Card remote sync syncs meets: the Card is not
+  archived. Nil with `:built-in?`."
   [alias               :- :keyword
    {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
   (when-not built-in?

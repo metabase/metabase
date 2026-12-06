@@ -154,7 +154,7 @@
   (let [mp (mt/metadata-provider)]
     (lib/query mp (lib.metadata/table mp (mt/id :venues)))))
 
-(deftest ^:synchronized runners-on-different-nodes-claim-the-same-entity-test
+(deftest ^:synchronized runners-on-different-nodes-insert-same-status-test
   (testing "two runners on nodes that share the app DB but no JVM lock both read an entity without a status before
            either inserts one, and both insert it without failing"
     (mt/with-premium-features #{:dependencies}

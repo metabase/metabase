@@ -14,8 +14,8 @@
    [toucan2.core :as t2]))
 
 (mu/defn synced-segments-filter-clause :- [:maybe [:fn vector?]]
-  "The clause over the Segment table aliased `alias` that the segments remote sync syncs meet, the unarchived ones, and
-  nil with `:built-in?`, since no segment is built in."
+  "The condition over the Segment table aliased `alias` that every segment remote sync syncs meets: the segment is not
+  archived. Nil with `:built-in?`."
   [alias               :- :keyword
    {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
   (when-not built-in?

@@ -52,7 +52,7 @@
                                       :id           (str (random-uuid))}}))))
 
 (defn- update-result-metadata!
-  "Run the result metadata job once: insert the missing statuses, then re-derive a batch."
+  "Insert the missing ResultMetadataStatuses, as a status sync does, then re-derive a batch."
   ([]
    (update-result-metadata! {}))
   ([opts]
@@ -60,7 +60,8 @@
    (deps.result-metadata/update-result-metadata! 1000 opts)))
 
 (defn- scheduled-run!
-  "Run the result metadata job once as its schedule does, returning when to run again."
+  "Insert the missing ResultMetadataStatuses, as a status sync does, then run a batch as a scheduled run does,
+  returning when to run again."
   []
   (#'task.result-metadata/sync-statuses!)
   (#'task.result-metadata/run-batch! {}))

@@ -1,5 +1,5 @@
 (ns metabase-enterprise.dependencies.task.analysis-finding
-  "The job that runs the analysis of the entities whose AnalysisFindingStatus is stale, missing or outdated."
+  "The job that runs the analysis of the entities whose AnalysisFindingStatus is stale or outdated."
   (:require
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
@@ -14,8 +14,8 @@
 (set! *warn-on-reflection* true)
 
 (mu/defn- sync-statuses! :- :nil
-  "Delete the AnalysisFindingStatuses of the entities the job no longer analyzes, and insert one for each entity it
-  analyzes without one."
+  "Delete the AnalysisFindingStatuses of the deleted entities of the types the job analyzes, and insert one for each
+  entity of those types that has none."
   []
   (when (premium-features/has-feature? :dependencies)
     (deps.analysis-finding/sync-statuses!))

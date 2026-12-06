@@ -3157,8 +3157,8 @@
 
 (mu/defn update-collections! :- :nil
   "Apply the columns of each of `updates` to the Collection with its `:id`, and the `is_remote_synced` of a top-level
-  one to its descendants, in one transaction, publishing their update event, an import, `:writer :import` in `opts`,
-  keeping the names of the system Collections and not bringing back an archived transforms folder."
+  one to its descendants, in one transaction, publishing their update event, which `:writer :import` in `opts` marks
+  as an import, keeping the names of the system Collections and not bringing back an archived transforms folder."
   ([updates :- [:sequential ::collections.schema/collection.update]]
    (update-collections! updates nil))
   ([updates :- [:sequential ::collections.schema/collection.update]

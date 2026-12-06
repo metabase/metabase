@@ -19,7 +19,7 @@
 
 (mu/defn- sync-statuses! :- :nil
   "Delete the ResultMetadataStatuses of the cards the job no longer re-derives, and insert one for each card it
-  re-derives without one."
+  re-derives that has none."
   []
   (when (premium-features/has-feature? :dependencies)
     (deps.result-metadata/sync-statuses!))

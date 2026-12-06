@@ -60,7 +60,7 @@
 
 (mu/defn sync-remote-sync-objects! :- :nil
   "Delete the RemoteSyncObjects of the rows of `models` that are deleted or no longer synced, and insert one counting a
-  write for each row of those models that remote sync syncs without one, a model at a time."
+  write for each row of those models that remote sync syncs and that has none, a model at a time."
   [models :- [:sequential :keyword]]
   (doseq [model models]
     (delete-remote-sync-objects! (dependencies.db/removed-remote-sync-objects model))
@@ -80,8 +80,8 @@
   nil)
 
 (mu/defn mark-all-remote-sync-objects-stale! :- :nil
-  "Count one more write, with fresh attempts, in every RemoteSyncObject of every worktree, so the job exports every row
-  again, a page of them at a time, since the rows whose names exports refer to are shared by all worktrees."
+  "Count one more write, with fresh attempts, in every RemoteSyncObject of every worktree, a page of ids per
+  statement, so the job exports every row again."
   []
   (mdb/with-all-worktrees-scope
     (run! dependencies.db/mark-remote-sync-object-page-stale! (dependencies.db/remote-sync-object-id-pages)))

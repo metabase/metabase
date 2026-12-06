@@ -27,8 +27,8 @@
    [(t2/table-name :model/Database) :db]       [:= :db.id [:coalesce :qa.database_id :card.database_id :tbl.db_id]]])
 
 (mu/defn synced-actions-filter-clause :- [:maybe [:fn vector?]]
-  "The clause over the Action table aliased `alias` that the actions remote sync syncs meet, the unarchived ones, and
-  nil with `:built-in?`, since no action is built in."
+  "The condition over the Action table aliased `alias` that every action remote sync syncs meets: the action is not
+  archived. Nil with `:built-in?`."
   [alias               :- :keyword
    {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
   (when-not built-in?

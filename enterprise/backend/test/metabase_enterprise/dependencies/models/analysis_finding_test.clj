@@ -20,8 +20,9 @@
   (t2/select-one :model/AnalysisFinding :entity_type :card :entity_id card-id))
 
 (deftest ^:synchronized pending-analysis-finding-statuses-test
-  (testing "the analysis job inserts a status counting one write for each entity without one, then takes the statuses
-           counting a write or of an older analysis, the last ones last, only once their dependencies are current"
+  (testing "the status sync inserts a status counting one write for each entity without one, and the read takes the
+           statuses counting a write before those that only record an older analysis, only once their dependencies
+           are current"
     (mt/with-premium-features #{:dependencies}
       (mt/with-model-cleanup [:model/AnalysisFindingStatus :model/DependencyStatus]
         (mt/with-temp [:model/Card {unanalyzed :id} {}

@@ -1,5 +1,6 @@
 (ns metabase.remote-sync.spec
-  "The multimethod through which each model says how remote sync syncs it, and the HoneySQL it gives for that."
+  "The multimethod through which each model says how remote sync syncs it, and the functions that return the HoneySQL
+  of a model's spec."
   (:require
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.util.malli :as mu]))

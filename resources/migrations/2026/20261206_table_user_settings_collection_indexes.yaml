@@ -2,7 +2,7 @@ databaseChangeLog:
   - changeSet:
       id: dzdnp9
       author: ranquild
-      comment: Index the tables of each worktree by their collection, from which remote sync reads the scope of tables, fields, segments and measures
+      comment: Index table settings by worktree, collection and table, for remote sync's reads of the synced tables
       changes:
         - createIndex:
             tableName: metabase_table_user_settings
@@ -18,7 +18,7 @@ databaseChangeLog:
   - changeSet:
       id: uufiul
       author: ranquild
-      comment: Index the tables in a collection of each worktree by table (PostgreSQL), so that a merge join on table_id reads only those
+      comment: Index table settings that have a collection by worktree and table (PostgreSQL), for merge joins
       dbms: postgresql
       changes:
         - sql:
