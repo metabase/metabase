@@ -65,7 +65,27 @@ When your pattern has a [capturing group](https://developer.mozilla.org/en-US/do
 - **The text that the first capturing group matches**: BigQuery, ClickHouse, MotherDuck, and PostgreSQL. BigQuery accepts at most one capturing group in the pattern.
 - **The text that the whole pattern matches**: Athena, Databricks, MariaDB, MySQL, Oracle, Presto, Redshift, Snowflake, Spark SQL, Starburst, and Vertica. These databases ignore the capturing groups.
 
-For example, `regexExtract([Name], "^Red (\w+)$")` returns "Medicine" for "Red Medicine" on PostgreSQL, and "Red Medicine" on MySQL.
+For example, take the **Campaign Name** expression from [Searching and cleaning text](#searching-and-cleaning-text):
+
+```text
+regexExtract([URL], "^[^?#]+\?utm_campaign=(.*)")
+```
+
+On the sample URLs, it returns:
+
+| URL                                                  | PostgreSQL | MySQL                                                |
+| ---------------------------------------------------- | ---------- | ---------------------------------------------------- |
+| https://www.metabase.com/docs?utm_campaign=alice     | alice      | https://www.metabase.com/docs?utm_campaign=alice     |
+| https://www.metabase.com/learn?utm_campaign=neo      | neo        | https://www.metabase.com/learn?utm_campaign=neo      |
+| https://www.metabase.com/glossary?utm_campaign=candy | candy      | https://www.metabase.com/glossary?utm_campaign=candy |
+
+To get the campaign name on all of these databases, leave the capturing group out of the pattern, and use [replace](../expressions-list.md#replace) to remove the parameter name from the match:
+
+```text
+replace(regexExtract([URL], "utm_campaign=[^&#]*"), "utm_campaign=", "")
+```
+
+This expression returns "alice", "neo", and "candy" on the databases in both lists.
 
 For any other database, check how its regex function handles capturing groups.
 
