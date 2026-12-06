@@ -23,6 +23,7 @@
    [metabase.dashboards.autoplace :as autoplace]
    [metabase.dashboards.models.dashboard-card :as dashboard-card]
    [metabase.lib.core :as lib]
+   [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.metabot.toolkit.dashboard-op-schema :as dashboard-op-schema]
    [metabase.parameters.mapping-targets :as mapping-targets]
    [metabase.parameters.schema :as parameters.schema]
@@ -459,21 +460,31 @@
     (into [(keyword (first x))] (map coerce-target) (rest x))
     x))
 
+(defn- decoded-target
+  "The raw JSON `target` normalized as a saved mapping's target is, or with only its clause heads keywordized when it
+   is too malformed to normalize."
+  [target]
+  (let [target (coerce-target (vec target))]
+    (try
+      (lib/normalize ::lib.schema.parameter/target target)
+      (catch Exception _
+        target))))
+
 (defn- resolve-parameter!
   [state id]
   (or (find-row state :parameters id)
       (fail! :unknown-parameter {:parameter-id id})))
 
 (defn- patched-mapping
-  "`mapping` as `dc` would store it: the three keys a mapping has, its target's clause heads keywordized, and its
-   card filled in from the dashcard when it names none."
+  "`mapping` as `dc` would store it: the three keys a mapping has, its target decoded, and its card filled in from the
+   dashcard when it names none."
   [dc mapping]
   ;; A patched mapping arrives as raw JSON, so its target's clause heads are strings ("dimension", "field") where the
   ;; mapping schema wants keywords, the same coercion `wire_parameter` does. The query processor applies a mapping
   ;; only when its card_id is the card being run, and nothing fills one in later, so a mapping without one would
   ;; never filter anything.
   (cond-> (-> (select-keys mapping [:parameter_id :card_id :target])
-              (update :target (comp coerce-target vec)))
+              (update :target decoded-target))
     (nil? (:card_id mapping)) (assoc :card_id (:card_id dc))))
 
 (defn- check-patched-mapping!
@@ -835,7 +846,7 @@
    \"unknown field\", which no error would ever catch. A `[:text-tag …]` target resolves against
    the dashcard's own content; everything else against its card."
   [state parameter dashcard target]
-  (let [target (coerce-target (vec target))]
+  (let [target (decoded-target target)]
     (if (= :text-tag (first target))
       (check-text-tag-target! dashcard target)
       (let [card (wire-card! state dashcard)]
