@@ -1279,6 +1279,56 @@
             (is (= "completed" (:status response)))
             (is (< 1 (:row_count response)))))))))
 
+(defn- model-query
+  "A query on the model with `model-id`."
+  [model-id]
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/card mp model-id))))
+
+(defn- orders-column
+  "The column of `query` for the ORDERS field `field-key`."
+  [query field-key]
+  (some #(when (= (mt/id :orders field-key) (:id %)) %) (lib/visible-columns query)))
+
+(deftest dataset-source-card-metric-of-metrics-test
+  (testing "POST /api/metric/dataset runs a metric that combines other metrics on its model (#85659)"
+    (mt/with-temp [:model/Card {model-id :id}    (mt/card-with-metadata
+                                                  {:name          "Orders Model"
+                                                   :type          :model
+                                                   :dataset_query (let [mp (mt/metadata-provider)]
+                                                                    (lib/query mp (lib.metadata/table mp (mt/id :orders))))})
+                   :model/Card {total-id :id}    {:name          "Total"
+                                                  :type          :metric
+                                                  :table_id      (mt/id :orders)
+                                                  :dataset_query (as-> (model-query model-id) $q
+                                                                   (lib/aggregate $q (lib/sum (orders-column $q :total))))}
+                   :model/Card {tax-id :id}      {:name          "Tax"
+                                                  :type          :metric
+                                                  :table_id      (mt/id :orders)
+                                                  :dataset_query (as-> (model-query model-id) $q
+                                                                   (lib/aggregate $q (lib/sum (orders-column $q :tax))))}
+                   :model/Card {metric-id :id}   {:name          "Total plus tax"
+                                                  :type          :metric
+                                                  :table_id      (mt/id :orders)
+                                                  :dataset_query (as-> (model-query model-id) $q
+                                                                   (lib/aggregate $q (lib/+ (lib.metadata/metric $q total-id)
+                                                                                            (lib.metadata/metric $q tax-id))))}
+                   :model/Card {question-id :id} {:name          "Total plus tax by month"
+                                                  :type          :question
+                                                  :dataset_query (as-> (model-query model-id) $q
+                                                                   (lib/aggregate $q (lib.metadata/metric $q metric-id))
+                                                                   (lib/breakout $q (lib/with-temporal-bucket
+                                                                                      (orders-column $q :created_at)
+                                                                                      :month)))}]
+      (let [created-dim (find-dimension-by-name (hydrate-metric metric-id) "CREATED_AT")
+            response    (dataset-request {:expression  [:metric {:lib/uuid "a"} metric-id]
+                                          :projections [{:type :metric :id metric-id :lib/uuid "a"
+                                                         :projection [[:dimension {:temporal-unit :month} (:id created-dim)]]}]})]
+        (is (= "completed" (:status response)))
+        (is (= (result-rows (mt/user-http-request :rasta :post 202 (format "card/%d/query" question-id)))
+               (result-rows response))
+            "the same rows as a question on the model that uses the metric")))))
+
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                    Category 12: Segment and BigInteger Filters                                  |
 ;;; +----------------------------------------------------------------------------------------------------------------+

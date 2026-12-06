@@ -853,6 +853,46 @@
     (is (=? (mt/rows (qp/process-query etalon-query))
             (mt/rows (qp/process-query metric-query))))))
 
+(deftest ^:parallel model-metrics-in-stage-after-model-stage-test
+  (testing "Metrics on a model expand in a stage that follows the stage reading the model (#85659)"
+    (let [mp        (mt/metadata-provider)
+          mp        (lib.tu/mock-metadata-provider
+                     mp
+                     {:cards [{:id            1
+                               :type          :model
+                               :name          "Orders model"
+                               :database-id   (mt/id)
+                               :dataset-query (lib/query mp (lib.metadata/table mp (mt/id :orders)))}]})
+          column    (fn [query field-key]
+                      (m/find-first (comp #{(mt/id :orders field-key)} :id) (lib/visible-columns query)))
+          sum-of    (fn [field-key]
+                      (let [query (lib/query mp (lib.metadata/card mp 1))]
+                        (lib/aggregate query (lib/sum (column query field-key)))))
+          mp        (lib.tu/mock-metadata-provider
+                     mp
+                     {:cards [{:id 2, :type :metric, :name "Total", :database-id (mt/id), :dataset-query (sum-of :total)}
+                              {:id 3, :type :metric, :name "Tax", :database-id (mt/id), :dataset-query (sum-of :tax)}]})
+          on-model  (lib/query mp (lib.metadata/card mp 1))
+          by-month  (fn [query]
+                      (lib/breakout query (lib/with-temporal-bucket (column query :created_at) :month)))
+          total+tax (lib/+ (lib.metadata/metric mp 2) (lib.metadata/metric mp 3))]
+      (testing "when the stages between pass the model's rows on"
+        (is (= (mt/rows (qp/process-query (-> on-model
+                                              (lib/aggregate (lib/+ (lib/sum (column on-model :total))
+                                                                    (lib/sum (column on-model :tax))))
+                                              by-month)))
+               (mt/rows (qp/process-query (-> on-model
+                                              lib/append-stage
+                                              (lib/aggregate total+tax)
+                                              by-month))))))
+      (testing "but not when a stage between aggregates them"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Incompatible metric"
+                              (qp/process-query (as-> on-model $q
+                                                  (lib/aggregate $q (lib/count))
+                                                  (lib/breakout $q (column $q :product_id))
+                                                  (lib/append-stage $q)
+                                                  (lib/aggregate $q total+tax)))))))))
+
 (deftest ^:parallel metric-with-explicit-join-test
   (let [mp           (mt/metadata-provider)
         metric-query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
