@@ -63,16 +63,20 @@ export function JoinComplete({
     onJoinChange(newJoin);
   };
 
-  const handleTableChange = (newTable: Lib.Joinable) => {
+  const handleTableChange = (
+    newTable: Lib.Joinable,
+    metadataProvider: Lib.MetadataProvider,
+  ) => {
+    const newQuery = Lib.fromJsQuery(metadataProvider, Lib.toJsQuery(query));
     const newConditions = Lib.suggestedJoinConditions(
-      query,
+      newQuery,
       stageIndex,
       newTable,
       joinPosition,
     );
     if (newConditions.length) {
       const newJoin = Lib.joinClause(newTable, newConditions, strategy);
-      onJoinChange(newJoin);
+      onQueryChange(Lib.replaceClause(newQuery, stageIndex, join, newJoin));
     } else {
       onDraftRhsTableChange(newTable);
     }
