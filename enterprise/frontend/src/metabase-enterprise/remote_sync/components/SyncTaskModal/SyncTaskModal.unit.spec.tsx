@@ -52,15 +52,11 @@ describe("SyncTaskModal", () => {
     expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
   });
 
-  it("shows dismissible error when task can't be loaded", async () => {
-    const { onClose } = setup({ hasTaskError: true });
+  it("shows error when task can't be loaded", async () => {
+    setup({ hasTaskError: true });
 
     expect(await screen.findByText("An error occurred")).toBeInTheDocument();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "Done" }));
-
-    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("shows progress of running tasks, which can be cancelled", async () => {

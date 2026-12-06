@@ -56,19 +56,9 @@ type SyncTaskModalBodyProps = {
 
 function SyncTaskModalBody({ taskId, onClose }: SyncTaskModalBodyProps) {
   const { task, isLoading, error } = useSyncTask(taskId, onClose);
-  const taskError = task === undefined ? error : undefined;
 
-  if (isLoading || taskError !== undefined) {
-    return (
-      <Stack gap="lg">
-        <DelayedLoadingAndErrorWrapper loading={isLoading} error={taskError} />
-        {taskError !== undefined && (
-          <Group justify="flex-end">
-            <Button variant="filled" onClick={onClose}>{t`Done`}</Button>
-          </Group>
-        )}
-      </Stack>
-    );
+  if (isLoading || error != null) {
+    return <DelayedLoadingAndErrorWrapper loading={isLoading} error={error} />;
   }
 
   if (
