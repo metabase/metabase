@@ -2,14 +2,19 @@
   "Permissions tests for API that needs to be enforced by Application Permissions to create and edit alerts/subscriptions."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase-enterprise.advanced-permissions.api.subscription-test]}}}}}}
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.notification.core :as notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.test-util :as perms.test-util]
    [metabase.pulse.send :as pulse.send]
    [metabase.test :as mt]
    [metabase.users.models.user :as user]
-   [metabase.util :as u]))
+   [metabase.util :as u]
+   [toucan2.core :as t2]))
 
 (defmacro ^:private with-subscription-disabled-for-all-users!
   "Temporarily remove `subscription` permission for group `All Users`, execute `body` then re-grant it.
@@ -169,3 +174,119 @@
                                          (pulse.send/send-pulse! pulse))]
                           (is (empty? (csv-attachments-of captured))
                               "expected CSV attachment to be dropped after subscription creator's perms drift to :no"))))))))))))))
+
+(def ^:private attached-text "Results have been included as a file attachment")
+
+(def ^:private withheld-text
+  "Results were not attached because the sender does not have permission to download them.")
+
+(defn- withheld-text-for [card-name]
+  (format "Results of %s were not attached because the sender does not have permission to download them." card-name))
+
+(defn- email-summary
+  "The HTML body of the one email in `captured` and the card names of its CSV attachments."
+  [captured]
+  (let [[{:keys [message]} :as emails] (:channel/email captured)]
+    (assert (= 1 (count emails)))
+    {:html (:content (first message))
+     :csvs (sort (keep #(when (= "text/csv" (:content-type %))
+                          (first (str/split (:file-name %) #"_")))
+                       message))}))
+
+(defn- occurrences [html text]
+  (count (re-seq (re-pattern (str "\\Q" text "\\E")) html)))
+
+(deftest subscription-email-explains-withheld-attachment-test
+  (mt/with-premium-features #{:advanced-permissions}
+    (perms.test-util/with-restored-data-perms!
+      (notification.tu/with-notification-testing-setup!
+        (notification.tu/with-channel-fixtures [:channel/email]
+          (let [mp (mt/metadata-provider)]
+            (mt/with-temp [:model/Card          {products-id :id}  {:name          "Products card"
+                                                                    :dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :products)))
+                                                                                       (lib/limit 2))}
+                           :model/Card          {venues-id :id}    {:name          "Venues card"
+                                                                    :dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                                                                       (lib/limit 2))}
+                           :model/Dashboard     {dashboard-id :id} {:name "Attachment dashboard"}
+                           :model/DashboardCard {products-dc :id}  {:dashboard_id dashboard-id :card_id products-id :row 0 :col 0}
+                           :model/DashboardCard {venues-dc :id}    {:dashboard_id dashboard-id :card_id venues-id :row 1 :col 0}
+                           :model/Pulse         {pulse-id :id}     {:creator_id   (mt/user->id :rasta)
+                                                                    :name         "Attachment subscription"
+                                                                    :dashboard_id dashboard-id}
+                           :model/PulseCard     _                  {:pulse_id          pulse-id
+                                                                    :card_id           products-id
+                                                                    :dashboard_card_id products-dc
+                                                                    :position          0
+                                                                    :include_csv       true}
+                           :model/PulseCard     _                  {:pulse_id          pulse-id
+                                                                    :card_id           venues-id
+                                                                    :dashboard_card_id venues-dc
+                                                                    :position          1
+                                                                    :include_csv       true}]
+              (let [send!     (fn [products-level venues-level details]
+                                (perms/set-table-permission! (perms/all-users-group) (mt/id :products) :perms/download-results products-level)
+                                (perms/set-table-permission! (perms/all-users-group) (mt/id :venues) :perms/download-results venues-level)
+                                (mt/with-temp [:model/PulseChannel          {pc-id :id} {:pulse_id     pulse-id
+                                                                                         :channel_type "email"
+                                                                                         :details      details}
+                                               :model/PulseChannelRecipient _           {:user_id          (mt/user->id :rasta)
+                                                                                         :pulse_channel_id pc-id}]
+                                  (email-summary (notification.tu/with-captured-channel-send!
+                                                   (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id))))))
+                    available "Dashboard content available in attached files"]
+                (testing "a creator who may download every result gets every attachment and no note"
+                  (let [{:keys [html csvs]} (send! :one-million-rows :one-million-rows {})]
+                    (is (= ["Products card" "Venues card"] csvs))
+                    (is (= 2 (occurrences html attached-text)))
+                    (is (zero? (occurrences html withheld-text))))
+                  (let [{:keys [html csvs]} (send! :one-million-rows :one-million-rows {:attachment_only true})]
+                    (is (= ["Products card" "Venues card"] csvs))
+                    (is (= 1 (occurrences html available)))
+                    (is (zero? (occurrences html (withheld-text-for "Products card"))))))
+                (testing "a creator limited to 10,000 rows still gets the attachment"
+                  (let [{:keys [html csvs]} (send! :ten-thousand-rows :one-million-rows {})]
+                    (is (= ["Products card" "Venues card"] csvs))
+                    (is (zero? (occurrences html withheld-text)))))
+                (testing "a creator who may not download one result gets a note in place of that attachment"
+                  (let [{:keys [html csvs]} (send! :no :one-million-rows {})]
+                    (is (= ["Venues card"] csvs))
+                    (is (= 1 (occurrences html attached-text)))
+                    (is (= 1 (occurrences html withheld-text))))
+                  (let [{:keys [html csvs]} (send! :no :one-million-rows {:attachment_only true})]
+                    (is (= ["Venues card"] csvs))
+                    (is (= 1 (occurrences html available)))
+                    (is (= 1 (occurrences html (withheld-text-for "Products card"))))
+                    (is (zero? (occurrences html (withheld-text-for "Venues card"))))))
+                (testing "an attachment-only email with every attachment withheld does not say that files are attached"
+                  (let [{:keys [html csvs]} (send! :no :no {:attachment_only true})]
+                    (is (= [] csvs))
+                    (is (zero? (occurrences html available)))
+                    (is (= 1 (occurrences html (withheld-text-for "Products card"))))
+                    (is (= 1 (occurrences html (withheld-text-for "Venues card"))))))))))))))
+
+(deftest alert-email-explains-withheld-attachment-test
+  (mt/with-premium-features #{:advanced-permissions}
+    (perms.test-util/with-restored-data-perms!
+      (notification.tu/with-notification-testing-setup!
+        (notification.tu/with-channel-fixtures [:channel/email]
+          (let [mp (mt/metadata-provider)]
+            (notification.tu/with-card-notification
+              [notification {:card              {:name          "Products card"
+                                                 :dataset_query (-> (lib/query mp (lib.metadata/table mp (mt/id :products)))
+                                                                    (lib/limit 2))}
+                             :notification      {:creator_id (mt/user->id :rasta)}
+                             :notification-card {:send_condition :has_result}
+                             :handlers          [@notification.tu/default-email-handler]}]
+              (let [send! (fn [level]
+                            (perms/set-table-permission! (perms/all-users-group) (mt/id :products) :perms/download-results level)
+                            (email-summary (notification.tu/with-captured-channel-send!
+                                             (notification/send-notification! notification))))]
+                (testing "a creator who may download the result gets the attachment and no note"
+                  (let [{:keys [html csvs]} (send! :one-million-rows)]
+                    (is (= ["Products card"] csvs))
+                    (is (zero? (occurrences html withheld-text)))))
+                (testing "a creator who may not download the result gets a note in place of the attachment"
+                  (let [{:keys [html csvs]} (send! :no)]
+                    (is (= [] csvs))
+                    (is (= 1 (occurrences html withheld-text)))))))))))))

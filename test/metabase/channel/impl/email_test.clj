@@ -7,6 +7,7 @@
    [metabase.channel.email :as email]
    [metabase.channel.email.result-attachment :as email.result-attachment]
    [metabase.channel.impl.email :as email.impl]
+   [metabase.channel.render.core :as channel.render]
    [metabase.channel.render.util :as render.util]
    [metabase.channel.urls :as urls]
    [metabase.lib.core :as lib]
@@ -171,6 +172,42 @@
               (is (str/includes? content "GOOD-CARD-BODY")))
             (testing "the failed card degrades to the error placeholder"
               (is (str/includes? content "An error occurred while displaying this card.")))))))))
+
+(deftest dashboard-email-withheld-attachment-test
+  (let [mp        (mt/metadata-provider)
+        query     (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                      (lib/limit 2))
+        result    (assoc (mt/process-query query) :database_id (mt/id))
+        card      {:id                     1
+                   :name                   "Venues map"
+                   :display                :state
+                   :visualization_settings {:map.region "undefined_region"}
+                   :dataset_query          query}
+        render    (fn [download-level handler]
+                    (-> (channel/render-notification
+                         :channel/email
+                         {:payload_type :notification/dashboard
+                          :payload      {:dashboard              {:id 1 :name "Test Dashboard"}
+                                         :parameters             []
+                                         :dashboard_parts        [{:type :card :card card :dashcard (test-dashcard 10 1 1) :result result}]
+                                         :dashboard_subscription {:id                               9
+                                                                  :dashboard_subscription_dashcards [{:card_id 1 :dashboard_card_id 10 :include_csv true}]}
+                                         :download_levels        [download-level]}
+                          :creator_id   (mt/user->id :crowberto)}
+                         (assoc handler :recipients [{:type :notification-recipient/user :user {:email "test@example.com"}}]))
+                        first :message first :content))
+        attached  "This question has been included as a file attachment"
+        available "Dashboard content available in attached files"]
+    (mt/with-temporary-setting-values [site-url "http://example.com"]
+      (testing "a card that cannot be drawn shows the attached-file placeholder only when its results are attached"
+        (is (str/includes? (render :one-million-rows {}) attached))
+        (let [html (render :no {})]
+          (is (not (str/includes? html attached)))
+          (is (str/includes? html "Results were not attached because the sender does not have permission to download them."))))
+      (testing "an attachment-only email whose results are withheld says that files are attached only when a PDF is"
+        (mt/with-dynamic-fn-redefs [channel.render/render-dashboard-to-pdf (fn [& _] (byte-array 8))]
+          (is (not (str/includes? (render :no {:attachment_only true}) available)))
+          (is (str/includes? (render :no {:attachment_only true :include_pdf true}) available)))))))
 
 (deftest render-body-prometheus-metric-test
   (testing "rendering a user-provided template increments the template-render counter"

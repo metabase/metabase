@@ -221,14 +221,15 @@
                 card]}     payload
         template           (or template (payload-type->default-template payload_type))
         timezone           (or (:timezone payload) (channel.render/defaulted-timezone card))
-        rendered-card      (render-part timezone card_part {:channel.render/include-title? true
-                                                            :channel.render/disable-links? (boolean (:disable_links notification_card))})
-        icon-attachment    (apply make-message-attachment (icon-bundle :bell))
-        card-attachments   (map make-message-attachment (:attachments rendered-card))
         result-part        (email.result-attachment/card-attachment-part notification_card card_part)
         download-level     (if (contains? payload :download_levels)
                              (first (:download_levels payload))
                              (first (email.result-attachment/download-levels [result-part] creator_id)))
+        rendered-card      (render-part timezone card_part {:channel.render/include-title?       true
+                                                            :channel.render/disable-links?       (boolean (:disable_links notification_card))
+                                                            :channel.render/attachment-withheld? (email.result-attachment/attachment-withheld? result-part download-level)})
+        icon-attachment    (apply make-message-attachment (icon-bundle :bell))
+        card-attachments   (map make-message-attachment (:attachments rendered-card))
         providers          (if (contains? payload :metadata_providers)
                              (:metadata_providers payload)
                              (email.result-attachment/metadata-providers [result-part]))
@@ -289,6 +290,13 @@
       (log/errorf "Error rendering dashboard subscription PDF; skipping PDF attachment: %s" (ex-message e))
       nil)))
 
+(defn- withheld-attachment-note
+  "HTML naming the card of `part`, whose result attachment was withheld, for an email that shows only attachments."
+  [part]
+  (html [:p (hiccup.util/escape-html
+             (trs "Results of {0} were not attached because the sender does not have permission to download them."
+                  (email.result-attachment/attachment-title part)))]))
+
 (mu/defmethod channel/render-notification [:channel/email :notification/dashboard] :- [:sequential EmailMessage]
   [_channel-type {:keys [payload payload_type creator_id] :as notification-payload} {:keys [template recipients attachment_only include_pdf subject]}]
   (let [{:keys [dashboard_parts
@@ -308,6 +316,9 @@
         providers           (if (contains? payload :metadata_providers)
                               (:metadata_providers payload)
                               (email.result-attachment/metadata-providers parts))
+        download-levels     (if (contains? payload :download_levels)
+                              (:download_levels payload)
+                              (email.result-attachment/download-levels parts creator_id))
         [merged-attachments
          result-attachments
          html-contents]     (reduce
@@ -316,8 +327,13 @@
                                ;; abort the whole subscription. On failure, substitute the error placeholder so
                                ;; the remaining cards still deliver (#74007).
                                (try
-                                 (let [{:keys [attachments content]} (render-part timezone part {:channel.render/include-title? true
-                                                                                                 :channel.render/disable-links? (boolean (:disable_links dashboard_subscription))})
+                                 (let [withheld?                     (email.result-attachment/attachment-withheld? part download-level)
+                                       {:keys [attachments content]} (render-part timezone
+                                                                                  (cond-> part
+                                                                                    withheld? (update :card dissoc :include_csv :include_xls))
+                                                                                  {:channel.render/include-title?       true
+                                                                                   :channel.render/disable-links?       (boolean (:disable_links dashboard_subscription))
+                                                                                   :channel.render/attachment-withheld? withheld?})
                                        result-attachment             (email.result-attachment/result-attachment part download-level providers)]
                                    [(merge merged-attachments attachments)
                                     (into result-attachments result-attachment)
@@ -330,9 +346,7 @@
                                     (when-not attachment_only
                                       (conj html-contents (html (:content (channel.render/error-rendered-part)))))])))
                              [{} [] []]
-                             (map vector parts (if (contains? payload :download_levels)
-                                                 (:download_levels payload)
-                                                 (email.result-attachment/download-levels parts creator_id))))
+                             (map vector parts download-levels))
         icon-attachment     (make-message-attachment (first (icon-bundle :dashboard)))
         card-attachments    (map make-message-attachment merged-attachments)
         pdf-attachment      (when include_pdf
@@ -342,7 +356,11 @@
                               pdf-attachment        (concat [pdf-attachment]))
         dashboard-content   (if-not attachment_only
                               (str "<div>" (str/join html-contents) "</div>")
-                              "<p>Dashboard content available in attached files</p>")
+                              (str (when (or (seq result-attachments) pdf-attachment)
+                                     "<p>Dashboard content available in attached files</p>")
+                                   (str/join (for [[part download-level] (map vector parts download-levels)
+                                                   :when (email.result-attachment/attachment-withheld? part download-level)]
+                                               (withheld-attachment-note part)))))
         message-context-fn  (fn [non-user-email]
                               (-> notification-payload
                                   (assoc :computed {:subject            (or subject (:name dashboard))

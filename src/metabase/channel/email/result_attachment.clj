@@ -102,6 +102,18 @@
   (and (or (:include_csv card) (:include_xls card))
        (pos-int? (:row_count result))))
 
+(defn attachment-withheld?
+  "Whether `part` asks for a result attachment that `download-level`, the sender's download level for its query, forbids."
+  [part download-level]
+  (boolean (and (attachment-wanted? part)
+                (= :no download-level))))
+
+(defn attachment-title
+  "The name of the card of `part` that its result attachment carries: the dashcard's title, else the card's own name."
+  [{:keys [card dashcard]}]
+  (or (not-empty (render.util/dashcard-title card dashcard))
+      (:name card)))
+
 (defn assoc-attachment-booleans
   "Merge the attachment settings of the config in `part-configs` that belongs to each of `parts` into its card."
   [part-configs parts]
@@ -174,7 +186,6 @@
   ([part download-level]
    (result-attachment part download-level nil))
   ([{{format-rows :format_rows pivot-results :pivot_results :as card} :card
-     dashcard :dashcard
      :as part}
     download-level
     providers]
@@ -186,10 +197,7 @@
      (let [provider (get providers (get-in part [:result :database_id]))
            attach   (fn []
                       (let [result           (:result (channel.shared/maybe-realize-data-rows part))
-                            ;; the dashboard-level title override (incl. the visualizer's) names the attachment, matching the card's
-                            ;; displayed title; falls back to the card's own name when there is none (see [[render.util/dashcard-title]]).
-                            filename-prefix  (or (not-empty (render.util/dashcard-title card dashcard))
-                                                 (:name card))]
+                            filename-prefix  (attachment-title part)]
                         (when-not (:render/too-large? result)
                           (->>
                            [(when-let [temp-file (and (:include_csv card)

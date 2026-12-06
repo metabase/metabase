@@ -301,7 +301,7 @@
                                 :style (style/style {:overflow-x :auto ;; when content is wide enough, automatically show a horizontal scrollbar
                                                      :display :block
                                                      :margin  :16px})}
-                          (if-let [more-results-message (body/attached-results-text render-type card)]
+                          (if-let [more-results-message (body/attached-results-text render-type card options)]
                             (conj more-results-message (list pulse-body))
                             pulse-body)]]]}
        text (assoc :render/text text)))))
