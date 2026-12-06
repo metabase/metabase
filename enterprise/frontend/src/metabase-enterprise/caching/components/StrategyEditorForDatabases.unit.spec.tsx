@@ -665,6 +665,35 @@ describe("StrategyEditorForDatabases (sub-hour duration policy)", () => {
   });
 });
 
+describe("StrategyEditorForDatabases (schedule timezone)", () => {
+  it("shows the system timezone next to the invalidation time (metabase#51959)", async () => {
+    setup({
+      systemTimezone: "Europe/Berlin",
+      cacheConfigs: [
+        createMockCacheConfig({
+          model: "database",
+          model_id: 1,
+          strategy: {
+            type: "schedule",
+            schedule: "0 0 8 * * ? *",
+            refresh_automatically: false,
+          },
+        }),
+      ],
+    });
+
+    await userEvent.click(
+      await screen.findByLabelText(
+        "Edit policy for database 'Database 1' (currently: Scheduled: daily)",
+      ),
+    );
+
+    expect(
+      await screen.findByLabelText("Your Metabase timezone"),
+    ).toHaveTextContent("Europe/Berlin");
+  });
+});
+
 describe("StrategyEditorForDatabases (cache_preemptive enabled)", () => {
   beforeEach(() => {
     setup({

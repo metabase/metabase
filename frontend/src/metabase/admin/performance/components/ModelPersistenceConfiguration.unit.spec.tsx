@@ -17,6 +17,8 @@ const ENABLE_URL = "path:/api/persist/enable";
 const DISABLE_URL = "path:/api/persist/disable";
 const SET_SCHEDULE_URL = "path:/api/persist/set-refresh-schedule";
 const SESSION_PROPERTIES_URL = "path:/api/session/properties";
+const REPORT_TIMEZONE = "America/New_York";
+const SYSTEM_TIMEZONE = "Europe/Berlin";
 
 interface SetupOpts {
   persistedModelsEnabled?: boolean;
@@ -30,6 +32,8 @@ const setup = ({
   const settings = createMockSettings({
     "persisted-models-enabled": persistedModelsEnabled,
     "persisted-model-refresh-cron-schedule": cronSchedule,
+    "report-timezone-long": REPORT_TIMEZONE,
+    "system-timezone": SYSTEM_TIMEZONE,
   });
 
   setupPropertiesEndpoints(settings);
@@ -156,6 +160,14 @@ describe("ModelPersistenceConfiguration", () => {
       expect(JSON.parse(lastCall?.options?.body as string)).toEqual({
         cron: "0 0 0/6 * * ? *",
       });
+    });
+
+    it("shows the report timezone next to the refresh interval (metabase#51959)", () => {
+      setup({ persistedModelsEnabled: true });
+
+      expect(screen.getByLabelText("Your Metabase timezone")).toHaveTextContent(
+        REPORT_TIMEZONE,
+      );
     });
 
     it("reveals the cron input when 'Custom…' is selected", async () => {

@@ -20,8 +20,7 @@ import {
   useFormContext,
 } from "metabase/forms";
 import { PLUGIN_CACHING, isModelWithClearableCache } from "metabase/plugins";
-import { useSelector } from "metabase/redux";
-import { getSetting } from "metabase/settings";
+import { useSetting } from "metabase/settings";
 import {
   Box,
   Button,
@@ -409,9 +408,7 @@ const ScheduleStrategyFormFields = ({
     () => cronToBuilderValue(scheduleInCronFormat),
     [scheduleInCronFormat],
   );
-  const timezone = useSelector((state) =>
-    getSetting(state, "report-timezone-short"),
-  );
+  const timezone = useSetting("system-timezone");
   const onScheduleChange = useCallback(
     ({ cronString }: ScheduleChangeEvent) => {
       if (cronString) {

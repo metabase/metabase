@@ -107,8 +107,6 @@ export const SelectTime = ({
   const amPm = hour24 === null ? pendingAmPm : hour24 >= 12 ? PM : AM;
   const timeSelectLabel = useMemo(() => getScheduleComponentLabel("time"), []);
   const amPmControlLabel = useMemo(() => getScheduleComponentLabel("amPm"), []);
-  const applicationName = useSelector(getApplicationName);
-  const timezoneTooltipText = t`Your ${applicationName} timezone`;
   return (
     <Group gap={isClock12Hour ? "xxs" : "sm"} style={{ rowGap: ".5rem" }}>
       {/* Select the hour */}
@@ -149,19 +147,21 @@ export const SelectTime = ({
             data-testid="select-am-pm"
           />
         )}
-        {timezone && (
-          <Tooltip label={timezoneTooltipText}>
-            <Box
-              role="note"
-              aria-label={timezoneTooltipText}
-              tabIndex={0} // Ensure tooltip can be triggered by the keyboard
-            >
-              {timezone}
-            </Box>
-          </Tooltip>
-        )}
+        {timezone && <ScheduleTimezone timezone={timezone} />}
       </Group>
     </Group>
+  );
+};
+
+export const ScheduleTimezone = ({ timezone }: { timezone: string }) => {
+  const applicationName = useSelector(getApplicationName);
+  const timezoneTooltipText = t`Your ${applicationName} timezone`;
+  return (
+    <Tooltip label={timezoneTooltipText}>
+      <Box role="note" aria-label={timezoneTooltipText} tabIndex={0}>
+        {timezone}
+      </Box>
+    </Tooltip>
   );
 };
 
