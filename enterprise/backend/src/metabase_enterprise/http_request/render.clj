@@ -490,7 +490,8 @@
         (map (fn [[k value]]
                (let [s (value->string value)]
                  (when (re-find #"[\r\n]" s)
-                   (throw (invalid-parameters (header-line-break-message k))))
+                   ;; no header name: a viewer gets this error, and the definition is the admin's
+                   (throw (invalid-parameters (tru "A value sent in a request header can''t contain a line break."))))
                  [(u/qualified-name k) s])))
         (keep-entries #(render-value % ctx) headers)))
 

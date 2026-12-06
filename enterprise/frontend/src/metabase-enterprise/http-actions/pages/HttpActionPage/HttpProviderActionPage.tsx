@@ -17,6 +17,7 @@ import {
   HttpActionTestPanel,
   type HttpActionTestState,
   type HttpActionTestTarget,
+  getDraftTestTarget,
 } from "../../components/HttpActionTestPanel";
 import {
   TemplateActionDefinition,
@@ -76,12 +77,13 @@ function HttpProviderActionForm({
   const [testState, setTestState] = useState<HttpActionTestState>({
     values: {},
   });
+  const actionId = action?.id;
   const testTarget = useMemo<HttpActionTestTarget | undefined>(
     () =>
       testBlocker === undefined && draft !== undefined
-        ? { action: draft }
+        ? getDraftTestTarget(draft, actionId)
         : undefined,
-    [testBlocker, draft],
+    [testBlocker, draft, actionId],
   );
   const definition = values.http_action_provider;
   const templateCache = found?.template.response.cache;
