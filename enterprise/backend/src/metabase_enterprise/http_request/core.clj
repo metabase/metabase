@@ -11,10 +11,13 @@
 
 (p/import-vars
  [metabase-enterprise.http-request.identity
+  identity-setup-errors
   sign-identity]
  [metabase-enterprise.http-request.mask
   mask]
  [metabase-enterprise.http-request.render
+  config-value-check
+  fill-config
   path-parameter-names
   render-request
   request-template-errors
@@ -22,6 +25,7 @@
  [metabase-enterprise.http-request.send
   allowed-origin?
   error
+  origin
   request-headers
   send!])
 
@@ -76,11 +80,11 @@
 
 (defn- exactly-named
   "The rows `select` returns for `names`, as a vector, named exactly one of them, as the app DB may compare names
-  ignoring case (MySQL does). A row is a map with its `:name`. No statement runs for no names."
+  ignoring case (MySQL does). A row is a name or a map with its `:name`. No statement runs for no names."
   [names select]
   (let [names (set names)]
     (when (seq names)
-      (filter #(names (:name %)) (select (vec names))))))
+      (filter #(names (if (string? %) % (:name %))) (select (vec names))))))
 
 (mu/defn secret-values :- [:map-of :string [:map {:closed true}
                                             [:value         :string]
@@ -92,6 +96,17 @@
         (map (fn [{secret-name :name :keys [value allowed_hosts]}]
                [secret-name {:value value :allowed_hosts allowed_hosts}]))
         (exactly-named names (partial http-request.db/rows-with-values :model/HttpRequestSecret))))
+
+(mu/defn set-names :- [:map {:closed true}
+                       [:secrets [:set :string]]
+                       [:env     [:set :string]]]
+  "Which of `names`, the names of secrets and env values as `{:secrets names :env names}`, this instance has set, in
+  the same shape, matching names exactly. Reads no value, and runs one statement for each kind it is given names of."
+  [{:keys [secrets env]} :- [:map {:closed true}
+                             [:secrets {:optional true} Names]
+                             [:env     {:optional true} Names]]]
+  {:secrets (set (exactly-named secrets #(http-request.db/stored-names :model/HttpRequestSecret %)))
+   :env     (set (exactly-named env #(http-request.db/stored-names :model/HttpRequestEnv %)))})
 
 (mu/defn env-values :- [:map-of :string :string]
   "The value of each env value named exactly one of `names`, by name."

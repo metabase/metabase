@@ -102,7 +102,8 @@
 (defn- admin-only-routes
   "Each admin-only route of the HTTP action endpoints, as `[method path body]`."
   []
-  [[:post "ee/http-action/test" {:action (draft) :parameters params}]])
+  [[:post "ee/http-action/test" {:action (draft) :parameters params}]
+   [:get "ee/http-action/template" {}]])
 
 (deftest admin-only-routes-refused-test
   (actions-rest.tu/do-with-http-setup!

@@ -125,6 +125,9 @@
               (mt/with-temporary-setting-values [jwt-attribute-tenant "org"]
                 (is (= "acme" (:org (signed-claims))))))))))))
 
+(def ^:private no-origin-message
+  "No origin is allowed to receive the user's identity: add one to Origins that receive the identity, on the Secrets tab.")
+
 (def ^:private no-secret-message
   "Sending the user's identity requires the JWT SSO secret, which isn't set.")
 
@@ -135,23 +138,26 @@
   (str "The user's identity can't be sent to " origin ", which isn't among the origins allowed to receive it."))
 
 (deftest identity-refusals-test
-  (testing "what signing refuses for each setup, with a 400 not-configured"
-    (doseq [[description allowed-origins wrap url sign-error]
-            [["an origin allowed, compared parsed" ["HTTPS://CRM.acme.com"] #(%) "https://crm.acme.com:443/x" nil]
+  (testing "what signing refuses for each setup, with a 400 not-configured, and what the setup report says of it"
+    (doseq [[description allowed-origins wrap url sign-error setup-errors]
+            [["an origin allowed, compared parsed" ["HTTPS://CRM.acme.com"] #(%) "https://crm.acme.com:443/x" nil []]
              ["no origin allowed" [] #(%) "https://crm.acme.com/x"
-              (not-allowed-message "https://crm.acme.com")]
+              (not-allowed-message "https://crm.acme.com") [no-origin-message]]
              ["an origin not on the list" ["https://crm.acme.com"] #(%) "https://other.acme.com/x"
-              (not-allowed-message "https://other.acme.com")]
+              (not-allowed-message "https://other.acme.com") []]
              ["a host that only ends like an allowed one" ["https://crm.acme.com"] #(%) "https://crm.acme.com.evil.com/x"
-              (not-allowed-message "https://crm.acme.com.evil.com")]
+              (not-allowed-message "https://crm.acme.com.evil.com") []]
              ["no shared secret" ["https://crm.acme.com"] #(mt/with-temporary-setting-values [jwt-shared-secret nil] (%))
-              "https://crm.acme.com/x" no-secret-message]
+              "https://crm.acme.com/x" no-secret-message [no-secret-message]]
+             ["no shared secret and no origin allowed" [] #(mt/with-temporary-setting-values [jwt-shared-secret nil] (%))
+              "https://crm.acme.com/x" no-secret-message [no-secret-message no-origin-message]]
              ["no sso-jwt feature" ["https://crm.acme.com"] #(mt/with-premium-features #{} (%))
-              "https://crm.acme.com/x" no-jwt-message]]]
+              "https://crm.acme.com/x" no-jwt-message [no-jwt-message]]]]
       (testing description
         (with-identity-setup! allowed-origins
           (wrap (fn []
                   (if sign-error
                     (is (= {:status-code 400 :error-code "not-configured" :message sign-error}
                            (thrown #(http-request/sign-identity (identity-request :url url)))))
-                    (is (string? (:token (http-request/sign-identity (identity-request :url url)))))))))))))
+                    (is (string? (:token (http-request/sign-identity (identity-request :url url))))))
+                  (is (= setup-errors (http-request/identity-setup-errors))))))))))

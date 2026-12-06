@@ -602,14 +602,11 @@
         action))))
 
 (defn- enrich-http-actions
-  "`actions` with the parameters of each `http_action` computed from its definition; a template action has none until
-  its template is resolved."
+  "`actions` with the parameters of each HTTP action computed from the definition it resolves to."
   [actions]
   (for [action actions]
-    (case (keyword (:type action))
-      :http_action          (assoc action :parameters (actions.http-action/computed-parameters (:http_action action)))
-      :http_action_provider (assoc action :parameters [])
-      action)))
+    (cond-> action
+      (actions.http-action/http-type? action) (assoc :parameters (actions.http-action/action-parameters action)))))
 
 (mu/defn adhoc-action :- ::actions.schema/action.for-insert
   "The ad-hoc `action`, built without saving it: an implicit one with its parameters derived from its Table, and a query

@@ -63,7 +63,10 @@
                [http-request/secret-values [] {}]
                [http-request/env-values #{"crm_base_url" "CRM_BASE_URL" "missing_url"}
                 {"crm_base_url" "https://crm.example.com"}]
-               [http-request/env-values [] {}]]]
+               [http-request/env-values [] {}]
+               [http-request/set-names {:secrets ["crm_api_token" "CRM_API_TOKEN"] :env #{"crm_base_url" "missing_url"}}
+                {:secrets #{"crm_api_token"} :env #{"crm_base_url"}}]
+               [http-request/set-names {} {:secrets #{} :env #{}}]]]
         (testing [f names]
           (is (= expected (f names))))))))
 

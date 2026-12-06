@@ -3,11 +3,13 @@
   every write against, and of a test run of one."
   (:require
    [malli.core :as mc]
+   [malli.util :as mut]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.actions.schema :as actions.schema]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.util :as u]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]))
 
 (mr/def ::http-action.identifier
   "The name of an HTTP action or of one of its parameters, which the SDK's TypeScript types use as a key."
@@ -30,6 +32,11 @@
    "date"     {:mb :date/single :value :string}
    "datetime" {:mb :date/single :value :string}
    "enum"     {:mb :string/=    :value :string  :limits {:values [:sequential {:min 1} :string]} :required #{:values}}})
+
+(defn limit-keys
+  "The limits a parameter of `type-name` takes."
+  [type-name]
+  (set (keys (:limits (parameter-types type-name)))))
 
 (defn- limit-entries
   "The map entries of the limits of `type`, a row of [[parameter-types]]: the required ones, or the others."
@@ -70,18 +77,21 @@
    [:request    ::http-request.schema/request-template]
    [:response   {:optional true} ::http-request.schema/response]])
 
+(def ^:private limit-overrides
+  "The map entries of the limits of every type, optional. A number's `min` and `max` come after an integer's in
+  [[parameter-types]], so they take either."
+  (for [[k schema] (into {} (mapcat :limits) (vals parameter-types))]
+    [k {:optional true} schema]))
+
 (mr/def ::http-action-provider.parameter
   "How an action of type `http_action_provider` narrows a parameter of its template."
-  [:map {:closed true}
-   [:name        {:optional true} :string]
-   [:description {:optional true} [:maybe :string]]
-   [:required    {:optional true} :boolean]
-   [:hidden      {:optional true} :boolean]
-   [:default     {:optional true} [:or :string number? :boolean]]
-   [:min         {:optional true} number?]
-   [:max         {:optional true} number?]
-   [:max_length  {:optional true} pos-int?]
-   [:values      {:optional true} [:sequential {:min 1} :string]]])
+  (into [:map {:closed true}
+         [:name        {:optional true} :string]
+         [:description {:optional true} [:maybe :string]]
+         [:required    {:optional true} :boolean]
+         [:hidden      {:optional true} :boolean]
+         [:default     {:optional true} [:or :string number? :boolean]]]
+        limit-overrides))
 
 (mr/def ::http-action-provider
   "The definition of an action of type `http_action_provider`: the template it uses, as `provider/template`, the values
@@ -95,6 +105,64 @@
    [:parameters    {:optional true} [:map-of ::http-action.key ::http-action-provider.parameter]]
    [:timeout_ms    {:optional true} [:int {:min 1 :max 30000}]]
    [:sign_identity {:optional true} :boolean]])
+
+(mr/def ::provider.id
+  "The id of a provider or of one of its templates, which an action of type `http_action_provider` names as
+  `provider/template`."
+  [:re {:error/message "must start with a lowercase letter and hold only lowercase letters, digits and underscores"}
+   #"^[a-z][a-z0-9_]*(?![\s\S])"])
+
+(mr/def ::provider.secret-slot
+  "A secret slot of a provider: the name of the secret it reads unless an action binds it to another, its label and
+  description, and the origins it may be sent to, which the editor fills in when an admin creates the secret."
+  [:map {:closed true}
+   [:slot          ::http-request.schema/name]
+   [:name          ms/NonBlankString]
+   [:description   ms/NonBlankString]
+   [:allowed_hosts ::http-request.schema/allowed-hosts]])
+
+(mr/def ::provider.env-slot
+  "An env slot of a provider: the name of the env value it reads unless an action binds it to another, its label and
+  description, and the root URL it reads when the instance hasn't set that value."
+  [:map {:closed true}
+   [:slot        ::http-request.schema/name]
+   [:name        ms/NonBlankString]
+   [:description ms/NonBlankString]
+   [:default     {:optional true} ::http-request.schema/root-url]])
+
+(mr/def ::provider.config
+  "An entry of the config of a template: a typed parameter, labelled by its `name`, whose value an action that uses the
+  template fixes."
+  [:and
+   ::http-action.parameter
+   [:map [:name ms/NonBlankString]]])
+
+(mr/def ::provider.template
+  "A template of a provider: what an action of type `http_action_provider` that names it sends. Its request and
+  response are those of an `http_action`, its `{{secrets.*}}` and `{{env.*}}` placeholders name its provider's slots,
+  and its `{{config.*}}` placeholders its config entries. The timeout and identity of its request are its own keys,
+  which an action may override."
+  [:map {:closed true}
+   [:id            ::provider.id]
+   [:name          ms/NonBlankString]
+   [:description   ms/NonBlankString]
+   [:config        {:optional true} [:sequential ::provider.config]]
+   [:parameters    {:optional true} [:sequential ::http-action.parameter]]
+   [:request       (reduce mut/dissoc ::http-request.schema/request-template [:timeout_ms :sign_identity])]
+   [:response      ::http-request.schema/response]
+   [:timeout_ms    {:optional true} [:int {:min 1 :max 30000}]]
+   [:sign_identity {:optional true} :boolean]])
+
+(mr/def ::provider
+  "A provider of the templates that actions of type `http_action_provider` use, which Metabase ships: a service, the
+  secret and env slots its templates read, and the templates."
+  [:map {:closed true}
+   [:id        ::provider.id]
+   [:name      ms/NonBlankString]
+   [:icon      ms/NonBlankString]
+   [:secrets   {:optional true} [:sequential ::provider.secret-slot]]
+   [:env       {:optional true} [:sequential ::provider.env-slot]]
+   [:templates [:sequential {:min 1} ::provider.template]]])
 
 (mr/def ::http-action.draft
   "An HTTP action that isn't saved, as its editor tests it: its type and the definition of that type."

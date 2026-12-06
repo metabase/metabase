@@ -92,8 +92,8 @@
   [action request-parameters {:keys [http-grant data-app client-request-id] :as opts} trace]
   (check-grant opts)
   (try
-    (let [{:keys [definition]}         (resolve/resolve-action action)
-          {:keys [parameters request]} definition
+    (let [{:keys [definition env-defaults]} (resolve/resolve-action action)
+          {:keys [parameters request]}      definition
           values     (parameter/request-values parameters request-parameters (http-request/path-parameter-names request))
           names      (http-request/template-names request)
           user       (current-user (or (contains? (:user names) "groups") (:sign_identity request)))
@@ -114,7 +114,7 @@
                        (call! {:definition      definition
                                :ctx             {:params  values
                                                  :user    (update-keys user u/qualified-name)
-                                                 :env     (http-request/env-values (:env names))
+                                                 :env     (merge env-defaults (http-request/env-values (:env names)))
                                                  :secrets (update-vals secrets :value)
                                                  :request {"id" id}
                                                  :app     {"slug" (:slug data-app) "entity_id" (:entity_id data-app)}

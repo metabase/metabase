@@ -56,12 +56,19 @@
   [_k definition]
   definition)
 
-(defenterprise computed-parameters
-  "The parameters of an Action with the `http_action` definition `http-action-map`, in the shape of the `:parameters` of
-  every Action. None without the data apps feature."
-  metabase-enterprise.http-actions.parameter
-  [_http-action-map]
+(defenterprise action-parameters
+  "The parameters of the HTTP `action`, computed from the definition it resolves to, in the shape of the `:parameters`
+  of every Action. None without the data apps feature."
+  metabase-enterprise.http-actions.resolve
+  [_action]
   [])
+
+(defenterprise with-statuses
+  "`actions` with the status of each HTTP action among them as its `:status`: whether it can run on this instance, and
+  why not. Unchanged without the data apps feature."
+  metabase-enterprise.http-actions.resolve
+  [actions]
+  actions)
 
 (defenterprise execute!
   "Run the HTTP `action` with `request-parameters`, the caller's values by parameter slug, under the grant in `opts`,

@@ -25,6 +25,12 @@
    id    :- ms/PositiveInt]
   (t2/select-one model :id id))
 
+(mu/defn stored-names :- [:sequential :string]
+  "The name of each row of `model` named one of `names`, as the app DB compares names: on MySQL, ignoring case."
+  [model :- Model
+   names :- [:sequential :string]]
+  (mdb/select-batched #(t2/select-fn-vec :name [model :name] :name [:in %]) names))
+
 (mu/defn named-ignoring-case :- [:sequential [:map {:closed true} [:id ms/PositiveInt] [:name :string]]]
   "The id and name of each row of `model` whose lower-cased name is one of `lower-names`."
   [model       :- Model

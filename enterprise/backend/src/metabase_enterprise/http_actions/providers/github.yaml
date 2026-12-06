@@ -1,0 +1,88 @@
+# Template ids are append-only: actions name a template by id and resolve it at run time, so a breaking change to a
+# template ships as a new id, and the old one stays.
+id: github
+name: GitHub
+icon: github
+secrets:
+  - slot: github_token
+    name: GitHub token
+    description: Fine-grained token with Issues read/write
+    allowed_hosts: [https://api.github.com]
+env:
+  - slot: github_api_url
+    name: GitHub API URL
+    description: The API root; GitHub Enterprise uses https://<host>/api/v3
+    default: https://api.github.com
+templates:
+  - id: create_issue
+    name: Create an issue
+    description: Open an issue in a repository
+    config:
+      - { slug: owner, name: Owner, type: string, required: true }
+      - { slug: repo,  name: Repository, type: string, required: true }
+    parameters:
+      - { slug: title, type: string, required: true, max_length: 256 }
+      - { slug: body,  type: string, max_length: 65536 }
+    request:
+      method: POST
+      url: "{{env.github_api_url}}/repos/{{config.owner}}/{{config.repo}}/issues"
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: "Bearer {{secrets.github_token}}"
+        X-GitHub-Api-Version: "2022-11-28"
+      body: { type: json, content: { title: "{{params.title}}", body: "{{params.body}}" } }
+    response:
+      success_status: [201]
+      error_message: message
+      result:
+        number: integer
+        url: { path: html_url, type: string }
+
+  - id: add_issue_comment
+    name: Comment on an issue
+    description: Add a comment to an issue or a pull request
+    config:
+      - { slug: owner, name: Owner, type: string, required: true }
+      - { slug: repo,  name: Repository, type: string, required: true }
+    parameters:
+      - { slug: issue_number, type: integer, required: true, min: 1 }
+      - { slug: body,         type: string, required: true, max_length: 65536 }
+    request:
+      method: POST
+      url: "{{env.github_api_url}}/repos/{{config.owner}}/{{config.repo}}/issues/{{params.issue_number}}/comments"
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: "Bearer {{secrets.github_token}}"
+        X-GitHub-Api-Version: "2022-11-28"
+      body: { type: json, content: { body: "{{params.body}}" } }
+    response:
+      success_status: [201]
+      error_message: message
+      result:
+        id: integer
+        url: { path: html_url, type: string }
+
+  - id: close_issue
+    name: Close an issue
+    description: Close an issue as completed or as not planned
+    config:
+      - { slug: owner, name: Owner, type: string, required: true }
+      - { slug: repo,  name: Repository, type: string, required: true }
+    parameters:
+      - { slug: issue_number, type: integer, required: true, min: 1 }
+      - { slug: reason,       type: enum, values: [completed, not_planned], default: completed }
+    request:
+      method: PATCH
+      url: "{{env.github_api_url}}/repos/{{config.owner}}/{{config.repo}}/issues/{{params.issue_number}}"
+      headers:
+        Accept: application/vnd.github+json
+        Authorization: "Bearer {{secrets.github_token}}"
+        X-GitHub-Api-Version: "2022-11-28"
+      body: { type: json, content: { state: closed, state_reason: "{{params.reason}}" } }
+    response:
+      success_status: [200]
+      error_message: message
+      result:
+        number: integer
+        state: { type: enum, values: [open, closed] }
+        url: { path: html_url, type: string }

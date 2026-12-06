@@ -108,7 +108,16 @@
                                                             (update :type keyword)
                                                             (assoc-in [:http_action :request :headers :X-Key]
                                                                       "{{secrets.undeclared}}"))]
-                                                       {:writer :import})))))))
+                                                       {:writer :import})))))
+    (testing "a template action is checked against its template on create, update and import"
+      (let [action (named (assoc-in file-bug-report [:http_action_provider :parameters :title :max_length] 300))
+            {:keys [id]} (create! (named file-bug-report))]
+        (is (contains? (error-keys! action) :http_action_provider.parameters.title))
+        (is (=? {:errors {:http_action_provider.parameters.title some?}}
+                (mt/user-http-request :crowberto :put 400 (str "action/" id)
+                                      {:http_action_provider (:http_action_provider action)})))
+        (is (=? {:status-code 400 :errors {:http_action_provider.parameters.title some?}}
+                (thrown #(actions.models/create-actions! [(update action :type keyword)] {:writer :import}))))))))
 
 (deftest update-test
   (testing "PUT replaces the definition, checks it, and keeps an HTTP action one"
@@ -328,8 +337,8 @@
                                                  :entity_id  (u/generate-nano-id)
                                                  :created_at [:now]
                                                  :updated_at [:now]})]
-        (is (=? {:error-code "not-configured" :message (re-pattern (str ".*needs its " action-type ".*"))}
-                (mt/user-http-request :crowberto :post 400 "ee/http-action/test" {:action_id id})))))))
+        (is (=? {:status {:status "broken" :reasons [(re-pattern (str ".*needs its " action-type ".*"))]}}
+                (mt/user-http-request :crowberto :get 200 (str "action/" id))))))))
 
 (deftest public-uuid-refused-test
   (mt/with-temporary-setting-values [enable-public-sharing true]

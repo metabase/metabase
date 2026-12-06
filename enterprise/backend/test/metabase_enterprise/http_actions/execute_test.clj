@@ -360,27 +360,24 @@
              (is (= {:message generic :error-code error-code} (:body (call! :rasta 400 action))))))
          (is (empty? @requests)))))))
 
-(deftest template-action-not-configured-test
-  (testing "a template action's template isn't resolved yet, so it is not configured"
-    (mt/with-premium-features #{:data-apps}
-      (mt/with-model-cleanup [:model/Action]
-        (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 "action"
-                                                 {:name                 (str "a" (mt/random-name))
-                                                  :type                 "http_action_provider"
-                                                  :http_action_provider {:template "github/create_issue"}})]
-          (is (=? {:status-code 400 :error-code "not-configured" :message #".*github/create_issue.*"}
-                  (thrown #(execute! :crowberto (actions/select-action :id id) {} app-grant)))))))))
-
-(deftest unchecked-import-not-configured-test
-  (testing "an HTTP action that an import without the data apps feature stored unchecked is not configured"
+(deftest unchecked-import-test
+  (testing "an HTTP action that an import without the data apps feature stored unchecked"
     (do-with-http-action!
      (request-discount) approved
      (fn [action requests]
-       (let [imported (import-unchecked!)]
-         (is (=? {:status-code 400 :error-code "not-configured" :message #".*http_action\.request\.url.*"}
-                 (thrown #(execute! :crowberto (actions/select-action :id (:id imported))
-                                    {"deal_id" 5 "discount_pct" 10 "host" "127.0.0.1"} app-grant))))
-         (is (empty? @requests))
-         (testing "while a valid one still runs"
+       (let [imported (import-unchecked!)
+             broken   {:status "broken" :reasons [#".*http_action\.request\.url.*"]}
+             ok       {:status "ok" :reasons []}
+             listed   (u/index-by :id (mt/user-http-request :crowberto :get 200 "action" :type "http_action"))]
+         (testing "is not configured"
+           (is (=? {:status-code 400 :error-code "not-configured" :message #".*http_action\.request\.url.*"}
+                   (thrown #(execute! :crowberto (actions/select-action :id (:id imported))
+                                      {"deal_id" 5 "discount_pct" 10 "host" "127.0.0.1"} app-grant))))
+           (is (empty? @requests)))
+         (testing "reads broken in the list and in a single read, while a valid one reads ok and still runs"
+           (is (=? {:status broken} (listed (:id imported))))
+           (is (=? {:status ok} (listed (:id action))))
+           (is (=? {:status broken} (mt/user-http-request :crowberto :get 200 (str "action/" (:id imported)))))
+           (is (=? {:status ok} (mt/user-http-request :crowberto :get 200 (str "action/" (:id action)))))
            (is (= {:request_id "req-1" :status "approved"}
                   (execute! :rasta action {"deal_id" 5 "discount_pct" 10} app-grant)))))))))
