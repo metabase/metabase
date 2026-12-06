@@ -64,6 +64,18 @@
                                     :exceptionClass (.getName Exception)
                                     :additionalData data}))})
 
+(defn- handle-slo
+  "Answer a single logout message from the IdP, ending the request's session when the message is valid."
+  [request]
+  (try
+    (if (sso-settings/saml-slo-enabled)
+      (sso.i/sso-handle-slo request)
+      (throw (ex-info "SAML Single Logout is not enabled, request forbidden."
+                      {:status-code 403})))
+    (catch Throwable e
+      (log/errorf "Error handling SLO: %s" (ex-message e))
+      (sso-error-page e :out))))
+
 ;; POST /auth/sso
 ;;
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -81,13 +93,15 @@
                      [:SAMLResponse {:optional true} [:maybe :string]]
                      [:RelayState   {:optional true} [:maybe :string]]]]
    request]
-  (try
-    (sso.i/sso-post request)
-    (catch Throwable e
-      (log/errorf "Error logging in: %s" (ex-message e))
-      (if (embed.util/is-modular-embedding-request? request)
-        (throw e)
-        (sso-error-page e :in)))))
+  (if (metabase-enterprise.sso.integrations.saml/logout-response? request)
+    (handle-slo request)
+    (try
+      (sso.i/sso-post request)
+      (catch Throwable e
+        (log/errorf "Error logging in: %s" (ex-message e))
+        (if (embed.util/is-modular-embedding-request? request)
+          (throw e)
+          (sso-error-page e :in))))))
 
 ;; ------------------------------ Single Logout aka SLO ------------------------------
 
@@ -174,14 +188,7 @@
                      [:SAMLResponse {:optional true} [:maybe :string]]
                      [:RelayState   {:optional true} [:maybe :string]]]]
    request]
-  (try
-    (if (sso-settings/saml-slo-enabled)
-      (sso.i/sso-handle-slo request)
-      (throw (ex-info "SAML Single Logout is not enabled, request forbidden."
-                      {:status-code 403})))
-    (catch Throwable e
-      (log/errorf "Error handling SLO: %s" (ex-message e))
-      (sso-error-page e :out))))
+  (handle-slo request))
 
 ;; Key schema that excludes `/` so /:key does not greedily match /:key/callback
 (def ^:private ProviderKey

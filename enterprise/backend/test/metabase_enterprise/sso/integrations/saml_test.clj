@@ -821,6 +821,45 @@
                         (t2/select-one :model/Session :id session-id))
                     "After a successful log-out, the session is ended and its key destroyed")))))))))
 
+(defn- post-logout-response-to-acs-url
+  "POST `saml-response` to the ACS URL with the cookie of the session keyed `session-key`, expecting `expected-status`."
+  [expected-status saml-response session-key]
+  (client/client-real-response :post expected-status "/auth/sso"
+                               (-> (saml-post-request-options saml-response default-redirect-uri)
+                                   (assoc-in [:request-options :cookies request/metabase-session-cookie :value]
+                                             session-key))))
+
+(deftest logout-response-posted-to-acs-url-test
+  (testing "IdPs that send every SAML message to the ACS URL post their LogoutResponse there (#75749)"
+    (with-other-sso-types-disabled!
+      (with-saml-default-setup!
+        (mt/with-temporary-setting-values [saml-slo-enabled true
+                                           saml-identity-provider-issuer "http://localhost:9090/realms/master"
+                                           saml-identity-provider-certificate slo-idp-cert]
+          (mt/with-temp [:model/User user {:first_name "Test" :last_name "User" :email "user@example.com" :sso_source "saml"}]
+            (testing "a signed LogoutResponse ends the session, as at the SLO URL"
+              (let [session-key (session/generate-session-key)]
+                (mt/with-temp [:model/Session {session-id :id} {:user_id    (:id user)
+                                                                :id         (session/generate-session-id)
+                                                                :key_hashed (session/hash-session-key session-key)}]
+                  (let [response (post-logout-response-to-acs-url 302 (saml-slo-test-response) session-key)]
+                    (is (str/blank? (get-in response [:cookies request/metabase-session-cookie :value])))
+                    (is (=? {:end_reason "sso-logout", :ended_by_user_id (:id user), :ended_at some?, :key_hashed nil}
+                            (t2/select-one :model/Session :id session-id)))))))
+            (testing "a LogoutResponse whose signature does not match its content leaves the session in place"
+              (let [session-key (session/generate-session-key)
+                    altered     (-> (slurp "test_resources/saml-slo-test-response.xml")
+                                    (str/replace "IssueInstant=\"2024-02-22T18:32:52.132Z\""
+                                                 "IssueInstant=\"2024-02-22T18:32:53.132Z\"")
+                                    u/encode-base64)]
+                (mt/with-temp [:model/Session {session-id :id} {:user_id    (:id user)
+                                                                :id         (session/generate-session-id)
+                                                                :key_hashed (session/hash-session-key session-key)}]
+                  (let [response (post-logout-response-to-acs-url 500 altered session-key)]
+                    (is (str/includes? (:body response) "log you out"))
+                    (is (=? {:ended_at nil, :key_hashed (session/hash-session-key session-key)}
+                            (t2/select-one :model/Session :id session-id)))))))))))))
+
 (deftest logout-should-end-session-slo-disabled-test
   (testing "Successful SAML SLO logouts should not end the user's session, when not saml-slo-enabled."
     (with-other-sso-types-disabled!
