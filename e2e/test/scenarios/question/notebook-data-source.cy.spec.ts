@@ -13,6 +13,42 @@ import { DataPermissionValue } from "metabase-types/api/permissions";
 const { ORDERS, ORDERS_ID, PRODUCTS_ID } = SAMPLE_DATABASE;
 
 describe("scenarios > notebook > data source", () => {
+  describe("short viewports (metabase#85040)", () => {
+    beforeEach(() => {
+      H.restore();
+      cy.signInAsAdmin();
+      cy.wrap([
+        SAMPLE_DATABASE.ACCOUNTS_ID,
+        SAMPLE_DATABASE.ANALYTIC_EVENTS_ID,
+        SAMPLE_DATABASE.FEEDBACK_ID,
+        SAMPLE_DATABASE.INVOICES_ID,
+      ]).each((tableId: number) =>
+        cy.request("PUT", `/api/table/${tableId}`, { data_layer: "internal" }),
+      );
+    });
+
+    it("keeps source and join picker lists inside their menus on short screens", () => {
+      H.startNewQuestion();
+      H.miniPicker().findByText("Sample Database").click();
+      cy.viewport(1200, 300);
+      H.miniPicker().findByText("Accounts").should("be.visible");
+      assertMiniPickerListFits(300);
+      H.miniPicker().findByTestId("scroll-container").scrollTo("bottom");
+      H.miniPicker().findByText("Reviews").should("be.visible").click();
+      H.getNotebookStep("data").should("contain", "Reviews");
+
+      cy.viewport(1200, 800);
+      H.join();
+      H.miniPicker().findByText("Sample Database").click();
+      cy.viewport(1200, 300);
+      H.miniPicker().findByText("Accounts").should("be.visible");
+      assertMiniPickerListFits(300);
+      H.miniPicker().findByTestId("scroll-container").scrollTo("bottom");
+      H.miniPicker().findByText("Products").should("be.visible").click();
+      cy.findByLabelText("Right table").should("contain", "Products");
+    });
+  });
+
   describe("library table as a source", () => {
     beforeEach(() => {
       H.restore();
@@ -520,4 +556,25 @@ function assertDataPickerEntitySelected(level: number, name: string) {
     "data-active",
     "true",
   );
+}
+
+function assertMiniPickerListFits(viewportHeight: number) {
+  H.miniPickerHeader().should("be.visible");
+  H.miniPicker().findByTestId("scroll-container").should("be.visible");
+  H.miniPicker()
+    .should("be.visible")
+    .and(($picker: JQuery<HTMLElement>) => {
+      const picker = $picker[0];
+      const list = picker.querySelector<HTMLElement>(
+        '[data-testid="scroll-container"]',
+      );
+
+      expect(picker.getBoundingClientRect().height).to.be.at.most(
+        viewportHeight,
+      );
+      expect(list, "scroll-container").to.exist;
+      if (list) {
+        H.assertDescendantNotOverflowsContainer(list, picker);
+      }
+    });
 }
