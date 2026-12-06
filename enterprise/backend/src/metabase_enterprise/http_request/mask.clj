@@ -2,6 +2,7 @@
   "Hiding secret values in what comes back from an upstream, which can echo a token in any encoding."
   (:require
    [clojure.string :as str]
+   [clojure.walk :as walk]
    [metabase.util.json :as json]
    [ring.util.codec :as codec])
   (:import
@@ -64,19 +65,13 @@
                                                    e)
                                                  0 spans)]
                             (str (.append sb (subs s last-end)))))))
-        needle-set (set needles)
-        ;; a number that merely contains a secret's digits, such as an id, keeps its type
-        mask-number (fn [n]
-                      (if (contains? needle-set (json/encode n)) mask-text n))
-        ;; a keyword key is a name that Metabase or the admin gave, not the upstream; masking it could break the shape
-        ;; of the map
-        mask-key (fn [k]
-                   (if (string? k) (mask-string k) k))
-        walk (fn walk [v]
-               (cond
-                 (string? v)     (mask-string v)
-                 (number? v)     (mask-number v)
-                 (map? v)        (-> v (update-vals walk) (update-keys mask-key))
-                 (sequential? v) (mapv walk v)
-                 :else           v))]
-    (if (seq needles) (walk x) x)))
+        needle-set (set needles)]
+    ;; keyword keys are names Metabase or the admin gave, never the upstream's, so only strings and numbers are masked;
+    ;; a number that merely contains a secret's digits, such as an id, keeps its type
+    (if (seq needles)
+      (walk/postwalk #(cond
+                        (string? %) (mask-string %)
+                        (and (number? %) (contains? needle-set (json/encode %))) mask-text
+                        :else %)
+                     x)
+      x)))

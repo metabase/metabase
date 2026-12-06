@@ -5,11 +5,14 @@
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
+   [medley.core :as m]
+   [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase-enterprise.http-request.send :as send]
    [metabase.lib.core :as lib]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
+   [metabase.util.malli :as mu]
    [ring.util.codec :as codec])
   (:import
    (clojure.lang ExceptionInfo)
@@ -41,29 +44,31 @@
    :graphql "application/json"})
 
 (def ^:private known-placeholder-pattern
-  "What a `graphql` query can't hold: text that names a placeholder of a known namespace, as `{{params.x}}`. The query is
-  sent as written, so such text would reach the service as braces."
+  "What a `graphql` query can't hold: text that names a placeholder of a known namespace, as `{{params.x}}`. The query
+  is sent as written, so such text would reach the service as braces."
   (re-pattern (str "\\{\\{\\s*(?:" (str/join "|" (map name (keys namespace-names))) ")\\.[^{}]*\\}\\}")))
 
 ;;; ---------------------------------------------------- GraphQL ---------------------------------------------------
 
 (defn- graphql-operations
   "The type of each operation of the GraphQL document `query`, none for a document of fragments only. Throws
-  `InvalidSyntaxException` for one that doesn't parse or passes the parser's limits, with an English message: the
-  parser's own translations would follow the JVM's default locale, which the site locale sets, not the user's."
+  `InvalidSyntaxException`, with an English message, for one that doesn't parse or exceeds the parser's limits."
   [^String query]
+  ;; the parser's own translations would follow the JVM's default locale, which the site locale sets, not the user's
   (let [environment (-> (ParserEnvironment/newParserEnvironment) (.document query) (.locale Locale/ROOT) .build)]
     (map #(.getOperation ^OperationDefinition %)
          (.getDefinitionsOfType (Parser/parse environment) OperationDefinition))))
 
-(defn- graphql-syntax-error
-  "Why the GraphQL document `query` doesn't parse, or nil."
+(defn- graphql-query-error
+  "Why the `graphql` body's query `query` can't be sent, or nil: it names a known placeholder, or isn't valid GraphQL."
   [query]
-  (try
-    (graphql-operations query)
-    nil
-    (catch InvalidSyntaxException e
-      (tru "The query isn''t valid GraphQL: {0}" (ex-message e)))))
+  (if-let [named (re-find known-placeholder-pattern query)]
+    (tru "The query is sent as written, so it can''t hold {0}. Pass values as $name through variables." named)
+    (try
+      (graphql-operations query)
+      nil
+      (catch InvalidSyntaxException e
+        (tru "The query isn''t valid GraphQL: {0}" (ex-message e))))))
 
 (defn- graphql-writes?
   "Whether the GraphQL document `query` holds a mutation or a subscription (the GraphQL spec, 2.3), wherever it comes;
@@ -128,9 +133,9 @@
   "The namespace keyword and name of the placeholder token `token`, as `[:params \"deal_id\"]`. Throws a 400 for an
   unknown one."
   [{k :k}]
-  (let [[ns-name placeholder-name] (str/split k #"\." 2)
-        ns-key                     (keyword ns-name)
-        names                      (namespace-names ns-key)]
+  (let [[namespace-part placeholder-name] (str/split k #"\." 2)
+        ns-key                            (keyword namespace-part)
+        names                             (namespace-names ns-key)]
     (when-not (and (seq placeholder-name)
                    (or (= :any names) (contains? names placeholder-name)))
       (throw (invalid-parameters (tru "Unknown placeholder {0}." (str "{{" k "}}")))))
@@ -141,6 +146,16 @@
   [[token :as template-tokens]]
   (when (and (= 1 (count template-tokens)) (lib/parsed-param? token))
     token))
+
+(defn- method-key
+  "`method`, a keyword or a string such as `\"POST\"`, as a lower-case keyword."
+  [method]
+  (keyword (u/lower-case-en (u/qualified-name method))))
+
+(defn- body-type-key
+  "The type of `body` as a keyword, `:none` for no body."
+  [body]
+  (keyword (u/qualified-name (or (:type body) :none))))
 
 ;;; ------------------------------------------------- One token walk -----------------------------------------------
 
@@ -167,38 +182,45 @@
 (defn- missing-message [missing]
   (tru "Missing values for {0}." (str/join ", " (map #(str "{{" % "}}") missing))))
 
+(defn- check-not-missing
+  "Throws a 400 naming the placeholders `missing`, as `params.deal_id`, with an error for each parameter among them."
+  [missing]
+  (when-let [missing (seq (distinct missing))]
+    (throw (invalid-parameters
+            (missing-message missing)
+            :errors (into {}
+                          (keep #(when-let [[_ slug] (re-matches #"params\.(.+)" %)]
+                                   [slug (tru "This value is required.")]))
+                          missing)))))
+
 (defn- value->string
   [value]
   (if (sequential? value)
     (str/join "," (map value->string value))
     (str value)))
 
-(defn- raw [_ns-key s] s)
+(defn- raw [_ns-key s & _] s)
 
 (defn- render-template
-  "`template-tokens` with each placeholder replaced by `(value-of token)`, passed through `(encode ns-key s)`, as `{:s
-  string :values [[ns-key name start]]}`, `:values` holding the namespace, name and index in `:s` of each value put in.
-  An optional block is left out when one of its values is nil; throws when a value outside one is."
+  "`template-tokens` with each placeholder replaced by `(value-of token)`, passed through `(encode ns-key s before)`,
+  `before` being the text that comes before it, as `{:s string :values [[ns-key name start]]}`, `:values` holding the
+  namespace, name and index in `:s` of each value put in. An optional block is left out when one of its values is nil.
+  Outside one, a missing parameter throws and any other missing value is empty text."
   [template-tokens value-of encode]
   (let [{rendered :tokens :keys [missing]}
         (substitute template-tokens
                     (fn [token]
                       (when-some [value (value-of token)]
                         (let [[ns-key placeholder-name] (placeholder token)]
-                          [{::ns ns-key ::name placeholder-name ::s (encode ns-key (value->string value))}]))))]
-    (when-let [missing (seq (distinct missing))]
-      (throw (invalid-parameters
-              (missing-message missing)
-              :errors (into {}
-                            (keep #(when-let [[_ slug] (re-matches #"params\.(.+)" %)]
-                                     [slug (tru "This value is required.")]))
-                            missing))))
+                          [{::ns ns-key ::name placeholder-name ::value (value->string value)}]))))]
+    ;; only a parameter is the caller's to send; a user without a last name, or no app in a test, is no caller's error
+    (check-not-missing (filter #(str/starts-with? % "params.") missing))
     (reduce (fn [{:keys [s] :as acc} token]
               (if (string? token)
                 (update acc :s str token)
                 (-> acc
                     (update :values conj [(::ns token) (::name token) (count s)])
-                    (update :s str (::s token)))))
+                    (update :s str (encode (::ns token) (::value token) s)))))
             {:s "" :values []}
             rendered)))
 
@@ -235,9 +257,10 @@
   (tru "The value of the header {0} can''t contain a line break." (u/qualified-name k)))
 
 (defn- same-name-errors
-  "The errors of the names of `headers` that are equal ignoring case, by the path of each. The order of lines of one
-  name is significant (RFC 9110, section 5.3), and the result cache sorts names lower-cased, which would merge them."
+  "The errors of the names of `headers` that are equal ignoring case, by the path of each."
   [headers]
+  ;; the order of one name's lines is significant (RFC 9110, section 5.3), and the result cache's key sorts names
+  ;; lower-cased, which would merge them
   (into {}
         (mapcat (fn [ks]
                   (when (next ks)
@@ -291,11 +314,11 @@
              (lib/parsed-optional-param? %) (token-placeholders (:args %)))
           template-tokens))
 
-(defn template-names
+(mu/defn template-names
   "The names of the placeholders in `request-template` by namespace, a set for each (`{:params #{\"deal_id\"}
   :secrets #{} ...}`); nil when a template doesn't parse or names an unknown placeholder, which
   [[request-template-errors]] reports."
-  [request-template]
+  [request-template :- ::http-request.schema/request-template]
   (try
     (reduce (fn [names [ns-key placeholder-name]]
               (update names ns-key conj placeholder-name))
@@ -304,10 +327,10 @@
     (catch ExceptionInfo _
       nil)))
 
-(defn path-parameter-names
+(mu/defn path-parameter-names
   "The names of the `{{params.*}}` placeholders in the path of the URL of `request-template`: before its first literal
   `?` or `#`, an optional block's too. Throws a 400 for a URL template that doesn't parse."
-  [{:keys [url]}]
+  [{:keys [url]} :- ::http-request.schema/request-template]
   (let [{:keys [s values]} (sample-url (tokens url))
         end                (count (re-find #"[^?#]*" s))]
     (into #{}
@@ -328,7 +351,8 @@
         entries))
 
 (def ^:private raw-url-namespaces
-  "The namespaces whose values go in a URL as they are, so an env value can be a base URL."
+  "The namespaces whose values go in a URL as they are before its query, so an env value can be a base URL and a secret
+  a path."
   #{:env :secrets})
 
 (defn- host-end
@@ -339,9 +363,8 @@
              (re-find #"^[^/?#]*" url))))
 
 (defn- check-url
-  "Throws unless `url` is an http or https URL with a host and no `.` or `..` path segment. The scheme and host are
-  those [[send/origin]] reads, which binds secrets to origins, and the host is an IP address or a name of letters,
-  digits, `.`, `-` and `_` (a Docker service name, `crm_backend`, has one)."
+  "Throws unless `url` is an http or https URL whose host, as [[send/origin]] reads it, is an IP address or a name of
+  letters, digits, `.`, `-` and `_`, and that has no `.` or `..` path segment."
   [url]
   (let [^URI uri (try
                    (URI. url)
@@ -349,7 +372,7 @@
                      ;; not the message, which holds the URL and so any secret in it
                      (throw (invalid-parameters
                              (tru "The URL is invalid: {0} at index {1}." (.getReason e) (.getIndex e))))))]
-    ;; an IPv6 address in brackets has passed the URI parser's own check above
+    ;; `_` for a Docker service name, as `crm_backend`; an IPv6 address in brackets has passed the URI parser's check
     (when-not (some->> (send/origin url) second (re-matches #"[a-z0-9._-]+|\[.+\]"))
       (throw (invalid-parameters (tru "The URL must be an http or https URL with a host."))))
     ;; the decoded path, since some servers decode `%2F` and `%5C` before they resolve dot segments
@@ -369,8 +392,7 @@
 (defn- url-template-error
   "What [[render-request]] refuses in the URL template `url` whatever the values, or nil: a value other than an env
   value in the scheme and host of its [[sample-url]], or a literal scheme and host that [[check-url]] refuses. The
-  sample leaves out each [[after-host-block?]], since what follows one is in the host when it is left out. An env value
-  can hold `:` or `/`, so [[render-request]] checks the rendered URL again."
+  sample leaves out each [[after-host-block?]], since what follows one is in the host when it is left out."
   [url]
   (let [{:keys [s values]} (sample-url (remove after-host-block? (tokens url)))
         end                (host-end s)
@@ -387,44 +409,39 @@
         (catch ExceptionInfo e
           (ex-message e))))))
 
-(defn request-template-errors
+(mu/defn request-template-errors
   "What [[render-request]] refuses in `request-template` whatever the values, by the path of each part, or nil: a
   template that doesn't parse or names an unknown placeholder, a GET with a body, a `graphql` query that names a known
   placeholder or isn't valid GraphQL, what [[header-errors]] finds, and what [[url-template-error]] refuses."
-  [{:keys [method url headers body] :as request-template}]
-  (let [template-errors (template-errors (template-entries request-template))
-        body-type       (keyword (name (or (:type body) :none)))]
+  [{:keys [method url headers body] :as request-template} :- ::http-request.schema/request-template]
+  (let [parse-errors (template-errors (template-entries request-template))
+        body-type    (body-type-key body)]
     (not-empty
      (merge
-      (when (and (= :get (keyword (u/lower-case-en (name method))))
-                 (not= :none body-type))
+      (when (and (= :get (method-key method)) (not= :none body-type))
         {[:body] (tru "A GET request can''t have a body.")})
-      (when-let [message (when (= :graphql body-type)
-                           (if-let [placeholder (re-find known-placeholder-pattern (:query body))]
-                             (tru "The query is sent as written, so it can''t hold {0}. Pass values as $name through variables."
-                                  placeholder)
-                             (graphql-syntax-error (:query body))))]
+      (when-let [message (when (= :graphql body-type) (graphql-query-error (:query body)))]
         {[:body :query] message})
       (header-errors headers)
-      (when-not (contains? template-errors [:url])
+      (when-not (contains? parse-errors [:url])
         (some->> (url-template-error url) (hash-map [:url])))
-      template-errors))))
+      parse-errors))))
 
-(defn write-reason
+(mu/defn write-reason
   "Why a result of `request-template`, whose placeholders are `names`, can't be kept, or nil: it sends an idempotency
   key or writes, by its method or as a GraphQL mutation or subscription, and a kept result would answer a second write
   without sending it."
-  [{:keys [method body]} names]
-  (let [method (u/upper-case-en (u/qualified-name method))]
-    (cond
-      (seq (:request names))
-      (tru "A request that sends {0}, an idempotency key, can''t cache its result." "{{request.id}}")
+  [{:keys [method body]} :- ::http-request.schema/request-template
+   names                 :- [:maybe [:map-of :keyword [:set :string]]]]
+  (cond
+    (seq (:request names))
+    (tru "A request that sends {0}, an idempotency key, can''t cache its result." "{{request.id}}")
 
-      (contains? #{"PUT" "PATCH" "DELETE"} method)
-      (tru "A {0} request writes, so it can''t cache its result." method)
+    (#{:put :patch :delete} (method-key method))
+    (tru "A {0} request writes, so it can''t cache its result." method)
 
-      (and (= "graphql" (some-> (:type body) u/qualified-name)) (graphql-writes? (:query body)))
-      (tru "A GraphQL mutation or subscription writes, so it can''t cache its result."))))
+    (and (= :graphql (body-type-key body)) (graphql-writes? (:query body)))
+    (tru "A GraphQL mutation or subscription writes, so it can''t cache its result.")))
 
 ;;; --------------------------------------------------- Rendering --------------------------------------------------
 
@@ -439,13 +456,15 @@
     value))
 
 (defn- encode-for-url
-  "`s`, the value of a placeholder in namespace `ns-key`, as it goes in a URL: raw for [[raw-url-namespaces]], else
-  url-encoded."
-  [ns-key s]
-  (if (raw-url-namespaces ns-key)
-    s
-    ;; `+` too, which a query string would decode as a space
-    (str/replace (codec/url-encode s) "+" "%2B")))
+  "`s`, the value of a placeholder in namespace `ns-key`, as it goes in a URL after the text `before` (none by default):
+  as it is for [[raw-url-namespaces]] before a `?`, else url-encoded."
+  ([ns-key s]
+   (encode-for-url ns-key s ""))
+  ([ns-key s before]
+   (if (and (raw-url-namespaces ns-key) (not (str/includes? before "?")))
+     s
+     ;; `+` too, which a query string would decode as a space
+     (str/replace (codec/url-encode s) "+" "%2B"))))
 
 (defn- render-value
   "The value of `template`: the value of its only placeholder as it is, or `::missing` when that has none; else the
@@ -487,38 +506,51 @@
                                         :else                               (str before-fragment "?" query))
                                       (subs base fragment-start))
         end                      (host-end base)]
+    ;; again on the rendered URL, since an env value can hold `:` or `/` and so move the end of the host
     (when (some (fn [[ns-key _ start]] (and (not (raw-url-namespaces ns-key)) (< start end))) values)
       (throw (invalid-parameters (host-message))))
     (check-url url)
     url))
 
+(defn- fill-body
+  "`body` with its template strings filled in: by `value` in a JSON value and in a `graphql` body's variables, leaving
+  out what it makes `::missing`, by `entries` in a form, and by `text` in a text body."
+  [body value entries text]
+  (case (body-type-key body)
+    :json    (update body :content #(let [v (walk-json value %)] (when-not (= ::missing v) v)))
+    :form    (update body :content entries)
+    :text    (update body :content text)
+    :graphql (m/update-existing body :variables #(walk-json value %))
+    body))
+
 (defn- render-body
   "`body`, of type `body-type`, filled in, as a string, or nil for no body. A `graphql` body's query goes in as written,
   and its `variables` key only when it has variables."
-  [body-type {:keys [content query variables]} ctx]
-  (let [value #(render-value % ctx)]
+  [body-type body ctx]
+  (let [value                             #(render-value % ctx)
+        text                              #(:s (render-template (tokens %) (partial lookup ctx) raw))
+        {:keys [content query variables]} (fill-body body value #(keep-entries value %) text)]
     (case body-type
       :none    nil
-      :json    (json/encode (let [v (walk-json value content)] (when-not (= ::missing v) v)))
-      :form    (form-string (keep-entries value content))
-      :text    (:s (render-template (tokens content) #(lookup ctx %) raw))
-      :graphql (json/encode (cond-> {"query" query}
-                              variables (assoc "variables" (walk-json value variables))))
+      :json    (json/encode content)
+      :form    (form-string content)
+      :text    content
+      :graphql (json/encode (cond-> {"query" query} variables (assoc "variables" variables)))
       (throw (invalid-parameters (tru "Unknown body type {0}." (name body-type)))))))
 
-(defn render-request
+(mu/defn render-request
   "`request-template`, the `request` map of an HTTP action, filled in from `ctx`, the values by namespace and name, as
   `{:method :url :headers :body-bytes :content-type :secret-names :env-names}`. Throws a 400 `invalid-parameters` for
   what it can't render or send, and a 400 `not-configured` for an env value or secret `ctx` lacks."
-  [{:keys [method url headers query body] :as request-template} ctx]
-  (let [method    (keyword (u/lower-case-en (name method)))
-        body-type (keyword (name (or (:type body) :none)))]
+  [{:keys [method url headers query body] :as request-template} :- ::http-request.schema/request-template
+   ctx                                                          :- ::http-request.schema/render-context]
+  (let [body-type (body-type-key body)]
     (when-let [[_path message] (first (request-template-errors request-template))]
       (throw (invalid-parameters message)))
     (let [headers          (render-headers headers ctx)
-          content-type-key (some #(when (= "content-type" (u/lower-case-en %)) %) (keys headers))
+          content-type-key (m/find-first #(= "content-type" (u/lower-case-en %)) (keys headers))
           names            (template-names request-template)]
-      {:method       method
+      {:method       (method-key method)
        :url          (render-url url query ctx)
        :headers      (dissoc headers content-type-key)
        :body-bytes   (some-> ^String (render-body body-type body ctx) (.getBytes StandardCharsets/UTF_8))
@@ -531,12 +563,8 @@
 ;;; ----------------------------------------------- Writing templates ----------------------------------------------
 
 (def ^:private seam-patterns
-  "By the first character `c` of a live token, the run of backslashes at the end of the text before it, and one last
-  `c` after the run if there is one. Doubled, the run escapes nothing: not the live token's pair, nor the pair a last
-  `c` makes with the live token's first character. With `{` that keeps the text as it is, as the shared parser opens a
-  placeholder at the last two of three or more `{`: `\\{` before `{{x}}` is written `\\\\{`. A last `[` before `[[`, or
-  `]` before `]]`, still crosses the delimiter, as the parser takes the first two, and no escape can write one alone
-  there. A placeholder name ending in `}` never comes here: [[placeholder->template]] ends it with a space instead."
+  "By the first character `c` of a live token, the run of backslashes at the end of the text before it, which
+  [[escape-text]] doubles, and one last `c` after the run if there is one."
   {\{ #"(\\+)(\{?)\z"
    \} #"(\\+)(\}?)\z"
    \[ #"(\\+)(\[?)\z"
@@ -561,6 +589,11 @@
                            ;; 2n + 1 backslashes keep a pair that would be live as text; 2n keep the n backslashes
                            ;; before a pair that is text already
                            (str run run (when (live pair) "\\") pair)))
+      ;; doubled, the run escapes neither the live token's pair nor the pair a last `c` makes with the token's first
+      ;; character, which keeps `\{` before `{{x}}` as text, as the shared parser opens a placeholder at the last two of
+      ;; three or more `{`. A last `[` before `[[`, or `]` before `]]`, still crosses the delimiter, as the parser takes
+      ;; the first two, and no escape can write one alone there. [[placeholder->template]] keeps a name ending in `}`
+      ;; from coming here.
       next-char (str/replace (seam-patterns next-char) "$1$1$2"))))
 
 (defn- placeholder->template
@@ -610,11 +643,11 @@
 
 ;;; ---------------------------------------------------- Config ----------------------------------------------------
 
-(defn config-value-check
+(mu/defn config-value-check
   "What the string config value `value` holds, read as template text: `{:text s}` for text only, its escapes read
   (`{{x}}` for `\\{{x}}`); `{:template true}` with `{{env.*}}` placeholders too; else `{:error message}`, for another
   placeholder, a `[[...]]` block, a lone `{{` or `[[`, or a template that doesn't parse."
-  [value]
+  [value :- :string]
   (try
     (let [value-tokens (tokens value)]
       (cond
@@ -657,8 +690,7 @@
                         (if (= :config ns-key)
                           (some-> (get config placeholder-name) (config-tokens renames encode))
                           [(renamed token renames)]))))]
-    (when-let [missing (seq (distinct missing))]
-      (throw (invalid-parameters (missing-message missing))))
+    (check-not-missing missing)
     (tokens->template filled)))
 
 (defn- fill-value
@@ -676,26 +708,20 @@
         (string? value)       (tokens->template (config-tokens value renames raw))
         :else                 value))))
 
-(defn fill-config
+(mu/defn fill-config
   "`request-template`, a template's request, with each `{{config.*}}` placeholder replaced by its value in `config`, by
   slug, as data, and each other placeholder renamed through `renames` (`{:secrets {\"github_token\" \"gh_support\"}}`).
   A value goes in as rendering would put it, keeps its type as a whole JSON or variables value, and is left out as
   rendering leaves out a missing parameter; its `{{env.*}}` placeholders stay, renamed, and its text, escaped pairs
   included, stays text. A GraphQL query is left as it is. Throws a 400 `invalid-parameters` for a template that doesn't
   parse, a missing value outside an optional block, and a value [[config-value-check]] refuses."
-  [{:keys [headers query body] :as request-template} config renames]
+  [{:keys [headers query body] :as request-template} :- ::http-request.schema/request-template
+   config                                            :- [:map-of :string [:maybe [:or :string number? :boolean]]]
+   renames                                           :- [:map-of :keyword [:map-of :string :string]]]
   (let [value   #(fill-value % config renames)
         entries #(into {} (map (fn [[k v]] [k (value->string v)])) (keep-entries value %))
         text    (fn [encode] #(fill-template (tokens %) config renames encode))]
     (cond-> (update request-template :url (text encode-for-url))
       headers (update :headers entries)
       query   (update :query entries)
-      body    (update :body (fn [body]
-                              (case (some-> (:type body) u/qualified-name keyword)
-                                :json    (update body :content #(let [v (walk-json value %)]
-                                                                  (when-not (= ::missing v) v)))
-                                :form    (update body :content entries)
-                                :text    (update body :content (text raw))
-                                :graphql (cond-> body
-                                           (:variables body) (update :variables #(walk-json value %)))
-                                body))))))
+      body    (update :body fill-body value entries (text raw)))))
