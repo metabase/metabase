@@ -5,33 +5,60 @@ import { ORDERS_ID } from "metabase-types/api/mocks/presets";
 import {
   makeSummaryFormula,
   reconcileSummaryFormulas,
+  renameSummaryFormula,
 } from "./summary-formulas";
 
-it("preserves formula ownership across query serialization but rejects a changed expression with the same name", () => {
-  const query = Lib.appendStage(
-    Lib.createTestQuery(SAMPLE_PROVIDER, {
-      stages: [
-        {
-          source: { type: "table", id: ORDERS_ID },
-          expressions: [
-            {
-              name: "Generated",
-              value: {
-                type: "operator",
-                operator: "+",
-                args: [
-                  { type: "column", name: "TOTAL" },
-                  { type: "literal", value: 10 },
-                ],
-              },
+function createGeneratedGroupingQuery() {
+  return Lib.createTestQuery(SAMPLE_PROVIDER, {
+    stages: [
+      {
+        source: { type: "table", id: ORDERS_ID },
+        expressions: [
+          {
+            name: "Generated",
+            value: {
+              type: "operator",
+              operator: "+",
+              args: [
+                { type: "column", name: "TOTAL" },
+                { type: "literal", value: 10 },
+              ],
             },
-          ],
-          aggregations: [{ type: "operator", operator: "count" }],
-          breakouts: [{ type: "column", name: "Generated" }],
-        },
-      ],
-    }),
+          },
+        ],
+        aggregations: [{ type: "operator", operator: "count" }],
+        breakouts: [{ type: "column", name: "Generated" }],
+      },
+    ],
+  });
+}
+
+it("keeps a renamed formula owned under its new name", () => {
+  const query = createGeneratedGroupingQuery();
+  const formula = makeSummaryFormula(query, 0, "Generated");
+  expect(formula).toBeDefined();
+  if (!formula) {
+    return;
+  }
+  const renamedQuery = Lib.replaceClause(
+    query,
+    0,
+    formula.clause,
+    Lib.withExpressionName(formula.clause, "Renamed"),
   );
+  const renamedFormulas = renameSummaryFormula(renamedQuery, [formula], {
+    stageIndex: 0,
+    name: "Generated",
+    nextName: "Renamed",
+  });
+
+  expect(reconcileSummaryFormulas(renamedQuery, renamedFormulas)).toEqual([
+    { stageIndex: 0, name: "Renamed", clause: expect.anything() },
+  ]);
+});
+
+it("preserves formula ownership across query serialization but rejects a changed expression with the same name", () => {
+  const query = Lib.appendStage(createGeneratedGroupingQuery());
   const formula = makeSummaryFormula(query, -2, "Generated");
   expect(formula).toEqual({
     stageIndex: 0,
