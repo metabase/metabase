@@ -25,6 +25,7 @@ export const DASHBOARD_HEADER_PARAMETERS_PDF_EXPORT_NODE_ID =
   "Dashboard-Parameters-Content";
 
 const TARGET_ASPECT_RATIO = 21 / 17;
+const MAX_CANVAS_SIZE = 32767;
 
 interface DashCardBounds {
   top: number;
@@ -145,6 +146,32 @@ export const getPageBreaks = (
   return result;
 };
 
+interface PageCapture {
+  top: number;
+  bottom: number;
+  pageEnds: number[];
+}
+
+export const groupPagesByCapture = (
+  pageEnds: number[],
+  maxCaptureHeight: number,
+): PageCapture[] =>
+  pageEnds.reduce<PageCapture[]>((captures, pageEnd) => {
+    const lastCapture = captures.at(-1);
+
+    if (lastCapture && pageEnd - lastCapture.top <= maxCaptureHeight) {
+      const extendedCapture = {
+        top: lastCapture.top,
+        bottom: pageEnd,
+        pageEnds: [...lastCapture.pageEnds, pageEnd],
+      };
+      return [...captures.slice(0, -1), extendedCapture];
+    }
+
+    const top = lastCapture?.bottom ?? 0;
+    return [...captures, { top, bottom: pageEnd, pageEnds: [pageEnd] }];
+  }, []);
+
 const createHeaderElement = (dashboardName: string, marginBottom: number) => {
   const header = document.createElement("div");
   header.style.cssText = `
@@ -240,54 +267,59 @@ export const saveDashboardPdf = async ({
     backgroundColor = "white"; // Fallback to white if the color is invalid
   }
 
+  const scale = Math.min(window.devicePixelRatio || 1, 2);
+
   const { default: html2canvas } = await import("html2canvas-pro");
-  const image = await html2canvas(gridNode, {
-    height: contentHeight,
-    width: contentWidth,
-    useCORS: true,
-    backgroundColor,
-    scale: Math.min(window.devicePixelRatio || 1, 2),
-    // We have patched html2canvas so that we can use our Nonce token. Without the patch, it complains
-    // that the token is not long enough
-    cspNonce: getCspNonce(),
-    onclone: (_doc: Document, node: HTMLElement) => {
-      node.classList.add(SAVING_DOM_IMAGE_CLASS);
-      node.style.height = `${contentHeight}px`;
-      node.style.backgroundColor = backgroundColor;
+  const captureContent = (top: number, height: number) =>
+    html2canvas(gridNode, {
+      y: top,
+      height,
+      width: contentWidth,
+      useCORS: true,
+      backgroundColor,
+      scale,
+      // We have patched html2canvas so that we can use our Nonce token. Without the patch, it complains
+      // that the token is not long enough
+      cspNonce: getCspNonce(),
+      onclone: (_doc: Document, node: HTMLElement) => {
+        node.classList.add(SAVING_DOM_IMAGE_CLASS);
+        node.style.height = `${contentHeight}px`;
+        node.style.backgroundColor = backgroundColor;
 
-      // Handle all dashboard card containers and their children
-      const dashboardCards = node.querySelectorAll("[data-dashcard-key]");
-      dashboardCards.forEach((card) => {
-        if (card instanceof HTMLElement) {
-          // Set background color for the card container
-          card.style.backgroundColor = backgroundColor;
+        // Handle all dashboard card containers and their children
+        const dashboardCards = node.querySelectorAll("[data-dashcard-key]");
+        dashboardCards.forEach((card) => {
+          if (card instanceof HTMLElement) {
+            // Set background color for the card container
+            card.style.backgroundColor = backgroundColor;
 
-          // Remove any box shadows that might cause grey borders
-          card.style.boxShadow = "none";
+            // Remove any box shadows that might cause grey borders
+            card.style.boxShadow = "none";
 
-          // Set a clean border if needed
-          card.style.border = "1px solid var(--mb-color-border-neutral)";
+            // Set a clean border if needed
+            card.style.border = "1px solid var(--mb-color-border-neutral)";
+          }
+        });
+
+        if (parametersNode instanceof HTMLElement) {
+          fixParameterLegendOffsetForExport(parametersNode);
+          node.insertBefore(parametersNode, node.firstChild);
         }
-      });
+        node.insertBefore(pdfHeader, node.firstChild);
 
-      if (parametersNode instanceof HTMLElement) {
-        fixParameterLegendOffsetForExport(parametersNode);
-        node.insertBefore(parametersNode, node.firstChild);
-      }
-      node.insertBefore(pdfHeader, node.firstChild);
+        if (includeBranding) {
+          const branding = createBrandingElement(size);
+          node.insertBefore(branding, node.firstChild);
+        }
 
-      if (includeBranding) {
-        const branding = createBrandingElement(size);
-        node.insertBefore(branding, node.firstChild);
-      }
-
-      resolveSvgVarPaint(node);
-      restoreNestedSvgOverflow(node);
-    },
-  });
+        resolveSvgVarPaint(node);
+        restoreNestedSvgOverflow(node);
+      },
+    });
 
   // For Storybook/Loki visual testing, display the canvas as an image and skip PDF generation
   if (isStorybookActive) {
+    const image = await captureContent(0, contentHeight);
     const blob = await new Promise<Blob | null>((resolve) =>
       image.toBlob(resolve, "image/png"),
     );
@@ -319,79 +351,88 @@ export const saveDashboardPdf = async ({
   // Remove initial empty page
   pdf.deletePage(1);
 
-  const scale = window.devicePixelRatio || 1;
-
   const pageEnds = [...pageBreaks, contentHeight];
+  const captures = groupPagesByCapture(
+    pageEnds,
+    Math.floor(MAX_CANVAS_SIZE / scale),
+  );
   let prevBreak = 0;
 
-  pageEnds.forEach((pageBreak, index) => {
-    const isFirstPage = index === 0;
-    const isLastPage = index === pageEnds.length - 1;
-    const pageBreaksDiff = pageBreak - prevBreak;
+  for (const capture of captures) {
+    const image = await captureContent(
+      capture.top,
+      capture.bottom - capture.top,
+    );
 
-    // Special case for the last page: if it is too short expand its height
-    // to optimalPageHeight to avoid its being trimmed horizontally
-    const pageHeight = !isLastPage
-      ? pageBreaksDiff + PAGE_PADDING * 2
-      : Math.max(pageBreaksDiff + PAGE_PADDING * 2, optimalPageHeight);
+    capture.pageEnds.forEach((pageBreak) => {
+      const isFirstPage = prevBreak === 0;
+      const isLastPage = pageBreak === contentHeight;
+      const pageBreaksDiff = pageBreak - prevBreak;
 
-    pdf.addPage([width, pageHeight]);
+      // Special case for the last page: if it is too short expand its height
+      // to optimalPageHeight to avoid its being trimmed horizontally
+      const pageHeight = !isLastPage
+        ? pageBreaksDiff + PAGE_PADDING * 2
+        : Math.max(pageBreaksDiff + PAGE_PADDING * 2, optimalPageHeight);
 
-    // Add background color to the page
-    pdf.setFillColor(backgroundColor);
-    pdf.rect(0, 0, width, pageHeight, "F");
+      pdf.addPage([width, pageHeight]);
 
-    // Calculate the source and destination dimensions for this page slice
-    const sourceY = prevBreak;
-    const sourceHeight = pageBreaksDiff;
+      // Add background color to the page
+      pdf.setFillColor(backgroundColor);
+      pdf.rect(0, 0, width, pageHeight, "F");
 
-    // Single page canvas
-    const pageCanvas = document.createElement("canvas");
+      // Calculate the source and destination dimensions for this page slice
+      const sourceY = prevBreak - capture.top;
+      const sourceHeight = pageBreaksDiff;
 
-    pageCanvas.width = contentWidth * scale;
-    pageCanvas.height = sourceHeight * scale;
-    const ctx = pageCanvas.getContext("2d");
+      // Single page canvas
+      const pageCanvas = document.createElement("canvas");
 
-    if (ctx) {
-      ctx.drawImage(
-        image,
-        0,
-        sourceY * scale,
-        contentWidth * scale,
-        sourceHeight * scale,
-        0,
-        0,
-        contentWidth * scale,
-        sourceHeight * scale,
-      );
+      pageCanvas.width = contentWidth * scale;
+      pageCanvas.height = sourceHeight * scale;
+      const ctx = pageCanvas.getContext("2d");
 
-      pdf.addImage(
-        pageCanvas,
-        "JPEG",
-        PAGE_PADDING,
-        PAGE_PADDING,
-        contentWidth,
-        sourceHeight,
-      );
+      if (ctx) {
+        ctx.drawImage(
+          image,
+          0,
+          sourceY * scale,
+          contentWidth * scale,
+          sourceHeight * scale,
+          0,
+          0,
+          contentWidth * scale,
+          sourceHeight * scale,
+        );
 
-      if (isFirstPage && includeBranding) {
-        const url =
-          "https://www.metabase.com?utm_source=product&utm_medium=export&utm_campaign=exports_branding&utm_content=pdf_export";
+        pdf.addImage(
+          pageCanvas,
+          "JPEG",
+          PAGE_PADDING,
+          PAGE_PADDING,
+          contentWidth,
+          sourceHeight,
+        );
 
-        pdf.link(PAGE_PADDING, PAGE_PADDING, contentWidth, brandingHeight, {
-          url,
-        });
+        if (isFirstPage && includeBranding) {
+          const url =
+            "https://www.metabase.com?utm_source=product&utm_medium=export&utm_campaign=exports_branding&utm_content=pdf_export";
+
+          pdf.link(PAGE_PADDING, PAGE_PADDING, contentWidth, brandingHeight, {
+            url,
+          });
+        }
       }
-    }
 
-    pageCanvas.width = 0;
-    pageCanvas.height = 0;
+      pageCanvas.width = 0;
+      pageCanvas.height = 0;
 
-    prevBreak = pageBreak;
-  });
+      prevBreak = pageBreak;
+    });
 
-  image.width = 0;
-  image.height = 0;
+    image.width = 0;
+    image.height = 0;
+  }
 
   pdf.save(fileName);
 };

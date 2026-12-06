@@ -1,4 +1,63 @@
-import { findPageBreakCandidates, getPageBreaks } from "./save-dashboard-pdf";
+import html2canvas from "html2canvas-pro";
+
+import {
+  findPageBreakCandidates,
+  getPageBreaks,
+  groupPagesByCapture,
+  saveDashboardPdf,
+} from "./save-dashboard-pdf";
+
+jest.mock("html2canvas-pro", () => ({ __esModule: true, default: jest.fn() }));
+
+const mockPdf = {
+  setFillColor: jest.fn(() => {}),
+  deletePage: jest.fn(() => {}),
+  addPage: jest.fn(() => {}),
+  rect: jest.fn(() => {}),
+  addImage: jest.fn(() => {}),
+  link: jest.fn(() => {}),
+  save: jest.fn((_fileName: string) => {}),
+};
+
+jest.mock("jspdf", () => ({
+  __esModule: true,
+  default: jest.fn(() => mockPdf),
+}));
+
+const CONTENT_WIDTH = 10000;
+const CARD_HEIGHT = 40000;
+const ROW_HEIGHT = 1000;
+
+const setBoundingRect = (element: HTMLElement, top: number, bottom: number) => {
+  element.getBoundingClientRect = () =>
+    new DOMRect(0, top, CONTENT_WIDTH, bottom - top);
+};
+
+const setupTallTableDashboard = () => {
+  const root = document.createElement("div");
+  root.id = "dashboard-root";
+  const grid = document.createElement("div");
+  grid.className = "react-grid-layout";
+  Object.defineProperty(grid, "offsetWidth", { value: CONTENT_WIDTH });
+  Object.defineProperty(grid, "offsetHeight", { value: CARD_HEIGHT });
+  setBoundingRect(grid, 0, CARD_HEIGHT);
+
+  const card = document.createElement("div");
+  card.setAttribute("data-dashcard-key", "1");
+  setBoundingRect(card, 0, CARD_HEIGHT);
+
+  const rowCount = CARD_HEIGHT / ROW_HEIGHT - 1;
+  Array.from({ length: rowCount }, (_, index) => {
+    const row = document.createElement("div");
+    row.setAttribute("data-allow-page-break-after", "true");
+    setBoundingRect(row, index * ROW_HEIGHT, (index + 1) * ROW_HEIGHT);
+    return row;
+  }).forEach((row) => card.append(row));
+
+  grid.append(card);
+  root.append(grid);
+  document.body.append(root);
+};
 
 describe("save-dashboard-pdf", () => {
   describe("findPageBreakCandidates", () => {
@@ -181,6 +240,81 @@ describe("save-dashboard-pdf", () => {
       // of only 150px height, which is less than minimum, so no breaks should occur
       const breaks = getPageBreaks(cards, 250, 400, 200);
       expect(breaks).toEqual([]);
+    });
+  });
+
+  describe("groupPagesByCapture", () => {
+    it("should start new capture when page would exceed maximum capture height", () => {
+      expect(groupPagesByCapture([100, 200, 300, 400], 200)).toEqual([
+        { top: 0, bottom: 200, pageEnds: [100, 200] },
+        { top: 200, bottom: 400, pageEnds: [300, 400] },
+      ]);
+    });
+
+    it("should capture page taller than maximum capture height on its own", () => {
+      expect(groupPagesByCapture([100, 500, 600], 200)).toEqual([
+        { top: 0, bottom: 100, pageEnds: [100] },
+        { top: 100, bottom: 500, pageEnds: [500] },
+        { top: 500, bottom: 600, pageEnds: [600] },
+      ]);
+    });
+  });
+
+  describe("saveDashboardPdf", () => {
+    afterEach(() => {
+      document.documentElement.style.removeProperty("--mb-color-bg-dashboard");
+      document.body.innerHTML = "";
+      jest.restoreAllMocks();
+    });
+
+    it("should export dashboard taller than canvas size limit in several captures", async () => {
+      const captures: HTMLCanvasElement[] = [];
+      jest.mocked(html2canvas).mockImplementation(async (_element, options) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = (options?.width ?? 0) * (options?.scale ?? 1);
+        canvas.height = (options?.height ?? 0) * (options?.scale ?? 1);
+        captures.push(canvas);
+        return canvas;
+      });
+      const drawImage = jest.spyOn(
+        CanvasRenderingContext2D.prototype,
+        "drawImage",
+      );
+      document.documentElement.style.setProperty(
+        "--mb-color-bg-dashboard",
+        "#ffffff",
+      );
+      setupTallTableDashboard();
+
+      await saveDashboardPdf({
+        fileName: "dashboard.pdf",
+        selector: "#dashboard-root",
+        parametersNodeSelector: "#dashboard-parameters",
+        dashboardName: "Dashboard",
+        includeBranding: false,
+      });
+
+      expect(
+        jest
+          .mocked(html2canvas)
+          .mock.calls.map(([, options]) => [options?.y, options?.height]),
+      ).toEqual([
+        [0, 23012],
+        [23012, 17000],
+      ]);
+      expect(
+        drawImage.mock.calls.map(([image, , sourceY, , sourceHeight]) => [
+          captures.findIndex((capture) => capture === image),
+          sourceY,
+          sourceHeight,
+        ]),
+      ).toEqual([
+        [0, 0, 11012],
+        [0, 11012, 12000],
+        [1, 0, 12000],
+        [1, 12000, 5000],
+      ]);
+      expect(mockPdf.save).toHaveBeenCalledWith("dashboard.pdf");
     });
   });
 });
