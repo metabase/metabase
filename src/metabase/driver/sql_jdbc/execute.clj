@@ -1211,7 +1211,7 @@
       (try
         (log/info "Obtaining a fresh resilient connection")
         (let [{:keys [db]} *resilient-connection-ctx*
-              conn (do-with-connection-with-options driver db (merge opts {:keep-open? true}) identity)]
+              conn (do-with-connection-with-options driver db (merge (dissoc opts :force-context-local?) {:keep-open? true}) identity)]
           (set! *resilient-connection-ctx* {:db db :conn conn})
           conn)
         (catch Throwable e
