@@ -39,6 +39,7 @@
             :fk-field-id (meta/id :orders :product-id)}]
           (#'qp.add-implicit-joins/fk-field-infos->joins
            meta/metadata-provider
+           (constantly nil)
            [{:fk-field-id (meta/id :orders :id)}
             {:fk-field-id (meta/id :orders :product-id)}]))))
 
