@@ -7,6 +7,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [medley.core :as m]
    [metabase.collections.models.collection :as collection]
    [metabase.dashboards.write :as dashboards.write]
    [metabase.lib.core :as lib]
@@ -625,6 +626,37 @@
         (is (not (:isError result)) (-> result :content first :text))
         (is (=? [{:parameter_id "p1" :target [:dimension [:field (mt/id :venues :price) nil]]}]
                 (t2/select-one-fn :parameter_mappings :model/DashboardCard :id (:id dc))))))))
+
+(deftest wire-parameter-accepts-editor-target-on-native-model-column-test
+  (testing "#88943: a column of a native model has no field id, and `target` takes the mapping the dashboard editor
+            saves for it, its base type sent as a JSON string"
+    (mt/with-temp [:model/Card model (assoc (mt/card-with-metadata
+                                             {:dataset_query (lib/native-query (mt/metadata-provider)
+                                                                               "SELECT NAME AS CATEGORY FROM CATEGORIES")})
+                                            :type :model)]
+      (let [mp     (mt/metadata-provider)
+            query  (lib/query mp (lib.metadata/card mp (:id model)))
+            column (m/find-first (comp #{"CATEGORY"} :name) (lib/filterable-columns query))
+            target [:dimension (lib/->legacy-MBQL-ref (lib/ref column)) {:stage-number 0}]]
+        (mt/with-temp [:model/Card          question {:dataset_query query}
+                       :model/Dashboard     dash     {:name "Sales"}
+                       :model/DashboardCard dc       {:dashboard_id (:id dash) :card_id (:id question)}]
+          (let [args {:method "update"
+                      :id     (:id dash)
+                      :ops    [{:op "add_parameter", :parameter_id "cat", :name "Category", :type "string/="}
+                               {:op "wire_parameter", :parameter_id "cat", :dashcard_id (:id dc), :target target}]}]
+            (testing "the column named with another base type is refused, as the filter would fail to parse its value"
+              (is (re-find #"resolves to nothing"
+                           (tool-error (call-tool! :crowberto v2.tu/all-scopes "dashboard_write"
+                                                   (wire (-> args
+                                                             (assoc :validate_only true)
+                                                             (assoc-in [:ops 1 :target 1 2 :base-type] :type/Integer))))))))
+            (doseq [validate-only? [true false]]
+              (testing (if validate-only? "dry run" "save")
+                (is (tool-result (call-tool! :crowberto v2.tu/all-scopes "dashboard_write"
+                                             (wire (assoc args :validate_only validate-only?)))))))
+            (is (= [{:parameter_id "cat", :card_id (:id question), :target target}]
+                   (t2/select-one-fn :parameter_mappings :model/DashboardCard :id (:id dc))))))))))
 
 (deftest entity-id-is-accepted-test
   (testing "GHY-4147: `id` accepts a 21-character entity_id as well as a numeric id"

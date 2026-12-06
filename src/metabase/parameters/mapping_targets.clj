@@ -165,24 +165,25 @@
     (contains? variable-tag-types tag-type)  [:variable [:template-tag tag-name]]
     :else                                    nil))
 
-(defn- target-ref-name
-  "The column-name string a `:dimension` target's ref carries — `[:expression \"name\"]`, or a name-based
-  `[:field \"name\" opts]` ref — or nil for id-based refs."
+(defn- target-ref-key
+  "The column a `:dimension` target's ref names, as `[name]` for `[:expression \"name\"]` and `[name base-type]` for a
+  name-based `[:field \"name\" opts]` ref, or nil for id-based refs."
   [target]
   (when (and (sequential? target) (= :dimension (keyword (first target))))
-    (let [[head arg] (second target)]
-      (case (some-> head keyword)
-        :expression (when (string? arg) arg)
-        :field      (when (string? arg) arg)
-        nil))))
+    (let [[head arg opts] (second target)]
+      (when (string? arg)
+        (case (some-> head keyword)
+          :expression [arg]
+          :field      [arg (:base-type opts)]
+          nil)))))
 
 (defn wireable-target?
   "Whether `target` (a normalized mapping-target clause) points at something `card` actually exposes for
   `parameter`: a template tag whose kind matches the clause head, or a column among the card's compatible
-  mapping targets (matched by resolved field id, or by column name for expression/name-based refs). Used to
-  reject a wire whose mapping would save cleanly but resolve to nothing at render time. `:text-tag` targets
-  bind a virtual dashcard's own content rather than a card and are out of scope here — callers validate
-  them against the dashcard."
+  mapping targets (matched by resolved field id, by name for expression refs, or by name and base type for
+  name-based field refs). Used to reject a wire whose mapping would save cleanly but resolve to nothing at render
+  time. `:text-tag` targets bind a virtual dashcard's own content rather than a card and are out of scope here —
+  callers validate them against the dashcard."
   [card parameter target]
   (try
     (let [target (lib/normalize ::lib.schema.parameter/target target)]
@@ -192,12 +193,12 @@
              (some-> (target-for-tag tag-name tag-type) first)))
         (let [targets  (valid-targets card parameter)
               field-id (params/param-target->field-id target card)
-              ref-name (target-ref-name target)]
+              ref-key  (target-ref-key target)]
           (boolean
            (or (and field-id
                     (some #(= field-id (params/param-target->field-id (:target %) card)) targets))
-               (and ref-name
-                    (some #(= ref-name (:column-name %)) targets)))))))
+               (and ref-key
+                    (some #(= ref-key (target-ref-key (:target %))) targets)))))))
     (catch Exception e
       (log/warnf e "Could not validate mapping target %s for card %s" (pr-str target) (:id card))
       false)))
