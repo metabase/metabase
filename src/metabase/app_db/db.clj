@@ -824,19 +824,32 @@
                             :somef seq
                             :kf    peek))))
 
-(mu/defn set-quartz-trigger-error-state! :- :int
-  "Move the trigger `trigger-name` in `trigger-group` of Quartz scheduler `sched-name` from `WAITING` or `BLOCKED` to
-  Quartz's `ERROR` state, which trigger acquisition skips.
-  A trigger in any other state, such as one paused on purpose or one another node holds, is left as it is.
-  Returns the number of rows updated."
-  [sched-name    :- :string
-   trigger-name  :- :string
-   trigger-group :- :string]
-  ;; Quartz has no public way to set a trigger to `ERROR`. Moving a paused one there would let the next startup's
-  ;; reset resume it.
-  (t2/update! (quartz-table :QRTZ_TRIGGERS)
-              :sched_name    sched-name
-              :trigger_name  trigger-name
-              :trigger_group trigger-group
-              :trigger_state [:in ["WAITING" "BLOCKED"]]
-              {:trigger_state "ERROR"}))
+(mu/defn set-quartz-trigger-error-state! :- [:maybe [:map [:job-name :string] [:error (ms/InstanceOfClass Throwable)]]]
+  "Move a waiting or blocked trigger to `ERROR` when `job-data-error` returns an error for its current job data.
+  Call `job-data-error` with the stored bytes while holding the row lock.
+  Return the job name and error if quarantined, or nil if the trigger was left alone."
+  [sched-name     :- :string
+   trigger-name   :- :string
+   trigger-group  :- :string
+   job-data-error :- fn?]
+  (let [table (quartz-table :QRTZ_TRIGGERS)
+        where [:and
+               [:= :sched_name sched-name]
+               [:= :trigger_name trigger-name]
+               [:= :trigger_group trigger-group]
+               [:in :trigger_state ["WAITING" "BLOCKED"]]]]
+    (t2/with-transaction [conn]
+      ;; Quartz can replace a trigger under the same key after the startup scan.
+      ;; Read the BLOB while the result set is open and keep the lock through the update.
+      (when-let [{:keys [job-name job-data]}
+                 (reduce (fn [_ row]
+                           (reduced {:job-name (:job_name row)
+                                     :job-data (blob-bytes (:job_data row))}))
+                         nil
+                         (t2/reducible-query conn {:select [:job_name :job_data]
+                                                   :from   [table]
+                                                   :where  where
+                                                   :for    :update}))]
+        (when-let [error (job-data-error job-data)]
+          (t2/query conn {:update table, :set {:trigger_state "ERROR"}, :where where})
+          {:job-name job-name, :error error})))))

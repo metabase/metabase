@@ -210,17 +210,17 @@
     ""))
 
 (defn- set-trigger-to-error!
-  "Set the waiting or blocked trigger `trigger-key`, of the job `job-name`, to `ERROR` because its job data cannot be
-  read, and log what happened."
-  [^Scheduler scheduler ^TriggerKey trigger-key job-name error]
-  (let [updated (mdb/set-quartz-trigger-error-state! (.getSchedulerName scheduler) (.getName trigger-key)
-                                                     (.getGroup trigger-key))]
-    (if (pos? updated)
-      (log/errorf error "Set Quartz trigger %s to ERROR: its job data cannot be read%s"
-                  trigger-key (task-will-not-run-note trigger-key job-name))
-      ;; another node acquired, paused or removed it meanwhile
-      (log/warnf error "Quartz trigger %s has job data that cannot be read; left it in its current state"
-                 trigger-key))))
+  "Set a waiting or blocked trigger to `ERROR` if its current job data is still unreadable."
+  [^Scheduler scheduler ^TriggerKey trigger-key]
+  (if-let [{:keys [job-name error]}
+           (mdb/set-quartz-trigger-error-state! (.getSchedulerName scheduler) (.getName trigger-key) (.getGroup trigger-key)
+                                                (fn [job-data]
+                                                  (let [{:keys [verdict error]} (read-trigger-job-data job-data)]
+                                                    (when (= :unreadable verdict)
+                                                      error))))]
+    (log/errorf error "Set Quartz trigger %s to ERROR: its job data cannot be read%s"
+                trigger-key (task-will-not-run-note trigger-key job-name))
+    (log/warnf "Quartz trigger %s changed after the startup scan; left it in its current state" trigger-key)))
 
 (defn- check-trigger!
   "Act on one trigger the startup pass found, in `state`, whose job data read as `verdict`."
@@ -229,7 +229,7 @@
     (try
       (case [state verdict]
         (["WAITING" :unreadable] ["BLOCKED" :unreadable])
-        (set-trigger-to-error! scheduler trigger-key job-name error)
+        (set-trigger-to-error! scheduler trigger-key)
 
         ["ERROR" :unreadable]
         (log/errorf error "Leaving Quartz trigger %s in ERROR: its job data still cannot be read%s"

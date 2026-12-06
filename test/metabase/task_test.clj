@@ -812,6 +812,32 @@
         (finally
           (delete-test-rows!))))))
 
+(deftest startup-keeps-a-healthy-replacement-trigger-test
+  (with-jdbc-scheduler!
+    (try
+      (let [^Scheduler scheduler (#'task/scheduler)
+            job                  (jobs/build (jobs/of-type TestJob)
+                                             (jobs/with-identity (jobs/key "metabase.task-test.job"))
+                                             (jobs/store-durably))
+            trigger-name         "metabase.task-test.replaced"
+            trigger-key          (triggers/key trigger-name)
+            replacement          (trigger-with-job-data trigger-name {"n" 1})
+            check-trigger!       (mt/original-fn #'task.impl/check-trigger!)]
+        (.addJob scheduler job true)
+        (.scheduleJob scheduler (trigger-with-job-data trigger-name (refused-job-data)))
+        (mt/with-dynamic-fn-redefs [task.impl/check-trigger!
+                                    (fn [^Scheduler scheduler action]
+                                      (when (= trigger-key (:trigger-key action))
+                                        ;; Replace the trigger after startup has read its old job data.
+                                        (is (.unscheduleJob scheduler trigger-key))
+                                        (.scheduleJob scheduler replacement)
+                                        (is (= 1 (-> (.getTrigger scheduler trigger-key) .getJobDataMap (.get "n")))))
+                                      (check-trigger! scheduler action))]
+          (#'task.impl/check-triggers-at-startup! scheduler))
+        (is (= "WAITING" (trigger-state trigger-name))))
+      (finally
+        (delete-test-rows!)))))
+
 (deftest startup-cleanup-deletes-a-job-whose-job-data-no-node-can-read-test
   (doseq [[label stored-job-data]
           [["names an unlisted class this JVM has"
@@ -1030,12 +1056,13 @@
                                       ["errored-readable"  "queue"     "ERROR"   readable]
                                       ["errored-absent"    "queue"     "ERROR"   absent]]))
                                   mdb/set-quartz-trigger-error-state!
-                                  (fn [_sched-name trigger-name _group]
+                                  (fn [_sched-name trigger-name _group job-data-error]
                                     (swap! writes conj trigger-name)
                                     (case trigger-name
                                       "write-fails"     (throw (ex-info "lock timeout" {}))
-                                      "moved-meanwhile" 0
-                                      1))]
+                                      "moved-meanwhile" nil
+                                      {:job-name (str trigger-name ".job")
+                                       :error    (job-data-error refused)}))]
         (mt/with-log-messages-for-level [messages [metabase.task.impl :warn]]
           (#'task.impl/check-triggers-at-startup! (fake-scheduler resets))
           (is (=? {:writes  ["waiting-refused" "blocked-refused" "write-fails" "moved-meanwhile"]
