@@ -374,6 +374,29 @@ describe("CodemirrorEditor", () => {
     expect(await findCompletions()).toContain("SELECTkeyword");
   });
 
+  it("closes completions when editor loses focus", async () => {
+    setupDatabaseAutocompleteSuggestionsEndpoint({
+      databaseId: 1,
+      suggestions: [["SEATS", "ACCOUNTS :type/Integer"]],
+    });
+    setup({ engine: "h2" });
+
+    await waitForRequestsToSettle();
+    await userEvent.click(screen.getByRole("textbox"));
+    await userEvent.keyboard("se");
+    expect(
+      await screen.findByRole("listbox", { name: "Completions" }),
+    ).toBeInTheDocument();
+
+    await userEvent.click(document.body);
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("listbox", { name: "Completions" }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   it("lists a column once when several tables have it", async () => {
     setupDatabaseAutocompleteSuggestionsEndpoint({
       databaseId: 1,

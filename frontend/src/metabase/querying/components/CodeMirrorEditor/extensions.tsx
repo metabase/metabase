@@ -56,7 +56,6 @@ export function useExtensions({
     return [
       language({ engine }),
       autocompletion({
-        closeOnBlur: false,
         activateOnTyping: true,
         activateOnTypingDelay: 200,
         override: [
