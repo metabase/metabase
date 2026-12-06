@@ -255,13 +255,15 @@
         " rows."]])))
 
 (defn attached-results-text
-  "Returns hiccup structures to indicate truncated results are available as an attachment"
-  [render-type {:keys [include_csv include_xls]}]
+  "Returns hiccup structures saying that the results are available as an attachment, or why they were not attached."
+  [render-type {:keys [include_csv include_xls]} {:channel.render/keys [attachment-withheld?]}]
   (when (and (not= :inline render-type)
-             (or include_csv include_xls))
+             (or include_csv include_xls attachment-withheld?))
     [:div {:style (style/style {:color         style/color-gray-2
                                 :margin-bottom :16px})}
-     (trs "Results have been included as a file attachment")]))
+     (if attachment-withheld?
+       (trs "Results were not attached because the sender does not have permission to download them.")
+       (trs "Results have been included as a file attachment"))]))
 
 ;;; +----------------------------------------------------------------------------------------------------------------+
 ;;; |                                                     render                                                     |
@@ -317,6 +319,7 @@
    [:channel.render/include-description?       {:description "default: false", :optional true} :boolean]
    [:channel.render/disable-links?             {:description "default: false", :optional true} :boolean]
    [:channel.render/include-inline-parameters? {:description "default: false", :optional true} :boolean]
+   [:channel.render/attachment-withheld?       {:description "default: false, the sender may not download the results", :optional true} :boolean]
    [:channel.render/goal-values                {:description "resolves the card's dynamic goals", :optional true} [:maybe ::dynamic-goals/goal-values]]
    [:channel.render/padding-x                  {:description "default: 0, horizontal pixels around image", :optional true} [:maybe :int]]
    [:channel.render/padding-y                  {:description "default: 0, vertical pixels around image", :optional true} [:maybe :int]]
