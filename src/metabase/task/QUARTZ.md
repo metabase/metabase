@@ -190,7 +190,7 @@ This will catch any exceptions, log them, and then throw a special `JobExecution
 
 ## Additional Resources
 
-- [Quartz JavaDoc](http://www.quartz-scheduler.org/api/2.3.0/index.html)
+- [Quartz JavaDoc](https://javadoc.io/doc/org.quartz-scheduler/quartz/2.5.2/)
 - [Quartz Documentation](https://www.quartz-scheduler.org/documentation/)
 - [Metabase Task Namespace](src/metabase/task.clj)
 - [Quartzite Documentation](http://clojurequartz.info/) (Clojure wrapper for Quartz)
