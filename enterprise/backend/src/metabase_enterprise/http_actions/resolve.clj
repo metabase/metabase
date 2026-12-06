@@ -3,6 +3,8 @@
   can run here, and the secrets and env values it uses."
   (:require
    [clojure.string :as str]
+   [malli.core :as mc]
+   [malli.transform :as mtx]
    [metabase-enterprise.http-actions.definition :as definition]
    [metabase-enterprise.http-actions.parameter :as parameter]
    [metabase-enterprise.http-actions.providers :as providers]
@@ -179,6 +181,26 @@
   (check-draft draft)
   (let [{:keys [definition env-defaults]} (resolve-action draft)]
     {:http_action definition :env_defaults env-defaults}))
+
+(def ^:private undeclared-keys-remover
+  ;; only the maps that refuse a key they don't declare; Malli's strip-extra-keys transformer would also drop the
+  ;; entries of a `:map-of`, such as headers, whose value is wrong, which the check must still refuse
+  (mtx/transformer
+   {:decoders {:map {:compile (fn [schema _]
+                                (when (:closed (mc/properties schema))
+                                  (let [ks (set (mc/explicit-keys schema))]
+                                    {:enter #(cond-> % (map? %) (select-keys ks))})))}}}))
+
+(defenterprise without-unknown-keys
+  "`definition`, the value of the column `k` of an HTTP action, without the keys its schema doesn't declare, which an
+  import drops as it drops the keys any entity's spec doesn't read."
+  ;; whatever the token: an import stores an HTTP action without the feature too
+  :feature :none
+  [k definition]
+  (mc/decode ({:http_action          ::http-actions.schema/http-action
+               :http_action_provider ::http-actions.schema/http-action-provider} k)
+             definition
+             undeclared-keys-remover))
 
 (defenterprise action-parameters
   "The parameters of the HTTP `action`, computed from the definition it resolves to; none when it doesn't resolve."
