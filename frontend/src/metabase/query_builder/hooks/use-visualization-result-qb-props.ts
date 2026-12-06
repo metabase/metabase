@@ -7,7 +7,7 @@ import {
   getIsShowingRawTable,
   getRowIndexToPKMap,
   getUiControls,
-  getZoomedObjectId,
+  getZoomedObjectRowIndex,
 } from "../store/selectors";
 
 /**
@@ -23,18 +23,18 @@ export const useVisualizationResultQBProps = () => {
     (state) => getUiControls(state)?.scrollToLastColumn ?? false,
   );
   const rowIndexToPkMap = useSelector(getRowIndexToPKMap);
-  const zoomedObjectId = useSelector(getZoomedObjectId);
+  const zoomedRowIndex = useSelector(getZoomedObjectRowIndex);
 
   const onZoomRow = useCallback(
     (rowIndex: number) => {
       const objectId = rowIndexToPkMap?.[rowIndex] ?? rowIndex;
-      if (objectId === zoomedObjectId) {
+      if (rowIndex === zoomedRowIndex) {
         dispatch(resetRowZoom());
       } else {
-        dispatch(zoomInRow({ objectId }));
+        dispatch(zoomInRow({ objectId, rowIndex }));
       }
     },
-    [dispatch, rowIndexToPkMap, zoomedObjectId],
+    [dispatch, rowIndexToPkMap, zoomedRowIndex],
   );
 
   const getExtraDataForClick = useCallback(() => ({ zoomInRow }), []);

@@ -7,9 +7,9 @@ import { getPKColumnIndex } from "../store/selectors";
 import { updateUrl } from "./url";
 
 export const zoomInRow =
-  ({ objectId }: { objectId: ObjectId }) =>
+  ({ objectId, rowIndex }: { objectId: ObjectId; rowIndex?: number }) =>
   (dispatch: Dispatch, getState: GetState) => {
-    dispatch({ type: ZOOM_IN_ROW, payload: { objectId } });
+    dispatch({ type: ZOOM_IN_ROW, payload: { objectId, rowIndex } });
 
     // don't show object id in url if it is a row index
     const hasPK = getPKColumnIndex(getState()) !== -1;

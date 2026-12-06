@@ -414,6 +414,17 @@ const zoomedRowObjectId = createReducer<number | string | null>(
   },
 );
 
+const zoomedRowIndex = createReducer<number | null>(null, (builder) => {
+  builder
+    .addCase<string, { type: string; payload: { rowIndex?: number } }>(
+      ZOOM_IN_ROW,
+      (_state, action) => action.payload.rowIndex ?? null,
+    )
+    .addCase(INITIALIZE_QB, () => null)
+    .addCase(RESET_ROW_ZOOM, () => null)
+    .addCase(RESET_QB, () => null);
+});
+
 // a copy of the card being worked on at its last known saved state. if the card is NEW then this should be null.
 // NOTE: we use JSON serialization/deserialization to ensure a deep clone of the object which is required
 //       because we can't have any links between the active card being modified and the "originalCard" for testing dirtiness
@@ -771,6 +782,7 @@ export const queryBuilderReducer: Reducer<QueryBuilderState> = combineReducers({
   loadingControls,
   queryStatus,
   zoomedRowObjectId,
+  zoomedRowIndex,
   originalCard,
   tableForeignKeyReferences,
   lastRunCard,

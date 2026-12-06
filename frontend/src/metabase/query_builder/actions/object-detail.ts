@@ -34,6 +34,7 @@ import {
   getNextRowPKValue,
   getPreviousRowPKValue,
   getTableForeignKeys,
+  getZoomedObjectRowIndex,
 } from "../store/selectors";
 
 import { setCardAndRun } from "./core/core";
@@ -212,20 +213,22 @@ export const loadObjectDetailFKReferences = createThunkAction(
 
 export const viewNextObjectDetail = () => {
   return (dispatch: Dispatch, getState: GetState) => {
-    if (getCanZoomNextRow(getState())) {
+    const rowIndex = getZoomedObjectRowIndex(getState());
+    if (getCanZoomNextRow(getState()) && rowIndex != null) {
       // TODO(romeovs): remove this cast once we have a proper type for ObjectId
       const objectId = getNextRowPKValue(getState()) as ObjectId;
-      dispatch(zoomInRow({ objectId }));
+      dispatch(zoomInRow({ objectId, rowIndex: rowIndex + 1 }));
     }
   };
 };
 
 export const viewPreviousObjectDetail = () => {
   return (dispatch: Dispatch, getState: GetState) => {
-    if (getCanZoomPreviousRow(getState())) {
+    const rowIndex = getZoomedObjectRowIndex(getState());
+    if (getCanZoomPreviousRow(getState()) && rowIndex != null) {
       // TODO(romeovs): remove this cast once we have a proper type for ObjectId
       const objectId = getPreviousRowPKValue(getState()) as ObjectId;
-      dispatch(zoomInRow({ objectId }));
+      dispatch(zoomInRow({ objectId, rowIndex: rowIndex - 1 }));
     }
   };
 };
