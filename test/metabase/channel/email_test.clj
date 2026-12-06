@@ -40,13 +40,42 @@
   []
   (reset! inbox {}))
 
+(defn- attachment-file
+  "The file of `content` when it is a file that a send wrote to its attachment directory."
+  ^File [content]
+  (when (and (instance? java.net.URL content)
+             (= "file" (.getProtocol ^java.net.URL content)))
+    (let [file (io/file content)]
+      (when (some-> file .getParentFile .getName (str/starts-with? "metabase_attachments_"))
+        file))))
+
+(defn keep-attachment-files
+  "Return `email`, a channel message or a postal email, with each file in the attachment directory of a send replaced
+  by a copy that outlives the send."
+  [email]
+  (letfn [(keep-part [part]
+            (if-let [file (attachment-file (:content part))]
+              (let [copy (doto (File/createTempFile "kept_attachment_" (str "_" (.getName file)))
+                           .deleteOnExit)]
+                (io/copy file copy)
+                (assoc part :content (io/as-url copy)))
+              part))
+          (keep-parts [parts]
+            (if (sequential? parts)
+              (mapv #(cond-> % (map? %) keep-part) parts)
+              parts))]
+    (-> email
+        (m/update-existing :message keep-parts)
+        (m/update-existing :body keep-parts))))
+
 (defn fake-inbox-email-fn
   "A function that can be used in place of `send-email!`.
    Put all messages into `inbox` instead of actually sending them."
   [_ email]
-  (doseq [recipient (concat (:to email) (:bcc email))]
-    ;; Read inside the swap, so a retry after another thread's write adds to the fresh list.
-    (swap! inbox update recipient (fnil conj []) email)))
+  (let [email (keep-attachment-files email)]
+    (doseq [recipient (concat (:to email) (:bcc email))]
+      ;; Read inside the swap, so a retry after another thread's write adds to the fresh list.
+      (swap! inbox update recipient (fnil conj []) email))))
 
 (defn do-with-expected-messages
   "Invokes `thunk`, blocking until `n` messages are found in the inbox."
