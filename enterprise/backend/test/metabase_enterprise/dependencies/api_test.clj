@@ -11,12 +11,14 @@
    [metabase-enterprise.dependencies.models.analysis-finding :as models.analysis-finding]
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
    [metabase-enterprise.dependencies.test-util :as deps.test]
+   [metabase-enterprise.workspaces.test-util :as workspaces.tu]
    [metabase.actions.models :as action]
    [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :as collections.tu :refer [personal-collection-id]]
    [metabase.config.core :as config]
    [metabase.core.core :as mbc]
+   [metabase.driver :as driver]
    [metabase.events.core :as events]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
@@ -27,6 +29,8 @@
    [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.util :as tu]
+   [metabase.transforms-base.interface :as transforms-base.i]
+   [metabase.transforms.execute :as transforms.execute]
    [metabase.users.models.user :as user]
    [metabase.util :as u]
    [toucan2.core :as t2]))
@@ -506,6 +510,60 @@
                                                      (= (:id %) transform-id))
                                                (:nodes response))]
               (is (= 1 (get-in transform-node [:dependents_count :table]))))))))))
+
+(defn- run-transform-without-write!
+  "Run the Transform with `transform-id` manually, with a warehouse write that does nothing."
+  [transform-id]
+  (with-redefs [driver/schema-exists?           (constantly true)
+                transforms-base.i/execute-base! (constantly {:status :succeeded})]
+    (transforms.execute/execute! (t2/select-one :model/Transform :id transform-id) {:run-method :manual})))
+
+(defn- output-table
+  "The Table that the last run of the Transform with `transform-id` wrote, with the transform its details show."
+  [transform-id]
+  (-> (t2/select-one :model/Table :id (t2/select-one-fn :target_table_id :model/Transform :id transform-id))
+      (t2/hydrate :transform)))
+
+(defn- graph-transform-ids
+  "The ids of the transforms in the dependency graph of the Table with `table-id`."
+  [table-id]
+  (into #{}
+        (comp (filter (comp #{"transform"} :type)) (map :id))
+        (:nodes (mt/user-http-request :crowberto :get 200 "ee/dependencies/graph" :id table-id :type "table"))))
+
+(deftest ^:synchronized graph-shows-transform-of-table-written-in-workspace-test
+  (testing "a run in a workspace makes the canonical Table it syncs depend on the transform, as the Table's details show"
+    (mt/test-driver :h2
+      (mt/with-premium-features #{:workspaces :transforms-basic :hosting :dependencies}
+        (workspaces.tu/with-workspace-db! (mt/id) "ws_dependency_graph"
+          (fn []
+            (mt/with-model-cleanup [:model/Table :model/Dependency :model/DependencyStatus]
+              (mt/with-temp [:model/Transform {transform-id :id}
+                             {:source {:type :query :query (lib/native-query (mt/metadata-provider) "SELECT 1 AS X")}
+                              :target {:type "table" :schema "PUBLIC" :name "WS_DEPENDENCY_GRAPH"}}]
+                (run-transform-without-write! transform-id)
+                (deps.test/synchronously-run-dependency-job!)
+                (is (=? [{:to_schema "ws_dependency_graph"}]
+                        (t2/select [:model/TableRemapping :to_schema] :database_id (mt/id))))
+                (let [table (output-table transform-id)]
+                  (is (=? {:schema "PUBLIC" :name "WS_DEPENDENCY_GRAPH" :transform {:id transform-id}} table))
+                  (is (= #{transform-id} (graph-transform-ids (:id table)))))))))))))
+
+(deftest ^:synchronized graph-shows-transform-of-table-without-target-schema-test
+  (testing "a target without a schema, whose run finds its table in the default schema, keeps that Table depending on
+            the transform once the job computes the transform's dependencies, as the Table's details show"
+    (mt/test-driver :h2
+      (mt/with-premium-features #{:transforms-basic :hosting :dependencies}
+        (mt/with-model-cleanup [:model/Table :model/Dependency :model/DependencyStatus]
+          (mt/with-temp [:model/Transform {transform-id :id}
+                         {:source {:type :query :query (lib/native-query (mt/metadata-provider) "SELECT 1 AS X")}
+                          :target {:type "table" :name "SCHEMALESS_DEPENDENCY_GRAPH"}}]
+            (with-redefs [driver/table-exists? (constantly true)]
+              (run-transform-without-write! transform-id))
+            (deps.test/synchronously-run-dependency-job!)
+            (let [table (output-table transform-id)]
+              (is (=? {:schema "PUBLIC" :name "SCHEMALESS_DEPENDENCY_GRAPH" :transform {:id transform-id}} table))
+              (is (= #{transform-id} (graph-transform-ids (:id table)))))))))))
 
 (deftest ^:synchronized dependents-broken-parameter-test
   (testing "GET /api/ee/dependencies/graph/dependents?broken=true - only returns entities that are broken"
