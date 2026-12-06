@@ -80,6 +80,12 @@ See our [guide to SSH tunneling](../ssh-tunnel.md).
 
 You can append options to the connection string that Metabase uses to connect to your database.
 
+Metabase refuses some options that it considers unsafe, like options that make the driver load a Java class or write files on the Metabase server. Metabase refuses the options if they contain any of these words, in an option's name or its value. The match ignores letter case and the characters `_`, `.`, `-`, and `+`, so `socketFactory` also matches `socketFactoryClass` and `socket_factory`:
+
+`socketFactory`, `sslfactory`, `hostnameverifier`, `sslpasswordcallback`, `xmlFactoryFactory`, `loggerFile`, `queryInterceptors`, `dnsResolver`, `authenticationPluginClassName`, `connectExecutor`, `datatype`, `AuthProfile`, `IniFile`, `Profile`, `plugin_name`, `LogPath`
+
+Metabase won't save a connection with one of these options, and shows an error like `Potentially dangerous keys in additional options`. If a saved connection already has one of these options, Metabase can't connect to the database. To fix the connection, remove the option from this field and save.
+
 ### Re-run queries for simple explorations
 
 Turn this option **OFF** if people want to click **Run** (the play button) before applying any [Summarize](../../questions/query-builder/summarizing-and-grouping.md) or filter selections.
