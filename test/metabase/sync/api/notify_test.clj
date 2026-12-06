@@ -102,7 +102,7 @@
             (is (not (realized? full-sync?)))
             (is @smaller-sync))))
       (testing "errors on unrecognized scan options"
-        (is (= {:scan "nullable enum of full, schema"}
+        (is (= {:scan "enum of full, schema"}
                (:errors (post {:scan :unrecognized} 400))))))))
 
 (deftest synchronous-flag-test

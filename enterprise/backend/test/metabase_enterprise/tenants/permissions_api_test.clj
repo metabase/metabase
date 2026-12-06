@@ -20,7 +20,7 @@
               (is (true? (:is_tenant_group group))))))))
     (testing "validates is_tenant_group parameter type"
       (testing "rejects invalid type"
-        (is (= {:errors {:is_tenant_group "nullable boolean"}
+        (is (= {:errors {:is_tenant_group "boolean"}
                 :specific-errors {:is_tenant_group '("should be a boolean, received: \"invalid\"")}}
                (mt/user-http-request :crowberto :post 400 "permissions/group" {:name "Invalid Group" :is_tenant_group "invalid"})))))))
 

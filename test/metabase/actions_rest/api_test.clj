@@ -530,7 +530,7 @@
               _              (mt/user-http-request :crowberto :post 200 "action" initial-action)]
           (testing "Validate POST"
             (testing "Required fields"
-              (is (=? {:errors {:name "string"},
+              (is (=? {:errors {:name "Schema for the REST API body that creates an Action, without the columns the server populates."},
                        :specific-errors {:name ["missing required key, received: nil"]}}
                       (mt/user-http-request :crowberto :post 400 "action" {:type "query"})))
               (is (= "An implicit action needs a table."

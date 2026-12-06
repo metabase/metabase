@@ -300,7 +300,20 @@
 (deftest api-rejects-handlebars-resource-templates-test
   (let [;; the request schema only admits the handlebars-text template type, so the API rejects a
         ;; handlebars-resource one before the endpoint gets a chance to look at it
-        rejected          {:errors {:handlers {:template {:details {:type "enum of :email/handlebars-text, email/handlebars-text"}}}}}
+        rejected          {:errors
+                           {:handlers
+                            {:template
+                             {:details
+                              {:type
+                               "Email template details as the API accepts them. Only an inline Handlebars template is allowed; a resource template is
+  for internal use."}}}},
+                           :specific-errors
+                           {:handlers
+                            [{:template
+                              {:details
+                               {:type
+                                ["should be either :email/handlebars-text or \"email/handlebars-text\", received: \"email/handlebars-resource\""],
+                                :body ["missing required key, received: nil"]}}}]}}
         resource-template {:name         "test"
                            :channel_type "channel/email"
                            :details      {:type    "email/handlebars-resource"
