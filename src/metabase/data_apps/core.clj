@@ -91,11 +91,20 @@
   nil)
 
 (defenterprise http-action-grant
-  "The grant, options of [[metabase.actions.core/execute-action!]], under which a data app's `request` runs the HTTP
-  `action`. Throws a 403 `not-allowed` without the data-apps feature."
+  "The grant, options of [[metabase.actions.core/execute-action!]], under which a data app's `request`, which names the
+  HTTP `action` by `action-id`, its id or entity id, runs it. Throws a 403 `not-allowed` without the data-apps feature."
   metabase-enterprise.data-apps.checks
-  [_request _action]
+  [_request _action _action-id]
   (throw (ex-info (tru "This action can''t be run here.") {:status-code 403 :error-code "not-allowed"})))
+
+(defenterprise-schema check-listed-action-live :- :nil
+  "Throws a 404 `action-missing` when `request`'s `data-app` lists the action with entity id `action-id` but no live
+  HTTP action has it, or previews it but no action has it. Does nothing without the data-apps feature."
+  metabase-enterprise.data-apps.checks
+  [_request   :- :map
+   _data-app  :- ::data-apps.schema/data-app-info
+   _action-id :- [:or ::lib.schema.id/action :string]]
+  nil)
 
 (defenterprise-schema check-adhoc-action :- :nil
   "Throws a 400 unless `data-app` may run the ad-hoc `action`; does nothing without the data-apps feature."

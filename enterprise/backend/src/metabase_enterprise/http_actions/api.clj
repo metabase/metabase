@@ -40,13 +40,13 @@
      :body    (merge {:message (ex-message e)} (api-error/response-data data))}))
 
 (defenterprise execute-http-action!
-  "Run the HTTP `action` with `parameters` under the grant a data app's `request` gives, in place of the read check,
-  which only admins pass. The grant is checked before the archived 404. A call over [[limits/check-call!]] gets a 429
-  with a `Retry-After` header."
+  "Run the HTTP `action`, which `request` names by `action-id` (its id or entity id), with `parameters` under the grant
+  a data app's `request` gives, in place of the read check, which only admins pass. The grant is checked before the
+  archived 404. A call over [[limits/check-call!]] gets a 429 with a `Retry-After` header."
   :feature :data-apps
-  [request action parameters]
-  (let [grant             (data-apps/http-action-grant request action)
-        _                 (api/check-404 (not (:archived action)))
+  [request action action-id parameters]
+  (let [grant             (data-apps/http-action-grant request action action-id)
+        _                (api/check-404 (not (:archived action)))
         client-request-id (get-in request [:headers "x-metabase-request-id"])]
     (try
       (limits/check-call!)

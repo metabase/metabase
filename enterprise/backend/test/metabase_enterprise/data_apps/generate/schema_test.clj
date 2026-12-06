@@ -2,7 +2,8 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
-   [metabase-enterprise.data-apps.generate.schema :as generate.schema]))
+   [metabase-enterprise.data-apps.generate.schema :as generate.schema]
+   [metabase-enterprise.data-apps.generate.schema.http-action :as schemas.http-action]))
 
 (defn- table
   [id table-key field-keys]
@@ -69,7 +70,7 @@
     (testing "an app importing `schema` reads its tables and metrics under the same keys as before"
       (is (str/includes? ts (str "\n} as const;\n\n"
                                  "export const schema = {\n"
-                                 "  schemaVersion: 3,\n"
+                                 "  schemaVersion: 4,\n"
                                  "  generatedAt: \"2026-11-03T00:00:00Z\",\n"
                                  "  metabase: {\n"
                                  "    instanceUrl: \"http://localhost:3000\"\n"
@@ -80,7 +81,8 @@
                                  "  },\n"
                                  "  metrics: {\n"
                                  "    revenue\n"
-                                 "  }\n"
+                                 "  },\n"
+                                 "  httpActions: { }\n"
                                  "} as const;\n"))))
     (testing "tables are declared before the metrics that read them"
       (is (< (str/index-of ts "export const orders")
@@ -148,3 +150,100 @@
                                                           (table 2 "2024" ["total"])]}
                                                 {:tables [(table 2 "2024" ["total"])]})]
         (is (= before after))))))
+
+(defn- http-action
+  "An HTTP action named `action-name` with the `http_action` definition `definition`."
+  ([id action-name]
+   (http-action id action-name {:request {:method "GET" :url "https://example.com"}}))
+  ([id action-name definition]
+   {:id          id
+    :entity_id   (format "httpAction%011d" id)
+    :name        action-name
+    :type        :http_action
+    :http_action definition}))
+
+(defn- ts-of
+  "The TypeScript of a schema of no tables or metrics and the HTTP actions `actions`."
+  [& actions]
+  (typescript {:tables [] :metrics [] :http-actions (map schemas.http-action/http-action-schema actions)}))
+
+(deftest ts-types-test
+  (let [action (http-action 12 "everyType"
+                            {:parameters [{:slug "title" :type "string" :max_length 120}
+                                          {:slug "deal_id" :type "integer" :required true :min 1}
+                                          {:slug "discount_pct" :type "number" :max 50}
+                                          {:slug "urgent" :type "boolean" :default false}
+                                          {:slug "due_on" :type "date"}
+                                          {:slug "due_at" :type "datetime"}
+                                          {:slug "priority" :type "enum" :required true :values ["low" "normal" "high"]}
+                                          {:slug "source" :type "string" :hidden true :default "metabase"}]
+                             :secrets    ["crm_token"]
+                             :request    {:method  "POST"
+                                          :url     "https://crm.example.com/deals/{{params.deal_id}}"
+                                          :headers {:Authorization "Bearer {{secrets.crm_token}}"}}
+                             :response   {:error_message "error.message"
+                                          :result        {:request_id {:path "id" :type "string"}
+                                                          :count      "integer"
+                                                          :ratio      "number"
+                                                          :approved   "boolean"
+                                                          :payload    {:path "data" :type "json"}
+                                                          :status     {:type "enum" :values ["approved" "pending"]}}}})
+        schema (schemas.http-action/http-action-schema action)]
+    (testing (str "each parameter and result field has the type of its value: integers and numbers are numbers, dates "
+                  "are ISO strings, an enum keeps its values and `json` is unknown; a required parameter is the only one "
+                  "marked required, and a hidden one, which the caller can't set, isn't there")
+      (is (= {:parameters [["title"        {:type "string"   :jsType "string"}]
+                           ["deal_id"      {:type "integer"  :jsType "number" :required true}]
+                           ["discount_pct" {:type "number"   :jsType "number"}]
+                           ["urgent"       {:type "boolean"  :jsType "boolean"}]
+                           ["due_on"       {:type "date"     :jsType "string"}]
+                           ["due_at"       {:type "datetime" :jsType "string"}]
+                           ["priority"     {:type "enum"     :jsType "string" :required true
+                                            :values ["low" "normal" "high"]}]]
+              :result     [["request_id" {:type "string"  :jsType "string"}]
+                           ["count"      {:type "integer" :jsType "number"}]
+                           ["ratio"      {:type "number"  :jsType "number"}]
+                           ["approved"   {:type "boolean" :jsType "boolean"}]
+                           ["payload"    {:type "json"    :jsType "unknown"}]
+                           ["status"     {:type "enum"    :jsType "string" :values ["approved" "pending"]}]]}
+             (update-vals (select-keys schema [:parameters :result]) vec))))
+    (let [ts (ts-of action)]
+      (testing "the TypeScript of the action is a constant of that schema"
+        (is (str/includes? ts (str "export const everyType = {\n"
+                                   "  type: \"http-action\",\n"
+                                   "  entityId: \"httpAction00000000012\",\n"
+                                   "  name: \"everyType\",\n"
+                                   "  parameters: {\n")))
+        (is (str/includes? ts (str "    priority: {\n"
+                                   "      type: \"enum\",\n"
+                                   "      jsType: \"string\",\n"
+                                   "      required: true,\n"
+                                   "      values: [ \"low\", \"normal\", \"high\" ]\n"
+                                   "    }\n"
+                                   "  },\n"
+                                   "  result: {\n"
+                                   "    request_id: {\n"
+                                   "      type: \"string\",\n"
+                                   "      jsType: \"string\"\n"
+                                   "    },\n"))))
+      (testing "`schema` holds the action under `httpActions`, after the tables and metrics"
+        (is (str/includes? ts "  metrics: { },\n  httpActions: {\n    everyType\n  }\n} as const;\n"))))))
+
+(deftest http-action-export-names-test
+  (let [ts (typescript {:tables       [(table 1 "orders" ["total"])]
+                        :metrics      []
+                        :http-actions (map schemas.http-action/http-action-schema
+                                           [(http-action 2 "requestDiscount")
+                                            (http-action 3 "orders")
+                                            (http-action 4 "delete")
+                                            (http-action 5 "schema")])})]
+    (testing "an action is exported under its name, which is its key under `httpActions`"
+      (is (str/includes? ts "\nexport const requestDiscount = {\n"))
+      (is (str/includes? ts "\n    requestDiscount,\n")))
+    (doseq [[action-name export-name] [["orders" "httpActionOrders_3"]
+                                       ["delete" "httpActionDelete_4"]
+                                       ["schema" "httpActionSchema_5"]]]
+      (testing (str "an action named " action-name ", which a table, JavaScript or the module already declares, is "
+                    "exported under another name and keeps its key")
+        (is (str/includes? ts (str "\nexport const " export-name " = {\n")))
+        (is (re-find (re-pattern (str "\n    " action-name ": " export-name "[,\n]")) ts))))))

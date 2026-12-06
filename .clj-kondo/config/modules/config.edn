@@ -4292,7 +4292,8 @@
            system
            util
            util.graph
-           enterprise/dependencies}
+           enterprise/dependencies
+           enterprise/http-actions}
    :model-imports #{:model/Action
                     :model/Card
                     :model/Collection
@@ -4306,7 +4307,7 @@
                     :model/Table
                     :model/TableUserSettings
                     :model/User}
-   :model-exports #{:model/DataApp}}
+   :model-exports #{:model/DataApp :model/DataAppAllowedAction}}
 
   enterprise/data-studio
   {:team "Data Apps"
@@ -4461,6 +4462,7 @@
                     :model/Collection
                     :model/Dashboard
                     :model/DataApp
+                    :model/DataAppAllowedAction
                     :model/Database
                     :model/Dimension
                     :model/Document
@@ -4520,7 +4522,7 @@
   enterprise/http-actions
   {:team       "Data Apps"
    :codeowners true
-   :api #{metabase-enterprise.http-actions.api metabase-enterprise.http-actions.init}
+   :api #{metabase-enterprise.http-actions.api metabase-enterprise.http-actions.core metabase-enterprise.http-actions.init}
    :uses #{actions
            analytics
            api

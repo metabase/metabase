@@ -1,0 +1,101 @@
+## HTTP actions: the HTTP actions each data app may call, by entity id. There is no foreign key to action, so a
+## reference outlives its action: deleting an action never edits an app, and an import keeps ids the instance lacks.
+
+databaseChangeLog:
+  - changeSet:
+      id: r5v8dp
+      author: Timofei
+      comment: Add data_app_allowed_action
+      changes:
+        - createTable:
+            tableName: data_app_allowed_action
+            remarks: An HTTP action a data app may call, by entity id
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  autoIncrement: true
+                  remarks: Unique ID
+                  constraints:
+                    primaryKey: true
+                    primaryKeyName: pk_data_app_allowed_action
+                    nullable: false
+              - column:
+                  name: data_app_id
+                  type: int
+                  remarks: The data app
+                  constraints:
+                    nullable: false
+              - column:
+                  name: action_entity_id
+                  type: ${entity_id.type}
+                  remarks: The entity id of the action; no foreign key, as the action can be missing on this instance
+                  constraints:
+                    nullable: false
+              - column:
+                  name: worktree_id
+                  type: int
+                  defaultValueNumeric: 1
+                  remarks: The remote sync worktree of the row, 1 being the main app
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: p2ramr
+      author: Timofei
+      comment: A data app allows each action once
+      changes:
+        - addUniqueConstraint:
+            tableName: data_app_allowed_action
+            columnNames: data_app_id, action_entity_id, worktree_id
+            constraintName: uq_data_app_allowed_action_app_action
+
+  - changeSet:
+      id: n4mect
+      author: Timofei
+      comment: Add FK constraint on data_app_allowed_action.data_app_id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: data_app_allowed_action
+            baseColumnNames: data_app_id
+            referencedTableName: data_app
+            referencedColumnNames: id
+            constraintName: fk_data_app_allowed_action_data_app_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: 9kaj8a
+      author: Timofei
+      comment: Index data_app_allowed_action by action, for the apps that allow an action
+      changes:
+        - createIndex:
+            tableName: data_app_allowed_action
+            indexName: idx_data_app_allowed_action_action_entity_id
+            columns:
+              - column:
+                  name: action_entity_id
+
+  - changeSet:
+      id: qmestf
+      author: Timofei
+      comment: Index the rows of each worktree in data_app_allowed_action, which deleting a worktree deletes
+      changes:
+        - createIndex:
+            tableName: data_app_allowed_action
+            indexName: idx_data_app_allowed_action_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: 464boq
+      author: Timofei
+      comment: Delete the data_app_allowed_action rows of a worktree with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: data_app_allowed_action
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_data_app_allowed_action_worktree_id
+            onDelete: CASCADE

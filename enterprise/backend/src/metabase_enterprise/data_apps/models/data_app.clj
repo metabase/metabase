@@ -1,8 +1,11 @@
 (ns metabase-enterprise.data-apps.models.data-app
   (:require
+   [clojure.string :as str]
    [metabase-enterprise.data-apps.config :as data-app.config]
    [metabase-enterprise.data-apps.db :as data-apps.db]
    [metabase-enterprise.data-apps.dependencies :as data-apps.dependencies]
+   [metabase-enterprise.data-apps.models.data-app-allowed-action :as data-app-allowed-action]
+   [metabase.actions.core :as actions]
    [metabase.api.common :as api]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as app-db]
@@ -96,6 +99,26 @@
   (cond-> app
     (contains? app :allowed_hosts) (update :allowed_hosts #(or % []))))
 
+(defn- hydrate-action-entity-ids
+  "`apps`, each with the `:action_entity_id`s, in byte order, of the rows of `read-rows` that hold its id as
+  `:data_app_id`, under `k`; `read-rows` is called once with the ids of all of them."
+  [k apps read-rows]
+  (let [app-id->rows (group-by :data_app_id (read-rows (into [] (keep :id) apps)))]
+    (for [app apps]
+      (when app
+        (assoc app k (vec (sort (map :action_entity_id (app-id->rows (:id app))))))))))
+
+(methodical/defmethod t2/batched-hydrate [:model/DataApp :allowed_actions]
+  "The entity ids of the HTTP actions each of `apps` may call, in byte order as the export writes them, read once for
+  all of them."
+  [_model k apps]
+  (hydrate-action-entity-ids k apps data-apps.db/allowed-actions-by-data-app-ids))
+
+(methodical/defmethod t2/batched-hydrate [:model/DataApp :missing_actions]
+  "The entity ids, in byte order, each of `apps` lists that name no live HTTP action, read once for all of them."
+  [_model k apps]
+  (hydrate-action-entity-ids k apps data-apps.db/missing-allowed-actions))
+
 (methodical/defmethod t2/batched-hydrate [:model/DataApp :can_read]
   "Whether the current user can read each of `apps`, the apps a non-superuser reads loaded once."
   [_model k apps]
@@ -124,9 +147,17 @@
   (boolean (and api/*is-superuser?*
                 (every? #{:enabled} (keys changes)))))
 
+(defn- allowed-actions-change-writable?
+  "Whether the current user can apply `changes` that set the HTTP actions `app` may call, with `enabled` or without it,
+  which needs write access since the list is synced, so a read-only instance refuses them."
+  [app changes]
+  (boolean (and (mi/can-write? app)
+                (every? #{:enabled :allowed_actions} (keys changes)))))
+
 (defmethod mi/can-update? :model/DataApp
-  [_app changes]
-  (enabled-change-writable? changes))
+  [app changes]
+  (or (enabled-change-writable? changes)
+      (allowed-actions-change-writable? app changes)))
 
 (methodical/defmethod mi/to-json :model/DataApp
   "Never include the raw bundle bytes in JSON."
@@ -315,15 +346,59 @@
    (update-data-apps! updates nil))
   ([updates :- [:sequential ::data-apps.schema/data-app.update]
     opts    :- :metabase.events.schema/write-opts]
-   (app-db/update-batched! :model/DataApp updates
-                           {:before-update (fn [updates id->stored]
-                                             (check-data-app-updates updates id->stored)
-                                             (cond-> updates
-                                               (= :import (:writer opts)) (without-held-bundles id->stored)))
-                            :reread?       true
-                            :after-update  (fn [updates id->stored id->updated]
-                                             (events/publish-event! :event/data-app-update
-                                                                    (events/update-event id->stored updates {:objects id->updated})))})))
+   ;; An import changes the allowed actions as children and then updates the app with its id alone, which update-event
+   ;; leaves out. A row whose bundle the app already holds also ends up with its id alone, but changed nothing.
+   (let [children-changed (when (= :import (:writer opts))
+                            (into [] (comp (filter #(= [:id] (keys %))) (map :id)) updates))]
+     (app-db/update-batched! :model/DataApp updates
+                             {:before-update (fn [updates id->stored]
+                                               (check-data-app-updates updates id->stored)
+                                               (cond-> updates
+                                                 (= :import (:writer opts)) (without-held-bundles id->stored)))
+                              :reread?       true
+                              :after-update  (fn [updates id->stored id->updated]
+                                               (events/publish-event! :event/data-app-update
+                                                                      (events/update-and-touch-event
+                                                                       id->stored updates children-changed
+                                                                       (assoc opts :objects id->updated))))}))))
+
+(defn- check-allowed-actions
+  "Throw a 400 unless each of `entity-ids`, those an app's list of allowed actions gains, satisfies these rules:
+
+  - it names an HTTP action of the current worktree that isn't archived"
+  [entity-ids]
+  (when (seq entity-ids)
+    (let [live    (into #{} (map :entity_id) (actions/unarchived-http-actions entity-ids))
+          refused (remove live entity-ids)]
+      (when (seq refused)
+        (throw (ex-info (tru "These entity ids name no HTTP action that isn''t archived: {0}" (str/join ", " refused))
+                        {:status-code 400}))))))
+
+(mu/defn set-allowed-actions! :- :nil
+  "Make `entity-ids` the HTTP actions the DataApp with `app-id`, of the current worktree, may call, in one transaction,
+  publishing the app's update event when the list changes. Ids it gains pass [[check-allowed-actions]]; those it holds
+  stay, as an import, which writes the children itself, keeps ids that name no action."
+  ([app-id     :- ms/PositiveInt
+    entity-ids :- ::data-apps.schema/allowed-actions]
+   (set-allowed-actions! app-id entity-ids nil))
+  ([app-id     :- ms/PositiveInt
+    entity-ids :- ::data-apps.schema/allowed-actions
+    opts       :- :metabase.events.schema/write-opts]
+   (t2/with-transaction [_conn]
+     (let [app     (api/check-404 (data-apps.db/data-app app-id))
+           rows    (data-apps.db/allowed-actions-by-data-app-ids [app-id])
+           held    (into #{} (map :action_entity_id) rows)
+           added   (into [] (remove held) entity-ids)
+           removed (into [] (comp (remove (comp (set entity-ids) :action_entity_id)) (map :id)) rows)]
+       (check-allowed-actions added)
+       (when (seq removed)
+         (data-app-allowed-action/delete-data-app-allowed-actions! removed))
+       (when (seq added)
+         (data-app-allowed-action/create-data-app-allowed-actions!
+          (mapv #(hash-map :data_app_id app-id :action_entity_id %) added)))
+       (when (or (seq added) (seq removed))
+         (events/publish-event! :event/data-app-update (events/touch-event [app] opts)))))
+   nil))
 
 (defn- delete-resource-collections!
   "Delete the resource collections of `apps`, with the grants on them; the hooks of a collection delete what it holds."
@@ -345,10 +420,14 @@
 (defmethod app-db-copy/spec :model/DataApp [_model]
   {:skip? true})
 
-(defn- default-versions
-  "The load `items` of data apps, each with version 1 when its file declares none."
+(defn- with-file-defaults
+  "The load `items` of data apps, with version 1 and allowed hosts `[]` when the file names none, as a read of an app
+  gives them, so that the import of an unchanged file updates nothing."
   [items]
-  (mapv #(update-in % [:row :version] (fnil identity 1)) items))
+  (mapv #(-> %
+             (update-in [:row :version] (fnil identity 1))
+             (update-in [:row :allowed_hosts] (fnil identity [])))
+        items))
 
 (defmethod serialization/spec :model/DataApp [_]
   {:schema              ::data-apps.schema/external-data-app
@@ -361,7 +440,10 @@
                          :bundle                 {:as     :serdes/resources
                                                   :export export-bundles
                                                   :import import-bundles}}
-   :before-load         default-versions
+   :children            {:allowed_actions {:model       :model/DataAppAllowedAction
+                                           :value       :action_entity_id
+                                           :omit-empty? true}}
+   :before-load         with-file-defaults
    :insert!             create-data-apps!
    :update!             #(do (update-data-apps! % {:writer :import}) %)
    :delete!             delete-data-apps!
@@ -392,4 +474,6 @@
    :hydrate      data-apps.dependencies/hydrate
    :dependencies data-apps.dependencies/dependencies
 
-   :dependency-columns #{:resource_collection_id}})
+   :dependency-columns   #{:resource_collection_id}
+   ;; The allowed actions are written as children of the app and publish nothing themselves.
+   :written-with-parts?  true})

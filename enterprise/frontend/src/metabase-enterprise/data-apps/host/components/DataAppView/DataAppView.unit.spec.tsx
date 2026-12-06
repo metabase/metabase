@@ -539,11 +539,6 @@ describe("DataAppView", () => {
         Reflect.deleteProperty(globalThis, "MessagePort");
       });
 
-      afterEach(() => {
-        fetchMock.removeRoutes();
-        fetchMock.clearHistory();
-      });
-
       it("loads the new app and stamps its slug, so the iframe's code and the identifier stay in step", async () => {
         fetchMock.get("path:/api/health", { status: 200, body: "ok" });
         const { router } = setup({

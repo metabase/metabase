@@ -9,6 +9,7 @@
    [metabase-enterprise.data-apps.generate.schema.table :as schemas.table]
    [metabase-enterprise.data-apps.group-access :as group-access]
    [metabase-enterprise.data-apps.test-util :as data-apps.tu]
+   [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase.events.test-util :as events.tu]
    [metabase.lib-metric.dimension.jvm :as lib-metric.dimension.jvm]
    [metabase.lib.core :as lib]
@@ -19,6 +20,7 @@
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.http-client :as client]
+   [metabase.util :as u]
    [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
@@ -396,7 +398,8 @@
                                          (library-scope [_] {:data-collection-ids #{} :metric-collection-ids #{}})
                                          (metrics [_ _ _] [])
                                          (tables [_ ids] (tables-fn (schemas.table/select-tables ids)))
-                                         (library-tables [_ _ _] (map (fn [id] {:id id}) table-ids)))]
+                                         (library-tables [_ _ _] (map (fn [id] {:id id}) table-ids))
+                                         (http-actions [_ _] []))]
                             (mt/with-current-user (mt/user->id :crowberto)
                               (-> (generate.schema/fetch-items source {})
                                   (generate.schema/create-schema {:generated-at "2026-01-01T00:00:00Z"
@@ -508,6 +511,86 @@
                  (testing "metrics with saved dimensions"
                    (is (= (t2/with-call-count [call-count] (generate small) (call-count))
                           (t2/with-call-count [call-count] (generate large) (call-count))))))))))))))
+
+(def ^:private plain-http-action
+  "The `http_action` definition of an HTTP action that takes and returns nothing."
+  {:request {:method "GET" :url "https://example.com"}})
+
+(defn- schema-with-actions
+  "The schema file generated for the HTTP actions with `entity-ids`."
+  [& entity-ids]
+  (let [[{:keys [contents]}] (apply mt/user-http-request :crowberto :get 200 "ee/apps/generate/schema"
+                                    (mapcat (fn [entity-id] [:action-ids entity-id]) entity-ids))]
+    contents))
+
+(defn- typed-action-names
+  "The names of the HTTP actions that the schema file `contents` types."
+  [contents]
+  (map second (re-seq #"(?m)^  type: \"http-action\",\n  entityId: \"[^\"]+\",\n  name: \"(\w+)\"" contents)))
+
+(deftest http-actions-entry-test
+  (mt/with-premium-features #{:data-apps}
+    (let [{:keys [description http_action]} (actions-rest.tu/request-discount-entity)]
+      (mt/with-temp [:model/Action {:keys [entity_id]} {:type        :http_action
+                                                        :name        "requestDiscount"
+                                                        :description description
+                                                        :http_action http_action}]
+        (let [contents (schema-with-actions entity_id)]
+          (testing "the action is typed under its name, with its entity id"
+            (is (= ["requestDiscount"] (typed-action-names contents)))
+            (is (str/includes? contents (str "\n  entityId: \"" entity_id "\",\n"))))
+          (testing "`schema` holds it under `httpActions`"
+            (is (str/includes? contents "\n  httpActions: {\n    requestDiscount\n  }\n} as const;\n")))
+          (testing "nothing of the request it sends reaches the app's bundle"
+            (doseq [request-detail ["POST" "crm_base_url" "crm_api_token" "Authorization" "/discounts"
+                                    "X-Idempotency-Key" "success_status" "error.message" "sign_identity"]]
+              (is (not (str/includes? contents request-detail)) request-detail))))))))
+
+(deftest only-requested-ids-test
+  (mt/with-premium-features #{:data-apps}
+    (mt/with-temp [:model/Action {requested :entity_id} {:type :http_action :name "requested" :http_action plain-http-action}
+                   :model/Action _                      {:type :http_action :name "unrequested" :http_action plain-http-action}
+                   :model/Action {archived :entity_id}  {:type        :http_action
+                                                         :name        "archived"
+                                                         :archived    true
+                                                         :http_action plain-http-action}
+                   :model/Action {implicit :entity_id}  {:type :implicit :name "implicit"}]
+      (testing "only the live HTTP actions among `action-ids` are typed, and an id of another action or of none is skipped"
+        (is (= ["requested"] (typed-action-names (schema-with-actions requested archived implicit (u/generate-nano-id))))))
+      (testing "without `action-ids` the schema types no HTTP action"
+        (let [contents (schema-with-actions)]
+          (is (= [] (typed-action-names contents)))
+          (is (str/includes? contents "\n  httpActions: { }\n} as const;\n")))))))
+
+(deftest unresolvable-template-action-left-out-test
+  (mt/with-premium-features #{:data-apps}
+    (mt/with-temp [:model/Action {template :entity_id} {:type                 :http_action_provider
+                                                        :name                 "unknownTemplate"
+                                                        :http_action_provider {:template "unknown/template"}}
+                   :model/Action {plain :entity_id}    {:type :http_action :name "plain" :http_action plain-http-action}]
+      (mt/with-log-messages-for-level [messages [metabase-enterprise.data-apps.generate.schema.http-action :warn]]
+        (testing "a template action whose definition can't be resolved is left out of the schema, with a warning"
+          (is (= ["plain"] (typed-action-names (schema-with-actions template plain))))
+          (is (some #(str/includes? (:message %) template) (messages))))))))
+
+(deftest generate-schema-action-ids-statement-count-test
+  (testing "typing many HTTP actions takes as many statements as typing few"
+    (mt/with-premium-features #{:data-apps}
+      (mt/with-model-cleanup [:model/Action]
+        (let [actions! (fn [n]
+                         (mapv :entity_id (t2/insert-returning-instances!
+                                           :model/Action
+                                           (for [i (range n)]
+                                             (assoc (mt/with-temp-defaults :model/Action)
+                                                    :name        (str "action" n "_" i)
+                                                    :type        :http_action
+                                                    :http_action plain-http-action)))))
+              generate (fn [entity-ids]
+                         (t2/with-call-count [call-count]
+                           (is (= (count entity-ids) (count (typed-action-names (apply schema-with-actions entity-ids)))))
+                           (call-count)))]
+          (generate (actions! 1))
+          (is (= (generate (actions! 2)) (generate (actions! 6)))))))))
 
 (deftest generate-queries-test
   (mt/with-premium-features #{:data-apps}

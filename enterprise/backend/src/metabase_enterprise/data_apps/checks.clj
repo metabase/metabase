@@ -1,11 +1,13 @@
 (ns metabase-enterprise.data-apps.checks
   "The checks on the requests through which a data app runs queries and actions. A dev preview, which has no app on the
-  instance, builds on no card and runs ad-hoc implicit actions; an app builds only on the cards and runs only the
-  actions in its collection."
+  instance, builds on no card and runs ad-hoc implicit actions, and, with an admin's API key, any HTTP action; an app
+  builds only on the cards and runs only the actions in its collection, and the HTTP actions it lists in its allowed
+  actions."
   (:require
    [clojure.set :as set]
    [clojure.string :as str]
    [metabase-enterprise.data-apps.db :as data-apps.db]
+   [metabase.actions.core :as actions]
    [metabase.actions.schema :as actions.schema]
    [metabase.api.common :as api]
    [metabase.data-apps.core :as data-apps]
@@ -153,6 +155,65 @@
   (when-not (in-app-collection? data-app (api/read-check :model/Action action-id))
     (throw (data-app-error (tru "A data app can run only the actions in its own collection, not the action {0}."
                                 (str action-id)))))
+  nil)
+
+(defn- not-allowed
+  "A 403 `not-allowed` with `message`."
+  [message]
+  (ex-info message {:status-code 403 :error-code "not-allowed"}))
+
+(defn- action-missing
+  "A 404 `action-missing` with `message`."
+  [message]
+  (ex-info message {:status-code 404 :error-code "action-missing"}))
+
+(defn- preview-runs-http-actions?
+  "Whether a dev preview's `request` may run the HTTP action `action-id`: an entity id, in a request the data-app scope
+  middleware marked that a superuser's API key authenticated. A session takes precedence over a key, so a request that
+  carries both has no `:api-key-id`."
+  [request action-id]
+  (boolean (and (string? action-id)
+                (:data-app-scoped? request)
+                (:api-key-id request)
+                (:is-superuser? request))))
+
+(defenterprise http-action-grant
+  "The grant under which a data app's `request`, confined to the data-app scope by its middleware, runs the live HTTP
+  `action` it names by `action-id`: `{:http-grant :data-app :data-app app}` when the app, as [[request-data-app]] checks
+  it, lists the action, or `{:http-grant :dev-preview :data-app {:slug slug}}` when [[preview-runs-http-actions?]], as
+  the app a preview builds needn't exist. A request that token scopes alone confine, an OAuth, agent or MCP token's, is
+  no app's. Otherwise throws a 403 `not-allowed`, or a 404 `action-missing` for an action it may run but isn't live."
+  :feature :data-apps
+  [request action action-id]
+  (let [app              (when (:data-app-scoped? request)
+                           (request-data-app request))
+        action-entity-id (:entity_id action)]
+    (when-not app
+      (throw (not-allowed (tru "This action can''t be run here."))))
+    (if (preview? app)
+      (when-not (preview-runs-http-actions? request action-id)
+        (throw (not-allowed (tru "A data app''s dev preview runs HTTP actions only by entity id, with an admin''s API key."))))
+      (when-not (and action-entity-id (data-apps.db/allows-action? (:id app) action-entity-id))
+        (throw (not-allowed (tru "The data app {0} can''t run the action {1}: it isn''t among the app''s allowed actions."
+                                 (:slug app) (str action-entity-id))))))
+    (when (or (:archived action) (not (actions/http-type? action)))
+      (throw (action-missing (tru "The action {0} no longer exists." action-entity-id))))
+    {:http-grant (if (preview? app) :dev-preview :data-app) :data-app app}))
+
+(defenterprise-schema check-listed-action-live :- :nil
+  "Throws a 404 `action-missing` when `request`'s `data-app` lists the action with entity id `action-id` and no live
+  HTTP action has it, or is a dev preview that [[preview-runs-http-actions?]] and no action has it, as a lookup by
+  entity id would only say it isn't found. Does nothing for a numeric `action-id`."
+  :feature :data-apps
+  [request   :- :map
+   data-app  :- ::data-apps.schema/data-app-info
+   action-id :- [:or ::lib.schema.id/action :string]]
+  (when (string? action-id)
+    (if (preview? data-app)
+      (when (and (preview-runs-http-actions? request action-id) (not (data-apps.db/action-exists? action-id)))
+        (throw (action-missing (tru "No HTTP action has the entity id {0}." action-id))))
+      (when (some #(= action-id (:action_entity_id %)) (data-apps.db/missing-allowed-actions [(:id data-app)]))
+        (throw (action-missing (tru "The action {0} no longer exists." action-id))))))
   nil)
 
 (defenterprise-schema check-adhoc-action :- :nil

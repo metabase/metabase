@@ -77,6 +77,16 @@
   "The origins a data app's sandboxed bundle may fetch, `[]` when nil."
   [:sequential {:decode/normalize {:leave distinct-vec}} ::allowed-host])
 
+(mr/def ::allowed-action-entity-id
+  "The entity id of an HTTP action a data app may call, which need not name an action of the instance."
+  ms/NanoIdString)
+
+(mr/def ::allowed-actions
+  "The entity ids of the HTTP actions a data app may call, each once."
+  [:and
+   [:sequential ::allowed-action-entity-id]
+   [:fn {:error/message "must not name an action more than once"} #(= (count %) (count (set %)))]])
+
 (mr/def ::bundle
   "A data app's bundle bytes."
   [:and
@@ -99,7 +109,8 @@
    [:updated_at      {:optional true} [:maybe ms/TemporalInstant]]
    [:description     {:optional true} ::description]
    [:version         {:optional true} ::version]
-   [:resource_collection_id {:optional true} [:maybe ms/PositiveInt]]])
+   [:resource_collection_id {:optional true} [:maybe ms/PositiveInt]]
+   [:allowed_actions {:optional true} ::allowed-actions]])
 
 (mr/def ::data-app-preview
   "A data app's dev preview: the slug its manifest declares, whether or not the app exists on the instance."
@@ -139,6 +150,19 @@
     [:name        :string]
     [:bundle_path :string]]])
 
+(mr/def ::data-app-allowed-action
+  "A DataAppAllowedAction as selected from the app DB: an HTTP action a data app may call."
+  [:map {:closed true}
+   [:id               ms/PositiveInt]
+   [:data_app_id      {:optional true} ms/PositiveInt]
+   [:action_entity_id {:optional true} ::allowed-action-entity-id]])
+
+(mr/def ::data-app-allowed-action.create
+  "What creating a DataAppAllowedAction takes: the data app and the entity id of the action it may call."
+  [:map {:closed true}
+   [:data_app_id      ms/PositiveInt]
+   [:action_entity_id ::allowed-action-entity-id]])
+
 (mr/def ::query-stage-spec
   "A stage of a Lib test query spec with only what a data app's question may hold, as the card hooks check it: a table
   source, and no joins or custom expressions."
@@ -169,4 +193,12 @@
      [:serdes/meta {:optional true} ::models.schema/external-meta]
      [:collection       {:optional true} [:maybe ::lib.schema.id/collection]]
      [:path             {:optional true} ::bundle-path]
+     [:allowed_actions  {:optional true} ::allowed-actions]
      [:serdes/resources {:optional true} [:map-of :string :string]]]]])
+
+(mr/def ::external-data-app-allowed-action
+  "A DataAppAllowedAction as serialization nests it in its app: the entity id of the action, which serialization copies
+  as it is, as the action can be missing on the instance."
+  [:map {:closed true}
+   [:serdes/meta      {:optional true} ::models.schema/external-meta]
+   [:action_entity_id ::allowed-action-entity-id]])

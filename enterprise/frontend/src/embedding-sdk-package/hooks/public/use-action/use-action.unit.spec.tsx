@@ -1,5 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
+import { useRef } from "react";
 
 import { screen, waitFor } from "__support__/ui";
 import { executeAction } from "embedding-sdk-bundle/lib/execute-action";
@@ -8,11 +9,35 @@ import { renderWithSDKProviders } from "embedding-sdk-bundle/test/__support__/ui
 import { createMockSdkConfig } from "embedding-sdk-bundle/test/mocks/config";
 import { setupSdkState } from "embedding-sdk-bundle/test/server-mocks/sdk-init";
 import type { SdkActionId } from "embedding-sdk-bundle/types/action";
+import { defer } from "metabase/utils/promise";
+import { isUuid } from "metabase/utils/uuid";
 
-import { useAction } from "./use-action";
+import {
+  type ExecuteResponse,
+  REQUEST_DISCOUNT,
+  respondInOrder,
+} from "./tests/fixtures";
+import { useAction, useDataAppAction } from "./use-action";
 
 const TEST_ACTION_ID = 42;
 const EXECUTE_PATH = `path:/api/action/${TEST_ACTION_ID}/execute`;
+
+const HTTP_EXECUTE_PATH = `path:/api/action/${REQUEST_DISCOUNT.entityId}/execute`;
+const CALLER_REQUEST_ID = "1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed";
+
+const SUCCESS: ExecuteResponse = {
+  status: 200,
+  body: { status: "granted" },
+};
+
+const UPSTREAM_REJECTED: ExecuteResponse = {
+  status: 400,
+  body: {
+    message: "Discount too large",
+    "error-code": "upstream-rejected",
+    "upstream-status": 422,
+  },
+};
 
 describe("useAction", () => {
   it("exposes the hook surface in its initial idle state", () => {
@@ -100,7 +125,204 @@ describe("useAction", () => {
     expect(fetchMock.callHistory.calls(eidPath)).toHaveLength(1);
     expect(fetchMock.callHistory.calls(EXECUTE_PATH)).toHaveLength(0);
   });
+
+  describe("an HTTP action", () => {
+    it("reuses the request id for a double click and after a failure with equal params", async () => {
+      const firstResponse = defer<ExecuteResponse>();
+      setupHttpAction({
+        responses: [firstResponse.promise, firstResponse.promise, SUCCESS],
+      });
+
+      await userEvent.click(screen.getByText("deal 1"));
+      await userEvent.click(screen.getByText("deal 1"));
+      await waitFor(() => expect(getRequestIds()).toHaveLength(2));
+      expect(screen.getByTestId("status")).toHaveTextContent("executing");
+
+      firstResponse.resolve(UPSTREAM_REJECTED);
+      await waitFor(() =>
+        expect(screen.getByTestId("error")).toHaveTextContent(
+          "upstream-rejected",
+        ),
+      );
+
+      await userEvent.click(screen.getByText("deal 1"));
+      await waitFor(() =>
+        expect(screen.getByTestId("result")).toHaveTextContent('"granted"'),
+      );
+
+      const [requestId, ...retryIds] = getRequestIds();
+      expect(isUuid(requestId)).toBe(true);
+      expect(retryIds).toEqual([requestId, requestId]);
+    });
+
+    it("starts a new request id after success, reset() or changed params", async () => {
+      setupHttpAction({
+        responses: [
+          SUCCESS,
+          SUCCESS,
+          UPSTREAM_REJECTED,
+          UPSTREAM_REJECTED,
+          SUCCESS,
+        ],
+      });
+
+      await userEvent.click(screen.getByText("deal 1"));
+      await waitFor(() =>
+        expect(screen.getByTestId("result")).toHaveTextContent('"granted"'),
+      );
+      await userEvent.click(screen.getByText("deal 1"));
+      await waitFor(() => expect(getRequestIds()).toHaveLength(2));
+      await waitFor(() =>
+        expect(screen.getByTestId("status")).toHaveTextContent("idle"),
+      );
+      await userEvent.click(screen.getByText("deal 2"));
+      await waitFor(() =>
+        expect(screen.getByTestId("error")).toHaveTextContent(
+          "upstream-rejected",
+        ),
+      );
+      await userEvent.click(screen.getByText("reset"));
+      await userEvent.click(screen.getByText("deal 2"));
+      await waitFor(() => expect(getRequestIds()).toHaveLength(4));
+      await userEvent.click(screen.getByText("deal 1"));
+      await waitFor(() => expect(getRequestIds()).toHaveLength(5));
+
+      const requestIds = getRequestIds();
+      expect(requestIds.every(isUuid)).toBe(true);
+      expect(new Set(requestIds).size).toBe(5);
+    });
+
+    it("sends the request id the caller passes", async () => {
+      setupHttpAction({ responses: [SUCCESS] });
+
+      await userEvent.click(screen.getByText("deal 1 with own id"));
+
+      await waitFor(() => expect(getRequestIds()).toEqual([CALLER_REQUEST_ID]));
+    });
+
+    it("starts a new request id when the app changes the params object it passed before", async () => {
+      setupHttpAction({ responses: [UPSTREAM_REJECTED, SUCCESS] });
+
+      await userEvent.click(screen.getByText("deal form"));
+      await waitFor(() =>
+        expect(screen.getByTestId("error")).toHaveTextContent(
+          "upstream-rejected",
+        ),
+      );
+
+      await userEvent.click(screen.getByText("set deal form to 2"));
+      await userEvent.click(screen.getByText("deal form"));
+      await waitFor(() =>
+        expect(screen.getByTestId("result")).toHaveTextContent('"granted"'),
+      );
+
+      expect(getRequestBodies()).toEqual([
+        { parameters: { deal_id: 1 } },
+        { parameters: { deal_id: 2 } },
+      ]);
+      const [requestId, nextRequestId] = getRequestIds();
+      expect(nextRequestId).not.toBe(requestId);
+    });
+
+    it("reuses the request id for a retry whose params only add a key without a value", async () => {
+      setupHttpAction({ responses: [UPSTREAM_REJECTED, SUCCESS] });
+
+      await userEvent.click(screen.getByText("deal 1"));
+      await waitFor(() =>
+        expect(screen.getByTestId("error")).toHaveTextContent(
+          "upstream-rejected",
+        ),
+      );
+
+      await userEvent.click(screen.getByText("deal 1 without a note"));
+      await waitFor(() =>
+        expect(screen.getByTestId("result")).toHaveTextContent('"granted"'),
+      );
+
+      expect(getRequestBodies()).toEqual([
+        { parameters: { deal_id: 1 } },
+        { parameters: { deal_id: 1 } },
+      ]);
+      const [requestId, retryId] = getRequestIds();
+      expect(retryId).toBe(requestId);
+    });
+  });
 });
+
+function getRequestIds() {
+  return fetchMock.callHistory
+    .calls(HTTP_EXECUTE_PATH)
+    .map((call) =>
+      new Headers(call.options.headers).get("x-metabase-request-id"),
+    );
+}
+
+function getRequestBodies() {
+  return fetchMock.callHistory
+    .calls(HTTP_EXECUTE_PATH)
+    .map((call): unknown => JSON.parse(String(call.options.body)));
+}
+
+type HttpActionSetupOpts = {
+  responses: (ExecuteResponse | Promise<ExecuteResponse>)[];
+};
+
+function setupHttpAction({ responses }: HttpActionSetupOpts) {
+  respondInOrder(HTTP_EXECUTE_PATH, responses);
+
+  const { state } = setupSdkState();
+
+  renderWithSDKProviders(<HttpActionTestComponent />, {
+    metabaseEmbeddingSdkBundleExports: { executeAction, getLoginStatus },
+    storeInitialState: state,
+    componentProviderProps: {
+      authConfig: createMockSdkConfig(),
+    },
+  });
+}
+
+const HttpActionTestComponent = () => {
+  const { execute, isExecuting, result, error, reset } =
+    useDataAppAction(REQUEST_DISCOUNT);
+  const dealForm = useRef({ deal_id: 1 });
+
+  const submit = async (...args: Parameters<typeof execute>) => {
+    try {
+      await execute(...args);
+    } catch {
+      // captured into error state; the test reads from there
+    }
+  };
+
+  return (
+    <div>
+      <button onClick={() => submit({ deal_id: 1 })}>deal 1</button>
+      <button onClick={() => submit({ deal_id: 2 })}>deal 2</button>
+      <button onClick={() => submit({ deal_id: 1, note: undefined })}>
+        deal 1 without a note
+      </button>
+      <button
+        onClick={() => submit({ deal_id: 1 }, { requestId: CALLER_REQUEST_ID })}
+      >
+        deal 1 with own id
+      </button>
+      <button onClick={() => submit(dealForm.current)}>deal form</button>
+      <button
+        onClick={() => {
+          dealForm.current.deal_id = 2;
+        }}
+      >
+        set deal form to 2
+      </button>
+      <button onClick={reset}>reset</button>
+      <div data-testid="status">{isExecuting ? "executing" : "idle"}</div>
+      <div data-testid="result">{result ? JSON.stringify(result) : "null"}</div>
+      <div data-testid="error">
+        {error ? JSON.stringify(error.data) : "null"}
+      </div>
+    </div>
+  );
+};
 
 type SetupProps = {
   actionId?: SdkActionId | null;
