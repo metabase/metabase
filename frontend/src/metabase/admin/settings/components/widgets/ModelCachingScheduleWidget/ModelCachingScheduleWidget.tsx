@@ -2,6 +2,8 @@ import { useCallback, useState } from "react";
 import { t } from "ttag";
 
 import { CronExpressionInput } from "metabase/common/components/CronExpressioInput";
+import { ScheduleTimezone } from "metabase/common/components/Schedule/components";
+import { useSetting } from "metabase/settings";
 import { Group, Select, Stack, Text } from "metabase/ui";
 import { formatCronExpressionForUI } from "metabase/utils/cron";
 
@@ -26,6 +28,7 @@ export const ModelCachingScheduleWidget = ({
   options,
   onChange,
 }: ModelCachingScheduleWidgetProps) => {
+  const timezone = useSetting("report-timezone-long");
   const [isCustom, setCustom] = useState(isCustomSchedule(value, options));
   const [customCronSchedule, setCustomCronSchedule] = useState<string>(
     // We don't allow to specify the "year" component, but it's present in the value
@@ -53,13 +56,16 @@ export const ModelCachingScheduleWidget = ({
       <Group align="start">
         <Stack gap={0}>
           <Text fz="0.75rem" fw="700">{t`Refresh models every…`}</Text>
-          <Select
-            w={120}
-            size="md"
-            value={isCustom ? "custom" : value}
-            onChange={handleScheduleChange}
-            data={options}
-          />
+          <Group gap="sm">
+            <Select
+              w={120}
+              size="md"
+              value={isCustom ? "custom" : value}
+              onChange={handleScheduleChange}
+              data={options}
+            />
+            <ScheduleTimezone timezone={timezone} />
+          </Group>
         </Stack>
         {isCustom && customCronSchedule !== undefined && (
           <CronExpressionInput
