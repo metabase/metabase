@@ -159,7 +159,11 @@
   It checks that one method with that one class, not every way the delegate reads BLOBs.
   False when the class cannot be loaded, built or called, reads that class, or refuses it some other way."
   [^String class-name]
-  (boolean (some-> (find-class class-name) class-refuses-unlisted-classes?)))
+  (try
+    (boolean (some-> (find-class class-name) class-refuses-unlisted-classes?))
+    (catch LinkageError e
+      (log/warnf e "Could not link Quartz delegate %s to probe it" class-name)
+      false)))
 
 (defn install!
   "Set Quartz's `driverDelegateClass` to the secure delegate for `db-type`, and return its class name.
