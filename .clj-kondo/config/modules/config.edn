@@ -305,6 +305,7 @@
            request.schema
            settings
            util
+           util.classloader
            util.config}
    :model-imports #{:model/Action
                     :model/Card
@@ -1209,7 +1210,7 @@
            metabase.events.hierarchy
            metabase.events.impl
            metabase.events.init}
-   :uses #{lib.schema models util}
+   :uses #{lib.schema models util util.config}
    :model-imports #{:model/Collection
                     :model/SecurityAdvisory
                     :model/Table
@@ -3241,7 +3242,8 @@
            task.secure-delegate
            tracing
            util
-           util.classloader}}
+           util.classloader
+           util.config}}
 
   task.history
   {:team "UX West"
@@ -4291,6 +4293,7 @@
            settings
            system
            util
+           util.config
            util.graph
            enterprise/dependencies}
    :model-imports #{:model/Action

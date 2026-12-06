@@ -21,7 +21,6 @@
    [metabase.session.schema :as session.schema]
    [metabase.session.settings :as session.settings]
    [metabase.settings.core :as setting]
-   [metabase.sso.core :as sso]
    [metabase.system.core :as system]
    [metabase.util :as u]
    [metabase.util.i18n :refer [deferred-tru tru]]
@@ -85,7 +84,9 @@
   [username    :- ms/NonBlankString
    password    :- ms/NonBlankString
    device-info :- request/DeviceInfo]
-  (when-let [{:keys [dn]} (sso/ldap-directory-user username)]
+  (when-let [{:keys [dn]} (when (and (not (config/sidecar-boot-profile?))
+                                     (setting/get :ldap-enabled))
+                            ((requiring-resolve 'metabase.sso.core/ldap-directory-user) username))]
     (call-with-failure-throttling
      [[(login-throttlers :ldap-account) (u/lower-case-en dn)]]
      (fn []
@@ -356,7 +357,7 @@
                (session.db/user-by-email email)]
       (cond
         ;; SSO-only users (see `sso/sso-only-user?`) should use their SSO provider, not password reset.
-        (sso/sso-only-user? user-id email sso-source)
+        ((requiring-resolve 'metabase.sso.core/sso-only-user?) user-id email sso-source)
         (messages/send-password-reset-email! email (or sso-source :ldap) nil is-active?)
 
         ;; Support-access users get a refreshed token bound to the grant.
@@ -442,7 +443,7 @@
         skip-session (boolean (when-not (:success? grant-result)
                                 (some-> (auth-identity/parse-token-user-id (:token credentials))
                                         session.db/user-sso-source
-                                        sso/sso-source-enabled?)))
+                                        ((requiring-resolve 'metabase.sso.core/sso-source-enabled?)))))
         auth-result  (if (:success? grant-result)
                        grant-result
                        (auth-identity/with-fallback auth-identity/login!
@@ -541,7 +542,7 @@
    {:keys [token]} :- [:map {:closed true}
                        [:token ms/NonBlankString]]
    request]
-  (when-not (sso/google-auth-client-id)
+  (when-not ((requiring-resolve 'metabase.sso.core/google-auth-client-id))
     (throw (ex-info "Google Auth is disabled." {:status-code 400})))
   (letfn [(do-login []
             (let [login-result (auth-identity/login! :provider/google

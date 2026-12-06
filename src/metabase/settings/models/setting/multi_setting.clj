@@ -8,6 +8,7 @@
 
   See PR #16365 for more context."
   (:require
+   [metabase.config.core :as config]
    [metabase.settings.models.setting :as setting]
    [metabase.util.i18n :refer [tru]]))
 
@@ -25,12 +26,32 @@
   (fn [setting-key impl]
     [(keyword setting-key) (keyword impl)]))
 
+(defmethod get-multi-setting :default
+  [setting-key impl]
+  (if (and (config/sidecar-boot-profile?)
+           (= (keyword impl) :ee)
+           (get-method get-multi-setting [(keyword setting-key) :oss]))
+    (get-multi-setting setting-key :oss)
+    (throw (IllegalArgumentException.
+            (format "No method in multimethod 'get-multi-setting' for dispatch value: [%s %s]"
+                    (pr-str (keyword setting-key)) (pr-str (keyword impl)))))))
+
 (defmulti set-multi-setting
   "Update the value of a multi-Setting defined by `define-multi-setting` for the `impl` obtained by
   calling `(dispatch-multi-setting setting-key)`."
   {:arglists '([setting-key impl new-value])}
   (fn [setting-key impl _]
     [(keyword setting-key) (keyword impl)]))
+
+(defmethod set-multi-setting :default
+  [setting-key impl new-value]
+  (if (and (config/sidecar-boot-profile?)
+           (= (keyword impl) :ee)
+           (get-method set-multi-setting [(keyword setting-key) :oss]))
+    (set-multi-setting setting-key :oss new-value)
+    (throw (IllegalArgumentException.
+            (format "No method in multimethod 'set-multi-setting' for dispatch value: [%s %s]"
+                    (pr-str (keyword setting-key)) (pr-str (keyword impl)))))))
 
 (defmacro define-multi-setting
   "Define a Setting that can have multiple getter/setter implementations. The implementation used is determined by

@@ -6,9 +6,9 @@
    [metabase.analytics-interface.core :as analytics]
    [metabase.analytics.core :as analytics.core]
    [metabase.api-routes.core :as api-routes]
+   [metabase.api.util.handlers :as handlers]
    [metabase.app-db.core :as mdb]
    [metabase.classloader.core :as classloader]
-   [metabase.cloud-migration.core :as cloud-migration]
    [metabase.config.core :as config]
    [metabase.core.config-from-file :as config-from-file]
    [metabase.core.init]
@@ -19,20 +19,14 @@
    [metabase.events.core :as events]
    [metabase.global-system.system :as global-system]
    [metabase.initialization-status.core :as init-status]
-   [metabase.llm.startup :as llm.startup]
    [metabase.logger.core :as logger]
-   [metabase.mcp.http-handler :as mcp.http-handler]
    [metabase.metrics.core :as metrics]
-   [metabase.notification.core :as notification]
-   [metabase.oauth-server.api :as oauth-server.api]
    [metabase.plugins.core :as plugins]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.sample-data.core :as sample-data]
-   [metabase.search.embeddings.startup :as embeddings.startup]
    [metabase.server.core :as server]
    [metabase.settings.core :as setting]
    [metabase.setup.core :as setup]
-   [metabase.sso.auth-wrapper :as auth-wrapper]
    [metabase.startup.core :as startup]
    [metabase.system.core :as system]
    [metabase.task.core :as task]
@@ -129,7 +123,8 @@
    ["stop the web server"         #(server/stop-web-server!)]
    ["shut down tracing"           #(tracing/shutdown!)]
    ["shut down analytics"         #(analytics.core/shutdown!)]
-   ["shut down notifications"     #(notification/shutdown!)]
+   ["shut down notifications"     #(when (find-ns 'metabase.notification.core)
+                                     ((requiring-resolve 'metabase.notification.core/shutdown!)))]
    ;; This timeout was chosen based on a 30s default termination grace period in Kubernetes.
    ["release migration locks"     #(mdb/release-migration-locks! 20)]
    ;; whatever else the global system started, such as warehouse connection pools, each before the components it uses;
@@ -234,7 +229,8 @@
   (tracing/init!)
   ;; load any plugins as needed
   (plugins/load-plugins!)
-  (embeddings.startup/ensure-in-process-provider!)
+  (when-not (config/sidecar-boot-profile?)
+    ((requiring-resolve 'metabase.search.embeddings.startup/ensure-in-process-provider!)))
   (init-status/set-progress! 0.3)
   (setting/validate-settings-formatting!)
   ;; startup database.  validates connection & runs any necessary migrations
@@ -250,8 +246,11 @@
   (premium-features/start-refresher!)
   ;; Disable read-only mode if its on during startup.
   ;; This can happen if a cloud migration process dies during h2 dump.
-  (when (cloud-migration/read-only-mode)
-    (cloud-migration/read-only-mode! false))
+  (when-not (config/sidecar-boot-profile?)
+    (let [read-only-mode  (requiring-resolve 'metabase.cloud-migration.core/read-only-mode)
+          read-only-mode! (requiring-resolve 'metabase.cloud-migration.core/read-only-mode!)]
+      (when (read-only-mode)
+        (read-only-mode! false))))
   (init-status/set-progress! 0.4)
   (analytics.core/observe-initial-values)
   (init-status/set-progress! 0.5)
@@ -285,11 +284,13 @@
           (log/error e "Error syncing metric dimensions for the Sample Database"))))
     (init-status/set-progress! 0.8))
   (ensure-audit-db-installed!)
-  (notification/seed-notification!)
+  (when-not (config/sidecar-boot-profile?)
+    ((requiring-resolve 'metabase.notification.core/seed-notification!)))
 
   (init-status/set-progress! 0.85)
   (embed.settings/check-and-sync-settings-on-startup! env/env)
-  (llm.startup/check-and-sync-settings-on-startup!)
+  (when-not (config/sidecar-boot-profile?)
+    ((requiring-resolve 'metabase.llm.startup/check-and-sync-settings-on-startup!)))
   (init-status/set-progress! 0.9)
   (database/check-health!)
   (startup/run-startup-logic!)
@@ -318,15 +319,39 @@
 
 ;;; -------------------------------------------------- Normal Start --------------------------------------------------
 
+(def ^:private sidecar-http-options
+  "Lightweight HTTP handler options for `:sidecar` boot profile, avoiding eager loading of MCP and OAuth server."
+  {:cors               {:origins-fn         (constantly nil)
+                        :sandbox-origin?-fn (constantly false)}
+   :oauth-bearer       {:extract-token     (constantly nil)
+                        :resolve-token     (constantly nil)
+                        :full-access-scope "full-access"
+                        :mcp-scopes        #{}
+                        :bearer-only-paths #{}}
+   :mcp-ui-credentials {:on-surface?        (constantly false)
+                        :resolve-credential (constantly nil)
+                        :scope-satisfied?   (constantly false)}})
+
 (defn- start-normally []
-  (log/info "Starting Metabase in STANDALONE mode")
+  (log/infof "Starting Metabase in STANDALONE mode (boot profile: %s)" (name (config/boot-profile)))
   (try
     ;; launch embedded webserver
-    (let [server-routes (server/make-routes {:api        #'api-routes/routes
-                                             :auth       #'auth-wrapper/routes
-                                             :oauth      #'oauth-server.api/oauth-routes
-                                             :well-known #'oauth-server.api/well-known-routes})
-          handler       (server/make-handler server-routes #'mcp.http-handler/options)]
+    (let [sidecar?      (config/sidecar-boot-profile?)
+          server-routes (server/make-routes
+                         {:api        #'api-routes/routes
+                          :auth       (if sidecar?
+                                        (handlers/lazy-var-route 'metabase.sso.auth-wrapper/routes)
+                                        (requiring-resolve 'metabase.sso.auth-wrapper/routes))
+                          :oauth      (if sidecar?
+                                        (handlers/lazy-var-route 'metabase.oauth-server.api/oauth-routes)
+                                        (requiring-resolve 'metabase.oauth-server.api/oauth-routes))
+                          :well-known (if sidecar?
+                                        (handlers/lazy-var-route 'metabase.oauth-server.api/well-known-routes)
+                                        (requiring-resolve 'metabase.oauth-server.api/well-known-routes))})
+          handler       (server/make-handler server-routes
+                                             (if sidecar?
+                                               sidecar-http-options
+                                               (requiring-resolve 'metabase.mcp.http-handler/options)))]
       (server/start-web-server! handler))
     ;; run our initialization process
     (init!)

@@ -21,7 +21,6 @@
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
    [metabase.session.settings :as session.settings]
    [metabase.settings.core :as setting]
-   [metabase.sso.core :as sso]
    [metabase.system.core :as system]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -907,7 +906,7 @@
     :enabled   (setting/get :google-auth-configured)}
    {:name      :sso-ldap
     :available true
-    :enabled   (sso/ldap-enabled)}
+    :enabled   ((requiring-resolve 'metabase.sso.core/ldap-enabled))}
    {:name      :sample-data
     :available true
     :enabled   (analytics.db/sample-database-exists?)}
@@ -916,7 +915,7 @@
     :enabled   (and
                 (setting/get :enable-embedding-interactive)
                 (boolean (setting/get :embedding-app-origins-interactive))
-                (sso/sso-enabled?))}
+                ((requiring-resolve 'metabase.sso.core/sso-enabled?)))}
    {:name      :static-embedding
     :available true
     :enabled   (and
