@@ -44,14 +44,17 @@
   (derive :hook/timestamped?))
 
 (defn- with-set-flags
-  "Set the `_set` flag of every flagged column `effective` writes, unless `effective` sets the flag itself."
+  "Set the `_set` flag of every flagged column `effective` writes.
+  It leaves a flag `effective` sets itself, and every flag of an import's write, as they are."
   [settings effective]
-  (reduce-kv (fn [m column flag]
-               (cond-> m
-                 (and (contains? effective column) (not (contains? effective flag)))
-                 (assoc flag true)))
-             settings
-             user-settings/field-set-flags))
+  (if user-settings-writes/*importing?*
+    settings
+    (reduce-kv (fn [m column flag]
+                 (cond-> m
+                   (and (contains? effective column) (not (contains? effective flag)))
+                   (assoc flag true)))
+               settings
+               user-settings/field-set-flags)))
 
 (t2/define-before-insert :model/FieldUserSettings
   [settings]
@@ -170,7 +173,7 @@
       (let [stored  (user-settings-writes/settings-by-id writes-spec (map :id rows))
             written (filterv #(contains? stored (:id %)) rows)
             writes  (reduce #(write-settings-updates! %1 stored (vec %2)) {} (partition-all mdb/update-partition-size written))]
-        (mirror-onto-fields! (map #(merge (stored (:id %)) %) written))
+        (mirror-onto-fields! (user-settings-writes/written-rows writes))
         (user-settings-writes/publish-writes! writes writes-spec))))
   (vec rows))
 
@@ -394,8 +397,8 @@
    :transform     {:fk_target_field_id serialization/field-transform
                    :field_id           serialization/field-transform}
    :storage-paths warehouse-schema.serialization/field-user-settings-storage-paths
-   :insert!       create-field-user-settings!
-   :update!       #(do (update-field-user-settings! %) %)
+   :insert!       (user-settings-writes/as-import create-field-user-settings!)
+   :update!       (user-settings-writes/as-import #(do (update-field-user-settings! %) %))
    :delete!       delete-field-user-settings!
    :rows-by-refs  serialization/field-user-settings-rows-by-refs})
 

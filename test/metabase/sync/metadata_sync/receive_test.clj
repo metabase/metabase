@@ -601,6 +601,17 @@
           (is (nil? (t2/select-one :model/TableUserSettings :table_id plain)))
           (is (nil? (t2/select-one :model/FieldUserSettings :field_id (field-id sightings "id")))))))))
 
+(deftest a-user-set-null-data-layer-arrives-unset-test
+  (testing "a user_set naming a data_layer the entry has no value for, a user-set NULL, arrives as not user-set"
+    (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
+      (receive/apply-response! receiver-id (update-in (one-table-answer receiver-id) [:batches 0 :tables 0]
+                                                      assoc :user_set ["data_layer" "description"]))
+      (let [table-id (t2/select-one-pk :model/Table :db_id receiver-id :name "bird_sightings")]
+        (is (= {:table :internal, :settings [nil false]}
+               {:table    (t2/select-one-fn :data_layer :model/Table :id table-id)
+                :settings (t2/select-one-fn (juxt :data_layer :data_layer_set) :model/TableUserSettings
+                                            :table_id table-id)}))))))
+
 (deftest user-set-columns-without-a-flag-are-copied-test
   (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
     (receive/apply-response!

@@ -2277,7 +2277,6 @@
      :model/Table    _ {:db_id db-id :schema "schema_1b" :name "table_1"}
      ;; table is not visible. A hidden data_layer means Table shouldn't be visible
      :model/Table    _ {:db_id db-id :schema "schema_2" :name "table_2a" :data_layer :hidden}
-     :model/Table    _ {:db_id db-id :schema "schema_2" :name "table_2b" :data_layer :hidden}
      ;; table is not active
      :model/Table    _ {:db_id db-id :schema "schema_3" :name "table_3" :active false}]
     (testing "GET /api/database/:id/schemas should not return schemas with no VISIBLE TABLES"

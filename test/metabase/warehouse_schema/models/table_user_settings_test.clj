@@ -190,3 +190,84 @@
         (is (= {:settings nil, :table :ingested}
                {:settings (t2/select-one-fn :data_authority :model/TableUserSettings :table_id table-id)
                 :table    (t2/select-one-fn :data_authority :model/Table :id table-id)}))))))
+
+(defn- export-new-settings!
+  "Create TableUserSettings with a description for the Table with `table-id` and return their serdes export."
+  [table-id]
+  (let [settings (first (table-user-settings/create-table-user-settings! [{:table_id table-id, :description "d"}]))]
+    (first (serialization/export-batch :model/TableUserSettings
+                                       [(t2/select-one :model/TableUserSettings :id (:id settings))]))))
+
+(defn- layer-of-table-and-settings
+  "The `data_layer` of the Table with `table-id`, and the `data_layer` and its flag of the Table's settings."
+  [table-id]
+  {:table    (t2/select-one-fn :data_layer :model/Table :id table-id)
+   :settings (t2/select-one-fn (juxt :data_layer :data_layer_set) :model/TableUserSettings :table_id table-id)})
+
+(defn- export-of-settings
+  "The serdes export of the TableUserSettings of the Table with `table-id`."
+  [table-id]
+  (first (serialization/export-batch :model/TableUserSettings
+                                     [(t2/select-one :model/TableUserSettings :table_id table-id)])))
+
+(deftest settings-serdes-import-without-data-layer-over-a-user-set-one-test
+  (testing "an export of a Table and of settings that leave data_layer unset loads over local settings that set it"
+    (mt/with-temp [:model/Database {db-id :id} {:name "Test DB"}
+                   :model/Table    {table-id :id} {:db_id db-id, :data_layer :final}]
+      (let [exported       (export-new-settings! table-id)
+            table          (t2/select-one :model/Table :id table-id)
+            exported-table (first (serialization/export-batch :model/Table [table]))]
+        (table-user-settings/update-table-user-settings!
+         [{:id (t2/select-one-pk :model/TableUserSettings :table_id table-id), :data_layer :hidden}])
+        (serialization/load :model/Table [exported-table])
+        (serialization/load :model/TableUserSettings [exported])
+        (is (= {:table :final, :settings [nil false]}
+               (layer-of-table-and-settings table-id)))
+        (testing "and exports as it was imported"
+          (is (= exported (export-of-settings table-id))))))))
+
+(deftest settings-serdes-import-decision-table-test
+  ;; Each row: the newest major release that writes the shape, the entity's data_layer columns over an export
+  ;; that leaves data_layer unset, the local settings' data_layer columns (written past the model, whose hooks set
+  ;; flags), and the settings' data_layer and flag the import leaves.
+  (doseq [[release columns local expected]
+          [["current, set"
+            {:data_layer "final", :data_layer_set true} nil [:final true]]
+           ["current, unset over a user value"
+            {} {:data_layer "hidden", :data_layer_set true} [nil false]]
+           ["current, unset over a dormant value"
+            {} {:data_layer "hidden", :data_layer_set false} [nil false]]
+           ["master before #88614, user-set NULL"
+            {:data_layer_set true} {:data_layer "final", :data_layer_set true} [nil false]]
+           ["65, user hid"
+            {:visibility_type "hidden", :visibility_type_set true, :data_layer "hidden", :data_layer_set true} nil
+            [:hidden true]]
+           ["65, user hid over a stale data_layer"
+            {:visibility_type "hidden", :visibility_type_set true, :data_layer "internal", :data_layer_set true} nil
+            [:hidden true]]
+           ["65, user un-hid"
+            {:visibility_type_set true, :data_layer "internal", :data_layer_set true} nil [:internal true]]
+           ;; Not kept: 65 writes an un-hide with its data_layer, so only an older NULL data_layer reaches this.
+           ["65, user un-hid over a NULL data_layer"
+            {:visibility_type_set true} nil [nil false]]]]
+    (testing release
+      (mt/with-temp [:model/Database {db-id :id} {}
+                     :model/Table    {table-id :id} {:db_id db-id, :data_layer :final}]
+        (let [exported (export-new-settings! table-id)]
+          (when local
+            (t2/update! :metabase_table_user_settings :table_id table-id local))
+          (serialization/load :model/TableUserSettings [(merge exported columns)])
+          (is (= expected (:settings (layer-of-table-and-settings table-id)))))))))
+
+(deftest null-data-layer-is-unset-test
+  (mt/with-temp [:model/Table {table-id :id :as table} {}]
+    (testing "settings take a NULL data_layer as unset, since a Table cannot hold one"
+      (table-user-settings/create-table-user-settings! [{:table_id       table-id
+                                                         :description    "d"
+                                                         :data_layer     nil
+                                                         :data_layer_set true}])
+      (is (= [nil false]
+             (t2/select-one-fn (juxt :data_layer :data_layer_set) :model/TableUserSettings :table_id table-id))))
+    (testing "an upsert, which writes onto the Table too, refuses one"
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid input"
+                            (table-user-settings/upsert-table-user-settings! table {:data_layer nil}))))))
