@@ -3,6 +3,9 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.http-request.core :as http-request]
+   [metabase.api.macros :as api.macros]
+   [metabase.api.open-api :as open-api]
+   [metabase.mcp.v2.test-util :as mcp.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2])
   (:import
@@ -129,6 +132,19 @@
     (mt/user-http-request :crowberto :get 404 "ee/http-request/other")
     (mt/user-http-request :crowberto :post 404 "ee/http-request/other" {:name "crm_api_token" :value "x"})))
 
+(deftest ^:parallel openapi-test
+  (let [paths     (:paths (open-api/open-api-spec (api.macros/ns-handler 'metabase-enterprise.http-request.api)
+                                                  "/api/ee/http-request"))
+        required  #(set (map name (get-in paths [% :post :requestBody :content "application/json" :schema :required])))
+        responses #(pr-str (get-in paths [%1 %2 :responses]))]
+    (testing "secrets and env values have routes of their own, each documenting the body it takes"
+      (is (= #{"name" "value" "allowed_hosts"} (required "/api/ee/http-request/secret")))
+      (is (= #{"name" "value"} (required "/api/ee/http-request/env"))))
+    (testing "and answering with its own kind only"
+      (doseq [[path method] [["/api/ee/http-request/secret" :get] ["/api/ee/http-request/secret/{id}" :get]]]
+        (is (str/includes? (responses path method) "http-request.api.secret"))
+        (is (not (str/includes? (responses path method) "http-request.api.env")))))))
+
 (deftest env-crud-test
   (mt/with-model-cleanup [:model/HttpRequestEnv]
     (let [{:keys [id] :as created} (mt/user-http-request :crowberto :post 200 "ee/http-request/env"
@@ -198,6 +214,13 @@
           (testing "is refused to a data app's request, even an admin's"
             (is (= "scope_not_permitted"
                    (:error (request :crowberto 403 {:request-options {:headers {"x-metabase-client" "data-app"}}})))))
+          (testing "is refused to an MCP client's token, even an admin's holding every MCP scope"
+            (mcp.tu/do-with-bearer-token!
+             mcp.tu/all-scopes
+             (fn [headers]
+               (is (= "scope_not_permitted"
+                      (:error (apply mt/client method 403 path {:request-options {:headers headers}}
+                                     (some-> body vector))))))))
           (mt/with-premium-features #{}
             (testing "is refused to an admin without the data apps feature, named as the /api/ee/ routes name it"
               (mt/assert-has-premium-feature-error "Data Apps" (request :crowberto 402)))

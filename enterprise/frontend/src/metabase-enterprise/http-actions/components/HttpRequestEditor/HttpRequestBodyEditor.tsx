@@ -36,11 +36,12 @@ export function HttpRequestBodyEditor({
 }: HttpRequestBodyEditorProps) {
   const completion = usePlaceholderCompletion(placeholderOptions);
   const isGet = method === "GET";
+  const bodyTypes = getBodyTypes();
 
   return (
     <FormSection
       label={t`Body`}
-      description={getBodyDescription(body.type)}
+      description={bodyTypes[body.type].description}
       actions={
         <>
           {body.type === "form" && (
@@ -53,7 +54,10 @@ export function HttpRequestBodyEditor({
           <SelectField
             name={`${BODY_KEY}.type`}
             w="8rem"
-            data={getBodyTypeOptions()}
+            data={Object.entries(bodyTypes).map(([value, { label }]) => ({
+              value,
+              label,
+            }))}
             disabled={isGet}
             allowDeselect={false}
             aria-label={t`Body type`}
@@ -120,24 +124,17 @@ function usePlaceholderCompletion(
   );
 }
 
-function getBodyTypeOptions(): { value: BodyType; label: string }[] {
-  return [
-    { value: "json", label: t`JSON` },
-    { value: "form", label: t`Form` },
-    { value: "text", label: t`Text` },
-    { value: "none", label: t`None` },
-  ];
-}
-
-function getBodyDescription(bodyType: BodyType) {
-  return match(bodyType)
-    .with(
-      "json",
-      () =>
-        t`Sent as JSON. A value that is only a placeholder keeps its type, so a number stays a number. A missing optional value leaves its key out.`,
-    )
-    .with("form", () => t`Sent URL-encoded, as a form.`)
-    .with("text", () => t`Sent as plain text, as it is.`)
-    .with("none", () => undefined)
-    .exhaustive();
+function getBodyTypes(): Record<
+  BodyType,
+  { label: string; description?: string }
+> {
+  return {
+    json: {
+      label: t`JSON`,
+      description: t`Sent as JSON. A value that is only a placeholder keeps its type, so a number stays a number. A missing optional value leaves its key out.`,
+    },
+    form: { label: t`Form`, description: t`Sent URL-encoded, as a form.` },
+    text: { label: t`Text`, description: t`Sent as plain text, as it is.` },
+    none: { label: t`None` },
+  };
 }

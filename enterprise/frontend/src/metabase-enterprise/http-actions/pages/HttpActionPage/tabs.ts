@@ -83,14 +83,6 @@ const TABS: Record<HttpActionPageTab, TabInfo> = {
   "used-by": { label: () => t`Used by`, errorPrefixes: [] },
 };
 
-/** The key of the errors the header shows under the name. */
-const NAME_KEY = "name";
-
-/** Whether `key` is one of `prefixes` or under one. */
-function isErrorKeyInAny(key: string, prefixes: readonly string[]): boolean {
-  return prefixes.some((prefix) => isErrorKeyIn(key, prefix));
-}
-
 export function getHttpActionPageTabLabel(tab: HttpActionPageTab): string {
   return TABS[tab].label();
 }
@@ -102,14 +94,16 @@ export function hasHttpActionPageTabErrors(
   const { errorPrefixes, errorRoot } = TABS[tab];
   const prefixes =
     errorRoot === undefined ? errorPrefixes : [errorRoot, ...errorPrefixes];
-  return Object.keys(errors).some((key) => isErrorKeyInAny(key, prefixes));
+  return Object.keys(errors).some((key) =>
+    prefixes.some((prefix) => isErrorKeyIn(key, prefix)),
+  );
 }
 
 /** The messages of `errors` that neither the header nor a tab shows, such as one about the whole request. */
 export function getUnplacedErrorMessages(errors: FormErrors): string[] {
   return getErrorMessages(errors, "", {
     except: [
-      NAME_KEY,
+      "name",
       ...Object.values(TABS).flatMap(({ errorPrefixes }) => errorPrefixes),
     ],
   });

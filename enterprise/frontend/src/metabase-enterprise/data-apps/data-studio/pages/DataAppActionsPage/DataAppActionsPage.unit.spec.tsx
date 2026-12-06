@@ -1,8 +1,9 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
+import fetchMock, { type CallLog } from "fetch-mock";
 import { P, isMatching } from "ts-pattern";
 
 import {
+  parseRequestBody,
   setupActionProvidersEndpoint,
   setupCollectionItemsEndpoint,
   setupHttpActionsEndpoints,
@@ -74,19 +75,13 @@ const MISSING_ID = createMockEntityId("gOnEaCtIoNeNtItYiDxx1");
 
 const HTTP_ACTIONS = [REQUEST_DISCOUNT, POST_UPDATE, LOOKUP_DEAL, OLD_WEBHOOK];
 
-function readBody<Pattern extends P.Pattern<unknown>>(
-  body: unknown,
-  pattern: Pattern,
-): P.infer<Pattern> {
-  const request: unknown = typeof body === "string" ? JSON.parse(body) : null;
-  if (isMatching(pattern)(request)) {
-    return request;
+function readEntityIds(call: CallLog): BaseEntityId[] {
+  const body = parseRequestBody(call);
+  if (isMatching({ entity_ids: P.array(P.when(isBaseEntityID)) }, body)) {
+    return body.entity_ids;
   }
-  throw new Error(`unexpected request body: ${String(body)}`);
+  throw new Error(`unexpected request body: ${JSON.stringify(body)}`);
 }
-
-const readEntityIds = (body: unknown) =>
-  readBody(body, { entity_ids: P.array(P.when(isBaseEntityID)) }).entity_ids;
 
 // a test that fails while it holds a request must not leave it pending for the next one
 let releaseHeldRequests: (() => void)[] = [];
@@ -151,9 +146,9 @@ function setupDataAppActionsServer({
   });
   fetchMock.put(
     `path:/api/ee/apps/${SALES_APP.slug}/allowed-actions`,
-    async ({ options }) => {
+    async (call) => {
       await heldSave;
-      allowed = readEntityIds(options.body);
+      allowed = readEntityIds(call);
       return getApp();
     },
   );
@@ -261,7 +256,22 @@ function getAllowedActionRequests() {
     .calls(`path:/api/ee/apps/${SALES_APP.slug}/allowed-actions`, {
       method: "PUT",
     })
-    .map((call) => readEntityIds(call.options.body));
+    .map(readEntityIds);
+}
+
+/** Opens the Allow dialog, picks the HTTP action named `name` in it, and returns the dialog. */
+async function pickActionToAllow(name: string) {
+  await userEvent.click(
+    await screen.findByRole("button", { name: /Allow HTTP action/ }),
+  );
+  const dialog = await screen.findByRole("dialog");
+  await userEvent.click(within(dialog).getByLabelText("HTTP action"));
+  await userEvent.click(await screen.findByRole("option", { name }));
+  return dialog;
+}
+
+async function confirmAllow(dialog: HTMLElement) {
+  await userEvent.click(within(dialog).getByRole("button", { name: "Allow" }));
 }
 
 describe("DataAppActionsPage", () => {
@@ -349,9 +359,7 @@ describe("DataAppActionsPage", () => {
     expect(options.map((option) => option.textContent)).toEqual(["lookupDeal"]);
 
     await userEvent.click(options[0]);
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Allow" }),
-    );
+    await confirmAllow(dialog);
 
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -376,17 +384,8 @@ describe("DataAppActionsPage", () => {
     );
     const { store } = setup();
 
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Allow HTTP action/ }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    await userEvent.click(within(dialog).getByLabelText("HTTP action"));
-    await userEvent.click(
-      await screen.findByRole("option", { name: "lookupDeal" }),
-    );
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Allow" }),
-    );
+    const dialog = await pickActionToAllow("lookupDeal");
+    await confirmAllow(dialog);
 
     expect(await within(dialog).findByText("Server error")).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toBe(dialog);
@@ -398,14 +397,7 @@ describe("DataAppActionsPage", () => {
 
   it("allows the action picked even once it leaves the list of HTTP actions while the dialog is open", async () => {
     const { store } = setup();
-    await userEvent.click(
-      await screen.findByRole("button", { name: /Allow HTTP action/ }),
-    );
-    const dialog = await screen.findByRole("dialog");
-    await userEvent.click(within(dialog).getByLabelText("HTTP action"));
-    await userEvent.click(
-      await screen.findByRole("option", { name: "lookupDeal" }),
-    );
+    const dialog = await pickActionToAllow("lookupDeal");
 
     await act(async () => {
       await store.dispatch(
@@ -416,9 +408,7 @@ describe("DataAppActionsPage", () => {
       );
       await fetchMock.callHistory.flush(true);
     });
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Allow" }),
-    );
+    await confirmAllow(dialog);
 
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -502,15 +492,7 @@ describe("DataAppActionsPage", () => {
     );
     await removeRow("requestDiscount");
     await waitFor(() => expect(allowButton).toBeEnabled());
-    await userEvent.click(allowButton);
-    const dialog = await screen.findByRole("dialog");
-    await userEvent.click(within(dialog).getByLabelText("HTTP action"));
-    await userEvent.click(
-      await screen.findByRole("option", { name: "lookupDeal" }),
-    );
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Allow" }),
-    );
+    await confirmAllow(await pickActionToAllow("lookupDeal"));
 
     await waitFor(() => expect(getAllowedActionRequests()).toHaveLength(3));
     expect(getAllowedActionRequests()).toEqual([

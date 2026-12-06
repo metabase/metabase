@@ -124,13 +124,6 @@ describe("getSaveErrors", () => {
   });
 });
 
-function parseStatus(text: string): number | undefined {
-  const status = Number(text);
-  return Number.isInteger(status) && status >= 100 && status <= 599
-    ? status
-    : undefined;
-}
-
 describe("fields", () => {
   it("removes a key whose text is cleared, but keeps empty text for a required field and in a row", async () => {
     renderFormFields(
@@ -163,7 +156,7 @@ describe("fields", () => {
       <TagsField<number>
         name="success_status"
         aria-label="Success statuses"
-        parse={parseStatus}
+        parse={(text) => (/^\d+$/.test(text) ? Number(text) : undefined)}
       />,
       { initialValues: {} },
     );

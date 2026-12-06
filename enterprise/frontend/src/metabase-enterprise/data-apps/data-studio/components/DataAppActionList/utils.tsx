@@ -8,20 +8,38 @@ import {
 } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import {
+  HttpActionStatusBadge,
   getNameColumn,
-  getStatusColumn,
   getTypeAndRequestLabels,
 } from "metabase-enterprise/http-actions/components/HttpActionTable";
-import { getRowMenuColumn } from "metabase-enterprise/http-actions/components/HttpListTable";
+import {
+  getRowMenuColumn,
+  getStatusColumn,
+} from "metabase-enterprise/http-actions/components/HttpListTable";
 import type {
   ActionProvider,
   BaseEntityId,
   CollectionItem,
   DataApp,
   HttpAction,
+  HttpActionStatus,
 } from "metabase-types/api";
 
-import type { DataAppActionRow } from "./types";
+/**
+ * A row of a data app's Actions tab: an action in the app's collection, which the app may run without listing it, an
+ * HTTP action on its allowed list, or an id on that list that names no live HTTP action.
+ */
+type DataAppActionRow = {
+  id: string;
+  name: string;
+  /** `null` for an id that names no action. */
+  typeLabel: string | null;
+  /** The page the row opens, none for an id that names no action. */
+  url?: string;
+  status?: HttpActionStatus;
+  /** The id on the allowed list, which the row's menu removes; none for an action in the collection. */
+  entityId?: BaseEntityId;
+};
 
 type GetRowsOpts = {
   app: DataApp;
@@ -100,7 +118,9 @@ export function getColumns({
         <Ellipsified>{row.original.typeLabel ?? "-"}</Ellipsified>
       ),
     },
-    getStatusColumn((row) => row.status),
+    getStatusColumn(({ status }) =>
+      status === undefined ? null : <HttpActionStatusBadge status={status} />,
+    ),
   ];
 
   if (onRemove === undefined) {

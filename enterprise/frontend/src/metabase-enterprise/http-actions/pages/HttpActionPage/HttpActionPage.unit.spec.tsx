@@ -2,7 +2,6 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
-  countRequests,
   getRouteRequestBodies,
   parseRequestBody,
   setupCreateHttpActionEndpoint,
@@ -20,6 +19,7 @@ import type {
 } from "metabase-types/api";
 import {
   createMockActionProvider,
+  createMockActionTestResponse,
   createMockActionTestResult,
   createMockDataApp,
   createMockHttpRequestAction,
@@ -28,7 +28,10 @@ import {
 
 import {
   type SetupHttpActionPageOpts,
+  clickButton,
+  getResolveCount,
   pickOption,
+  refusal,
   replaceText,
   saveAndGetBody,
   setupHttpActionPage,
@@ -69,19 +72,7 @@ const TEST_RESPONSE_BODY =
   '{"data":{"id":"r_1","n":1,"items":[{"sku.code":"A1"}]}}';
 
 const TEST_RUN = createMockActionTestResult({
-  request: {
-    method: "POST",
-    url: "https://crm.acme.com/deals/5",
-    headers: { Authorization: "Bearer ***" },
-    body: '{"source":"metabase"}',
-  },
-  response: {
-    status: 201,
-    headers: { "x-request-id": "abc" },
-    body: TEST_RESPONSE_BODY,
-    truncated: false,
-  },
-  result: { request_id: "r_1" },
+  response: createMockActionTestResponse({ body: TEST_RESPONSE_BODY }),
 });
 
 const SALES_APP = createMockDataApp({
@@ -138,9 +129,7 @@ function refuseParameters(
         getErrors(parameter, `http_action.parameters[${index}]`),
       ),
     );
-    return Object.keys(errors).length > 0
-      ? { status: 400, body: { errors } }
-      : RESOLVED;
+    return Object.keys(errors).length > 0 ? refusal(errors) : RESOLVED;
   };
 }
 
@@ -148,10 +137,6 @@ const PUT_ROUTE = `http-action-${REQUEST_DISCOUNT.id}-put`;
 
 function getLastTestBody(): unknown {
   return getRouteRequestBodies("action-test").at(-1);
-}
-
-function getResolveCount() {
-  return countRequests("POST", "/api/ee/http-action/resolve");
 }
 
 function getTextInputs() {
@@ -176,10 +161,9 @@ async function sendTest() {
 }
 
 async function openPicker() {
-  await userEvent.click(
-    within(screen.getByRole("region", { name: "Result" })).getByRole("button", {
-      name: "Pick from the last test response",
-    }),
+  await clickButton(
+    screen.getByRole("region", { name: "Result" }),
+    "Pick from the last test response",
   );
 }
 
@@ -250,15 +234,10 @@ describe("HttpActionPage", () => {
         }),
       });
       fetchMock.modifyRoute(PUT_ROUTE, {
-        response: {
-          status: 400,
-          body: {
-            errors: {
-              "http_action.secrets":
-                "These placeholders aren't declared in secrets: {{secrets.crm_api_token}}.",
-            },
-          },
-        },
+        response: refusal({
+          "http_action.secrets":
+            "These placeholders aren't declared in secrets: {{secrets.crm_api_token}}.",
+        }),
       });
 
       await replaceText(
@@ -292,7 +271,7 @@ describe("HttpActionPage", () => {
       const message = "An HTTP action named takenName already exists.";
       setup();
       fetchMock.modifyRoute(PUT_ROUTE, {
-        response: { status: 400, body: { errors: { name: message } } },
+        response: refusal({ name: message }),
       });
 
       const name = await screen.findByPlaceholderText("Name");
@@ -325,12 +304,7 @@ describe("HttpActionPage", () => {
     ])(
       "shows an error at $key above the tabs, marks the $tab tab, and doesn't test the draft",
       async ({ key, message, tab }) => {
-        setup({
-          resolution: () => ({
-            status: 400,
-            body: { errors: { [key]: message } },
-          }),
-        });
+        setup({ resolution: () => refusal({ [key]: message }) });
 
         await replaceText(
           await screen.findByLabelText("URL"),
@@ -704,9 +678,7 @@ describe("HttpActionPage", () => {
       );
       expect(within(result).getByLabelText("Field type")).toHaveValue("String");
 
-      await userEvent.click(
-        within(result).getByRole("button", { name: /Add field/ }),
-      );
+      await clickButton(result, /Add field/);
       const names = within(result).getAllByLabelText("Field name");
       await userEvent.type(names[1], "items");
       await userEvent.type(
@@ -812,9 +784,7 @@ describe("HttpActionPage", () => {
       setup();
 
       const headers = await screen.findByRole("region", { name: "Headers" });
-      await userEvent.click(
-        within(headers).getByRole("button", { name: /Add header/ }),
-      );
+      await clickButton(headers, /Add header/);
       const values = within(headers).getAllByLabelText("Header value");
       await userEvent.type(values[values.length - 1], "abc");
       expect(
@@ -856,9 +826,7 @@ describe("HttpActionPage", () => {
       await screen.findByRole("region", { name: "Raw response" });
       await userEvent.click(screen.getByRole("tab", { name: "Response" }));
       const result = screen.getByRole("region", { name: "Result" });
-      await userEvent.click(
-        within(result).getByRole("button", { name: pickLabel }),
-      );
+      await clickButton(result, pickLabel);
       await userEvent.click(
         await screen.findByRole("button", {
           name: "data.items[0]['sku.code']",
@@ -1039,9 +1007,7 @@ describe("HttpActionPage", () => {
         within(dialog).getByText("Your unsaved changes will be lost."),
       ).toBeInTheDocument();
 
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Archive" }),
-      );
+      await clickButton(dialog, "Archive");
 
       await waitFor(() =>
         expect(router?.location.pathname).toBe("/data-studio/http-actions"),
@@ -1069,10 +1035,7 @@ describe("HttpActionPage", () => {
       ).toBeInTheDocument();
 
       await userEvent.click(screen.getByRole("button", { name: "Restore" }));
-      const dialog = await screen.findByRole("dialog");
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Restore" }),
-      );
+      await clickButton(await screen.findByRole("dialog"), "Restore");
 
       await waitFor(() =>
         expect(getRouteRequestBodies(PUT_ROUTE)).toEqual([{ archived: false }]),

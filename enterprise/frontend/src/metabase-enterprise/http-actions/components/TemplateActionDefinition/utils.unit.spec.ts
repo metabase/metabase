@@ -1,7 +1,9 @@
 import type { HttpActionProviderDefinition } from "metabase-types/api";
 import { createMockActionProviderTemplate } from "metabase-types/api/mocks";
 
-import { toTemplateActionDraft } from "./use-template-action-form";
+import { buildKeepingStored } from "../HttpActionForm";
+
+import { buildTemplateDefinition } from "./use-template-action-form";
 import {
   getMissingConfigMessage,
   getTemplateHints,
@@ -24,17 +26,15 @@ function getDraftDefinition(
     name: "fileTicket",
     http_action_provider: definition,
   });
-  const draft = toTemplateActionDraft(
+  return buildKeepingStored(
+    buildTemplateDefinition,
     values(edited),
     values(stored ?? edited),
     stored,
   );
-  return draft.type === "http_action_provider"
-    ? draft.http_action_provider
-    : undefined;
 }
 
-describe("toTemplateActionDraft", () => {
+describe("buildKeepingStored of a template action", () => {
   it("sends the stored definition itself while the values mean what it means", () => {
     expect(
       getDraftDefinition(

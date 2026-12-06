@@ -95,7 +95,7 @@ describe("ParameterLimitInputs", () => {
       <ParameterLimitInputs
         type={type}
         limits={{}}
-        getError={() => undefined}
+        errorKey="limits"
         onChange={jest.fn<void, [HttpParameterLimits]>()}
       />,
     );

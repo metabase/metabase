@@ -1,30 +1,14 @@
 import { t } from "ttag";
 import _ from "underscore";
 
-import type {
-  HttpActionParameter,
-  HttpActionProviderParameter,
-} from "metabase-types/api";
+import type { HttpActionParameter } from "metabase-types/api";
 
 import { isValueOfType } from "../../utils";
-import type { HttpParameterType } from "../HttpParameterInputs";
-
-/** Every field a parameter of any type can have. */
-export type HttpActionParameterFields = HttpActionProviderParameter & {
-  slug: string;
-  type: HttpParameterType;
-};
-
-/** The keys a parameter of each type has besides those of every parameter and its default. */
-const TYPE_KEYS: Record<HttpParameterType, readonly string[]> = {
-  string: ["max_length"],
-  integer: ["min", "max"],
-  number: ["min", "max"],
-  boolean: [],
-  date: [],
-  datetime: [],
-  enum: ["values"],
-};
+import {
+  type HttpActionParameterFields,
+  type HttpParameterType,
+  LIMIT_FIELDS,
+} from "../HttpParameterInputs";
 
 const SHARED_KEYS = ["slug", "name", "description", "required", "hidden"];
 
@@ -44,7 +28,7 @@ export function updateHttpActionParameter(
     Number.isNaN(value) ? 0 : value,
     fields.type,
   );
-  // the table keeps exactly the keys of `fields.type`, which TypeScript can't follow through a lookup
+  // the keys picked are exactly those of `fields.type`, which TypeScript can't follow through a lookup
   return {
     ...pickTypeKeys(fields, SHARED_KEYS),
     ...(isDefaultKept ? { default: value } : {}),
@@ -56,7 +40,11 @@ function pickTypeKeys<T extends { type: HttpParameterType }>(
   fields: T,
   sharedKeys: readonly string[] = [],
 ) {
-  const keys = [...sharedKeys, ...TYPE_KEYS[fields.type]];
+  const keys = [
+    ...sharedKeys,
+    ...LIMIT_FIELDS[fields.type],
+    ...(fields.type === "enum" ? ["values"] : []),
+  ];
   const picked = _.pick(
     fields,
     (value, key) => value !== undefined && keys.includes(key),

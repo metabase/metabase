@@ -1,5 +1,4 @@
-import type { Row } from "@tanstack/react-table";
-import { useCallback, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { ForwardRefLink, Link } from "metabase/common/components/Link";
@@ -47,7 +46,6 @@ export function HttpActionListPage({
   archived = false,
 }: HttpActionListPageProps) {
   usePageTitle(archived ? t`Archived HTTP actions` : t`HTTP actions`);
-  const navigate = useNavigate();
   const [rowChange, setRowChange] = useState<RowChange>();
   const isRemoteSyncReadOnly = useSelector(
     PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
@@ -72,11 +70,6 @@ export function HttpActionListPage({
       onChange: (row, change) => setRowChange({ row, change }),
     });
   }, [archived, isRemoteSyncReadOnly]);
-  const handleRowActivate = useCallback(
-    (row: Row<HttpActionRow>) =>
-      navigate(Urls.dataStudioHttpAction(row.original.id)),
-    [navigate],
-  );
 
   return (
     <PageContainer
@@ -129,7 +122,7 @@ export function HttpActionListPage({
             </>
           )
         }
-        onRowActivate={handleRowActivate}
+        getRowUrl={(row) => Urls.dataStudioHttpAction(row.id)}
       />
       {rowChange !== undefined && (
         <HttpActionArchiveModal

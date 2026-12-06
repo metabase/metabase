@@ -57,3 +57,8 @@ export function mergeErrors(errorMaps: FormErrors[]): FormErrors {
 export function getFirstError(errors: FormErrors): string | undefined {
   return Object.values(errors).find((message) => message !== undefined);
 }
+
+/** Why an action named `name` can't be saved: a blank name. Undefined for any other name. */
+export function getMissingNameMessage(name: string): string | undefined {
+  return name.trim() === "" ? t`The action needs a name.` : undefined;
+}

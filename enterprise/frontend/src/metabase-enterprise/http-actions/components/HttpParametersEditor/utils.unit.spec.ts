@@ -1,9 +1,8 @@
 import type { HttpActionParameter } from "metabase-types/api";
 
-import {
-  type HttpActionParameterFields,
-  updateHttpActionParameter,
-} from "./utils";
+import type { HttpActionParameterFields } from "../HttpParameterInputs";
+
+import { updateHttpActionParameter } from "./utils";
 
 describe("updateHttpActionParameter", () => {
   it.each<{

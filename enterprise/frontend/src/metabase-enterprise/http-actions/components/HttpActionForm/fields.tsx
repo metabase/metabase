@@ -29,25 +29,26 @@ type FieldProps = {
   errorKey?: string;
 };
 
-type FieldInputProps<P, ValueProp extends string = "value"> = FieldProps &
-  Omit<P, ValueProp | "onChange" | "error">;
+/** The props of a field over an input with props `P`: `name` in place of the value, setter and error, which it sets. */
+export type FieldInputProps<
+  P,
+  ValueProp extends string = "value",
+> = FieldProps & Omit<P, ValueProp | "onChange" | "error">;
 
 type InputState = { required?: boolean; disabled?: boolean };
 
 /**
  * The field at `name` as [[useHttpActionField]] binds it, and the props of its input: the rest of `props`, its error,
- * and disabled while the form is read-only. A `required` field keeps a blank value, as its key can't be absent.
+ * and disabled while the form is read-only. With `keepBlank`, by default for a `required` field, whose key can't be
+ * absent, a blank value is written as given.
  */
-function useFieldInput<T, P extends FieldProps & InputState>({
-  name,
-  errorKey,
-  required,
-  disabled,
-  ...props
-}: P) {
+export function useFieldInput<T, P extends FieldProps & InputState>(
+  { name, errorKey, required, disabled, ...props }: P,
+  keepBlank = required,
+) {
   const { value, setValue, error, readOnly } = useHttpActionField<T>(name, {
     errorKey,
-    keepBlank: required,
+    keepBlank,
   });
   const inputProps = {
     ...props,

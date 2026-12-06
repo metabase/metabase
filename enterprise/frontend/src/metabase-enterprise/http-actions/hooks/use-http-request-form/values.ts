@@ -4,7 +4,6 @@ import _ from "underscore";
 import type {
   HttpActionBody,
   HttpActionDefinition,
-  HttpActionDraft,
   HttpActionParameter,
   HttpActionRequestTemplate,
   HttpActionResponse,
@@ -190,32 +189,8 @@ export function getParameterItems(
   }));
 }
 
-/**
- * What a save, test and resolve of `values` send, with each part that means what the same part of `savedValues` means
- * written as it is in `stored`, the saved definition, which is exported to git as it's sent: a save that rewrote parts
- * it didn't change would conflict with edits made there. Undefined while the JSON body doesn't parse.
- */
-export function toRequestDraft(
-  values: HttpRequestFormValues,
-  savedValues: HttpRequestFormValues,
-  stored: HttpActionDefinition | undefined,
-): Extract<HttpActionDraft, { type: "http_action" }> | undefined {
-  const built = build(values);
-  if (built === undefined) {
-    return undefined;
-  }
-  const asBuilt = stored !== undefined ? build(savedValues) : undefined;
-  return {
-    type: "http_action",
-    http_action:
-      stored !== undefined && asBuilt !== undefined
-        ? // each part is `built`'s, or `stored`'s at the same path where it means what `built`'s does
-          (keepStored(built, asBuilt, stored) as HttpActionDefinition)
-        : built,
-  };
-}
-
-function build(
+/** The definition a save, test and resolve of `values` send. Undefined while the JSON body doesn't parse. */
+export function buildDefinition(
   values: HttpRequestFormValues,
 ): HttpActionDefinition | undefined {
   const {
@@ -333,55 +308,4 @@ function getParameterMeaning(
 /** The entries of `parts` that are neither undefined nor an empty list or map. */
 function nonEmpty<T extends Record<string, unknown>>(parts: T): Partial<T> {
   return _.omit(parts, (value) => value === undefined || _.isEmpty(value));
-}
-
-/**
- * `built`, with each part that equals the same part of `asBuilt` written as it is in `stored`. Maps are compared key by
- * key, so a stored key that a build leaves out, such as an empty `result`, comes back; list items are matched by
- * `slug` when they have one, as parameters do, and by place otherwise.
- */
-export function keepStored(
-  built: unknown,
-  asBuilt: unknown,
-  stored: unknown,
-): unknown {
-  if (_.isEqual(built, asBuilt)) {
-    return stored;
-  }
-  if (Array.isArray(built) && Array.isArray(asBuilt) && Array.isArray(stored)) {
-    return built.map((item, index) =>
-      keepStored(
-        item,
-        findItem(asBuilt, item, index),
-        findItem(stored, item, index),
-      ),
-    );
-  }
-  if (
-    isMap(stored) &&
-    isMap(asBuilt) &&
-    (isMap(built) || built === undefined)
-  ) {
-    const keys = _.union(Object.keys(built ?? {}), Object.keys(stored));
-    const kept = Object.fromEntries(
-      keys.flatMap((key) => {
-        const value = keepStored(built?.[key], asBuilt[key], stored[key]);
-        return value !== undefined ? [[key, value]] : [];
-      }),
-    );
-    // a part that's gone stays gone, unless a stored key that a build leaves out is all that's left of it
-    return built === undefined && _.isEmpty(kept) ? undefined : kept;
-  }
-  return built;
-}
-
-function isMap(value: unknown): value is Record<string, unknown> {
-  return isObject(value) && !Array.isArray(value);
-}
-
-function findItem(items: unknown[], item: unknown, index: number): unknown {
-  const slug = isMap(item) ? item.slug : undefined;
-  return typeof slug === "string"
-    ? items.find((other) => isMap(other) && other.slug === slug)
-    : items[index];
 }

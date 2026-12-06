@@ -24,13 +24,10 @@ import {
   getParameterItems,
 } from "../../hooks/use-http-request-form";
 import { ErrorList, getErrorMessages, useFormErrors } from "../HttpActionForm";
+import type { HttpActionParameterFields } from "../HttpParameterInputs";
 
 import { HttpParameterDetails } from "./HttpParameterDetails";
-import {
-  type HttpActionParameterFields,
-  getParameterTypeLabel,
-  updateHttpActionParameter,
-} from "./utils";
+import { getParameterTypeLabel, updateHttpActionParameter } from "./utils";
 
 const PARAMETERS_KEY = "http_action.parameters";
 

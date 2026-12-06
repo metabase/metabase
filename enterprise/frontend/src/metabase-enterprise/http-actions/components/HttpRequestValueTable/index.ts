@@ -1,4 +1,4 @@
-export { getNameColumn, getStatusColumn, getUsedByColumn } from "./columns";
+export { getNameColumn, getUsedByColumn } from "./columns";
 export { HttpRequestValueList } from "./HttpRequestValueList";
 export { HttpRequestValueModal } from "./HttpRequestValueModal";
 export { HttpRequestValueStatusBadge } from "./HttpRequestValueStatusBadge";

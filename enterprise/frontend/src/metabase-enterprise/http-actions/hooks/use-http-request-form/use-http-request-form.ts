@@ -1,10 +1,10 @@
-import type { HttpAction, HttpRequestAction } from "metabase-types/api";
+import type { HttpRequestAction } from "metabase-types/api";
 
 import { useHttpActionFormState } from "../../components/HttpActionForm";
 
-import { getMissing, getRequestClientErrors } from "./errors";
+import { getMissingRequestMessage, getRequestClientErrors } from "./errors";
 import type { HttpRequestFormValues } from "./types";
-import { toRequestDraft } from "./values";
+import { buildDefinition } from "./values";
 
 /** The state of the form of an `http_action`, inside a `FormProvider` that starts with its [[toFormValues]]. */
 export function useHttpRequestForm(action: HttpRequestAction | undefined) {
@@ -13,13 +13,11 @@ export function useHttpRequestForm(action: HttpRequestAction | undefined) {
     HttpRequestAction["http_action"]
   >({
     action,
-    getStored,
-    toDraft: toRequestDraft,
+    getStored: (saved) =>
+      saved.type === "http_action" ? saved.http_action : undefined,
+    build: buildDefinition,
+    toDraft: (http_action) => ({ type: "http_action", http_action }),
     getClientErrors: getRequestClientErrors,
-    getMissing,
+    getMissingTest: getMissingRequestMessage,
   });
-}
-
-function getStored(action: HttpAction) {
-  return action.type === "http_action" ? action.http_action : undefined;
 }

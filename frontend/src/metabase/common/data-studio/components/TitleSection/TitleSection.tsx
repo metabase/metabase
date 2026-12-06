@@ -7,8 +7,7 @@ type TitleSectionProps = {
   description?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;
-  withCard?: boolean;
-  /** A region landmark, named by its label, for a section worth finding by it. */
+  /** A region landmark named by its label, with its children on the page instead of in a card. */
   asRegion?: boolean;
   "data-testid"?: string;
 };
@@ -18,7 +17,6 @@ export function TitleSection({
   description,
   actions,
   children,
-  withCard = true,
   asRegion = false,
   "data-testid": dataTestId,
 }: TitleSectionProps) {
@@ -41,12 +39,12 @@ export function TitleSection({
         </Stack>
         {actions}
       </Group>
-      {withCard ? (
+      {asRegion ? (
+        children
+      ) : (
         <Card p={0} shadow="none" withBorder data-testid="title-section-card">
           {children}
         </Card>
-      ) : (
-        children
       )}
     </Stack>
   );

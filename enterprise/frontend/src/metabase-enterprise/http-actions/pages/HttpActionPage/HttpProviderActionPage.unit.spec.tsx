@@ -2,7 +2,6 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
-  countRequests,
   getRouteRequestBodies,
   setupCreateHttpActionEndpoint,
   setupHttpActionsEndpoints,
@@ -26,7 +25,10 @@ import {
 
 import {
   type SetupHttpActionPageOpts,
+  clickButton,
+  getResolveCount,
   pickOption,
+  refusal,
   replaceText,
   saveAndGetBody,
   setupHttpActionPage,
@@ -189,10 +191,6 @@ function setup({
 }
 
 const PUT_ROUTE = `http-action-${POST_UPDATE.id}-put`;
-
-function getResolveCount() {
-  return countRequests("POST", "/api/ee/http-action/resolve");
-}
 
 async function detach() {
   const findButton = () =>
@@ -362,9 +360,7 @@ describe("HttpProviderActionPage", () => {
         name: "Secret bindings",
       });
       expect(await within(secrets).findByText("Not set")).toBeInTheDocument();
-      await userEvent.click(
-        within(secrets).getByRole("button", { name: "Create secret" }),
-      );
+      await clickButton(secrets, "Create secret");
       const dialog = await screen.findByRole("dialog");
       expect(within(dialog).getByLabelText("Name")).toHaveValue(
         "slack_bot_token",
@@ -374,9 +370,7 @@ describe("HttpProviderActionPage", () => {
       );
       await userEvent.type(within(dialog).getByLabelText("Value"), "xoxb-1");
       expect(within(dialog).getByLabelText("Value")).toHaveValue("xoxb-1");
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Create" }),
-      );
+      await clickButton(dialog, "Create");
 
       await waitFor(() =>
         expect(getRouteRequestBodies("http-request-secret-post")).toEqual([
@@ -465,16 +459,12 @@ describe("HttpProviderActionPage", () => {
       const variables = await screen.findByRole("region", {
         name: "Variable bindings",
       });
-      await userEvent.click(
-        within(variables).getByRole("button", { name: "Use another variable" }),
-      );
+      await clickButton(variables, "Use another variable");
       await pickOption("Slack API URL", "ops_slack_api_url");
       expect(
         within(variables).getByText("slack.ops.test/api"),
       ).toBeInTheDocument();
-      await userEvent.click(
-        within(variables).getByRole("button", { name: "Done" }),
-      );
+      await clickButton(variables, "Done");
       expect(screen.queryByLabelText("Slack API URL")).not.toBeInTheDocument();
       expect(
         within(variables).getByRole("button", { name: "Use another variable" }),
@@ -613,9 +603,7 @@ describe("HttpProviderActionPage", () => {
         within(title).queryByRole("button", { name: "Reset to template" }),
       ).not.toBeInTheDocument();
 
-      await userEvent.click(
-        within(priority).getByRole("button", { name: "Reset to template" }),
-      );
+      await clickButton(priority, "Reset to template");
       expect(
         within(priority).queryByText(/^Template:/),
       ).not.toBeInTheDocument();
@@ -664,12 +652,7 @@ describe("HttpProviderActionPage", () => {
         action: FILE_TICKET,
         resolution: (definition) =>
           definition.parameters?.title?.max_length === 1000
-            ? {
-                status: 400,
-                body: {
-                  errors: { "http_action_provider.parameters.title": message },
-                },
-              }
+            ? refusal({ "http_action_provider.parameters.title": message })
             : resolve(definition),
       });
 
@@ -703,10 +686,8 @@ describe("HttpProviderActionPage", () => {
               },
             },
           }),
-          resolution: () => ({
-            status: 400,
-            body: { errors: { [`http_action_provider.${key}`]: message } },
-          }),
+          resolution: () =>
+            refusal({ [`http_action_provider.${key}`]: message }),
         });
 
         const section = await screen.findByRole("region", { name: region });
@@ -831,12 +812,7 @@ describe("HttpProviderActionPage", () => {
         action: FILE_TICKET,
         resolution: (definition) =>
           definition.config?.project === "{{secrets.x}}"
-            ? {
-                status: 400,
-                body: {
-                  errors: { "http_action_provider.config.project": message },
-                },
-              }
+            ? refusal({ "http_action_provider.config.project": message })
             : resolve(definition),
       });
 
@@ -942,9 +918,7 @@ describe("HttpProviderActionPage", () => {
       );
       const dialog = await screen.findByRole("dialog");
       await userEvent.type(within(dialog).getByLabelText("Value"), "xoxb-1");
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Cancel" }),
-      );
+      await clickButton(dialog, "Cancel");
       await waitFor(() =>
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
       );
@@ -972,9 +946,7 @@ describe("HttpProviderActionPage", () => {
       await detach();
       const dialog = await screen.findByRole("dialog");
       expect(within(dialog).queryByRole("checkbox")).not.toBeInTheDocument();
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Detach" }),
-      );
+      await clickButton(dialog, "Detach");
 
       await waitFor(() =>
         expect(getRouteRequestBodies(PUT_ROUTE)).toEqual([
@@ -1021,9 +993,7 @@ describe("HttpProviderActionPage", () => {
         for (let click = 0; click < checkboxClicks; click++) {
           await userEvent.click(checkbox);
         }
-        await userEvent.click(
-          within(dialog).getByRole("button", { name: "Detach" }),
-        );
+        await clickButton(dialog, "Detach");
 
         await waitFor(() =>
           expect(getRouteRequestBodies(PUT_ROUTE)).toMatchObject([

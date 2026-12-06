@@ -1,5 +1,5 @@
-import { match } from "ts-pattern";
 import { t } from "ttag";
+import _ from "underscore";
 
 import type { TextInputProps } from "metabase/ui";
 import type {
@@ -22,12 +22,32 @@ export type HttpParameterType = HttpActionParameter["type"];
 
 export type HttpParameterValue = string | number | boolean;
 
+/** Every field a parameter of any type can have. */
+export type HttpActionParameterFields = HttpActionProviderParameter & {
+  slug: string;
+  type: HttpParameterType;
+};
+
 export type HttpParameterLimits = Pick<
   HttpActionProviderParameter,
   "min" | "max" | "max_length"
 >;
 
 export type HttpParameterLimitField = keyof HttpParameterLimits;
+
+/** The limits a parameter of each type can have. */
+export const LIMIT_FIELDS: Record<
+  HttpParameterType,
+  readonly HttpParameterLimitField[]
+> = {
+  string: ["max_length"],
+  integer: ["min", "max"],
+  number: ["min", "max"],
+  boolean: [],
+  date: [],
+  datetime: [],
+  enum: [],
+};
 
 export function getBooleanOptions() {
   return [
@@ -36,22 +56,11 @@ export function getBooleanOptions() {
   ];
 }
 
-/** The boolean an option of [[getBooleanOptions]] stands for; undefined when none is chosen. */
-export function parseBooleanOption(option: string | null): boolean | undefined {
-  return option === null ? undefined : option === "true";
-}
-
-/** The limits of a parameter. */
+/** The limits of a parameter that its type has. */
 export function getParameterLimits(
-  parameter: HttpActionParameter,
+  parameter: Pick<HttpActionParameterFields, "type" | HttpParameterLimitField>,
 ): HttpParameterLimits {
-  return match(parameter)
-    .with({ type: "integer" }, { type: "number" }, ({ min, max }) => ({
-      min,
-      max,
-    }))
-    .with({ type: "string" }, ({ max_length }) => ({ max_length }))
-    .otherwise(() => ({}));
+  return _.pick(parameter, ...LIMIT_FIELDS[parameter.type]);
 }
 
 /** `text`, or undefined for an input that has been cleared. */

@@ -1,23 +1,22 @@
 import type {
   ActionTestResult,
   HttpActionDraft,
-  HttpActionProviderParameter,
   WritebackActionId,
 } from "metabase-types/api";
 
-import type { ParameterValue, ValueParameter } from "../HttpParameterInputs";
+import type {
+  HttpActionParameterFields,
+  HttpParameterValue,
+} from "../HttpParameterInputs";
 
 /** A typed parameter as the test form reads it, which a template action may have narrowed. */
-export type HttpActionTestParameter = ValueParameter & {
-  slug: string;
-  default?: ParameterValue;
-} & Omit<HttpActionProviderParameter, "default" | "values">;
+export type HttpActionTestParameter = HttpActionParameterFields;
 
 /**
  * The values the admin has set, by slug. A slug that isn't a key has its default; one whose value is undefined has been
  * cleared.
  */
-export type HttpActionTestValues = Partial<Record<string, ParameterValue>>;
+export type HttpActionTestValues = Partial<Record<string, HttpParameterValue>>;
 
 export type HttpActionTestTarget =
   | { action_id: WritebackActionId }

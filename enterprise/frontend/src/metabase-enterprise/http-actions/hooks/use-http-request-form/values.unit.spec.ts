@@ -1,16 +1,13 @@
 import type { HttpActionDefinition } from "metabase-types/api";
 
-import type {
-  BodyValues,
-  HttpRequestFormValues,
-  RequestValues,
-  ResponseValues,
-} from "./types";
+import { buildKeepingStored } from "../../components/HttpActionForm";
+
+import type { BodyValues, HttpRequestFormValues } from "./types";
 import {
+  buildDefinition,
   getParameterItems,
   setMethod,
   toFormValues,
-  toRequestDraft,
 } from "./values";
 
 const REQUEST_DISCOUNT: HttpActionDefinition = {
@@ -58,17 +55,15 @@ const REQUEST_DISCOUNT: HttpActionDefinition = {
   },
 };
 
-function withRequest(
+function withPart<K extends "request" | "response">(
   values: HttpRequestFormValues,
-  request: Partial<RequestValues>,
+  key: K,
+  changes: Partial<HttpRequestFormValues["http_action"][K]>,
 ): HttpRequestFormValues {
   const { http_action } = values;
   return {
     ...values,
-    http_action: {
-      ...http_action,
-      request: { ...http_action.request, ...request },
-    },
+    http_action: { ...http_action, [key]: { ...http_action[key], ...changes } },
   };
 }
 
@@ -76,23 +71,9 @@ function withBody(
   values: HttpRequestFormValues,
   body: Partial<BodyValues>,
 ): HttpRequestFormValues {
-  return withRequest(values, {
+  return withPart(values, "request", {
     body: { ...values.http_action.request.body, ...body },
   });
-}
-
-function withResponse(
-  values: HttpRequestFormValues,
-  response: Partial<ResponseValues>,
-): HttpRequestFormValues {
-  const { http_action } = values;
-  return {
-    ...values,
-    http_action: {
-      ...http_action,
-      response: { ...http_action.response, ...response },
-    },
-  };
 }
 
 /** The definition `values` save, with the parts that mean what they do in `stored` written as stored. */
@@ -102,10 +83,10 @@ function getDefinition(
 ) {
   const savedValues =
     stored !== undefined ? toFormValues(values.name, stored) : values;
-  return toRequestDraft(values, savedValues, stored)?.http_action;
+  return buildKeepingStored(buildDefinition, values, savedValues, stored);
 }
 
-describe("toFormValues and toRequestDraft", () => {
+describe("toFormValues and buildDefinition", () => {
   it.each([REQUEST_DISCOUNT])(
     "gives back the definition the values were made from %#",
     (definition) => {
@@ -116,7 +97,7 @@ describe("toFormValues and toRequestDraft", () => {
   );
 
   it("leaves out what new values leave empty", () => {
-    const values = withRequest(toFormValues(""), {
+    const values = withPart(toFormValues(""), "request", {
       url: " https://crm.acme.com ",
     });
 
@@ -152,7 +133,7 @@ describe("toFormValues and toRequestDraft", () => {
   );
 });
 
-describe("toRequestDraft with the stored definition", () => {
+describe("buildKeepingStored with the stored definition", () => {
   const STORED: HttpActionDefinition = {
     parameters: [
       {
@@ -178,7 +159,7 @@ describe("toRequestDraft with the stored definition", () => {
   };
 
   it("writes back each part the values don't change as it's stored", () => {
-    const values = withRequest(toFormValues("lookupDeal", STORED), {
+    const values = withPart(toFormValues("lookupDeal", STORED), "request", {
       timeout_ms: 5000,
     });
 
@@ -218,7 +199,7 @@ describe("toRequestDraft with the stored definition", () => {
         request: { method: "GET", url: "https://crm.acme.com" },
         response: { error_message: "error.message", result: {} },
       };
-      const values = withResponse(toFormValues("lookupDeal", stored), {
+      const values = withPart(toFormValues("lookupDeal", stored), "response", {
         error_message,
       });
 

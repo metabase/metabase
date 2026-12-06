@@ -2,9 +2,7 @@ import type {
   CreateHttpRequestEnvRequest,
   CreateHttpRequestSecretRequest,
   HttpRequestEnv,
-  HttpRequestEnvId,
   HttpRequestSecret,
-  HttpRequestSecretId,
   StoredHttpRequestEnv,
   StoredHttpRequestSecret,
   UpdateHttpRequestEnvRequest,
@@ -19,6 +17,25 @@ import {
   provideHttpRequestItemListTags,
 } from "./tags";
 
+type EnterpriseEndpointBuilder = Parameters<
+  Parameters<typeof EnterpriseApi.injectEndpoints>[0]["endpoints"]
+>[0];
+
+type HttpRequestItemTypes = {
+  secret: {
+    item: HttpRequestSecret;
+    stored: StoredHttpRequestSecret;
+    create: CreateHttpRequestSecretRequest;
+    update: UpdateHttpRequestSecretRequest;
+  };
+  env: {
+    item: HttpRequestEnv;
+    stored: StoredHttpRequestEnv;
+    create: CreateHttpRequestEnvRequest;
+    update: UpdateHttpRequestEnvRequest;
+  };
+};
+
 // A write can make the actions that use the item ready, or not, so the action list goes too.
 const getItemChangeTags = (
   type: "http-request-secret" | "http-request-env",
@@ -29,89 +46,56 @@ const getItemChangeTags = (
   listTag("action"),
 ];
 
+function getItemEndpoints<K extends keyof HttpRequestItemTypes>(
+  builder: EnterpriseEndpointBuilder,
+  kind: K,
+) {
+  type Types = HttpRequestItemTypes[K];
+  const type: `http-request-${K}` = `http-request-${kind}`;
+  const url = `/api/ee/http-request/${kind}`;
+
+  return {
+    list: builder.query<Types["item"][], void>({
+      query: () => ({ method: "GET", url }),
+      providesTags: (items = []) => provideHttpRequestItemListTags(type, items),
+    }),
+    create: builder.mutation<Types["stored"], Types["create"]>({
+      query: (body) => ({ method: "POST", url, body }),
+      invalidatesTags: (_item, error) =>
+        invalidateTags(error, getItemChangeTags(type)),
+    }),
+    update: builder.mutation<Types["stored"], Types["update"]>({
+      query: ({ id, ...body }) => ({
+        method: "PUT",
+        url: `${url}/${id}`,
+        body,
+      }),
+      invalidatesTags: (_item, error, { id }) =>
+        invalidateTags(error, getItemChangeTags(type, id)),
+    }),
+    delete: builder.mutation<void, Types["update"]["id"]>({
+      query: (id) => ({ method: "DELETE", url: `${url}/${id}` }),
+      invalidatesTags: (_result, error, id) =>
+        invalidateTags(error, getItemChangeTags(type, id)),
+    }),
+  };
+}
+
 export const httpRequestApi = EnterpriseApi.injectEndpoints({
-  endpoints: (builder) => ({
-    listHttpRequestSecrets: builder.query<HttpRequestSecret[], void>({
-      query: () => ({
-        method: "GET",
-        url: "/api/ee/http-request/secret",
-      }),
-      providesTags: (secrets = []) =>
-        provideHttpRequestItemListTags("http-request-secret", secrets),
-    }),
-    createHttpRequestSecret: builder.mutation<
-      StoredHttpRequestSecret,
-      CreateHttpRequestSecretRequest
-    >({
-      query: (body) => ({
-        method: "POST",
-        url: "/api/ee/http-request/secret",
-        body,
-      }),
-      invalidatesTags: (_secret, error) =>
-        invalidateTags(error, getItemChangeTags("http-request-secret")),
-    }),
-    updateHttpRequestSecret: builder.mutation<
-      StoredHttpRequestSecret,
-      UpdateHttpRequestSecretRequest
-    >({
-      query: ({ id, ...body }) => ({
-        method: "PUT",
-        url: `/api/ee/http-request/secret/${id}`,
-        body,
-      }),
-      invalidatesTags: (_secret, error, { id }) =>
-        invalidateTags(error, getItemChangeTags("http-request-secret", id)),
-    }),
-    deleteHttpRequestSecret: builder.mutation<void, HttpRequestSecretId>({
-      query: (id) => ({
-        method: "DELETE",
-        url: `/api/ee/http-request/secret/${id}`,
-      }),
-      invalidatesTags: (_result, error, id) =>
-        invalidateTags(error, getItemChangeTags("http-request-secret", id)),
-    }),
-    listHttpRequestEnvs: builder.query<HttpRequestEnv[], void>({
-      query: () => ({
-        method: "GET",
-        url: "/api/ee/http-request/env",
-      }),
-      providesTags: (envs = []) =>
-        provideHttpRequestItemListTags("http-request-env", envs),
-    }),
-    createHttpRequestEnv: builder.mutation<
-      StoredHttpRequestEnv,
-      CreateHttpRequestEnvRequest
-    >({
-      query: (body) => ({
-        method: "POST",
-        url: "/api/ee/http-request/env",
-        body,
-      }),
-      invalidatesTags: (_env, error) =>
-        invalidateTags(error, getItemChangeTags("http-request-env")),
-    }),
-    updateHttpRequestEnv: builder.mutation<
-      StoredHttpRequestEnv,
-      UpdateHttpRequestEnvRequest
-    >({
-      query: ({ id, ...body }) => ({
-        method: "PUT",
-        url: `/api/ee/http-request/env/${id}`,
-        body,
-      }),
-      invalidatesTags: (_env, error, { id }) =>
-        invalidateTags(error, getItemChangeTags("http-request-env", id)),
-    }),
-    deleteHttpRequestEnv: builder.mutation<void, HttpRequestEnvId>({
-      query: (id) => ({
-        method: "DELETE",
-        url: `/api/ee/http-request/env/${id}`,
-      }),
-      invalidatesTags: (_result, error, id) =>
-        invalidateTags(error, getItemChangeTags("http-request-env", id)),
-    }),
-  }),
+  endpoints: (builder) => {
+    const secret = getItemEndpoints(builder, "secret");
+    const env = getItemEndpoints(builder, "env");
+    return {
+      listHttpRequestSecrets: secret.list,
+      createHttpRequestSecret: secret.create,
+      updateHttpRequestSecret: secret.update,
+      deleteHttpRequestSecret: secret.delete,
+      listHttpRequestEnvs: env.list,
+      createHttpRequestEnv: env.create,
+      updateHttpRequestEnv: env.update,
+      deleteHttpRequestEnv: env.delete,
+    };
+  },
 });
 
 export const {

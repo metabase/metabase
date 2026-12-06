@@ -1,17 +1,12 @@
 import { t } from "ttag";
 import _ from "underscore";
 
-import {
-  type FormErrors,
-  getNotNumberErrors,
-  mergeErrors,
-} from "../../components/HttpActionForm";
+import { type FormErrors, mergeErrors } from "../../components/HttpActionForm";
 import { parseJsonBody } from "../../utils";
 
 import type {
   BodyValues,
   HttpRequestFormValues,
-  RequestValues,
   ResultRow,
   Row,
 } from "./types";
@@ -19,21 +14,13 @@ import type {
 const BODY_KEY = "http_action.request.body";
 export const FORM_KEY = `${BODY_KEY}.form`;
 
-/** What the values don't have yet: a name, which only a save needs, then a URL, which a test and a resolve need too. */
-export function getMissing({ name, http_action }: HttpRequestFormValues) {
-  const test = getMissingRequestMessage(http_action.request);
-  return { save: getMissingNameMessage(name) ?? test, test };
-}
-
-export function getMissingNameMessage(name: string): string | undefined {
-  return name.trim() === "" ? t`The action needs a name.` : undefined;
-}
-
-function getMissingRequestMessage({ url }: RequestValues): string | undefined {
-  if (url.trim() === "") {
-    return t`The request needs a URL.`;
-  }
-  return undefined;
+/** What the values don't have yet that a test, a resolve and a save need: a URL. Undefined when they have one. */
+export function getMissingRequestMessage({
+  http_action,
+}: HttpRequestFormValues): string | undefined {
+  return http_action.request.url.trim() === ""
+    ? t`The request needs a URL.`
+    : undefined;
 }
 
 type RowList = {
@@ -68,9 +55,9 @@ const ROW_LISTS: RowList[] = [
 ];
 
 /**
- * What a save of `values` would lose, or what no server sees, keyed by the form path of its part: a JSON body that
- * doesn't parse, a row that would be lost or that repeats a name, and a number input's text that isn't a number. The
- * server checks the rest when the draft is resolved, and the name when it's saved.
+ * What a save of `values` would lose, keyed by the form path of its part: a JSON body that doesn't parse, and a row
+ * that would be lost or that repeats a name. The server checks the rest when the draft is resolved, and the name when
+ * it's saved.
  */
 export function getRequestClientErrors(
   values: HttpRequestFormValues,
@@ -83,7 +70,6 @@ export function getRequestClientErrors(
         getRowErrors(key, getRows(values), duplicateMessage),
       ),
     ),
-    ...getNotNumberErrors(values.http_action, "http_action"),
   };
 }
 

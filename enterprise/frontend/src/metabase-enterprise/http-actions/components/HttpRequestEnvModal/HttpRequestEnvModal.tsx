@@ -21,14 +21,14 @@ type HttpRequestEnvValues = Yup.InferType<typeof VALIDATION_SCHEMA>;
 
 type HttpRequestEnvModalProps = {
   /** The variable to edit. Without one, the modal creates a variable. */
-  env?: StoredHttpRequestEnv;
+  stored?: StoredHttpRequestEnv;
   initialName?: string;
   onClose: () => void;
 };
 
 /** Creates or edits a variable of this instance, which requests read as `{{env.name}}`. */
 export function HttpRequestEnvModal({
-  env,
+  stored: env,
   initialName = "",
   onClose,
 }: HttpRequestEnvModalProps) {

@@ -8,7 +8,6 @@ type SetupOpts = {
   label?: string;
   children?: ReactNode;
   actions?: ReactNode;
-  withCard?: boolean;
   asRegion?: boolean;
 };
 
@@ -16,16 +15,10 @@ function setup({
   label = "Default Title",
   children,
   actions,
-  withCard,
   asRegion,
 }: SetupOpts = {}) {
   renderWithProviders(
-    <TitleSection
-      label={label}
-      actions={actions}
-      withCard={withCard}
-      asRegion={asRegion}
-    >
+    <TitleSection label={label} actions={actions} asRegion={asRegion}>
       {children}
     </TitleSection>,
   );
@@ -51,25 +44,15 @@ describe("TitleSection", () => {
   });
 
   it.each([
-    { asRegion: undefined, regionCount: 0 },
-    { asRegion: true, regionCount: 1 },
+    { asRegion: undefined, regionCount: 0, cardText: "Rows" },
+    { asRegion: true, regionCount: 1, cardText: undefined },
   ])(
-    "is a region named by its label only when asked: asRegion $asRegion",
-    ({ asRegion, regionCount }) => {
-      setup({ label: "Headers", asRegion });
+    "is a region named by its label, with its children out of a card, only when asked: asRegion $asRegion",
+    ({ asRegion, regionCount, cardText }) => {
+      setup({ label: "Headers", children: <div>Rows</div>, asRegion });
       expect(screen.queryAllByRole("region", { name: "Headers" })).toHaveLength(
         regionCount,
       );
-    },
-  );
-
-  it.each([
-    { withCard: undefined, cardText: "Rows" },
-    { withCard: false, cardText: undefined },
-  ])(
-    "puts its children in a card unless told not to: withCard $withCard",
-    ({ withCard, cardText }) => {
-      setup({ children: <div>Rows</div>, withCard });
       expect(screen.getByText("Rows")).toBeInTheDocument();
       expect(screen.queryByTestId("title-section-card")?.textContent).toBe(
         cardText,

@@ -1,2 +1,2 @@
-export { HttpListRowMenu, getRowMenuColumn } from "./HttpListRowMenu";
-export { HttpListTable } from "./HttpListTable";
+export { getRowMenuColumn } from "./HttpListRowMenu";
+export { HttpListTable, getStatusColumn } from "./HttpListTable";

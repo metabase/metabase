@@ -11,7 +11,10 @@ import {
   createMockHttpRequestAction,
 } from "metabase-types/api/mocks";
 
-import { setupHttpActionPage } from "../HttpActionPage/tests/setup";
+import {
+  clickButton,
+  setupHttpActionPage,
+} from "../HttpActionPage/tests/setup";
 
 const REQUEST_DISCOUNT = createMockHttpRequestAction();
 
@@ -199,10 +202,7 @@ describe("HttpActionListPage", () => {
     async ({ archived, name, id, label, appsMessage, apps, method, body }) => {
       setup({ archived });
 
-      const row = await findRow(name);
-      await userEvent.click(
-        within(row).getByRole("button", { name: `${name} options` }),
-      );
+      await clickButton(await findRow(name), `${name} options`);
       await userEvent.click(
         screen.getByRole("menuitem", { name: new RegExp(label) }),
       );
@@ -215,9 +215,7 @@ describe("HttpActionListPage", () => {
           .map((item) => item.textContent),
       ).toEqual(apps);
 
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: label }),
-      );
+      await clickButton(dialog, label);
 
       await waitFor(() =>
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
@@ -239,15 +237,13 @@ describe("HttpActionListPage", () => {
       response: { status: 400, body: { message: "The action is locked." } },
     });
 
-    const row = await findRow("requestDiscount");
-    await userEvent.click(
-      within(row).getByRole("button", { name: "requestDiscount options" }),
+    await clickButton(
+      await findRow("requestDiscount"),
+      "requestDiscount options",
     );
     await userEvent.click(screen.getByRole("menuitem", { name: /Archive/ }));
     const dialog = await screen.findByRole("dialog");
-    await userEvent.click(
-      within(dialog).getByRole("button", { name: "Archive" }),
-    );
+    await clickButton(dialog, "Archive");
 
     expect(
       await within(dialog).findByText("The action is locked."),

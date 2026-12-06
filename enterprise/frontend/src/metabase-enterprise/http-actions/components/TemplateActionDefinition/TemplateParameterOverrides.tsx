@@ -1,4 +1,3 @@
-import { useField } from "formik";
 import { t } from "ttag";
 
 import {
@@ -18,12 +17,7 @@ import type {
 } from "metabase-types/api";
 
 import { SHORT_INPUT_WIDTH } from "../../utils";
-import {
-  ErrorList,
-  FormSection,
-  useFormReadOnly,
-  useHttpActionField,
-} from "../HttpActionForm";
+import { ErrorList, useHttpActionField } from "../HttpActionForm";
 import {
   FormParameterLimitInputs,
   FormParameterValueField,
@@ -31,6 +25,7 @@ import {
 } from "../HttpParameterInputs";
 import { getParameterTypeLabel } from "../HttpParametersEditor";
 
+import { TemplateListSection } from "./TemplateBindings";
 import {
   PARAMETERS_KEY,
   compact,
@@ -49,33 +44,28 @@ export function TemplateParameterOverrides({
   parameters: HttpActionParameter[];
 }) {
   return (
-    <FormSection
+    <TemplateListSection
       label={t`Parameters`}
       description={t`What the app sends when it runs the action. The action can only narrow the template's parameters: tighten a limit, keep some of the values, require one, or hide one with a default, which fixes its value.`}
+      emptyText={t`The template has no parameters.`}
+      prefix={PARAMETERS_KEY}
+      slugs={parameters.map(({ slug }) => slug)}
+      showsNestedErrors
     >
-      {parameters.length > 0 ? (
-        <Stack gap="md">
-          {parameters.map((parameter) => (
-            <ParameterOverride key={parameter.slug} parameter={parameter} />
-          ))}
-        </Stack>
-      ) : (
-        <Text c="text-secondary">{t`The template has no parameters.`}</Text>
-      )}
-      <ErrorList
-        prefix={PARAMETERS_KEY}
-        except={parameters.map(({ slug }) => `${PARAMETERS_KEY}.${slug}`)}
-      />
-    </FormSection>
+      {parameters.map((parameter) => (
+        <ParameterOverride key={parameter.slug} parameter={parameter} />
+      ))}
+    </TemplateListSection>
   );
 }
 
 function ParameterOverride({ parameter }: { parameter: HttpActionParameter }) {
   const name = `${PARAMETERS_KEY}.${parameter.slug}`;
-  const [{ value: override }, , { setValue }] = useField<
-    HttpActionProviderParameter | undefined
-  >(name);
-  const readOnly = useFormReadOnly();
+  const {
+    value: override,
+    setValue,
+    readOnly,
+  } = useHttpActionField<HttpActionProviderParameter>(name);
   const label = parameter.name ?? titleize(parameter.slug);
   const hints = getTemplateHints(parameter, override);
 

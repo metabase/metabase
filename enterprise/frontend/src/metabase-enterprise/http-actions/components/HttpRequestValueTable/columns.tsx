@@ -4,7 +4,6 @@ import {
   Button,
   Ellipsified,
   FixedSizeIcon,
-  Flex,
   Group,
   Menu,
   Stack,
@@ -12,9 +11,8 @@ import {
   type TreeTableColumnDef,
 } from "metabase/ui";
 
-import { HttpListRowMenu } from "../HttpListTable";
+import { getRowMenuColumn } from "../HttpListTable";
 
-import { HttpRequestValueStatusBadge } from "./HttpRequestValueStatusBadge";
 import {
   type HttpRequestValueKind,
   type HttpRequestValueRow,
@@ -63,20 +61,6 @@ export function getNameColumn<Stored>(
   };
 }
 
-/** Whether each value is set. */
-export function getStatusColumn<Stored>(): TreeTableColumnDef<
-  HttpRequestValueRow<Stored>
-> {
-  return {
-    id: "status",
-    header: t`Status`,
-    minWidth: 100,
-    cell: ({ row }) => (
-      <HttpRequestValueStatusBadge isSet={row.original.stored !== undefined} />
-    ),
-  };
-}
-
 export function getUsedByColumn<Stored>(): TreeTableColumnDef<
   HttpRequestValueRow<Stored>
 > {
@@ -95,52 +79,37 @@ export function getUsedByColumn<Stored>(): TreeTableColumnDef<
 export function getActionsColumn<Stored>(
   onOpenModal: (modal: HttpRequestValueModalState<Stored>) => void,
 ): TreeTableColumnDef<HttpRequestValueRow<Stored>> {
-  return {
-    id: "actions",
-    header: "",
-    width: ACTIONS_COLUMN_WIDTH,
-    cell: ({ row }) => (
-      <Flex justify="flex-end" w="100%">
-        <RowActions row={row.original} onOpenModal={onOpenModal} />
-      </Flex>
-    ),
-  };
-}
-
-type RowActionsProps<Stored> = {
-  row: HttpRequestValueRow<Stored>;
-  onOpenModal: (modal: HttpRequestValueModalState<Stored>) => void;
-};
-
-function RowActions<Stored>({
-  row: { name, stored, caseClashName },
-  onOpenModal,
-}: RowActionsProps<Stored>) {
-  if (stored !== undefined) {
-    return (
-      <HttpListRowMenu name={name}>
-        <Menu.Item
-          leftSection={<FixedSizeIcon name="pencil" />}
-          onClick={() => onOpenModal({ type: "edit", stored })}
-        >
-          {t`Edit`}
-        </Menu.Item>
-        <Menu.Item
-          leftSection={<FixedSizeIcon name="trash" />}
-          onClick={() => onOpenModal({ type: "delete", stored })}
-        >
-          {t`Delete`}
-        </Menu.Item>
-      </HttpListRowMenu>
-    );
-  }
-  // names are unique ignoring case, so one that clashes with a stored name can't be created
-  return caseClashName === undefined ? (
-    <Button
-      size="compact-sm"
-      onClick={() => onOpenModal({ type: "create", name })}
-    >
-      {t`Set value`}
-    </Button>
-  ) : null;
+  return getRowMenuColumn(
+    ({ stored }) =>
+      stored === undefined ? undefined : (
+        <>
+          <Menu.Item
+            leftSection={<FixedSizeIcon name="pencil" />}
+            onClick={() => onOpenModal({ type: "edit", stored })}
+          >
+            {t`Edit`}
+          </Menu.Item>
+          <Menu.Item
+            leftSection={<FixedSizeIcon name="trash" />}
+            onClick={() => onOpenModal({ type: "delete", stored })}
+          >
+            {t`Delete`}
+          </Menu.Item>
+        </>
+      ),
+    {
+      width: ACTIONS_COLUMN_WIDTH,
+      // names are unique ignoring case, so one that clashes with a stored name can't be created
+      renderWithoutMenu: ({ name, caseClashName }) =>
+        caseClashName === undefined ? (
+          <Button
+            size="compact-sm"
+            ml="auto"
+            onClick={() => onOpenModal({ type: "create", name })}
+          >
+            {t`Set value`}
+          </Button>
+        ) : null,
+    },
+  );
 }

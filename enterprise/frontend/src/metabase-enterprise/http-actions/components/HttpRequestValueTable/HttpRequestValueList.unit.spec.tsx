@@ -2,7 +2,8 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
-  parseRequestBody,
+  getRouteRequestBodies,
+  getRouteRequests,
   setupHttpActionsEndpoints,
   setupHttpRequestItemsEndpoints,
   setupSettingsEndpoints,
@@ -35,6 +36,7 @@ import {
   createMockUserInfo,
 } from "metabase-types/api/mocks";
 
+import { clickButton } from "../../pages/HttpActionPage/tests/setup";
 import { HttpRequestEnvListPage } from "../../pages/HttpRequestEnvListPage";
 import { HttpRequestSecretListPage } from "../../pages/HttpRequestSecretListPage";
 
@@ -186,10 +188,7 @@ const findRow = (name: string) =>
   screen.findByRole("row", { name: new RegExp(name) });
 
 async function openRowMenuItem(name: string, item: RegExp) {
-  const row = await findRow(name);
-  await userEvent.click(
-    within(row).getByRole("button", { name: `${name} options` }),
-  );
+  await clickButton(await findRow(name), `${name} options`);
   await userEvent.click(screen.getByRole("menuitem", { name: item }));
 }
 
@@ -209,10 +208,15 @@ async function openNewSecret() {
 
 async function getLastRequestBody(name: string) {
   await waitFor(() => expect(fetchMock.callHistory.called(name)).toBe(true));
-  const body: unknown = await fetchMock.callHistory
-    .lastCall(name)
-    ?.request?.json();
-  return body;
+  return getRouteRequestBodies(name).at(-1);
+}
+
+async function findIdentityPanel() {
+  const panel = await screen.findByRole("region", { name: "Identity" });
+  const origins = within(panel).getByLabelText(
+    "Origins that receive the identity",
+  );
+  return { panel, origins };
 }
 
 const PAGES = [
@@ -244,6 +248,16 @@ const PAGES = [
     caseClashMessage:
       "A secret named crm_api_token is set, but names must match exactly, case included. Rename that secret to CRM_API_TOKEN, or change the actions that use CRM_API_TOKEN to use crm_api_token.",
     deleteRoute: "http-request-secret-1-delete",
+    editDialog: "Edit secret",
+    editShown: { label: "Allowed origins", value: "https://crm.acme.com" },
+    fillEdit: (dialog: HTMLElement) =>
+      userEvent.type(within(dialog).getByLabelText("Name"), "_v2"),
+    editRoute: "http-request-secret-1-put",
+    // the value left empty keeps the stored one, since the origins don't change
+    editBody: {
+      name: "crm_api_token_v2",
+      allowed_hosts: ["https://crm.acme.com"],
+    },
   },
   {
     page: "variables",
@@ -268,6 +282,15 @@ const PAGES = [
     caseClashMessage:
       "A variable named crm_base_url is set, but names must match exactly, case included. Rename that variable to CRM_BASE_URL, or change the actions that use CRM_BASE_URL to use crm_base_url.",
     deleteRoute: "http-request-env-1-delete",
+    editDialog: "Edit variable",
+    editShown: { label: "Value", value: "https://crm.acme.com" },
+    fillEdit: async (dialog: HTMLElement) => {
+      const value = within(dialog).getByLabelText("Value");
+      await userEvent.clear(value);
+      await userEvent.type(value, "https://crm.example.com");
+    },
+    editRoute: "http-request-env-1-put",
+    editBody: { name: "crm_base_url", value: "https://crm.example.com" },
   },
 ] as const;
 
@@ -303,9 +326,7 @@ describe("HttpRequestValueList", () => {
       expect(within(row).getByText("Not set")).toBeInTheDocument();
       expect(within(row).getByText("1 action")).toBeInTheDocument();
 
-      await userEvent.click(
-        within(row).getByRole("button", { name: "Set value" }),
-      );
+      await clickButton(row, "Set value");
       const dialog = await screen.findByRole("dialog", {
         name: kind.createDialog,
       });
@@ -313,9 +334,7 @@ describe("HttpRequestValueList", () => {
         kind.unset.name,
       );
       await kind.fillCreate(dialog);
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Create" }),
-      );
+      await clickButton(dialog, "Create");
 
       expect(await getLastRequestBody(kind.createRoute)).toEqual(
         kind.createBody,
@@ -355,36 +374,31 @@ describe("HttpRequestValueList", () => {
         expect(within(dialog).getByText(name)).toBeInTheDocument(),
       );
 
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Delete" }),
-      );
+      await clickButton(dialog, "Delete");
 
       await waitFor(() =>
         expect(fetchMock.callHistory.called(kind.deleteRoute)).toBe(true),
       );
     });
+
+    it("edits a stored value from its row menu, showing what's stored, and saves what the form holds", async () => {
+      setup({ page: kind.page });
+
+      await openRowMenuItem(kind.stored.name, /Edit/);
+      const dialog = await screen.findByRole("dialog", {
+        name: kind.editDialog,
+      });
+      expect(within(dialog).getByLabelText(kind.editShown.label)).toHaveValue(
+        kind.editShown.value,
+      );
+      await kind.fillEdit(dialog);
+      await clickButton(dialog, "Save");
+
+      expect(await getLastRequestBody(kind.editRoute)).toEqual(kind.editBody);
+    });
   });
 
   describe("secrets", () => {
-    it("keeps the stored value when the origins don't change and the value is left empty", async () => {
-      setup();
-
-      await openRowMenuItem("crm_api_token", /Edit/);
-      const dialog = await screen.findByRole("dialog", { name: "Edit secret" });
-      expect(within(dialog).getByLabelText("Allowed origins")).toHaveValue(
-        "https://crm.acme.com",
-      );
-      await userEvent.type(within(dialog).getByLabelText("Name"), "_v2");
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Save" }),
-      );
-
-      expect(await getLastRequestBody("http-request-secret-1-put")).toEqual({
-        name: "crm_api_token_v2",
-        allowed_hosts: ["https://crm.acme.com"],
-      });
-    });
-
     it("asks for the value again when the allowed origins change, and says why", async () => {
       setup();
 
@@ -408,9 +422,7 @@ describe("HttpRequestValueList", () => {
         within(dialog).getByLabelText("Value"),
         SECRET_VALUE,
       );
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Save" }),
-      );
+      await clickButton(dialog, "Save");
 
       expect(await getLastRequestBody("http-request-secret-1-put")).toEqual({
         name: "crm_api_token",
@@ -437,9 +449,7 @@ describe("HttpRequestValueList", () => {
         origins,
         "https://API.acme.com{enter}https://crm.acme.com",
       );
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Save" }),
-      );
+      await clickButton(dialog, "Save");
 
       expect(await getLastRequestBody("http-request-secret-1-put")).toEqual({
         name: "crm_api_token",
@@ -456,9 +466,7 @@ describe("HttpRequestValueList", () => {
         within(dialog).getByLabelText("Value"),
         SECRET_VALUE,
       );
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Save" }),
-      );
+      await clickButton(dialog, "Save");
       await waitFor(() =>
         expect(screen.queryByRole("dialog")).not.toBeInTheDocument(),
       );
@@ -500,9 +508,7 @@ describe("HttpRequestValueList", () => {
         within(dialog).getByLabelText("Value"),
         SECRET_VALUE,
       );
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Create" }),
-      );
+      await clickButton(dialog, "Create");
 
       expect(await within(dialog).findByText(message)).toBeInTheDocument();
       expect(within(dialog).getByLabelText("Allowed origins")).toHaveAttribute(
@@ -521,9 +527,7 @@ describe("HttpRequestValueList", () => {
 
       await openRowMenuItem("crm_api_token", /Edit/);
       const dialog = await screen.findByRole("dialog", { name: "Edit secret" });
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Save" }),
-      );
+      await clickButton(dialog, "Save");
 
       expect(await within(dialog).findByRole("alert")).toHaveTextContent(
         message,
@@ -539,10 +543,8 @@ describe("HttpRequestValueList", () => {
       expect(
         within(row).getByRole("button", { name: "crm_api_token options" }),
       ).toBeEnabled();
-      const panel = screen.getByRole("region", { name: "Identity" });
-      expect(
-        within(panel).getByLabelText("Origins that receive the identity"),
-      ).toBeEnabled();
+      const { origins } = await findIdentityPanel();
+      expect(origins).toBeEnabled();
     });
   });
 
@@ -590,24 +592,19 @@ describe("HttpRequestValueList", () => {
       async ({ edit, saved }) => {
         setup({ identityOrigins: ["https://crm.acme.com"] });
 
-        const panel = await screen.findByRole("region", { name: "Identity" });
-        const origins = within(panel).getByLabelText(
-          "Origins that receive the identity",
-        );
+        const { panel, origins } = await findIdentityPanel();
         expect(origins).toHaveValue("https://crm.acme.com");
         await edit(origins);
-        await userEvent.click(
-          within(panel).getByRole("button", { name: "Save" }),
-        );
+        await clickButton(panel, "Save");
 
-        const path = "path:/api/setting/http-request-identity-allowed-origins";
         await waitFor(() =>
-          expect(
-            fetchMock.callHistory.calls(path, { method: "PUT" }),
-          ).toHaveLength(1),
+          expect(getRouteRequests("update-setting")).toEqual([
+            {
+              pathname: "/api/setting/http-request-identity-allowed-origins",
+              body: { value: saved },
+            },
+          ]),
         );
-        const [call] = fetchMock.callHistory.calls(path, { method: "PUT" });
-        expect(parseRequestBody(call)).toEqual({ value: saved });
       },
     );
 
@@ -617,14 +614,9 @@ describe("HttpRequestValueList", () => {
       setup();
       setupUpdateSettingEndpoint({ status: 400, body: message });
 
-      const panel = await screen.findByRole("region", { name: "Identity" });
-      const origins = within(panel).getByLabelText(
-        "Origins that receive the identity",
-      );
+      const { panel, origins } = await findIdentityPanel();
       await userEvent.type(origins, "crm.acme.com");
-      await userEvent.click(
-        within(panel).getByRole("button", { name: "Save" }),
-      );
+      await clickButton(panel, "Save");
 
       expect(await within(panel).findByText(message)).toBeInTheDocument();
       expect(origins).toHaveAttribute("aria-invalid", "true");
@@ -636,15 +628,12 @@ describe("HttpRequestValueList", () => {
         areIdentityOriginsFromEnv: true,
       });
 
-      const panel = await screen.findByRole("region", { name: "Identity" });
+      const { panel, origins } = await findIdentityPanel();
       expect(
         await within(panel).findByText(
           /MB_HTTP_REQUEST_IDENTITY_ALLOWED_ORIGINS/,
         ),
       ).toBeInTheDocument();
-      const origins = within(panel).getByLabelText(
-        "Origins that receive the identity",
-      );
       expect(origins).toHaveValue("https://crm.acme.com");
       expect(origins).toHaveAttribute("readonly");
       expect(
@@ -659,14 +648,9 @@ describe("HttpRequestValueList", () => {
       // one request for each HTTP action type
       await waitFor(() => expect(actionListCalls()).toHaveLength(2));
 
-      const panel = await screen.findByRole("region", { name: "Identity" });
-      await userEvent.type(
-        within(panel).getByLabelText("Origins that receive the identity"),
-        "https://crm.acme.com",
-      );
-      await userEvent.click(
-        within(panel).getByRole("button", { name: "Save" }),
-      );
+      const { panel, origins } = await findIdentityPanel();
+      await userEvent.type(origins, "https://crm.acme.com");
+      await clickButton(panel, "Save");
 
       await waitFor(() => expect(actionListCalls()).toHaveLength(4));
     });
@@ -689,27 +673,6 @@ describe("HttpRequestValueList", () => {
       const partialRow = await findRow("shared_api_url");
       expect(within(partialRow).getByText("Not set")).toBeInTheDocument();
       expect(within(partialRow).queryByText(/Default/)).not.toBeInTheDocument();
-    });
-
-    it("edits a variable's value", async () => {
-      setup({ page: "variables" });
-
-      await openRowMenuItem("crm_base_url", /Edit/);
-      const dialog = await screen.findByRole("dialog", {
-        name: "Edit variable",
-      });
-      const value = within(dialog).getByLabelText("Value");
-      expect(value).toHaveValue("https://crm.acme.com");
-      await userEvent.clear(value);
-      await userEvent.type(value, "https://crm.example.com");
-      await userEvent.click(
-        within(dialog).getByRole("button", { name: "Save" }),
-      );
-
-      expect(await getLastRequestBody("http-request-env-1-put")).toEqual({
-        name: "crm_base_url",
-        value: "https://crm.example.com",
-      });
     });
   });
 });

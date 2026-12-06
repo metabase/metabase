@@ -7,7 +7,7 @@ import type { HttpActionTestParameters } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
 import { isValueOfType } from "../../utils";
-import type { ParameterValue } from "../HttpParameterInputs";
+import type { HttpParameterValue } from "../HttpParameterInputs";
 
 import type {
   HttpActionTestParameter,
@@ -37,7 +37,7 @@ export function isUnsettableBoolean(
 export function getTestValue(
   parameter: HttpActionTestParameter,
   values: HttpActionTestValues,
-): ParameterValue | undefined {
+): HttpParameterValue | undefined {
   const value = _.has(values, parameter.slug)
     ? values[parameter.slug]
     : parameter.default;
@@ -60,20 +60,12 @@ export function getTestValue(
     });
 }
 
-/** Why `value` of `parameter` can't be sent: a number field's text that isn't a number. */
-export function getTestValueError(
-  parameter: HttpActionTestParameter,
-  value: ParameterValue | undefined,
-): string | undefined {
-  return Number.isNaN(value) ? t`Enter a number.` : undefined;
-}
-
 export function getTestRequestParameters(
   parameters: readonly HttpActionTestParameter[],
   values: HttpActionTestValues,
 ): HttpActionTestParameters {
   return Object.fromEntries(
-    parameters.flatMap((parameter): [string, ParameterValue][] => {
+    parameters.flatMap((parameter): [string, HttpParameterValue][] => {
       const value = getTestValue(parameter, values);
       return value === undefined || value === ""
         ? []

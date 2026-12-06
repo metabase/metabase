@@ -33,13 +33,7 @@ export function HttpRequestEnvListPage() {
       isLoading={isLoading}
       error={error}
       columns={columns}
-      renderModal={({ stored, name, onClose }) => (
-        <HttpRequestEnvModal
-          env={stored}
-          initialName={name}
-          onClose={onClose}
-        />
-      )}
+      Modal={HttpRequestEnvModal}
       onDelete={(env) => deleteEnv(env.id).unwrap()}
     />
   );

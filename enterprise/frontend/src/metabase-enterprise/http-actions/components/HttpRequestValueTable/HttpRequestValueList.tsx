@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { type ComponentType, type ReactNode, useMemo, useState } from "react";
 import { t } from "ttag";
 
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
@@ -19,11 +19,6 @@ import {
   getHttpRequestValueRows,
 } from "./utils";
 
-const PAGE_TEST_IDS: Record<HttpRequestValueKind, string> = {
-  secret: "http-action-secrets-page",
-  env: "http-action-variables-page",
-};
-
 type HttpRequestValueListProps<Stored extends StoredHttpRequestValue> = {
   kind: HttpRequestValueKind;
   items: (Stored | UnsetHttpRequestValue)[] | undefined;
@@ -31,12 +26,12 @@ type HttpRequestValueListProps<Stored extends StoredHttpRequestValue> = {
   error: unknown;
   /** Every column but the row actions, which follow them. */
   columns: TreeTableColumnDef<HttpRequestValueRow<Stored>>[];
-  /** The modal that edits `stored`, or creates a value named `name` without it. */
-  renderModal: (modal: {
+  /** The modal that edits `stored`, or creates a value named `initialName` without it. */
+  Modal: ComponentType<{
     stored?: Stored;
-    name?: string;
+    initialName?: string;
     onClose: () => void;
-  }) => ReactNode;
+  }>;
   onDelete: (stored: Stored) => Promise<unknown>;
   /** Under the list. */
   children?: ReactNode;
@@ -53,7 +48,7 @@ export function HttpRequestValueList<Stored extends StoredHttpRequestValue>({
   isLoading,
   error,
   columns,
-  renderModal,
+  Modal,
   onDelete,
   children,
 }: HttpRequestValueListProps<Stored>) {
@@ -68,7 +63,7 @@ export function HttpRequestValueList<Stored extends StoredHttpRequestValue>({
   const closeModal = () => setModal(undefined);
 
   return (
-    <PageContainer data-testid={PAGE_TEST_IDS[kind]} gap={0}>
+    <PageContainer data-testid={copy.testId} gap={0}>
       <HttpActionsSectionHeader />
       <Stack gap="2.5rem">
         <HttpListTable
@@ -89,10 +84,12 @@ export function HttpRequestValueList<Stored extends StoredHttpRequestValue>({
         />
         {children}
       </Stack>
-      {modal?.type === "create" &&
-        renderModal({ name: modal.name, onClose: closeModal })}
-      {modal?.type === "edit" &&
-        renderModal({ stored: modal.stored, onClose: closeModal })}
+      {modal?.type === "create" && (
+        <Modal initialName={modal.name} onClose={closeModal} />
+      )}
+      {modal?.type === "edit" && (
+        <Modal stored={modal.stored} onClose={closeModal} />
+      )}
       {modal?.type === "delete" && (
         <ChangeConfirmModal
           title={t`Delete ${modal.stored.name}?`}

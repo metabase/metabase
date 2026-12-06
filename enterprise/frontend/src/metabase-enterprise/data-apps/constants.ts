@@ -30,12 +30,9 @@ export const DATA_APP_OUTDATED_ERROR_CODE = "data-app-outdated";
 export const getOutdatedDataAppMessage = (version: number) =>
   t`This app was built for version ${version} of data apps. Migrate it to the current version, then rebuild and sync it again.`;
 
-/** `error-code` of the 409 the API returns for an app whose allowed actions name one it can't run. */
-export const DATA_APP_ACTION_MISSING_ERROR_CODE = "data-app-action-missing";
-
-/** The body of that 409. */
+/** The body of the 409 the API returns for an app whose allowed actions name one it can't run. */
 export const DATA_APP_ACTION_MISSING_ERROR_BODY_PATTERN = {
-  "error-code": DATA_APP_ACTION_MISSING_ERROR_CODE,
+  "error-code": "data-app-action-missing",
   message: P.string,
 };
 

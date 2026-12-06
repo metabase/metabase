@@ -61,7 +61,7 @@ type HttpRequestSecretValues = Yup.InferType<
 
 type HttpRequestSecretModalProps = {
   /** The secret to edit. Without one, the modal creates a secret. */
-  secret?: StoredHttpRequestSecret;
+  stored?: StoredHttpRequestSecret;
   initialName?: string;
   initialAllowedHosts?: string[];
   onCreate?: (secret: StoredHttpRequestSecret) => void;
@@ -73,7 +73,7 @@ type HttpRequestSecretModalProps = {
  * The value is write-only: editing never shows it, and an empty value keeps it unless the origins change.
  */
 export function HttpRequestSecretModal({
-  secret,
+  stored: secret,
   initialName = "",
   initialAllowedHosts = [],
   onCreate,

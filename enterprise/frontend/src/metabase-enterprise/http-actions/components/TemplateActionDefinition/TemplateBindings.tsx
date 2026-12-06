@@ -12,7 +12,6 @@ import type {
   ActionProviderEnvSlot,
   ActionProviderSecretSlot,
   HttpRequestEnv,
-  HttpRequestSecret,
 } from "metabase-types/api";
 
 import { SHORT_INPUT_WIDTH, getUrlWithoutScheme } from "../../utils";
@@ -26,76 +25,76 @@ type BindingKind = "secrets" | "env";
 
 /** The secret and variable slots of `provider`, each bound to a name of this instance. */
 export function TemplateBindings({ provider }: { provider: ActionProvider }) {
-  const { data: secrets } = useListHttpRequestSecretsQuery();
-  const { data: envs } = useListHttpRequestEnvsQuery();
   const { secrets: secretSlots = [], env: envSlots = [] } = provider;
   return (
     <>
-      <BindingsSection
-        kind="secrets"
-        slots={secretSlots}
+      <TemplateListSection
         label={t`Secret bindings`}
         description={t`The secret each slot of the template sends. Its value is set on this instance, on the Secrets tab.`}
         emptyText={t`The template sends no secrets.`}
+        prefix={`${DEFINITION_KEY}.secrets`}
+        slugs={secretSlots.map(({ slot }) => slot)}
       >
         {secretSlots.map((slot) => (
-          <SecretBinding key={slot.slot} slot={slot} secrets={secrets} />
+          <SecretBinding key={slot.slot} slot={slot} />
         ))}
-      </BindingsSection>
-      <BindingsSection
-        kind="env"
-        slots={envSlots}
+      </TemplateListSection>
+      <TemplateListSection
         label={t`Variable bindings`}
         description={t`The variable each slot of the template reads, such as its API root. Its value is set on this instance, on the Variables tab.`}
         emptyText={t`The template reads no variables.`}
+        prefix={`${DEFINITION_KEY}.env`}
+        slugs={envSlots.map(({ slot }) => slot)}
       >
         {envSlots.map((slot) => (
-          <EnvBinding key={slot.slot} slot={slot} envs={envs} />
+          <EnvBinding key={slot.slot} slot={slot} />
         ))}
-      </BindingsSection>
+      </TemplateListSection>
     </>
   );
 }
 
-type BindingsSectionProps = {
-  kind: BindingKind;
-  slots: { slot: string }[];
+type TemplateListSectionProps = {
   label: string;
   description: string;
   emptyText: string;
+  /** Where the section's errors are. */
+  prefix: string;
+  /** The items' keys under `prefix`: a slot's name, or an entry's or a parameter's slug. */
+  slugs: string[];
+  /** Whether an item shows the errors under its key, and not only the one at it. */
+  showsNestedErrors?: boolean;
   children: ReactNode;
 };
 
-function BindingsSection({
-  kind,
-  slots,
+/** A section of a template's items, or `emptyText` while it has none, followed by the errors no item shows. */
+export function TemplateListSection({
   emptyText,
+  prefix,
+  slugs,
+  showsNestedErrors = false,
   children,
   ...sectionProps
-}: BindingsSectionProps) {
-  const key = `${DEFINITION_KEY}.${kind}`;
+}: TemplateListSectionProps) {
+  const itemKeys = slugs.map((slug) => `${prefix}.${slug}`);
   return (
     <FormSection {...sectionProps}>
-      {slots.length > 0 ? (
+      {slugs.length > 0 ? (
         <Stack gap="md">{children}</Stack>
       ) : (
         <Text c="text-secondary">{emptyText}</Text>
       )}
       <ErrorList
-        prefix={key}
-        fieldKeys={slots.map(({ slot }) => `${key}.${slot}`)}
+        prefix={prefix}
+        fieldKeys={showsNestedErrors ? [] : itemKeys}
+        except={showsNestedErrors ? itemKeys : []}
       />
     </FormSection>
   );
 }
 
-function SecretBinding({
-  slot,
-  secrets,
-}: {
-  slot: ActionProviderSecretSlot;
-  secrets: HttpRequestSecret[] | undefined;
-}) {
+function SecretBinding({ slot }: { slot: ActionProviderSecretSlot }) {
+  const { data: secrets } = useListHttpRequestSecretsQuery();
   const binding = useBinding("secrets", slot);
   const [isCreating, setIsCreating] = useState(false);
   // undefined while the secrets load
@@ -126,13 +125,8 @@ function SecretBinding({
  * A slot shows the value it reads. Another variable is only for an instance that talks to two hosts, so its choice is
  * hidden until it's asked for.
  */
-function EnvBinding({
-  slot,
-  envs,
-}: {
-  slot: ActionProviderEnvSlot;
-  envs: HttpRequestEnv[] | undefined;
-}) {
+function EnvBinding({ slot }: { slot: ActionProviderEnvSlot }) {
+  const { data: envs } = useListHttpRequestEnvsQuery();
   const binding = useBinding("env", slot);
   const [isExpanded, setIsExpanded] = useState(false);
   const valueInUse = getEnvValueInUse(slot, binding.name, envs);

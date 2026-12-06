@@ -3,12 +3,8 @@ import { t } from "ttag";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { Icon, Modal, NavLink, ScrollArea, Stack, Tabs } from "metabase/ui";
 import { useListActionProvidersQuery } from "metabase-enterprise/api";
-import type {
-  ActionProvider,
-  ActionProviderTemplate,
-} from "metabase-types/api";
 
-import { getProviderIconName } from "../../utils";
+import { getProviderIconName, getTemplateRef } from "../../utils";
 
 type TemplatePickerModalProps = {
   /** Called with the picked template's reference, `provider/template`. */
@@ -66,7 +62,7 @@ export function TemplatePickerModal({
                       description={template.description}
                       rightSection={<Icon name="chevronright" />}
                       onClick={() =>
-                        onSelect(getTemplateRef(provider, template))
+                        onSelect(getTemplateRef(provider.id, template.id))
                       }
                     />
                   ))}
@@ -78,11 +74,4 @@ export function TemplatePickerModal({
       )}
     </Modal>
   );
-}
-
-function getTemplateRef(
-  provider: ActionProvider,
-  template: ActionProviderTemplate,
-): string {
-  return `${provider.id}/${template.id}`;
 }

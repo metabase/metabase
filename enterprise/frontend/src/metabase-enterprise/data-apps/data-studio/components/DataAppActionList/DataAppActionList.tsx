@@ -1,5 +1,4 @@
 import { useDisclosure } from "@mantine/hooks";
-import type { Row } from "@tanstack/react-table";
 import { useCallback, useMemo } from "react";
 import { t } from "ttag";
 
@@ -7,7 +6,6 @@ import { useListCollectionItemsQuery } from "metabase/api";
 import { useMetadataToasts } from "metabase/common/hooks";
 import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
-import { useNavigate } from "metabase/router";
 import { Alert, Button, Icon } from "metabase/ui";
 import {
   useGetDataAppQuery,
@@ -20,7 +18,6 @@ import { ManagedInGitBanner } from "metabase-enterprise/http-actions/components/
 import type { BaseEntityId, DataApp } from "metabase-types/api";
 
 import { AllowHttpActionModal } from "./AllowHttpActionModal";
-import type { DataAppActionRow } from "./types";
 import { getColumns, getRows } from "./utils";
 
 type DataAppActionListProps = {
@@ -32,7 +29,6 @@ type DataAppActionListProps = {
  * changed here unless remote sync is read-only.
  */
 export function DataAppActionList({ app }: DataAppActionListProps) {
-  const navigate = useNavigate();
   const [isAllowing, { open: openAllowing, close: closeAllowing }] =
     useDisclosure(false);
   const isRemoteSyncReadOnly = useSelector(
@@ -90,15 +86,6 @@ export function DataAppActionList({ app }: DataAppActionListProps) {
     [isRemoteSyncReadOnly, handleRemove, isChangePending],
   );
 
-  const handleRowActivate = useCallback(
-    ({ original: { url } }: Row<DataAppActionRow>) => {
-      if (url !== undefined) {
-        navigate(url);
-      }
-    },
-    [navigate],
-  );
-
   const isLoading =
     collectionActionsQuery.isLoading ||
     httpActionsQuery.isLoading ||
@@ -135,7 +122,7 @@ export function DataAppActionList({ app }: DataAppActionListProps) {
             </Button>
           )
         }
-        onRowActivate={handleRowActivate}
+        getRowUrl={(row) => row.url}
       />
       {isAllowing && (
         <AllowHttpActionModal

@@ -3,35 +3,31 @@ import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { Select, TextInput, type TextInputProps, Textarea } from "metabase/ui";
-import type { HttpActionScalarParameter } from "metabase-types/api";
 
 import { NUMBER_INPUT_WIDTH, SHORT_INPUT_WIDTH } from "../../utils";
-import { OptionalNumberInput, useHttpActionField } from "../HttpActionForm";
+import {
+  type FieldInputProps,
+  OptionalNumberInput,
+  useFieldInput,
+} from "../HttpActionForm";
 import { PlaceholderInput } from "../HttpRequestEditor";
 
 import {
+  type HttpActionParameterFields,
   type HttpParameterValue,
   INLINE_INPUT_WRAPPER_ORDER,
   getBooleanOptions,
   getTextOrUndefined,
-  parseBooleanOption,
 } from "./utils";
 
 const MAX_SHORT_TEXT_LENGTH = 255;
 
-/** What chooses a value's input: its type and an enum's values. */
-export type ValueParameter = {
-  type: HttpActionScalarParameter["type"];
-  values?: readonly string[];
-};
-
-export type ParameterValue = HttpParameterValue;
-
 type ParameterValueFieldProps = {
-  parameter: ValueParameter;
-  value: ParameterValue | undefined;
+  /** What chooses the input: its type and an enum's values. */
+  parameter: Pick<HttpActionParameterFields, "type" | "values">;
+  value: HttpParameterValue | undefined;
   /** Called with undefined when the input is cleared. */
-  onChange: (value: ParameterValue | undefined) => void;
+  onChange: (value: HttpParameterValue | undefined) => void;
   label: string;
   description?: string;
   error?: string;
@@ -95,7 +91,9 @@ export function ParameterValueField({
         data={getBooleanOptions()}
         value={typeof value === "boolean" ? String(value) : null}
         clearable
-        onChange={(option) => onChange(parseBooleanOption(option))}
+        onChange={(option) =>
+          onChange(option === null ? undefined : option === "true")
+        }
       />
     ))
     .with("enum", () => (
@@ -163,31 +161,21 @@ export function ParameterValueField({
     .exhaustive();
 }
 
-type FormParameterValueFieldProps = Omit<
-  ParameterValueFieldProps,
-  "value" | "onChange" | "error" | "readOnly"
-> & {
-  /** The value's Formik path. */
-  name: string;
-  /** Where its error is, when that isn't `name`. */
-  errorKey?: string;
-};
-
 /** [[ParameterValueField]] bound to the Formik value at `name`; a cleared value removes the key. */
-export function FormParameterValueField({
-  name,
-  errorKey,
-  ...fieldProps
-}: FormParameterValueFieldProps) {
+export function FormParameterValueField(
+  props: FieldInputProps<Omit<ParameterValueFieldProps, "readOnly">>,
+) {
   // every value the input reports means what it says: `false` is a value, and a cleared input is undefined
-  const { value, setValue, error, readOnly } =
-    useHttpActionField<ParameterValue>(name, { errorKey, keepBlank: true });
+  const {
+    value,
+    setValue,
+    inputProps: { disabled, ...fieldProps },
+  } = useFieldInput<HttpParameterValue, typeof props>(props, true);
   return (
     <ParameterValueField
       {...fieldProps}
       value={value}
-      error={error}
-      readOnly={readOnly}
+      readOnly={disabled}
       onChange={setValue}
     />
   );

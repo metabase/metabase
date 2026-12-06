@@ -8,12 +8,13 @@ import {
 } from "metabase-enterprise/api";
 import type { StoredHttpRequestSecret } from "metabase-types/api";
 
+import { getStatusColumn } from "../../components/HttpListTable";
 import { HttpRequestSecretModal } from "../../components/HttpRequestSecretModal";
 import {
   HttpRequestValueList,
   type HttpRequestValueRow,
+  HttpRequestValueStatusBadge,
   getNameColumn,
-  getStatusColumn,
   getUsedByColumn,
 } from "../../components/HttpRequestValueTable";
 
@@ -31,13 +32,7 @@ export function HttpRequestSecretListPage() {
       isLoading={isLoading}
       error={error}
       columns={columns}
-      renderModal={({ stored, name, onClose }) => (
-        <HttpRequestSecretModal
-          secret={stored}
-          initialName={name}
-          onClose={onClose}
-        />
-      )}
+      Modal={HttpRequestSecretModal}
       onDelete={(secret) => deleteSecret(secret.id).unwrap()}
     >
       <HttpRequestIdentityPanel />
@@ -61,7 +56,12 @@ function getColumns(): TreeTableColumnDef<
         </Ellipsified>
       ),
     },
-    getStatusColumn(),
+    getStatusColumn(
+      ({ stored }) => (
+        <HttpRequestValueStatusBadge isSet={stored !== undefined} />
+      ),
+      100,
+    ),
     getUsedByColumn(),
     {
       id: "creator",

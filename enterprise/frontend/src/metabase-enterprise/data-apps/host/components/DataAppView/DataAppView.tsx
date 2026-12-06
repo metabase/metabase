@@ -68,6 +68,14 @@ const CenteredEmptyState = ({
   </Flex>
 );
 
+const CantOpenState = ({ message }: { message: string }) => (
+  <CenteredEmptyState
+    title={t`This data app can’t be opened`}
+    message={message}
+    illustrationElement={<Icon name="warning" size={64} />}
+  />
+);
+
 /**
  * Where the app's iframe is served from: the isolated origin when `MB_ISOLATED_ORIGIN`
  * is set, and this page then makes the app's instance requests (see
@@ -385,13 +393,7 @@ function DataAppFrame({
     }
 
     if (isMatching(ACTION_MISSING_ERROR_PATTERN, metaError)) {
-      return (
-        <CenteredEmptyState
-          title={t`This data app can’t be opened`}
-          message={metaError.data.message}
-          illustrationElement={<Icon name="warning" size={64} />}
-        />
-      );
+      return <CantOpenState message={metaError.data.message} />;
     }
 
     if (status === 403) {
@@ -427,10 +429,8 @@ function DataAppFrame({
   const missingActionIds = meta.missing_actions ?? [];
   if (missingActionIds.length > 0) {
     return (
-      <CenteredEmptyState
-        title={t`This data app can’t be opened`}
+      <CantOpenState
         message={getMissingActionsDataAppMessage(missingActionIds)}
-        illustrationElement={<Icon name="warning" size={64} />}
       />
     );
   }

@@ -9,16 +9,11 @@ import type {
 
 export type HttpRequestValueKind = "secret" | "env";
 
-export type StoredHttpRequestValue = {
-  name: string;
-  set: true;
-  used_by: HttpRequestUsage[];
-};
+type HttpRequestValue = HttpRequestSecret | HttpRequestEnv;
 
-export type UnsetHttpRequestValue = Extract<
-  HttpRequestSecret | HttpRequestEnv,
-  { set: false }
->;
+export type StoredHttpRequestValue = Extract<HttpRequestValue, { set: true }>;
+
+export type UnsetHttpRequestValue = Extract<HttpRequestValue, { set: false }>;
 
 /** A secret or a variable, which the backend lists stored, or by a name that actions use and that isn't set. */
 export type HttpRequestValueRow<Stored> = {
@@ -69,10 +64,11 @@ export function getSetNames(
     : new Set(items.filter((item) => item.set).map(({ name }) => name));
 }
 
-/** What the list page and the modals of a kind of value say. */
+/** What the list page and the modals of a kind of value say, and the page's test id. */
 export function getHttpRequestValueCopy(kind: HttpRequestValueKind) {
   return match(kind)
     .with("secret", () => ({
+      testId: "http-action-secrets-page",
       pageTitle: t`Secrets`,
       newLabel: t`New secret`,
       emptyMessage: t`No secrets yet`,
@@ -86,6 +82,7 @@ export function getHttpRequestValueCopy(kind: HttpRequestValueKind) {
         t`A secret named ${storedName} is set, but names must match exactly, case included. Rename that secret to ${usedName}, or change the actions that use ${usedName} to use ${storedName}.`,
     }))
     .with("env", () => ({
+      testId: "http-action-variables-page",
       pageTitle: t`Variables`,
       newLabel: t`New variable`,
       emptyMessage: t`No variables yet`,

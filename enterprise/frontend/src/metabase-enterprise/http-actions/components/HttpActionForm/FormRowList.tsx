@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { t } from "ttag";
 
-import { ActionIcon, Button, Group, Icon, Stack } from "metabase/ui";
+import { ActionIcon, Button, Group, Icon, Stack, Text } from "metabase/ui";
 
 import { ErrorList } from "./ErrorList";
 import { useFormReadOnly, useRows } from "./HttpActionFormFields";
@@ -34,8 +34,8 @@ export function AddRowButton<Row>({
 type FormRowListProps<Row> = {
   /** The Formik path of the rows, where their errors are too: a row's at `name[i]`, and the list's under `name`. */
   name: string;
-  /** What shows while there are no rows. */
-  empty: ReactNode;
+  /** The text that shows while there are no rows. */
+  emptyMessage: string;
   /** What shows above the rows, such as the names of their inputs. */
   header?: ReactNode;
   /** The inputs of a row, in a line; `key` is the row's Formik path. */
@@ -47,7 +47,7 @@ type FormRowListProps<Row> = {
 /** The rows at `name`, each with a remove button while the form isn't read-only, and the errors of the list. */
 export function FormRowList<Row>({
   name,
-  empty,
+  emptyMessage,
   header,
   renderRow,
   renderBelowRow,
@@ -57,7 +57,11 @@ export function FormRowList<Row>({
 
   return (
     <Stack gap="sm">
-      {rows.length === 0 ? empty : header}
+      {rows.length === 0 ? (
+        <Text c="text-secondary">{emptyMessage}</Text>
+      ) : (
+        header
+      )}
       {rows.map((row, index) => {
         const key = `${name}[${index}]`;
         return (

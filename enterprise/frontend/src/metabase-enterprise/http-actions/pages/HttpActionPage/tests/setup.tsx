@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
+  countRequests,
   getRouteRequestBodies,
   setupActionProvidersEndpoint,
   setupHttpRequestItemsEndpoints,
@@ -15,6 +16,7 @@ import {
   renderWithProviders,
   screen,
   waitFor,
+  within,
 } from "__support__/ui";
 import { Outlet, Route } from "metabase/router";
 import type {
@@ -95,4 +97,22 @@ export async function replaceText(element: HTMLElement, text: string) {
   await userEvent.clear(element);
   await userEvent.click(element);
   await userEvent.paste(text);
+}
+
+/** Clicks the one button in `container` with the accessible name `name`; fails when there is none or more than one. */
+export async function clickButton(
+  container: HTMLElement,
+  name: string | RegExp,
+) {
+  await userEvent.click(within(container).getByRole("button", { name }));
+}
+
+/** The 400 answer of a server that refuses a request with `errors`, keyed by the field each is about. */
+export function refusal(errors: Record<string, string>) {
+  return { status: 400, body: { errors } };
+}
+
+/** The number of `POST /api/ee/http-action/resolve` requests so far. */
+export function getResolveCount() {
+  return countRequests("POST", "/api/ee/http-action/resolve");
 }

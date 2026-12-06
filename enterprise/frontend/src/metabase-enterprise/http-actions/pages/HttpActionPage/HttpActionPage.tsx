@@ -8,6 +8,7 @@ import * as Urls from "metabase/urls";
 import { useGetHttpActionQuery } from "metabase-enterprise/api";
 
 import { useHttpActionUsages } from "../../hooks/use-http-action-usages";
+import { getTemplateRef } from "../../utils";
 
 import { HttpProviderActionPage } from "./HttpProviderActionPage";
 import { HttpRequestActionPage } from "./HttpRequestActionPage";
@@ -31,7 +32,7 @@ export function HttpActionPage() {
     return <SavedHttpActionPage actionId={actionId} tabSegment={tab} />;
   }
   if (providerId !== undefined && templateId !== undefined) {
-    const templateRef = `${providerId}/${templateId}`;
+    const templateRef = getTemplateRef(providerId, templateId);
     return (
       <HttpProviderActionPage
         key={templateRef}

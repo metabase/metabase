@@ -1,5 +1,3 @@
-import { Text } from "metabase/ui";
-
 import type { Row } from "../../hooks/use-http-request-form";
 import { FormRowList, TextField, useFormReadOnly } from "../HttpActionForm";
 
@@ -33,7 +31,7 @@ export function HttpRequestEntryList({
   return (
     <FormRowList<Row>
       name={name}
-      empty={<Text c="text-secondary">{emptyMessage}</Text>}
+      emptyMessage={emptyMessage}
       renderRow={(row, key) => (
         <>
           <TextField

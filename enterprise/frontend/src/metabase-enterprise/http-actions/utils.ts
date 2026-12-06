@@ -65,6 +65,11 @@ export function findProviderTemplate(
     : { provider, template };
 }
 
+/** The `provider/template` reference that [[findProviderTemplate]] reads. */
+export function getTemplateRef(providerId: string, templateId: string): string {
+  return `${providerId}/${templateId}`;
+}
+
 type ParsedJson = { isValid: true; content?: unknown } | { isValid: false };
 
 /** The JSON value of a body's `text`: no content for blank text, and not valid for text that doesn't parse. */

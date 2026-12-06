@@ -4,6 +4,7 @@ import { t } from "ttag";
 
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
+import { useNavigate } from "metabase/router";
 import {
   Card,
   Flex,
@@ -31,7 +32,8 @@ type HttpListTableProps<TData extends TreeNodeData> = {
   banner?: ReactNode;
   /** Next to the search input, such as a New button. */
   toolbar?: ReactNode;
-  onRowActivate?: (row: Row<TData>) => void;
+  /** The page a row opens when it's clicked or activated by keyboard; none for a row it gives `undefined`. */
+  getRowUrl?: (row: TData) => string | undefined;
 };
 
 /** A searchable list of HTTP actions, secrets or variables, with its loading, error and empty states. */
@@ -45,9 +47,19 @@ export function HttpListTable<TData extends TreeNodeData>({
   skeletonColumnWidths = columns.map(() => 1 / columns.length),
   banner,
   toolbar,
-  onRowActivate,
+  getRowUrl,
 }: HttpListTableProps<TData>) {
+  const navigate = useNavigate();
   const [searchQuery, setSearchQuery] = useState("");
+  const onRowActivate =
+    getRowUrl === undefined
+      ? undefined
+      : ({ original }: Row<TData>) => {
+          const url = getRowUrl(original);
+          if (url !== undefined) {
+            navigate(url);
+          }
+        };
   const instance = useTreeTableInstance({
     data: rows,
     columns,
@@ -90,4 +102,17 @@ export function HttpListTable<TData extends TreeNodeData>({
       </Card>
     </Stack>
   );
+}
+
+/** The Status column, with the badge `renderStatus` gives each row. */
+export function getStatusColumn<TData extends TreeNodeData>(
+  renderStatus: (row: TData) => ReactNode,
+  minWidth = 120,
+): TreeTableColumnDef<TData> {
+  return {
+    id: "status",
+    header: t`Status`,
+    minWidth,
+    cell: ({ row }) => renderStatus(row.original),
+  };
 }
