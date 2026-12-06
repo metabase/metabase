@@ -233,6 +233,12 @@
                        (not-empty v)
                        v)))))
 
+(defn- empty-string->list
+  "Read a blank query param, which is how a linked filter set to the empty string arrives, as `[\"\"]`, a value that
+  [[normalize-query-params]] keeps and [[validate-and-merge-params]] checks."
+  [v]
+  (if (= v "") [""] v))
+
 (mu/defn- param-values-merged-params :- [:map-of ms/NonBlankString :any]
   [id->slug         :- [:map-of ms/NonBlankString ms/NonBlankString]
    slug->id         :- [:map-of ms/NonBlankString ms/NonBlankString]
@@ -247,7 +253,7 @@
                                                         {:id              (name id)
                                                          :id->slug        id->slug
                                                          :id-query-params id-query-params})))
-                                    v]))
+                                    (empty-string->list v)]))
         slug-query-params  (normalize-query-params slug-query-params)
         merged-slug->value (validate-and-merge-params embedding-params token-params slug-query-params)]
     (into {} (for [[slug value] merged-slug->value
