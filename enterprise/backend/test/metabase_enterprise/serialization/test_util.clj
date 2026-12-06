@@ -560,5 +560,4 @@
     (reify serdes.ingest/Ingestable
       (ingest-list [_] (map serialization/key-of entities))
       (ingest-many [_ ks] (mapv by-key ks))
-      (ingest-errors [_] [])
-      (ingest-file-path [_ _] nil))))
+      (ingest-errors [_] []))))

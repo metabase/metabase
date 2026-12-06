@@ -28,16 +28,18 @@
 (def ^:private identity-header-name "X-Metabase-Identity")
 
 (def ^:private sender-headers
-  "Lower-cased names of the headers only the sender sets. A `Host` header would send the request to another site on the
-  server the URL names, past the origin a secret is bound to."
-  #{"host" (u/lower-case-en identity-header-name)})
+  "Lower-cased names of the headers only the sender sets."
+  ;; a `Host` header would send the request to another site on the server the URL names, past the origin a secret is
+  ;; bound to; the HTTP client works out the body's length and framing, and refuses a request that already has them
+  #{"host" "content-length" "transfer-encoding" (u/lower-case-en identity-header-name)})
 
 (defn origin
   "The `[scheme host port]` of `url`, lower-cased, with the scheme's default port when it names none; nil unless it is
-  an http or https URL with a host. `java.net.URL` reads it, as clj-http does to pick the host it connects to, and it
-  reads a host with an underscore (`crm_backend`), which `java.net.URI` doesn't."
+  an http or https URL with a host."
   [url]
   (try
+    ;; `java.net.URL`, as clj-http reads the host it connects to with it, and as it reads a host with an underscore
+    ;; (`crm_backend`), which `java.net.URI` doesn't
     (let [parsed (URL. ^String url)
           scheme (u/lower-case-en (.getProtocol parsed))
           host   (u/lower-case-en (.getHost parsed))]
@@ -59,17 +61,14 @@
   [request-origin allowed]
   (boolean
    (and request-origin
-        (some #(and (mr/validate ::http-request.schema/origin %)
-                    (when-let [allowed-origin (origin %)]
-                      (= request-origin allowed-origin)))
-              allowed))))
+        (some #(and (mr/validate ::http-request.schema/origin %) (= request-origin (origin %))) allowed))))
 
 (defn error
   "The error of an HTTP request with `message`, whose data holds `status-code`, `error-code` and `more`."
   [status-code error-code message & {:as more}]
   (ex-info message (merge {:status-code status-code :error-code error-code} more)))
 
-(defn check-secret-origins!
+(defn check-secret-origins
   "The [[origin]] of the URL of `rendered`, once each secret it uses is among `secrets` with that origin among its
   `allowed_hosts`. Throws a 400 `host-not-allowed` or `not-configured`, every secret value masked in the message."
   [{:keys [url secret-names]} secrets]
@@ -134,9 +133,9 @@
     (merge (select-keys response [:status :headers])
            (read-capped (:body response)))))
 
-(defn- deadline-error
+(defn- send-error
   "The error to throw for `e`, what sending threw before the deadline."
-  [^Throwable e {:keys [timeout-ms]} policy request-origin secret-values]
+  [^Exception e {:keys [timeout-ms]} policy request-origin secret-values]
   (cond
     (:ssrf (u/all-ex-data e))
     (let [host (second request-origin)]
@@ -162,10 +161,10 @@
                    [:body-bytes bytes?]
                    [:truncated? :boolean]]
   "Send `rendered`, as [[metabase-enterprise.http-request.render/render-request]] returns it, and return the raw
-  response, at most 1048576 bytes of its body. `:timeout-ms` is the total deadline, from before connecting to the last
-  byte read. Redirects are never followed, and `Set-Cookie` doesn't come back. Throws what [[check-secret-origins!]]
-  throws, a 400 `host-not-allowed` for a host the network policy refuses, a 504 `upstream-timeout` and a 502
-  `upstream-unavailable`; no message or log holds a secret value."
+  response, at most [[max-response-bytes]] of its body. `:timeout-ms` is the total deadline, from before connecting to
+  the last byte read. Redirects are never followed, and `Set-Cookie` doesn't come back. Throws what
+  [[check-secret-origins]] throws, a 400 `host-not-allowed` for a host the network policy refuses, a 504
+  `upstream-timeout` and a 502 `upstream-unavailable`; no message or log holds a secret value."
   [{:keys [url] :as rendered} :- [:map
                                   [:method       :keyword]
                                   [:url          :string]
@@ -182,7 +181,7 @@
                                              [:identity-header {:optional true} [:maybe :string]]]]
   (let [secret-values  (keep :value (vals secrets))
         policy         (http-request.settings/http-request-allowed-networks)
-        request-origin (check-secret-origins! rendered secrets)
+        request-origin (check-secret-origins rendered secrets)
         host           (second request-origin)
         proxied?       (u.http/jvm-proxied-url? url)]
     ;; Behind a JVM proxy a resolver only sees the proxy, which the operator put there on purpose and which is trusted,
@@ -199,8 +198,8 @@
           (fetch rendered opts connection-manager))
         (catch TimeoutException _
           (throw (upstream-timeout timeout-ms)))
-        (catch Throwable e
-          (throw (deadline-error e opts policy request-origin secret-values)))
+        (catch Exception e
+          (throw (send-error e opts policy request-origin secret-values)))
         (finally
           ;; cancelling the future doesn't end a read still waiting for bytes; closing the connection does
           (.shutdown connection-manager))))))

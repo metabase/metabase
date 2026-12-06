@@ -40,6 +40,14 @@
    :import (fn [store entities emails opts]
              ((:import serialization/user-transform) store entities (without-http-values entities emails) opts))})
 
+(defn definition-transform
+  "The serialization transform of `k`, a column that holds the definition of an HTTP action: exported as it is, and
+  imported without the keys its schema doesn't declare."
+  [k]
+  {:export serialization/export-unchanged
+   :import (fn [_store _entities definitions _opts]
+             (mapv #(some->> % (actions.http-action/without-unknown-keys k)) definitions))})
+
 (defn import-dependencies
   "The `[model ref]` of the Collection, model and query references of each of the Action `entities`."
   [entities]

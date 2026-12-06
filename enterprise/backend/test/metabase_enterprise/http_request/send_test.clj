@@ -1,5 +1,6 @@
 (ns metabase-enterprise.http-request.send-test
   (:require
+   [clj-http.client :as http]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.test-util :refer [thrown]]
@@ -157,8 +158,8 @@
                              {:timeout-ms 5000})))))
   (testing "the check before sending returns the origin it checked"
     (is (= ["https" "api.github.com" 443]
-           (send/check-secret-origins! (request "https://API.github.com/x" {:secret-names #{"token"}})
-                                       {"token" {:value "s3cr3t" :allowed_hosts ["https://api.github.com"]}})))))
+           (send/check-secret-origins (request "https://API.github.com/x" {:secret-names #{"token"}})
+                                      {"token" {:value "s3cr3t" :allowed_hosts ["https://api.github.com"]}})))))
 
 (deftest messages-mask-secrets-test
   (testing "no error message names a secret's value, nor does the log"
@@ -222,6 +223,25 @@
            (is (not (contains? without-identity "x-metabase-identity")))
            (is (= authority (get with-identity "host")))
            (is (= "signed" (get with-identity "x-metabase-identity")))))))))
+
+(deftest sender-owns-body-length-test
+  (testing "a template's Content-Length or Transfer-Encoding header doesn't fail the call: the client works them out"
+    (do-with-reachable-server!
+     (constantly {:status 200 :body "ok"})
+     (fn [url requests]
+       (is (=? {:status 200}
+               (send/send! (request (str url "/x") {:method       :post
+                                                    :headers      {"Content-Length" "999" "Transfer-Encoding" "chunked"}
+                                                    :body-bytes   (.getBytes "{\"deal\":42}" StandardCharsets/UTF_8)
+                                                    :content-type "application/json"})
+                           {:timeout-ms 5000})))
+       (is (=? {:headers {"content-length" "11"} :body "{\"deal\":42}"} (first @requests)))))))
+
+(deftest jvm-error-propagates-test
+  (testing "an error of the JVM while sending isn't reported as the service being unavailable"
+    (with-redefs [http/request (fn [_] (throw (AssertionError. "boom")))]
+      (is (thrown-with-msg? AssertionError #"boom"
+                            (send/send! (request "https://api.example.com/x") {:timeout-ms 5000}))))))
 
 (deftest no-redirect-test
   (do-with-reachable-server!

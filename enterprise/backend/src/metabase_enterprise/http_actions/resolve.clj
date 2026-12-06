@@ -1,6 +1,8 @@
 (ns metabase-enterprise.http-actions.resolve
   "What an HTTP action is: the check every write of one runs, its definition, and the secrets and env values it uses."
   (:require
+   [malli.core :as mc]
+   [malli.transform :as mtx]
    [metabase-enterprise.http-actions.definition :as definition]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase-enterprise.http-request.core :as http-request]
@@ -97,6 +99,26 @@
   [draft]
   (when-let [errors (not-empty (dissoc (action-errors draft) :name))]
     (throw (invalid-action (tru "The HTTP action is invalid: {0}" (errors-summary errors)) errors))))
+
+(def ^:private undeclared-keys-remover
+  ;; only the maps that refuse a key they don't declare; Malli's strip-extra-keys transformer would also drop the
+  ;; entries of a `:map-of`, such as headers, whose value is wrong, which the check must still refuse
+  (mtx/transformer
+   {:decoders {:map {:compile (fn [schema _]
+                                (when (:closed (mc/properties schema))
+                                  (let [ks (set (mc/explicit-keys schema))]
+                                    {:enter #(cond-> % (map? %) (select-keys ks))})))}}}))
+
+(defenterprise without-unknown-keys
+  "`definition`, the value of the column `k` of an HTTP action, without the keys its schema doesn't declare, which an
+  import drops as it drops the keys any entity's spec doesn't read."
+  ;; whatever the token: an import stores an HTTP action without the feature too
+  :feature :none
+  [k definition]
+  (mc/decode ({:http_action          ::http-actions.schema/http-action
+               :http_action_provider ::http-actions.schema/http-action-provider} k)
+             definition
+             undeclared-keys-remover))
 
 ;;; --------------------------------------------------- Usages -----------------------------------------------------
 
