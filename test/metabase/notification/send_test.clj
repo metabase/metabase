@@ -962,3 +962,25 @@
               (is (= ::notification.send/shutdown
                      (dispatch-fn {:id 5 :payload_type :notification/testing :test-value "E"})))
               (is (= 0 (notification.send/queue-size queue))))))))))
+
+(deftest shutdown-stops-only-started-dispatchers-test
+  (let [unstarted-dispatcher #(delay (throw (ex-info "Database is already closed" {})))]
+    (testing "dispatchers that never started are not started during shutdown, since starting one reads the app DB"
+      (let [dedup-dispatcher  (unstarted-dispatcher)
+            system-dispatcher (unstarted-dispatcher)]
+        (with-redefs [notification.send/dedup-priority-dispatcher  dedup-dispatcher
+                      notification.send/simple-blocking-dispatcher system-dispatcher]
+          (mt/with-log-messages-for-level [messages [metabase.notification.send :warn]]
+            (notification.send/shutdown!)
+            (is (not (realized? dedup-dispatcher)))
+            (is (not (realized? system-dispatcher)))
+            (is (= [] (messages)))))))
+    (testing "a dispatcher that started is shut down"
+      (let [timeouts          (atom [])
+            dedup-dispatcher  (doto (delay {:shutdown-fn #(swap! timeouts conj %)}) deref)
+            system-dispatcher (unstarted-dispatcher)]
+        (with-redefs [notification.send/dedup-priority-dispatcher  dedup-dispatcher
+                      notification.send/simple-blocking-dispatcher system-dispatcher]
+          (notification.send/shutdown!)
+          (is (= [@#'notification.send/default-shutdown-timeout-ms] @timeouts))
+          (is (not (realized? system-dispatcher))))))))
