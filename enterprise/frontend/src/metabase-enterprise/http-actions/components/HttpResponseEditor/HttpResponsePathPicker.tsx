@@ -25,6 +25,9 @@ import {
 
 // a list's items usually share their fields, and a long one would make a response near 1 MB slow to open
 const MAX_LIST_ITEMS = 10;
+const MAX_OBJECT_FIELDS = 100;
+// each level is a nested list of its own, and a few KB of brackets nest deeper than the page can render
+const MAX_PATH_KEYS = 20;
 
 type HttpResponsePathPickerProps = {
   response: PickableResponse;
@@ -95,15 +98,18 @@ function HttpResponseFieldList({
 }: HttpResponseFieldListProps) {
   const entries: [ResponsePathKey, unknown][] = Array.isArray(container)
     ? container.slice(0, MAX_LIST_ITEMS).map((item, index) => [index, item])
-    : Object.entries(container);
-  const hiddenCount = Array.isArray(container)
-    ? container.length - entries.length
-    : 0;
+    : Object.entries(container).slice(0, MAX_OBJECT_FIELDS);
+  const size = Array.isArray(container)
+    ? container.length
+    : Object.keys(container).length;
+  const hiddenCount = size - entries.length;
+  const canOpenValues = keys.length + 1 < MAX_PATH_KEYS;
 
   return (
     <Stack gap={0}>
       {entries.map(([key, value]) => {
         const path = formatResponsePath([...keys, key]);
+        const opened = canOpenValues && isObject(value) ? value : undefined;
         return (
           <Box key={key}>
             <Group gap="xs" wrap="nowrap">
@@ -112,16 +118,16 @@ function HttpResponseFieldList({
                   {typeof key === "number" ? `[${key}]` : key}
                 </Text>
               </UnstyledButton>
-              {!isObject(value) && (
+              {opened === undefined && (
                 <Text c="text-secondary" truncate>
                   {JSON.stringify(value)}
                 </Text>
               )}
             </Group>
-            {isObject(value) && (
+            {opened !== undefined && (
               <Box pl="md">
                 <HttpResponseFieldList
-                  container={value}
+                  container={opened}
                   keys={[...keys, key]}
                   onPick={onPick}
                 />

@@ -3,7 +3,11 @@ import { t } from "ttag";
 import _ from "underscore";
 
 import { getErrorMessage } from "metabase/api/utils";
-import type { HttpActionTestParameters } from "metabase-types/api";
+import type {
+  HttpActionDraft,
+  HttpActionTestParameters,
+  WritebackActionId,
+} from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
 import { isValueOfType } from "../../utils";
@@ -81,6 +85,19 @@ export function getRefusedTestError(error: unknown) {
     message: getErrorMessage(error),
     ..._.pick(data, "error-code", "errors"),
   };
+}
+
+/**
+ * The test of `draft`: once its action is saved, as `actionId`, a draft of that action, so that the run names the
+ * action in its audit row and in `{{action.entity_id}}`.
+ */
+export function getDraftTestTarget(
+  draft: HttpActionDraft,
+  actionId: WritebackActionId | undefined,
+): HttpActionTestTarget {
+  return actionId === undefined
+    ? { action: draft }
+    : { action_id: actionId, action: draft };
 }
 
 /**

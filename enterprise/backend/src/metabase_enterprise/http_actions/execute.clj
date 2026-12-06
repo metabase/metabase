@@ -165,8 +165,6 @@
   (when-not (= :admin-test (:http-grant opts))
     (throw (not-allowed)))
   (workspaces/check-not-in-workspace-mode! "Actions")
-  (when-not (:id action)
-    (resolve/check-draft action))
   (let [trace   (volatile! nil)
         outcome (try
                   {:result (execute-traced! action request-parameters opts trace)}

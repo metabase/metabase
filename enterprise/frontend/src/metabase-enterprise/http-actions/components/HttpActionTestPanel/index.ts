@@ -4,4 +4,8 @@ export type {
   HttpActionTestState,
   HttpActionTestTarget,
 } from "./types";
-export { getStaleTestResponseMessage, isTestRequestChanged } from "./utils";
+export {
+  getDraftTestTarget,
+  getStaleTestResponseMessage,
+  isTestRequestChanged,
+} from "./utils";

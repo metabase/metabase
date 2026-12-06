@@ -182,7 +182,7 @@ export type HttpActionTestParameters = Record<
 export type TestHttpActionRequest = {
   parameters?: HttpActionTestParameters;
 } & (
-  | { action_id: WritebackActionId; action?: never }
+  | { action_id: WritebackActionId; action?: HttpActionDraft }
   | { action: HttpActionDraft; action_id?: never }
 );
 

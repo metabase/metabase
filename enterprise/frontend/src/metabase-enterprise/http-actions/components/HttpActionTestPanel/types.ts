@@ -18,9 +18,10 @@ export type HttpActionTestParameter = HttpActionParameterFields;
  */
 export type HttpActionTestValues = Partial<Record<string, HttpParameterValue>>;
 
+/** A saved action, a draft, or a draft of a saved action, which runs as that action. */
 export type HttpActionTestTarget =
   | { action_id: WritebackActionId }
-  | { action: HttpActionDraft };
+  | { action: HttpActionDraft; action_id?: WritebackActionId };
 
 export type HttpActionTestRunOutcome = {
   type: "run";

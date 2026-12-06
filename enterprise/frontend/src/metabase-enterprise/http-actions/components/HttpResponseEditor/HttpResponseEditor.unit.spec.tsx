@@ -108,4 +108,91 @@ describe("HttpResponseEditor result path picker", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByText("and 40 more")).toBeInTheDocument();
   });
+
+  it("opens on a deeply nested response and keeps the editor on screen", async () => {
+    const depth = 1000;
+    setup({
+      testRun: createMockActionTestResult({
+        response: {
+          status: 200,
+          headers: {},
+          body: "[".repeat(depth) + "1" + "]".repeat(depth),
+          truncated: false,
+        },
+      }),
+    });
+
+    await userEvent.click(
+      within(screen.getByRole("region", { name: "Result" })).getByRole(
+        "button",
+        { name: "Pick from the last test response" },
+      ),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "[0]" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Result" })).toBeInTheDocument();
+  });
+
+  it("offers paths 20 levels deep, and shows what is deeper as a value", async () => {
+    const depth = 25;
+    setup({
+      testRun: createMockActionTestResult({
+        response: {
+          status: 200,
+          headers: {},
+          body: "[".repeat(depth) + "1" + "]".repeat(depth),
+          truncated: false,
+        },
+      }),
+    });
+
+    await userEvent.click(
+      within(screen.getByRole("region", { name: "Result" })).getByRole(
+        "button",
+        { name: "Pick from the last test response" },
+      ),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "[0]".repeat(20) }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "[0]".repeat(21) }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("[[[[[1]]]]]")).toBeInTheDocument();
+  });
+
+  it("shows only the first 100 fields of an object", async () => {
+    setup({
+      testRun: createMockActionTestResult({
+        response: {
+          status: 200,
+          headers: {},
+          body: JSON.stringify(
+            Object.fromEntries(
+              Array.from({ length: 150 }, (_, index) => [`f${index}`, index]),
+            ),
+          ),
+          truncated: false,
+        },
+      }),
+    });
+
+    await userEvent.click(
+      within(screen.getByRole("region", { name: "Result" })).getByRole(
+        "button",
+        { name: "Pick from the last test response" },
+      ),
+    );
+
+    expect(
+      await screen.findByRole("button", { name: "f99" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "f100" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText("and 50 more")).toBeInTheDocument();
+  });
 });
