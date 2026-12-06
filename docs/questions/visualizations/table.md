@@ -271,6 +271,22 @@ Number formats are shown as examples of how the same value would look, using the
 - `123%` (percent)
 - `$1.23` (currency)
 - `1.23e+0` (scientific)
+- `1:02:03` (duration)
+
+### Unit of duration
+
+If you set **Format** to duration, choose the unit of the column's numbers, from **Nanoseconds** to **Weeks**. Defaults to **Seconds**. For example, with **Minutes**, Metabase displays `62` as `1:02:00`.
+
+### Duration style
+
+If you set **Format** to duration, choose how to display the duration:
+
+- `1:02:03` (hours, minutes, and seconds, like a clock; hours keep counting past 24)
+- `1h 2m 3s` (each unit with its abbreviation; long durations include days)
+
+### Duration precision
+
+If you set **Format** to duration, choose the smallest unit to display: minutes (`1:02` for 1 hour and 2 minutes), seconds (`1:02:03`), or milliseconds (`1:02:03.250`). Metabase rounds each value to this unit. Defaults to seconds.
 
 ### Separator style
 
@@ -284,7 +300,7 @@ Gives you various options for how commas and periods are used to separate the nu
 
 ### Number of decimal places
 
-Forces the number to be displayed with exactly this many decimal places (from 0 to 20). Clear the field to go back to the default.
+Forces the number to be displayed with exactly this many decimal places (from 0 to 20). Clear the field to go back to the default. Durations don't have this option. Use [Duration precision](#duration-precision) instead.
 
 ### Multiply by a number
 

@@ -27,6 +27,10 @@ You can choose between downloading the results as:
 
 If you don't see the option to export results, you may not have [permissions to download results](../permissions/data.md#download-results-permissions).
 
+## Durations in Excel exports
+
+In formatted .xlsx exports, Metabase writes columns with the [duration format](../data-modeling/metadata/formatting.md#format) as Excel time values, with a number format that matches the column's duration style and precision. In Excel, durations count in hours, even when Metabase shows days: `1d 6h 4m 5s` becomes `30h 4m 5s`. Because Excel can't display a negative time, Metabase writes negative durations as text.
+
 ## Copying results of a question
 
 To copy the results of a question to your clipboard, click the **clipboard** icon in the lower right of a question, next to the **Download** button. Metabase copies the columns that are visible in the table. If the question is a chart, Metabase copies the chart as an image.
