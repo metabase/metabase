@@ -446,6 +446,27 @@
                 (send!))
               (is (= [] @sent-hosts)))))))))
 
+(deftest send-message-or-throw!-metrics-test
+  (let [send! #(email/send-message-or-throw! {:subject      "Subject"
+                                              :recipients   ["test@test.com"]
+                                              :message-type :text
+                                              :message      "Message"})]
+    (tu/with-prometheus-system! [_ system]
+      (testing "with no SMTP configured, a send attempt is skipped and neither email metric moves"
+        (tu/with-temporary-setting-values [email-smtp-host nil]
+          (is (false? (channel.settings/email-configured?)))
+          (send!)
+          (is (zero? (tu/metric-value system :metabase-email/messages)))
+          (is (zero? (tu/metric-value system :metabase-email/message-errors)))))
+      (testing "with SMTP configured, a failed send still counts as a message and an error"
+        (tu/with-temporary-setting-values [email-smtp-host "fake_smtp_host"
+                                           email-smtp-port 587]
+          (is (channel.settings/email-configured?))
+          (dynamic-redefs/with-dynamic-fn-redefs [email/send-email! (fn [_ _] (throw (ex-info "SMTP down" {})))]
+            (is (thrown? Throwable (send!)))
+            (is (= 1.0 (tu/metric-value system :metabase-email/messages)))
+            (is (= 1.0 (tu/metric-value system :metabase-email/message-errors)))))))))
+
 (deftest throttle-test
   ;; The throttle is applied once per logical message in send-message-or-throw!; check-email-throttle is the unit
   ;; that does the recipient accounting, so we exercise it directly (no actual sending involved).
