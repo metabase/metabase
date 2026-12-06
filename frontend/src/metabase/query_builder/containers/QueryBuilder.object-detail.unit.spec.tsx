@@ -31,6 +31,7 @@ import {
   PRODUCTS_ID,
   REVIEWS_ID,
   SAMPLE_DB_ID,
+  createOrdersIdField,
   createOrdersTable,
   createPeopleNameField,
   createPeopleTable,
@@ -319,6 +320,50 @@ const PEOPLE_CARD = createMockUnsavedCard({
   ),
 });
 
+const PEOPLE_WITH_ORDERS_CARD = createMockUnsavedCard({
+  display: "table",
+  dataset_query: Lib.toJsQuery(
+    Lib.createTestQuery(SAMPLE_PROVIDER, {
+      stages: [
+        {
+          source: { type: "table", id: PEOPLE_ID },
+          joins: [
+            {
+              source: { type: "table", id: ORDERS_ID },
+              strategy: "left-join",
+            },
+          ],
+        },
+      ],
+    }),
+  ),
+});
+
+const PEOPLE_WITH_ORDERS_ROWS: RowValue[][] = [
+  [...PEOPLE_ROWS[0], 11],
+  [...PEOPLE_ROWS[0], 12],
+  [...PEOPLE_ROWS[0], 13],
+  [...PEOPLE_ROWS[1], 14],
+];
+
+const PEOPLE_WITH_ORDERS_DATASET = createMockDataset({
+  database_id: SAMPLE_DB_ID,
+  status: "completed",
+  row_count: PEOPLE_WITH_ORDERS_ROWS.length,
+  data: {
+    cols: [
+      ...PEOPLE_COLUMNS,
+      createMockColumn({
+        ...fieldToColumn(createOrdersIdField()),
+        name: "Orders__ID",
+        display_name: "Orders → ID",
+        field_ref: ["field", ORDERS.ID, { "join-alias": "Orders" }],
+      }),
+    ],
+    rows: PEOPLE_WITH_ORDERS_ROWS,
+  },
+});
+
 const REVIEWS_COLUMNS = checkNotNull(createReviewsTable().fields)
   .map(fieldToColumn)
   .map((column) =>
@@ -435,6 +480,17 @@ function getDetailVisualizationValues() {
     .getAllByTestId("object-details-table-cell")
     .map((cell) => cell.textContent ?? "");
   return new Map(_.chunk(texts, 2).map(([label, value]) => [label, value]));
+}
+
+function getDetailValue(detail: HTMLElement, label: string) {
+  const detailRow = within(detail)
+    .getAllByTestId("object-details-row")
+    .find(
+      (row) => within(row).getByTestId("column-name").textContent === label,
+    );
+  return detailRow == null
+    ? null
+    : within(detailRow).getByTestId("value").textContent;
 }
 
 /** The labels of the detail rows among `labels`, in their order on the page */
@@ -589,6 +645,70 @@ describe("QueryBuilder > object detail", () => {
     expect(
       within(detail).getByText("person-418@example.com"),
     ).toBeInTheDocument();
+  });
+
+  it("opens and steps through the rows of a one-to-many join that share a primary key (metabase#63404)", async () => {
+    await setup({
+      card: PEOPLE_WITH_ORDERS_CARD,
+      dataset: PEOPLE_WITH_ORDERS_DATASET,
+    });
+    await screen.findByText("Domenica Williamson");
+
+    await userEvent.click(within(getRow(1)).getByTestId("detail-shortcut"));
+    const detail = await screen.findByTestId("object-detail");
+    expect(getDetailValue(detail, "Orders → ID")).toBe("12");
+    expect(getRow(1)).toHaveClass("active");
+    expect(getRow(2)).not.toHaveClass("active");
+
+    await userEvent.keyboard("{ArrowDown}");
+    await waitFor(() =>
+      expect(getDetailValue(detail, "Orders → ID")).toBe("13"),
+    );
+    expect(getRow(2)).toHaveClass("active");
+
+    await userEvent.keyboard("{ArrowDown}");
+    await waitFor(() =>
+      expect(getDetailValue(detail, "Orders → ID")).toBe("14"),
+    );
+
+    await userEvent.keyboard("{ArrowUp}");
+    await waitFor(() =>
+      expect(getDetailValue(detail, "Orders → ID")).toBe("13"),
+    );
+
+    await userEvent.keyboard("{ArrowUp}");
+    await waitFor(() =>
+      expect(getDetailValue(detail, "Orders → ID")).toBe("12"),
+    );
+
+    await userEvent.keyboard("{ArrowUp}");
+    await waitFor(() =>
+      expect(getDetailValue(detail, "Orders → ID")).toBe("11"),
+    );
+    expect(getRow(0)).toHaveClass("active");
+
+    await userEvent.click(within(getRow(2)).getByTestId("detail-shortcut"));
+    await waitFor(() =>
+      expect(getDetailValue(detail, "Orders → ID")).toBe("13"),
+    );
+    expect(getRow(2)).toHaveClass("active");
+    expect(getRow(0)).not.toHaveClass("active");
+  });
+
+  it("opens the clicked row of a one-to-many join from View details (metabase#63404)", async () => {
+    await setup({
+      card: PEOPLE_WITH_ORDERS_CARD,
+      dataset: PEOPLE_WITH_ORDERS_DATASET,
+    });
+    await screen.findByText("Domenica Williamson");
+
+    await userEvent.click(within(getCell(1, "NAME")).getByText("Hudson Borer"));
+    const clickActions = await screen.findByTestId("click-actions-view");
+    await userEvent.click(within(clickActions).getByText("View details"));
+
+    const detail = await screen.findByTestId("object-detail");
+    expect(getDetailValue(detail, "Orders → ID")).toBe("12");
+    expect(getRow(1)).toHaveClass("active");
   });
 
   it("renders values as links from the field and the column settings (VIZ-199)", async () => {

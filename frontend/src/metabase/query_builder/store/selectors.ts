@@ -547,11 +547,21 @@ export const getIsResultDirty = createSelector(
 export const getZoomedObjectId = (state: QueryBuilderStoreState) =>
   state.qb.zoomedRowObjectId;
 
+const getZoomedRowIndex = (state: QueryBuilderStoreState) =>
+  state.qb.zoomedRowIndex;
+
 export const getZoomedObjectRowIndex = createSelector(
-  [getPKRowIndexMap, getZoomedObjectId],
-  (PKRowIndexMap, objectId) => {
+  [getPKRowIndexMap, getRowIndexToPKMap, getZoomedObjectId, getZoomedRowIndex],
+  (PKRowIndexMap, rowIndexToPKMap, objectId, zoomedRowIndex) => {
     if (!PKRowIndexMap || objectId == null) {
       return;
+    }
+
+    if (
+      zoomedRowIndex != null &&
+      rowIndexToPKMap[zoomedRowIndex] === objectId
+    ) {
+      return zoomedRowIndex;
     }
 
     const parsedObjectId =

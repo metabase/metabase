@@ -38,6 +38,7 @@ import {
 import {
   ORDERS,
   ORDERS_ID,
+  PEOPLE_ID,
   PRODUCTS_ID,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
@@ -52,6 +53,7 @@ import {
   getQuestionDetailsTimelineDrawerState,
   getShouldShowUnsavedChangesWarning,
   getSubmittableQuestion,
+  getZoomRow,
   toMetabotCardBaseline,
 } from "./selectors";
 
@@ -899,5 +901,77 @@ describe("getEmbeddedParameterVisibilityGetter", () => {
     expect(getEmbeddedParameterVisibilityGetter(state)("category")).toBe(
       "disabled",
     );
+  });
+});
+
+describe("getZoomRow", () => {
+  const PEOPLE_WITH_ORDERS_ROWS = [
+    [1, 11],
+    [1, 12],
+    [2, 13],
+  ];
+
+  function getZoomState({
+    zoomedRowObjectId,
+    zoomedRowIndex,
+  }: Pick<QueryBuilderState, "zoomedRowObjectId" | "zoomedRowIndex">) {
+    return getBaseState({
+      card: createMockCard({
+        dataset_query: Lib.toJsQuery(
+          Lib.createTestQuery(SAMPLE_PROVIDER, {
+            stages: [
+              {
+                source: { type: "table", id: PEOPLE_ID },
+                joins: [
+                  {
+                    source: { type: "table", id: ORDERS_ID },
+                    strategy: "left-join",
+                  },
+                ],
+              },
+            ],
+          }),
+        ),
+      }),
+      queryResults: [
+        createMockDataset({
+          data: createMockDatasetData({
+            cols: [
+              createMockColumn({
+                name: "ID",
+                semantic_type: "type/PK",
+                table_id: PEOPLE_ID,
+              }),
+              createMockColumn({
+                name: "Orders__ID",
+                semantic_type: "type/PK",
+                table_id: ORDERS_ID,
+              }),
+            ],
+            rows: PEOPLE_WITH_ORDERS_ROWS,
+          }),
+        }),
+      ],
+      zoomedRowObjectId,
+      zoomedRowIndex,
+    });
+  }
+
+  it("returns zoomed row among rows that share its primary key", () => {
+    const state = getZoomState({ zoomedRowObjectId: 1, zoomedRowIndex: 0 });
+
+    expect(getZoomRow(state)).toEqual([1, 11]);
+  });
+
+  it("finds row by primary key when zoom has no row index", () => {
+    const state = getZoomState({ zoomedRowObjectId: 2, zoomedRowIndex: null });
+
+    expect(getZoomRow(state)).toEqual([2, 13]);
+  });
+
+  it("finds row by primary key when row index points at another primary key", () => {
+    const state = getZoomState({ zoomedRowObjectId: 2, zoomedRowIndex: 0 });
+
+    expect(getZoomRow(state)).toEqual([2, 13]);
   });
 });

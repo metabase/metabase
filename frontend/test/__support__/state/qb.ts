@@ -75,6 +75,7 @@ export const createMockQueryBuilderState = (
   parameterValues: {},
 
   zoomedRowObjectId: null,
+  zoomedRowIndex: null,
   tableForeignKeyReferences: null,
 
   selectedTimelineEventIds: [],
