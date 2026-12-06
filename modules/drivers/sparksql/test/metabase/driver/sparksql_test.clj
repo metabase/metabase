@@ -182,6 +182,16 @@
           (is (= [[1 4] [2 11] [3 11]]
                  (mt/rows (qp/process-query query)))))))))
 
+(deftest file-path-parameters-must-be-readable-test
+  (testing "a file path in the JDBC flags has to be in the readable paths"
+    (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"]
+      (let [check #(driver.u/validate-connection-file-paths! :sparksql {:host "h" :port 10000 :db "db" :jdbc-flags %})]
+        (doseq [param ["initFile" "sslTrustStore" "sslKeyStore"]]
+          (testing param
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
+                                  (check (str ";ssl=true;" param "=/etc/secret"))))
+            (is (nil? (check (str ";ssl=true;" param "=/allowed-dir/ok"))))))))))
+
 (deftest ^:parallel url-building-details-reject-separators-test
   (doseq [details [{:host "localhost" :port 10000 :dbname "a;b"}
                    {:host "localhost" :port 10000 :dbname "a%3Bb"}]]

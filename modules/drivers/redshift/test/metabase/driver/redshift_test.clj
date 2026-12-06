@@ -42,6 +42,19 @@
 
 (set! *warn-on-reflection* true)
 
+(deftest file-path-parameters-must-be-readable-test
+  (testing "a user-supplied file-path connection parameter has to be in the readable paths"
+    (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"]
+      (let [spec #(driver.u/validate-connection-file-paths! :redshift (merge {:host "h" :port 5439 :db "db"} %))]
+        (testing "a path outside the allowed directories is refused"
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
+                                (spec {:sslrootcert "/etc/secret.pem"})))
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
+                                (spec {:additional-options "ssltruststore=/etc/truststore.jks"}))))
+        (testing "a path inside one, or none at all, is allowed"
+          (is (nil? (spec {:sslrootcert "/allowed-dir/ok.pem"})))
+          (is (nil? (spec {}))))))))
+
 (deftest default-schema-test
   (mt/test-driver :redshift
     (testing "default"

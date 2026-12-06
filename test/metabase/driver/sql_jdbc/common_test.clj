@@ -84,6 +84,11 @@
            (sql-jdbc.common/connection-string-parameter-values
             "jdbc:snowflake://acct.snowflakecomputing.com/?authenticator=SNOWFLAKE_JWT&AUTHENTICATOR=https://a.corp/&user=u&authenticator=https%3A%2F%2Fb.corp%2F"
             "authenticator"))))
+  (testing "when only the name or only the value decodes, the decoded side is paired with the other as written"
+    (are [conn-str parameter expected]
+         (= expected (sql-jdbc.common/connection-string-parameter-values conn-str parameter))
+      "jdbc:x://h:1/db?proxy%48ost=100%zz" "proxyHost" ["100%zz"]
+      "jdbc:x://h:1/db?a%zz=%41"           "a%zz"      ["%41" "A"]))
   (testing "nothing for a parameter that is absent, or a string with no parameters"
     (is (= [] (sql-jdbc.common/connection-string-parameter-values "jdbc:x://h:1/db?user=u" "authenticator")))
     (is (= [] (sql-jdbc.common/connection-string-parameter-values "jdbc:x://h:1/db" "authenticator")))))

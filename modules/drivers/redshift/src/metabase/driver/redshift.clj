@@ -56,6 +56,21 @@
   ["assumeminserverversion" "hostrecheckseconds" "isserverless" "kerberosservername" "loadbalancehosts"
    "logservererrordetail" "serverlessacctid" "serverlessworkgroup" "sslhostnameverifier" "targetservertype"])
 
+(defmethod driver/file-path-parameters :redshift
+  [_driver]
+  {"sslcert"           :read
+   "sslkey"            :read
+   "sslrootcert"       :read
+   "ssltruststore"     :read
+   "ssltruststorepath" :read})
+
+(defmethod driver/non-file-path-parameters :redshift
+  [_driver]
+  ["databasemetadatacachefields" "databasemetadatacachefieldsmib" "dsiloglevel" "enablestatementcache"
+   "iamdisablecache" "jaaslogin" "kerberosservername" "logintimeout" "loglevel" "logservererrordetail"
+   "logunclosedconnections" "maxlogfilecount" "maxlogfilesize" "preparedstatementcachequeries"
+   "preparedstatementcachesizemib"])
+
 (defmethod driver/disallowed-connection-parameters :redshift
   [driver]
   (into ((get-method driver/disallowed-connection-parameters :postgres) driver)
