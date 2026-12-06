@@ -544,6 +544,25 @@ describe("CoordinateFilterPicker", () => {
           longitudeColumn: "User → Longitude",
         });
       });
+
+      it("should preserve high-precision decimal bounds on Inside filters", async () => {
+        const preciseLat = "40.1234567890123456789";
+        const { getNextFilterParts } = setup(opts);
+
+        await setOperator("Inside");
+        await userEvent.clear(screen.getByLabelText("Upper latitude"));
+        await userEvent.type(
+          screen.getByLabelText("Upper latitude"),
+          preciseLat,
+        );
+        await userEvent.click(screen.getByText("Update filter"));
+
+        expect(getNextFilterParts()).toMatchObject({
+          operator: "inside",
+          values: [preciseLat, -24, -42, 24],
+          column: expect.anything(),
+        });
+      });
     });
 
     describe("with many values", () => {

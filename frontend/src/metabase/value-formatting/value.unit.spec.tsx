@@ -226,4 +226,19 @@ describe("formatValue", () => {
     column.effective_type = "type/Integer";
     expect(formatValue("12345", { column })).toBe("12,345");
   });
+
+  it("should format large decimal strings without float rounding (metabase#88888)", () => {
+    const column = createMockColumn({
+      base_type: TYPE.Decimal,
+      effective_type: TYPE.Decimal,
+    });
+    const bigDecimal = "12345678901234567890.1234567890";
+
+    expect(formatValue(bigDecimal, { column })).toBe(
+      "12,345,678,901,234,567,890.12",
+    );
+    expect(formatValue(bigDecimal, { column, decimals: 10 })).toBe(
+      "12,345,678,901,234,567,890.1234567890",
+    );
+  });
 });

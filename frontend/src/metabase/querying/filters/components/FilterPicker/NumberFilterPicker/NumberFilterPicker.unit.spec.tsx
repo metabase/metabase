@@ -14,20 +14,24 @@ import {
 
 import { NumberFilterPicker } from "./NumberFilterPicker";
 
-const NUMERIC_TEST_CASES: Array<[string, number]> = [
+const NUMERIC_TEST_CASES: Array<[string, Lib.NumberFilterValue]> = [
   ["negative integer", -24],
   ["negative float", -17.32],
   ["zero", 0],
   ["positive float", 3.14],
   ["positive integer", 42],
+  ["large decimal", "12345678901234567890.1234567890"],
 ];
 
-const BETWEEN_TEST_CASES = [
+const BETWEEN_TEST_CASES: Array<
+  [Lib.NumberFilterValue, Lib.NumberFilterValue]
+> = [
   [-10.5, -10],
   [-10, 0],
   [0, 10],
   [10, 10.5],
   [-10, 10.5],
+  ["12345678901234567890.1234567890", "12345678901234567890.1234567891"],
 ];
 
 const EXPECTED_OPERATORS = [

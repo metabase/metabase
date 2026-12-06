@@ -7,6 +7,7 @@
    [metabase.lib-metric.types.isa :as types.isa]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
+   [metabase.util.number :as u.number]
    [metabase.util.performance :as perf]
    [metabase.util.time :as u.time]))
 
@@ -288,16 +289,40 @@
 
 ;;; -------------------------------------------------- Number Filters --------------------------------------------------
 
+(defn- number->expression-arg
+  [value]
+  (if (u.number/decimal-string? value)
+    (lib/value {:base-type :type/Decimal} value)
+    value))
+
+(defn- expression-arg->number
+  [arg]
+  (if (and (vector? arg)
+           (= :value (first arg))
+           (= 3 (count arg))
+           (map? (second arg))
+           (string? (nth arg 2)))
+    (let [{:keys [base-type]} (second arg)
+          v                   (nth arg 2)]
+      (cond
+        (= base-type :type/BigInteger) (or (u.number/parse-bigint v) arg)
+        (= base-type :type/Decimal)    (or (u.number/parse-bigint v)
+                                           (when (u.number/decimal-string? v) v)
+                                           arg)
+        :else                          arg))
+    arg))
+
 (defn number-filter-clause
   "Create a number filter clause from parts.
    Parts: {:operator :keyword, :dimension dimension, :values [number]}"
   [{:keys [operator dimension values]}]
-  (lib/ensure-uuid
-   (case operator
-     (:is-null :not-null) [operator {} (dimension-ref dimension)]
-     :between             [:between {} (dimension-ref dimension) (first values) (second values)]
-     ;; Standard comparison operators: =, !=, >, >=, <, <=
-     (into [operator {} (dimension-ref dimension)] values))))
+  (let [encoded-values (perf/mapv number->expression-arg values)]
+    (lib/ensure-uuid
+     (case operator
+       (:is-null :not-null) [operator {} (dimension-ref dimension)]
+       :between             [:between {} (dimension-ref dimension) (first encoded-values) (second encoded-values)]
+       ;; Standard comparison operators: =, !=, >, >=, <, <=
+       (into [operator {} (dimension-ref dimension)] encoded-values)))))
 
 (defn number-filter-parts
   "Extract number filter parts from an MBQL clause.
@@ -319,11 +344,12 @@
                                       :values    []}
                 :between             {:operator  operator
                                       :dimension dimension
-                                      :values    [(nth filter-clause 3) (nth filter-clause 4)]}
+                                      :values    [(expression-arg->number (nth filter-clause 3))
+                                                  (expression-arg->number (nth filter-clause 4))]}
                 ;; Standard operators with values in positions 3+
                 {:operator  operator
                  :dimension dimension
-                 :values    (perf/dropv 3 filter-clause)}))))))))
+                 :values    (perf/mapv expression-arg->number (perf/dropv 3 filter-clause))}))))))))
 
 ;;; -------------------------------------------------- String Filters --------------------------------------------------
 
@@ -379,15 +405,16 @@
   "Create a coordinate filter clause from parts.
    Parts: {:operator :keyword, :dimension lat-dimension, :longitude-dimension lon-dimension, :values [number]}"
   [{:keys [operator dimension longitude-dimension values]}]
-  (lib/ensure-uuid
-   (case operator
-     :inside [:inside {}
-              (dimension-ref dimension)
-              (dimension-ref longitude-dimension)
-              (nth values 0) (nth values 1) (nth values 2) (nth values 3)]
-     :between [:between {} (dimension-ref dimension) (first values) (second values)]
-     ;; Standard operators
-     (into [operator {} (dimension-ref dimension)] values))))
+  (let [encoded-values (perf/mapv number->expression-arg values)]
+    (lib/ensure-uuid
+     (case operator
+       :inside [:inside {}
+                (dimension-ref dimension)
+                (dimension-ref longitude-dimension)
+                (nth encoded-values 0) (nth encoded-values 1) (nth encoded-values 2) (nth encoded-values 3)]
+       :between [:between {} (dimension-ref dimension) (first encoded-values) (second encoded-values)]
+       ;; Standard operators
+       (into [operator {} (dimension-ref dimension)] encoded-values)))))
 
 (defn coordinate-filter-parts
   "Extract coordinate filter parts from an MBQL clause.
@@ -409,19 +436,20 @@
                           {:operator            operator
                            :dimension           dimension
                            :longitude-dimension lon-dim
-                           :values              [(nth filter-clause 4)
-                                                 (nth filter-clause 5)
-                                                 (nth filter-clause 6)
-                                                 (nth filter-clause 7)]})
+                           :values              [(expression-arg->number (nth filter-clause 4))
+                                                 (expression-arg->number (nth filter-clause 5))
+                                                 (expression-arg->number (nth filter-clause 6))
+                                                 (expression-arg->number (nth filter-clause 7))]})
                 :between {:operator            operator
                           :dimension           dimension
                           :longitude-dimension nil
-                          :values              [(nth filter-clause 3) (nth filter-clause 4)]}
+                          :values              [(expression-arg->number (nth filter-clause 3))
+                                                (expression-arg->number (nth filter-clause 4))]}
                 ;; Standard operators
                 {:operator            operator
                  :dimension           dimension
                  :longitude-dimension nil
-                 :values              (perf/dropv 3 filter-clause)}))))))))
+                 :values              (perf/mapv expression-arg->number (perf/dropv 3 filter-clause))}))))))))
 
 ;;; -------------------------------------------------- Specific Date Filters --------------------------------------------------
 
