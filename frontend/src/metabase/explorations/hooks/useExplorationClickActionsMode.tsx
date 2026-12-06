@@ -13,6 +13,7 @@ import {
   canExploreFurther,
   getExploreFurtherFilters,
 } from "metabase/explorations/components/ExplorationVisualization/utils";
+import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import type {
   ClickAction,
   ClickActionModeContext,
@@ -55,6 +56,7 @@ export function useExplorationClickActionsMode({
   const [exploreFurther] = useExploreFurtherMutation();
   const [createComment] = useCreateCommentMutation();
   const [sendToast] = useToast();
+  const { hasNlqAccess } = useUserMetabotPermissions();
 
   // mode should be stable even when commentDrafts changes, otherwise Visualization rerenders on every keystroke
   // which can cause the element the editor is anchored on to be removed, causing the editor to move to the top left of the screen
@@ -73,7 +75,7 @@ export function useExplorationClickActionsMode({
           return actions;
         }
 
-        if (canExploreFurther(clicked, queryType)) {
+        if (hasNlqAccess && canExploreFurther(clicked, queryType)) {
           const handleExploreFurther = async () => {
             const exploreFilters = getExploreFurtherFilters(clicked);
             sendToast({ icon: "bolt", message: t`Exploring further…` });
@@ -167,6 +169,7 @@ export function useExplorationClickActionsMode({
     pageId,
     queryType,
     setCommentDrafts,
+    hasNlqAccess,
     exploreFurther,
     createComment,
     sendToast,
