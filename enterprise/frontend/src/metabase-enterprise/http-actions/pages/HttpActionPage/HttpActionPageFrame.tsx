@@ -307,7 +307,7 @@ export function HttpActionPageFrame<
                 emptyState={{
                   icon: "app",
                   title: t`No data apps list this action`,
-                  message: t`Only the data apps that list the action in their allowed actions can run it.`,
+                  message: t`The data apps that list the action in their allowed actions can run it. Any app's dev preview can run it too, with an admin's API key.`,
                 }}
                 renderItem={(app) => (
                   <EntityListItem

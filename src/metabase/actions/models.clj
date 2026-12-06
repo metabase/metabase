@@ -983,10 +983,7 @@
   those of `touched-ids` that they leave unchanged, whose details an import wrote, so that their records are made once,
   and nothing when there is none; `stored` holds the Actions as read before and `objects` as they are after."
   [stored objects rows touched-ids opts]
-  (let [event   (events/update-event stored rows (assoc opts :objects objects))
-        updated (into #{} (map (comp :id :object)) (:changes event))
-        touched (into [] (comp (remove updated) (distinct) (keep stored)) touched-ids)
-        event   (update event :changes into (:changes (events/touch-event touched)))]
+  (let [event (events/update-and-touch-event stored rows touched-ids (assoc opts :objects objects))]
     (when (seq (:changes event))
       (events/publish-event! :event/action-update event))))
 
