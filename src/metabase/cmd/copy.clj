@@ -335,10 +335,12 @@
                                                                          :from   [[:information_schema.table_constraints :tc]]
                                                                          :where  [:and
                                                                                   [:= :tc.constraint_type "FOREIGN KEY"]
+                                                                                  [:= :tc.table_schema [:current_schema]]
                                                                                   [:not [:exists {:select [1]
                                                                                                   :from   [[:pg_class :c]]
                                                                                                   :where  [:and
                                                                                                            [:= :c.relname :tc.table_name]
+                                                                                                           [:= :c.relnamespace [:cast :tc.table_schema :regnamespace]]
                                                                                                            :c.relispartition]}]]]}
                                                                         {:quoted false}))]
     (jdbc/execute! conn [(format "ALTER TABLE \"%s\" ALTER CONSTRAINT \"%s\" DEFERRABLE" table constraint)]))

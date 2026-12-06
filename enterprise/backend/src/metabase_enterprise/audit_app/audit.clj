@@ -85,6 +85,20 @@
     ;; guard against someone manually deleting the audit-db entry, but not removing the audit-db permissions.
     (permissions/delete-permissions! (permissions/database-permission-ids id))))
 
+(defn- postgres-app-db-schema
+  "The schema of a Postgres app DB, which holds the audit views; nil on other app DBs."
+  []
+  (when (= :postgres (mdb/db-type))
+    (audit-app.db/current-schema)))
+
+(defn- move-audit-views!
+  "Move the audit-view Tables of `audit-db-id` from schema `from` to `to`, except those already present in `to`, which
+  [[reconcile-audit-db-duplicates!]] merges."
+  [audit-db-id from to]
+  (when (not= from to)
+    (when-let [ids (not-empty (audit-app.db/view-table-ids-to-move audit-db-id from to))]
+      (table/update-tables! (for [id ids] {:id id :schema to})))))
+
 (defn- adjust-audit-db-to-source!
   [{audit-db-id :id}]
   ;; We need to move back to a schema that matches the serialized data
@@ -93,6 +107,9 @@
   ;; the load runs — the longstanding behavior of this pipeline (only #76551's single-transaction era
   ;; briefly hid it). Resolving serialized names against an overlay instead would avoid even that.
   (database/update-databases! [{:id audit-db-id :engine :postgres}])
+  ;; the serialized content puts the views in `public`; a Postgres app DB may hold them elsewhere (GDGT-3496)
+  (when-let [app-db-schema (postgres-app-db-schema)]
+    (move-audit-views! audit-db-id app-db-schema "public"))
   ;; do a separate select and update of table ids that are not downcased
   ;; we don't want to try to downcase audit db tables that may already have a downcased version
   ;; some older migrations have both upper and lowercased table names
@@ -169,7 +186,10 @@
       :postgres
       ;; in postgresql the data should look just like the source
       (adjust-audit-db-to-source! audit-db))
-    (log/infof "Adjusted Audit DB to match host engine: %s" (name (mdb/db-type)))))
+    (log/infof "Adjusted Audit DB to match host engine: %s" (name (mdb/db-type))))
+  ;; on a Postgres app DB outside `public`, the views live in its schema rather than where the content puts them
+  (when-let [app-db-schema (postgres-app-db-schema)]
+    (move-audit-views! audit-db-id "public" app-db-schema)))
 
 (def ^:private analytics-dir-resource
   "A resource dir containing analytics content created by Metabase to load into the app instance on startup."
@@ -254,11 +274,13 @@
       [last-checksum (analytics-checksum)])))
 
 (defn- audit-db-in-source-state?
-  "True when *active* audit tables are stuck at the postgres \"source\" schema (`public`) on a non-postgres host — the
-  half-applied state left by an interrupted `adjust-audit-db-to-host!`."
+  "True when *active* audit tables are stuck at the postgres \"source\" schema (`public`) on a host that keeps them
+  elsewhere — the half-applied state left by an interrupted `adjust-audit-db-to-host!`."
   [audit-db-id]
-  (and (not= :postgres (mdb/db-type))
-       (audit-app.db/active-public-table-exists? audit-db-id)))
+  (if-let [app-db-schema (postgres-app-db-schema)]
+    (and (not= "public" app-db-schema)
+         (audit-app.db/active-public-view-exists? audit-db-id))
+    (audit-app.db/active-public-table-exists? audit-db-id)))
 
 (defn- maybe-load-analytics-content!
   "Loads serialized audit content from the classpath if its checksum has changed.
@@ -371,7 +393,7 @@
   (case (mdb/db-type)
     :mysql [(u/lower-case-en table-name) nil]
     :h2    [(u/upper-case-en table-name) "PUBLIC"]
-    [(u/lower-case-en table-name) "public"]))
+    [(u/lower-case-en table-name) (postgres-app-db-schema)]))
 
 (defn- orphan->survivor-field-ids
   "Map of `orphan-table-id`'s field ids to `survivor-table-id`'s field ids, matched by lower-cased field name.

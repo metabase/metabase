@@ -63,9 +63,10 @@
 ;;; ------------------------------------------------- JDBC helpers --------------------------------------------------
 
 (defn table-exists?
-  "Whether the table `table-name` exists, read from the metadata of `conn`."
+  "Whether the table `table-name` exists in `conn`'s own catalog and schema; same-named tables elsewhere don't count."
   [table-name ^Connection conn]
-  (with-open [rs (.getTables (.getMetaData conn) nil nil table-name (u/varargs String ["TABLE"]))]
+  (with-open [rs (.getTables (.getMetaData conn) (.getCatalog conn) (.getSchema conn) table-name
+                             (u/varargs String ["TABLE"]))]
     (.next rs)))
 
 (defn versions-table-exists?

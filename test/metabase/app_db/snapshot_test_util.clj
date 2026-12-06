@@ -216,12 +216,14 @@
 
 (defn loadable?
   "Whether a published snapshot of `version` (default [[snapshot-version]]) exists for the SQL dialect of this
-  connection and its file is cached or can be downloaded. It is false without network when the file is not cached."
+  connection and its file is cached or can be downloaded. It is false without network when the file is not cached.
+  The Postgres snapshots name the `public` schema, so they load only into a connection on it."
   ([conn db-type]
    (loadable? conn db-type snapshot-version))
   ([^java.sql.Connection conn db-type version]
    (let [flavor (flavor conn db-type)]
-     (boolean (and (some #{version} snapshot-versions)
+     (boolean (and (or (not= db-type :postgres) (= "public" (.getSchema conn)))
+                   (some #{version} snapshot-versions)
                    (flavors flavor)
                    (snapshot-file version flavor))))))
 
