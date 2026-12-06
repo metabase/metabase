@@ -88,6 +88,7 @@ function WritableConnectionInfoPageBody({
           <SettingsSection>
             <DatabaseForm
               initialValues={initialValues}
+              isNew={database.write_data_details == null}
               config={FORM_CONFIG}
               location="full-page"
               onSubmit={handleSubmit}
@@ -113,7 +114,6 @@ function getInitialValues(database: Database): DatabaseData {
 
   return {
     ...database,
-    id: database.write_data_details ? database.id : undefined,
     details: {
       ...details,
       ...database.write_data_details,

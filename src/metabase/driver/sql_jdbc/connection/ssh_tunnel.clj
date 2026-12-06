@@ -5,7 +5,9 @@
    [metabase.driver :as driver]
    [metabase.driver.settings :as driver.settings]
    [metabase.util :as u]
-   [metabase.util.log :as log])
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]
+   [metabase.util.performance :as perf])
   (:import
    (java.io ByteArrayInputStream)
    (java.util.concurrent TimeUnit)
@@ -14,9 +16,12 @@
    (org.apache.sshd.client.keyverifier KnownHostsServerKeyVerifier RejectAllServerKeyVerifier)
    (org.apache.sshd.client.session ClientSession)
    (org.apache.sshd.client.session.forward PortForwardingTracker)
+   (org.apache.sshd.common SshConstants SshException)
+   (org.apache.sshd.common.cipher CipherFactory)
    (org.apache.sshd.common.config.keys FilePasswordProvider FilePasswordProvider$Decoder FilePasswordProvider$ResourceDecodeResult)
    (org.apache.sshd.common.future CancelOption)
-   (org.apache.sshd.common.session SessionHeartbeatController$HeartbeatType SessionHolder)
+   (org.apache.sshd.common.kex KexProposalOption KeyExchangeFactory)
+   (org.apache.sshd.common.session SessionDisconnectHandler SessionHeartbeatController$HeartbeatType SessionHolder)
    (org.apache.sshd.common.util GenericUtils)
    (org.apache.sshd.common.util.io.resource AbstractIoResource)
    (org.apache.sshd.common.util.net SshdSocketAddress)
@@ -31,25 +36,41 @@
 
 (def ^:private ^Long default-ssh-timeout 30000)
 
-(def ^:private ^SshClient default-client
-  (doto (SshClient/setUpDefaultClient)
-    (.start)
-    (.setForwardingFilter AcceptAllForwardingFilter/INSTANCE)))
+(def ^:private mlkem-key-exchanges
+  ;; SSH hybrid key exchanges specified in RFC 10042.
+  #{"mlkem768x25519-sha256" "mlkem768nistp256-sha256" "mlkem1024nistp384-sha384"})
 
-(defn- create-client-with-known-hosts
-  "Create a new SshClient that verifies the server's host key against the given known_hosts content (UTF-8).
-  The caller is responsible for stopping this client when the tunnel is closed."
-  ^SshClient [^String known-hosts-content]
+(defn- mlkem-key-exchange? [^KeyExchangeFactory factory]
+  (contains? mlkem-key-exchanges (.getName factory)))
+
+(defn- known-hosts-verifier [^String known-hosts-content]
   (let [tmp-file (doto (java.io.File/createTempFile "metabase-known-hosts_" ".txt")
                    (.setReadable false false)
                    (.setReadable true true)
                    (.deleteOnExit))]
     ;; KnownHostEntry reads files as UTF-8
     (spit tmp-file known-hosts-content :encoding "UTF-8")
-    (doto (SshClient/setUpDefaultClient)
-      (.setServerKeyVerifier (KnownHostsServerKeyVerifier. RejectAllServerKeyVerifier/INSTANCE (.toPath tmp-file)))
+    (KnownHostsServerKeyVerifier. RejectAllServerKeyVerifier/INSTANCE (.toPath tmp-file))))
+
+(defn- start-client ^SshClient [known-hosts require-mlkem-aes256?]
+  (let [client        (SshClient/setUpDefaultClient)
+        enabled       (.getKeyExchangeFactories client)
+        key-exchanges (if require-mlkem-aes256?
+                        (filterv mlkem-key-exchange? enabled)
+                        (sort-by (complement mlkem-key-exchange?) enabled))]
+    (when require-mlkem-aes256?
+      (let [ciphers (filterv #(= "aes256-gcm@openssh.com" (.getName ^CipherFactory %)) (.getCipherFactories client))]
+        (when (or (perf/empty? key-exchanges) (perf/empty? ciphers))
+          (throw (ex-info (tru "This Metabase installation cannot use ML-KEM and AES-256-GCM for SSH tunnels.") {})))
+        (.setCipherFactories client ciphers)))
+    (when known-hosts
+      (.setServerKeyVerifier client (known-hosts-verifier known-hosts)))
+    (doto client
+      (.setKeyExchangeFactories key-exchanges)
       (.setForwardingFilter AcceptAllForwardingFilter/INSTANCE)
       (.start))))
+
+(def ^:private ^SshClient default-client (start-client nil false))
 
 (def ^:private ^"[Lorg.apache.sshd.common.future.CancelOption;" no-cancel-options
   (make-array CancelOption 0))
@@ -75,19 +96,11 @@
           keypair           (GenericUtils/head ids)]
       (.addPublicKeyIdentity session keypair))))
 
-(defn- start-ssh-tunnel!
-  "Opens a new ssh tunnel and returns the connection along with the dynamically assigned tunnel entrance port. It's the
-  callers responsibility to call [[close-tunnel!]] on the returned connection object.
-
-  When `:tunnel-known-hosts` is provided in the details, the server's host key is verified against it. If the key does
-  not match, connection is refused. When absent, any host key is accepted (backward-compatible behavior)."
-  [{:keys [^String tunnel-host ^Integer tunnel-port ^String tunnel-user tunnel-pass tunnel-private-key
-           tunnel-private-key-passphrase tunnel-known-hosts host port]}]
+(defn- open-tunnel
+  [^SshClient ssh-client {:keys [^String tunnel-host ^Integer tunnel-port ^String tunnel-user tunnel-pass
+                                 tunnel-private-key tunnel-private-key-passphrase host port]}]
   {:pre [(integer? port)]}
-  (let [dedicated-client           (when tunnel-known-hosts
-                                     (create-client-with-known-hosts tunnel-known-hosts))
-        ^SshClient ssh-client      (or dedicated-client default-client)
-        ^Integer tunnel-port       (or tunnel-port default-ssh-tunnel-port)
+  (let [^Integer tunnel-port       (or tunnel-port default-ssh-tunnel-port)
         ^ConnectFuture conn-future (.connect ssh-client tunnel-user tunnel-host tunnel-port)
         ^SessionHolder conn-status (.verify conn-future default-ssh-timeout no-cancel-options)
         hb-sec                     (driver.settings/ssh-heartbeat-interval-sec)
@@ -104,7 +117,52 @@
         input-port                 (.. tracker getBoundAddress getPort)]
     (log/trace (u/format-color 'cyan "creating ssh tunnel (heartbeating every %d seconds) %s:%s -L %s:%s:%s"
                                hb-sec tunnel-host tunnel-port input-port host port))
-    [session tracker dedicated-client]))
+    (log/debugf "SSH tunnel to %s:%d negotiated %s with %s to the server and %s to the client" tunnel-host tunnel-port
+                (.getNegotiatedKexParameter session KexProposalOption/ALGORITHMS)
+                (.getNegotiatedKexParameter session KexProposalOption/C2SENC)
+                (.getNegotiatedKexParameter session KexProposalOption/S2CENC))
+    [session tracker]))
+
+(defn- track-negotiation-mismatch! [^SshClient client]
+  (let [mismatch (atom nil)]
+    (.setSessionDisconnectHandler
+     client
+     (reify SessionDisconnectHandler
+       (handleKexDisconnectReason [_ _session _client-offer _server-offer _agreed option]
+         ;; MINA calls this when the client finds no shared algorithm. Only languages are optional.
+         (reset! mismatch option)
+         (contains? KexProposalOption/LANGUAGE_PROPOSALS option))))
+    mismatch))
+
+(defn- negotiation-error-message [option]
+  (cond
+    (= option KexProposalOption/ALGORITHMS)
+    (tru "No shared SSH key exchange. Enable ML-KEM-768 or ML-KEM-1024 on the SSH server.")
+
+    (contains? KexProposalOption/CIPHER_PROPOSALS option)
+    (tru "No shared SSH cipher. Enable AES-256-GCM on the SSH server.")
+
+    :else
+    (tru "SSH negotiation failed. Check the SSH server logs for details.")))
+
+(defn- start-ssh-tunnel!
+  "Open a tunnel, verifying the server key when known_hosts is supplied. Close it with [[close-tunnel!]]."
+  [{:keys [tunnel-known-hosts tunnel-require-mlkem-aes256] :as details}]
+  (let [dedicated-client (when (or tunnel-known-hosts tunnel-require-mlkem-aes256)
+                           (start-client tunnel-known-hosts tunnel-require-mlkem-aes256))
+        mismatch         (when tunnel-require-mlkem-aes256
+                           (track-negotiation-mismatch! dedicated-client))]
+    (try
+      (conj (open-tunnel (or dedicated-client default-client) details) dedicated-client)
+      (catch Throwable e
+        (when dedicated-client
+          (.stop dedicated-client))
+        (if (and mismatch
+                 (instance? SshException e)
+                 (= SshConstants/SSH2_DISCONNECT_KEY_EXCHANGE_FAILED (.getDisconnectCode ^SshException e)))
+          ;; Drivers can show every message in the cause chain. The peer controls the disconnect description.
+          (throw (ex-info (negotiation-error-message @mismatch) {}))
+          (throw e))))))
 
 (defn use-ssh-tunnel?
   "Is the SSH tunnel currently turned on for these connection details"
