@@ -20,7 +20,7 @@ Use `regexExtract` to create custom columns with shorter, more readable labels f
 | Syntax                                                        | Example                                  |
 | ------------------------------------------------------------- | ---------------------------------------- |
 | `regexExtract(text, regular_expression)`                      | `regexExtract("regexExtract", "ex(.*)")` |
-| Gets a specific part of your text using a regular expression. | "extract"                                |
+| Gets a specific part of your text using a regular expression. | "Extract" on PostgreSQL                  |
 
 ## Searching and cleaning text
 
@@ -38,7 +38,7 @@ You can create a custom column **Campaign Name** with the expression:
 regexExtract([URL], "^[^?#]+\?utm_campaign=(.*)")
 ```
 
-Here, the regex pattern [`^[^?#]+\?` matches all valid URL strings](https://www.oreilly.com/library/view/regular-expressions-cookbook/9780596802837/ch07s13.html). You can replace `utm_campaign=` with whatever query parameter you like. At the end of the regex pattern, the [capturing group](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_expressions/Groups_and_backreferences) `(.*)` gets all of the characters that appear after the query parameter `utm_campaign=`.
+Here, the regex pattern [`^[^?#]+\?` matches all valid URL strings](https://www.oreilly.com/library/view/regular-expressions-cookbook/9780596802837/ch07s13.html). You can replace `utm_campaign=` with whatever query parameter you like. At the end of the regex pattern, the [capturing group](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_expressions/Groups_and_backreferences) `(.*)` gets all of the characters that appear after the query parameter `utm_campaign=`. Some databases, like MySQL, return the whole match instead of the capturing group, so this expression returns the whole URL there. See [Capturing groups depend on your database](#capturing-groups-depend-on-your-database).
 
 Now, you can use **Campaign Name** in places where you need clean labels, such as [filter dropdown menus](../../../dashboards/filters.md), [charts](../../visualizations/visualizing-results.md), and [embedding parameters](../../../embedding/parameters.md).
 
@@ -57,6 +57,17 @@ Now, you can use **Campaign Name** in places where you need clean labels, such a
 `regexExtract` is unavailable for MongoDB, SQLite, and SQL Server. For Druid, `regexExtract` is only available for the Druid-JDBC driver.
 
 Regex can be a dark art. You have been warned.
+
+### Capturing groups depend on your database
+
+When your pattern has a [capturing group](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide/Regular_expressions/Groups_and_backreferences), what `regexExtract` returns depends on your database:
+
+- **The text that the first capturing group matches**: BigQuery, ClickHouse, MotherDuck, and PostgreSQL. BigQuery accepts at most one capturing group in the pattern.
+- **The text that the whole pattern matches**: Athena, Databricks, MariaDB, MySQL, Oracle, Presto, Redshift, Snowflake, Spark SQL, Starburst, and Vertica. These databases ignore the capturing groups.
+
+For example, `regexExtract([Name], "^Red (\w+)$")` returns "Medicine" for "Red Medicine" on PostgreSQL, and "Red Medicine" on MySQL.
+
+For any other database, check how its regex function handles capturing groups.
 
 ## Related functions
 
