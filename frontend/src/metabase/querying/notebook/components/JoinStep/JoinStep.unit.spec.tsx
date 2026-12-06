@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 
 import { createMockMetadata } from "__support__/metadata";
 import {
+  setupCardEndpoints,
+  setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupDatabasesEndpoints,
@@ -38,6 +40,7 @@ import type {
 } from "metabase-types/api";
 import {
   createMockCard,
+  createMockCardQueryMetadata,
   createMockCollection,
   createMockCollectionItem,
   createMockDatabase,
@@ -106,6 +109,15 @@ const PEOPLE_QUESTION = createMockCard({
   name: "People - Saved Question",
   dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
     stages: [{ source: { type: "table", id: PEOPLE_ID } }],
+  }),
+});
+
+const UNLOADED_PRODUCTS_QUESTION = createMockCard({
+  id: 302,
+  name: "Expensive Products",
+  database_id: SAMPLE_DATABASE.id,
+  dataset_query: Lib.createTestJsQuery(SAMPLE_PROVIDER, {
+    stages: [{ source: { type: "table", id: PRODUCTS_ID } }],
   }),
 });
 
@@ -619,6 +631,46 @@ describe("Notebook Editor > Join Step", () => {
     expect(condition.operator).toBe("=");
     expect(condition.lhsExpression.longDisplayName).toBe("Total");
     expect(condition.rhsExpression.longDisplayName).toBe("Reviews → ID");
+  });
+
+  it("should not add new join alias to LHS column when changing RHS table to saved question that is not loaded yet (metabase#86663)", async () => {
+    setupCardEndpoints(UNLOADED_PRODUCTS_QUESTION);
+    setupCardQueryMetadataEndpoint(
+      UNLOADED_PRODUCTS_QUESTION,
+      createMockCardQueryMetadata({ cards: [UNLOADED_PRODUCTS_QUESTION] }),
+    );
+    const { getRecentJoin } = setup({
+      step: createMockNotebookStep({ query: getJoinedQuery() }),
+      rootCollectionItems: [
+        createMockCollectionItem({
+          id: UNLOADED_PRODUCTS_QUESTION.id,
+          name: UNLOADED_PRODUCTS_QUESTION.name,
+          model: "card",
+          database_id: SAMPLE_DATABASE.id,
+        }),
+      ],
+    });
+
+    const rhsTablePicker = screen.getByLabelText("Right table");
+    await userEvent.click(within(rhsTablePicker).getByText("Products"));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Sample Database/ }),
+    );
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Browse all/ }),
+    );
+    const modal = await screen.findByTestId("entity-picker-modal");
+    await userEvent.click(await within(modal).findByText("Our analytics"));
+    await userEvent.click(
+      await within(modal).findByText(UNLOADED_PRODUCTS_QUESTION.name),
+    );
+
+    await waitFor(() => expect(getRecentJoin().conditions).toHaveLength(1));
+    const [condition] = getRecentJoin().conditions;
+    expect(condition.lhsExpression.longDisplayName).toBe("Product ID");
+    expect(condition.rhsExpression.longDisplayName).toBe(
+      "Expensive Products - Product → ID",
+    );
   });
 
   it("should highlight selected LHS column", async () => {
