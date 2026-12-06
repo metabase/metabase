@@ -1089,6 +1089,11 @@
          :render/text (str (format-scalar-value timezone-id last-value metric-col viz-settings)
                            "\n" (trs "Nothing to compare to."))}))))
 
+(defn- label-null-step
+  "Replaces a nil step, the first value of a funnel row, with the `(empty)` label the interactive funnel shows for it."
+  [[step & more]]
+  (cons (if (nil? step) (tru "(empty)") step) more))
+
 (defn- all-unique?
   [funnel-rows]
   (let [ks (into #{} (map :key) funnel-rows)]
@@ -1106,7 +1111,7 @@
                   [\"wasd\" 5678]]
 
   Additionally, raw-rows can come in with strings already. In this case we want simply to re-order
-  The raw-rows based on the order of the funnel-rows.
+  The raw-rows based on the order of the funnel-rows, followed by the rows whose step funnel-viz lacks.
 
   Eg. funnel-viz -> [{:key \"wasd\" :name \"Wasd\" :enabled true}
                      {:key \"asdf\" :name \"Asdf\" :enabled true}]
@@ -1117,11 +1122,13 @@
   [funnel-viz raw-rows]
   (if (string? (ffirst raw-rows))
     ;; re-create the rows with the order/visibility specified in the funnel-viz
-    (let [rows (into {} (vec raw-rows))]
-      (for [{k        :key
-             enabled? :enabled} funnel-viz
-            :when               enabled?]
-        [k (get rows k)]))
+    (let [rows       (into {} (vec raw-rows))
+          saved-keys (into #{} (map :key) funnel-viz)]
+      (concat (for [{k        :key
+                     enabled? :enabled} funnel-viz
+                    :when               enabled?]
+                [k (get rows k)])
+              (remove (comp saved-keys first) raw-rows)))
     ;; re-create the rows with the label/visibility specified in the funnel-viz
     (let [rows-data (map (fn [{k :key enabled? :enabled} [_ value]]
                            (when enabled?
@@ -1202,8 +1209,11 @@
   (let [{:keys [rows cols viz-settings]} (normalize-funnel-data card dashcard data)
         funnel-viz    (:funnel.rows viz-settings)
         raw-rows      (map (juxt first second)
-                           (formatter/row-preprocess first second rows))
-        rows          (if (and funnel-viz (all-unique? funnel-viz))
+                           (formatter/row-preprocess first second (map label-null-step rows)))
+        rows          (if (and funnel-viz
+                               (all-unique? funnel-viz)
+                               (every? (comp string? :key) funnel-viz)
+                               (not-any? (comp boolean? first) raw-rows))
                         (funnel-rows funnel-viz raw-rows)
                         raw-rows)
         [x-col y-col] cols
