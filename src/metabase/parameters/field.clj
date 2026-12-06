@@ -38,6 +38,14 @@
 
 (def ^:private default-max-field-search-limit 1000)
 
+(defn- log-search-failure
+  "Log `e`, the failure of a field values search, at warn when a statement timeout canceled it, as search-as-you-type
+  on a big unindexed column is expected to, and at error otherwise."
+  [e]
+  (if (some (comp :query/query-canceled? ex-data) (u/full-exception-chain e))
+    (log/warnf "Field values search was canceled: %s" (ex-message e))
+    (log/errorf "Error searching field values: %s" (ex-message e))))
+
 (mu/defn search-values :- [:maybe ms/FieldValuesList]
   "Search for values of `search-field` that contain `value` (up to `limit`, if specified), and return pairs like
 
@@ -71,42 +79,47 @@
            limit        (or maybe-limit default-max-field-search-limit)]
        (search-values-query/search-values-query field search-field value limit))
      (catch Throwable e
-       ;; search-as-you-type on a big unindexed column can hit a statement timeout; that's expected
-       (if (some (comp :query/query-canceled? ex-data) (u/full-exception-chain e))
-         (log/warnf "Field values search was canceled: %s" (ex-message e))
-         (log/errorf "Error searching field values: %s" (ex-message e)))
+       (log-search-failure e)
        []))))
+
+(defn- column-values
+  "The values of the Field with `field-id` that contain `query-string`, up to the field search limit, read from the
+  Field's own Table and named through its remapping, as a dashboard filter reads them."
+  [field-id query-string]
+  (if (str/blank? query-string)
+    (chain-filter/chain-filter field-id nil :limit default-max-field-search-limit)
+    (chain-filter/chain-filter-search field-id nil query-string :limit default-max-field-search-limit)))
+
+(defn- column-values-or-none
+  "The [[column-values]] of the Field with `field-id`, or no values once a failure to read them is logged."
+  [field-id query-string]
+  (try
+    (column-values field-id query-string)
+    (catch Throwable e
+      (log-search-failure e)
+      {:values [] :has_more_values false})))
 
 (mu/defn field->values :- ms/FieldValuesResult
   "Fetch FieldValues, if they exist, for a `field` and return them in an appropriate format for public/embedded
   use-cases."
-  [{has-field-values-type :has_field_values, field-id :id, has_more_values :has_more_values, :as field}
+  [{has-field-values-type :has_field_values, field-id :id, :as field}
    :- [:merge
        ::warehouse-schema.schema/field
        [:map {:closed true}
         [:has_more_values {:optional true} [:maybe :boolean]]]]]
   ;; TODO: explain why using remapped fields is restricted to `has_field_values=list`
-  (if-let [remapped-field-id (when (= has-field-values-type :list)
-                               (chain-filter/remapped-field-id field-id))]
-    {:values          (search-values (api/check-404 field)
-                                     (api/check-404 (parameters.db/field remapped-field-id)))
-     :field_id        field-id
-     :has_more_values (boolean has_more_values)}
+  (if (and (= has-field-values-type :list)
+           (chain-filter/remapped-field-id field-id))
+    (assoc (column-values-or-none field-id nil) :field_id field-id)
     (params.field-values/get-or-create-field-values-for-current-user! (api/check-404 field))))
 
-(defn- resolve-search-fields
-  "Resolve the `[field search-field]` pair for a `field-id` param-values search: `field` is permission-checked
-  (relaxed to a 404 check under `*param-values-query*`, since when fetching values for a card/dashboard the caller can
-  read we skip the Field read-check that requires create-queries permission), and `search-field` follows any
-  Field->Field remapping."
+(defn- check-field-readable
+  "Throw unless the Field with `field-id` exists and, outside a `*param-values-query*` for a card or dashboard the
+  caller can read, the current user may read it."
   [field-id]
-  (let [field        (if qp.perms/*param-values-query*
-                       (api/check-404 (parameters.db/field field-id))
-                       (api/read-check (parameters.db/field field-id)))
-        search-field (or (some->> (chain-filter/remapped-field-id field-id)
-                                  parameters.db/field)
-                         field)]
-    [field search-field]))
+  (if qp.perms/*param-values-query*
+    (api/check-404 (parameters.db/field field-id))
+    (api/read-check (parameters.db/field field-id))))
 
 (mu/defn search-values-from-field-id :- ms/FieldValuesResult
   "Search for values of a field given by `field-id` that contain `query`.
@@ -116,11 +129,11 @@
   or that need fetch errors rather than `[]`, should use [[search-values-from-field-id-strict]]."
   [field-id     :- ::lib.schema.id/field
    query-string :- [:maybe :string]]
-  (let [[field search-field] (resolve-search-fields field-id)
-        values               (search-values field search-field query-string)]
+  (check-field-readable field-id)
+  (let [{:keys [values has_more_values]} (column-values-or-none field-id query-string)]
     {:values          values
      :has_more_values (or (not (str/blank? query-string))
-                          (>= (count values) default-max-field-search-limit))
+                          has_more_values)
      :field_id        field-id}))
 
 (mu/defn search-values-from-field-id-strict :- ms/FieldValuesResult
@@ -141,13 +154,8 @@
   `custom-values`."
   [field-id     :- ::lib.schema.id/field
    query-string :- [:maybe :string]]
-  (let [[field search-field] (resolve-search-fields field-id)
-        limit                default-max-field-search-limit
-        rows                 (search-values-query/search-values-query
-                              (follow-fks field) (follow-fks search-field) (not-empty query-string) limit)]
-    {:values          rows
-     :has_more_values (>= (count rows) limit)
-     :field_id        field-id}))
+  (check-field-readable field-id)
+  (assoc (column-values field-id query-string) :field_id field-id))
 
 (defn parse-query-param-value-for-field
   "Parse a `value` passed as a URL query param in a way appropriate for the `field` it belongs to. E.g. for text Fields

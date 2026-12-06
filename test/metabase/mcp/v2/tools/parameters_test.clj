@@ -11,7 +11,6 @@
    [metabase.parameters.chain-filter :as chain-filter]
    [metabase.parameters.custom-values :as custom-values]
    [metabase.parameters.dashboard :as parameters.dashboard]
-   [metabase.parameters.field.search-values-query :as search-values-query]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.test-util :as perms.test-util]
@@ -790,12 +789,12 @@
 
 (deftest question-fetch-error-is-not-empty-values-test
   (testing "GHY-4141: a fetch error on the field-backed question path surfaces as a tool error, NOT an empty value
-            list — search-values swallows the Throwable into [], which the tool would otherwise render as
-            {values [] has_more_values false} + \"No values available\", telling the agent the column is empty when
-            the fetch actually failed (the dashboard path re-throws; the question path must not diverge)"
+            list — search-values-from-field-id swallows the Throwable into [], which the tool would otherwise
+            render as {values [] has_more_values false} + \"No values available\", telling the agent the column is
+            empty when the fetch actually failed (the dashboard path re-throws; the question path must not diverge)"
     (do-with-people-name-card!
      (fn [card-id]
-       (mt/with-dynamic-fn-redefs [search-values-query/search-values-query
+       (mt/with-dynamic-fn-redefs [chain-filter/chain-filter
                                    (fn [& _] (throw (ex-info "simulated warehouse timeout" {:simulated true})))]
          (let [error (params-error {:target "question" :id card-id :parameter_id "_PN_"})]
            (is (re-find #"[Ee]rror" error) "the failure is reported as an error")
