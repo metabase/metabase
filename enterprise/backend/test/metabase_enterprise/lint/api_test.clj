@@ -248,10 +248,10 @@
               (is (depends-on? :dashboard dashboard-id on-dashboard))
               (is (depends-on? :snippet snippet-id in-snippet))
               (is (=? {"Lint on dashboard" pos-int? "Lint in snippet" 0}
-                     (into {}
-                           (map (juxt :name #(t2/select-one-fn :stale :model/ResultMetadataStatus
-                                                               :entity_type "card" :entity_id (:id %))))
-                           [on-dashboard in-snippet]))))))))))
+                      (into {}
+                            (map (juxt :name #(t2/select-one-fn :stale :model/ResultMetadataStatus
+                                                                :entity_type "card" :entity_id (:id %))))
+                            [on-dashboard in-snippet]))))))))))
 
 (deftest synced-only-requires-remote-sync-test
   (mt/with-premium-features #{:dependencies}
@@ -312,10 +312,10 @@
        (is (= ["missing-column"] (map :ruleId (card-results (lint-report) dependent-card))))
        (testing "without re-deriving the result metadata of the dependent, which nothing depends on"
          (is (=? {"Lint intermediate" 0 "Lint dependent" pos-int?}
-                (into {}
-                      (map (juxt :name #(t2/select-one-fn :stale :model/ResultMetadataStatus
-                                                          :entity_type "card" :entity_id (:id %))))
-                      [intermediate-card dependent-card]))))))))
+                 (into {}
+                       (map (juxt :name #(t2/select-one-fn :stale :model/ResultMetadataStatus
+                                                           :entity_type "card" :entity_id (:id %))))
+                       [intermediate-card dependent-card]))))))))
 
 (deftest ^:synchronized broken-through-archived-intermediate-card-test
   (testing "POST /api/ee/lint reports an entity broken through an archived card it depends on"
