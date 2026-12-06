@@ -4,9 +4,11 @@
    This namespace handles MBQL/native query transform execution and returns
    results in memory rather than writing to transform_run rows."
   (:require
+   [clojure.string :as str]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.indexes.schema :as indexes.schema]
+   [metabase.lib.core :as lib]
    [metabase.lib.schema.common :as schema.common]
    [metabase.query-processor.compile :as qp.compile]
    [metabase.transforms-base.interface :as transforms-base.i]
@@ -15,7 +17,8 @@
    [metabase.transforms-base.workspace-hooks :as transforms-base.workspace-hooks]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
-   [metabase.util.malli.registry :as mr]))
+   [metabase.util.malli.registry :as mr]
+   [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
 
@@ -69,6 +72,40 @@
         (transforms-base.u/validate-merge-unique-key! unique-key columns)
         {:merge {:unique-key unique-key, :columns columns}})
       {})))
+
+(def ^:private error-position-pattern
+  "A position in an error message as Postgres reports it, the 1-based index of a character of the statement."
+  #"\n  Position: (\d+)")
+
+(mu/defn- source-sql-position :- [:maybe pos-int?]
+  "`position`, the position of a character in the statement `e` failed on, as a position in the native SQL of
+  `transform`; nil unless `e` names that statement alone and it holds the SQL once, with the character inside it."
+  [{{query :query} :source} :- ::transforms-base.schema/transform
+   e                        :- (ms/InstanceOfClass Throwable)
+   position                 :- pos-int?]
+  (let [[[statement] :as queries] (:queries (ex-data e))
+        sql                       (when (lib/native? query) (lib/raw-native-query query))
+        index                     (when (and sql (= 1 (count queries))) (str/index-of statement sql))]
+    (when (and index (= index (str/last-index-of statement sql)))
+      (let [sql-position (- position (.codePointCount ^String statement 0 index))]
+        (when (<= 1 sql-position (.codePointCount ^String sql 0 (count sql)))
+          sql-position)))))
+
+(mu/defn- source-sql-error :- (ms/InstanceOfClass Throwable)
+  "`e`, with each position its message reports turned into a position in the native SQL of `transform`, or removed
+  when the position is outside that SQL."
+  [transform :- ::transforms-base.schema/transform
+   e         :- (ms/InstanceOfClass Throwable)]
+  (let [message (ex-message e)]
+    (if (and message (re-find error-position-pattern message))
+      (ex-info (str/replace message error-position-pattern
+                            (fn [[_ position]]
+                              (if-let [sql-position (source-sql-position transform e (parse-long position))]
+                                (str "\n  Position: " sql-position)
+                                "")))
+               (or (ex-data e) {})
+               e)
+      e)))
 
 ;;; ------------------------------------------------- Base Execution -------------------------------------------------
 
@@ -163,7 +200,7 @@
             ;; the caller owns the failure (and logs it); this returns it in the result map
             (log/debugf "Error executing transform: %s" (ex-message e))
             {:status :failed
-             :error e}))))))
+             :error (source-sql-error transform e)}))))))
 
 ;;; ------------------------------------------------- Interface Implementation -------------------------------------------------
 
