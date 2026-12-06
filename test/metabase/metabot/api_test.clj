@@ -25,6 +25,8 @@
    [metabase.metabot.self.openrouter :as openrouter]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.test-util :as mut]
+   [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.premium-features.core :as premium-features]
    [metabase.search.test-util :as search.tu]
    [metabase.server.streaming-response :as sr]
@@ -233,6 +235,56 @@
                 (is (false? (offered? joined))))
               (testing "a Slack thread does not"
                 (is (false? (offered? thread)))))))))))
+
+(deftest agent-streaming-sql-editor-request-follows-native-query-permission-test
+  (mt/with-temp [:model/Database {other-db :id} {:engine :h2}]
+    (mt/with-no-data-perms-for-all-users!
+      (doseq [db-id [(mt/id) other-db]]
+        (perms/set-database-permission! (perms-group/all-users) db-id :perms/view-data :unrestricted)
+        (perms/set-database-permission! (perms-group/all-users) db-id :perms/create-queries :query-builder))
+      (mt/with-temporary-setting-values [llm.settings/llm-providers           llm.tu/default-connections
+                                         metabot.settings/llm-metabot-provider test-provider]
+        (binding [scope/*current-user-metabot-permissions* scope/all-yes-permissions]
+          (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+            (let [ask! (fn []
+                         (let [requests (atom [])
+                               response (mt/with-dynamic-fn-redefs
+                                          [openrouter/openrouter
+                                           (fn [request]
+                                             (mut/mock-llm-response
+                                              (if (= 1 (count (swap! requests conj request)))
+                                                [{:type      :tool-input
+                                                  :id        "t1"
+                                                  :function  "create_sql_query"
+                                                  :arguments {:database_id (mt/id)
+                                                              :sql_query   "SELECT 1"
+                                                              :title       "SQL editor"}}]
+                                                [{:type :text :text "Done."}])))
+                                           conversation-title/ensure-title!
+                                           (constantly {:status :ready, :title "SQL editor"})]
+                                          (mt/user-http-request :rasta :post 202 "metabot/agent-streaming"
+                                                                {:message         "Open the SQL editor"
+                                                                 :context         {:capabilities ["permission:save_questions"
+                                                                                                  "permission:write_sql_queries"]}
+                                                                 :conversation_id (str (random-uuid))
+                                                                 :state           {}}))]
+                           {:sql-tool-offered? (contains? (set (map :tool-name (:tools (first @requests))))
+                                                          "create_sql_query")
+                            :sql-query-sent?   (str/includes? response "mbql.stage/native")}))]
+              (testing "a user who may not write SQL on any database is offered no SQL tool and sent no SQL query"
+                (let [{:keys [sql-tool-offered? sql-query-sent?]} (ask!)]
+                  (is (false? sql-tool-offered?))
+                  (is (false? sql-query-sent?))))
+              (testing "a user who may write SQL only on another database is sent no SQL query for this one"
+                (perms/set-database-permission! (perms-group/all-users) other-db
+                                                :perms/create-queries :query-builder-and-native)
+                (let [{:keys [sql-tool-offered? sql-query-sent?]} (ask!)]
+                  (is (true? sql-tool-offered?) "native permission on another database keeps the SQL tools")
+                  (is (false? sql-query-sent?))))
+              (testing "a user who may write SQL on this database is sent the SQL query"
+                (perms/set-database-permission! (perms-group/all-users) (mt/id)
+                                                :perms/create-queries :query-builder-and-native)
+                (is (true? (:sql-query-sent? (ask!))))))))))))
 
 (deftest native-agent-streaming-context-overflow-error-test
   (testing "an OpenRouter 400 for a request over the window streams the \"full\" copy and error code"

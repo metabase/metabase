@@ -123,12 +123,10 @@
   {:order-by [[:id :asc]]})
 
 (mu/defn synced-table-user-settings-clause :- [:fn vector?]
-  "The clause over the TableUserSettings table aliased `alias` selecting the published tables remote sync syncs."
+  "The clause over the TableUserSettings table aliased `alias` selecting the tables remote sync syncs."
   [alias :- :keyword
    opts  :- ::remote-sync.schema/synced-filter-opts]
-  [:and
-   [:= (u/qualified-key alias :is_published) true]
-   (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)])
+  (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts))
 
 (mu/defn synced-field-clause :- [:fn vector?]
   "The clause over the table aliased `alias`, with a `field_id` column, selecting the rows of synced tables' fields."
