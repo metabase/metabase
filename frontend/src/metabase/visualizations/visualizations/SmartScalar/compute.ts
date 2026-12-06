@@ -907,7 +907,6 @@ export interface ComparisonDisplay {
 export function getComparisonDisplay(
   comparison: ComparisonResult,
   formatOptions: ColumnSettings,
-  { compact = true }: { compact?: boolean } = {},
 ): ComparisonDisplay {
   const { changeType, changeArrowIconName, changeColorName } = comparison;
   const isChanged = changeType === CHANGE_TYPE_OPTIONS.CHANGED.CHANGE_TYPE;
@@ -920,7 +919,7 @@ export function getComparisonDisplay(
     isMissing,
     signedPercent: `${sign}${comparison.display.percentChange}`,
     valueDisplay: isChanged
-      ? formatValue(comparison.comparisonValue, { ...formatOptions, compact })
+      ? formatValue(comparison.comparisonValue, formatOptions)
       : isMissing
         ? comparison.display.comparisonValue
         : null,

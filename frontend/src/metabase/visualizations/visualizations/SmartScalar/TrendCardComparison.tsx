@@ -77,11 +77,13 @@ export function TrendCardComparison({
           <TrendComparisonStack
             trend={trend}
             formatOptions={trend.formatOptions}
+            maxWidth={availableWidth}
           />
         ) : (
           <TrendComparisonRow
             trend={trend}
             formatOptions={trend.formatOptions}
+            maxWidth={availableWidth}
           />
         )}
       </Box>
