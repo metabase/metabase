@@ -56,7 +56,7 @@ Number columns offer more summaries. For example, click on the Seats column head
 
 - When viewing a table or a chart, you can click on the "Summarize" button at the top right corner to add summaries to the table or chart.
 
-  You can add metrics in the "Summarize by" block, change breakouts by clicking on column names in "Group by" block, and add more breakouts by clicking on the + button next to column names.
+  You can [summarize and group](../questions/query-builder/summarizing-and-grouping.md) in the **Summarize by** and **Group by** boxes: type a name in a box, or drag a column from the list of fields.
 
 - In the query builder you can add a Summarize block and select metrics, columns, and breakouts. Check out [Ask a question in the query builder](./ask-a-question.md) for a tutorial on the query builder!
 

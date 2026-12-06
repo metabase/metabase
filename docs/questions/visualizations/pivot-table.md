@@ -48,6 +48,8 @@ To create a pivot table, you'll need to use the query builder. Currently, you ca
 
    You can put multiple fields in the "rows" and "columns" buckets, but note that the order of the fields changes how Metabase displays the table: each additional field will nest within the previous field.
 
+You can also [build a pivot table from the summarize sidebar](../query-builder/summarizing-and-grouping.md#pivot-your-groupings-into-rows-and-columns) on the results page: put your groupings in the **Rows** and **Columns** boxes, and your metrics in **Values**.
+
 Currently, all the dimensions and metrics in your query must appear as either rows, columns, or measures in the pivot table (although you can [collapse rows to their totals](#totals-and-grand-totals)). If you don't want to display a breakout or metric in the pivot table, you'll need to remove it from the query - you can't hide it from the pivot table.
 
 ## Totals and grand totals
