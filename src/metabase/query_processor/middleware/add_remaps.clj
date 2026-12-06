@@ -666,6 +666,15 @@
     cols
     (vec (:cols (add-remapped-to-and-from-metadata {:cols cols} external-remaps (cols-internal-columns-info cols))))))
 
+(mu/defn internally-remapped-indexes :- [:sequential [:int {:min 0}]]
+  "The indexes of the result columns `cols` of `query` whose human-readable values [[remap-results]] appends to each
+  row, in the order it appends them."
+  [{{:keys [disable-remaps?]} :middleware, :as _query} :- ::lib.schema/query
+   cols                                                :- [:maybe [:sequential ::lib.schema.metadata/column]]]
+  (if disable-remaps?
+    []
+    (mapv :col-index (:internal-only-dims (cols-internal-columns-info cols)))))
+
 (defn disable-remaps
   "Sets the value of the disable-remaps? option in this query."
   [query]

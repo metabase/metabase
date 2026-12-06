@@ -73,10 +73,26 @@
   Normally you get this by calling a `::column-mapping-fn` with a query."
   [:sequential [:maybe ::pivot.common/index]])
 
+(mu/defn- internal-remap-column-mapping :- ::pivot-column-mapping
+  "The column mapping of the human-readable columns that internal remaps append after the other columns, which a
+  subquery has only for the remapped columns it returns."
+  [{num-remapped-cols      :qp.pivot/num-remapped-cols
+    num-remapped-breakouts :qp.pivot/num-remapped-breakouts
+    internal-remap-indexes :qp.pivot/internal-remap-indexes
+    :as                    _subquery} :- ::lib.schema/query
+   subquery-breakout-combination :- ::pivot.common/breakout-combination]
+  (let [subquery-breakouts (set subquery-breakout-combination)
+        returned?          (fn [canonical-index]
+                             (or (>= canonical-index num-remapped-breakouts)
+                                 (contains? subquery-breakouts canonical-index)))
+        subquery-offset    (+ (count subquery-breakout-combination) (- num-remapped-cols num-remapped-breakouts))]
+    (mapv (zipmap (filter returned? internal-remap-indexes) (iterate inc subquery-offset))
+          internal-remap-indexes)))
+
 (mu/defn- column-mapping-for-subquery :- ::pivot-column-mapping
   [{num-remapped-cols      :qp.pivot/num-remapped-cols
     num-remapped-breakouts :qp.pivot/num-remapped-breakouts
-    :as                    _subquery} :- ::lib.schema/query
+    :as                    subquery} :- ::lib.schema/query
    subquery-breakout-combination :- ::pivot.common/breakout-combination]
   ;; all pivot queries consist of *breakout columns* + *other columns*. Breakout columns are always first, and the only
   ;; thing that can change between subqueries. The other columns will always be the same, and in the same order.
@@ -111,9 +127,10 @@
     ;;
     ;; * canonical column 0 has no corresponding column in the subquery
     ;; * canonical column 2 corresponds to subquery column 1
-    (mapv (fn [i]
-            (get canonical-index->subquery-index i))
-          (range num-remapped-cols))))
+    (into (mapv (fn [i]
+                  (get canonical-index->subquery-index i))
+                (range num-remapped-cols))
+          (internal-remap-column-mapping subquery subquery-breakout-combination))))
 
 (mu/defn- full-breakout-combination :- ::pivot.common/breakout-combination
   "Returns the breakout combination corresponding to `breakout-combination` belonging to the base query (the one without
