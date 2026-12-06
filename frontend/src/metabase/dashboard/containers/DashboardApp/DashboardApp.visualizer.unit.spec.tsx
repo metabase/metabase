@@ -15,18 +15,22 @@ import {
 } from "__support__/echarts-interaction";
 import { createMockMetadata } from "__support__/metadata";
 import {
+  parseRequestBody,
   setupBookmarksEndpoints,
   setupCardEndpoints,
+  setupCardQueriesEndpoint,
   setupCardQueryMetadataEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
   setupDashboardQueryMetadataEndpoint,
+  setupDashboardStoreEndpoints,
   setupDatabasesEndpoints,
   setupLastDownloadFormatEndpoints,
   setupRecentViewsEndpoints,
   setupSearchEndpoints,
   setupTimelinesEndpoints,
 } from "__support__/server-mocks";
+import { setupDashcardQueriesEndpoint } from "__support__/server-mocks/dashcard";
 import { setupNotificationChannelsEndpoints } from "__support__/server-mocks/pulse";
 import { mockSettings } from "__support__/settings";
 import { createMockDashboardState } from "__support__/state";
@@ -882,59 +886,40 @@ function setupDashboardApi(
   datasets: Record<CardId, Dataset>,
 ) {
   const cardsById = new Map(cards.map((card) => [card.id, card]));
-  let savedDashboard = initialDashboard;
   let nextDashcardId = FIRST_NEW_DASHCARD_ID;
 
-  fetchMock.post(
-    "express:/api/dashboard/:dashboardId/dashcard/:dashcardId/card/:cardId/query",
-    ({ expressParams }) => {
-      const dashcard = savedDashboard.dashcards.find(
-        ({ id }) => id === Number(expressParams?.dashcardId),
-      );
-      const cardId = Number(expressParams?.cardId);
-      const belongsToDashcard =
-        dashcard?.card_id === cardId ||
-        (dashcard &&
-          "series" in dashcard &&
-          dashcard.series?.some(({ id }) => id === cardId));
-      if (
-        Number(expressParams?.dashboardId) !== savedDashboard.id ||
-        !belongsToDashcard
-      ) {
-        return { status: 404, body: "Not found" };
-      }
-      return datasets[cardId] ?? { status: 404, body: "Not found" };
-    },
-    { name: "dashcard-query" },
-  );
-  fetchMock.get(`path:/api/dashboard/${DASHBOARD_ID}`, () => savedDashboard);
-  fetchMock.put(
-    `path:/api/dashboard/${DASHBOARD_ID}`,
-    ({ options }) => {
-      const body: unknown = JSON.parse(String(options.body));
-      savedDashboard = {
-        ...savedDashboard,
-        dashcards: parseSavedDashcards(body).map((dashcard) => {
-          const card = checkNotNull(cardsById.get(Number(dashcard.card_id)));
-          return createMockDashboardCard({
-            ...getSavedLayout(dashcard),
-            id: dashcard.id < 0 ? nextDashcardId++ : dashcard.id,
-            dashboard_id: DASHBOARD_ID,
-            card_id: card.id,
-            card,
-            series: getSeriesCardIds(dashcard.series).map((id) =>
-              checkNotNull(cardsById.get(id)),
-            ),
-            visualization_settings: isObject(dashcard.visualization_settings)
-              ? { ...dashcard.visualization_settings }
-              : {},
-          });
-        }),
-      };
-      return savedDashboard;
-    },
-    { name: "save-dashboard" },
-  );
+  const { getDashboard } = setupDashboardStoreEndpoints(initialDashboard, {
+    updateDashboard: (savedDashboard, body) => ({
+      ...savedDashboard,
+      dashcards: parseSavedDashcards(body).map((dashcard) => {
+        const card = checkNotNull(cardsById.get(Number(dashcard.card_id)));
+        return createMockDashboardCard({
+          ...getSavedLayout(dashcard),
+          id: dashcard.id < 0 ? nextDashcardId++ : dashcard.id,
+          dashboard_id: DASHBOARD_ID,
+          card_id: card.id,
+          card,
+          series: getSeriesCardIds(dashcard.series).map((id) =>
+            checkNotNull(cardsById.get(id)),
+          ),
+          visualization_settings: isObject(dashcard.visualization_settings)
+            ? { ...dashcard.visualization_settings }
+            : {},
+        });
+      }),
+    }),
+  });
+  setupDashcardQueriesEndpoint(DASHBOARD_ID, ({ dashcardId, cardId }) => {
+    const dashcard = getDashboard().dashcards.find(
+      ({ id }) => id === dashcardId,
+    );
+    const belongsToDashcard =
+      dashcard?.card_id === cardId ||
+      (dashcard &&
+        "series" in dashcard &&
+        dashcard.series?.some(({ id }) => id === cardId));
+    return belongsToDashcard ? (datasets[cardId] ?? 404) : 404;
+  });
 }
 
 function setupEndpoints({
@@ -1005,14 +990,7 @@ function setupEndpoints({
     );
   });
 
-  const datasetFor = (cardId: string | undefined) =>
-    datasets[Number(cardId)] ?? { status: 404, body: "Not found" };
-
-  fetchMock.post(
-    "express:/api/card/:cardId/query",
-    ({ expressParams }) => datasetFor(expressParams?.cardId),
-    { name: "card-query" },
-  );
+  setupCardQueriesEndpoint(({ cardId }) => datasets[cardId] ?? 404);
 }
 
 async function renderDashboard() {
@@ -1212,8 +1190,12 @@ function getDataSourceNames(candidateNames: string[]) {
 }
 
 function getSavedDashcards(): SavedDashcard[] {
-  const call = fetchMock.callHistory.lastCall("save-dashboard");
-  return parseSavedDashcards(JSON.parse(String(call?.options.body)));
+  const call = checkNotNull(
+    fetchMock.callHistory.lastCall(`path:/api/dashboard/${DASHBOARD_ID}`, {
+      method: "PUT",
+    }),
+  );
+  return parseSavedDashcards(parseRequestBody(call));
 }
 
 /** The visualizer definition of a dashcard in the last dashboard save */
@@ -2279,7 +2261,7 @@ describe("DashboardApp > visualizer", () => {
       await renderDashboard();
       await assertBothSeriesShown();
       const queryTargets = fetchMock.callHistory
-        .calls("dashcard-query")
+        .calls()
         .map(({ url }) => new URL(url).pathname);
       for (const card of [ORDERS_BY_CREATED_AT, PRODUCTS_BY_CREATED_AT]) {
         expect(queryTargets).toContain(
@@ -2300,9 +2282,7 @@ describe("DashboardApp > visualizer", () => {
       );
       await addDataset(VIEWS_COLUMN.name);
       expect(
-        fetchMock.callHistory
-          .calls("card-query")
-          .map(({ url }) => new URL(url).pathname),
+        fetchMock.callHistory.calls().map(({ url }) => new URL(url).pathname),
       ).toContain(`/api/card/${VIEWS_COLUMN.id}/query`);
       await userEvent.click(
         within(modal).getByRole("button", { name: "Done" }),

@@ -613,6 +613,16 @@
   [driver database f]
   ((get-method driver/do-with-test-connection :sql-jdbc) driver database f))
 
+;; Not the Postgres impls, which set `standard_conforming_strings` before each statement. Redshift has no such
+;; parameter and refuses the `SET`.
+(defmethod driver/execute-on-connection! :redshift
+  [driver conn query]
+  ((get-method driver/execute-on-connection! :sql-jdbc) driver conn query))
+
+(defmethod driver/query-on-connection :redshift
+  [driver conn query opts]
+  ((get-method driver/query-on-connection :sql-jdbc) driver conn query opts))
+
 (defn- prepare-statement ^PreparedStatement [^Connection conn sql]
   (.prepareStatement conn
                      sql
@@ -792,7 +802,8 @@
     {:classname                     "com.amazon.redshift.jdbc42.Driver"
      ;; https://docs.aws.amazon.com/redshift/latest/mgmt/jdbc20-configure-authentication-ssl.html#jdbc20-configure-iam-authentication
      :subprotocol                   (if (and (string? auth-mode)
-                                             (re-find #"^iam" auth-mode))
+                                             (re-find #"^iam" auth-mode)
+                                             (not (driver-api/is-hosted?)))
                                       "redshift:iam"
                                       "redshift")
      :subname                       (str "//" host ":" port "/" (or db dbname))

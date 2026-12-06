@@ -27,6 +27,21 @@ export function setupFieldEndpoints(field: Field) {
   );
 }
 
+/**
+ * Answers `GET /api/field/:id` with the field of that id in `fields`, and
+ * other ids with a 404. Register it before `setupFieldEndpoints` to serve
+ * other versions of the fields: fetch-mock answers with the first route that
+ * matches.
+ */
+export function setupGetFieldsEndpoint(fields: Field[]) {
+  fetchMock.get(
+    "express:/api/field/:id",
+    (call) =>
+      fields.find(({ id }) => String(id) === call.expressParams?.id) ?? 404,
+    { name: "get-fields-by-id" },
+  );
+}
+
 export function setupFieldValuesEndpoint(fieldValues: GetFieldValuesResponse) {
   fetchMock.get(`path:/api/field/${fieldValues.field_id}/values`, fieldValues);
   fetchMock.post(

@@ -454,7 +454,7 @@
 (def ^:private activation-days 3)
 
 (defn- sufficient-users?
-  "Returns a Boolean indicating whether the number of non-internal users created within `activation-days` is greater
+  "Returns a Boolean indicating whether the number of personal users created within `activation-days` is greater
   than or equal to `num-users`"
   [num-users]
   (let [users-in-activation-period

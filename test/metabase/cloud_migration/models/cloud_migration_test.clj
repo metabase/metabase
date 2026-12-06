@@ -214,6 +214,7 @@
           :model/MetabotLlmCall
           :model/MetabotMessage
           :model/MetabotPrompt
+          :model/MetabotPromptSnapshot
           :model/MetabotSourceFeedback
           :model/MetabotToolCall
           :model/MetabotUsedTable
@@ -257,7 +258,8 @@
           :model/TransformTag
           :model/TransformTransformTag}
         (when config/ee-available?
-          [:model/CardTest
+          [:model/ActionTest
+           :model/CardTest
            :model/ConnectionImpersonation
            :model/ContentDiagnosticsFinding
            :model/CustomVizPlugin
@@ -268,6 +270,7 @@
            :model/SegmentTest
            :model/TableRemapping
            :model/Tenant
+           :model/TestFixture
            :model/TestSuite
            :model/TestSuiteMember
            :model/TestSuiteRun

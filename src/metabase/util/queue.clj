@@ -81,7 +81,7 @@
 (defrecord DelayValue [value ^Instant ready-at ^long order]
   Delayed
   (getDelay [_ unit]
-    (.convert unit (- (.toEpochMilli ready-at) (System/currentTimeMillis)) TimeUnit/MILLISECONDS))
+    (.convert unit (- (.toEpochMilli ready-at) (u/now-epoch-ms)) TimeUnit/MILLISECONDS))
   (compareTo [_ other]
     (let [^DelayValue other other
           ready-order       (Long/compare (.toEpochMilli ready-at) (.toEpochMilli ^Instant (.-ready-at other)))]

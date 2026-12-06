@@ -159,10 +159,12 @@
  [serialization.spec
   children
   columns
+  copy-columns
   identity-columns
   parent
   spec
-  spec-of]
+  spec-of
+  transforms]
  [serialization.transform
   date-transform
   export-dates
