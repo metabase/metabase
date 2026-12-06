@@ -6,6 +6,7 @@
    [metabase-enterprise.advanced-config.db :as advanced-config.db]
    [metabase-enterprise.advanced-config.file.interface :as advanced-config.file.i]
    [metabase-enterprise.advanced-config.settings :as advanced-config.settings]
+   [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.sample-data.core :as sample-data]
    [metabase.sync.core :as sync]
@@ -93,6 +94,14 @@
       (log/info (u/format-color :green "Recreating Sample Database from is_sample config entry"))
       (sample-data/extract-and-sync-sample-database!))))
 
+(defn- check-connection-details
+  "Throw when the connection details of `database` are unsafe to store."
+  [{:keys [engine details] :as database}]
+  (let [driver (keyword engine)]
+    (driver.u/with-database-network-policy database
+      (driver/validate-db-details! driver details)
+      (driver.u/validate-connection-hosts! driver details))))
+
 (defn- init-from-config-file!
   [database]
   (cond
@@ -114,11 +123,9 @@
 
     :else
     (do
-      ;; assert that we are able to connect to this Database. Otherwise, throw an Exception.
-      ;; Stubs are placeholders with no usable details, so we skip the connection test.
+      ;; Stubs are placeholders with no usable details, so we skip the details check.
       (when-not (:is_stub database)
-        (driver.u/with-database-network-policy database
-          (driver.u/can-connect-with-details? (keyword (:engine database)) (:details database) :throw-exceptions)))
+        (check-connection-details database))
       (if-let [existing-database-id (advanced-config.db/database-id-by-engine-and-name (:engine database) (:name database))]
         (if (:is_stub database)
           ;; A stub entry is just a placeholder to satisfy serdes references. If a real database

@@ -331,6 +331,25 @@
         (sync/sync-database! db)
         (is (= "complete" (t2/select-one-fn :initial_sync_status :model/Database :id (:id db))))))))
 
+(deftest sync-failure-aborts-initial-sync-test
+  (mt/with-temp [:model/Database db {:initial_sync_status "incomplete"}]
+    (with-redefs [driver/sync-in-context (fn [_driver _database _f]
+                                           (throw (ex-info "Using DNS SRV requires a FQDN for host" {})))]
+      (testing "a first sync that fails before its steps marks the database aborted"
+        (doseq [sync! [#(sync/sync-database! (t2/select-one :model/Database :id (:id db)))
+                       #(sync-metadata/sync-db-metadata! (t2/select-one :model/Database :id (:id db)))]]
+          (t2/update! :model/Database :id (:id db) {:initial_sync_status "incomplete"})
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo #"FQDN" (sync!)))
+          (is (= "aborted" (t2/select-one-fn :initial_sync_status :model/Database :id (:id db))))))
+      (testing "a failed analysis leaves the initial sync status alone"
+        (t2/update! :model/Database :id (:id db) {:initial_sync_status "incomplete"})
+        (is (thrown? clojure.lang.ExceptionInfo (sync/analyze-db! (t2/select-one :model/Database :id (:id db)))))
+        (is (= "incomplete" (t2/select-one-fn :initial_sync_status :model/Database :id (:id db)))))
+      (testing "a database whose first sync completed stays complete"
+        (t2/update! :model/Database :id (:id db) {:initial_sync_status "complete"})
+        (is (thrown? clojure.lang.ExceptionInfo (sync/sync-database! (t2/select-one :model/Database :id (:id db)))))
+        (is (= "complete" (t2/select-one-fn :initial_sync_status :model/Database :id (:id db))))))))
+
 (deftest initial-sync-status-table-only-test
   ;; Test that if a database is already completed sync'ing, then the sync is started again, it should initially be marked as
   ;; incomplete, but then marked as complete after the sync is finished.
