@@ -978,8 +978,9 @@
 
 (deftest get-content-renders-nested-document-test
   (let [depth 16]
-    (mt/with-temp [:model/Document {doc-id :id} {:document     (deeply-nested-ast depth)
-                                                 :content_type "application/json+vnd.prose-mirror"}]
+    (mt/with-temp [:model/Document {doc-id :id}
+                   {:document     (deeply-nested-ast depth)
+                    :content_type "application/json+vnd.prose-mirror"}]
       (mt/with-test-user :crowberto
         (let [row (content-one {:items [{:type "document", :id doc-id}]})]
           (is (nil? (:error row)))
@@ -988,15 +989,17 @@
 
 (deftest get-content-document-serializer-stack-overflow-test
   (mt/with-temp [:model/Document {bad-id :id}
-                 {:document     {:type    "doc"
-                                 :content [{:type    "paragraph"
-                                            :attrs   {:_id "overflow"}
-                                            :content [{:type "text", :text "Unavailable"}]}]}
+                 {:document
+                  {:type    "doc"
+                   :content [{:type    "paragraph"
+                              :attrs   {:_id "overflow"}
+                              :content [{:type "text", :text "Unavailable"}]}]}
                   :content_type "application/json+vnd.prose-mirror"}
                  :model/Document {good-id :id}
-                 {:document     {:type    "doc"
-                                 :content [{:type    "paragraph"
-                                            :content [{:type "text", :text "Still readable"}]}]}
+                 {:document
+                  {:type    "doc"
+                   :content [{:type    "paragraph"
+                              :content [{:type "text", :text "Still readable"}]}]}
                   :content_type "application/json+vnd.prose-mirror"}]
     (let [serialize (mt/original-fn #'documents/serialize)]
       (mt/with-dynamic-fn-redefs [documents/serialize
