@@ -516,9 +516,10 @@
                 (is (=? {:last_sync_error "The last check for security advisories failed."} response))
                 (is (not (str/includes? (json/encode response) "SECRET-MARKER")))
                 (is (not (str/includes? (json/encode response) "crowberto@metabase.com")))
-                (is (=? {:acknowledged_at some?
-                         :acknowledged_by (symbol "nil #_\"key is not present.\"")}
-                        advisory))))
+                (is (some? (:acknowledged_at advisory)))
+                (is (= #{:advisory_id :title :severity :description :advisory_url :remediation :published_at
+                         :match_status :last_evaluated_at :acknowledged_at :affected_versions :download_jar_urls}
+                       (set (keys advisory))))))
             (testing "an admin gets who acknowledged and the raw sync error"
               (let [response (mt/user-http-request :crowberto :get 200 "ee/security-center/advisories")]
                 (is (= "boom SECRET-MARKER" (:last_sync_error response)))
@@ -532,16 +533,19 @@
               (is (nil? (:last_sync_error
                          (mt/user-http-request :crowberto :get 200 "ee/security-center/advisories")))))))))))
 
-(deftest non-admin-gets-403-before-other-errors-test
+(deftest user-without-monitoring-gets-403-before-other-errors-test
   (testing "A user without the Monitoring permission gets 403 before the enabled check, validation or routing"
-    (mt/with-premium-features #{:admin-security-center}
-      (testing "when the feature is present but Security Center is not enabled, as on a trial"
-        (with-redefs [premium-features/security-center-enabled? (constantly false)]
-          (mt/user-http-request :rasta :get 403 "ee/security-center/advisories")
-          (mt/user-http-request :rasta :get 403 "ee/security-center/health-checks")
-          (testing "while an admin still learns it is not enabled"
-            (mt/user-http-request :crowberto :get 402 "ee/security-center/advisories"))))
-      (testing "for a write with an invalid body"
-        (mt/user-http-request :rasta :post 403 "ee/security-center/advisories/acknowledge" {:advisory_ids "x"}))
-      (testing "for an unknown path"
-        (mt/user-http-request :rasta :get 403 "ee/security-center/nope")))))
+    (doseq [features [#{:admin-security-center} #{:admin-security-center :advanced-permissions}]]
+      (mt/with-premium-features features
+        (testing (str "with features " features)
+          (testing "when the feature is present but Security Center is not enabled, as on a trial"
+            (with-redefs [premium-features/security-center-enabled? (constantly false)]
+              (mt/user-http-request :rasta :get 403 "ee/security-center/advisories")
+              (mt/user-http-request :rasta :get 403 "ee/security-center/health-checks")
+              (testing "while an admin still learns it is not enabled"
+                (mt/user-http-request :crowberto :get 402 "ee/security-center/advisories"))))
+          (testing "for a write with an invalid body"
+            (mt/user-http-request :rasta :post 403 "ee/security-center/advisories/acknowledge"
+                                  {:advisory_ids "x"}))
+          (testing "for an unknown path"
+            (mt/user-http-request :rasta :get 403 "ee/security-center/nope")))))))

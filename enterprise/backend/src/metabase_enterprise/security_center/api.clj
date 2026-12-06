@@ -76,7 +76,7 @@
                                                [:last_sync_error [:maybe :string]]
                                                [:advisories [:sequential AdvisoryResponse]]]
   "List all security advisories with match status.
-  Requires the Monitoring application permission (a superuser without `advanced-permissions`). Admins also get
+  Requires the Monitoring application permission (superuser only, when `advanced-permissions` is off). Admins also get
   who acknowledged each advisory and the raw error of the last sync. For other users, `acknowledged_by` is absent
   and `last_sync_error` is a fixed message."
   []
@@ -189,8 +189,8 @@
        (handler request respond raise)))))
 
 (def ^:private +check-monitoring
-  "Middleware that returns 403 unless the current user has the Monitoring application permission. It runs before the
-  enabled check and parameter validation, so other users get 403 rather than 402, 400 or 404."
+  "Middleware that returns 403 unless the current user has the Monitoring application permission.
+  It runs before the enabled check and parameter validation, so other users get 403 rather than 402, 400 or 404."
   (routes.common/wrap-middleware-for-open-api-spec-generation
    (fn [handler]
      (fn [request respond raise]
