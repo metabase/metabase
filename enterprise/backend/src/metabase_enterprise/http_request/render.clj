@@ -120,7 +120,7 @@
     (str/join "," (map value->string value))
     (str value)))
 
-(defn- raw [_ns-key s _before] s)
+(defn- raw [_ns-key s & _] s)
 
 (defn- render-template
   "`template-tokens` with each placeholder replaced by `(value-of token)`, passed through `(encode ns-key s before)`,
@@ -341,13 +341,15 @@
     value))
 
 (defn- encode-for-url
-  "`s`, the value of a placeholder in namespace `ns-key`, as it goes in a URL after the text `before`: as it is for
-  [[raw-url-namespaces]] before a `?`, else url-encoded."
-  [ns-key s before]
-  (if (and (raw-url-namespaces ns-key) (not (str/includes? before "?")))
-    s
-    ;; `+` too, which a query string would decode as a space
-    (str/replace (codec/url-encode s) "+" "%2B")))
+  "`s`, the value of a placeholder in namespace `ns-key`, as it goes in a URL after the text `before` (none by default):
+  as it is for [[raw-url-namespaces]] before a `?`, else url-encoded."
+  ([ns-key s]
+   (encode-for-url ns-key s ""))
+  ([ns-key s before]
+   (if (and (raw-url-namespaces ns-key) (not (str/includes? before "?")))
+     s
+     ;; `+` too, which a query string would decode as a space
+     (str/replace (codec/url-encode s) "+" "%2B"))))
 
 (defn- render-value
   "The value of `template`: the value of its only placeholder as it is, or `::missing` when that has none; else the
@@ -396,15 +398,27 @@
     (check-url url)
     url))
 
+(defn- fill-body
+  "`body` with its template strings filled in: by `value` in a JSON value, leaving out what it makes `::missing`, by
+  `entries` in a form, and by `text` in a text body."
+  [body value entries text]
+  (case (body-type-key body)
+    :json (update body :content #(let [v (walk-json value %)] (when-not (= ::missing v) v)))
+    :form (update body :content entries)
+    :text (update body :content text)
+    body))
+
 (defn- render-body
   "`body`, of type `body-type`, filled in, as a string, or nil for no body."
-  [body-type {:keys [content]} ctx]
-  (let [value #(render-value % ctx)]
+  [body-type body ctx]
+  (let [value             #(render-value % ctx)
+        text              #(:s (render-template (tokens %) (partial lookup ctx) raw))
+        {:keys [content]} (fill-body body value #(keep-entries value %) text)]
     (case body-type
       :none nil
-      :json (json/encode (let [v (walk-json value content)] (when-not (= ::missing v) v)))
-      :form (form-string (keep-entries value content))
-      :text (:s (render-template (tokens content) #(lookup ctx %) raw))
+      :json (json/encode content)
+      :form (form-string content)
+      :text content
       (throw (invalid-parameters (tru "Unknown body type {0}." (name body-type)))))))
 
 (mu/defn render-request
@@ -453,11 +467,11 @@
   "What the text of a config value can't hold, since it goes into a template as text."
   #"\{\{|\}\}|\[\[|\]\]")
 
-(defn config-value-check
+(mu/defn config-value-check
   "What the string config value `value` holds, read as template text: `{:text s}` for text only; `{:template true}`
   with `{{env.*}}` placeholders too; else `{:error message}`, for another placeholder, a `[[...]]` block, a `{{`, `}}`,
   `[[` or `]]` in its text, or a template that doesn't parse."
-  [value]
+  [value :- :string]
   (try
     (let [value-tokens (tokens value)
           text?        #(and (string? %) (not (re-find template-syntax %)))]
@@ -501,8 +515,7 @@
                         (if (= :config ns-key)
                           (some-> (get config placeholder-name) (config-tokens renames encode))
                           [(renamed token renames)]))))]
-    (when-let [missing (seq (distinct missing))]
-      (throw (invalid-parameters (missing-message missing))))
+    (check-not-missing missing)
     (tokens->template filled)))
 
 (defn- fill-value
@@ -520,23 +533,19 @@
         (string? value)       (tokens->template (config-tokens value renames raw))
         :else                 value))))
 
-(defn fill-config
+(mu/defn fill-config
   "`request-template`, a template's request, with each `{{config.*}}` placeholder replaced by its value in `config`, by
   slug, as data, and each other placeholder renamed through `renames` (`{:secrets {\"github_token\" \"gh_support\"}}`).
   A value goes in as rendering would put it, keeps its type as a whole JSON value, and is left out as rendering leaves
   out a missing parameter; its `{{env.*}}` placeholders stay, renamed. Throws a 400 `invalid-parameters` for a template
   that doesn't parse, a missing value outside an optional block, and a value [[config-value-check]] refuses."
-  [{:keys [headers query body] :as request-template} config renames]
+  [{:keys [headers query body] :as request-template} :- ::http-request.schema/request-template
+   config                                            :- [:map-of :string [:maybe [:or :string number? :boolean]]]
+   renames                                           :- [:map-of :keyword [:map-of :string :string]]]
   (let [value   #(fill-value % config renames)
         entries #(into {} (map (fn [[k v]] [k (value->string v)])) (keep-entries value %))
         text    (fn [encode] #(fill-template (tokens %) config renames encode))]
     (cond-> (update request-template :url (text encode-for-url))
       headers (update :headers entries)
       query   (update :query entries)
-      body    (update :body (fn [body]
-                              (case (some-> (:type body) u/qualified-name keyword)
-                                :json (update body :content #(let [v (walk-json value %)]
-                                                               (when-not (= ::missing v) v)))
-                                :form (update body :content entries)
-                                :text (update body :content (text raw))
-                                body))))))
+      body    (update :body fill-body value entries (text raw)))))

@@ -95,7 +95,7 @@
   (into {}
         (map (fn [{secret-name :name :keys [value allowed_hosts]}]
                [secret-name {:value value :allowed_hosts allowed_hosts}]))
-        (exactly-named names http-request.db/secrets-with-values)))
+        (exactly-named names (partial http-request.db/rows-with-values :model/HttpRequestSecret))))
 
 (mu/defn set-names :- [:map {:closed true}
                        [:secrets [:set :string]]
@@ -111,4 +111,4 @@
 (mu/defn env-values :- [:map-of :string :string]
   "The value of each env value named exactly one of `names`, by name."
   [names :- Names]
-  (into {} (map (juxt :name :value)) (exactly-named names http-request.db/envs-with-values)))
+  (into {} (map (juxt :name :value)) (exactly-named names (partial http-request.db/rows-with-values :model/HttpRequestEnv))))

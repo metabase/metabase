@@ -149,6 +149,8 @@
               (not-allowed-message "https://crm.acme.com.evil.com") []]
              ["no shared secret" ["https://crm.acme.com"] #(mt/with-temporary-setting-values [jwt-shared-secret nil] (%))
               "https://crm.acme.com/x" no-secret-message [no-secret-message]]
+             ["no shared secret and no origin allowed" [] #(mt/with-temporary-setting-values [jwt-shared-secret nil] (%))
+              "https://crm.acme.com/x" no-secret-message [no-secret-message no-origin-message]]
              ["no sso-jwt feature" ["https://crm.acme.com"] #(mt/with-premium-features #{} (%))
               "https://crm.acme.com/x" no-jwt-message [no-jwt-message]]]]
       (testing description

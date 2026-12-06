@@ -37,25 +37,16 @@
    lower-names :- [:sequential :string]]
   (mdb/select-batched #(t2/select [model :id :name] {:where [:in [:lower :name] %]}) lower-names))
 
-(mu/defn secrets-with-values :- [:sequential [:map {:closed true} [:name :string] [:value :string] [:allowed_hosts [:sequential :string]]]]
-  "The name, value and allowed hosts of each HttpRequestSecret named one of `names`, as the app DB compares names: on
-  MySQL, ignoring case."
-  [names :- [:sequential :string]]
-  (mdb/select-batched #(t2/select [:model/HttpRequestSecret :name :value :allowed_hosts] :name [:in %]) names))
-
-(mu/defn envs-with-values :- [:sequential [:map {:closed true} [:name :string] [:value :string]]]
-  "The name and value of each HttpRequestEnv named one of `names`, as the app DB compares names: on MySQL, ignoring
-  case."
-  [names :- [:sequential :string]]
-  (mdb/select-batched #(t2/select [:model/HttpRequestEnv :name :value] :name [:in %]) names))
+(mu/defn rows-with-values :- [:sequential [:map [:name :string] [:value :string]]]
+  "The name and value of each row of `model` named one of `names`, a secret's allowed hosts too, as the app DB compares
+  names: on MySQL, ignoring case."
+  [model :- Model
+   names :- [:sequential :string]]
+  (let [columns (cond-> [model :name :value] (= model :model/HttpRequestSecret) (conj :allowed_hosts))]
+    (mdb/select-batched #(t2/select columns :name [:in %]) names)))
 
 (mu/defn hydrate-creators :- [:sequential [:map [:creator {:optional true} [:maybe :metabase.users.schema/user]]]]
   "`rows`, HttpRequestSecrets or HttpRequestEnvs, each with the User who created it as `:creator`, read for all of them
   at once."
   [rows :- [:sequential [:or ::http-request.schema/secret ::http-request.schema/env]]]
   (t2/hydrate rows :creator))
-
-(mu/defn user-tenant-id :- [:maybe ms/PositiveInt]
-  "The id of the Tenant of the User with `user-id`, or nil."
-  [user-id :- ms/PositiveInt]
-  (t2/select-one-fn :tenant_id :model/User :id user-id))
