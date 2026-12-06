@@ -420,6 +420,44 @@
         (lib.card/merge-model-metadata cols model-metadata {:native-model?    native-model?
                                                             :own-model-query? own-model-query?})))))
 
+(defn- link-template-source
+  "The table, explicit join and implicit join that `col` comes from."
+  [col]
+  ((juxt :table-id :lib/join-alias :lib/original-join-alias :fk-field-id :fk-join-alias
+         :lib/original-fk-field-id :lib/original-fk-join-alias)
+   col))
+
+(defn- rename-link-template-columns
+  "Rename the columns that `template` names in `{{...}}` from their lower-cased original names to their names in
+  `original-name->name`."
+  [template original-name->name]
+  (str/replace template #"\{\{([^}]+)\}\}"
+               (fn [[match template-name]]
+                 (let [[_ prefix original-name] (re-matches #"(column:)?(.+)" (u/lower-case-en template-name))
+                       column-name              (original-name->name original-name)]
+                   (if (and column-name (not= (u/lower-case-en column-name) original-name))
+                     (str "{{" prefix column-name "}}")
+                     match)))))
+
+(mu/defn- rename-link-template-columns-in-settings :- [:sequential ::kebab-cased-map]
+  "Rename the columns named in the `:link_text` and `:link_url` templates of each column's `:settings` from their
+  original names to the result names of the columns from the same table and join."
+  [cols :- [:sequential ::kebab-cased-map]]
+  (let [source->original-name->name (update-vals (group-by link-template-source cols)
+                                                 (fn [source-cols]
+                                                   (reduce (fn [m {col-name :name, original-name :lib/original-name}]
+                                                             (update m (u/lower-case-en original-name) #(or % col-name)))
+                                                           {}
+                                                           source-cols)))]
+    (mapv (fn [col]
+            (let [original-name->name (source->original-name->name (link-template-source col))
+                  rename              #(cond-> %
+                                         (string? %) (rename-link-template-columns original-name->name))]
+              (-> col
+                  (m/update-existing-in [:settings :link_text] rename)
+                  (m/update-existing-in [:settings :link_url] rename))))
+          cols)))
+
 (defn- add-source-and-desired-aliases [query cols]
   (into []
         (lib.field.util/add-source-and-desired-aliases-xform query)
@@ -478,6 +516,7 @@
            deduplicate-names
            (add-legacy-field-refs query)
            (merge-model-metadata query)
+           rename-link-template-columns-in-settings
            (add-nested-display-names query)
            (add-source-and-desired-aliases query)))))
 
