@@ -225,6 +225,19 @@
       (is (= ["STR_TO_DATE(DATE_FORMAT(CAST(`test_col` AS datetime), '%H'), '%H')"]
              (sql.qp/format-honeysql :mysql (sql.qp/date :mysql :hour expr)))))))
 
+(deftest ^:parallel describe-fks-sql-no-table-constraints-test
+  (testing (str "FK discovery must not depend on information_schema.table_constraints: MariaDB hides that table "
+                "from SELECT-only users, so no foreign keys are found (#89085). information_schema.key_column_usage "
+                "itself distinguishes FK rows: only they have REFERENCED_TABLE_SCHEMA/REFERENCED_TABLE_NAME set.")
+    (let [[sql & _] (sql-jdbc.sync/describe-fks-sql :mysql)]
+      (is (string? sql))
+      (is (re-find #"(?i)key_column_usage" sql)
+          "should read FK metadata from information_schema.key_column_usage")
+      (is (not (re-find #"(?i)table_constraints" sql))
+          "must not join information_schema.table_constraints (hidden from SELECT-only users on MariaDB)")
+      (is (re-find #"(?i)referenced_table_schema`?\s+is not null" sql)
+          "non-FK rows (plain key columns) must still be filtered out via referenced_table_schema IS NOT NULL"))))
+
 (deftest date-test
   ;; make sure stuff at least compiles. Even if the result probably isn't as concise as it could be.
   ;; See [[metabase.query-processor.date-time-zone-functions-test/extract-week-tests]] for something that tests
