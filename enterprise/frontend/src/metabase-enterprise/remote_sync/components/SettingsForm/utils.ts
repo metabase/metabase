@@ -40,7 +40,9 @@ export function getInitialValues(
   return {
     url: settings["remote-sync-url"] ?? "",
     token: settings["remote-sync-token"] ?? "",
-    type: settings["remote-sync-type"] ?? "read-write",
+    type: settings["remote-sync-enabled"]
+      ? (settings["remote-sync-type"] ?? "read-write")
+      : "read-write",
     branch: settings["remote-sync-branch"] ?? "",
     autoImport: settings["remote-sync-enabled"]
       ? Boolean(settings["remote-sync-auto-import"])

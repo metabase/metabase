@@ -18,7 +18,7 @@
 
 (defn- remote-sync-init!
   "Ends the tasks that stopped sending heartbeats, stops syncing every collection but the Library when remote sync is
-  off, and pulls the synced branch into the main app when it keeps synced content read-only."
+  off, and pulls the synced branch into the main app of a read-only instance."
   []
   (remote-sync.task/supersede-stale-tasks!)
   (cond
@@ -27,7 +27,7 @@
       (log/info "Remote sync is off: no collection but the Library is synced any more")
       (collections/clear-remote-synced-collection!))
 
-    (remote-sync.settings/current-worktree-read-only?)
+    (and (remote-sync.settings/remote-sync-enabled) (= :read-only (remote-sync.settings/remote-sync-type)))
     (let [branch (remote-sync.settings/remote-sync-branch)]
       (tasks/start! {:type "import" :branch branch :event :event/remote-sync-import}
                     (fn [report]

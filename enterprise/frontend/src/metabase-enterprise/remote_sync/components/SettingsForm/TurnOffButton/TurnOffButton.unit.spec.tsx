@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupRemoteSyncEndpoints } from "__support__/server-mocks";
+import { setupRemoteSyncSettingsEndpoint } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 
 import { TurnOffButton } from "./TurnOffButton";
@@ -15,7 +15,7 @@ type SetupOpts = {
 };
 
 function setup({ hasNonDefaultWorktrees = false }: SetupOpts = {}) {
-  setupRemoteSyncEndpoints();
+  setupRemoteSyncSettingsEndpoint();
   renderWithProviders(
     <TurnOffButton hasNonDefaultWorktrees={hasNonDefaultWorktrees} />,
   );
