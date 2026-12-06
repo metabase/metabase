@@ -326,6 +326,21 @@
               "the password-reset AuthIdentity should be created")
           (is (mt/received-email-subject? :rasta #"Password Reset")))))))
 
+(deftest forgot-password-deactivated-user-test
+  (testing "POST /api/session/forgot_password - a deactivated user is told so, but no reset is initiated (#66379)"
+    (mt/with-premium-features #{:audit-app}
+      (mt/with-dynamic-fn-redefs [api.session/forgot-password-impl
+                                  (let [orig (mt/original-fn #'api.session/forgot-password-impl)]
+                                    (fn [& args] (u/deref-with-timeout (apply orig args) 1000)))]
+        (mt/with-temp [:model/User {user-id :id, email :email} {:is_active false}]
+          (mt/with-fake-inbox
+            (is (= nil (mt/client :post 204 "session/forgot_password" {:email email})))
+            (is (mt/received-email-body? email #"has been deactivated"))
+            (is (not (t2/exists? :model/AuthIdentity :user_id user-id :provider "emailed-secret-password-reset"))
+                "no reset token should be created")
+            (is (nil? (mt/latest-audit-log-entry :password-reset-initiated user-id))
+                "no password-reset-initiated event should be published")))))))
+
 (deftest forgot-password-uses-site-url-test
   (testing "POST /api/session/forgot_password - uses site-url in email"
     (mt/with-dynamic-fn-redefs [api.session/forgot-password-impl
