@@ -5,6 +5,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [medley.core :as m]
+   [metabase.channel.core :as channel]
    [metabase.channel.impl.slack :as channel.impl.slack]
    [metabase.channel.render.core :as channel.render]
    [metabase.channel.rest.api.slack :as channel.api.slack]
@@ -304,6 +305,61 @@
           (slack/upload-file-to-channel! file-bytes filename "@bob" "*Aviary KPIs*")
           (testing "shares to the resolved user ID, not the raw \"@bob\""
             (is (= "U0BOB1234" (:channels (parse-query-string (:query-string @complete-req)))))))))))
+
+(defn- slack-id? [s]
+  (boolean (re-matches #"[A-Z][A-Z0-9]{8,}" (str s))))
+
+(defn- name-only-slack-routes
+  "Fake Slack API routes that record each call in `calls`, take a channel name only in `chat.postMessage`, which
+  answers with the ID `C0PRIVATE1`, and answer a file share into an ID with `share-response`."
+  [calls share-response]
+  (let [upload-url "https://files.slack.com/upload/v1/CwABAAAAWgoAAZnBg"]
+    {#"^https://slack.com/api/chat\.postMessage.*"
+     (fn [req]
+       (swap! calls conj [:post (select-keys (parse-query-string (slurp (:body req))) [:channel :text])])
+       (mock-200-response {:ok true :channel "C0PRIVATE1" :ts "1700000000.000100"}))
+
+     #"^https://slack.com/api/conversations\.join.*"
+     (fn [req]
+       (let [channel (:channel (parse-query-string (:query-string req)))]
+         (swap! calls conj [:join channel])
+         (mock-200-response (if (slack-id? channel)
+                              (slurp "./test_resources/slack_conversations_join_response.json")
+                              {:ok false :error "channel_not_found"}))))
+
+     #"^https://slack.com/api/files\.getUploadURLExternal.*"
+     (fn [_] (mock-200-response {:ok true :upload_url upload-url :file_id "DDDDDDDDD-EEEEEEEEE"}))
+
+     upload-url
+     (fn [_] (mock-200-response "OK"))
+
+     #"^https://slack.com/api/files\.completeUploadExternal.*"
+     (fn [req]
+       (let [params (parse-query-string (:query-string req))]
+         (swap! calls conj [:share (select-keys params [:channel_id :initial_comment])])
+         (mock-200-response (if (slack-id? (:channel_id params))
+                              share-response
+                              {:ok false :error "invalid_arguments"}))))}))
+
+(deftest pdf-reaches-uncached-channel-name-test
+  (let [pdf                {:bytes (.getBytes "fake-pdf") :filename "dashboard.pdf" :comment "*Aviary KPIs*"}
+        send-pdf!          (fn [share-response]
+                             (let [calls (atom [])]
+                               (http-fake/with-fake-routes (name-only-slack-routes calls share-response)
+                                 (mt/with-temporary-setting-values [slack-app-token                     "test-token"
+                                                                    slack-cached-channels-and-usernames {:channels []}]
+                                   (channel/send! {:type :channel/slack}
+                                                  {:channel "#private-reports" :blocks [] :pdf pdf})))
+                               @calls))
+        caption-then-share [[:post {:channel "#private-reports" :text "*Aviary KPIs*"}]
+                            [:join "C0PRIVATE1"]
+                            [:share {:channel_id "C0PRIVATE1"}]]]
+    (testing "a channel name missing from the cache gets the caption, then the PDF in the ID chat.postMessage returns"
+      (is (= caption-then-share
+             (send-pdf! (slurp "./test_resources/slack_upload_file_response.json")))))
+    (testing "when sharing into that channel fails, the caption already posted is not posted again"
+      (is (= caption-then-share
+             (send-pdf! {:ok false :error "not_in_channel"}))))))
 
 (deftest post-chat-message!-test
   (testing "post-chat-message!"

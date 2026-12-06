@@ -316,6 +316,10 @@
   `channel_id`, so a file shared with a user goes through its `channels` parameter instead."
   #"^[UW][A-Z0-9]{8,}$")
 
+(def ^:private slack-id-pattern
+  "Slack channel and user IDs are upper-case letters and digits, while channel names are lower-case."
+  #"^[A-Z][A-Z0-9]{8,}$")
+
 (defn- complete-upload!
   "Get an upload URL from Slack, push the `file` bytes to it, and complete the upload — sharing it as described by
   `share` (`{:channel-id …}` or `{:user-id …}`), with `initial-comment` as the message text when provided. Returns the
@@ -328,11 +332,25 @@
                       :filename        filename
                       :initial-comment initial-comment))))
 
+(declare post-chat-message!)
+
+(defn- share-into-channel-named!
+  "Post `caption` to the channel named `channel-name`, then share the file into the channel ID that `chat.postMessage`
+  returns, since the file API takes only IDs; a failed share throws with `::caption-posted?`."
+  [file filename channel-name caption]
+  (let [channel-id (:channel (post-chat-message! {:channel channel-name :text caption}))]
+    (try
+      (join-channel! channel-id)
+      (complete-upload! file filename {:channel-id channel-id} nil)
+      (catch Throwable e
+        (throw (ex-info (ex-message e) (assoc (ex-data e) ::caption-posted? true) e))))))
+
 (mu/defn upload-file-to-channel!
   "Upload `file` bytes to Slack and share them as a downloadable file; returns the file URL. `channel-id` may be a
   channel ID, a user ID, or a legacy display name (\"#general\"/\"@bob\") resolved via the cached channel/user list.
-  Either way the file arrives as one message with `initial-comment` (mrkdwn, optional) as its caption. A channel is
-  joined first, since sharing into one requires membership; a user's DM is opened by Slack itself."
+  The file arrives as one message with `initial-comment` (mrkdwn, optional) as its caption, except for a display name
+  missing from the cache, which gets the caption as a message of its own first. A channel is joined first, since
+  sharing into one requires membership; a user's DM is opened by Slack itself."
   ([file       :- NonEmptyByteArray
     filename   :- ms/NonBlankString
     channel-id :- ms/NonBlankString]
@@ -343,11 +361,17 @@
     initial-comment :- [:maybe :string]]
    {:pre [(channel.settings/slack-configured?)]}
    (let [target (or (:id (channel.settings/find-cached-slack-channel-or-username channel-id)) channel-id)]
-     (if (re-matches slack-user-id-pattern target)
+     (cond
+       (re-matches slack-user-id-pattern target)
        (complete-upload! file filename {:user-id target} initial-comment)
+
+       (re-matches slack-id-pattern target)
        (do
          (join-channel! target)
-         (complete-upload! file filename {:channel-id target} initial-comment))))))
+         (complete-upload! file filename {:channel-id target} initial-comment))
+
+       :else
+       (share-into-channel-named! file filename target (or (not-empty initial-comment) filename))))))
 
 (mr/def ::slack-block
   "A Slack Block Kit block or legacy `attachments` entry, whose keys are Slack's (see https://api.slack.com/block-kit)."
