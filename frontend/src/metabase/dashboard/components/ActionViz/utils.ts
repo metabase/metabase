@@ -8,6 +8,7 @@ import type {
   ActionParameterValue,
   ActionParametersMapping,
   ParameterId,
+  ParameterTarget,
   ParameterValueOrArray,
   ParameterValuesMap,
   ParametersForActionExecution,
@@ -19,6 +20,12 @@ type ActionParameterTuple = [ParameterId, ActionParameterValue];
 
 function formatParameterValue(value: ParameterValueOrArray) {
   return Array.isArray(value) ? value.filter(isNotNull)[0] : value;
+}
+
+function findActionParameter(action: WritebackAction, target: ParameterTarget) {
+  return action.parameters?.find((parameter) =>
+    _.isEqual(parameter.target, target),
+  );
 }
 
 function prepareParameter(
@@ -33,9 +40,7 @@ function prepareParameter(
     mapping;
 
   const parameterValue = parameterValues[sourceParameterId];
-  const actionParameter = action.parameters.find((parameter) =>
-    _.isEqual(parameter.target, actionParameterTarget),
-  );
+  const actionParameter = findActionParameter(action, actionParameterTarget);
 
   // don't return unmapped or empty values
   if (!actionParameter || isEmpty(parameterValue)) {
@@ -63,6 +68,34 @@ export function getDashcardParamValues(
       ?.map((mapping) => prepareParameter(mapping, action, parameterValues))
       ?.filter(isNotNull),
   );
+}
+
+export function getDashcardParamListValues(
+  dashcard: ActionDashboardCard,
+  parameterValues: ParameterValuesMap,
+): Record<ParameterId, ActionParameterValue[]> {
+  const { action, parameter_mappings } = dashcard;
+  if (action?.type !== "query" || !parameter_mappings?.length) {
+    return {};
+  }
+
+  const entries = parameter_mappings.flatMap(
+    ({ parameter_id, target }): [ParameterId, ActionParameterValue[]][] => {
+      const parameterValue = parameterValues[parameter_id];
+      const values = Array.isArray(parameterValue)
+        ? parameterValue.filter(isNotNull)
+        : [];
+      const actionParameter = findActionParameter(action, target);
+      const isListValue =
+        actionParameter !== undefined &&
+        !isParameterHidden(action, actionParameter) &&
+        values.length > 1;
+
+      return isListValue ? [[actionParameter.id, values]] : [];
+    },
+  );
+
+  return Object.fromEntries(entries);
 }
 
 function isMappedParameter(

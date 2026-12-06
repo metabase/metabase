@@ -7263,6 +7263,29 @@
                           (mt/user-http-request :crowberto :post 400 execute-path
                                                 {:parameters {"id" 1 "name" "Store" "old_name" "Shop"}}))))))))))))
 
+(deftest dashcard-query-action-list-parameter-value-test
+  (testing "a list value of a query action's parameter expands like a native question's variable (#38693)"
+    (mt/test-drivers (mt/normal-drivers-with-feature :actions)
+      (mt/with-actions-test-data-and-actions-enabled
+        (let [mp            (mt/metadata-provider)
+              dataset-query (-> (lib/native-query mp "UPDATE categories SET name = 'Store' WHERE id IN ({{ids}}) OR name IN ({{names}})")
+                                (lib/with-template-tags
+                                  {"ids"   {:name "ids" :display-name "IDs" :type :number :required true}
+                                   "names" {:name "names" :display-name "Names" :type :text :required true}}))
+              ids           [1 2]
+              names         ["Bakery" "Bar"]]
+          (mt/with-actions [{:keys [action-id model-id]}
+                            {:dataset_query dataset-query
+                             :parameters    [{:id "ids" :slug "ids" :type "number/=" :target [:variable [:template-tag "ids"]]}
+                                             {:id "names" :slug "names" :type "string/=" :target [:variable [:template-tag "names"]]}]}]
+            (mt/with-temp [:model/Dashboard     {dashboard-id :id} {}
+                           :model/DashboardCard {dashcard-id :id}  {:dashboard_id dashboard-id
+                                                                    :action_id    action-id
+                                                                    :card_id      model-id}]
+              (is (= {:rows-affected (+ (count ids) (count names))}
+                     (mt/user-http-request :crowberto :post 200 (format "dashboard/%s/dashcard/%s/execute" dashboard-id dashcard-id)
+                                           {:parameters {"ids" ids "names" names}}))))))))))
+
 (deftest copy-dashboard-records-one-revision-and-one-audit-row-test
   (mt/with-premium-features #{:audit-app}
     (mt/with-temp [:model/Card {card-id :id} {:name "C1" :dataset_query (mt/mbql-query venues)}

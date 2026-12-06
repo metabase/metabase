@@ -350,6 +350,101 @@ describe("Actions > ActionViz > Action", () => {
       });
     });
 
+    it("should send every selected filter value to query action", async () => {
+      await setup({
+        parameterValues: {
+          "dash-param-1": ["Widget", "Doohickey"],
+          "dash-param-2": [2, 3, 4],
+        },
+      });
+
+      await userEvent.click(screen.getByRole("button", { name: "Click me" }));
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: ACTION.name,
+        }),
+      );
+
+      await waitFor(() => {
+        expect(fetchMock.callHistory.called(ACTION_EXEC_MOCK_PATH)).toBe(true);
+      });
+      const call = fetchMock.callHistory.lastCall(ACTION_EXEC_MOCK_PATH);
+      expect(await call?.request?.json()).toEqual({
+        modelId: ACTION_MODEL_ID,
+        parameters: {
+          parameter_1: ["Widget", "Doohickey"],
+          parameter_2: [2, 3, 4],
+        },
+      });
+    });
+
+    it("should not send selected filter values to hidden query action parameter", async () => {
+      await setup({
+        dashcard: createMockActionDashboardCard({
+          action: {
+            ...ACTION,
+            visualization_settings: {
+              fields: {
+                parameter_1: createMockFieldSettings({
+                  id: "parameter_1",
+                  fieldType: "string",
+                  inputType: "string",
+                  hidden: true,
+                }),
+                parameter_2: createMockFieldSettings({
+                  id: "parameter_2",
+                  fieldType: "number",
+                  inputType: "number",
+                }),
+              },
+            },
+          },
+        }),
+        parameterValues: {
+          "dash-param-1": ["Widget", "Doohickey"],
+          "dash-param-2": [2],
+        },
+      });
+
+      await userEvent.click(screen.getByRole("button", { name: "Click me" }));
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: ACTION.name,
+        }),
+      );
+
+      await waitFor(() => {
+        expect(fetchMock.callHistory.called(ACTION_EXEC_MOCK_PATH)).toBe(true);
+      });
+      const call = fetchMock.callHistory.lastCall(ACTION_EXEC_MOCK_PATH);
+      expect(await call?.request?.json()).toEqual({
+        modelId: ACTION_MODEL_ID,
+        parameters: { parameter_2: 2 },
+      });
+    });
+
+    it("should send single selected filter value to query action as is", async () => {
+      await setup({
+        parameterValues: { "dash-param-1": ["Widget"], "dash-param-2": [2] },
+      });
+
+      await userEvent.click(screen.getByRole("button", { name: "Click me" }));
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: ACTION.name,
+        }),
+      );
+
+      await waitFor(() => {
+        expect(fetchMock.callHistory.called(ACTION_EXEC_MOCK_PATH)).toBe(true);
+      });
+      const call = fetchMock.callHistory.lastCall(ACTION_EXEC_MOCK_PATH);
+      expect(await call?.request?.json()).toEqual({
+        modelId: ACTION_MODEL_ID,
+        parameters: { parameter_1: "Widget", parameter_2: 2 },
+      });
+    });
+
     it("should NOT allow to edit underlying action if a user can't write it", async () => {
       await setup({
         dashcard: createMockActionDashboardCard({
@@ -530,9 +625,69 @@ describe("Actions > ActionViz > Action", () => {
         expect(await call?.request?.json()).toEqual(expectedBody);
       });
     });
+
+    it("should combine form input with every selected filter value when submitting for execution", async () => {
+      await setup({
+        settings: formSettings,
+        parameterValues: { "dash-param-2": [5, 6] },
+      });
+
+      await userEvent.type(screen.getByLabelText("Parameter 1"), "foo");
+      await waitFor(() =>
+        expect(screen.getByLabelText("Parameter 1")).toHaveValue("foo"),
+      );
+
+      await userEvent.click(screen.getByRole("button", { name: ACTION.name }));
+
+      await waitFor(() => {
+        expect(fetchMock.callHistory.called(ACTION_EXEC_MOCK_PATH)).toBe(true);
+      });
+      const call = fetchMock.callHistory.lastCall(ACTION_EXEC_MOCK_PATH);
+      expect(await call?.request?.json()).toEqual({
+        modelId: ACTION_MODEL_ID,
+        parameters: { parameter_1: "foo", parameter_2: [5, 6] },
+      });
+    });
   });
 
   describe("Implicit Actions", () => {
+    it("should send only first selected filter value to implicit action", async () => {
+      await setup({
+        dashcard: createMockActionDashboardCard({
+          action: createMockImplicitQueryAction({
+            name: "My Delete Action",
+            kind: "row/delete",
+            model_id: ACTION_MODEL_ID,
+            parameters: [
+              createMockActionParameter({
+                id: "1",
+                name: "id",
+                type: "type/Text",
+                target: ["variable", ["template-tag", "1"]],
+              }),
+            ],
+          }),
+        }),
+        parameterValues: { "dash-param-1": ["foo", "bar"] },
+      });
+
+      await userEvent.click(screen.getByRole("button"));
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", {
+          name: "Delete",
+        }),
+      );
+
+      await waitFor(() => {
+        expect(fetchMock.callHistory.called(ACTION_EXEC_MOCK_PATH)).toBe(true);
+      });
+      const call = fetchMock.callHistory.lastCall(ACTION_EXEC_MOCK_PATH);
+      expect(await call?.request?.json()).toEqual({
+        modelId: ACTION_MODEL_ID,
+        parameters: { "1": "foo" },
+      });
+    });
+
     it("shows a confirmation modal when clicking an implicit delete action with a provided parameter", async () => {
       await setup({
         dashcard: createMockActionDashboardCard({

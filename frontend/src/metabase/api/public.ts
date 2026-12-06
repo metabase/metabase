@@ -8,6 +8,7 @@ import type {
   Dataset,
   Document,
   ParametersForActionExecution,
+  ParametersForDashcardActionExecution,
   PrefetchPublicDashcardValuesRequest,
   WritebackAction,
 } from "metabase-types/api";
@@ -40,7 +41,7 @@ export type ExecutePublicDashcardActionRequest = {
   dashboardId: DashboardId;
   dashcardId: DashCardId;
   modelId: CardId | null;
-  parameters: ParametersForActionExecution;
+  parameters: ParametersForDashcardActionExecution;
 };
 
 export type PublicCardQueryRequest = {
