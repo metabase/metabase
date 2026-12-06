@@ -1492,6 +1492,59 @@
                :filters [[:> {} [:field {:effective-type :type/Float} "Avg Tax"] 0.06]]}]}
             (lib/replace-clause query 0 orig-agg new-agg)))))
 
+(deftest ^:parallel rename-aggregation-keeps-column-name-test
+  (let [average-tax    #(lib/avg (meta/field-metadata :orders :tax))
+        metric-query   (fn [aggregation]
+                         (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                             (lib/aggregate aggregation)
+                             (lib/breakout (lib/with-temporal-bucket (meta/field-metadata :orders :created-at) :month))))
+        rename         (fn [query new-name]
+                         (lib/replace-clause query
+                                             (first (lib/aggregations query))
+                                             (lib/with-expression-name (average-tax) new-name)))
+        column-names   #(mapv (juxt :name :display-name) (lib/returned-columns %))
+        question-names (fn [query]
+                         (let [mp (lib.tu/mock-metadata-provider
+                                   meta/metadata-provider
+                                   {:cards [{:id            1
+                                             :name          "Tax Metric"
+                                             :type          :metric
+                                             :database-id   (meta/id)
+                                             :table-id      (meta/id :orders)
+                                             :dataset-query query}]})]
+                           (-> (lib/query mp (lib.metadata/metric mp 1))
+                               (lib/breakout (meta/field-metadata :orders :user-id))
+                               lib/returned-columns
+                               (->> (mapv :name)))))]
+    (testing "renaming an unnamed aggregation changes its display name only"
+      (let [query (metric-query (average-tax))]
+        (is (= [["CREATED_AT" "Created At: Month"] ["avg" "Average of Tax"]]
+               (column-names query)))
+        (is (= [["CREATED_AT" "Created At: Month"] ["avg" "Mean Tax"]]
+               (column-names (rename query "Mean Tax"))))
+        (testing "so a question on the metric keeps the metric's column name"
+          (is (= ["CREATED_AT" "USER_ID" "avg"]
+                 (question-names query)
+                 (question-names (rename query "Mean Tax")))))))
+    (testing "renaming an aggregation named before keeps that name as its column name"
+      (let [query (metric-query (lib/with-expression-name (average-tax) "Old Tax"))]
+        (is (= [["CREATED_AT" "Created At: Month"] ["Old Tax" "New Tax"]]
+               (column-names (rename query "New Tax"))))
+        (is (= ["CREATED_AT" "USER_ID" "Old Tax"]
+               (question-names query)
+               (question-names (rename query "New Tax"))))))
+    (testing "renaming an aggregation whose stored ref has no types keeps its column name"
+      (let [query      (-> (lib/query meta/metadata-provider (meta/table-metadata :orders))
+                           (lib/expression "Double Tax" (lib/* (meta/field-metadata :orders :tax) 2)))
+            double-tax #(lib/expression-ref query "Double Tax")
+            query      (lib/aggregate query (lib/sum (lib.options/update-options (double-tax)
+                                                                                 dissoc :base-type :effective-type)))]
+        (is (= [["sum" "Total Double Tax"]]
+               (column-names (lib/replace-clause query
+                                                 (first (lib/aggregations query))
+                                                 (lib/with-expression-name (lib/sum (double-tax))
+                                                   "Total Double Tax")))))))))
+
 (deftest ^:parallel replace-clause-uses-custom-expression-name-test
   (let [query (-> (lib.tu/venues-query)
                   (lib/expression "expr" (lib/+ 1 1)))
