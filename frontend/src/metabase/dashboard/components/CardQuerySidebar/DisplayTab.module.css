@@ -1,0 +1,157 @@
+/*
+ * PROTOTYPE: the Display tab of the card side panel.
+ * Figma: "Replace the visualizer", node 64:6448.
+ */
+
+/* A block of settings (chart type, general, X-axis, Y-axis). The padding here plus a row's own
+   padding gives the bigger space at the top and bottom of a block */
+.Group {
+  padding: var(--mantine-spacing-md) 0;
+}
+
+/* The grey band between two blocks */
+.Group + .Group {
+  border-top: 0.5rem solid var(--mb-color-background_page-secondary);
+}
+
+/* The name of a block ("X-axis", "Y-axis") */
+.Heading {
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg) 0;
+  font-weight: bold;
+  color: var(--mb-color-text-primary);
+}
+
+/* One setting. `gap` is the space between its main line and anything it shows under it */
+.Row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+  padding: var(--mantine-spacing-lg);
+}
+
+/* The thin line between two settings */
+.Row + .Row {
+  border-top: 1px solid var(--mb-color-border-neutral);
+}
+
+/* The main line of a setting: the switch or label on the left, an extra control on the right */
+.RowLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--mantine-spacing-md);
+  min-height: 1.5rem;
+}
+
+/* Two fields side by side (the y-axis min and max) */
+.Pair {
+  display: flex;
+  gap: var(--mantine-spacing-sm);
+}
+
+/* The small dropdown on the right of a setting ("Auto") */
+.SmallSelect {
+  flex: none;
+  width: 6.5rem;
+}
+
+/* The list of series above the chart types */
+.SeriesList {
+  border-bottom: 1px solid var(--mb-color-border-neutral);
+}
+
+/* One series in the list: its color and name on the left, an arrow on the right */
+.Series {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-md);
+  width: 100%;
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  font-weight: bold;
+  color: var(--mb-color-text-primary);
+  cursor: pointer;
+}
+
+.Series:hover {
+  background-color: var(--mb-color-background_surface-hover);
+}
+
+/* The thin line between two series */
+.Series + .Series {
+  border-top: 1px solid var(--mb-color-border-neutral);
+}
+
+/* The name of a series takes the free space and is cut with "…" when too long */
+.SeriesName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The round color of a series */
+.SeriesColor {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+}
+
+/* The arrow of a series, and the "back" arrow on a series' own page */
+.SeriesArrow {
+  flex: none;
+  color: var(--mb-color-text-secondary);
+}
+
+/* The chart types, three in a line; `gap` is the space between the tiles */
+.ChartTypes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--mantine-spacing-sm);
+}
+
+/* One chart type: its icon above its name */
+.ChartType {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mantine-spacing-xs);
+  padding: var(--mantine-spacing-md);
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-background_surface-primary);
+  box-shadow: var(--mantine-shadow-xs);
+  color: var(--mb-color-text-secondary);
+  cursor: pointer;
+}
+
+.ChartType:hover {
+  background-color: var(--mb-color-background_surface-hover);
+}
+
+/* The chart type in use: a blue ring with a thin white gap around the tile */
+.ChartType.isSelected {
+  box-shadow:
+    0 0 0 2px var(--mb-color-background_surface-primary),
+    0 0 0 3px var(--mb-color-core-brand);
+  color: var(--mb-color-text-primary);
+}
+
+/* The extra options behind a "sliders" button */
+.MoreOptions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-md);
+  width: 16rem;
+  padding: var(--mantine-spacing-lg);
+}
+
+/* The name above an extra option */
+.OptionLabel {
+  margin-bottom: var(--mantine-spacing-xs);
+  font-size: var(--mantine-font-size-sm);
+  font-weight: bold;
+  color: var(--mb-color-text-secondary);
+}

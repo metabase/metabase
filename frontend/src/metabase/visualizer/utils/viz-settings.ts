@@ -14,10 +14,14 @@ const isDataSetting = ({ widget }: VisualizationSettingDefinition) => {
   return widget === "field" || widget === "fields";
 };
 
-export function getColumnVizSettings(cardDisplay: VisualizationDisplay) {
-  const display = isVisualizerSupportedVisualization(cardDisplay)
-    ? cardDisplay
-    : DEFAULT_VISUALIZER_DISPLAY;
+export function getColumnVizSettings(
+  cardDisplay: VisualizationDisplay,
+  { withOwnDisplay = false }: { withOwnDisplay?: boolean } = {},
+) {
+  const display =
+    withOwnDisplay || isVisualizerSupportedVisualization(cardDisplay)
+      ? cardDisplay
+      : DEFAULT_VISUALIZER_DISPLAY;
   const visualization = getVisualization(display);
   const settings = visualization?.settings ?? {};
 

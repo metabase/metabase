@@ -1,0 +1,134 @@
+/*
+ * PROTOTYPE: the building blocks of the Display, X-axis and Y-axis tabs of the
+ * settings panel: a block of settings, a labelled group and the new segmented
+ * control.
+ * Figma: "Replace the visualizer", nodes 38:3447 (segments), 38:2076,
+ * 38:3666 and 38:4025 (the tabs).
+ */
+
+/*
+ * One block of settings. `gap` is the space between the controls in it;
+ * the padding is 24px above and below, 16px left and right.
+ */
+.Section {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--mantine-spacing-lg);
+  padding: var(--mantine-spacing-xl) var(--mantine-spacing-lg);
+  background-color: var(--mb-color-background_surface-primary);
+}
+
+/* The line under a block */
+.Section.withBorder {
+  border-bottom: 1px solid var(--mb-color-border-neutral);
+}
+
+/* A block that is at least as tall as the panel */
+.Section.fill {
+  min-height: 100%;
+}
+
+/* A block joined to the one above it: no space on top */
+.Section.flush {
+  padding-top: 0;
+}
+
+/* A label with its controls; `gap` is the space between them */
+.Group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--mantine-spacing-md);
+}
+
+/* The small bold label of a group ("Chart type", "Scale") */
+.GroupLabel {
+  font-size: var(--mantine-font-size-sm);
+  font-weight: bold;
+  line-height: 1.15;
+  color: var(--mb-color-text-primary);
+}
+
+/*
+ * The segmented control: a rounded box with a thin border. `padding` is the
+ * space between the border and the segments, `gap` the space between segments.
+ */
+.SegmentedControl {
+  display: flex;
+  gap: var(--mantine-spacing-xxxs);
+  padding: var(--mantine-spacing-xxs);
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: var(--mantine-radius-md);
+  background-color: var(--mb-color-background_surface-primary);
+}
+
+/*
+ * With icons, the segments are at least 64px wide and wrap to a new row when
+ * there are too many for one (the chart types).
+ */
+.SegmentedControl.withIcons {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(4rem, 1fr));
+}
+
+/* One segment, text only: 14px label, 3.5px above and below */
+.Segment {
+  display: flex;
+  flex: 1 0 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--mantine-spacing-xs);
+  min-width: 0;
+  padding: 3.5px var(--mantine-spacing-xxxs);
+  border-radius: var(--mantine-radius-sm);
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.22;
+  color: var(--mb-color-text-secondary);
+  cursor: pointer;
+}
+
+/* One segment with an icon: 12px label under the icon, 12px above and below */
+.withIcons .Segment {
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-xxxs);
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.15;
+}
+
+/* Hover: the label and the icon get darker */
+.Segment:hover {
+  color: var(--mb-color-text-primary);
+}
+
+/* The selected segment: darker label on a grey background */
+.Segment[aria-checked="true"] {
+  color: var(--mb-color-text-primary);
+  background-color: var(--mb-color-background_surface-secondary);
+}
+
+.Segment:focus-visible {
+  outline: 2px solid var(--mb-color-input-focus);
+}
+
+/* The label of a segment; a long one is cut with "…" */
+.SegmentLabel {
+  max-width: 100%;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Two fields side by side (Min and Max) */
+.Row {
+  display: flex;
+  gap: var(--mantine-spacing-md);
+}
+
+/* Fields stacked closely (the title and the description) */
+.Fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-sm);
+}

@@ -137,3 +137,11 @@
     align-items: baseline;
   }
 }
+
+/* PROTOTYPE: the "Card builder" Build / Style / Preview switch is placed
+   against this row, and the row keeps its height when the buttons on the
+   right are gone */
+.hasModeSwitch {
+  position: relative;
+  min-height: 3.5rem;
+}

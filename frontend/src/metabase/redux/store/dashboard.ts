@@ -23,7 +23,9 @@ export type DashboardSidebarName =
   | "settings"
   | "sharing"
   | "info"
-  | "events";
+  | "events"
+  // PROTOTYPE: builds a card's query on the dashboard
+  | "cardQuery";
 
 interface BaseSidebarState {
   name?: DashboardSidebarName;

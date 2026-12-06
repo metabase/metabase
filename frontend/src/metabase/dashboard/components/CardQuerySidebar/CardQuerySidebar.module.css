@@ -1,0 +1,58 @@
+/*
+ * PROTOTYPE: the side panel that builds a dashboard card's query.
+ * Figma: "Replace the visualizer", nodes 63:5004 (pick data), 63:5043 (wells) and 64:6448 (display).
+ */
+
+/* The panel: a fixed-width column on the right of the dashboard */
+.Sidebar {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 22.5rem;
+  min-height: 0;
+  border-left: 1px solid var(--mb-color-border-neutral);
+  background-color: var(--mb-color-background_surface-primary);
+}
+
+/* The top bar: the title on the left, close on the right */
+.Header {
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+}
+
+/* The title ("New card") */
+.Title {
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  color: var(--mb-color-text-primary);
+}
+
+/* The "pick data" step: a label above its field; `gap` is the space between them */
+.Section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--mantine-spacing-sm);
+  padding: var(--mantine-spacing-md) var(--mantine-spacing-lg);
+  border-top: 1px solid var(--mb-color-border-neutral);
+}
+
+/* The label above the data field ("Data") */
+.Label {
+  font-size: var(--mantine-font-size-md);
+  font-weight: bold;
+  color: var(--mb-color-text-primary);
+}
+
+/* The Display / X-axis / Y-axis tabs under the title, in "Style"; the padding lines them up with the title */
+.TabBar {
+  flex: none;
+  padding: 0 var(--mantine-spacing-lg);
+}
+
+/* The content of a tab fills the panel below the switch, and scrolls when it's taller */
+.TabPanel {
+  flex: 1;
+  min-height: 0;
+}

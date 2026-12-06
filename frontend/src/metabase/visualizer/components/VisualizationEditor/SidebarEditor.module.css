@@ -1,0 +1,50 @@
+/*
+ * PROTOTYPE: the "Sidebar" version of the visualization editor.
+ * The settings are in a panel docked to the right side of the dashboard, like
+ * the Summarize sidebar of a question. The dashboard gets narrower to make
+ * room, and the card being edited shows the chart with the unsaved changes.
+ */
+
+/*
+ * The docked panel: a card on a grey panel, in the style of the question list
+ * of the "Add questions" sidebar (the dashboard gives the grey panel). It is as
+ * tall as the dashboard's body and scrolls on its own. Change its width in
+ * SidebarEditor.tsx (SIDEBAR_WIDTH).
+ */
+.Sidebar {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  border-radius: var(--mantine-radius-lg);
+  background-color: var(--mb-color-background_surface-primary);
+  box-shadow: var(--mantine-shadow-xs_outline);
+}
+
+/*
+ * The chart being edited, drawn on top of the dashboard card it belongs to.
+ * It covers the card exactly, so the card seems to change in place.
+ * The blue outline marks the card the sidebar is editing; the radius is the
+ * dashboard card's own (0.75rem).
+ */
+.Preview {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  /* No padding: as on the dashboard, the chart gives its own padding. */
+  overflow: hidden;
+  /* The same border as the dashboard card, so the chart gets the same size. */
+  border: 1px solid var(--mb-color-border-neutral);
+  border-radius: 0.75rem;
+  background-color: var(--mb-color-background_surface-primary);
+  outline: 2px solid var(--mb-color-core-brand);
+}
+
+/* The chart itself; it fills the rest of the card */
+.PreviewBody {
+  flex: 1;
+  min-height: 0;
+}
