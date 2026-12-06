@@ -446,7 +446,7 @@
     (let [q    (two-breakout-query)
           cols (filter :lib/breakout? (lib/returned-columns q))
           viz  {:pivot_table.column_split {:rows    [(:name (first cols)) "NOT_A_COLUMN"]
-                                           :columns []}}]
+                                           :columns [(:name (second cols))]}}]
       (is (= [(breakout-uuid q 0)]
              (-> q (qp.pivot/apply-pivot-viz-settings viz) pivot-of :rows))))))
 
@@ -1729,6 +1729,34 @@
           (is (= #{0 1 3} (groupings (run false true)))))
         (testing "both totals off → only the detail grouping set"
           (is (= #{0} (groupings (run false false)))))))))
+
+(deftest ^:parallel column-split-missing-breakout-test
+  (testing "A breakout that the column split leaves out gets the totals of the last row, as the pivot table renders it (#67293)"
+    (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
+      (let [mp        (mt/metadata-provider)
+            query     (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
+                          (lib/aggregate (lib/count))
+                          (lib.tu.notebook/add-breakout {:display-name "Product"} {:display-name "Category"})
+                          (lib.tu.notebook/add-breakout {:display-name "User"} {:display-name "Source"})
+                          (lib/breakout (lib/with-temporal-bucket
+                                          (lib.metadata/field mp (mt/id :orders :created_at))
+                                          :year)))
+            [category source created-at] (map :name (filter :lib/breakout? (lib/returned-columns query)))
+            run       (fn [rows]
+                        (qp.pivot/run-pivot-query
+                         (assoc query :viz-settings {:pivot_table.column_split {:rows    rows
+                                                                                :columns [created-at]}})))
+            groupings (fn [result]
+                        (let [i (u/index-of #(= "pivot-grouping" (:name %)) (mt/cols result))]
+                          (into #{} (map #(long (nth % i))) (mt/rows result))))
+            result    (run [category])]
+        (testing "the split that names every breakout returns detail, subtotal, row total and grand total sets"
+          (is (= #{0 2 3 4 6 7} (groupings (run [category source])))))
+        (testing "the split without the Source breakout returns the same sets"
+          (is (= #{0 2 3 4 6 7} (groupings result))))
+        (testing "export options put the Source breakout after the Category row"
+          (is (=? {:pivot-rows [0 1] :pivot-cols [2]}
+                  (get-in result [:data :pivot-export-options]))))))))
 
 (deftest ^:parallel pivoting-same-name-breakouts-end-to-end-test
   (testing "Pivot queries with same-named breakout columns produce results with both columns intact (#52769)"
