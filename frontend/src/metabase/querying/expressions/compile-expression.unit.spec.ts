@@ -208,6 +208,15 @@ describe("old recursive-parser tests", () => {
     );
   });
 
+  it("should keep backslash of regex word boundary (metabase#68624)", () => {
+    expect(expr("regexextract([User → Name], '\\bHudson\\b')")).toEqual(
+      op("regex-match-first", fields.people.NAME, "\\bHudson\\b"),
+    );
+    expect(expr("regexextract([User → Name], '\\sHudson\\s')")).toEqual(
+      op("regex-match-first", fields.people.NAME, "\\sHudson\\s"),
+    );
+  });
+
   it.each([
     {
       source: "contains('A', 'case-insensitive')",
