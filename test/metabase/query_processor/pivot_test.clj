@@ -1626,6 +1626,52 @@
             (is (string? (first first-detail))
                 (str "first detail row: " (pr-str first-detail)))))))))
 
+(deftest pivot-with-internally-remapped-breakouts-test
+  (testing "Multi-query pivot rows hold the human-readable value of each internally remapped breakout they include (#88162)"
+    (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
+      (let [category->label {2 "Category 2", 7 "Category 7", 40 "Category 40"}
+            price->label    {1 "Cheap", 2 "Moderate", 3 "Pricey", 4 "Luxury"}
+            mp              (-> (mt/metadata-provider)
+                                (lib.tu/remap-metadata-provider (mt/id :venues :latitude) {10.0646 "Somewhere"})
+                                (lib.tu/remap-metadata-provider (mt/id :venues :category_id) category->label)
+                                (lib.tu/remap-metadata-provider (mt/id :venues :price) price->label))
+            query           (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                (lib/aggregate (lib/count))
+                                (lib/breakout (lib/with-binning (lib.metadata/field mp (mt/id :venues :latitude))
+                                                                {:strategy :default}))
+                                (lib/breakout (lib.metadata/field mp (mt/id :venues :category_id)))
+                                (lib/breakout (lib.metadata/field mp (mt/id :venues :price)))
+                                (merge {:pivot-rows [0 1] :pivot-cols [2]}))
+            run             (fn [query]
+                              (let [result (qp.pivot.test-util/with-multi-query-pivot!
+                                             (qp.pivot/run-pivot-query query))]
+                                (is (=? {:status :completed} result))
+                                [(mt/cols result) (mt/rows result)]))]
+        (let [[cols rows] (run query)]
+          (testing "the binned breakout gets no human-readable column, the other two get one each after the count"
+            (is (= (map :name (subvec (vec cols) 1 3))
+                   (map :remapped_from (subvec (vec cols) 5)))))
+          (testing "the rows come from every breakout combination"
+            (is (= #{0 2 3 4 6 7} (set (map #(nth % 3) rows)))))
+          (testing "each row holds the label of each remapped breakout it includes, and nil for the others"
+            (is (= (for [[_latitude category-id price] rows]
+                     [(category->label (some-> category-id long)) (price->label (some-> price long))])
+                   (map #(subvec (vec %) 5) rows)))
+            (is (some #(= "Category 7" (get (vec %) 5)) rows))))
+        (testing "a remapped column of an earlier stage keeps its label when the last stage has no breakouts"
+          (let [[_cols rows] (run (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                                      (lib/aggregate (lib/count))
+                                      (lib/breakout (lib.metadata/field mp (mt/id :venues :price)))
+                                      lib/append-stage
+                                      (merge {:pivot-rows [] :pivot-cols []})))]
+            (is (= (for [[price] rows]
+                     [(price->label (some-> price long))])
+                   (map #(subvec (vec %) 2) rows)))))
+        (testing "with remaps disabled the rows hold no human-readable values"
+          (let [[cols rows] (run (assoc-in query [:middleware :disable-remaps?] true))]
+            (is (not-any? :remapped_from cols))
+            (is (every? #(= 5 (count %)) rows))))))))
+
 (deftest pivot-query-without-last-stage-breakouts-has-no-pivot-grouping-column-test
   (mt/test-drivers (qp.pivot.test-util/applicable-drivers)
     (testing "pivot query whose last stage only filters aggregated previous stage does not return pivot-grouping (#79651)"
