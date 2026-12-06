@@ -1346,7 +1346,7 @@ describe("HttpProviderActionPage", () => {
   });
 
   describe("test", () => {
-    it("tests the draft, unsaved edits included, with the template's parameters as the action narrows them", async () => {
+    it("tests the draft of the saved action, unsaved edits included, with the template's parameters as the action narrows them", async () => {
       const threadTs = { hidden: true, default: "1700000000.000100" };
       setupTestActionEndpoint(createMockActionTestResult());
       setup({
@@ -1379,6 +1379,7 @@ describe("HttpProviderActionPage", () => {
       await waitFor(() =>
         expect(getRouteRequestBodies("action-test")).toEqual([
           {
+            action_id: POST_UPDATE.id,
             action: {
               type: "http_action_provider",
               http_action_provider: {
