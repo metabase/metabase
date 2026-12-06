@@ -1,21 +1,8 @@
 (ns metabase.mcp.v2.registry
-  "The v2 MCP tool registry. Tools are in-code registry entries declared with [[deftool]].
-  The v2 surface builds its own manifest and dispatch:
-
-   - `tools/list` ([[list-tools]]) filters by the client extensions the caller advertised (a tool
-     needing MCP Apps UI is hidden from a client that can't render an iframe, rather than failing
-     at call time). It does not filter by token scopes: a client can only attempt, and step up
-     for, a tool it can see;
-   - `tools/call` ([[call-tool]]) checks token scopes and re-checks the extension filter, validates
-     arguments against the tool's Malli schema with teaching errors, dispatches to the handler
-     under the already-bound current user, and logs every outcome through the shared usage path.
-
-  The two call-time checks are not two boundaries. Scopes come from the verified token, but the
-  extension set is reconstructed from the unsigned capability payload the client echoes back in
-  its session id — a client can claim any
-  extension it likes, and never has to `initialize` to do so. Treat `:required-extensions` as a
-  client-declared hint that keeps a tool out of a list where it could not render, and put nothing
-  behind it that the tool's `:scope` does not already protect."
+  "The v2 MCP tool registry.
+  Define tools with [[deftool]], discover them with [[list-tools]], and invoke them with [[call-tool]].
+  Discovery filters tools by group policy and advertised client extensions.
+  Calls enforce group policy, token scopes, client extensions, and the original Malli argument schema."
   (:require
    [clojure.string :as str]
    [malli.error :as me]
@@ -50,6 +37,58 @@
   "What a tool's `:default-access` may be: whether a group without an entry for the tool may use it."
   #{:allowed :denied})
 
+(defn- object-schema?
+  [schema]
+  (some #{"object"} (u/one-or-many (:type schema))))
+
+(defn- literal-string-schema?
+  "Whether a non-union schema permits literal strings."
+  [schema]
+  (cond
+    (:type schema)            (some #{"string"} (u/one-or-many (:type schema)))
+    (contains? schema :const) (string? (:const schema))
+    (contains? schema :enum)  (some string? (:enum schema))
+    :else                    true))
+
+(defn- accepts-array?
+  "Whether the JSON Schema property has an array alternative."
+  [property]
+  (some #(some #{"array"} (u/one-or-many (:type %)))
+        (tree-seq :anyOf :anyOf property)))
+
+(defn- json-string-object-schema
+  [input-schema object-keys]
+  (reduce (fn [schema k]
+            (update-in schema [:properties k]
+                       (fn [property]
+                         {:type        "string"
+                          :description (str (:description property)
+                                            (if (accepts-array? property)
+                                              " For this client, encode the query object or clause array as a JSON string."
+                                              " For this client, encode the full query object as a JSON string."))})))
+          input-schema
+          object-keys))
+
+(defn- argument-schemas
+  "Derive input schemas for args, encoding the declared object-keys as JSON text for classic Copilot."
+  [args object-keys]
+  (let [input-schema    (tools-manifest/malli->json-schema args)
+        standard-schema (tools-manifest/standard-tool-input-schema input-schema)
+        object-keys     (or object-keys #{})]
+    (when-not (and (set? object-keys) (every? keyword? object-keys))
+      (throw (ex-info ":json-string-object-args must be a set of argument keywords."
+                      {:json-string-object-args object-keys})))
+    (doseq [k object-keys]
+      (let [property (get-in standard-schema [:properties k])
+            branches (when property (tree-seq :anyOf :anyOf property))]
+        (when-not (and (some object-schema? branches)
+                       (not-any? literal-string-schema? (remove :anyOf branches)))
+          (throw (ex-info ":json-string-object-args must name arguments accepting objects but no literal strings."
+                          {:argument k})))))
+    {:input-schema    input-schema
+     :standard-schema standard-schema
+     :object-keys     object-keys}))
+
 (defn register-tool!
   "Register a v2 tool definition.
 
@@ -71,7 +110,7 @@
   ;; :requires-extension) would silently disable the gate — reject unknown keys loudly instead.
   (when-let [unknown (seq (remove #{:name :scope :description :args :handler :annotations
                                     :output-schema :required-extensions :title :_meta
-                                    :default-access :renamed-from}
+                                    :default-access :renamed-from :json-string-object-args}
                                   (keys tool)))]
     (throw (ex-info (format "v2 MCP tool %s registered with unknown option(s) %s" tool-name (vec unknown))
                     {:tool-name tool-name :unknown-keys (vec unknown)})))
@@ -105,7 +144,10 @@
       (when-not (= (handler-sym (:handler existing)) (handler-sym handler))
         (throw (ex-info (format "v2 MCP tool %s is already registered by a different handler" tool-name)
                         {:tool-name tool-name})))))
-  (swap! tools* assoc tool-name tool)
+  ;; Metadata keeps derived schemas out of the validated option keys when a tool is registered again.
+  (swap! tools* assoc tool-name
+         (with-meta tool (assoc (meta tool) ::argument-schemas
+                                (argument-schemas args (:json-string-object-args tool)))))
   ;; flush cache to allow for repl/test redefinition.
   (reset! manifest-cache nil)
   tool-name)
@@ -144,6 +186,8 @@
      without it a rename silently discards every admin's choice for the tool
    - `:annotations` - _optional_ - overrides for the default annotations
    - `:args` - malli schema for the arguments, published as `inputSchema`
+   - `:json-string-object-args` - _optional_ - set of query argument keys published as JSON text for classic Copilot.
+     These accept full query objects and any clause arrays their schemas allow, and must not accept literal strings.
    - `:output-schema` - _optional_ - malli schema for the structured output, published as `outputSchema`
    - `:required-extensions` - _optional_ - set of client extensions (e.g. `:mcp-app-ui`) the tool
      needs to render. Clients that don't advertise one don't see the tool listed and get a
@@ -250,14 +294,15 @@
 
 (defn- tool->manifest-entry
   "The published manifest entry for `tool`; `scope-label` is as for [[with-required-permission]]."
-  [{:keys [args annotations output-schema description scope] :as tool} scope-label]
-  (let [input-schema (tools-manifest/malli->json-schema args)]
+  [{:keys [annotations output-schema description scope] :as tool} scope-label]
+  (let [{:keys [input-schema standard-schema object-keys]} (::argument-schemas (meta tool))]
     (cond-> (assoc tool
-                   :description            (with-required-permission description scope scope-label)
-                   :securitySchemes        (security-schemes scope)
-                   :inputSchema            (tools-manifest/strict-tool-input-schema input-schema)
-                   ::standard-input-schema (tools-manifest/standard-tool-input-schema input-schema)
-                   :annotations            (merge default-annotations annotations))
+                   :description                (with-required-permission description scope scope-label)
+                   :securitySchemes            (security-schemes scope)
+                   :inputSchema                (tools-manifest/strict-tool-input-schema input-schema)
+                   ::standard-input-schema     standard-schema
+                   ::json-string-object-schema (json-string-object-schema standard-schema object-keys)
+                   :annotations                (merge default-annotations annotations))
       ;; No strict transform on outputs — that rewrite exists to satisfy OpenAI's strict-tool rules
       ;; for arguments the model produces, and outputs aren't constrained by them.
       output-schema (assoc :outputSchema (tools-manifest/malli->json-schema output-schema)))))
@@ -282,13 +327,12 @@
       (reset! manifest-cache (generate-manifest))))
 
 (defn list-tools
-  "Return the tool definitions for the v2 MCP `tools/list` response, filtered by the current user's
-   per-group policy ([[metabase.mcp.permissions/policy-for-current-user]]) and by the client extensions
-   `options` advertises (`:supports-mcp-ui?` — MCP Apps tools are hidden from clients that can't render
-   an iframe rather than failing at call time). Token scopes don't filter the list; [[call-tool]]
-   enforces them. The 0-arity assumes full extension support.
-   Input schemas are the OpenAI strict form, which lists every argument and makes the optional ones nullable, unless
-   `:standard-input-schemas?` asks for the form that lists only the required arguments."
+  "List tools allowed by the current user's group policy and the client extensions in `options`.
+   Token scopes do not filter discovery; [[call-tool]] enforces them.
+   The zero-argument form assumes MCP Apps support.
+   Input schemas use OpenAI's strict form by default.
+   Set `:standard-input-schemas?` for optional arguments that clients can omit.
+   Set `:json-string-objects?` to publish declared query arguments as JSON strings for classic Copilot."
   ([]
    ;; Full support because [[tools-hash]] has no session, so the hash must not depend on per-session capabilities.
    (list-tools {:supports-mcp-ui? true}))
@@ -302,7 +346,9 @@
             (filter #(empty? (mcp.ui-resource/missing-required-extensions % supported)))
             ;; the user's groups allow it
             (filter #(tool-allowed? policy %))
-            (map #(cond-> % standard? (assoc :inputSchema (::standard-input-schema %))))
+            (map #(cond-> %
+                    standard? (assoc :inputSchema (::standard-input-schema %))
+                    (:json-string-objects? options) (assoc :inputSchema (::json-string-object-schema %))))
             (map #(select-keys % [:name :title :description :inputSchema :outputSchema :annotations
                                   :securitySchemes :_meta])))
            (manifest)))))
@@ -380,6 +426,26 @@
   (when-let [denial (tool-denial tool-name subject)]
     (common/throw-teaching-error denial {:status-code 403})))
 
+(defn- decode-object-arguments
+  [tool arguments]
+  ;; Accept both representations regardless of session: clients may discover and call tools under different names.
+  (let [{:keys [object-keys standard-schema]} (::argument-schemas (meta tool))]
+    (reduce (fn [args k]
+              (if (string? (get args k))
+                (let [value  (try
+                               (json/decode-document+kw (get args k))
+                               (catch Exception _ ::invalid-json))
+                      array? (accepts-array? (get-in standard-schema [:properties k]))]
+                  (when-not (or (map? value) (and array? (vector? value)))
+                    (common/throw-teaching-error
+                     (if array?
+                       (message/msg ["Invalid arguments: %s must be a JSON object or array encoded as a string."] (name k))
+                       (message/msg ["Invalid arguments: %s must be a JSON object encoded as a string."] (name k)))))
+                  (assoc args k value))
+                args))
+            arguments
+            object-keys)))
+
 (defn- dispatch-tool-call
   [token-scopes session-id tool-name arguments options]
   (let [tool    (get @tools* tool-name)
@@ -407,6 +473,7 @@
                                                                (:scope tool) token-scopes)
                :insufficient-scope (insufficient-scope-detail tool-name (:scope tool))}}
 
+      ;; Signed capability hints record what the client advertised; token scopes authorize the tool.
       ;; A UI tool the client can't render is a caller error, not a hidden tool: unlike the
       ;; scope case it stays listed for capable clients, so name what's missing.
       (seq missing)
@@ -417,29 +484,29 @@
       ;; Strict MCP clients (ChatGPT) send every declared property with `null` for the ones they
       ;; don't populate; stripping top-level nils at the boundary lets handlers treat missing and
       ;; null identically. Nested values are left alone.
-      (let [arguments (u/remove-nils (or arguments {}))]
-        (if-let [message (validation-error-message (:args tool) arguments)]
-          {:error {:code common/error-code-invalid-params :message message}}
-          (try
+      (try
+        (let [arguments (decode-object-arguments tool (u/remove-nils (or arguments {})))]
+          (if-let [message (validation-error-message (:args tool) arguments)]
+            {:error {:code common/error-code-invalid-params :message message}}
             {:result ((:handler tool)
                       arguments
                       {:session-id      session-id
                        :token-scopes    token-scopes
                        :client-info     (:client-info options)
-                       :request-context (:request-context options)})}
-            ;; Every failure is sanitized in one place: only deliberately caller-facing errors
-            ;; surface their message; internal ones are logged and returned generically.
-            (catch Exception e
-              (if-let [required-scope (::common/required-scope (ex-data e))]
-                {:error {:code               common/error-code-invalid-request
-                         :message            (common/exception-message e)
-                         :insufficient-scope (insufficient-scope-detail tool-name required-scope)}}
-                {:result (common/->mcp-error-content e)}))))))))
+                       :request-context (:request-context options)})}))
+        ;; Every failure is sanitized in one place: only deliberately caller-facing errors
+        ;; surface their message; internal ones are logged and returned generically.
+        (catch Exception e
+          (if-let [required-scope (::common/required-scope (ex-data e))]
+            {:error {:code               common/error-code-invalid-request
+                     :message            (common/exception-message e)
+                     :insufficient-scope (insufficient-scope-detail tool-name required-scope)}}
+            {:result (common/->mcp-error-content e)}))))))
 
 (defn call-tool
   "Dispatch a v2 MCP `tools/call`. Returns `{:error {:code ... :message ...}}`, with a [[message/msg]] message, when
-   the registry rejects the request before dispatch, or `{:result mcp-content}` after handler execution. Only an
-   executed handler can produce an MCP result carrying `:isError`.
+   the registry rejects the request before dispatch, or `{:result mcp-content}` after handler execution. An
+   argument decoder or handler can produce an MCP result carrying `:isError`.
 
    A scope refusal is always an `:error`, whether the registry's own gate or the handler (by throwing with a
    `::common/required-scope` in its ex-data) refuses, and carries
@@ -466,9 +533,14 @@
                        :user-agent    (get-in options [:request-context :user-agent])
                        :ip-address    (get-in options [:request-context :ip-address])}))]
        (try
-         (let [{:keys [error result] :as outcome}
-               (lib-be/with-metadata-provider-cache
-                 (dispatch-tool-call token-scopes session-id tool-name arguments options))
+         (let [dispatched (lib-be/with-metadata-provider-cache
+                            (dispatch-tool-call token-scopes session-id tool-name arguments options))
+               {:keys [error result] :as outcome}
+               ;; Classic Copilot omits compact single-number arrays like [18760] from model-visible text.
+               ;; JSON whitespace preserves the value without changing the result's types or shape.
+               (cond-> dispatched
+                 (and (:classic-copilot-studio? options) (:result dispatched))
+                 (update :result common/render-content {:pretty-json? true}))
                result-error-code
                (::common/error-code result)]
            (if error
