@@ -1744,6 +1744,7 @@
               api
               api-scope
               app-db
+              appearance
               audit-app
               channel
               collections
@@ -1908,6 +1909,7 @@
               analytics.interface
               api
               app-db
+              appearance
               channel
               dynamic-goals
               formatter
