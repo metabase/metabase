@@ -322,23 +322,27 @@
   [{driver :engine :as database}]
   (reify clojure.lang.IReduceInit
     (reduce [_ rf init]
-      (sql-jdbc.execute/do-with-connection-with-options
+      (driver/do-with-resilient-connection
        driver
        database
-       nil
-       (fn [^Connection conn]
-         (reduce
-          rf
-          init
-          (when-let [syncable-schemas (seq (driver/syncable-schemas driver database))]
-            (let [have-privilege-fn (sql-jdbc.describe-database/have-privilege-fn driver conn)]
-              (eduction
-               (comp (filter #(have-privilege-fn % :select))
-                     (map (fn [table]
-                            (-> table
-                                (dissoc :type)
-                                (assoc :is_writable (have-privilege-fn table :write))))))
-               (get-tables database syncable-schemas nil))))))))))
+       (fn [driver database]
+         (sql-jdbc.execute/do-with-connection-with-options
+          driver
+          database
+          nil
+          (fn [^Connection conn]
+            (reduce
+             rf
+             init
+             (when-let [syncable-schemas (seq (driver/syncable-schemas driver database))]
+               (let [have-privilege-fn (sql-jdbc.describe-database/have-privilege-fn driver conn)]
+                 (eduction
+                  (comp (filter #(have-privilege-fn % :select))
+                        (map (fn [table]
+                               (-> table
+                                   (dissoc :type)
+                                   (assoc :is_writable (have-privilege-fn table :write))))))
+                  (into [] (get-tables {:engine driver :connection conn} syncable-schemas nil)))))))))))))
 
 (defmethod driver/describe-database* :postgres
   [_driver database]
