@@ -325,7 +325,7 @@
 (mr/def ::RenderedPartCard
   "Schema used for functions that operate on pulse card contents and their attachments"
   [:map {:closed true}
-   [:attachments {:optional true} [:maybe [:map-of :string (ms/InstanceOfClass URL)]]]
+   [:attachments {:optional true} [:maybe [:map-of :string [:or (ms/InstanceOfClass URL) bytes?]]]]
    [:content                      ::hiccup]
    [:render/text {:optional true} [:maybe :string]]])
 
