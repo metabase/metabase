@@ -87,6 +87,7 @@
    [metabase.lib.metadata.protocols]
    [metabase.lib.metadata.result-metadata]
    [metabase.lib.metric :as lib.metric]
+   [metabase.lib.named-references :as lib.named-references]
    [metabase.lib.native :as lib.native]
    [metabase.lib.normalize :as lib.normalize]
    [metabase.lib.options :as lib.options]
@@ -202,6 +203,7 @@
          metabase.lib.metadata.protocols/keep-me
          metabase.lib.metadata.result-metadata/keep-me
          lib.metric/keep-me
+         lib.named-references/keep-me
          lib.native/keep-me
          lib.normalize/keep-me
          lib.options/keep-me
@@ -1598,6 +1600,9 @@
  [metabase.lib.metadata.result-metadata
   match-returned-columns
   normalize-result-metadata-column]
+ [lib.named-references
+  named-references->query
+  select-all-when-columns-unknown]
  [lib.native
   add-parameters-for-template-tags
   engine
