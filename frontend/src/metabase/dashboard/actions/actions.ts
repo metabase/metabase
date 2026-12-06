@@ -13,7 +13,7 @@ import type {
   ActionDashboardCard,
   ActionFormSubmitResult,
   Dashboard,
-  ParametersForActionExecution,
+  ParametersForDashcardActionExecution,
   WritebackAction,
 } from "metabase-types/api";
 
@@ -22,7 +22,7 @@ import { closeSidebar, setSidebar } from "./ui";
 export type ExecuteRowActionPayload = {
   dashboard: Dashboard;
   dashcard: ActionDashboardCard;
-  parameters: ParametersForActionExecution;
+  parameters: ParametersForDashcardActionExecution;
   dispatch: Dispatch;
   shouldToast?: boolean;
 };

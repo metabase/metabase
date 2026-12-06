@@ -3,7 +3,12 @@ import type { Collection, CollectionId } from "./collection";
 import type { DashCardId, DashboardId } from "./dashboard";
 import type { DatabaseId } from "./database";
 import type { BaseEntityId } from "./entity-id";
-import type { Parameter, ParameterId, ParameterTarget } from "./parameters";
+import type {
+  ActionParameterValue,
+  Parameter,
+  ParameterId,
+  ParameterTarget,
+} from "./parameters";
 import type { DatasetQuery } from "./query";
 import type { TableId } from "./table";
 import type { UserId, UserInfo } from "./user";
@@ -127,6 +132,10 @@ export type ParametersForActionExecution = {
   [id: ParameterId]: string | number | boolean | null;
 };
 
+export type ParametersForDashcardActionExecution = {
+  [id: ParameterId]: ActionParameterValue | ActionParameterValue[] | null;
+};
+
 export type ActionFormInitialValues = ParametersForActionExecution;
 
 export interface ActionFormSubmitResult {
@@ -239,7 +248,7 @@ export interface ExecuteDashcardActionRequest {
   dashboardId: DashboardId;
   dashcardId: DashCardId;
   modelId?: CardId | null;
-  parameters: ParametersForActionExecution;
+  parameters: ParametersForDashcardActionExecution;
 }
 
 export interface PrefetchDashcardValuesRequest {
