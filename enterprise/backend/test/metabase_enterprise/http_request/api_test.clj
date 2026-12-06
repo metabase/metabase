@@ -166,18 +166,19 @@
 
 (deftest not-set-rows-test
   (mt/with-model-cleanup [:model/HttpRequestSecret :model/HttpRequestEnv]
-    (let [used-by [{:id 1 :name "Create ticket"}]]
-      (with-usages {:secrets {"crm_api_token" used-by} :env {"crm_base_url" used-by}}
-        (testing "a used name that is not set is listed as not set"
+    (let [used-by     [{:id 1 :name "Create ticket"}]
+          env-used-by (conj used-by {:id 2 :name "Post a message" :default "https://crm.example.com"})]
+      (with-usages {:secrets {"crm_api_token" used-by} :env {"crm_base_url" env-used-by}}
+        (testing "a used name that is not set is listed as not set, an env item with the default it falls back to"
           (is (= {:name "crm_api_token" :set false :used_by used-by}
                  (listed :crowberto "ee/http-request/secret" "crm_api_token")))
-          (is (= {:name "crm_base_url" :set false :used_by used-by}
+          (is (= {:name "crm_base_url" :set false :used_by env-used-by}
                  (listed :crowberto "ee/http-request/env" "crm_base_url"))))
         (testing "once set, it is listed once, with the items that use it"
           (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 "ee/http-request/secret" secret-body)]
             (mt/user-http-request :crowberto :post 200 "ee/http-request/env" {:name "crm_base_url" :value "https://crm.example.com"})
             (is (=? {:id id :set true :used_by used-by} (listed :crowberto "ee/http-request/secret" "crm_api_token")))
-            (is (=? {:set true :used_by used-by} (listed :crowberto "ee/http-request/env" "crm_base_url")))
+            (is (=? {:set true :used_by env-used-by} (listed :crowberto "ee/http-request/env" "crm_base_url")))
             (is (= 1 (count (filter (comp #{"crm_api_token"} :name)
                                     (mt/user-http-request :crowberto :get 200 "ee/http-request/secret")))))
             (is (=? {:used_by used-by} (mt/user-http-request :crowberto :get 200 (str "ee/http-request/secret/" id))))))))))

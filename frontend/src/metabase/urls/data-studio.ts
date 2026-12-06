@@ -117,6 +117,54 @@ export function dataStudioActions(params: ExpandedIdsParams = {}) {
   return `${ROOT_URL}/actions${getExpandedIdsQueryString(params)}`;
 }
 
+export function dataStudioHttpActions() {
+  return `${ROOT_URL}/http-actions`;
+}
+
+export function dataStudioHttpActionSecrets() {
+  return `${dataStudioHttpActions()}/secrets`;
+}
+
+export function dataStudioHttpActionVariables() {
+  return `${dataStudioHttpActions()}/variables`;
+}
+
+export function dataStudioArchivedHttpActions() {
+  return `${dataStudioHttpActions()}/archived`;
+}
+
+/** The tabs of an HTTP action's page besides its definition, by their URL segment. */
+export type DataStudioHttpActionTab =
+  | "parameters"
+  | "response"
+  | "test"
+  | "used-by";
+
+function withHttpActionTab(url: string, tab?: DataStudioHttpActionTab) {
+  return tab === undefined ? url : `${url}/${tab}`;
+}
+
+export function dataStudioHttpAction(
+  actionId: WritebackActionId,
+  tab?: DataStudioHttpActionTab,
+) {
+  return withHttpActionTab(`${dataStudioHttpActions()}/${actionId}`, tab);
+}
+
+type NewDataStudioHttpActionParams = {
+  /** The template the action starts from, as `provider/template`. */
+  templateRef?: string;
+  tab?: DataStudioHttpActionTab;
+};
+
+export function newDataStudioHttpAction({
+  templateRef,
+  tab,
+}: NewDataStudioHttpActionParams = {}) {
+  const template = templateRef === undefined ? "" : `/template/${templateRef}`;
+  return withHttpActionTab(`${dataStudioHttpActions()}/new${template}`, tab);
+}
+
 export function dataStudioWorktrees() {
   return `${ROOT_URL}/worktrees`;
 }

@@ -1,0 +1,302 @@
+import type { WritebackActionId, WritebackParameter } from "./actions";
+import type { CollectionId } from "./collection";
+import type { BaseEntityId } from "./entity-id";
+import type { UserId, UserInfo } from "./user";
+
+export type HttpActionType = HttpActionDraft["type"];
+
+export type HttpRequestMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+export type HttpActionBody =
+  | { type: "json"; content: unknown }
+  | { type: "form"; content: Record<string, string> }
+  | { type: "text"; content: string }
+  | { type: "none" };
+
+type HttpActionRunSettings = {
+  timeout_ms?: number;
+  sign_identity?: boolean;
+};
+
+export type HttpActionRequestTemplate = HttpActionRunSettings & {
+  method: HttpRequestMethod;
+  url: string;
+  headers?: Record<string, string>;
+  query?: Record<string, string>;
+  body?: HttpActionBody;
+};
+
+type HttpActionParameterBase = {
+  slug: string;
+  name?: string;
+  description?: string | null;
+  required?: boolean;
+  hidden?: boolean;
+};
+
+/** Each scalar parameter type's own fields: its default and its limits. */
+type HttpScalarParameterFields = {
+  string: { default?: string; max_length?: number };
+  integer: { default?: number; min?: number; max?: number };
+  number: { default?: number; min?: number; max?: number };
+  boolean: { default?: boolean };
+  date: { default?: string };
+  datetime: { default?: string };
+  enum: { default?: string; values: string[] };
+};
+
+/** One member per key of `TFields`, with that key as its `type`. */
+type ByType<TFields> = {
+  [K in keyof TFields]: { type: K } & TFields[K];
+}[keyof TFields];
+
+export type HttpActionScalarParameter = HttpActionParameterBase &
+  ByType<HttpScalarParameterFields>;
+
+export type HttpActionParameter = HttpActionScalarParameter;
+
+export type HttpActionResultFieldType =
+  | "string"
+  | "integer"
+  | "number"
+  | "boolean"
+  | "json";
+
+export type HttpActionResultField =
+  | HttpActionResultFieldType
+  | { type: HttpActionResultFieldType; path?: string }
+  | { type: "enum"; path?: string; values: string[] };
+
+export type HttpActionResponse = {
+  success_status?: number[];
+  error_message?: string;
+  result?: Record<string, HttpActionResultField>;
+};
+
+export type HttpActionDefinition = {
+  parameters?: HttpActionParameter[];
+  secrets?: string[];
+  env?: string[];
+  request: HttpActionRequestTemplate;
+  response?: HttpActionResponse;
+};
+
+export type HttpActionProviderParameter = Omit<
+  HttpActionParameterBase,
+  "slug"
+> & {
+  default?: string | number | boolean;
+  min?: number;
+  max?: number;
+  max_length?: number;
+  values?: string[];
+};
+
+export type HttpActionProviderConfigValue = string | number | boolean;
+
+export type HttpActionProviderDefinition = HttpActionRunSettings & {
+  /** `provider/template` */
+  template: string;
+  config?: Record<string, HttpActionProviderConfigValue>;
+  secrets?: Record<string, string>;
+  env?: Record<string, string>;
+  parameters?: Record<string, HttpActionProviderParameter>;
+};
+
+export type HttpActionStatusValue = "ok" | "needs-setup" | "broken";
+
+export type HttpActionStatus = {
+  status: HttpActionStatusValue;
+  reasons: string[];
+};
+
+type HttpActionBase = {
+  id: WritebackActionId;
+  name: string;
+  description: string | null;
+  /** Computed by the server from the definition. */
+  parameters?: WritebackParameter[];
+  status?: HttpActionStatus;
+  archived: boolean;
+  collection_id: CollectionId | null;
+  creator_id: UserId;
+  creator?: UserInfo;
+  created_at: string;
+  updated_at: string;
+  entity_id: BaseEntityId;
+  can_write?: boolean;
+};
+
+export type HttpActionDraft =
+  | { type: "http_action"; http_action: HttpActionDefinition }
+  | {
+      type: "http_action_provider";
+      http_action_provider: HttpActionProviderDefinition;
+    };
+
+export type HttpRequestAction = HttpActionBase &
+  Extract<HttpActionDraft, { type: "http_action" }>;
+
+export type HttpProviderAction = HttpActionBase &
+  Extract<HttpActionDraft, { type: "http_action_provider" }>;
+
+export type HttpAction = HttpRequestAction | HttpProviderAction;
+
+export type CreateHttpActionRequest = HttpActionDraft & {
+  name: string;
+  description?: string | null;
+  collection_id?: CollectionId | null;
+};
+
+export type UpdateHttpActionRequest = {
+  id: WritebackActionId;
+  name?: string;
+  description?: string | null;
+  archived?: boolean;
+  /** Changing it, as detaching a template action does, needs the other type's definition to be null. */
+  type?: HttpActionType;
+  http_action?: HttpActionDefinition | null;
+  http_action_provider?: HttpActionProviderDefinition | null;
+};
+
+export type ResolveHttpActionRequest = {
+  action: HttpActionDraft;
+};
+
+export type ResolvedHttpAction = {
+  /** The definition the action runs as, its template's for a template action, which an `http_action` may have. */
+  http_action: HttpActionDefinition;
+  /** The defaults of the provider's env slots that the definition relies on, by env name. */
+  env_defaults: Record<string, string>;
+};
+
+export type ListHttpActionsRequest = {
+  archived?: boolean;
+};
+
+export type HttpActionTestParameters = Record<
+  string,
+  string | number | boolean | null
+>;
+
+export type TestHttpActionRequest = {
+  parameters?: HttpActionTestParameters;
+} & (
+  | { action_id: WritebackActionId; action?: HttpActionDraft }
+  | { action: HttpActionDraft; action_id?: never }
+);
+
+export type ActionTestResult = {
+  request: {
+    method: string;
+    url: string;
+    headers: Record<string, string>;
+    body: string | null;
+  };
+  response?: {
+    status: number;
+    headers: Record<string, unknown>;
+    body: string;
+    truncated: boolean;
+  };
+  result?: Record<string, unknown>;
+  error?: {
+    message: string;
+    "error-code": string;
+  };
+};
+
+export type HttpRequestUsage = {
+  id: number;
+  name: string;
+};
+
+export type HttpRequestEnvUsage = HttpRequestUsage & {
+  /** What the item falls back to while the env value isn't set, such as its template's API root. */
+  default?: string;
+};
+
+/** A secret or env value: a stored one, or a name that actions use and that isn't set. */
+type HttpRequestItem<TStoredFields, TUsage> =
+  | (TStoredFields & {
+      id: number;
+      name: string;
+      set: true;
+      used_by: TUsage[];
+      creator?: UserInfo | null;
+      creator_id?: UserId | null;
+      created_at: string;
+      updated_at: string;
+    })
+  | { name: string; set: false; used_by: TUsage[] };
+
+export type HttpRequestSecretId = number;
+
+export type HttpRequestSecret = HttpRequestItem<
+  { allowed_hosts: string[] },
+  HttpRequestUsage
+>;
+
+export type StoredHttpRequestSecret = Extract<HttpRequestSecret, { set: true }>;
+
+export type CreateHttpRequestSecretRequest = {
+  name: string;
+  value: string;
+  allowed_hosts: string[];
+};
+
+/** A PUT that changes `allowed_hosts` must include `value`. */
+export type UpdateHttpRequestSecretRequest = {
+  id: HttpRequestSecretId;
+} & Partial<CreateHttpRequestSecretRequest>;
+
+export type HttpRequestEnvId = number;
+
+export type HttpRequestEnv = HttpRequestItem<
+  { value: string },
+  HttpRequestEnvUsage
+>;
+
+export type StoredHttpRequestEnv = Extract<HttpRequestEnv, { set: true }>;
+
+export type CreateHttpRequestEnvRequest = {
+  name: string;
+  value: string;
+};
+
+export type UpdateHttpRequestEnvRequest = {
+  id: HttpRequestEnvId;
+} & Partial<CreateHttpRequestEnvRequest>;
+
+export type ActionProviderSecretSlot = {
+  slot: string;
+  name: string;
+  description: string;
+  allowed_hosts: string[];
+};
+
+export type ActionProviderEnvSlot = {
+  slot: string;
+  name: string;
+  description: string;
+  default?: string;
+};
+
+export type ActionProviderTemplate = HttpActionRunSettings & {
+  id: string;
+  name: string;
+  description: string;
+  config?: (HttpActionScalarParameter & { name: string })[];
+  parameters?: HttpActionParameter[];
+  request: Omit<HttpActionRequestTemplate, keyof HttpActionRunSettings>;
+  response: HttpActionResponse;
+};
+
+export type ActionProvider = {
+  id: string;
+  name: string;
+  icon: string;
+  secrets?: ActionProviderSecretSlot[];
+  env?: ActionProviderEnvSlot[];
+  templates: ActionProviderTemplate[];
+};

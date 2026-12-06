@@ -1,0 +1,131 @@
+import { t } from "ttag";
+
+import { Card, Group, Icon, Stack, Text } from "metabase/ui";
+import { useListHttpRequestEnvsQuery } from "metabase-enterprise/api";
+import type {
+  ActionProvider,
+  ActionProviderTemplate,
+  HttpProviderAction,
+} from "metabase-types/api";
+
+import { getProviderIconName } from "../../utils";
+import {
+  ErrorList,
+  FormSection,
+  type HttpActionFormResolution,
+  useFormReadOnly,
+} from "../HttpActionForm";
+import { FormParameterValueField } from "../HttpParameterInputs";
+
+import { ResolvedRequestSection } from "./ResolvedRequestSection";
+import { TemplateActionDetachSection } from "./TemplateActionDetach";
+import { TemplateBindings, TemplateListSection } from "./TemplateBindings";
+import { TemplateParameterOverrides } from "./TemplateParameterOverrides";
+import {
+  CONFIG_KEY,
+  DEFINITION_KEY,
+  PARAMETERS_KEY,
+  TEMPLATE_KEY,
+} from "./utils";
+
+type TemplateActionDefinitionProps = {
+  provider: ActionProvider;
+  template: ActionProviderTemplate;
+  /** The saved action; undefined for a new one. */
+  action: HttpProviderAction | undefined;
+  resolution: HttpActionFormResolution;
+  isDirty: boolean;
+};
+
+/**
+ * The definition of an action of type `http_action_provider`, in the form of its values: its template, config,
+ * bindings and narrowing, and the request they resolve to.
+ */
+export function TemplateActionDefinition({
+  provider,
+  template,
+  action,
+  resolution,
+  isDirty,
+}: TemplateActionDefinitionProps) {
+  const readOnly = useFormReadOnly();
+  const isDetachable = action !== undefined && !readOnly;
+  const placedErrorKeys = [
+    "name",
+    TEMPLATE_KEY,
+    CONFIG_KEY,
+    `${DEFINITION_KEY}.secrets`,
+    `${DEFINITION_KEY}.env`,
+    PARAMETERS_KEY,
+  ];
+
+  return (
+    <Stack gap="2.5rem" data-testid="template-action-definition">
+      <FormSection
+        label={t`Template`}
+        description={t`A template that this instance ships defines the request, the parameters and the response.`}
+      >
+        <Card withBorder>
+          <Group gap="md" wrap="nowrap" align="flex-start">
+            <Icon name={getProviderIconName(provider)} size={24} />
+            <Stack gap="xs">
+              <Text c="text-secondary">{provider.name}</Text>
+              <Text fw="bold">{template.name}</Text>
+              <Text>{template.description}</Text>
+            </Stack>
+          </Group>
+        </Card>
+        <ErrorList prefix={TEMPLATE_KEY} />
+      </FormSection>
+      <TemplateConfigSection entries={template.config ?? []} />
+      <TemplateBindings provider={provider} />
+      <TemplateParameterOverrides parameters={template.parameters ?? []} />
+      <ResolvedRequestSection
+        resolution={resolution}
+        placedErrorKeys={placedErrorKeys}
+        isDetachable={isDetachable}
+      />
+      {isDetachable && (
+        <TemplateActionDetachSection
+          action={action}
+          resolution={resolution}
+          isDirty={isDirty}
+        />
+      )}
+    </Stack>
+  );
+}
+
+type TemplateConfigSectionProps = {
+  entries: NonNullable<ActionProviderTemplate["config"]>;
+};
+
+function TemplateConfigSection({ entries }: TemplateConfigSectionProps) {
+  const { data: envs } = useListHttpRequestEnvsQuery();
+  const placeholderOptions = (envs ?? []).map(({ name }) => `env.${name}`);
+
+  return (
+    <TemplateListSection
+      label={t`Config`}
+      description={t`Fixed when the action is defined. A text entry can use a variable, as {{env.name}}; a date or a number can't.`}
+      emptyText={t`This template has no config.`}
+      prefix={CONFIG_KEY}
+      slugs={entries.map(({ slug }) => slug)}
+    >
+      {entries.map((entry) => (
+        <FormParameterValueField
+          key={entry.slug}
+          name={`${CONFIG_KEY}.${entry.slug}`}
+          parameter={entry}
+          label={entry.name}
+          description={entry.description ?? undefined}
+          placeholder={
+            entry.default !== undefined ? String(entry.default) : undefined
+          }
+          required={entry.required}
+          placeholderOptions={placeholderOptions}
+        />
+      ))}
+    </TemplateListSection>
+  );
+}

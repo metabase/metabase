@@ -87,6 +87,13 @@ const dataAppsUpsellPage = () =>
     Component: DataAppsUpsellPage,
   }));
 
+const httpActionsUpsellPage = () =>
+  import(
+    /* webpackChunkName: "data-studio-upsells" */ "./upsells/pages/HttpActionsUpsellPage"
+  ).then(({ HttpActionsUpsellPage }) => ({
+    Component: HttpActionsUpsellPage,
+  }));
+
 const schemaViewerUpsellPage = () =>
   import(
     /* webpackChunkName: "data-studio-upsells" */ "./upsells/pages/SchemaViewerUpsellPage"
@@ -121,6 +128,13 @@ export function getDataStudioRoutes(IsAdmin: RouteComponent) {
           {getDataStudioGlossaryRoutes()}
           {getDataStudioSnippetRoutes()}
           {getDataStudioActionRoutes(IsAdmin)}
+          {PLUGIN_DATA_APPS.isEnabled ? (
+            PLUGIN_DATA_APPS.getDataStudioHttpActionRoutes(IsAdmin)
+          ) : (
+            <Route path="http-actions" element={<IsAdmin />}>
+              <Route index lazy={httpActionsUpsellPage} />
+            </Route>
+          )}
           {PLUGIN_DATA_APPS.isEnabled ? (
             PLUGIN_DATA_APPS.getDataStudioRoutes(IsAdmin)
           ) : (

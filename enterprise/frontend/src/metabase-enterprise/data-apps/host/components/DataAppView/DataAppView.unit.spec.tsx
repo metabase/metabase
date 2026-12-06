@@ -15,6 +15,7 @@ import { replaceLocation } from "metabase/utils/dom";
 import { useGetDataAppQuery } from "metabase-enterprise/api";
 import type { Settings } from "metabase-types/api";
 import { createMockDataApp, createMockUser } from "metabase-types/api/mocks";
+import { createMockEntityId } from "metabase-types/api/mocks/entity-id";
 
 import {
   DATA_APP_BROKER_READY_MESSAGE_TYPE,
@@ -176,34 +177,57 @@ describe("DataAppView", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("shows the API's outdated message when the app 409s with the outdated error code", () => {
-    setup({
-      error: {
-        status: 409,
-        data: {
-          "error-code": "data-app-outdated",
-          message: "This app was built for version 1 of data apps.",
-        },
-      },
-    });
+  it.each([
+    {
+      code: "data-app-outdated",
+      title: "This data app is outdated",
+      message: "This app was built for version 1 of data apps.",
+    },
+    {
+      code: "data-app-action-missing",
+      title: "This data app can’t be opened",
+      message:
+        "This app uses an action that no longer exists. Ask an admin to fix it.",
+    },
+  ])(
+    "shows $title with the API's message instead of the app when the app 409s with $code",
+    ({ code, title, message }) => {
+      setup({ error: { status: 409, data: { "error-code": code, message } } });
 
-    expect(screen.getByText("This data app is outdated")).toBeInTheDocument();
-    expect(
-      screen.getByText("This app was built for version 1 of data apps."),
-    ).toBeInTheDocument();
-  });
+      expect(screen.getByText(title)).toBeInTheDocument();
+      expect(screen.getByText(message)).toBeInTheDocument();
+      expect(screen.queryByTitle("Sales")).not.toBeInTheDocument();
+    },
+  );
 
-  it("shows the outdated screen to an admin, who still receives the app's metadata", () => {
-    setup({ data: createMockDataApp({ version: 1, outdated: true }) });
-
-    expect(screen.getByText("This data app is outdated")).toBeInTheDocument();
-    expect(
-      screen.getByText(
+  it.each([
+    {
+      app: { version: 1, outdated: true },
+      title: "This data app is outdated",
+      message:
         "This app was built for version 1 of data apps. Migrate it to the current version, then rebuild and sync it again.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByTitle("Sales")).not.toBeInTheDocument();
-  });
+    },
+    {
+      app: {
+        missing_actions: [
+          createMockEntityId("aRcHiVeDaCtIoNiDxxxx1"),
+          createMockEntityId("gOnEaCtIoNeNtItYiDxx2"),
+        ],
+      },
+      title: "This data app can’t be opened",
+      message:
+        "This app lists actions that don’t exist, were archived, or aren’t HTTP actions: aRcHiVeDaCtIoNiDxxxx1, gOnEaCtIoNeNtItYiDxx2. Remove them from its allowed actions, in Data Studio or its data_app.yaml, or restore them.",
+    },
+  ])(
+    "shows $title instead of the app to an admin, who still receives the app's metadata",
+    ({ app, title, message }) => {
+      setup({ data: createMockDataApp(app), isAdmin: true });
+
+      expect(screen.getByText(title)).toBeInTheDocument();
+      expect(screen.getByText(message)).toBeInTheDocument();
+      expect(screen.queryByTitle("Sales")).not.toBeInTheDocument();
+    },
+  );
 
   describe("when MB_ISOLATED_ORIGIN can't be used", () => {
     const settings: Partial<Settings> = {
@@ -296,7 +320,7 @@ describe("DataAppView", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the themed error screen with the reported message when the iframe's bundle crashes", () => {
+  it("shows the themed error screen with the reported message instead of the app when the iframe's bundle crashes", () => {
     const iframe = setupIframe();
 
     postMessage(iframe.contentWindow, {
@@ -309,6 +333,7 @@ describe("DataAppView", () => {
       screen.getByText("This data app couldn’t be loaded"),
     ).toBeInTheDocument();
     expect(screen.getByText("kaboom")).toBeInTheDocument();
+    expect(screen.queryByTitle("Sales")).not.toBeInTheDocument();
   });
 
   it("ignores error messages that aren't from its own iframe", () => {

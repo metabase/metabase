@@ -44,6 +44,10 @@ import {
   startMockOidcServer,
   stopMockOidcServer,
 } from "./helpers/e2e-mock-oidc-tasks";
+import {
+  startHttpActionsTestBackend,
+  stopHttpActionsTestBackend,
+} from "./http-actions-test-backend/server";
 
 const createBundler = require("@bahmutov/cypress-esbuild-preprocessor"); // This function is called when a project is opened or re-opened (e.g. due to the project's config changing)
 const coverageTask = require("@cypress/code-coverage/task");
@@ -317,6 +321,8 @@ const defaultConfig = {
       copyDataAppsFixture,
       writeDataAppFiles,
       removeDataAppPaths,
+      startHttpActionsTestBackend,
+      stopHttpActionsTestBackend,
       ...perTestCaptureTasks,
     });
 

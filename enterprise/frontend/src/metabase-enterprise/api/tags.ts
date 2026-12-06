@@ -19,6 +19,8 @@ import {
   type DependencyGraph,
   type DependencyNode,
   type DocumentDependencyNode,
+  type HttpRequestEnv,
+  type HttpRequestSecret,
   type MeasureDependencyNode,
   type PythonLibrary,
   type SandboxDependencyNode,
@@ -57,6 +59,8 @@ export const ENTERPRISE_TAG_TYPES = [
   "session",
   "transform-test",
   "data-test-run",
+  "http-request-env",
+  "http-request-secret",
 ] as const;
 
 export type EnterpriseTagType = TagType | (typeof ENTERPRISE_TAG_TYPES)[number];
@@ -324,4 +328,15 @@ export function provideDataTestRunListTags(
   runs: DataTestRun[],
 ): TagDescription<EnterpriseTagType>[] {
   return [listTag("data-test-run"), ...runs.flatMap(provideDataTestRunTags)];
+}
+
+/** A name that actions use and that isn't set has no id to tag. */
+export function provideHttpRequestItemListTags(
+  type: "http-request-secret" | "http-request-env",
+  items: (HttpRequestSecret | HttpRequestEnv)[],
+): TagDescription<EnterpriseTagType>[] {
+  return [
+    listTag(type),
+    ...items.flatMap((item) => (item.set ? [idTag(type, item.id)] : [])),
+  ];
 }

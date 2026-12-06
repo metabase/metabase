@@ -1,7 +1,9 @@
-(ns metabase-enterprise.http-actions.api-test
+(ns ^:synchronized metabase-enterprise.http-actions.api-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
+   [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
    [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase.actions.core :as actions]
    [metabase.analytics.snowplow-test :as snowplow-test]
@@ -14,6 +16,12 @@
    (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once provider-tu/do-with-fixture-providers!)
+
+(use-fixtures :each (fn [thunk]
+                      (mt/with-premium-features #{:data-apps}
+                        (thunk))))
 
 (def ^:private params
   {:deal_id 5 :discount_pct 10})
@@ -88,21 +96,48 @@
   (actions-rest.tu/do-with-http-action!
    (actions-rest.tu/request-discount) actions-rest.tu/approved
    (fn [action requests]
-     (testing "either a saved action or a draft"
-       (test-run :crowberto 400 {:parameters params})
-       (test-run :crowberto 400 {:action_id (:id action) :action (draft) :parameters params}))
-     (testing "an action that isn't an HTTP action"
+     (testing "a saved action, a draft, or both"
+       (test-run :crowberto 400 {:parameters params}))
+     (testing "an action that isn't an HTTP action, alone or with a draft"
        (mt/with-temp [:model/Action {other-id :id} {:type :implicit :name "Create venue"}
                       :model/ImplicitAction _ {:action_id other-id :kind "row/create" :table_id (mt/id :venues)}]
-         (test-run :crowberto 400 {:action_id other-id})))
+         (test-run :crowberto 400 {:action_id other-id})
+         (test-run :crowberto 400 {:action_id other-id :action (draft) :parameters params})))
+     (testing "an invalid draft of a saved action, which is checked as a draft alone is"
+       (is (=? {:errors {:http_action.parameters string?}}
+               (test-run :crowberto 400 {:action_id  (:id action)
+                                         :action     (assoc-in (draft) [:http_action :request :url]
+                                                               "{{env.crm_base_url}}/{{params.nope}}")
+                                         :parameters params}))))
      (testing "an action that doesn't exist"
        (test-run :crowberto 404 {:action_id Integer/MAX_VALUE}))
      (is (empty? @requests)))))
+
+(deftest test-draft-of-saved-action-test
+  (testing "a draft sent with a saved action's id runs as that action, with the draft's definition"
+    (actions-rest.tu/do-with-http-action!
+     (assoc-in (actions-rest.tu/request-discount) [:http_action :request :headers :X-Action] "{{action.entity_id}}")
+     actions-rest.tu/approved
+     (fn [action requests]
+       (let [edited (assoc-in (select-keys action [:type :http_action]) [:http_action :request :headers :X-Draft] "yes")]
+         (test-run :crowberto 200 {:action_id (:id action) :action edited :parameters params})
+         (testing "the request is the draft's, with the action's entity id"
+           (is (=? {"x-draft" "yes" "x-action" (:entity_id action)} (:headers (last @requests)))))
+         (testing "the audit row names the action"
+           (is (= (:id action)
+                  (t2/select-one-fn :action_id :model/QueryExecution {:order-by [[:id :desc]]})))))))))
+
+(defn- github-draft [definition]
+  {:action {:type                 "http_action_provider"
+            :http_action_provider (merge {:template "github/create_issue"
+                                          :config   {:owner "metabase" :repo "support"}}
+                                         definition)}})
 
 (defn- admin-only-routes
   "Each admin-only route of the HTTP action endpoints, as `[method path body]`."
   []
   [[:post "ee/http-action/test" {:action (draft) :parameters params}]
+   [:post "ee/http-action/resolve" (github-draft {})]
    [:get "ee/http-action/template" {}]])
 
 (deftest admin-only-routes-refused-test
@@ -140,11 +175,13 @@
              (is (= [{"event" "action_executed" "source" "data_app" "type" "http_action" "action_id" (:id action)}]
                     events))
              (is (nil? (snowplow-test/schema-violation :snowplow/action data)))))
-         (testing "from the test of a saved action, and of a draft, which has no id"
+         (testing "from the test of a saved action, of a draft of it, and of a draft, which has no id"
            (test-run :crowberto 200 {:action_id (:id action) :parameters params})
+           (test-run :crowberto 200 {:action_id (:id action) :action (draft) :parameters params})
            (test-run :crowberto 200 {:action (draft) :parameters params})
-           (let [[saved drafted :as events] (action-events!)]
+           (let [[saved _ drafted :as events] (action-events!)]
              (is (= [{"event" "action_executed" "source" "admin_test" "type" "http_action" "action_id" (:id action)}
+                     {"event" "action_executed" "source" "admin_test" "type" "http_action" "action_id" (:id action)}
                      {"event" "action_executed" "source" "admin_test" "type" "http_action"}]
                     events))
              (is (nil? (snowplow-test/schema-violation :snowplow/action saved)))
@@ -206,3 +243,38 @@
        (let [{:keys [hydrate] :as spec} (dependencies/entity-spec :action)
              hydrated                   (first (hydrate [(actions/select-action :id (:id action))]))]
          (is (= {} ((:dependencies spec) hydrated))))))))
+
+;;; ------------------------------------------------ action/resolve -------------------------------------------------
+
+(defn- resolve-request [user status body & request-options]
+  (apply mt/user-http-request user :post status "ee/http-action/resolve" (concat request-options [body])))
+
+(deftest resolve-github-draft-test
+  (let [{:keys [http_action env_defaults] :as resolved} (resolve-request :crowberto 200 (github-draft {}))]
+    (is (=? {:request {:method "POST"
+                       :url    "{{env.github_api_url}}/repos/metabase/support/issues"}
+             :secrets ["github_token"]
+             :env     ["github_api_url"]}
+            http_action))
+    (is (= {:github_api_url "https://api.github.com"} env_defaults))
+    (testing "the resolved definition is one an `http_action` may have, so detach can save it as is"
+      (is (nil? (http-actions.resolve/validate! {:name "detached" :type :http_action :http_action http_action} false))))
+    (testing "nothing is saved"
+      (is (some? resolved)))))
+
+(deftest resolve-binding-test
+  (let [{:keys [http_action env_defaults]}
+        (resolve-request :crowberto 200 (github-draft {:env {:github_api_url "ghes_api_url"}}))]
+    (is (= {:ghes_api_url "https://api.github.com"} env_defaults))
+    (is (= ["ghes_api_url"] (:env http_action)))))
+
+(deftest resolve-errors-test
+  (testing "an unknown template"
+    (is (=? {:errors {:http_action_provider.template string?}}
+            (resolve-request :crowberto 400 (github-draft {:template "github/nope"})))))
+  (testing "an override that widens the template"
+    (is (=? {:errors {:http_action_provider.parameters.title string?}}
+            (resolve-request :crowberto 400 (github-draft {:parameters {:title {:max_length 100000}}})))))
+  (testing "a config value that isn't a literal or an env placeholder"
+    (is (=? {:errors {:http_action_provider.config.repo string?}}
+            (resolve-request :crowberto 400 (github-draft {:config {:owner "metabase" :repo "{{secrets.x}}"}}))))))

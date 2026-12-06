@@ -1,7 +1,8 @@
-(ns metabase-enterprise.http-actions.definition-test
+(ns ^:synchronized metabase-enterprise.http-actions.definition-test
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.definition :as http-actions.definition]
+   [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
    [metabase-enterprise.http-actions.test-util
@@ -11,6 +12,8 @@
    (clojure.lang ExceptionInfo)))
 
 (set! *warn-on-reflection* true)
+
+(use-fixtures :once provider-tu/do-with-fixture-providers!)
 
 (use-fixtures :each (fn [thunk] (mt/with-premium-features #{:data-apps} (thunk))))
 
@@ -134,11 +137,11 @@
    :templates [(merge {:id template-id :name template-id :description template-id :response {}} template)]})
 
 (defmacro ^:private with-provider
-  "Run `body` with the valid `provider` as the only one."
+  "Run `body` with the valid `provider` next to the shipped ones."
   [provider & body]
   `(let [provider# ~provider]
      (is (nil? (http-actions.definition/provider-errors provider#)))
-     (mt/with-dynamic-fn-redefs [providers/all (constantly [provider#])]
+     (with-redefs [providers/extra-providers [provider#]]
        ~@body)))
 
 (def ^:private stamped

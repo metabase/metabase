@@ -1,0 +1,12 @@
+allowed_actions:
+- 2cfpNUk0Pb5sItOz4jVAg
+allowed_hosts: []
+collection: U6nFIuNdfNoGKXe39FJZ6
+description: Works on a deal in the test CRM through HTTP actions.
+entity_id: XHeB0Zk4Z8qoSrxCrYIy8
+name: Deal desk
+path: dist/index.js
+slug: deal-desk
+version: 1
+serdes/meta:
+- model: DataApp

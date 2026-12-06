@@ -1,0 +1,110 @@
+import type { HttpActionDefinition } from "metabase-types/api";
+
+import { getRequestClientErrors } from "./errors";
+import type { HttpRequestFormValues } from "./types";
+import { toFormValues } from "./values";
+
+const LOOKUP_DEAL: HttpActionDefinition = {
+  parameters: [{ slug: "deal_id", type: "integer", required: true }],
+  request: {
+    method: "GET",
+    url: "https://crm.acme.com/deals/{{params.deal_id}}",
+  },
+};
+
+const VALUES = toFormValues("lookupDeal", LOOKUP_DEAL);
+
+type Edit = (values: HttpRequestFormValues) => void;
+
+/** `VALUES` with `edit` made to a copy. */
+function edited(edit: Edit): HttpRequestFormValues {
+  const values = structuredClone(VALUES);
+  edit(values);
+  return values;
+}
+
+describe("getRequestClientErrors", () => {
+  it("finds nothing wrong in valid values, or in what is only missing", () => {
+    expect(getRequestClientErrors(VALUES)).toEqual({});
+    expect(getRequestClientErrors(toFormValues(""))).toEqual({});
+  });
+
+  it("leaves the name to the server, which checks it on save", () => {
+    expect(getRequestClientErrors({ ...VALUES, name: "1st" })).toEqual({});
+  });
+
+  it.each<[string, Edit, Record<string, string>]>([
+    [
+      "a JSON body that doesn't parse",
+      ({ http_action: { request } }) => {
+        request.body = { ...request.body, type: "json", json: "{" };
+      },
+      { "http_action.request.body": "The body isn't valid JSON." },
+    ],
+    [
+      "repeated names, at their list",
+      ({ http_action: { request, response } }) => {
+        request.headers = [
+          { name: "X-Key", value: "a" },
+          { name: " X-Key ", value: "b" },
+        ];
+        request.query = [
+          { name: "a", value: "" },
+          { name: "a", value: "" },
+        ];
+        request.body = {
+          ...request.body,
+          type: "form",
+          form: [
+            { name: "a", value: "" },
+            { name: "a", value: "" },
+          ],
+        };
+        response.result = [
+          { name: "id", path: "", type: "string", values: [] },
+          { name: "id", path: "", type: "string", values: [] },
+        ];
+      },
+      {
+        "http_action.request.headers": "Each header needs its own name.",
+        "http_action.request.query": "Each query parameter needs its own name.",
+        "http_action.request.body.form": "Each form field needs its own name.",
+        "http_action.response.result": "Each result field needs its own name.",
+      },
+    ],
+    [
+      "rows that have a value but no name, at the row",
+      ({ http_action: { request, response } }) => {
+        request.query = [
+          { name: "source", value: "metabase" },
+          { name: "", value: "{{params.deal_id}}" },
+          { name: "", value: "" },
+        ];
+        request.headers = [{ name: " ", value: "Bearer" }];
+        response.result = [
+          { name: "", path: "data.id", type: "string", values: [] },
+          { name: "", path: "", type: "enum", values: ["a"] },
+          { name: "", path: "", type: "string", values: [] },
+        ];
+      },
+      {
+        "http_action.request.query[1]": "This row needs a name.",
+        "http_action.request.headers[0]": "This row needs a name.",
+        "http_action.response.result[0]": "This row needs a name.",
+        "http_action.response.result[1]": "This row needs a name.",
+      },
+    ],
+    [
+      "nothing the server checks: a hidden parameter without a default, an enum without values",
+      ({ http_action }) => {
+        http_action.parameters = [
+          { slug: "deal_id", type: "integer", hidden: true },
+          { slug: "tier", type: "enum", values: [] },
+        ];
+      },
+      {},
+    ],
+  ])("refuses %s", (_title, edit, errors) => {
+    expect(getRequestClientErrors(edited(edit))).toEqual(errors);
+  });
+});
