@@ -12,16 +12,18 @@
   '{:deprecations
     {;; every `Liquibase.update` overload that writes SQL to a `Writer` is deprecated; the replacement is the
      ;; command API
-     metabase.app-db.liquibase      true
+     metabase.app-db.liquibase                 true
      ;; `(URL. s)`: `URI` parses differently, and these check URLs that will then be fetched with `URL`'s own parsing
-     metabase.driver.mysql          true
-     metabase.driver.sqlite         true
-     metabase.llm.provider.settings true
-     metabase.llm.settings          true
-     metabase.server.middleware.ssl true
-     metabase.util.http             true
+     metabase-enterprise.http-request.identity true
+     metabase-enterprise.http-request.send     true
+     metabase.driver.mysql                     true
+     metabase.driver.sqlite                    true
+     metabase.llm.provider.settings            true
+     metabase.llm.settings                     true
+     metabase.server.middleware.ssl            true
+     metabase.util.http                        true
      ;; specmonstah has no replacement for `spec-gen-assoc-relations`
-     metabase.test.generate         true}
+     metabase.test.generate                    true}
 
     :unused-ret-vals-in-try
     {;; `reduce-kv` run for its side effects, chosen for speed

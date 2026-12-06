@@ -75,7 +75,7 @@
   (mt/with-premium-features #{:data-apps}
     (mt/with-model-cleanup [:model/Action]
       (let [content (with-text-after @http-actions.tu/request-discount-yaml
-                                     "      X-Idempotency-Key: \"{{request.id}}\"\n" "      X-Count: 3\n")]
+                      "      X-Idempotency-Key: \"{{request.id}}\"\n" "      X-Count: 3\n")]
         (testing "an HTTP action file with a wrong value fails to load like any entity, naming the entity and the value"
           (let [e (thrown #(load-file! content))]
             (is (serialization/load-error? e))

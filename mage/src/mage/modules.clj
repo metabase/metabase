@@ -139,13 +139,13 @@
      data-apps
      documents
      embedding
+     enterprise/http-request
      enterprise/transforms
      events
      explorations
      formatter
      funnysql
      geojson
-     http-request
      indexed-entities
      interestingness
      lib.types
