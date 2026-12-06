@@ -503,6 +503,22 @@
                   (dissoc &match :effective-type))]
     (not (lib.equality/= a-conds b-conds))))
 
+(defn- aggregation-formula
+  "`aggregation` without its names and types, with each ref in it replaced by the column it refers to."
+  [query stage-number aggregation]
+  (-> (lib.options/update-options aggregation dissoc :name :display-name :base-type :effective-type)
+      (match/replace [#{:field :expression :aggregation} _ _]
+        (lib.metadata.calculation/metadata query stage-number &match))))
+
+(defn- keep-aggregation-name
+  "Return `replacement` with the `:name` of `target`, or with none, when both compute the same formula, so that
+  renaming an aggregation keeps its column name."
+  [query stage-number target replacement]
+  (if (lib.equality/= (aggregation-formula query stage-number target)
+                      (aggregation-formula query stage-number replacement))
+    (lib.options/update-options replacement #(m/assoc-some (dissoc % :name) :name (:name (lib.options/options target))))
+    replacement))
+
 (mu/defn- replace-expression-removing-erroneous-parts :- ::lib.schema/query
   [unmodified-query :- ::lib.schema/query
    stage-number     :- :int
@@ -510,6 +526,8 @@
    replacement      :- ::lib.schema.expression/expression]
   (mu/disable-enforcement
     (let [location (find-location unmodified-query stage-number target)
+          replacement (cond->> replacement
+                        (= [:aggregation] location) (keep-aggregation-name unmodified-query stage-number target))
           query (loop [query (tweak-expression unmodified-query stage-number target replacement)]
                   (let [explanation (mr/explain ::lib.schema/query query)
                         error-paths (->> (:errors explanation)
