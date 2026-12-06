@@ -49,6 +49,7 @@ import {
   HttpActionArchiveModal,
   getHttpActionChangeLabel,
 } from "../../components/HttpActionArchiveModal";
+import { useHttpActionCacheOffConfirmation } from "../../components/HttpActionCache";
 import {
   ErrorList,
   HttpActionFormFields,
@@ -78,6 +79,7 @@ type HttpActionPageFrameProps<V, T> = {
   newTemplateRef?: string;
   /** The state of the page's form, inside whose `FormProvider` the frame is. */
   form: HttpActionFormState<V>;
+  isTurningCacheOff: boolean;
   /** Shown after the archived banner. */
   banners?: ReactNode;
   children: (tab: T) => ReactNode;
@@ -97,6 +99,7 @@ export function HttpActionPageFrame<
   tabSegment,
   newTemplateRef,
   form: { draft, errors, isDirty, saveBlocker, onSaved, onSaveRefused, cancel },
+  isTurningCacheOff,
   banners,
   children,
 }: HttpActionPageFrameProps<V, T>) {
@@ -142,17 +145,9 @@ export function HttpActionPageFrame<
   );
 
   const tab = getHttpActionPageTab(tabSegment, tabs);
-  if (tab === undefined) {
-    return (
-      <Navigate
-        to={getHttpActionPageTabUrl(actionId, "definition", newTemplateRef)}
-        replace
-      />
-    );
-  }
 
   const handleSave = async () => {
-    if (draft === undefined) {
+    if (draft === undefined || tab === undefined) {
       return;
     }
     try {
@@ -183,6 +178,21 @@ export function HttpActionPageFrame<
       );
     }
   };
+
+  const { save, cacheOffModal } = useHttpActionCacheOffConfirmation({
+    isTurningCacheOff,
+    apps,
+    onSave: handleSave,
+  });
+
+  if (tab === undefined) {
+    return (
+      <Navigate
+        to={getHttpActionPageTabUrl(actionId, "definition", newTemplateRef)}
+        replace
+      />
+    );
+  }
 
   const pillTabs = tabs.map(
     (other): PillTab => ({
@@ -244,7 +254,7 @@ export function HttpActionPageFrame<
                 isDirty={isDirty || action === undefined}
                 isSaving={isCreating || isUpdating}
                 alwaysVisible={action === undefined}
-                onSave={handleSave}
+                onSave={save}
                 onCancel={() =>
                   action === undefined
                     ? navigate(Urls.dataStudioHttpActions())
@@ -329,6 +339,7 @@ export function HttpActionPageFrame<
           onClose={() => setArchiveChange(undefined)}
         />
       )}
+      {cacheOffModal}
       <LeaveRouteConfirmModal
         isEnabled={isDirty}
         isLocationAllowed={isLocationAllowed}

@@ -1,4 +1,10 @@
-import type { WritebackActionId, WritebackParameter } from "./actions";
+import type {
+  ActionExecutionResult,
+  ExecuteActionRequest,
+  ParametersForActionExecution,
+  WritebackActionId,
+  WritebackParameter,
+} from "./actions";
 import type { CollectionId } from "./collection";
 import type { BaseEntityId } from "./entity-id";
 import type { UserId, UserInfo } from "./user";
@@ -78,12 +84,18 @@ export type HttpActionFailureCondition =
   | { path: string; equals: unknown }
   | { path: string; absent: true };
 
+/** How long the `result` of a success may be reused, from 1 to 3600 seconds. */
+export type HttpActionCache = {
+  ttl_seconds: number;
+};
+
 export type HttpActionResponse = {
   success_status?: number[];
   error_message?: string;
   /** With a `graphql` body, `[{path: "errors"}]` when absent; a list of the action's own, empty included, replaces it. */
   failure_when?: HttpActionFailureCondition[];
   result?: Record<string, HttpActionResultField>;
+  cache?: HttpActionCache;
 };
 
 export type HttpActionDefinition = {
@@ -114,6 +126,8 @@ export type HttpActionProviderDefinition = HttpActionRunSettings & {
   secrets?: Record<string, string>;
   env?: Record<string, string>;
   parameters?: Record<string, HttpActionProviderParameter>;
+  /** How the action narrows its template's cache: `false` keeps no result, and a TTL lowers the template's. */
+  cache?: false | HttpActionCache;
 };
 
 export type HttpActionStatusValue = "ok" | "needs-setup" | "broken";
@@ -138,6 +152,8 @@ type HttpActionBase = {
   updated_at: string;
   entity_id: BaseEntityId;
   can_write?: boolean;
+  /** When an admin last cleared its result cache: a result stored before it isn't served again. */
+  cache_invalidated_at?: string | null;
 };
 
 export type HttpActionDraft =
@@ -170,6 +186,40 @@ export type UpdateHttpActionRequest = {
   type?: HttpActionType;
   http_action?: HttpActionDefinition | null;
   http_action_provider?: HttpActionProviderDefinition | null;
+};
+
+export type InvalidateHttpActionCacheResponse = {
+  cache_invalidated_at: string;
+};
+
+/** A read of an HTTP action that caches. Its key is the action and the parameters. */
+export type QueryHttpActionRequest = Omit<ExecuteActionRequest, "requestId"> & {
+  /** The app schema's TTL: a result is kept for the smaller of it and the server's. */
+  maxTtlSeconds: number;
+  /** Skips the server's stored result and stores a new one, for a superuser only. */
+  fresh?: boolean;
+};
+
+/** A reader's list of reads of an HTTP action, page after page. Its key is the reader, the action and the first page's parameters. */
+export type QueryHttpActionPagesRequest = QueryHttpActionRequest & {
+  /** Keeps each reader's list apart, as two lists of the same first page may read on differently. */
+  listId: string;
+  /** The next page's parameters, or `null` (or `undefined`) for none. */
+  getNextParams: (
+    lastPage: ActionExecutionResult,
+    pages: ActionExecutionResult[],
+    pageParams: ParametersForActionExecution[],
+  ) => ParametersForActionExecution | null | undefined;
+  /** Skips the pages the frontend keeps, but not the server's. */
+  skipMemory?: boolean;
+};
+
+export type HttpActionRead = {
+  result: ActionExecutionResult;
+  /** When the upstream answered, in ms on the browser's clock. */
+  fetchedAt: number;
+  /** How long after `fetchedAt` the frontend serves the result again: 0 when the server didn't say. */
+  ttlSeconds: number;
 };
 
 export type ResolveHttpActionRequest = {

@@ -316,6 +316,37 @@
                                                    :body   {:type "graphql" :query "mutation"}})
                   [:body :query]))))))
 
+(def ^:private graphql-writes-cases
+  "Whether each GraphQL query writes: a mutation or a subscription, wherever it comes, as graphql-java reads it."
+  [["mutation M { a }"                                             true]
+   ["subscription { s }"                                           true]
+   ["query Q { a } mutation W { b }"                               true]
+   ["fragment F on Issue { id } mutation { issueCreate { ...F } }" true]
+   [graphql-query                                                  false]
+   ["{ mutationLog { id } }"                                       false]
+   ["query Q { issue(note: \"mutation\") { id } }"                 false]
+   ["query mutationLog { a }"                                      false]
+   ;; a query that doesn't parse, which a save refuses, is no write
+   ["mutation"                                                     false]])
+
+(deftest ^:parallel write-reason-test
+  (testing "a GraphQL mutation or subscription writes"
+    (doseq [[query writes?] graphql-writes-cases]
+      (testing (pr-str query)
+        (is (= (when writes? "A GraphQL mutation or subscription writes, so it can't cache its result.")
+               (render/write-reason {:method "POST" :url "https://h/x" :body {:type "graphql" :query query}} {}))))))
+  (testing "an idempotency key, then a method that writes"
+    (doseq [[request names expected]
+            [[{:method "GET"}                  {}                  nil]
+             [{:method "POST"}                 {:request #{}}      nil]
+             [{:method "POST"}                 {:request #{"id"}}  "A request that sends {{request.id}}, an idempotency key, can't cache its result."]
+             [{:method "PUT"}                  {:request #{"id"}}  "A request that sends {{request.id}}, an idempotency key, can't cache its result."]
+             [{:method "PUT"}                  nil                 "A PUT request writes, so it can't cache its result."]
+             [{:method "PATCH"}                {}                  "A PATCH request writes, so it can't cache its result."]
+             [{:method "DELETE"}               {}                  "A DELETE request writes, so it can't cache its result."]]]
+      (testing [request names]
+        (is (= expected (render/write-reason (assoc request :url "https://h/x") names)))))))
+
 (deftest ^:parallel list-values-test
   (let [rendered (render {:method  "POST"
                           :url     "https://h/g/{{user.groups}}"
@@ -418,6 +449,11 @@
   (testing "a GET can't have a graphql body, as it can't have any"
     (is (= {[:body] "A GET request can't have a body."}
            (render/request-template-errors {:method "GET" :url "https://h/x" :body {:type "graphql" :query "{ a }"}}))))
+  (testing "header names equal ignoring case are refused, keyed by each, as their order would matter"
+    (let [message "Header names can't differ only in case: X-A, x-a."]
+      (is (= {[:headers :X-A] message [:headers :x-a] message}
+             (render/request-template-errors {:method "GET" :url "https://h/x" :headers {:X-A "1" :x-a "2"}}))))
+    (is (nil? (render/request-template-errors {:method "GET" :url "https://h/x" :headers {:X-A "1" :X-B "2"}}))))
   (testing "the scheme and host hold only literal text and {{env.*}} placeholders, with every block in but one that
             starts with /, ? or #, and a literal scheme and host are those of an http or https URL"
     (doseq [[url refused?] [["https://api.example.com/{{params.id}}"            false]

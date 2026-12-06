@@ -7,6 +7,7 @@ import type {
   HttpActionParameter,
   HttpActionProviderDefinition,
   HttpActionProviderParameter,
+  HttpProviderAction,
 } from "metabase-types/api";
 import { isObject } from "metabase-types/guards";
 
@@ -21,6 +22,7 @@ export const DEFINITION_KEY = "http_action_provider";
 export const TEMPLATE_KEY = `${DEFINITION_KEY}.template`;
 export const CONFIG_KEY = `${DEFINITION_KEY}.config`;
 export const PARAMETERS_KEY = `${DEFINITION_KEY}.parameters`;
+export const CACHE_KEY = `${DEFINITION_KEY}.cache`;
 
 /** `value` without its undefined values and its empty objects, which mean what leaving them out means. */
 export function compact(value: unknown): unknown {
@@ -51,6 +53,18 @@ export function getMissingConfigMessage(
       definition.config?.[slug] === undefined,
   );
   return missing !== undefined ? t`${missing.name} needs a value.` : undefined;
+}
+
+/** Whether the saved `action` keeps results: a template without a cache keeps none, whatever the action's `cache`. */
+export function isActionCaching(
+  template: ActionProviderTemplate | undefined,
+  action: HttpProviderAction | undefined,
+): boolean {
+  return (
+    template?.response.cache !== undefined &&
+    action !== undefined &&
+    action.http_action_provider.cache !== false
+  );
 }
 
 /**

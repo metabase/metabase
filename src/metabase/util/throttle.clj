@@ -1,9 +1,12 @@
 (ns metabase.util.throttle
-  "Helpers for turning throttle exceptions into HTTP 429 responses."
+  "Helpers for `throttle.core`: a throttler per key, and turning throttle exceptions into HTTP 429 responses."
   (:require
-   [clojure.string :as str])
+   [clojure.string :as str]
+   [throttle.core :as throttle])
   (:import
-   (clojure.lang ExceptionInfo)))
+   (clojure.lang ExceptionInfo)
+   (com.google.common.cache Cache CacheBuilder)
+   (java.time Duration)))
 
 (set! *warn-on-reflection* true)
 
@@ -33,3 +36,19 @@
              :headers {"Content-Type" "application/json"}
              :body    body}
       retry-seconds (assoc-in [:headers "Retry-After"] (str retry-seconds)))))
+
+(defn make-per-key-throttler
+  "A `throttle.core` throttler per key, made with `exception-field-key` and `options` as [[throttle/make-throttler]]
+  takes them, since one throttler keeps every key's attempts in one list that each check walks. A key's throttler is
+  dropped once unchecked for twice its `:attempt-ttl-ms`, when it holds no attempt."
+  [exception-field-key & {:as options}]
+  (let [new-throttler #(throttle/make-throttler exception-field-key options)]
+    {:throttlers    (.. (CacheBuilder/newBuilder)
+                        (expireAfterAccess (Duration/ofMillis (* 2 (:attempt-ttl-ms (new-throttler)))))
+                        (build))
+     :new-throttler new-throttler}))
+
+(defn check-per-key
+  "[[throttle/check]] `k` against its own throttler in `per-key-throttler`, which [[make-per-key-throttler]] made."
+  [{:keys [^Cache throttlers ^Callable new-throttler]} k]
+  (throttle/check (.get throttlers k new-throttler) k))

@@ -683,6 +683,8 @@
   (let [actions-by-id
         (when-let [action-ids (seq (keep :action_id dashcards))]
           (as-> (remove actions.http-action/http-type? (select-actions-for-ids action-ids)) actions
+            ;; the state of an HTTP action's result cache, which a dashcard's action never has
+            (map #(dissoc % :cache_invalidated_at) actions)
             (map-assoc-database-enable-actions actions)
             (t2/hydrate actions :can_write)
             (m/index-by :id actions)))]
@@ -1112,6 +1114,15 @@
                                          ;; their suites.
                                          (delete-action-tests-for-actions! (mapv :id actions)))}))
 
+(mu/defn invalidate-http-action-cache! :- [:maybe ms/TemporalInstant]
+  "Clear the result cache of the HTTP action with `action-id` on every node: set its `cache_invalidated_at` to now and
+  return it, or nil when no HTTP action has that id. Runtime state, like a Card's `last_used_at`: `updated_at` stays
+  and no event is published."
+  [action-id :- ::lib.schema.id/action]
+  (let [now (mi/current-timestamp)]
+    (when (pos? (actions.db/set-cache-invalidated-at! action-id now))
+      now)))
+
 (mu/defn update-actions-for-models!
   "Move the Actions of the model Cards, the keys of `model-id->collection-id`, to the Collection each maps to, nil for
   the root, in one pass over all of them with one statement for each Collection."
@@ -1162,7 +1173,7 @@
 (defmethod serialization/spec :model/Action [_]
   {:schema              ::actions.schema/external-action
    :copy                [:archived :archived_directly :description :entity_id :name :public_uuid :type]
-   :skip                [:public_uuid_prefix]
+   :skip                [:public_uuid_prefix :cache_invalidated_at]
    :transform           {:http_action            (actions.serialization/definition-transform :http_action)
                          :http_action_provider   (actions.serialization/definition-transform :http_action_provider)
                          :creator_id             actions.serialization/creator-transform

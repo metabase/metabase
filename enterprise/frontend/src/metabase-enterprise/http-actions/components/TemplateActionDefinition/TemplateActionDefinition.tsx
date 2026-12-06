@@ -21,8 +21,10 @@ import { FailureConditionSummary } from "../HttpResponseEditor";
 import { ResolvedRequestSection } from "./ResolvedRequestSection";
 import { TemplateActionDetachSection } from "./TemplateActionDetach";
 import { TemplateBindings, TemplateListSection } from "./TemplateBindings";
+import { TemplateCacheSection } from "./TemplateCacheSection";
 import { TemplateParameterOverrides } from "./TemplateParameterOverrides";
 import {
+  CACHE_KEY,
   CONFIG_KEY,
   DEFINITION_KEY,
   PARAMETERS_KEY,
@@ -54,7 +56,9 @@ export function TemplateActionDefinition({
     template.request.body?.type,
     template.response.failure_when,
   );
+  const templateCache = template.response.cache;
   const isDetachable = action !== undefined && !readOnly;
+  // the cache section shows its errors, and a template without one has no section to show them
   const placedErrorKeys = [
     "name",
     TEMPLATE_KEY,
@@ -62,6 +66,7 @@ export function TemplateActionDefinition({
     `${DEFINITION_KEY}.secrets`,
     `${DEFINITION_KEY}.env`,
     PARAMETERS_KEY,
+    ...(templateCache !== undefined ? [CACHE_KEY] : []),
   ];
 
   return (
@@ -97,6 +102,9 @@ export function TemplateActionDefinition({
         >
           <FailureConditionSummary conditions={failureWhen} />
         </FormSection>
+      )}
+      {templateCache !== undefined && (
+        <TemplateCacheSection templateCache={templateCache} action={action} />
       )}
       {isDetachable && (
         <TemplateActionDetachSection

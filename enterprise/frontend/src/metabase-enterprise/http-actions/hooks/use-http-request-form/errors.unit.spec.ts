@@ -1,6 +1,9 @@
-import type { HttpActionDefinition } from "metabase-types/api";
+import type {
+  HttpActionDefinition,
+  HttpRequestMethod,
+} from "metabase-types/api";
 
-import { getRequestClientErrors } from "./errors";
+import { getCacheRefusal, getRequestClientErrors } from "./errors";
 import type { HttpRequestFormValues } from "./types";
 import { toFormValues } from "./values";
 
@@ -146,16 +149,48 @@ describe("getRequestClientErrors", () => {
       },
     ],
     [
-      "nothing the server checks: a hidden parameter without a default, an enum without values",
+      "nothing the server checks: a hidden parameter without a default, an enum without values, a cache too long",
       ({ http_action }) => {
         http_action.parameters = [
           { slug: "deal_id", type: "integer", hidden: true },
           { slug: "tier", type: "enum", values: [] },
         ];
+        http_action.response.cache = { ttl_seconds: 3601 };
       },
       {},
     ],
   ])("refuses %s", (_title, edit, errors) => {
     expect(getRequestClientErrors(edited(edit))).toEqual(errors);
   });
+});
+
+describe("getCacheRefusal", () => {
+  function getRefusal(method: HttpRequestMethod, url = "https://crm.acme.com") {
+    return getCacheRefusal({ ...VALUES.http_action.request, method, url });
+  }
+
+  it("refuses a cache while the request uses {{request.id}}, even escaped elsewhere", () => {
+    expect(getRefusal("GET", "https://x.test?key={{request.id}}")).toBe(
+      "A request that sends {{request.id}}, an idempotency key, can't cache its result.",
+    );
+    expect(getRefusal("GET", "https://x.test?key=\\{{request.id}}")).toBe(
+      undefined,
+    );
+  });
+
+  it.each(["PUT", "PATCH", "DELETE"] as const)(
+    "refuses a cache for a %s",
+    (method) => {
+      expect(getRefusal(method)).toBe(
+        `A ${method} request writes, so it can't cache its result.`,
+      );
+    },
+  );
+
+  it.each(["GET", "POST"] as const)(
+    "leaves the cache of a %s to the server, which tells a GraphQL mutation",
+    (method) => {
+      expect(getRefusal(method)).toBeUndefined();
+    },
+  );
 });

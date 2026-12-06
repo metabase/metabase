@@ -23,19 +23,47 @@ const LOOKUP_DEAL: HttpActionDefinition = {
 
 type SetupOpts = {
   definition?: HttpActionDefinition;
+  cacheTtlSeconds?: number;
   testRun?: ActionTestResult;
   errors?: FormErrors;
 };
 
 function setup({
   definition = LOOKUP_DEAL,
+  cacheTtlSeconds,
   testRun,
   errors = {},
 }: SetupOpts = {}) {
+  const cache =
+    cacheTtlSeconds !== undefined
+      ? { ttl_seconds: cacheTtlSeconds }
+      : undefined;
   renderFormFields(
     <HttpResponseEditor testRun={testRun} isTestRunStale={false} />,
-    { initialValues: toFormValues("lookupDeal", definition), errors },
+    {
+      initialValues: toFormValues("lookupDeal", {
+        ...definition,
+        response: { ...definition.response, cache },
+      }),
+      errors,
+    },
   );
+}
+
+function getCacheRegion() {
+  return screen.getByRole("region", { name: "Cache" });
+}
+
+function getCacheInput() {
+  return within(getCacheRegion()).getByRole("textbox", {
+    name: "Reuse a successful result for",
+  });
+}
+
+function withRequest(
+  request: Partial<HttpActionDefinition["request"]>,
+): HttpActionDefinition {
+  return { ...LOOKUP_DEAL, request: { ...LOOKUP_DEAL.request, ...request } };
 }
 
 describe("HttpResponseEditor success statuses", () => {
@@ -51,6 +79,144 @@ describe("HttpResponseEditor success statuses", () => {
         screen.getByRole("region", { name: "Success statuses" }),
       ).getByText("should be at most 599"),
     ).toBeInTheDocument();
+  });
+});
+
+describe("HttpResponseEditor cache", () => {
+  it("is off by default", () => {
+    setup();
+
+    expect(getCacheInput()).toHaveValue("");
+    expect(getCacheInput()).toHaveAttribute("placeholder", "Off");
+    expect(getCacheInput()).toBeEnabled();
+  });
+
+  it("shows the seconds an action caches for", () => {
+    setup({ cacheTtlSeconds: 300 });
+
+    expect(getCacheInput()).toHaveValue("300");
+  });
+
+  it("says that a shared result tells a viewer someone read the same parameters, and how to keep results per user", () => {
+    setup();
+
+    expect(getCacheRegion()).toHaveTextContent(
+      "a shared result tells a viewer that someone read the same parameters within that time",
+    );
+    expect(getCacheRegion()).toHaveTextContent(
+      "send the user's identity or use {{user.id}}",
+    );
+  });
+
+  it("disables the cache while the request can't have one, with the reason", () => {
+    setup({ definition: withRequest({ method: "PUT" }) });
+
+    expect(getCacheInput()).toBeDisabled();
+    expect(
+      within(getCacheRegion()).getByText(
+        "A PUT request writes, so it can't cache its result.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("leaves the cache of a GraphQL mutation enabled, and shows the server's error at http_action.response.cache", () => {
+    const message =
+      "A GraphQL mutation or subscription writes, so it can't cache its result.";
+    setup({
+      definition: withRequest({
+        method: "POST",
+        body: { type: "graphql", query: "mutation { issueCreate { id } }" },
+      }),
+      errors: { "http_action.response.cache": message },
+    });
+
+    expect(getCacheInput()).toBeEnabled();
+    expect(within(getCacheRegion()).getByText(message)).toBeInTheDocument();
+  });
+
+  it("keeps a cache that the request can't have editable, so it can be cleared", () => {
+    setup({ definition: withRequest({ method: "PUT" }), cacheTtlSeconds: 60 });
+
+    expect(getCacheInput()).toBeEnabled();
+  });
+
+  it("warns when the method is POST and the body isn't graphql", () => {
+    setup({
+      definition: withRequest({
+        method: "POST",
+        body: { type: "json", content: { id: "{{params.deal_id}}" } },
+      }),
+      cacheTtlSeconds: 60,
+    });
+
+    expect(getCacheInput()).toBeEnabled();
+    expect(
+      within(getCacheRegion()).getByText(
+        "Only cache a request that reads, such as a GraphQL query.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    withRequest({
+      method: "POST",
+      body: { type: "graphql", query: "{ mutationLog { id } }" },
+    }),
+    LOOKUP_DEAL,
+  ])("shows no warning for a GraphQL query or a GET", (definition) => {
+    setup({ definition, cacheTtlSeconds: 60 });
+
+    expect(
+      screen.queryByText(
+        "Only cache a request that reads, such as a GraphQL query.",
+      ),
+    ).not.toBeInTheDocument();
+    expect(getCacheInput()).toBeEnabled();
+  });
+
+  it.each([
+    ["no-store", "no-store"],
+    ["private, max-age=0", "private"],
+    ["public, max-age=30", "max-age=30"],
+  ])(
+    "notes an upstream %j after a test, which the setting overrides",
+    (cacheControl, directive) => {
+      setup({
+        cacheTtlSeconds: 60,
+        testRun: createMockActionTestResult({
+          response: {
+            status: 200,
+            headers: { "Cache-Control": cacheControl },
+            body: "{}",
+            truncated: false,
+          },
+        }),
+      });
+
+      expect(
+        within(getCacheRegion()).getByText(
+          `The last test response says Cache-Control: ${directive}. The setting here overrides it.`,
+        ),
+      ).toBeInTheDocument();
+    },
+  );
+
+  it("notes no upstream max-age that's at least the seconds set", () => {
+    setup({
+      cacheTtlSeconds: 60,
+      testRun: createMockActionTestResult({
+        response: {
+          status: 200,
+          headers: { "cache-control": "max-age=60" },
+          body: "{}",
+          truncated: false,
+        },
+      }),
+    });
+
+    expect(
+      within(getCacheRegion()).queryByText(/The last test response says/),
+    ).not.toBeInTheDocument();
   });
 });
 

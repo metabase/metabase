@@ -10,10 +10,26 @@ type AffectedItem = {
   name: string;
 };
 
+type AffectedItems = { label: string; items: AffectedItem[] };
+
+/** What a change affects: `label`, then the names of `items`. */
+export function AffectedItemList({ label, items }: AffectedItems) {
+  return (
+    <Stack gap="sm">
+      <Text>{label}</Text>
+      <List>
+        {items.map((item) => (
+          <List.Item key={item.id}>{item.name}</List.Item>
+        ))}
+      </List>
+    </Stack>
+  );
+}
+
 type ChangeConfirmModalProps = {
   title: string;
   /** What the change affects, listed under `label` when there is any. */
-  affected?: { label: string; items: AffectedItem[] };
+  affected?: AffectedItems;
   /** What else the confirmation says, under the affected items. */
   content?: ReactNode;
   message: string;
@@ -65,15 +81,8 @@ export function ChangeConfirmModal({
       content={
         hasBody ? (
           <Stack gap="sm">
-            {affectedItems.length > 0 && (
-              <>
-                <Text>{affected?.label}</Text>
-                <List>
-                  {affectedItems.map((item) => (
-                    <List.Item key={item.id}>{item.name}</List.Item>
-                  ))}
-                </List>
-              </>
+            {affected !== undefined && affectedItems.length > 0 && (
+              <AffectedItemList {...affected} />
             )}
             {content}
           </Stack>

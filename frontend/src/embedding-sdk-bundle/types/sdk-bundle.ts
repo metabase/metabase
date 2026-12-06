@@ -30,6 +30,15 @@ import type {
   QueryDatasetResult,
 } from "embedding-sdk-bundle/lib/query-dataset";
 import type {
+  HttpActionPagesSnapshot,
+  HttpActionPagesTarget,
+  HttpActionReadSnapshot,
+  HttpActionReadTarget,
+  QueryHttpActionPagesParams,
+  QueryHttpActionParams,
+  QueryHttpActionResult,
+} from "embedding-sdk-bundle/lib/query-http-action";
+import type {
   QueryQuestionParams,
   QueryQuestionResult,
 } from "embedding-sdk-bundle/lib/query-question";
@@ -107,6 +116,12 @@ type ReduxStoreUtilityFunctionExports = {
   executeAction: ReduxStoreUtilityFunction<
     (params: ExecuteActionParams) => Promise<ExecuteActionResult>
   >;
+  queryHttpAction: ReduxStoreUtilityFunction<
+    (params: QueryHttpActionParams) => QueryHttpActionResult
+  >;
+  queryHttpActionPages: ReduxStoreUtilityFunction<
+    (params: QueryHttpActionPagesParams) => QueryHttpActionResult
+  >;
 };
 
 type ReduxStoreSelectorsExports = {
@@ -114,6 +129,12 @@ type ReduxStoreSelectorsExports = {
   getAvailableFonts: ReduxStoreSelector<string[]>;
   getLoginStatus: ReduxStoreSelector<LoginStatus>;
   getUser: ReduxStoreSelector<MetabaseUser | null>;
+  getHttpActionReadSelector: (
+    target: HttpActionReadTarget,
+  ) => ReduxStoreSelector<HttpActionReadSnapshot>;
+  getHttpActionPagesSelector: (
+    target: HttpActionPagesTarget,
+  ) => ReduxStoreSelector<HttpActionPagesSnapshot>;
 };
 
 type InternalHooksExports = {

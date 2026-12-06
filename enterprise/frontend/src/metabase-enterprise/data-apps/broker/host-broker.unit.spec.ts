@@ -106,13 +106,17 @@ describe("handleBrokerRequest", () => {
     expect(fetchMock.callHistory.called()).toBe(false);
   });
 
-  it("proxies an API request and strips the anti-CSRF token from the response", async () => {
+  it("proxies an API request with its headers, but strips the anti-CSRF token from the response", async () => {
     fetchMock.post("path:/api/dataset", {
       status: 200,
       body: { rows: [] },
       headers: {
         "content-type": "application/json",
         "X-Metabase-Anti-CSRF-Token": "super-secret",
+        "X-Metabase-Result-Age": "20",
+        "X-Metabase-Result-TTL": "120",
+        "Cache-Status": "metabase-http-action; hit; ttl=100",
+        "Retry-After": "540",
       },
     });
 
@@ -124,6 +128,12 @@ describe("handleBrokerRequest", () => {
 
     expect(res.status).toBe(200);
     expect(res.headers["content-type"]).toContain("application/json");
+    expect(res.headers).toMatchObject({
+      "x-metabase-result-age": "20",
+      "x-metabase-result-ttl": "120",
+      "cache-status": "metabase-http-action; hit; ttl=100",
+      "retry-after": "540",
+    });
     expect(res.headers["x-metabase-anti-csrf-token"]).toBeUndefined();
   });
 

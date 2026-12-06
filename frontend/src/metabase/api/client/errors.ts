@@ -63,6 +63,10 @@ export function getErrorStatus(error: unknown): number | undefined {
   return undefined;
 }
 
+/** A header's whole seconds, or `null`: Metabase sends seconds, never an HTTP date. */
+export const parseSeconds = (value: unknown): number | null =>
+  typeof value === "string" && /^\d+$/.test(value) ? Number(value) : null;
+
 export function isRetriableError(error: unknown): boolean {
   return getErrorStatus(error) === 503;
 }

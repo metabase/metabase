@@ -1,5 +1,6 @@
 import type {
   HttpActionBody,
+  HttpActionCache,
   HttpActionDefinition,
   HttpActionParameter,
   HttpActionRequestTemplate,
@@ -58,11 +59,13 @@ export type RequestValues = Omit<
 
 export type ResponseValues = Omit<
   HttpActionResponse,
-  "failure_when" | "result"
+  "failure_when" | "result" | "cache"
 > & {
   /** Undefined while the action has none of its own, so a GraphQL body's default applies. */
   failure_when?: FailureRow[];
   result: ResultRow[];
+  /** Empty once its seconds are cleared. */
+  cache?: Partial<HttpActionCache>;
 };
 
 /**

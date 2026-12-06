@@ -22,6 +22,7 @@ import {
 import {
   TemplateActionDefinition,
   type TemplateActionFormValues,
+  isActionCaching,
   narrowParameter,
   useTemplateActionForm,
 } from "../../components/TemplateActionDefinition";
@@ -85,6 +86,7 @@ function HttpProviderActionForm({
     [testBlocker, draft, actionId],
   );
   const definition = values.http_action_provider;
+  const templateCache = found?.template.response.cache;
 
   if (action === undefined && hasProviders && found === undefined) {
     return (
@@ -111,6 +113,9 @@ function HttpProviderActionForm({
       tabSegment={tabSegment}
       newTemplateRef={action === undefined ? templateRef : undefined}
       form={form}
+      isTurningCacheOff={
+        isActionCaching(found?.template, action) && definition.cache === false
+      }
       banners={
         action?.status?.status === "broken" && (
           <HttpProviderActionBrokenBanner
@@ -158,6 +163,9 @@ function HttpProviderActionForm({
                   found?.template.response.failure_when,
                 )}
                 blocker={testBlocker}
+                isCaching={
+                  templateCache !== undefined && definition.cache !== false
+                }
                 state={testState}
                 onStateChange={setTestState}
               />

@@ -2,21 +2,25 @@
   "`/api/ee/http-action/` endpoints, and the data apps feature's side of `POST /api/action/:id/execute` for an HTTP
   action."
   (:require
+   [metabase-enterprise.http-actions.cache :as http-actions.cache]
    [metabase-enterprise.http-actions.execute :as execute]
    [metabase-enterprise.http-actions.limits :as limits]
    [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.resolve :as resolve]
    [metabase-enterprise.http-actions.schema :as http-actions.schema]
    [metabase.actions.core :as actions]
+   [metabase.actions.models :as actions.models]
    [metabase.actions.schema :as actions.schema]
    [metabase.analytics.core :as analytics]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.data-apps.core :as data-apps]
+   [metabase.eid-translation.core :as eid-translation]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util.api-error :as api-error]
-   [metabase.util.i18n :refer [tru]])
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.malli.schema :as ms])
   (:import
    (clojure.lang ExceptionInfo)))
 
@@ -49,21 +53,24 @@
      :body    (merge {:message (ex-message e)} (api-error/response-data data))}))
 
 (defenterprise execute-http-action!
-  "Run the HTTP `action`, which `request` names by `action-id` (its id or entity id), with `parameters` under the grant
-  a data app's `request` gives, in place of the read check, which only admins pass. The grant is checked before the
-  archived 404. A call over [[limits/check-call!]] gets a 429 with a `Retry-After` header."
+  "Run the HTTP `action`, which `request` names by `action-id` (its id or entity id), with `parameters` and the body's
+  `fresh` and `read` under the grant a data app's `request` gives, in place of the read check, which only admins pass.
+  The grant is checked before the archived 404. An error with `:retry-after` gets a `Retry-After` header."
   :feature :data-apps
-  [request action action-id parameters]
+  [request action action-id parameters {:keys [fresh read]}]
   (let [grant             (data-apps/http-action-grant request action action-id)
-        _                (api/check-404 (not (:archived action)))
+        _                 (api/check-404 (not (:archived action)))
         client-request-id (get-in request [:headers "x-metabase-request-id"])]
     (try
       (limits/check-call!)
       (track-http-action-executed! action (:http-grant grant))
       ;; a Ring response, as the result's fields come from the upstream: returned as they are, `status`, `body` and
       ;; `headers` fields would make the response
-      {:status 200
-       :body   (actions/execute-action! action parameters (assoc grant :client-request-id client-request-id))}
+      (let [result (actions/execute-action! action parameters (assoc grant
+                                                                     :client-request-id client-request-id
+                                                                     :fresh?            fresh
+                                                                     :read?             read))]
+        {:status 200 :body result :headers (::http-actions.cache/headers (meta result))})
       (catch ExceptionInfo e
         (if (:retry-after (ex-data e))
           (retry-after-response e)
@@ -111,6 +118,17 @@
                         [:action ::http-actions.schema/http-action.draft]]]
   (api/check-superuser)
   (resolve/resolve-draft action))
+
+(api.macros/defendpoint :post "/:id/cache/invalidate" :- [:map {:closed true}
+                                                          [:cache_invalidated_at ms/TemporalInstant]]
+  "Clear the result cache of the HTTP action with `id`, its id or entity id, on every node, and answer the time before
+  which no stored result is served. Superusers only, also where remote sync keeps HTTP actions read-only, as the time
+  is runtime state that no export holds."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id [:or ::actions.schema/id ms/NanoIdString]]]]
+  (api/check-superuser)
+  {:cache_invalidated_at (api/check-404 (actions.models/invalidate-http-action-cache!
+                                         (eid-translation/->id-or-404 :action id)))})
 
 (def routes
   "`/api/ee/http-action` routes."

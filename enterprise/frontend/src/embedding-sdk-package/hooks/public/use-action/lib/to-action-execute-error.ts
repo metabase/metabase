@@ -1,5 +1,9 @@
-// eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- reuse the shared abort/status error helpers rather than re-implementing them
-import { getErrorStatus, isAbortError } from "metabase/api/client/errors";
+import {
+  getErrorStatus,
+  isAbortError,
+  parseSeconds,
+  // eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- reuse the shared abort/status/seconds helpers rather than re-implementing them
+} from "metabase/api/client/errors";
 // eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- reuse the shared object guard to read the kebab-case keys of an error body
 import { isObject } from "metabase-types/guards";
 
@@ -52,6 +56,7 @@ export const toActionExecuteError = (error: unknown): ActionExecuteError => {
         : undefined;
     const errorCode = isObject(data) ? data["error-code"] : undefined;
     const upstreamStatus = isObject(data) ? data["upstream-status"] : undefined;
+    const retryAfter = getRetryAfterSeconds(error);
 
     return {
       status,
@@ -62,6 +67,7 @@ export const toActionExecuteError = (error: unknown): ActionExecuteError => {
         ...(typeof upstreamStatus === "number" ? { upstreamStatus } : {}),
       },
       isCancelled: isAbort || Boolean(isCancelled),
+      ...(retryAfter !== null ? { retryAfter } : {}),
     };
   }
 
@@ -70,3 +76,10 @@ export const toActionExecuteError = (error: unknown): ActionExecuteError => {
     isCancelled: isAbort,
   };
 };
+
+/** The seconds of the response's `Retry-After`, which the client keeps with the error of a raw request. */
+function getRetryAfterSeconds(error: unknown): number | null {
+  const headers = isObject(error) ? error.headers : undefined;
+
+  return parseSeconds(isObject(headers) ? headers["retry-after"] : undefined);
+}

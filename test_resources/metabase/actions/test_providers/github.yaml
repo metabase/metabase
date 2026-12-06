@@ -86,3 +86,16 @@ templates:
         number: integer
         state: { type: enum, values: [open, closed] }
         url: { path: html_url, type: string }
+
+  - id: get_issue
+    name: Get an issue
+    description: Read an issue, its result kept for 300 seconds
+    parameters:
+      - { slug: issue_number, type: integer, required: true, min: 1 }
+    request:
+      method: GET
+      url: "{{env.github_api_url}}/repos/metabase/metabase/issues/{{params.issue_number}}"
+      headers: { Authorization: "Bearer {{secrets.github_token}}" }
+    response:
+      result: { title: string }
+      cache: { ttl_seconds: 300 }

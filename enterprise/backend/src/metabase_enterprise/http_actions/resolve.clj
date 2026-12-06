@@ -30,8 +30,8 @@
 
 (defn- resolve-template
   "The template action `definition` with `provider` and its `template` as `{:definition :env-defaults}`: an
-  `http_action` definition (the config filled in, the slots renamed, the parameters narrowed), and the default of each
-  env slot its request reads, by the name it reads."
+  `http_action` definition (the config filled in, the slots renamed, the parameters narrowed, the cache lowered or
+  off), and the default of each env slot its request reads, by the name it reads."
   [definition {secret-slots :secrets env-slots :env} template]
   (let [overrides (update-keys (:parameters definition) u/qualified-name)
         config    (merge (into {}
@@ -51,7 +51,10 @@
                     :secrets    (vec (sort (:secrets names)))
                     :env        (vec (sort (:env names)))
                     :request    request
-                    :response   (:response template)}
+                    :response   (case (:cache definition)
+                                  nil   (:response template)
+                                  false (dissoc (:response template) :cache)
+                                  (assoc (:response template) :cache (:cache definition)))}
      :env-defaults (into {}
                          (keep (fn [{:keys [slot default]}]
                                  (let [env-name (env-names slot)]

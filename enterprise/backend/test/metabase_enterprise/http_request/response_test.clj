@@ -3,9 +3,12 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.http-request.response :as response]
-   [metabase-enterprise.http-request.test-util :refer [response]])
+   [metabase-enterprise.http-request.test-util :refer [response]]
+   [metabase.util :as u]
+   [ring.util.time :as ring.time])
   (:import
-   (clojure.lang ExceptionInfo)))
+   (clojure.lang ExceptionInfo)
+   (java.util Date)))
 
 (set! *warn-on-reflection* true)
 
@@ -138,6 +141,40 @@
     (doseq [body [{:ok true} {} {:ok "false"} {:ok nil}]]
       (testing (pr-str body)
         (is (= {:result {}} (outcome {:failure_when [{:path "ok" :equals false}]} (response 200 body) [])))))))
+
+(defn- http-date
+  "The HTTP date `seconds` from now."
+  [seconds]
+  (ring.time/format-date (Date. (long (u/wallclock-ms-in (* 1000 seconds))))))
+
+(deftest ^:parallel retry-after-test
+  (let [retry-after #(:retry-after (outcome {} (response %1 {} :headers {"Retry-After" %2}) []))]
+    (testing "an upstream 429 says to slow down, with the seconds to wait"
+      (is (= {:status-code 429 :error-code "too-many-requests" :upstream-status 429 :retry-after 120
+              :message "slow down"}
+             (outcome {:error_message "error"} (response 429 {:error "slow down"} :headers {"retry-after" "120"}) []))))
+    (testing "delta-seconds or an HTTP date, from 1 to 300 s, so the answer never says to retry at once"
+      (is (= 1 (retry-after 429 "0")))
+      (is (= 300 (retry-after 429 "86400")))
+      (is (= 300 (retry-after 429 "99999999999999999999999")))
+      (is (<= 119 (retry-after 429 (http-date 120)) 120))
+      (is (= 300 (retry-after 429 (http-date 86400))))
+      (is (= 1 (retry-after 429 (http-date -60))))
+      (is (= 1 (retry-after 503 "0"))))
+    (testing "a 429 without a valid header waits 30 s"
+      (is (= 30 (:retry-after (outcome {} (response 429 {}) []))))
+      (is (= 30 (retry-after 429 "soon")))
+      (is (= 30 (retry-after 429 "-5"))))
+    (testing "a 503 keeps its 502 and carries the header's seconds, but only when it sends a valid one"
+      (is (= {:status-code 502 :error-code "upstream-unavailable" :upstream-status 503 :retry-after 2
+              :message "The request failed with status 503"}
+             (outcome {} (response 503 "" :headers {"Retry-After" "2"}) [])))
+      (is (= 300 (retry-after 503 (http-date 86400))))
+      (is (not (contains? (outcome {} (response 503 "") []) :retry-after)))
+      (is (not (contains? (outcome {} (response 503 "" :headers {"Retry-After" "soon"}) []) :retry-after))))
+    (testing "no other status carries it"
+      (is (not (contains? (outcome {} (response 500 "" :headers {"Retry-After" "2"}) []) :retry-after)))
+      (is (not (contains? (outcome {} (response 400 "" :headers {"Retry-After" "2"}) []) :retry-after))))))
 
 (deftest ^:parallel message-capped-and-masked-test
   (let [m (:message (outcome {:error_message "message"}

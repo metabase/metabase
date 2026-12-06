@@ -7,6 +7,7 @@ import { FormProvider } from "metabase/forms";
 import { Alert, Icon } from "metabase/ui";
 import type { DataApp, HttpRequestAction } from "metabase-types/api";
 
+import { HttpActionCacheClearButton } from "../../components/HttpActionCache";
 import { ErrorList } from "../../components/HttpActionForm";
 import {
   HttpActionTestPanel,
@@ -74,6 +75,8 @@ function HttpRequestActionForm({
     draft?.type === "http_action" ? draft.http_action : undefined;
   const parameterItems = useMemo(() => getParameterItems(values), [values]);
   const { lastRun } = testState;
+  const isSavedActionCaching =
+    action?.http_action.response?.cache !== undefined;
   const unplacedErrorMessages = getUnplacedErrorMessages(errors);
 
   return (
@@ -83,6 +86,10 @@ function HttpRequestActionForm({
       tabs={TABS}
       tabSegment={tabSegment}
       form={form}
+      isTurningCacheOff={
+        isSavedActionCaching &&
+        values.http_action.response.cache?.ttl_seconds === undefined
+      }
       banners={
         unplacedErrorMessages.length > 0 && (
           <Alert color="error" icon={<Icon name="warning" />}>
@@ -102,6 +109,15 @@ function HttpRequestActionForm({
                 lastRun !== undefined &&
                 isTestRequestChanged(lastRun.target, testTarget)
               }
+              cacheActions={
+                action !== undefined &&
+                isSavedActionCaching && (
+                  <HttpActionCacheClearButton
+                    actionId={action.id}
+                    invalidatedAt={action.cache_invalidated_at}
+                  />
+                )
+              }
             />
           ))
           .with("test", () => (
@@ -113,6 +129,7 @@ function HttpRequestActionForm({
                 definition?.response?.failure_when,
               )}
               blocker={testBlocker}
+              isCaching={definition?.response?.cache !== undefined}
               state={testState}
               onStateChange={setTestState}
             />

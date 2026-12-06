@@ -8,12 +8,21 @@
    [metabase-enterprise.http-request.send :as send]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
-   [metabase.util.json :as json]))
+   [metabase.util.json :as json]
+   [ring.util.time :as ring.time])
+  (:import
+   (java.util Date)))
 
 (set! *warn-on-reflection* true)
 
 (def ^:private max-message-length 1000)
 (def ^:private max-text-body-length 500)
+
+(def ^:private max-retry-after-seconds
+  "The longest wait an upstream's `Retry-After` is taken for, and so the longest an upstream holds an action back."
+  300)
+
+(def ^:private default-429-retry-after-seconds 30)
 
 (defn- get-path
   "Walk `ks` through decoded JSON: strings into objects, integers into lists, nil when a step finds nothing."
@@ -35,8 +44,26 @@
         (json/decode s)
         (catch Exception _ ::not-json)))))
 
+(defn- header-value
+  "The value of the header `lower-name` in `headers`, whatever the case of its name there; the first one when it
+  came more than once."
+  [headers lower-name]
+  (some (fn [[k v]] (when (= lower-name (u/lower-case-en (name k))) (if (sequential? v) (first v) v))) headers))
+
 (defn- content-type [headers]
-  (some (fn [[k v]] (when (= "content-type" (u/lower-case-en (name k))) v)) headers))
+  (header-value headers "content-type"))
+
+(defn- retry-after-seconds
+  "The seconds the `Retry-After` header in `headers` says to wait (RFC 9110 §10.2.3), from 1, so that the answer never
+  says to retry at once, to [[max-retry-after-seconds]]; nil when it is missing or malformed."
+  [headers]
+  (when-let [value (some-> (header-value headers "retry-after") str/trim)]
+    (some->> (if (re-matches #"\d+" value)
+               (or (parse-long value) max-retry-after-seconds)
+               (when-let [^Date date (ring.time/parse-date value)]
+                 (long (Math/ceil (/ (- (.getTime date) (u/now-epoch-ms)) 1000.0)))))
+             (max 1)
+             (min max-retry-after-seconds))))
 
 (defn- clean-message
   "`message` without control characters or secrets, at most 1000 characters."
@@ -122,8 +149,9 @@
 (defn map-response
   "`{:result}`, the fields `response-spec` declares read from the upstream `response`, those not found left out, or an
   error with `:upstream-status` when it failed. A success status whose JSON body matches a `failure_when` condition
-  is a 400 `upstream-rejected` with the first match's `{:index :path}` as `:failure-condition`. Secrets are masked in
-  the message and the result."
+  is a 400 `upstream-rejected` with the first match's `{:index :path}` as `:failure-condition`. A 429 is a 429
+  `too-many-requests`; it and a 503 carry the seconds of their `Retry-After` as `:retry-after`, a 429 without one 30.
+  Secrets are masked in the message and the result."
   [response-spec {:keys [status truncated?] :as response} secret-values]
   (when truncated?
     (throw (send/error 502 "upstream-response-too-large"
@@ -152,9 +180,16 @@
                                                                  secret-values)
                                                   :upstream-status status))
           :else                {:result (project result body secret-values)}))
-      (let [message (clean-message (upstream-message response error-message body
-                                                     (tru "The request failed with status {0}" status))
-                                   secret-values)]
-        (throw (if (>= status 500)
-                 (send/error 502 "upstream-unavailable" message :upstream-status status)
-                 (send/error 400 "upstream-rejected" message :upstream-status status)))))))
+      (let [message     (clean-message (upstream-message response error-message body
+                                                         (tru "The request failed with status {0}" status))
+                                       secret-values)
+            retry-after (when (#{429 503} status)
+                          (retry-after-seconds (:headers response)))]
+        (throw (cond
+                 (= 429 status)  (send/error 429 "too-many-requests" message
+                                             :upstream-status status
+                                             :retry-after (or retry-after default-429-retry-after-seconds))
+                 (>= status 500) (send/error 502 "upstream-unavailable" message
+                                             (cond-> {:upstream-status status}
+                                               retry-after (assoc :retry-after retry-after)))
+                 :else           (send/error 400 "upstream-rejected" message :upstream-status status)))))))

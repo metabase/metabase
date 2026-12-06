@@ -4,6 +4,7 @@ import type {
   CreateHttpActionRequest,
   GetActionRequest,
   HttpAction,
+  InvalidateHttpActionCacheResponse,
   ListHttpActionsRequest,
   ResolveHttpActionRequest,
   ResolvedHttpAction,
@@ -97,6 +98,18 @@ export const httpActionApi = EnterpriseApi.injectEndpoints({
           idTag("action", id),
         ]),
     }),
+    // the action's cache_invalidated_at changes
+    invalidateHttpActionCache: builder.mutation<
+      InvalidateHttpActionCacheResponse,
+      { id: WritebackActionId }
+    >({
+      query: ({ id }) => ({
+        method: "POST",
+        url: `/api/ee/http-action/${id}/cache/invalidate`,
+      }),
+      invalidatesTags: (_result, error, { id }) =>
+        invalidateTags(error, [idTag("action", id)]),
+    }),
     testAction: builder.mutation<ActionTestResult, TestHttpActionRequest>({
       query: (body) => ({
         method: "POST",
@@ -130,6 +143,7 @@ export const {
   useCreateHttpActionMutation,
   useUpdateHttpActionMutation,
   useDeleteHttpActionMutation,
+  useInvalidateHttpActionCacheMutation,
   useTestActionMutation,
   useResolveHttpActionQuery,
   useListActionProvidersQuery,

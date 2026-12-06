@@ -29,6 +29,7 @@ import type {
 
 export const DEFAULT_TIMEOUT_MS = 10000;
 export const MAX_TIMEOUT_MS = 30000;
+export const MAX_CACHE_TTL_SECONDS = 3600;
 
 const NEW_REQUEST: HttpActionRequestTemplate = { method: "POST", url: "" };
 
@@ -188,7 +189,7 @@ function getStrings(content: unknown): string[] {
   return isObject(content) ? Object.values(content).flatMap(getStrings) : [];
 }
 
-/** The names the placeholders of `request` use. */
+/** The names the placeholders of `request` use, and whether one sends `{{request.id}}`, an idempotency key. */
 export function scanRequestPlaceholders(request: RequestValues) {
   return scanPlaceholders(getRequestTemplates(request));
 }
@@ -301,6 +302,7 @@ function buildResponse(
     result,
     error_message = "",
     success_status,
+    cache,
     ...rest
   }: ResponseValues,
   failureWhen: HttpActionFailureCondition[] | undefined,
@@ -312,6 +314,9 @@ function buildResponse(
     ...(errorMessage !== "" ? { error_message: errorMessage } : {}),
     // an empty list replaces a GraphQL body's default, so it's sent
     ...(failureWhen !== undefined ? { failure_when: failureWhen } : {}),
+    ...(cache?.ttl_seconds !== undefined
+      ? { cache: { ttl_seconds: cache.ttl_seconds } }
+      : {}),
   };
   return _.isEmpty(built) ? undefined : built;
 }

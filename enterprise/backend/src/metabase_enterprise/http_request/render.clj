@@ -16,7 +16,7 @@
    [ring.util.codec :as codec])
   (:import
    (clojure.lang ExceptionInfo)
-   (graphql.language OperationDefinition)
+   (graphql.language OperationDefinition OperationDefinition$Operation)
    (graphql.parser InvalidSyntaxException Parser ParserEnvironment)
    (java.net URI URISyntaxException)
    (java.nio.charset StandardCharsets)
@@ -69,6 +69,15 @@
       nil
       (catch InvalidSyntaxException e
         (tru "The query isn''t valid GraphQL: {0}" (ex-message e))))))
+
+(defn- graphql-writes?
+  "Whether the GraphQL document `query` holds a mutation or a subscription (the GraphQL spec, 2.3), wherever it comes;
+  false for one that doesn't parse, which a save refuses."
+  [query]
+  (try
+    (boolean (some #(not= OperationDefinition$Operation/QUERY %) (graphql-operations query)))
+    (catch InvalidSyntaxException _
+      false)))
 
 ;;; ----------------------------------------------- Reading templates ----------------------------------------------
 
@@ -247,22 +256,38 @@
 (defn- header-line-break-message [k]
   (tru "The value of the header {0} can''t contain a line break." (u/qualified-name k)))
 
+(defn- same-name-errors
+  "The errors of the names of `headers` that are equal ignoring case, by the path of each."
+  [headers]
+  ;; the order of one name's lines is significant (RFC 9110, section 5.3), and the result cache's key sorts names
+  ;; lower-cased, which would merge them
+  (into {}
+        (mapcat (fn [ks]
+                  (when (next ks)
+                    (let [message (tru "Header names can''t differ only in case: {0}."
+                                       (str/join ", " (sort (map u/qualified-name ks))))]
+                      (map (fn [k] [[:headers k] message]) ks)))))
+        (vals (group-by (comp u/lower-case-en u/qualified-name) (keys headers)))))
+
 (defn- header-errors
-  "The errors of `headers`, a map of header name to template, by path: a name that isn't an HTTP token (RFC 9110), and a
-  template with a CR or LF."
+  "The errors of `headers`, a map of header name to template, by path: a name that isn't an HTTP token (RFC 9110),
+  names equal ignoring case, and a template with a CR or LF."
   [headers]
   ;; every name, those whose value is missing included: the HTTP client writes names as they are, so a CR or LF in one
   ;; would add headers of its own, and `Host ` would get past the sender's drop of `Host`
-  (into {}
-        (keep (fn [[k template]]
-                (let [header-name (u/qualified-name k)]
-                  (cond
-                    (not (re-matches #"[!#$%&'*+.^_`|~0-9A-Za-z-]+" header-name))
-                    [[:headers k] (tru "The header name {0} isn''t an HTTP token." (pr-str header-name))]
+  (merge-with
+   #(str %1 " " %2)
+   (into {}
+         (keep (fn [[k template]]
+                 (let [header-name (u/qualified-name k)]
+                   (cond
+                     (not (re-matches #"[!#$%&'*+.^_`|~0-9A-Za-z-]+" header-name))
+                     [[:headers k] (tru "The header name {0} isn''t an HTTP token." (pr-str header-name))]
 
-                    (and (string? template) (re-find #"[\r\n]" template))
-                    [[:headers k] (header-line-break-message k)]))))
-        headers))
+                     (and (string? template) (re-find #"[\r\n]" template))
+                     [[:headers k] (header-line-break-message k)]))))
+         headers)
+   (same-name-errors headers)))
 
 (defn- content-entries
   "The `[path template]` of each string in `content`, the content of a body, `path` being the keys that lead to it."
@@ -401,6 +426,22 @@
       (when-not (contains? parse-errors [:url])
         (some->> (url-template-error url) (hash-map [:url])))
       parse-errors))))
+
+(mu/defn write-reason
+  "Why a result of `request-template`, whose placeholders are `names`, can't be kept, or nil: it sends an idempotency
+  key or writes, by its method or as a GraphQL mutation or subscription, and a kept result would answer a second write
+  without sending it."
+  [{:keys [method body]} :- ::http-request.schema/request-template
+   names                 :- [:maybe [:map-of :keyword [:set :string]]]]
+  (cond
+    (seq (:request names))
+    (tru "A request that sends {0}, an idempotency key, can''t cache its result." "{{request.id}}")
+
+    (#{:put :patch :delete} (method-key method))
+    (tru "A {0} request writes, so it can''t cache its result." method)
+
+    (and (= :graphql (body-type-key body)) (graphql-writes? (:query body)))
+    (tru "A GraphQL mutation or subscription writes, so it can''t cache its result.")))
 
 ;;; --------------------------------------------------- Rendering --------------------------------------------------
 

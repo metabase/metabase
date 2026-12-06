@@ -21,7 +21,8 @@
   path-parameter-names
   render-request
   request-template-errors
-  template-names]
+  template-names
+  write-reason]
  [metabase-enterprise.http-request.response
   effective-response]
  [metabase-enterprise.http-request.send
@@ -34,10 +35,11 @@
 (def ^:private default-timeout-ms 10000)
 
 (defn prepare
-  "`request-template` readied for a call from `ctx`: rendered, its identity signed when it has `:sign_identity`, and
-  each secret's origin checked, as `{:rendered :identity :claims :secrets :timeout-ms}`. `opts` holds the `:secrets`
-  it names and what [[sign-identity]] signs; its `:trace`, a volatile or nil, gets `:rendered`, `:mask-values` and
-  `:identity` as they are made, so a test run shows a request that signing or an origin refused."
+  "`request-template` readied for a call from `ctx` before anything is sent or a stored result answers it: rendered,
+  its identity signed when it has `:sign_identity`, and each secret's origin checked, as `{:rendered :identity :claims
+  :secrets :timeout-ms}`. `opts` holds the `:secrets` it names and what [[sign-identity]] signs; its `:trace`, a
+  volatile or nil, gets `:rendered`, `:mask-values` and `:identity` as they are made, so a test run shows a request that
+  signing or an origin refused."
   [request-template ctx {:keys [secrets trace] :as opts}]
   (let [rendered (render-request request-template ctx)
         _        (when trace (vswap! trace assoc :rendered rendered :mask-values (map :value (vals secrets))))

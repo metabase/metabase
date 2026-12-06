@@ -78,7 +78,7 @@
   "The problems of `definition`, an `http_action` definition that its schema accepts, `path` leading to `definition`.
   `config` holds the slugs of the config entries of a template checked as an `http_action`, which its `{{config.*}}`
   placeholders must name; nil for an `http_action`, which has none."
-  [path {:keys [parameters secrets env request]} config]
+  [path {:keys [parameters secrets env request response]} config]
   (let [at            #(into path %&)
         ;; nil when a template doesn't parse, which `request-template-errors` reports
         names         (http-request/template-names request)
@@ -100,7 +100,9 @@
        (when (seq (:config names))
          [[(at :request) (tru "Only a template uses {0} placeholders." "{{config.*}}")]]))
      (when both-in-query
-       [[(at :request :query) (tru "The URL''s query string already has {0}." (str/join ", " (sort both-in-query)))]]))))
+       [[(at :request :query) (tru "The URL''s query string already has {0}." (str/join ", " (sort both-in-query)))]])
+     (when-let [message (and (:cache response) (http-request/write-reason request names))]
+       [[(at :response :cache) message]]))))
 
 (defn own-problems
   "The problems of `definition` as the definition of an `http_action`, `path` leading to it."
@@ -194,17 +196,31 @@
           :when (not (contains? slot-names slot))]
       [[:http_action_provider k slot] (message slot)])))
 
+(defn- cache-problems
+  "The problem of `cache`, a template action's narrowing of `template-cache`: a TTL on a template that keeps no result,
+  or one above the template's."
+  [template-cache cache]
+  (when-let [message (when (map? cache)
+                       (cond
+                         (nil? template-cache)
+                         (tru "The template doesn''t cache its result, so an action that uses it can''t.")
+
+                         (> (:ttl_seconds cache) (:ttl_seconds template-cache))
+                         (tru "ttl_seconds can only lower the template''s {0}." (str (:ttl_seconds template-cache)))))]
+    [[[:http_action_provider :cache] message]]))
+
 (defn template-problems
   "The problems of `definition`, a template action's, against `provider` and its `template`: how it narrows the
-  template's parameters, its config values and its slot bindings."
-  [{:keys [parameters config secrets env]} provider template]
+  template's parameters, its config values, its slot bindings and its cache."
+  [{:keys [parameters config secrets env cache]} provider template]
   (concat
    (override-problems (:parameters template) (update-keys parameters u/qualified-name))
    (config-problems (:config template) (update-keys config u/qualified-name))
    (binding-problems :secrets (:secrets provider) (update-keys secrets u/qualified-name)
                      #(tru "The provider has no secret slot {0}." %))
    (binding-problems :env (:env provider) (update-keys env u/qualified-name)
-                     #(tru "The provider has no variable slot {0}." %))))
+                     #(tru "The provider has no variable slot {0}." %))
+   (cache-problems (get-in template [:response :cache]) cache)))
 
 (defn provider-errors
   "The errors of `provider`, a provider of templates, by the key of their path, or nil: what its schema refuses, a
@@ -223,12 +239,13 @@
              [[[:env] (tru "Each variable slot needs its own name: {0}." twice)]])
            (when-let [twice (repeated (map :id templates))]
              [[[:templates] (tru "Each template needs its own id: {0}." twice)]])
-           (mapcat (fn [i {:keys [parameters request config]}]
+           (mapcat (fn [i {:keys [parameters request response config]}]
                      (http-action-problems [:templates i]
                                            {:parameters parameters
                                             :secrets    secret-slots
                                             :env        env-slots
-                                            :request    request}
+                                            :request    request
+                                            :response   response}
                                            (mapv :slug config)))
                    (range)
                    templates)))))))

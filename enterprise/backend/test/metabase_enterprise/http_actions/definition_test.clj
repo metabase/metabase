@@ -122,6 +122,34 @@
         (testing (pr-str k)
           (is (contains? (errors-of! action) k)))))))
 
+(deftest cache-save-rules-test
+  (let [read-discount (update-in (request-discount) [:http_action :request :headers] dissoc :X-Idempotency-Key)
+        with-cache    (fn [action cache] (assoc-in action [:http_action :response :cache] cache))
+        request       #(update-in read-discount [:http_action :request] %)
+        graphql       #(assoc-in (graphql-action {}) [:http_action :request :body :query] %)
+        ttl           {:ttl_seconds 300}]
+    (testing "a cache of 1 to 3600 seconds is saved, for a GET, a POST with a JSON body, or a GraphQL query that reads"
+      (doseq [[action cache] [[read-discount {:ttl_seconds 1}]
+                              [read-discount ttl]
+                              [read-discount {:ttl_seconds 3600}]
+                              [(request #(-> % (assoc :method "GET") (dissoc :body))) ttl]
+                              [(graphql "query Q { issue(note: \"mutation\") { id } }") ttl]]]
+        (is (nil? (http-actions.resolve/validate! (with-cache action cache) false)))))
+    (testing "any other cache is refused under its key"
+      (doseq [cache [{:ttl_seconds 0} {:ttl_seconds 3601} {:ttl_seconds "300"} {:ttl_seconds 300 :scope "user"}
+                     {} false]]
+        (testing (pr-str cache)
+          (is (refuses! "http_action.response.cache" (with-cache read-discount cache))))))
+    (testing "a request that saves without a cache, but sends an idempotency key or writes, is refused one"
+      (doseq [[desc action message]
+              [["{{request.id}}" (request-discount) #".*\{\{request\.id\}\}.*"]
+               ["PUT" (request #(assoc % :method "PUT")) #".*\bPUT\b.*"]
+               ["a GraphQL mutation" (graphql "mutation M { a }")
+                "A GraphQL mutation or subscription writes, so it can't cache its result."]]]
+        (testing desc
+          (is (nil? (http-actions.resolve/validate! action false)))
+          (is (=? {:http_action.response.cache message} (errors-of! (with-cache action ttl)))))))))
+
 (deftest narrowing-test
   (testing "overrides that narrow are accepted, and name and require the action's parameters"
     (doseq [[template-ref definition parameters]
@@ -208,6 +236,33 @@
     (testing "while it can still be named, as any parameter can"
       (is (nil? (http-actions.resolve/validate!
                  (template-action "stamped/add_entry" {:parameters {:source {:name "Source"}}}) false))))))
+
+(deftest template-cache-narrowing-test
+  (testing "a template that writes or sends {{request.id}} can't cache its result"
+    (doseq [[path value message] [[[:method] "PUT" #".*\bPUT\b.*"]
+                                  [[:headers :X-Idempotency-Key] "{{request.id}}" #".*\{\{request\.id\}\}.*"]]]
+      (is (=? {(keyword "templates[3].response.cache") message}
+              (http-actions.definition/provider-errors
+               (assoc-in (providers/provider "github") (into [:templates 3 :request] path) value))))))
+  (let [response #(:response (http-actions.resolve/resolve-definition
+                              (update (template-action "github/get_issue" %) :type keyword)))]
+    (testing "a template action keeps its template's cache, or lowers it, or turns it off"
+      (is (= {:ttl_seconds 300} (:cache (response {})) (:cache (response {:cache {:ttl_seconds 300}}))))
+      (is (= {:ttl_seconds 60} (:cache (response {:cache {:ttl_seconds 60}}))))
+      (is (= {:result {:title "string"}} (response {:cache false}))))
+    (testing "it can't raise it"
+      (is (=? {:http_action_provider.cache #".*can only lower the template's 300.*"}
+              (errors-of! (template-action "github/get_issue" {:cache {:ttl_seconds 600}})))))
+    (testing "it can't add one to a template that doesn't cache"
+      (is (=? {:http_action_provider.cache #".*doesn't cache.*"}
+              (errors-of! (template-action "slack/post_message" {:config {:channel "C0123456789"}
+                                                                 :cache  {:ttl_seconds 60}})))))
+    (testing "turning off a cache that the template doesn't have changes nothing"
+      (is (nil? (http-actions.resolve/validate!
+                 (template-action "slack/post_message" {:config {:channel "C0123456789"} :cache false}) false))))
+    (testing "a cache is false or a TTL, and a value that is neither gets the message of each, as sentences"
+      (is (= {:http_action_provider.cache "Should be false. Invalid type."}
+             (errors-of! (template-action "github/get_issue" {:cache true})))))))
 
 (def ^:private notes
   "A provider whose template's JSON body holds escapes, in its own text and next to its config values, and whose URL has

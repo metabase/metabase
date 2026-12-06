@@ -26,6 +26,7 @@ const createMockHttpActionBase = (
   created_at: new Date().toISOString(),
   updated_at: new Date().toISOString(),
   can_write: true,
+  cache_invalidated_at: null,
 });
 
 export const createMockHttpRequestAction = ({

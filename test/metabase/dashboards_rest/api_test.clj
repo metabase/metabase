@@ -2699,6 +2699,18 @@
                 (is (partial= {:dashcards [{:action {:id action-id :can_write can-write?}}]}
                               (mt/user-http-request user :get 200 (format "dashboard/%s" dashboard-id))))))))))))
 
+(deftest dashcard-action-omits-cache-invalidated-at-test
+  (testing "A dashcard's action has no cache_invalidated_at, which only the action endpoints return"
+    (mt/test-driver :h2
+      (mt/with-actions-test-data-and-actions-enabled
+        (mt/with-actions [{:keys [action-id model-id]} {}]
+          (mt/with-temp [:model/Dashboard     {dashboard-id :id} {}
+                         :model/DashboardCard _ {:action_id action-id :card_id model-id :dashboard_id dashboard-id}]
+            (let [[action] (map :action (:dashcards (mt/user-http-request :crowberto :get 200
+                                                                          (format "dashboard/%s" dashboard-id))))]
+              (is (= action-id (:id action)))
+              (is (not (contains? action :cache_invalidated_at))))))))))
+
 (deftest add-card-parameter-mapping-permissions-test
   (testing "PUT /api/dashboard/:id"
     (testing "Should check current user's data permissions for the `parameter_mapping`"

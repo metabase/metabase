@@ -58,13 +58,20 @@ export function setupActionsEndpoints(actions: WritebackAction[]) {
 
 /**
  * The list answers one type and `archived` state per call, as the backend does. A `PUT` merges its body into the
- * stored action, which it answers with and which the list and `GET /api/action/:id` then serve; `getActions` returns
- * the stored actions.
+ * stored action and answers with it, and `POST /api/ee/http-action/:id/cache/invalidate` sets its
+ * `cache_invalidated_at` to now; the list and `GET /api/action/:id` then serve the stored actions. `getActions` returns
+ * them.
  */
 export function setupHttpActionsEndpoints(initialActions: HttpAction[]) {
   let actions = initialActions;
   const findAction = (id: WritebackActionId) =>
     actions.find((action) => action.id === id);
+  const updateAction = (id: WritebackActionId, update: object) => {
+    actions = actions.map((action) =>
+      // a PUT's body is the partial action the endpoint's typed mutation builds
+      action.id === id ? ({ ...action, ...update } as HttpAction) : action,
+    );
+  };
   fetchMock.get("path:/api/action", ({ url }) => {
     const params = new URL(url).searchParams;
     const archived = params.get("archived") === "true";
@@ -79,16 +86,19 @@ export function setupHttpActionsEndpoints(initialActions: HttpAction[]) {
     fetchMock.put(
       `path:/api/action/${id}`,
       (call) => {
-        const update = parseObjectRequestBody(call);
-        actions = actions.map((action) =>
-          action.id === id
-            ? // the body is the partial action the endpoint's typed mutation builds
-              ({ ...action, ...update } as HttpAction)
-            : action,
-        );
+        updateAction(id, parseObjectRequestBody(call));
         return findAction(id);
       },
       { name: `http-action-${id}-put` },
+    );
+    fetchMock.post(
+      `path:/api/ee/http-action/${id}/cache/invalidate`,
+      () => {
+        const update = { cache_invalidated_at: new Date().toISOString() };
+        updateAction(id, update);
+        return update;
+      },
+      { name: `http-action-${id}-cache-invalidate` },
     );
     fetchMock.delete(`path:/api/action/${id}`, 204);
   });

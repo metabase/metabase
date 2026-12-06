@@ -1,5 +1,5 @@
 import { useFormikContext } from "formik";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { t } from "ttag";
 
 import { Group, Stack, Text } from "metabase/ui";
@@ -22,6 +22,7 @@ import {
   useFormReadOnly,
 } from "../HttpActionForm";
 
+import { HttpCacheSection } from "./HttpCacheSection";
 import { HttpFailureWhenSection } from "./HttpFailureWhenSection";
 import { ResponsePathField } from "./HttpResponsePathPicker";
 import { type PickableResponse, getPickableResponse } from "./utils";
@@ -46,12 +47,15 @@ type HttpResponseEditorProps = {
   /** The last test that ran, whose response a result field's path can be picked from. */
   testRun: ActionTestResult | undefined;
   isTestRunStale: boolean;
+  /** Shown beside the Cache field: what can be done with the saved action's cache. */
+  cacheActions?: ReactNode;
 };
 
 /** The response of the `http_action` of the form it's in, whose request's GraphQL body sets defaults it doesn't. */
 export function HttpResponseEditor({
   testRun,
   isTestRunStale,
+  cacheActions,
 }: HttpResponseEditorProps) {
   const { values } = useFormikContext<HttpRequestFormValues>();
   const { request, response } = values.http_action;
@@ -116,6 +120,7 @@ export function HttpResponseEditor({
         testResponse={testResponse}
         isTestRunStale={isTestRunStale}
       />
+      <HttpCacheSection testRun={testRun} cacheActions={cacheActions} />
     </Stack>
   );
 }
