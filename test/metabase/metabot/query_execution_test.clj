@@ -33,6 +33,27 @@
       (is (=? {:returned 2 :truncated? true :rows #(= 2 (count %))}
               (query-execution/execute-page! (venues-query 3) 2 :agent))))))
 
+(deftest execute-dashcard-page-attribution-test
+  (let [info (atom nil)
+        mp   (lib-be/application-database-metadata-provider (mt/id))
+        q    (lib/query mp (lib.metadata/table mp (mt/id :venues)))]
+    (mt/with-temp [:model/Card          card      {:dataset_query q}
+                   :model/Dashboard     dashboard {}
+                   :model/DashboardCard dashcard  {:dashboard_id (:id dashboard), :card_id (:id card)}]
+      (mt/with-dynamic-fn-redefs [qp/process-query (fn [query & _]
+                                                     (reset! info (:info query))
+                                                     {:status :completed, :data {:cols [], :rows []}})]
+        (mt/with-current-user (mt/user->id :rasta)
+          (query-execution/execute-dashcard-page! {:dashboard  dashboard
+                                                   :dashcard   dashcard
+                                                   :card       card
+                                                   :parameters []}
+                                                  1 :metabot nil)))
+      (is (=? {:card-id      (:id card)
+               :dashboard-id (:id dashboard)
+               :context      :metabot}
+              @info)))))
+
 (deftest execute-page-failure-is-an-agent-error-test
   (mt/with-current-user (mt/user->id :rasta)
     (let [captured (atom nil)]
