@@ -1,0 +1,365 @@
+(ns ^:synchronized metabase-enterprise.http-actions.http-action-test
+  (:require
+   [clojure.test :refer :all]
+   [metabase-enterprise.http-actions.parameter :as http-actions.parameter]
+   [metabase-enterprise.http-actions.test-util :refer [create! file-bug-report request-discount thrown]]
+   [metabase-enterprise.http-request.core :as http-request]
+   [metabase.actions.core :as actions]
+   [metabase.actions.models :as actions.models]
+   [metabase.collections.models.collection :as collection]
+   [metabase.events.test-util :as events.tu]
+   [metabase.permissions.core :as perms]
+   [metabase.permissions.test-util :as perms.test-util]
+   [metabase.remote-sync.core :as remote-sync]
+   [metabase.test :as mt]
+   [metabase.util :as u]
+   [metabase.util.json :as json]
+   [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
+
+(use-fixtures :each (fn [thunk]
+                      (mt/with-premium-features #{:data-apps}
+                        (mt/with-model-cleanup [:model/Action]
+                          (thunk)))))
+
+(defn- named
+  "`action` with a name no other action has."
+  [action]
+  (assoc action :name (str "a" (mt/random-name))))
+
+(def ^:private as-data-app
+  "Request options that mark a request as a data app's."
+  {:request-options {:headers {"x-metabase-client" "data-app"}}})
+
+(defn- data-actions-root
+  "The data actions root Collection, for granting permissions on it."
+  []
+  (assoc collection/root-collection :namespace (name collection/data-actions-ns)))
+
+(deftest insert-and-select-test
+  (testing "an http_action round-trips, with NULL parameters, mappings and settings stored and its parameters computed"
+    (let [action (request-discount)
+          {:keys [id]} (create! action)]
+      (is (= {:parameters nil :parameter_mappings nil :visualization_settings nil :http_action_provider nil}
+             (t2/query-one {:select [:parameters :parameter_mappings :visualization_settings :http_action_provider]
+                            :from   [:action]
+                            :where  [:= :id id]})))
+      (testing "and the model reads the NULLs back as nil, not as empty values"
+        (is (= {:parameters nil :parameter_mappings nil :visualization_settings nil}
+               (select-keys (t2/select-one :model/Action :id id)
+                            [:parameters :parameter_mappings :visualization_settings]))))
+      (is (=? {:id          id
+               :name        (:name action)
+               :type        :http_action
+               :http_action (:http_action action)
+               :parameters  [{:id       "deal_id"
+                              :slug     "deal_id"
+                              :name     "Deal ID"
+                              :type     :number/=
+                              :target   [:variable [:template-tag "deal_id"]]
+                              :required true}
+                             {:id "discount_pct" :type :number/= :required true}
+                             {:id "reason" :type :string/= :required false}
+                             {:id                   "priority"
+                              :type                 :string/=
+                              :values_source_type   :static-list
+                              :values_source_config {:values ["low" "normal" "high"]}}]}
+              (actions/select-action :id id)))))
+  (testing "parameters map their types, and a hidden one is left out"
+    (is (= [{:id "flag" :slug "flag" :name "Flag" :type :boolean/= :target [:variable [:template-tag "flag"]]
+             :required false}
+            {:id "day" :slug "day" :name "Day" :type :date/single :target [:variable [:template-tag "day"]]
+             :required false}
+            {:id "at" :slug "at" :name "When" :type :date/single :target [:variable [:template-tag "at"]]
+             :required true}]
+           (http-actions.parameter/computed-parameters
+            {:parameters [{:slug "flag" :type "boolean"}
+                          {:slug "day" :type "date"}
+                          {:slug "fixed" :type "string" :hidden true :default "x"}
+                          {:slug "at" :type "datetime" :name "When" :required true}]}))))
+  (testing "a template action is stored too"
+    (let [action (named file-bug-report)
+          {:keys [id]} (create! action)]
+      (is (=? {:type                 :http_action_provider
+               :http_action          nil
+               :http_action_provider (:http_action_provider action)}
+              (actions/select-action :id id))))))
+
+(defn- error-keys!
+  "The keys of the `:errors` of the 400 that creating `action` gives."
+  [action]
+  (set (keys (:errors (create! action 400)))))
+
+(deftest validation-test
+  (let [valid (request-discount)]
+    (testing "the fixture is valid"
+      (create! valid))
+    (testing "the collection must be one an HTTP action may be in"
+      (is (contains? (error-keys! (named (assoc valid :collection_id
+                                                (t2/select-one-pk :model/Collection
+                                                                  :personal_owner_id (mt/user->id :crowberto)))))
+                     :collection_id)))
+    (testing "a duplicate name, ignoring case"
+      (is (contains? (error-keys! (update valid :name #(.toUpperCase ^String %))) :name)))
+    (testing "the write function checks the definition, so an import does too"
+      (is (=? {:status-code 400 :errors {:http_action.secrets some?}}
+              (thrown #(actions.models/create-actions! [(-> (request-discount)
+                                                            (update :type keyword)
+                                                            (assoc-in [:http_action :request :headers :X-Key]
+                                                                      "{{secrets.undeclared}}"))]
+                                                       {:writer :import})))))))
+
+(deftest update-test
+  (testing "PUT replaces the definition, checks it, and keeps an HTTP action one"
+    (let [{:keys [id]} (create! (request-discount))
+          path         (str "action/" id)
+          definition   (assoc-in (:http_action (request-discount)) [:request :method] "PUT")]
+      (is (=? {:http_action {:request {:method "PUT"}}}
+              (mt/user-http-request :crowberto :put 200 path {:http_action definition})))
+      (is (=? {:name "renamed"} (mt/user-http-request :crowberto :put 200 path {:name "renamed"})))
+      (is (=? {:errors {:http_action.secrets some?}}
+              (mt/user-http-request :crowberto :put 400 path
+                                    {:http_action (assoc-in definition [:request :headers :X-Key]
+                                                            "{{secrets.x}}")})))
+      (is (=? {:errors {:type some?}}
+              (mt/user-http-request :crowberto :put 400 path {:type "query"}))))))
+
+(deftest non-http-action-has-no-definition-test
+  (testing "a query action can't be given the definition of an HTTP action"
+    (mt/with-temp [:model/Action {:keys [id]} {:name "Plain" :type :query}]
+      (testing "through the API"
+        (is (=? {:errors {:http_action some?}}
+                (mt/user-http-request :crowberto :put 400 (str "action/" id)
+                                      {:http_action (:http_action (request-discount))}))))
+      (testing "or by an import, which updates"
+        (is (=? {:status-code 400 :errors {:http_action_provider some?}}
+                (thrown #(actions.models/update-actions!
+                          [{:id id :http_action_provider (:http_action_provider file-bug-report)}]
+                          {:writer :import})))))
+      (is (= {:http_action nil :http_action_provider nil}
+             (t2/select-one [:model/Action :http_action :http_action_provider] :id id)))))
+  (testing "or by an import that creates it"
+    (is (=? {:status-code 400 :errors {:http_action some?}}
+            (thrown #(actions.models/create-actions! [{:name        "Plain"
+                                                       :type        :query
+                                                       :http_action (:http_action (request-discount))}]
+                                                     {:writer :import}))))))
+
+(deftest archive-keeps-stored-definition-test
+  (testing "archiving and restoring an HTTP action don't check its stored definition, which a later rule may refuse"
+    (let [{:keys [id]} (create! (request-discount))
+          path         (str "action/" id)]
+      (t2/update! :action :id id {:http_action (json/encode (assoc-in (:http_action (request-discount))
+                                                                      [:request :timeout_ms] 40000))})
+      (is (=? {:archived true} (mt/user-http-request :crowberto :put 200 path {:archived true})))
+      (is (=? {:archived false} (mt/user-http-request :crowberto :put 200 path {:archived false})))
+      (is (=? {:description "Now described"}
+              (mt/user-http-request :crowberto :put 200 path {:description "Now described"})))
+      (testing "while a rename checks it"
+        (is (=? {:errors {:http_action.request.timeout_ms some?}}
+                (mt/user-http-request :crowberto :put 400 path {:name (str "a" (mt/random-name))})))))))
+
+(deftest dashcard-hides-http-action-test
+  (testing "a dashcard that points at an HTTP action shows no action, so no reader of the dashboard sees its definition"
+    (let [{action-id :id} (create! (request-discount))]
+      (mt/with-temp [:model/Dashboard     {dashboard-id :id} {}
+                     :model/DashboardCard _                  {:dashboard_id dashboard-id :action_id action-id}]
+        (doseq [user [:rasta :crowberto]]
+          (testing user
+            (let [[dashcard] (:dashcards (mt/user-http-request user :get 200 (str "dashboard/" dashboard-id)))]
+              (is (= action-id (:action_id dashcard)))
+              (is (not (contains? dashcard :action))))))))))
+
+(deftest feature-gating-test
+  (testing "without the data apps feature, creating an HTTP action is refused"
+    (mt/with-premium-features #{}
+      (create! (request-discount) 402)))
+  (doseq [action [(request-discount) (named file-bug-report)]
+          :let   [{:keys [id]} (create! action)
+                  path         (str "action/" id)
+                  stored       #(t2/select-one :model/Action :id id)
+                  before       (stored)]]
+    (testing (str "without the feature, a stored " (:type action) " is refused")
+      (mt/with-premium-features #{}
+        (doseq [[method route & args] [[:post (str path "/execute") {:parameters {}}]
+                                       [:get "action" :type (:type action)]
+                                       [:get path]
+                                       [:put path {:name "renamed"}]
+                                       [:delete path]]]
+          (testing (str method " " route " " (pr-str args))
+            (mt/assert-has-premium-feature-error
+             "HTTP actions"
+             (apply mt/user-http-request :crowberto method 402 route args))))
+        (testing "to a non-admin as before"
+          (mt/user-http-request :rasta :get 403 path)
+          (mt/user-http-request :rasta :put 403 path {:name "mine"})
+          (mt/user-http-request :rasta :delete 403 path)))
+      (testing "and stays as it was"
+        (is (= before (stored)))))
+    (testing (str "with the feature, an admin deletes a stored " (:type action))
+      (mt/user-http-request :crowberto :delete 204 path)
+      (mt/user-http-request :crowberto :get 404 path)
+      (is (nil? (stored))))))
+
+(deftest hooks-without-feature-test
+  (let [{:keys [id]} (create! (request-discount))
+        stored       #(t2/select-one :model/Action :id id)
+        before       (stored)
+        new-action   #(update (request-discount) :type keyword)
+        unchecked    (assoc-in (:http_action (request-discount)) [:request :headers :X-Key] "{{secrets.undeclared}}")]
+    (mt/with-premium-features #{}
+      (testing "without the data apps feature, the write functions refuse to create or update an HTTP action"
+        (is (=? {:status-code 402} (thrown #(actions.models/create-actions! [(new-action)]))))
+        (is (=? {:status-code 402}
+                (thrown #(actions.models/update-actions!
+                          [{:id id :http_action (assoc-in (:http_action (new-action)) [:request :method] "PUT")}]))))
+        (is (= before (stored))))
+      (testing "an import creates and updates one without checking it"
+        (let [[{imported-id :id}] (actions.models/create-actions! [(assoc (new-action) :http_action unchecked)]
+                                                                  {:writer :import})]
+          (is (= unchecked (t2/select-one-fn :http_action :model/Action :id imported-id))))
+        (actions.models/update-actions! [{:id id :http_action unchecked}] {:writer :import})
+        (is (= unchecked (:http_action (stored)))))
+      (testing "an HTTP action has no parameters, as nothing computes them"
+        (is (= [] (:parameters (actions/select-action :id id)))))
+      (testing "running one is refused, whatever the grant"
+        (is (=? {:status-code 402}
+                (thrown #(mt/with-test-user :crowberto
+                           (actions/execute-action! (actions/select-action :id id) {} {:http-grant :admin-test}))))))
+      (testing "the list of actions leaves HTTP actions out, and asking for them by type is refused"
+        (is (not-any? (comp #{id} :id) (mt/user-http-request :crowberto :get 200 "action")))
+        (mt/assert-has-premium-feature-error
+         "HTTP actions"
+         (mt/user-http-request :crowberto :get 402 "action" :type "http_action"))))))
+
+(deftest query-action-without-feature-test
+  (testing "a query action is created, read, listed, updated and deleted without the data apps feature"
+    (mt/with-actions-enabled
+      (mt/with-premium-features #{}
+        (let [{:keys [id]} (mt/user-http-request :crowberto :post 200 "action"
+                                                 {:name          "Rename venue"
+                                                  :type          "query"
+                                                  :dataset_query {:database (mt/id)
+                                                                  :type     "native"
+                                                                  :native   {:query "UPDATE venues SET name = 'x' WHERE id = 1"}}})
+              path         (str "action/" id)]
+          (is (=? {:id id :type "query"} (mt/user-http-request :crowberto :get 200 path)))
+          (is (some #{id} (map :id (mt/user-http-request :crowberto :get 200 "action"))))
+          (is (=? {:name "Renamed"} (mt/user-http-request :crowberto :put 200 path {:name "Renamed"})))
+          (testing "while making it an HTTP action is refused, with or without the feature"
+            (mt/user-http-request :crowberto :put 400 path {:type "http_action"})
+            (is (= :query (t2/select-one-fn :type :model/Action :id id))))
+          (mt/user-http-request :crowberto :delete 204 path)
+          (is (not (t2/exists? :model/Action :id id))))))))
+
+(deftest admin-in-app-scope-test
+  (let [action       (request-discount)
+        {:keys [id]} (create! action)
+        path         (str "action/" id)]
+    (testing "outside the data-app scope, an admin reads the definition"
+      (is (=? {:http_action (:http_action action)} (mt/user-http-request :crowberto :get 200 path))))
+    (testing "inside it, even an admin is refused"
+      (mt/user-http-request :crowberto :get 403 path as-data-app))
+    (testing "and the list leaves it out"
+      (is (not-any? #{id} (map :id (mt/user-http-request :crowberto :get 200 "action" as-data-app
+                                                         :type "http_action")))))))
+
+(deftest read-policy-test
+  (testing "a user with read on the data actions root can't read an HTTP action"
+    (perms.test-util/with-restored-perms!
+      (perms/grant-collection-read-permissions! (perms/all-users-group) (data-actions-root))
+      (let [{:keys [id]} (create! (request-discount))]
+        (mt/user-http-request :rasta :get 403 (str "action/" id))
+        (is (not-any? #{id} (map :id (mt/user-http-request :rasta :get 200 "action" :type "http_action"))))
+        (testing "nor write it"
+          (mt/user-http-request :rasta :put 403 (str "action/" id) {:name "mine"}))))))
+
+(deftest read-only-remote-sync-test
+  (testing "where remote sync keeps HTTP actions read-only, even an admin can't change or delete one"
+    (let [{:keys [id]} (create! (request-discount))
+          path         (str "action/" id)
+          stored       #(t2/select-one :model/Action :id id)
+          before       (stored)]
+      (mt/with-dynamic-fn-redefs [remote-sync/current-worktree-read-only? (constantly true)]
+        (is (false? (:can_write (mt/user-http-request :crowberto :get 200 path))))
+        (mt/user-http-request :crowberto :put 403 path {:archived true})
+        (mt/user-http-request :crowberto :delete 403 path))
+      (is (= before (stored))))))
+
+(defn- listed!
+  "The ids of the actions `GET /api/action` with `params` lists to an admin."
+  [& params]
+  (set (map :id (apply mt/user-http-request :crowberto :get 200 "action" params))))
+
+(deftest list-filters-test
+  (let [{:keys [id]} (create! (request-discount))]
+    (testing "the action list and the data actions root have no HTTP actions"
+      (is (not (contains? (listed!) id)))
+      (is (not-any? #(= ["action" id] [(:model %) (:id %)])
+                    (:data (mt/user-http-request :crowberto :get 200 "collection/root/items"
+                                                 :namespace "data-actions")))))
+    (testing "an admin lists them by their type"
+      (is (contains? (listed! :type "http_action") id)))))
+
+(deftest archive-test
+  (let [{:keys [id]} (create! (request-discount))
+        path         (str "action/" id)]
+    (testing "archiving takes the action out of execution"
+      (is (=? {:archived true :archived_directly true}
+              (mt/user-http-request :crowberto :put 200 path {:archived true})))
+      (is (nil? (actions/select-action :id id :archived false)))
+      (is (contains? (listed! :type "http_action" :archived true) id))
+      (is (not (contains? (listed! :type "http_action") id))))
+    (testing "restoring brings it back"
+      (is (=? {:archived false :archived_directly false}
+              (mt/user-http-request :crowberto :put 200 path {:archived false})))
+      (is (=? {:id id} (actions/select-action :id id :archived false))))
+    (testing "an archived action uses nothing"
+      (mt/user-http-request :crowberto :put 200 path {:archived true})
+      (is (not-any? #{{:id id :name (t2/select-one-fn :name :model/Action :id id)}}
+                    (get-in (http-request/usages :actions) [:secrets "crm_api_token"]))))))
+
+(deftest definitionless-action-broken-test
+  (doseq [action-type ["http_action" "http_action_provider"]]
+    (testing (str "an action of type " action-type " whose row holds no definition is broken")
+      (let [id (t2/insert-returning-pk! :action {:type       action-type
+                                                 :name       (str "a" (mt/random-name))
+                                                 :entity_id  (u/generate-nano-id)
+                                                 :created_at [:now]
+                                                 :updated_at [:now]})]
+        (is (=? {:error-code "not-configured" :message (re-pattern (str ".*needs its " action-type ".*"))}
+                (mt/user-http-request :crowberto :post 400 "ee/http-action/test" {:action_id id})))))))
+
+(deftest public-uuid-refused-test
+  (mt/with-temporary-setting-values [enable-public-sharing true]
+    (let [{:keys [id]} (create! (request-discount))]
+      (testing "an HTTP action can't be made public"
+        (mt/user-http-request :crowberto :post 400 (format "action/%d/public_link" id))
+        (is (nil? (t2/select-one-fn :public_uuid :model/Action :id id))))
+      (testing "nor written with a public UUID"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"HTTP action"
+                              (actions.models/update-actions! [{:id id :public_uuid (str (random-uuid))}]
+                                                              {:writer :import})))))))
+
+(deftest usages-test
+  (testing "an HTTP action uses the secrets and env values it declares, and a template action those it binds"
+    (let [discount (create! (request-discount))
+          bug      (create! (named file-bug-report))
+          usages   (http-request/usages :actions)
+          item     (fn [action] {:id (:id action) :name (:name action)})]
+      (is (some #{(item discount)} (get-in usages [:secrets "crm_api_token"])))
+      (is (some #{(item discount)} (get-in usages [:env "crm_base_url"])))
+      (is (some #{(item bug)} (get-in usages [:secrets "github_token_support"])))
+      (is (not-any? #{(item discount)} (get-in usages [:secrets "crm_base_url"])))
+      (is (every? #(= #{:id :name} (set (keys %)))
+                  (concat (mapcat val (:secrets usages)) (mapcat val (:env usages))))))))
+
+(deftest write-statement-counts-test
+  (testing "creating HTTP actions runs as many statements for 2 as for 6"
+    (let [create  (fn [n]
+                    (actions.models/create-actions!
+                     (mapv (fn [_] (-> (request-discount) (update :type keyword))) (range n))))
+          counted (fn [n] (events.tu/statement-count! #(create n)))]
+      (counted 1)
+      (is (= (counted 2) (counted 6))))))

@@ -1,0 +1,205 @@
+(ns metabase-enterprise.http-request.send
+  "Sending a rendered request to a 3rd-party service: within the network policy, with each secret only to its
+  origins, under a total deadline, and reading at most 1 MB of the response."
+  (:require
+   [clj-http.client :as http]
+   [clj-http.conn-mgr :as conn-mgr]
+   [clojure.string :as str]
+   [metabase-enterprise.http-request.mask :as mask]
+   [metabase-enterprise.http-request.schema :as http-request.schema]
+   [metabase-enterprise.http-request.settings :as http-request.settings]
+   [metabase.util :as u]
+   [metabase.util.http :as u.http]
+   [metabase.util.i18n :refer [tru]]
+   [metabase.util.log :as log]
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr])
+  (:import
+   (java.io InputStream InterruptedIOException)
+   (java.net MalformedURLException URL)
+   (java.util Arrays)
+   (java.util.concurrent TimeoutException)
+   (org.apache.http.impl.conn BasicHttpClientConnectionManager)))
+
+(set! *warn-on-reflection* true)
+
+(def ^:private max-response-bytes 1048576)
+
+(def ^:private identity-header-name "X-Metabase-Identity")
+
+(def ^:private sender-headers
+  "Lower-cased names of the headers only the sender sets."
+  ;; a `Host` header would send the request to another site on the server the URL names, past the origin a secret is
+  ;; bound to; the HTTP client works out the body's length and framing, and refuses a request that already has them
+  #{"host" "content-length" "transfer-encoding" (u/lower-case-en identity-header-name)})
+
+(defn origin
+  "The `[scheme host port]` of `url`, lower-cased, with the scheme's default port when it names none; nil unless it is
+  an http or https URL with a host."
+  [url]
+  (try
+    ;; `java.net.URL`, as clj-http reads the host it connects to with it, and as it reads a host with an underscore
+    ;; (`crm_backend`), which `java.net.URI` doesn't
+    (let [parsed (URL. ^String url)
+          scheme (u/lower-case-en (.getProtocol parsed))
+          host   (u/lower-case-en (.getHost parsed))]
+      (when (and (#{"http" "https"} scheme) (not (str/blank? host)))
+        [scheme host (let [port (.getPort parsed)]
+                       (if (neg? port) (.getDefaultPort parsed) port))]))
+    (catch MalformedURLException _
+      nil)))
+
+(defn origin-string
+  "`scheme://host[:port]` for an [[origin]], without the port when it is the scheme's default."
+  [[scheme host port]]
+  (str scheme "://" host (when-not (= port ({"http" 80 "https" 443} scheme)) (str ":" port))))
+
+(defn allowed-origin?
+  "Whether `request-origin`, an [[origin]], is one of `allowed`, origins as typed (`scheme://host[:port]`), each parsed
+  by [[origin]] before comparing. An entry that isn't an origin, as one with a path, or that doesn't parse matches
+  nothing, and neither does a nil `request-origin`."
+  [request-origin allowed]
+  (boolean
+   (and request-origin
+        (some #(and (mr/validate ::http-request.schema/origin %) (= request-origin (origin %))) allowed))))
+
+(defn error
+  "The error of an HTTP request with `message`, whose data holds `status-code`, `error-code` and `more`."
+  [status-code error-code message & {:as more}]
+  (ex-info message (merge {:status-code status-code :error-code error-code} more)))
+
+(defn check-secret-origins
+  "The [[origin]] of the URL of `rendered`, once each secret it uses is among `secrets` with that origin among its
+  `allowed_hosts`. Throws a 400 `host-not-allowed` or `not-configured`, every secret value masked in the message."
+  [{:keys [url secret-names]} secrets]
+  (let [secret-values  (keep :value (vals secrets))
+        refused        #(error 400 %1 (mask/mask %2 secret-values))
+        request-origin (or (origin url)
+                           (throw (refused "host-not-allowed"
+                                           (tru "The URL must be an http or https URL with a host."))))]
+    (doseq [secret-name (sort secret-names)]
+      (let [{:keys [allowed_hosts] :as secret} (get secrets secret-name)]
+        (when-not secret
+          (throw (refused "not-configured" (tru "{0} is not set." (str "{{secrets." secret-name "}}")))))
+        (when-not (allowed-origin? request-origin allowed_hosts)
+          (throw (refused "not-configured"
+                          (tru "The secret {0} can''t be sent to {1}." secret-name (origin-string request-origin)))))))
+    request-origin))
+
+(defn- host-not-allowed [policy host secret-values]
+  (error 400 "host-not-allowed"
+         (mask/mask (tru "The host {0} is on a network that HTTP requests may not reach under the {1} network policy."
+                         host (name policy))
+                    secret-values)))
+
+(defn- seconds [timeout-ms]
+  (.toPlainString (.stripTrailingZeros (BigDecimal/valueOf (long timeout-ms) 3))))
+
+(defn- upstream-timeout [timeout-ms]
+  (error 504 "upstream-timeout" (tru "The request timed out after {0} s." (seconds timeout-ms))))
+
+(defn request-headers
+  "The headers [[send!]] sends for `rendered`: its headers, without those only the sender sets, plus its content type
+  and `identity-value`, the value of the `X-Metabase-Identity` header, or nil for none."
+  [{:keys [headers content-type]} identity-value]
+  (cond-> (into {} (remove #(sender-headers (u/lower-case-en (key %)))) headers)
+    content-type   (assoc "Content-Type" content-type)
+    identity-value (assoc identity-header-name identity-value)))
+
+(defn- read-capped
+  "Up to [[max-response-bytes]] of `in`, and whether it held more. Never reads past one byte beyond the cap."
+  [^InputStream in]
+  (let [^bytes body (if in (.readNBytes in (int (inc max-response-bytes))) (byte-array 0))]
+    (if (> (alength body) max-response-bytes)
+      {:body-bytes (Arrays/copyOf body (int max-response-bytes)) :truncated? true}
+      {:body-bytes body :truncated? false})))
+
+(defn- fetch
+  "Send `rendered` through `connection-manager` and read the response."
+  [{:keys [method url body-bytes] :as rendered} {:keys [timeout-ms identity-header]} connection-manager]
+  (let [response (http/request {:method                       method
+                                :url                          url
+                                :headers                      (request-headers rendered identity-header)
+                                :body                         body-bytes
+                                :as                           :stream
+                                :throw-exceptions             false
+                                :redirect-strategy            :none
+                                :use-header-maps-in-response? false
+                                :connection-manager           connection-manager
+                                :connection-timeout           timeout-ms
+                                :socket-timeout               timeout-ms})]
+    ;; the stream is never closed here: closing it reads the rest of a length-delimited or chunked body first, so the
+    ;; connection manager is shut down instead, which drops the connection
+    (merge (select-keys response [:status :headers])
+           (read-capped (:body response)))))
+
+(defn- send-error
+  "The error to throw for `e`, what sending threw before the deadline."
+  [^Exception e {:keys [timeout-ms]} policy request-origin secret-values]
+  (cond
+    (:ssrf (u/all-ex-data e))
+    (let [host (second request-origin)]
+      ;; the only trace a host that rebinds to a refused address leaves
+      (log/warnf "Refused an HTTP request to %s: it resolves to an address the %s network policy does not permit"
+                 (mask/mask host secret-values) (name policy))
+      (host-not-allowed policy host secret-values))
+
+    (some #(instance? InterruptedIOException %) (take-while some? (iterate ex-cause e)))
+    (upstream-timeout timeout-ms)
+
+    :else
+    (do
+      ;; not the exception itself: its message and causes can hold the URL, and a secret in it
+      (log/infof "An HTTP request to %s failed: %s"
+                 (mask/mask (origin-string request-origin) secret-values)
+                 (mask/mask (str (.getName (class e)) ": " (ex-message e)) secret-values))
+      (error 502 "upstream-unavailable" (tru "The request failed before a response arrived.")))))
+
+(mu/defn send! :- [:map {:closed true}
+                   [:status     :int]
+                   [:headers    [:map-of :string :any]]
+                   [:body-bytes bytes?]
+                   [:truncated? :boolean]]
+  "Send `rendered`, as [[metabase-enterprise.http-request.render/render-request]] returns it, and return the raw
+  response, at most [[max-response-bytes]] of its body. `:timeout-ms` is the total deadline, from before connecting to
+  the last byte read. Redirects are never followed, and `Set-Cookie` doesn't come back. Throws what
+  [[check-secret-origins]] throws, a 400 `host-not-allowed` for a host the network policy refuses, a 504
+  `upstream-timeout` and a 502 `upstream-unavailable`; no message or log holds a secret value."
+  [{:keys [url] :as rendered} :- [:map
+                                  [:method       :keyword]
+                                  [:url          :string]
+                                  [:headers      [:map-of :string :string]]
+                                  [:body-bytes   [:maybe bytes?]]
+                                  [:content-type [:maybe :string]]
+                                  [:secret-names [:set :string]]]
+   {:keys [timeout-ms secrets] :as opts} :- [:map {:closed true}
+                                             [:timeout-ms      [:int {:min 1 :max 30000}]]
+                                             [:secrets         {:optional true}
+                                              [:map-of :string [:map
+                                                                [:value         :string]
+                                                                [:allowed_hosts [:sequential :string]]]]]
+                                             [:identity-header {:optional true} [:maybe :string]]]]
+  (let [secret-values  (keep :value (vals secrets))
+        policy         (http-request.settings/http-request-allowed-networks)
+        request-origin (check-secret-origins rendered secrets)
+        host           (second request-origin)
+        proxied?       (u.http/jvm-proxied-url? url)]
+    ;; Behind a JVM proxy a resolver only sees the proxy, which the operator put there on purpose and which is trusted,
+    ;; so the target is checked here instead; the proxy resolves it on its own. Otherwise the resolver checks every
+    ;; address at connect time, which a rebinding host can't get past.
+    (when (and proxied? (not (u.http/host-allowed-for-network-policy? policy host)))
+      (throw (host-not-allowed policy host secret-values)))
+    (let [^BasicHttpClientConnectionManager connection-manager
+          (conn-mgr/make-regular-conn-manager {:dns-resolver   (when-not proxied?
+                                                                 (u.http/network-policy-dns-resolver policy))
+                                               :socket-timeout timeout-ms})]
+      (try
+        (u/with-timeout timeout-ms
+          (fetch rendered opts connection-manager))
+        (catch TimeoutException _
+          (throw (upstream-timeout timeout-ms)))
+        (catch Exception e
+          (throw (send-error e opts policy request-origin secret-values)))
+        (finally
+          ;; cancelling the future doesn't end a read still waiting for bytes; closing the connection does
+          (.shutdown connection-manager))))))

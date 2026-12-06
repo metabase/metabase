@@ -170,6 +170,7 @@
            lib.schema
            models
            permissions
+           premium-features
            public-sharing
            util}
    :model-imports #{:model/Action :model/Card :model/Database}}
@@ -3623,6 +3624,7 @@
    :model-imports #{:model/Dashboard
                     :model/DataPermissions
                     :model/Database
+                    :model/PermissionsGroup
                     :model/PermissionsGroupMembership
                     :model/PulseChannelRecipient
                     :model/Tenant}}
@@ -4515,13 +4517,42 @@
    :api #{}
    :uses #{premium-features enterprise/sso}}
 
+  enterprise/http-actions
+  {:team       "Data Apps"
+   :codeowners true
+   :api #{metabase-enterprise.http-actions.api metabase-enterprise.http-actions.init}
+   :uses #{actions
+           analytics
+           api
+           data-apps
+           global-system
+           lib.schema
+           premium-features
+           users
+           util
+           workspaces
+           enterprise/http-request}}
+
   enterprise/http-request
   {:team       "Data Apps"
    :codeowners true
-   :api #{metabase-enterprise.http-request.init}
-   :uses #{settings
+   :api #{metabase-enterprise.http-request.api
+          metabase-enterprise.http-request.core
+          metabase-enterprise.http-request.init
+          metabase-enterprise.http-request.schema}
+   :uses #{api
+           app-db
+           lib
+           lib.schema
+           models
+           premium-features
+           settings
            startup
-           util}}
+           system
+           users.schema
+           users.tenants
+           util
+           enterprise/sso}}
 
   enterprise/library
   {:team "UX West"
@@ -5037,6 +5068,7 @@
    :module-exports #{enterprise/sso.auth-identity
                      enterprise/sso.scim}
    :api  #{metabase-enterprise.sso.api.routes
+           metabase-enterprise.sso.identity-token
            metabase-enterprise.sso.init
            metabase-enterprise.sso.settings}
    :uses #{api

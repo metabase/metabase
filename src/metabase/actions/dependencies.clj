@@ -29,11 +29,12 @@
       action-query)))
 
 (defn dependencies
-  "The dependencies of the hydrated `action`: the model or table of an implicit action, or what the query of a query
-  action reads."
+  "The dependencies of the hydrated `action`: the model or table of an implicit action, what the query of a query
+  action reads, and none for an HTTP action, which calls a 3rd party."
   [{action-type :type, model-id :model_id, table-id :table_id, :as action}]
   (case action-type
     :implicit (if model-id
                 {:card #{model-id}}
                 {:table (if table-id #{table-id} #{})})
-    :query    (dependencies/query-dependencies action (action-query action))))
+    :query    (dependencies/query-dependencies action (action-query action))
+    (:http_action :http_action_provider) {}))

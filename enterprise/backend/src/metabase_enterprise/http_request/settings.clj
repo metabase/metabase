@@ -1,9 +1,11 @@
 (ns metabase-enterprise.http-request.settings
   (:require
+   [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.startup.core :as startup]
    [metabase.util.http :as u.http]
-   [metabase.util.i18n :refer [deferred-tru tru]]))
+   [metabase.util.i18n :refer [deferred-tru tru]]
+   [metabase.util.malli.registry :as mr]))
 
 (defsetting http-request-allowed-networks
   (str "Controls which types of hosts HTTP requests made on behalf of data apps may reach.\n"
@@ -28,8 +30,6 @@
 (defmethod startup/def-startup-validation! ::http-request-allowed-networks [_]
   (http-request-allowed-networks))
 
-(def ^:private origin-regex #"(?i)https?://[^/\s:?#@]+(?::\d{1,5})?")
-
 (defsetting http-request-identity-allowed-origins
   (deferred-tru "Origins (scheme://host[:port]) that may receive the signed identity header of an HTTP action.")
   :type       :json
@@ -41,7 +41,7 @@
   :audit      :getter
   :setter     (fn [origins]
                 (doseq [origin origins]
-                  (when-not (and (string? origin) (re-matches origin-regex origin))
+                  (when-not (mr/validate ::http-request.schema/origin origin)
                     (throw (ex-info (tru "Invalid origin: {0}. Expected scheme://host[:port] with scheme http or https."
                                          (pr-str origin))
                                     {:status-code 400 :origin origin}))))
