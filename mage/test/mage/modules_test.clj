@@ -243,6 +243,47 @@
             (str driver " should skip without changes"))
         (is (= "no relevant changes for cloud driver" (:reason result)))))))
 
+(deftest smoke-suite-for-indirect-cloud-runs
+  (testing "a driver with a smoke suite runs only that when a PR reaches it indirectly (priorities 7 and 8)"
+    (doseq [[what affected? updated] [["a module that triggers cloud drivers" false '#{query-processor}]
+                                      ["shared code" true #{}]]]
+      (testing what
+        (let [result (mage.modules/driver-decision :redshift (make-ctx {}) affected? updated)]
+          (is (true? (:should-run result)))
+          (is (= :smoke (:suite result))))
+        (testing "and a cloud driver without one runs its full suite"
+          (is (nil? (:suite (mage.modules/driver-decision :snowflake (make-ctx {}) affected? updated)))))))))
+
+(deftest master-samples-full-suite-by-sha
+  (let [sampled   "0000000000000000000000000000000000000003"
+        unsampled "0000000000000000000000000000000000000004"]
+    (is (mage.modules/full-suite-sampled? sampled))
+    (is (not (mage.modules/full-suite-sampled? unsampled)))
+    (testing "a master commit outside the sample runs the smoke suite of a driver that has one"
+      (let [result (mage.modules/driver-decision :redshift (make-ctx {:force-run true, :master-sha unsampled}) false #{})]
+        (is (true? (:should-run result)))
+        (is (= :smoke (:suite result)))))
+    (testing "a sampled master commit runs the full suite"
+      (is (nil? (:suite (mage.modules/driver-decision :redshift (make-ctx {:force-run true, :master-sha sampled}) false #{})))))
+    (testing "drivers without a smoke suite always run in full on master"
+      (is (nil? (:suite (mage.modules/driver-decision :snowflake (make-ctx {:force-run true, :master-sha unsampled}) false #{})))))
+    (testing "release branches and ci:run-all PRs pass no SHA, so they run the full suite"
+      (is (nil? (:suite (mage.modules/driver-decision :redshift (make-ctx {:force-run true}) false #{})))))))
+
+(deftest full-suite-when-asked-for-or-changed
+  (testing "every other reason to run a driver with a smoke suite runs its full suite"
+    (doseq [[what ctx] [["its own files changed"         {:particular-driver-changed? #{:redshift}}]
+                        ["ci:run-redshift label"         {:pr-labels #{"ci:run-redshift"}}]
+                        ["ci:run-all-drivers label"      {:pr-labels #{"ci:run-all-drivers"}}]
+                        ["ci:run-all-cloud-drivers label" {:pr-labels #{"ci:run-all-cloud-drivers"}}]
+                        ["master or release branch"      {:force-run true}]
+                        ["--only-driver"                 {:only-driver :redshift}]]]
+      (testing what
+        ;; also touches QP, which alone would pick the smoke suite
+        (let [result (mage.modules/driver-decision :redshift (make-ctx ctx) true '#{query-processor})]
+          (is (true? (:should-run result)))
+          (is (nil? (:suite result))))))))
+
 ;;; =============================================================================
 ;;; Priority 11: Self-hosted drivers
 ;;; =============================================================================
