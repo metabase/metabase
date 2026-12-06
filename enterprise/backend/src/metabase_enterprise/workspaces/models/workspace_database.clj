@@ -170,10 +170,14 @@
   so that the `workspace_database.database_id` foreign key does not refuse the delete, refusing (409), whatever the
   premium features, when one of them is in another status: a `:provisioning`, `:provisioned`, `:deprovisioning` or
   `:teardown_failed` row points at, or is in flight against, live warehouse schemas and users that must be torn down
-  first by deleting its workspace, and a `:never_started` row is removed by deleting its workspace."
+  first by removing the Database from its workspace or deleting the workspace, and a `:never_started` row is removed
+  in the same two ways."
   [database-ids :- [:sequential ms/PositiveInt]]
   (when-let [db-id (ws.db/database-id-with-active-workspace-databases database-ids)]
-    (throw (ex-info "Cannot delete a Database with active workspace_database rows; delete their workspaces first (DELETE /api/ee/workspace-manager/:id). For rows in teardown_failed, add ?force=true only when the warehouse is gone for good."
+    (throw (ex-info (str "Cannot delete a Database with active workspace_database rows; first remove it from their "
+                         "workspaces (DELETE /api/ee/workspace-manager/:id/database/:database-id) or delete those "
+                         "workspaces (DELETE /api/ee/workspace-manager/:id). For rows in teardown_failed, add "
+                         "?force=true to the workspace delete only when the warehouse is gone for good.")
                     {:status-code 409
                      :database_id db-id})))
   (ws.db/delete-unprovisioned-workspace-databases-of-databases! database-ids)
