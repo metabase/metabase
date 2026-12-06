@@ -2,6 +2,7 @@ import { within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
 import { screen, waitFor } from "__support__/ui";
+import { createMockSettings } from "metabase-types/api/mocks";
 
 import { setup } from "./setup";
 
@@ -30,6 +31,12 @@ const chooseScheduleMode = async (current: string, next: string) => {
   const listbox = await screen.findByRole("listbox");
   await userEvent.click(within(listbox).getByText(next));
 };
+
+const TIMEZONE_SETTINGS = createMockSettings({
+  "system-timezone": "Europe/Berlin",
+  "report-timezone-long": "America/New_York",
+  "report-timezone-short": "ET",
+});
 
 const save = async () => {
   const saveButton = screen.getByRole("button", { name: "Save" });
@@ -114,6 +121,33 @@ describe("DatabaseForm scheduling", () => {
         }),
       );
     });
+  });
+
+  it("shows the system timezone next to the sync time (metabase#51959)", async () => {
+    await setup({ settings: TIMEZONE_SETTINGS });
+    await openAdvancedOptions();
+    await enableScheduling();
+
+    expect(screen.getByLabelText("Your Metabase timezone")).toHaveTextContent(
+      "Europe/Berlin",
+    );
+  });
+
+  it("shows the system timezone next to the scan time (metabase#51959)", async () => {
+    await setup({ settings: TIMEZONE_SETTINGS });
+    await openAdvancedOptions();
+    await enableScheduling();
+
+    await chooseScheduleMode(
+      "Never, I'll do this manually if I need to",
+      "Regularly, on a schedule",
+    );
+
+    expect(
+      screen
+        .getAllByLabelText("Your Metabase timezone")
+        .map((label) => label.textContent),
+    ).toEqual(["Europe/Berlin", "Europe/Berlin"]);
   });
 
   it("renders the saved cache schedule mode for an existing database (round-trip)", async () => {

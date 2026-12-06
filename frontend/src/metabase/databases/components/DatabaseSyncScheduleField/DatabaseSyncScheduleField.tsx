@@ -7,6 +7,7 @@ import { t } from "ttag";
 import { Schedule } from "metabase/common/components/Schedule";
 import type { ScheduleChangeEvent } from "metabase/common/components/Schedule/types";
 import { FormField } from "metabase/forms";
+import { useSetting } from "metabase/settings";
 import type { ScheduleSettings, ScheduleType } from "metabase-types/api";
 
 const DEFAULT_SCHEDULE: ScheduleSettings = {
@@ -30,6 +31,7 @@ const DatabaseSyncScheduleField = ({
   description,
 }: DatabaseSyncScheduleFieldProps): JSX.Element => {
   const [{ value }, , { setValue }] = useField(name);
+  const timezone = useSetting("system-timezone");
 
   const handleScheduleChange = useCallback(
     ({ value }: ScheduleChangeEvent) => setValue(value),
@@ -44,6 +46,7 @@ const DatabaseSyncScheduleField = ({
         scheduleOptions={SCHEDULE_OPTIONS}
         verb={t`Sync`}
         minutesOnHourPicker
+        timezone={timezone}
         onScheduleChange={handleScheduleChange}
       />
     </FormField>

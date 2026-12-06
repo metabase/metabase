@@ -39,6 +39,7 @@ export interface SetupOpts {
   tokenFeatures?: Partial<TokenFeatures>;
   cacheConfigs?: CacheConfig[];
   databaseCount?: number;
+  systemTimezone?: string;
 }
 
 const getDefaultCacheConfigs = (): CacheConfig[] => [
@@ -62,6 +63,7 @@ export const setupStrategyEditorForDatabases = ({
   tokenFeatures = {},
   cacheConfigs = getDefaultCacheConfigs(),
   databaseCount = 4,
+  systemTimezone,
 }: SetupOpts = {}) => {
   // TreeTable is virtualized; without measured sizes jsdom would render no rows
   mockGetBoundingClientRect({ height: 800, width: 1000 });
@@ -71,6 +73,7 @@ export const setupStrategyEditorForDatabases = ({
     settings: mockSettings(
       createMockSettings({
         "token-features": createMockTokenFeatures(tokenFeatures),
+        "system-timezone": systemTimezone,
       }),
     ),
   });

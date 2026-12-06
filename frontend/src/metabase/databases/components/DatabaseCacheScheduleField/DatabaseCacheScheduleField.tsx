@@ -8,6 +8,7 @@ import { t } from "ttag";
 import { Schedule } from "metabase/common/components/Schedule";
 import type { ScheduleChangeEvent } from "metabase/common/components/Schedule/types";
 import { FormField } from "metabase/forms";
+import { useSetting } from "metabase/settings";
 import { Box, rem } from "metabase/ui";
 import type {
   DatabaseData,
@@ -40,6 +41,7 @@ export const DatabaseCacheScheduleField = ({
 }: DatabaseCacheScheduleFieldProps): JSX.Element => {
   const { values, setFieldValue } = useFormikContext<DatabaseData>();
   const [{ value }, , { setValue }] = useField(name);
+  const timezone = useSetting("system-timezone");
 
   const handleScheduleChange = useCallback(
     ({ value }: ScheduleChangeEvent) => setValue(value),
@@ -94,6 +96,7 @@ export const DatabaseCacheScheduleField = ({
           mt="lg"
           value={value ?? DEFAULT_SCHEDULE}
           scheduleOptions={SCHEDULE_OPTIONS}
+          timezone={timezone}
           onScheduleChange={handleScheduleChange}
         />
       )}
