@@ -32,9 +32,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [metabase.visualization-settings.ui-logic :as ui-logic]
-   [ring.util.codec :as codec])
-  (:import
-   (java.io File)))
+   [ring.util.codec :as codec]))
 
 (set! *warn-on-reflection* true)
 
@@ -148,11 +146,16 @@
   [template message-context attachments]
   (vec (concat [{:type "text/html; charset=utf-8" :content (render-body template message-context)}] attachments)))
 
-(defn- make-message-attachment [[content-id url]]
+(defn- make-message-attachment
+  "The inline email part of the image of `content-id`, given as a URL or as PNG bytes, which are written to a file in
+  `dir`."
+  [dir [content-id url-or-bytes]]
   {:type         :inline
    :content-id   content-id
    :content-type "image/png"
-   :content      url})
+   :content      (if (bytes? url-or-bytes)
+                   (channel.render/image-url! dir url-or-bytes)
+                   url-or-bytes)})
 
 (defn- icon-bundle
   "Bundle an icon.
@@ -214,7 +217,7 @@
 ;; ------------------------------------------------------------------------------------------------;;
 
 (mu/defmethod channel/render-notification [:channel/email :notification/card] :- [:sequential EmailMessage]
-  [_channel-type {:keys [payload payload_type creator_id] :as notification-payload} {:keys [template recipients]}]
+  [_channel-type {:keys [payload payload_type creator_id] :as notification-payload} {:keys [template recipients attachment_dir]}]
   (let [{:keys [card_part
                 notification_card
                 subscriptions
@@ -228,12 +231,12 @@
         rendered-card      (render-part timezone card_part {:channel.render/include-title?       true
                                                             :channel.render/disable-links?       (boolean (:disable_links notification_card))
                                                             :channel.render/attachment-withheld? (email.result-attachment/attachment-withheld? result-part download-level)})
-        icon-attachment    (apply make-message-attachment (icon-bundle :bell))
-        card-attachments   (map make-message-attachment (:attachments rendered-card))
+        icon-attachment    (make-message-attachment attachment_dir (first (icon-bundle :bell)))
+        card-attachments   (map #(make-message-attachment attachment_dir %) (:attachments rendered-card))
         providers          (if (contains? payload :metadata_providers)
                              (:metadata_providers payload)
                              (email.result-attachment/metadata-providers [result-part]))
-        result-attachments (email.result-attachment/result-attachment result-part download-level providers)
+        result-attachments (email.result-attachment/result-attachment result-part download-level providers attachment_dir)
         attachments        (concat [icon-attachment] card-attachments result-attachments)
         html-content       (html (:content rendered-card))
         ;; card_part, not payload: find-goal-value reads the part's :result and :goal-values, which only card_part has
@@ -267,14 +270,13 @@
 ;; ------------------------------------------------------------------------------------------------;;
 
 (defn- dashboard-pdf-attachment
-  "Render the whole dashboard to a PDF email attachment, or `nil` if rendering fails. `parts` are the dashboard's
-  already-executed parts, reused so the PDF generation doesn't re-run every query."
-  [dashboard-id dashboard-name creator-id parameters parts]
+  "Render the whole dashboard to a PDF email attachment, written to a file in `dir`, or `nil` if rendering fails.
+  `parts` are the dashboard's already-executed parts, reused so the PDF generation doesn't re-run every query."
+  [dir dashboard-id dashboard-name creator-id parameters parts]
   (try
     ;; TODO: (bshepherdson, 2026-07-02) This should not be hard-coding the paper size.
     (let [pdf-bytes (channel.render/render-dashboard-to-pdf dashboard-id creator-id (vec parameters) :a4 parts)
-          temp-file (doto (File/createTempFile "metabase_dashboard_" ".pdf")
-                      (.deleteOnExit))]
+          temp-file (channel.shared/attachment-file! dir "metabase_dashboard_" ".pdf")]
       (with-open [os (io/output-stream temp-file)]
         (.write os ^bytes pdf-bytes))
       {:type         :attachment
@@ -298,7 +300,7 @@
                   (email.result-attachment/attachment-title part)))]))
 
 (mu/defmethod channel/render-notification [:channel/email :notification/dashboard] :- [:sequential EmailMessage]
-  [_channel-type {:keys [payload payload_type creator_id] :as notification-payload} {:keys [template recipients attachment_only include_pdf subject]}]
+  [_channel-type {:keys [payload payload_type creator_id] :as notification-payload} {:keys [template recipients attachment_only include_pdf subject attachment_dir]}]
   (let [{:keys [dashboard_parts
                 dashboard_subscription
                 parameters
@@ -334,8 +336,11 @@
                                                                                   {:channel.render/include-title?       true
                                                                                    :channel.render/disable-links?       (boolean (:disable_links dashboard_subscription))
                                                                                    :channel.render/attachment-withheld? withheld?})
-                                       result-attachment             (email.result-attachment/result-attachment part download-level providers)]
-                                   [(merge merged-attachments attachments)
+                                       result-attachment             (email.result-attachment/result-attachment part download-level providers attachment_dir)]
+                                   [(into merged-attachments
+                                          (map (fn [[content-id :as attachment]]
+                                                 [content-id (make-message-attachment attachment_dir attachment)]))
+                                          attachments)
                                     (into result-attachments result-attachment)
                                     (when-not attachment_only
                                       (conj html-contents (html content)))])
@@ -347,10 +352,10 @@
                                       (conj html-contents (html (:content (channel.render/error-rendered-part)))))])))
                              [{} [] []]
                              (map vector parts download-levels))
-        icon-attachment     (make-message-attachment (first (icon-bundle :dashboard)))
-        card-attachments    (map make-message-attachment merged-attachments)
+        icon-attachment     (make-message-attachment attachment_dir (first (icon-bundle :dashboard)))
+        card-attachments    (vals merged-attachments)
         pdf-attachment      (when include_pdf
-                              (dashboard-pdf-attachment (:id dashboard) (:name dashboard) creator_id parameters dashboard_parts))
+                              (dashboard-pdf-attachment attachment_dir (:id dashboard) (:name dashboard) creator_id parameters dashboard_parts))
         attachments         (cond-> (into [icon-attachment] result-attachments)
                               (not attachment_only) (concat card-attachments)
                               pdf-attachment        (concat [pdf-attachment]))
@@ -408,9 +413,9 @@
   [:channel/email :notification/system-event]
   [_channel-type
    notification-payload #_:- #_notification/NotificationPayload
-   {:keys [template recipients]} :- [:map
-                                     [:template ::models.channel/ChannelTemplate]
-                                     [:recipients [:sequential ::models.notification/NotificationRecipient]]]]
+   {:keys [template recipients attachment_dir]} :- [:map
+                                                    [:template ::models.channel/ChannelTemplate]
+                                                    [:recipients [:sequential ::models.notification/NotificationRecipient]]]]
   (assert (some? template) "Template is required for system event notifications")
   (let [logo-url              (get-in notification-payload [:context :application_logo_url])
         logo                  (email.logo/logo-bundle logo-url)
@@ -419,7 +424,7 @@
                                 (assoc-in notification-payload [:context :application_logo_url] (:image-src logo))
                                 notification-payload)
         logo-attachment       (when (:attachment logo)
-                                [(make-message-attachment (first (:attachment logo)))])
+                                [(make-message-attachment attachment_dir (first (:attachment logo)))])
         attachments           logo-attachment]
     [(construct-email (channel.params/substitute-params (-> template :details :subject) updated-payload)
                       (notification-recipients->emails recipients updated-payload)

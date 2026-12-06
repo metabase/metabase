@@ -109,6 +109,15 @@
    :dashboard_tab_id       nil
    :inline_parameters      nil})
 
+(defn- render-email!
+  "The email messages of `notification` for `handler`, rendered with an attachment directory that is deleted afterwards."
+  [notification handler]
+  (let [dir (channel/attachment-dir)]
+    (try
+      (doall (channel/render-notification :channel/email notification (assoc handler :attachment_dir dir)))
+      (finally
+        (channel/delete-attachment-dir! dir)))))
+
 (def ^:private empty-result
   "A QP result with no rows."
   {:data {:cols [] :rows []} :row_count 0})
@@ -140,7 +149,7 @@
                        :user {:email "test@example.com"}}]]
       (mt/with-temporary-setting-values [site-url "http://example.com"]
         (binding [urls/*dashcard-parameters* dashboard-params]
-          (let [result (channel/render-notification :channel/email notification {:recipients recipients})
+          (let [result (render-email! notification {:recipients recipients})
                 rendered-content (-> result first :message first :content)]
             (testing "Dashboard parameters are bound during rendering"
               (is (some? result))
@@ -165,7 +174,7 @@
                                                              (if (= 2 (-> part :card :id))
                                                                {:content [:div (lazy-seq (throw (ex-info "boom while realizing" {})))]}
                                                                {:content [:div "GOOD-CARD-BODY"]}))]
-          (let [result  (channel/render-notification :channel/email notification {:recipients recipients})
+          (let [result  (render-email! notification {:recipients recipients})
                 content (-> result first :message first :content)]
             (is (string? content))
             (testing "the healthy card still renders"
@@ -184,8 +193,7 @@
                    :visualization_settings {:map.region "undefined_region"}
                    :dataset_query          query}
         render    (fn [download-level handler]
-                    (-> (channel/render-notification
-                         :channel/email
+                    (-> (render-email!
                          {:payload_type :notification/dashboard
                           :payload      {:dashboard              {:id 1 :name "Test Dashboard"}
                                          :parameters             []
@@ -358,7 +366,7 @@
         recipients   [{:type :notification-recipient/user :user {:email "test@example.com"}}]]
     (mt/with-dynamic-fn-redefs [email.impl/render-part (fn [_timezone _part _options] {:content [:div "BODY"]})]
       (t2/with-call-count [call-count]
-        (let [messages (channel/render-notification :channel/email notification {:recipients recipients})]
+        (let [messages (render-email! notification {:recipients recipients})]
           [(call-count) (count (filter #(= :attachment (:type %)) (-> messages first :message)))])))))
 
 (deftest dashboard-email-statements-per-csv-attachment-test
