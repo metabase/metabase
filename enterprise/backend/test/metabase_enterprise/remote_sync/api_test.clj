@@ -704,6 +704,50 @@
             (is (t2/exists? :model/Card :id main-card-id))
             (is (t2/exists? :model/Collection :id main-collection-id))))))))
 
+(deftest create-branch-refuses-names-git-cannot-use-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask]
+        (let [create! #(mt/user-http-request :crowberto :post %1 "ee/remote-sync/create-branch" {:name %2})
+              ascii   (apply str (repeat 250 "l"))]
+          (testing "names git accepts are created"
+            (doseq [branch ["dfx/y" "CaseTest" "a./b" "café" ascii]]
+              (is (=? {:status "success"} (create! 200 branch))))
+            (is (= (sort ["main" "dfx/y" "CaseTest" "a./b" "café" ascii])
+                   (:items (mt/user-http-request :crowberto :get 200 "ee/remote-sync/branches")))))
+          (testing "names git refuses are refused before anything is created"
+            (doseq [branch ["-asd" "HEAD" "a~b" "a:b" "main~0" "main^{commit}" "a b" "a..b" "x.lock" "a.lock/b" "a@{b"]]
+              (is (= (str branch " isn't a valid branch name in git.") (create! 400 branch)))))
+          (testing "names git reads as HEAD or a commit are refused"
+            (doseq [branch ["@" "0123456789abcdef0123456789ABCDEF01234567" (apply str (repeat 16 "beef"))]]
+              (is (= (str "Git reads " branch " as a commit rather than a branch. Choose another name.")
+                     (create! 400 branch)))))
+          (testing "names with invisible characters are refused"
+            (doseq [branch ["main\u200b" "a\u202eb" "a\u00a0b"]]
+              (is (= "Branch names can't have invisible characters like zero-width spaces or direction marks."
+                     (create! 400 branch)))))
+          (testing "names longer than 250 bytes are refused"
+            (doseq [branch [(str ascii "l") (apply str (repeat 126 "é"))]]
+              (is (= "Branch names can be at most 250 bytes long." (create! 400 branch)))))
+          (testing "names git can't store beside an existing branch are refused"
+            (is (= "The branch dfx conflicts with the existing branch dfx/y. Choose another name." (create! 400 "dfx")))
+            (is (= "The branch main/x conflicts with the existing branch main. Choose another name."
+                   (create! 400 "main/x")))
+            (is (= "The branch DFX conflicts with the existing branch dfx/y. Choose another name." (create! 400 "DFX")))
+            (testing "a name that differs only in case is refused, as existing where the file system ignores case"
+              (is (contains? #{"The branch casetest conflicts with the existing branch CaseTest. Choose another name."
+                               "The branch casetest already exists in the repository."}
+                             (create! 400 "casetest")))))
+          (testing "stashing to a name git refuses is refused before a task starts"
+            (let [task-count (t2/count :model/RemoteSyncTask)]
+              (is (= "a b isn't a valid branch name in git."
+                     (mt/user-http-request :crowberto :post 400 "ee/remote-sync/stash"
+                                           {:new_branch "a b" :message "Stash"})))
+              (is (= task-count (t2/count :model/RemoteSyncTask)))))
+          (testing "refused names leave the branches of the repository as they were"
+            (is (= (sort ["main" "dfx/y" "CaseTest" "a./b" "café" ascii])
+                   (:items (mt/user-http-request :crowberto :get 200 "ee/remote-sync/branches"))))))))))
+
 (defn- worktree-card
   "The copy of `card` in the worktree with `worktree-id`."
   [worktree-id card]
