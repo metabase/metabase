@@ -365,6 +365,24 @@
       (dashboard/update-dashboards! [{:id dashboard-id :archived true :collection_id archived-id}])
       (is (= archived-id (t2/select-one-fn :collection_id :model/Dashboard :id dashboard-id))))))
 
+(deftest saved-parameters-cannot-be-must-apply-test
+  (testing "a saved Dashboard's :parameters cannot carry :lib/must-apply?, which only the server sets at run time"
+    (let [param {:id "p1", :type :number/=, :lib/must-apply? true}]
+      ;; the write functions' schemas hold the rule: a plain Toucan write runs no parameter schema
+      (testing "creating"
+        (mt/with-model-cleanup [:model/Dashboard]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                #"disallowed key"
+                                (dashboard/create-dashboards! [{:creator_id (mt/user->id :rasta)
+                                                                :name       (mt/random-name)
+                                                                :parameters [param]}])))))
+      (testing "updating"
+        (mt/with-temp [:model/Dashboard {:keys [id]} {:parameters []}]
+          (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                #"disallowed key"
+                                (dashboard/update-dashboards! [{:id id, :parameters [param]}])))
+          (is (= [] (t2/select-one-fn :parameters :model/Dashboard :id id))))))))
+
 (deftest normalize-parameters-test
   (testing ":parameters should get normalized when coming out of the DB"
     (doseq [[target expected] {[:dimension [:field-id 1000]] [:dimension [:field 1000 nil]]
