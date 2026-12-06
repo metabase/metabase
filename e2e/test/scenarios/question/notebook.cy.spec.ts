@@ -143,6 +143,37 @@ describe("scenarios > question > notebook", { tags: "@slow" }, () => {
         .click();
       H.popover().findByText("Average of ...").should("be.visible");
     });
+
+    it("summarize column picker should fit its content when few options are shown (metabase#85041)", () => {
+      H.addSummaryField({ metric: "Count of rows" });
+      H.addSummaryGroupingField({ field: "Discount" });
+      H.addSummaryGroupingField({ table: "Product", field: "Category" });
+
+      cy.findByRole("button", { name: "Summarize" }).click();
+      H.popover().findByText("Sum of ...").click();
+
+      H.popover()
+        .findByTestId("aggregation-column-picker")
+        .should("be.visible");
+      H.popover().findByText("Discount: Auto binned").should("be.visible");
+      H.popover().findByText("Count").should("be.visible");
+
+      H.popover().then(($popover: JQuery<HTMLElement>) => {
+        cy.wrap($popover)
+          .findAllByTestId("dimension-list-item")
+          .should("have.length", 2)
+          .should(($items: JQuery<HTMLElement>) => {
+            const popover = $popover[0];
+            const lastItem = $items[$items.length - 1];
+
+            H.assertDescendantNotOverflowsContainer(lastItem, popover);
+            expect(
+              popover.getBoundingClientRect().bottom -
+                lastItem.getBoundingClientRect().bottom,
+            ).to.be.below(40);
+          });
+      });
+    });
   });
 
   it("should prompt to join with a model if the question is based on a model", () => {
