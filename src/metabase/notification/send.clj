@@ -604,9 +604,9 @@
             (send-notification-async! notification)))))))
 
 (defn shutdown!
-  "Shutdown all notification workers with wait up to [[timeout-ms]] milliseconds for each workers."
+  "Shut down the notification workers that have started, waiting up to [[default-shutdown-timeout-ms]] for each."
   []
-  (let [workers [dedup-priority-dispatcher simple-blocking-dispatcher]]
+  (let [workers (filter realized? [dedup-priority-dispatcher simple-blocking-dispatcher])]
     (log/with-context {:dispatcher-count (count workers)}
       (log/info "Shutting down notification dispatchers...")
       (try
