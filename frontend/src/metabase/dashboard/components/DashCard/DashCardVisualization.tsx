@@ -10,7 +10,7 @@ import { PLUGIN_CONTENT_TRANSLATION } from "metabase/content-translation/plugins
 import CS from "metabase/css/core/index.css";
 import { setParameterValuesFromQueryParams } from "metabase/dashboard/actions/parameters";
 import { dashboardClickActionMode } from "metabase/dashboard/click-behavior/mode";
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import { useClickBehaviorData } from "metabase/dashboard/hooks";
 import { useResponsiveParameterList } from "metabase/dashboard/hooks/use-responsive-parameter-list";
 import {
@@ -209,7 +209,7 @@ export function DashCardVisualization({
     isEditingParameter,
     onChangeLocation,
     enableEntityNavigation,
-  } = useDashboardContext();
+  } = useDashboardStableContext();
 
   const dispatch = useDispatch();
   const navigate = useNavigate();

@@ -5,6 +5,7 @@ import {
   DashboardContext,
   type DashboardContextOwnProps,
   type DashboardContextReturned,
+  DashboardStableContext,
 } from "metabase/dashboard/context";
 import {
   mapDispatchToProps,
@@ -38,10 +39,14 @@ const DashboardContextWithReduxProps = (
         })
       : (dashboardActionsOrGetter ?? null);
 
+  const value = { ...props, dashboardActions };
+
   return (
-    <DashboardContext.Provider value={{ ...props, dashboardActions }}>
-      {props.children}
-    </DashboardContext.Provider>
+    <DashboardStableContext.Provider value={value}>
+      <DashboardContext.Provider value={value}>
+        {props.children}
+      </DashboardContext.Provider>
+    </DashboardStableContext.Provider>
   );
 };
 
