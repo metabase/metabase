@@ -48,6 +48,14 @@
   (when-not import?
     (throw (feature-error))))
 
+(defenterprise without-unknown-keys
+  "`definition`, the value of the column `k` of an HTTP action, without the keys its schema doesn't declare, which an
+  import drops as it drops the keys any entity's spec doesn't read. Kept whole without the enterprise code, which holds
+  the schemas."
+  metabase-enterprise.http-actions.resolve
+  [_k definition]
+  definition)
+
 (defenterprise action-parameters
   "The parameters of the HTTP `action`, computed from the definition it resolves to, in the shape of the `:parameters`
   of every Action. None without the data apps feature."
