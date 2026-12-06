@@ -27,3 +27,8 @@
   [s]
   (when (re-matches #"[+-]?\d+" s)
     (bigint s)))
+
+(defn decimal-string?
+  "Checks if `x` is a string representing a decimal number with a fractional part (e.g. \"123.45\")."
+  [x]
+  (boolean (and (string? x) (re-matches #"[+-]?(?:\d+\.\d+|\.\d+)" x))))

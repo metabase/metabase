@@ -325,6 +325,9 @@ function compileNumber(node: Node): NumberValue | Lib.ExpressionParts {
   if (typeof number === "bigint") {
     return withNode(node, compileValue(String(number), "type/BigInteger"));
   }
+  if (typeof number === "string") {
+    return withNode(node, compileValue(number, "type/Decimal"));
+  }
 
   return number;
 }

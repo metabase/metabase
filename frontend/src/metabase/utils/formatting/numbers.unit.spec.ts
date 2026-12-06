@@ -518,6 +518,29 @@ describe("formatNumber with scale (multiply function)", () => {
     expect(formatNumber(BigInt(-5), { scale: 3 })).toBe("-15");
     expect(formatNumber(BigInt(-5), { scale: 2.5 })).toBe("-12.5");
   });
+
+  it("should preserve precision for large decimal strings (metabase#88888)", () => {
+    const bigDecimal = "12345678901234567890.1234567890";
+    expect(formatNumber(bigDecimal)).toBe("12,345,678,901,234,567,890.12");
+    expect(formatNumber(bigDecimal, { decimals: 10 })).toBe(
+      "12,345,678,901,234,567,890.1234567890",
+    );
+    expect(
+      formatNumber(`-${bigDecimal}`, {
+        decimals: 10,
+        negativeInParentheses: true,
+      }),
+    ).toBe("(12,345,678,901,234,567,890.1234567890)");
+    expect(
+      formatNumber(bigDecimal, {
+        number_style: "currency",
+        currency: "USD",
+      }),
+    ).toBe("$12,345,678,901,234,567,890.12");
+    expect(formatNumber(bigDecimal, { scale: 2, decimals: 10 })).toBe(
+      "24,691,357,802,469,135,780.2469135780",
+    );
+  });
 });
 
 describe("formatNumber with duration style", () => {

@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-return -- FIXME: any-typed values */
+import { compareNumberValues } from "metabase/utils/number";
 import { isNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 
@@ -105,8 +106,9 @@ function getBetweenFilterParts(
 ): Lib.NumberFilterParts | undefined {
   const [startValue, endValue] = values;
   if (isNotNull(startValue) && isNotNull(endValue)) {
-    const minValue = startValue < endValue ? startValue : endValue;
-    const maxValue = startValue < endValue ? endValue : startValue;
+    const startIsSmaller = compareNumberValues(startValue, endValue) < 0;
+    const minValue = startIsSmaller ? startValue : endValue;
+    const maxValue = startIsSmaller ? endValue : startValue;
 
     return {
       operator,
