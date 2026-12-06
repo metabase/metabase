@@ -158,6 +158,68 @@ describe.each([
   }
 });
 
+describe.each([
+  { display: "bar", getModel: getCartesianChartModel },
+  { display: "scatter", getModel: getScatterPlotModel },
+] as const)(
+  "$display chart with a metric value above 2^53 (metabase#83510)",
+  ({ display, getModel }) => {
+    const setup = () => {
+      const dimensionColumn = createMockColumn({
+        name: "bucket",
+        base_type: "type/Integer",
+      });
+      const metricColumn = createMockColumn({
+        name: "size",
+        base_type: "type/Decimal",
+      });
+
+      return getModel(
+        [
+          {
+            card: createMockCard({ id: 1, display }),
+            data: createMockDatasetData({
+              cols: [dimensionColumn, metricColumn],
+              rows: [
+                [1, 5000000000000000],
+                [2, "20000000000000000"],
+              ],
+            }),
+          },
+        ],
+        createMockVisualizationSettings({
+          "graph.dimensions": [dimensionColumn.name],
+          "graph.metrics": [metricColumn.name],
+          "graph.x_axis.scale": "ordinal",
+          "graph.y_axis.scale": "linear",
+          column: (column: DatasetColumn) => ({ column }),
+          series: () => ({ display }),
+        }),
+        [],
+        {
+          getColor: (name) => name,
+          measureText: () => 10,
+          measureTextHeight: () => 10,
+          fontFamily: "",
+          theme: DEFAULT_VISUALIZATION_THEME,
+        },
+      );
+    };
+
+    it("plots the value the API sends as a string and scales the y-axis to it", () => {
+      const model = setup();
+      const { dataKey } = model.seriesModels[0];
+
+      expect(model.dataset.map((datum) => datum[dataKey])).toEqual([
+        5000000000000000, 20000000000000000,
+      ]);
+      expect(model.leftAxisModel?.extent).toEqual([
+        5000000000000000, 20000000000000000,
+      ]);
+    });
+  },
+);
+
 describe("getCardsReferencedColumns", () => {
   const dimensionA = createMockColumn({
     name: "created_at",

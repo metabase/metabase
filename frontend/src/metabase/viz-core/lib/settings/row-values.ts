@@ -6,5 +6,12 @@ export const getNumberOr = <TValue, TReplacement>(
     return value;
   }
 
+  if (typeof value === "string" && value.trim() !== "") {
+    const number = Number(value);
+    if (Number.isFinite(number)) {
+      return number;
+    }
+  }
+
   return replacement;
 };

@@ -726,11 +726,9 @@ export function scaleDataset(
 
       const key = seriesModel.dataKey;
       if (key in datum) {
-        const scaledValue = Number.isFinite(datum[key])
-          ? // Unjustified type cast. FIXME
-            (datum[key] as number) * scale
-          : null;
-        transformedRecord[key] = scaledValue;
+        const value = getNumberOr(datum[key], null);
+        transformedRecord[key] =
+          value !== null && Number.isFinite(value) ? value * scale : null;
       }
     }
     return transformedRecord;
