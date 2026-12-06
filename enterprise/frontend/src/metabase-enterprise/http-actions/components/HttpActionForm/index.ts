@@ -9,7 +9,12 @@ export {
   useRows,
 } from "./HttpActionFormFields";
 export { OptionalNumberInput } from "./OptionalNumberInput";
-export { type FormErrors, getNotNumberErrors, getSaveErrors } from "./errors";
+export {
+  type FormErrors,
+  getNotNumberErrors,
+  getSaveErrors,
+  mergeErrors,
+} from "./errors";
 export {
   CodeField,
   NumberField,

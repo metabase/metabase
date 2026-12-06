@@ -32,22 +32,26 @@ export function getNotNumberErrors(value: unknown, path: string): FormErrors {
     return Number.isNaN(value) ? { [path]: t`Enter a number.` } : {};
   }
   if (Array.isArray(value)) {
-    return Object.assign(
-      {},
-      ...value.map((item, index) =>
-        getNotNumberErrors(item, `${path}[${index}]`),
-      ),
+    return mergeErrors(
+      value.map((item, index) => getNotNumberErrors(item, `${path}[${index}]`)),
     );
   }
   if (isObject(value)) {
-    return Object.assign(
-      {},
-      ...Object.entries(value).map(([key, item]) =>
+    return mergeErrors(
+      Object.entries(value).map(([key, item]) =>
         getNotNumberErrors(item, path === "" ? key : `${path}.${key}`),
       ),
     );
   }
   return {};
+}
+
+/** One map of the messages of all `errorMaps`; a key in several maps keeps the last one's message. */
+export function mergeErrors(errorMaps: FormErrors[]): FormErrors {
+  return errorMaps.reduce<FormErrors>(
+    (merged, errors) => ({ ...merged, ...errors }),
+    {},
+  );
 }
 
 export function getFirstError(errors: FormErrors): string | undefined {

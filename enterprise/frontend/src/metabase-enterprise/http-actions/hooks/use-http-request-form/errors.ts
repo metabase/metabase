@@ -4,6 +4,7 @@ import _ from "underscore";
 import {
   type FormErrors,
   getNotNumberErrors,
+  mergeErrors,
 } from "../../components/HttpActionForm";
 import { parseJsonBody } from "../../utils";
 
@@ -77,9 +78,8 @@ export function getRequestClientErrors(
   const { request } = values.http_action;
   return {
     ...getBodyErrors(request.body),
-    ...Object.assign(
-      {},
-      ...ROW_LISTS.map(({ key, getRows, duplicateMessage }) =>
+    ...mergeErrors(
+      ROW_LISTS.map(({ key, getRows, duplicateMessage }) =>
         getRowErrors(key, getRows(values), duplicateMessage),
       ),
     ),
