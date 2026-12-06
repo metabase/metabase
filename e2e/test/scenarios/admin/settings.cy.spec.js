@@ -269,6 +269,7 @@ describe("scenarios > admin > settings > email settings", () => {
   describe("self-hosted instance", () => {
     beforeEach(() => {
       cy.intercept("PUT", "api/email").as("smtpSaved");
+      cy.intercept("PUT", "/api/setting/email-reply-to").as("replyToSaved");
       H.restore();
       cy.signInAsAdmin();
       H.resetSnowplow();
@@ -322,15 +323,21 @@ describe("scenarios > admin > settings > email settings", () => {
         .should("be.visible");
 
       // Non SMTP-settings should save automatically
+      // Each save disables the setting inputs until the settings refetch completes.
       cy.findByLabelText("From Address")
+        .should("be.enabled")
         .clear()
         .type("mailer@metabase.test")
         .blur();
 
-      cy.findByLabelText("From Name").type("Sender Name").blur();
+      cy.findByLabelText("From Name")
+        .should("be.enabled")
+        .type("Sender Name")
+        .blur();
       cy.findByLabelText("Reply-To Address")
         .type("reply-to@metabase.test")
         .blur();
+      cy.wait("@replyToSaved");
 
       // Refresh page to confirm changes persist
       cy.reload();
@@ -448,6 +455,7 @@ describe("scenarios > admin > settings > email settings", () => {
     beforeEach(() => {
       cy.intercept("DELETE", "api/ee/email/override").as("smtpCleared");
       cy.intercept("PUT", "api/ee/email/override").as("smtpSaved");
+      cy.intercept("PUT", "/api/setting/email-reply-to").as("replyToSaved");
       H.restore();
       cy.signInAsAdmin();
       H.activateToken("pro-cloud");
@@ -501,15 +509,21 @@ describe("scenarios > admin > settings > email settings", () => {
         cy.findByLabelText("Custom SMTP Server").should("be.checked");
       });
 
+      // Each save disables the setting inputs until the settings refetch completes.
       cy.findByLabelText("From Address")
+        .should("be.enabled")
         .clear()
         .type("mailer@metabase.test")
         .blur();
 
-      cy.findByLabelText("From Name").type("Sender Name").blur();
+      cy.findByLabelText("From Name")
+        .should("be.enabled")
+        .type("Sender Name")
+        .blur();
       cy.findByLabelText("Reply-To Address")
         .type("reply-to@metabase.test")
         .blur();
+      cy.wait("@replyToSaved");
 
       // Refresh page to confirm changes persist
       cy.reload();
