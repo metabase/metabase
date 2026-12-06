@@ -13,17 +13,26 @@
    [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
-(mu/defn synced-measures-clause :- [:fn vector?]
-  "The clause over the Measure table aliased `alias` selecting the measures of the tables remote sync syncs."
-  [alias :- :keyword
-   opts  :- ::remote-sync.schema/synced-filter-opts]
-  [:and
-   (when-not (:include-archived? opts)
-     [:= (u/qualified-key alias :archived) false])
-   [:in (u/qualified-key alias :table_id)
-    ^:allow-subquery {:select [:settings.table_id]
-                      :from   [[(t2/table-name :model/TableUserSettings) :settings]]
-                      :where  (remote-sync/synced-filter-clause :model/TableUserSettings :settings opts)}]])
+(mu/defn synced-measures-filter-clause :- [:maybe [:fn vector?]]
+  "The clause over the Measure table aliased `alias` that the measures remote sync syncs meet, the unarchived ones, and
+  nil with `:built-in?`, since no measure is built in."
+  [alias               :- :keyword
+   {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
+  (when-not built-in?
+    [:= (u/qualified-key alias :archived) false]))
+
+(mu/defn synced-measure-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the measures remote sync syncs, the unarchived ones of the tables it syncs."
+  []
+  ^:allow-subquery
+  {:select    [[:measure.id :id]]
+   :from      [[(t2/table-name :model/Measure) :measure]]
+   :left-join [[(t2/table-name :model/TableUserSettings) :settings] [:= :settings.table_id :measure.table_id]
+               [(t2/table-name :model/Collection) :collection]      [:= :collection.id :settings.collection_id]]
+   :where     [:and
+               (synced-measures-filter-clause :measure nil)
+               (remote-sync/synced-filter-clause :model/TableUserSettings :settings nil)
+               (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil]})]})
 
 (mu/defn measure
   "The Measure with `id`, or nil."

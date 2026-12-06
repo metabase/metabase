@@ -40,7 +40,7 @@
               (deps.test/record-status-processed! :model/AnalysisFindingStatus :card card-id version))
             (deps.test/record-status-processed! :model/AnalysisFindingStatus :card outdated (dec version))
             (dependencies.db/mark-analysis-finding-statuses-stale! {:card #{changed}})
-            (models.analysis-finding-status/add-missing-analysis-finding-statuses! [:card])
+            (models.analysis-finding-status/sync-analysis-finding-statuses! [:card])
             (is (= 1 (t2/select-one-fn :stale :model/AnalysisFindingStatus :entity_type :card :entity_id unanalyzed)))
             (is (= [{:entity_type :card :entity_id changed :stale 1}
                     {:entity_type :card :entity_id unanalyzed :stale 1}

@@ -210,4 +210,4 @@
 
 (defmethod remote-sync/spec :model/TimelineEvent
   [_model]
-  {:synced-filter-clause timeline.db/synced-timeline-events-clause})
+  {:synced-ids-query timeline.db/synced-timeline-event-ids-query})

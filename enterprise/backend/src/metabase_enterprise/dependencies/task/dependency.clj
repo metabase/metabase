@@ -125,15 +125,18 @@
 
 (mu/defn- update-entity-batch! :- ms/IntGreaterThanOrEqualToZero
   "Compute the dependencies of the entities of `entity-type` whose pending `statuses` the job took, clearing each one's
-  `stale` count unless a write raised it meanwhile, or counting its failure, returning how many of them exist, the
-  dependencies stored together, or for each entity when that fails."
+  `stale` count unless a write raised it meanwhile, or counting its failure, and delete the statuses of those that are
+  gone, with the Dependencies from them, returning how many statuses it took, the dependencies stored together, or for
+  each entity when that fails."
   [entity-type :- ::deps.dependency-types/dependency-types
    statuses    :- [:sequential ::deps.schema/pending-status]
    opts        :- ::deps.schema/job-opts]
   (lib-be/with-metadata-provider-cache
     (let [type-name (name entity-type)
           stale     (into {} (map (juxt :entity_id :stale)) statuses)
-          entities  (hydrated-entities entity-type (set (keys stale)))]
+          entities  (hydrated-entities entity-type (set (keys stale)))
+          found     (into #{} (map :id) entities)]
+      (models.dependency-status/delete-statuses! (task.util/status-entities (remove (comp found :entity_id) statuses)))
       (log/debugf "Processing a batch of %s %s(s)..." (count entities) type-name)
       (let [computed (task.util/keep-in-parallel
                       (:threads opts 1)
@@ -156,20 +159,19 @@
                   (store-and-clear! entity-type stale [pair])
                   (catch Throwable e
                     (handle-failure! entity-type (:id (first pair)) e))))))))
-      (count entities))))
+      (count statuses))))
 
 (mu/defn- sync-statuses! :- :nil
   "Delete the DependencyStatuses of deleted entities, with the Dependencies from them, and insert one for each entity
-  without one."
+  without one, which writes without a lifecycle event leave behind."
   []
   (when (premium-features/has-feature? :dependencies)
-    (models.dependency-status/delete-removed-statuses!)
-    (models.dependency-status/add-missing-statuses!))
+    (models.dependency-status/sync-statuses!))
   nil)
 
 (mu/defn- update-dependencies! :- [:maybe :boolean]
-  "Update the dependencies of up to a batch of entities with pending statuses, triggering the jobs that read them, and
-  return whether the batch found any of those entities."
+  "Update the dependencies of up to a batch of entities with pending statuses, deleting the statuses it takes of types
+  the job doesn't compute, triggering the jobs that read them, and return whether the batch took any statuses."
   [opts :- ::deps.schema/job-opts]
   (when (premium-features/has-feature? :dependencies)
     (let [entity-types (deps.calculation/computed-types)
@@ -177,10 +179,12 @@
                                  (dependencies.db/pending-dependency-statuses
                                   entity-types (deps.settings/dependency-backfill-batch-size)
                                   models.dependency/current-dependency-analysis-version opts))
-          processed    (reduce + 0 (for [entity-type entity-types
-                                         :let        [statuses (get pending entity-type)]
-                                         :when       (seq statuses)]
-                                     (update-entity-batch! entity-type statuses opts)))]
+          others       (task.util/status-entities (mapcat val (apply dissoc pending entity-types)))
+          _            (models.dependency-status/delete-statuses! others)
+          processed    (reduce + (count others) (for [entity-type entity-types
+                                                      :let        [statuses (get pending entity-type)]
+                                                      :when       (seq statuses)]
+                                                  (update-entity-batch! entity-type statuses opts)))]
       (when (pos? processed)
         (log/debug "Updated" processed "entities.")
         (task.analysis-finding/trigger-analysis-finding-job!)

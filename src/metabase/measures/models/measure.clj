@@ -260,7 +260,8 @@
 (defmethod remote-sync/spec :model/Measure
   [_model]
   {:synced-items         measures.db/synced-measure-items
-   :synced-filter-clause measures.db/synced-measures-clause})
+   :synced-ids-query     measures.db/synced-measure-ids-query
+   :synced-filter-clause measures.db/synced-measures-filter-clause})
 
 (defmethod revisions/spec :model/Measure [_model]
   {:track        revision-columns

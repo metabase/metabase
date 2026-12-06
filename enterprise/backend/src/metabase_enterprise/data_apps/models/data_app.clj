@@ -371,8 +371,9 @@
 
 (defmethod remote-sync/spec :model/DataApp
   [_model]
-  {:name         :slug
-   :synced-items data-apps.db/synced-data-app-items})
+  {:name             :slug
+   :synced-items     data-apps.db/synced-data-app-items
+   :synced-ids-query data-apps.db/synced-data-app-ids-query})
 
 (defmethod search/spec :model/DataApp
   [_model]

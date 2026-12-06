@@ -12,7 +12,6 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
-   [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.run-tracking.core :as rt]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
@@ -20,23 +19,40 @@
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
-(mu/defn synced-transform-tests-clause :- [:fn vector?]
-  "The clause over the TransformTest table aliased `alias` selecting the tests of the transforms remote sync syncs."
-  [alias :- :keyword
-   opts  :- ::remote-sync.schema/synced-filter-opts]
-  (remote-sync/synced-fk-clause alias :transform_id :model/Transform opts))
+(mu/defn synced-transform-test-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the tests of the transforms remote sync syncs."
+  []
+  ^:allow-subquery
+  {:select    [[:test.id :id]]
+   :from      [[(t2/table-name :model/TransformTest) :test]]
+   :left-join [[(t2/table-name :model/Transform) :transform] [:= :transform.id :test.transform_id]]
+   :where     (remote-sync/synced-filter-clause :model/Transform :transform nil)})
 
-(mu/defn synced-card-tests-clause :- [:fn vector?]
-  "The clause over the CardTest table aliased `alias` selecting the tests of the cards remote sync syncs."
-  [alias :- :keyword
-   opts  :- ::remote-sync.schema/synced-filter-opts]
-  (remote-sync/synced-fk-clause alias :card_id :model/Card opts))
+(mu/defn synced-card-test-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the tests of the Cards remote sync syncs."
+  []
+  ^:allow-subquery
+  {:select    [[:test.id :id]]
+   :from      [[(t2/table-name :model/CardTest) :test]]
+   :left-join [[(t2/table-name :model/Card) :card]             [:= :card.id :test.card_id]
+               [(t2/table-name :model/Collection) :collection] [:= :collection.id :card.collection_id]]
+   :where     [:and
+               (remote-sync/synced-filter-clause :model/Card :card nil)
+               (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil :data-apps]})]})
 
-(mu/defn synced-segment-tests-clause :- [:fn vector?]
-  "The clause over the SegmentTest table aliased `alias` selecting the tests of the segments remote sync syncs."
-  [alias :- :keyword
-   opts  :- ::remote-sync.schema/synced-filter-opts]
-  (remote-sync/synced-fk-clause alias :segment_id :model/Segment opts))
+(mu/defn synced-segment-test-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the tests of the segments remote sync syncs."
+  []
+  ^:allow-subquery
+  {:select    [[:test.id :id]]
+   :from      [[(t2/table-name :model/SegmentTest) :test]]
+   :left-join [[(t2/table-name :model/Segment) :segment]            [:= :segment.id :test.segment_id]
+               [(t2/table-name :model/TableUserSettings) :settings] [:= :settings.table_id :segment.table_id]
+               [(t2/table-name :model/Collection) :collection]      [:= :collection.id :settings.collection_id]]
+   :where     [:and
+               (remote-sync/synced-filter-clause :model/Segment :segment nil)
+               (remote-sync/synced-filter-clause :model/TableUserSettings :settings nil)
+               (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil]})]})
 
 (mr/def ::untested-subject
   [:map {:closed true}
@@ -63,18 +79,19 @@
    testable      :- [:fn vector?]
    synced-only?  :- :boolean]
   (mapv #(merge {:collection_id nil :kind kind} %)
-        (t2/query {:select   (cond-> [:subject.id :subject.entity_id :subject.name]
-                               (keyword? kind) (conj [kind :kind])
-                               collection?     (conj :subject.collection_id))
-                   :from     [[(t2/table-name subject-model) :subject]]
-                   :where    (cond-> [:and
+        (t2/query (cond-> {:select   (cond-> [:subject.id :subject.entity_id :subject.name]
+                                       (keyword? kind) (conj [kind :kind])
+                                       collection?     (conj :subject.collection_id))
+                           :from     [[(t2/table-name subject-model) :subject]]
+                           :where    [:and
                                       testable
                                       [:not [:exists ^:allow-subquery
                                              {:select [1]
                                               :from   [[(t2/table-name test-model) :saved_test]]
                                               :where  [:= (u/qualified-key :saved_test subject-key) :subject.id]}]]]
-                               synced-only? (conj (remote-sync/synced-filter-clause subject-model :subject nil)))
-                   :order-by [[:subject.id :asc]]})))
+                           :order-by [[:subject.id :asc]]}
+                    synced-only? (assoc :join [[(remote-sync/synced-ids-query subject-model) :synced]
+                                               [:= :synced.id :subject.id]])))))
 
 (mu/defn untested-transforms :- [:sequential ::untested-subject]
   "The query transforms on the Databases with `database-ids` that have no TransformTest; with `synced-only?`, only the
@@ -449,11 +466,26 @@
                                            [:include-archived? {:optional true} [:maybe :boolean]]]]
   (tests-of-subjects :model/CardTest :card_id :model/Card card-id include-archived?))
 
-(mu/defn synced-action-tests-clause :- [:fn vector?]
-  "The clause over the ActionTest table aliased `alias` selecting the tests of the actions remote sync syncs."
-  [alias :- :keyword
-   opts  :- ::remote-sync.schema/synced-filter-opts]
-  (remote-sync/synced-fk-clause alias :action_id :model/Action opts))
+(mu/defn synced-action-test-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the tests of the actions remote sync syncs."
+  []
+  ^:allow-subquery
+  {:select    [[:test.id :id]]
+   :from      [[(t2/table-name :model/ActionTest) :test]]
+   :left-join [[(t2/table-name :model/Action) :action]         [:= :action.id :test.action_id]
+               [(t2/table-name :model/Collection) :collection] [:= :collection.id :action.collection_id]]
+   :where     [:and
+               (remote-sync/synced-filter-clause :model/Action :action nil)
+               [:or
+                (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil :data-actions :data-apps]})
+                [:and [:= :action.collection_id nil] [:= :action.model_id nil]]]]})
+
+(mu/defn synced-test-suite-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the test suites remote sync syncs, all of them, whatever their members."
+  []
+  ^:allow-subquery
+  {:select [[:suite.id :id]]
+   :from   [[(t2/table-name :model/TestSuite) :suite]]})
 
 (mu/defn action :- [:maybe ::actions.schema/action]
   "The Action with `action-id`, with the columns of its type, or nil."

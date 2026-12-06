@@ -249,7 +249,8 @@
 (defmethod remote-sync/spec :model/Segment
   [_model]
   {:synced-items         segments.db/synced-segment-items
-   :synced-filter-clause segments.db/synced-segments-clause})
+   :synced-ids-query     segments.db/synced-segment-ids-query
+   :synced-filter-clause segments.db/synced-segments-filter-clause})
 
 (defmethod revisions/spec :model/Segment [_model]
   {:track        revision-columns

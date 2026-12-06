@@ -16,20 +16,37 @@
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
-(mu/defn synced-timeline-events-clause :- [:fn vector?]
-  "The clause over the TimelineEvent table aliased `alias` selecting the events of the timelines remote sync syncs."
-  [alias :- :keyword
-   opts  :- ::remote-sync.schema/synced-filter-opts]
-  (remote-sync/synced-fk-clause alias :timeline_id :model/Timeline opts))
+(mu/defn synced-timelines-filter-clause :- [:maybe [:fn vector?]]
+  "The clause over the Timeline table aliased `alias` that the timelines remote sync syncs meet, the unarchived ones,
+  and nil with `:built-in?`, since no timeline is built in."
+  [alias               :- :keyword
+   {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
+  (when-not built-in?
+    [:= (u/qualified-key alias :archived) false]))
 
-(mu/defn synced-timelines-clause :- [:fn vector?]
-  "The clause over the Timeline table aliased `alias` selecting the timelines remote sync syncs."
-  [alias :- :keyword
-   opts  :- ::remote-sync.schema/synced-filter-opts]
-  [:and
-   (when-not (:include-archived? opts)
-     [:= (u/qualified-key alias :archived) false])
-   (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)])
+(mu/defn synced-timeline-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the timelines remote sync syncs, the unarchived ones in a Collection it syncs."
+  []
+  ^:allow-subquery
+  {:select    [[:timeline.id :id]]
+   :from      [[(t2/table-name :model/Timeline) :timeline]]
+   :left-join [[(t2/table-name :model/Collection) :collection]
+               [:= :collection.id :timeline.collection_id]]
+   :where     [:and
+               (synced-timelines-filter-clause :timeline nil)
+               (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil]})]})
+
+(mu/defn synced-timeline-event-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the events of the timelines remote sync syncs."
+  []
+  ^:allow-subquery
+  {:select    [[:event.id :id]]
+   :from      [[(t2/table-name :model/TimelineEvent) :event]]
+   :left-join [[(t2/table-name :model/Timeline) :timeline]     [:= :timeline.id :event.timeline_id]
+               [(t2/table-name :model/Collection) :collection] [:= :collection.id :timeline.collection_id]]
+   :where     [:and
+               (synced-timelines-filter-clause :timeline nil)
+               (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil]})]})
 
 (mu/defn timelines-in-visible-collections
   "The Timelines whose archived flag is `archived` in the Collections visible to the current user, in

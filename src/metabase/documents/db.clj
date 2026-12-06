@@ -43,15 +43,28 @@
      :else true]
     [:inline false]))
 
-(mu/defn synced-documents-clause :- [:fn vector?]
-  "The clause over the Document table aliased `alias` selecting the documents remote sync syncs."
-  [alias :- :keyword
-   opts  :- ::remote-sync.schema/synced-filter-opts]
-  [:and
-   (when-not (:include-archived? opts)
-     [:= (u/qualified-key alias :archived) false])
-   [:= (u/qualified-key alias :exploration_id) nil]
-   (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)])
+(mu/defn synced-documents-filter-clause :- [:maybe [:fn vector?]]
+  "The clause over the Document table aliased `alias` that the documents remote sync syncs meet, the unarchived ones of
+  no exploration, and nil with `:built-in?`, since no document is built in."
+  [alias               :- :keyword
+   {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
+  (when-not built-in?
+    [:and
+     [:= (u/qualified-key alias :archived) false]
+     [:= (u/qualified-key alias :exploration_id) nil]]))
+
+(mu/defn synced-document-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the documents remote sync syncs, the unarchived ones of no exploration in a
+  Collection it syncs."
+  []
+  ^:allow-subquery
+  {:select    [[:document.id :id]]
+   :from      [[(t2/table-name :model/Document) :document]]
+   :left-join [[(t2/table-name :model/Collection) :collection]
+               [:= :collection.id :document.collection_id]]
+   :where     [:and
+               (synced-documents-filter-clause :document nil)
+               (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil]})]})
 
 (mu/defn document
   "The Document with `id`, or nil."

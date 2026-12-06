@@ -36,27 +36,43 @@
 
 ;;; ------------------------------------------------ Transform ------------------------------------------------
 
-(mu/defn synced-transform-tags-clause :- [:fn vector?]
-  "The clause over the TransformTag table aliased `alias` selecting the tags remote sync syncs, all but the built-in ones."
-  [alias :- :keyword
-   _opts :- ::remote-sync.schema/synced-filter-opts]
-  [:= (u/qualified-key alias :built_in_type) nil])
+(mu/defn synced-transform-tags-filter-clause :- [:fn vector?]
+  "The clause over the TransformTag table aliased `alias` that the tags remote sync syncs meet, all but the built-in
+  ones, or with `:built-in?` that the built-in tags every instance has meet."
+  [alias               :- :keyword
+   {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
+  (if built-in?
+    [:not= (u/qualified-key alias :built_in_type) nil]
+    [:= (u/qualified-key alias :built_in_type) nil]))
+
+(mu/defn synced-transform-tag-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the tags remote sync syncs, all but the built-in ones."
+  []
+  ^:allow-subquery
+  {:select [[:tag.id :id]]
+   :from   [[(t2/table-name :model/TransformTag) :tag]]
+   :where  (synced-transform-tags-filter-clause :tag nil)})
 
 (mu/defn tag-entity-ids :- [:set :string]
   "Those of the `entity-ids` some TransformTag has."
   [entity-ids :- [:sequential :string]]
   (set (t2/select-fn-set :entity_id :model/TransformTag :entity_id [:in entity-ids])))
 
-(mu/defn built-in-transform-tags-clause :- [:fn vector?]
-  "The clause over the TransformTag table aliased `alias` selecting the built-in tags every instance has."
-  [alias :- :keyword]
-  [:not= (u/qualified-key alias :built_in_type) nil])
+(mu/defn synced-transform-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the transforms remote sync syncs, all of them."
+  []
+  ^:allow-subquery
+  {:select [[:transform.id :id]]
+   :from   [[(t2/table-name :model/Transform) :transform]]})
 
-(mu/defn synced-transform-transform-tags-clause :- [:fn vector?]
-  "The clause over the TransformTransformTag table aliased `alias` selecting the tags of synced transforms."
-  [alias :- :keyword
-   opts  :- ::remote-sync.schema/synced-filter-opts]
-  (remote-sync/synced-fk-clause alias :transform_id :model/Transform opts))
+(mu/defn synced-transform-transform-tag-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the tag links of the transforms remote sync syncs."
+  []
+  ^:allow-subquery
+  {:select    [[:link.id :id]]
+   :from      [[(t2/table-name :model/TransformTransformTag) :link]]
+   :left-join [[(t2/table-name :model/Transform) :transform] [:= :transform.id :link.transform_id]]
+   :where     (remote-sync/synced-filter-clause :model/Transform :transform nil)})
 
 (mu/defn transform
   "The Transform with `transform-id`, or nil."

@@ -27,26 +27,49 @@
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
-(mu/defn synced-dashboard-tabs-clause :- [:fn vector?]
-  "The clause over the DashboardTab table aliased `alias` selecting the tabs of the Dashboards remote sync syncs."
-  [alias :- :keyword
-   opts  :- ::remote-sync.schema/synced-filter-opts]
-  (remote-sync/synced-fk-clause alias :dashboard_id :model/Dashboard opts))
+(mu/defn synced-dashboards-filter-clause :- [:maybe [:fn vector?]]
+  "The clause over the Dashboard table aliased `alias` that the Dashboards remote sync syncs meet, the unarchived ones,
+  and nil with `:built-in?`, since no Dashboard is built in."
+  [alias               :- :keyword
+   {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
+  (when-not built-in?
+    [:= (u/qualified-key alias :archived) false]))
 
-(mu/defn synced-dashcards-clause :- [:fn vector?]
-  "The clause over the DashboardCard table aliased `alias` selecting the cards of the Dashboards remote sync syncs."
-  [alias :- :keyword
-   opts  :- ::remote-sync.schema/synced-filter-opts]
-  (remote-sync/synced-fk-clause alias :dashboard_id :model/Dashboard opts))
+(mu/defn synced-dashboard-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the Dashboards remote sync syncs, the unarchived ones in a Collection it syncs."
+  []
+  ^:allow-subquery
+  {:select    [[:dashboard.id :id]]
+   :from      [[(t2/table-name :model/Dashboard) :dashboard]]
+   :left-join [[(t2/table-name :model/Collection) :collection]
+               [:= :collection.id :dashboard.collection_id]]
+   :where     [:and
+               (synced-dashboards-filter-clause :dashboard nil)
+               (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil]})]})
 
-(mu/defn synced-dashboards-clause :- [:fn vector?]
-  "The clause over the Dashboard table aliased `alias` selecting the Dashboards remote sync syncs."
-  [alias :- :keyword
-   opts  :- ::remote-sync.schema/synced-filter-opts]
-  [:and
-   (when-not (:include-archived? opts)
-     [:= (u/qualified-key alias :archived) false])
-   (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)])
+(mu/defn synced-dashcard-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the cards of the Dashboards remote sync syncs."
+  []
+  ^:allow-subquery
+  {:select    [[:dashcard.id :id]]
+   :from      [[(t2/table-name :model/DashboardCard) :dashcard]]
+   :left-join [[(t2/table-name :model/Dashboard) :dashboard]   [:= :dashboard.id :dashcard.dashboard_id]
+               [(t2/table-name :model/Collection) :collection] [:= :collection.id :dashboard.collection_id]]
+   :where     [:and
+               (synced-dashboards-filter-clause :dashboard nil)
+               (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil]})]})
+
+(mu/defn synced-dashboard-tab-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the tabs of the Dashboards remote sync syncs."
+  []
+  ^:allow-subquery
+  {:select    [[:tab.id :id]]
+   :from      [[(t2/table-name :model/DashboardTab) :tab]]
+   :left-join [[(t2/table-name :model/Dashboard) :dashboard]   [:= :dashboard.id :tab.dashboard_id]
+               [(t2/table-name :model/Collection) :collection] [:= :collection.id :dashboard.collection_id]]
+   :where     [:and
+               (synced-dashboards-filter-clause :dashboard nil)
+               (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil]})]})
 
 (mu/defn dashboard
   "The Dashboard with `dashboard-id`, or nil."

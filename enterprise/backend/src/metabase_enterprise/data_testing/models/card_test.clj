@@ -133,8 +133,8 @@
 
 (defmethod remote-sync/spec :model/CardTest
   [_model]
-  {:synced-items         data-testing.db/synced-card-test-items
-   :synced-filter-clause data-testing.db/synced-card-tests-clause})
+  {:synced-items     data-testing.db/synced-card-test-items
+   :synced-ids-query data-testing.db/synced-card-test-ids-query})
 
 (defmethod revisions/spec :model/CardTest [_model]
   {:track         revision-columns

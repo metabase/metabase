@@ -124,8 +124,9 @@
 
 (defmethod remote-sync/spec :model/Glossary
   [_model]
-  {:name         :term
-   :synced-items glossary.db/synced-glossary-items})
+  {:name             :term
+   :synced-items     glossary.db/synced-glossary-items
+   :synced-ids-query glossary.db/synced-glossary-ids-query})
 
 (defmethod audit/spec :model/Glossary [_model]
   {:track          [:term]

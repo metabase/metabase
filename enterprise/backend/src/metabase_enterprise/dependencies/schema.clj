@@ -47,6 +47,11 @@
    [:entity_type :string]
    [:entity_id   ms/PositiveInt]])
 
+(mr/def ::id-page
+  "A range of the primary keys of a table that one read of a status sync covers, as the `[after through]` ids that
+  bound it, `after` excluded."
+  [:tuple :int :int])
+
 (mr/def ::pending-status
   "An entity a job is to process, with the `stale` count of its status when the job picked it."
   [:map {:closed true}

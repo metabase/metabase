@@ -543,7 +543,7 @@
 
 (defmethod remote-sync/spec :model/DashboardCard
   [_model]
-  {:synced-filter-clause dashboards.db/synced-dashcards-clause})
+  {:synced-ids-query dashboards.db/synced-dashcard-ids-query})
 
 (defmethod eid-translation/spec :model/DashboardCard [_model]
   {:names [:dashboard-card]})

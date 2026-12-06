@@ -1,9 +1,10 @@
 (ns metabase-enterprise.dependencies.task.util
   "The scheduling the dependencies module's self-rescheduling jobs share, each job described by a map of its
   `:job-type`, `:job-key`, `:trigger-key` and `:job-name`, the getters of its `:batch-size`, `:delay-minutes` and
-  `:variance-minutes` settings, `:sync!`, which brings its statuses in line with the rows once per run or drain, before
-  its batches, and `:run-batch!`, which processes a batch with a `::dependencies.schema/job-opts` map and returns how
-  many seconds from now to run again, or nil to stop."
+  `:variance-minutes` settings, `:sync!`, which brings its statuses in line with the rows where writes without a
+  lifecycle event left them, in the status sync job and before the batches of a drain, and `:run-batch!`, which
+  processes a batch of its statuses with a `::dependencies.schema/job-opts` map and returns how many seconds from now
+  to run again, or nil to stop."
   (:require
    [clojurewerkz.quartzite.jobs :as jobs]
    [clojurewerkz.quartzite.triggers :as triggers]
@@ -116,22 +117,25 @@
           (task/schedule-task! scheduler job trigger))))))
 
 (mu/defn run-and-reschedule! :- :any
-  "Bring the statuses of `job` in line with the rows and run a batch, unless a batch size that isn't positive disables
-  it, then schedule its next run when the batch asks for one, and after [[next-run-delay]] when it throws, before
-  rethrowing, so a failure doesn't stop it until the next write."
-  [scheduler                                            :- MaybeScheduler
-   {:keys [job-name batch-size sync! run-batch!] :as job} :- Job]
+  "Run a batch of `job`, unless a batch size that isn't positive disables it, then schedule its next run when the batch
+  asks for one, and after [[next-run-delay]] when it throws, before rethrowing, so a failure doesn't stop it until the
+  next write."
+  [scheduler                                      :- MaybeScheduler
+   {:keys [job-name batch-size run-batch!] :as job} :- Job]
   (if (pos? (batch-size))
     (try
-      (if-some [delay-in-seconds (run-locked! job (fn []
-                                                    (sync!)
-                                                    (run-batch! {})))]
+      (if-some [delay-in-seconds (run-locked! job #(run-batch! {}))]
         (schedule-run! scheduler job delay-in-seconds)
         (log/debug "Job" job-name "has nothing more to do, stopping."))
       (catch Throwable e
         (schedule-run! scheduler job (next-run-delay job))
         (throw e)))
     (log/debug "Job" job-name "has a batch size that isn't positive, stopping.")))
+
+(mu/defn status-entities :- [:sequential ::dependencies.schema/status-entity]
+  "The entities of the pending `statuses` a job took, as their statuses store them."
+  [statuses :- [:sequential ::dependencies.schema/pending-status]]
+  (mapv (fn [{:keys [entity_type entity_id]}] {:entity_type (name entity_type) :entity_id entity_id}) statuses))
 
 (mu/defn enabled? :- :boolean
   "Whether `job` runs, which a batch size that isn't positive prevents."
@@ -177,9 +181,10 @@
   (* 60 60 1000))
 
 (mu/defn drain! :- [:enum :drained :disabled :limited]
-  "Bring the statuses of each of `jobs` in line with the rows once, so a row created meanwhile waits for the next run,
-  then run batches of them in place, a batch of each in turn, until each in a row finds nothing to do, so no work one
-  leaves for a later one is left pending, until one is disabled, or until [[drain-millis]] passed."
+  "Bring the statuses of each of `jobs` in line with the rows once, as the status sync job does daily, so a row created
+  meanwhile waits for the next run, then run batches of them in place, a batch of each in turn, until each in a row
+  finds nothing to do, so no work one leaves for a later one is left pending, until one is disabled, or until
+  [[drain-millis]] passed."
   [jobs :- [:sequential ::in-place-job]]
   (run! #((:sync! %)) jobs)
   (let [deadline    (u/deadline-in drain-millis)

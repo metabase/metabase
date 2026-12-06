@@ -236,9 +236,9 @@
           (is (t2/exists? :model/Dependency :from_entity_type :card :from_entity_id card-id
                           :to_entity_type :table :to_entity_id (mt/id :orders))))))))
 
-(deftest ^:synchronized pending-status-of-uncomputed-type-does-not-fill-batch-test
-  (testing "a run deletes a pending DependencyStatus of a type the job doesn't compute, which its batch would otherwise
-           take first and skip"
+(deftest ^:synchronized pending-status-of-uncomputed-type-deleted-by-batch-test
+  (testing "a batch deletes the pending DependencyStatus it takes of a type the job doesn't compute, so that it takes no
+           batch after it"
     (backfill-all-existing-entities!)
     (with-redefs [env/env (assoc env/env :mb-dependency-backfill-batch-size "1")]
       (mt/with-premium-features #{:dependencies}
@@ -248,7 +248,8 @@
                                                  :entity_id        (mt/id :orders)
                                                  :stale            1
                                                  :analysis_version dependencies.model/current-dependency-analysis-version})
-            (backfill-dependencies-single-trigger!)
+            (dotimes [_ 2]
+              (backfill-dependencies-single-trigger!))
             (assert-processed :card card-id)
             (is (not (t2/exists? :model/DependencyStatus :entity_type :table :entity_id (mt/id :orders))))))))))
 
@@ -274,8 +275,7 @@
             (mt/with-premium-features #{}
               (mt/with-temp [:model/Card {card1-id :id} card-data
                              :model/Card {card2-id :id} card-data]
-                (forget-status! :card card1-id)
-                (forget-status! :card card2-id)
+                (deps.dependency-status/add-statuses! {:card #{card1-id card2-id}})
                 (let [both-processed? #(every? (partial processed? :card) [card1-id card2-id])]
                   (is (not (both-processed?)))
                   (mt/with-premium-features #{:dependencies}
@@ -428,18 +428,21 @@
         (is (t2/exists? :model/Dependency :from_entity_type :card :from_entity_id card-id
                         :to_entity_type :table :to_entity_id (mt/id :orders)))))))
 
-(deftest ^:synchronized has-pending-entities?-counts-no-status-row-test
-  (testing "has-pending-entities? (backing /backfill-status) stays consistent with what the dependency job processes"
+(deftest ^:synchronized has-pending-entities?-counts-synced-status-rows-test
+  (testing "has-pending-entities? (backing /backfill-status) counts the statuses the dependency job processes, which the
+           status sync adds for the entities without one"
     (backfill-all-existing-entities!)
     (mt/with-premium-features #{}
-      ;; Clean slate: nothing left to process.
       (is (false? (deps.dependency-status/has-pending-entities?))
           "Expected no pending work after backfilling all existing entities")
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query orders)}]
-        ;; A card with no status row is pending work, even though no DependencyStatus row exists.
         (is (not (t2/exists? :model/DependencyStatus :entity_type :card :entity_id card-id)))
+        (is (false? (deps.dependency-status/has-pending-entities?))
+            "Expected no pending work before the status sync adds the card's status")
+        (mt/with-premium-features #{:dependencies}
+          (#'task.dependency/sync-statuses!))
         (is (true? (deps.dependency-status/has-pending-entities?))
-            "Expected pending work: a card with no status row still needs calculation")
+            "Expected pending work once the card has a status")
         (backfill-dependencies-single-trigger!)
         (assert-processed :card card-id)
         (is (false? (deps.dependency-status/has-pending-entities?))
@@ -572,8 +575,8 @@
                      :model/Card {card2-id :id} {:dataset_query (mt/mbql-query products)}]
         (mt/with-dynamic-fn-redefs [dependencies.db/app-db-reachable? (constantly false)]
           (run-while-card-reads-fail! #{card1-id card2-id} (ex-info "connection lost" {})
-            #(dotimes [_ (deps.settings/dependency-max-failures)]
-               (is (thrown-with-msg? Exception #"connection lost" (backfill-dependencies-single-trigger!))))))
+                                      #(dotimes [_ (deps.settings/dependency-max-failures)]
+                                         (is (thrown-with-msg? Exception #"connection lost" (backfill-dependencies-single-trigger!))))))
         (is (not (counted-failure? card1-id card2-id)))
         (testing "and the entities compute once reads work again"
           (backfill-dependencies-single-trigger!)
@@ -609,7 +612,7 @@
         (mt/with-temp [:model/Card {good-id :id} {:dataset_query (deps.test/table-query :orders)}
                        :model/Card {bad-id :id}  {:dataset_query (deps.test/table-query :products)}]
           (run-while-card-reads-fail! #{bad-id} e
-            #(is (thrown-with-msg? Exception (re-pattern (ex-message e)) (backfill-dependencies-single-trigger!))))
+                                      #(is (thrown-with-msg? Exception (re-pattern (ex-message e)) (backfill-dependencies-single-trigger!))))
           (is (not (counted-failure? good-id bad-id)))
           (assert-pending :card good-id))))))
 

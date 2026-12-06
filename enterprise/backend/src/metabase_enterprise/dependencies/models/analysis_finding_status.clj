@@ -21,20 +21,32 @@
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
 
-(mu/defn delete-removed-analysis-finding-statuses! :- :nil
-  "Delete the AnalysisFindingStatuses of the deleted entities of `entity-types`, and the ones of other types the job
-  would take, which count a write or record an analysis below `current-version`."
-  [entity-types    :- [:sequential ::deps.dependency-types/dependency-types]
-   current-version :- ms/PositiveInt]
-  (dependencies.db/delete-statuses! :model/AnalysisFindingStatus
-                                    (dependencies.db/removed-analysis-finding-statuses entity-types current-version))
+(mu/defn add-analysis-finding-statuses! :- :nil
+  "Insert an AnalysisFindingStatus counting one write for each of the entities `type->ids` of one of `entity-types`, or
+  count one more write in the one it has."
+  [entity-types :- [:sequential ::deps.dependency-types/dependency-types]
+   type->ids    :- ::dependencies.schema/type->ids]
+  (dependencies.db/insert-statuses! :model/AnalysisFindingStatus {:analysis_version 0}
+                                    (for [entity-type entity-types
+                                          id          (sort (get type->ids entity-type))]
+                                      {:entity_type (name entity-type) :entity_id id})))
+
+(mu/defn delete-analysis-finding-statuses! :- :nil
+  "Delete the AnalysisFindingStatuses of `entities`."
+  [entities :- [:sequential ::dependencies.schema/status-entity]]
+  (dependencies.db/delete-statuses! :model/AnalysisFindingStatus entities)
   nil)
 
-(mu/defn add-missing-analysis-finding-statuses! :- :nil
-  "Insert an AnalysisFindingStatus counting one write for each entity of `entity-types` without one."
+(mu/defn sync-analysis-finding-statuses! :- :nil
+  "Delete the AnalysisFindingStatuses of the deleted entities of `entity-types`, and insert one counting a write for
+  each entity of those types without one, a range of ids at a time."
   [entity-types :- [:sequential ::deps.dependency-types/dependency-types]]
-  (dependencies.db/insert-statuses! :model/AnalysisFindingStatus {:analysis_version 0}
-                                    (dependencies.db/missing-analysis-finding-statuses entity-types)))
+  (doseq [entity-type entity-types
+          page        (dependencies.db/analysis-finding-status-pages entity-type)]
+    (delete-analysis-finding-statuses! (dependencies.db/removed-analysis-finding-statuses entity-type page))
+    (dependencies.db/insert-statuses! :model/AnalysisFindingStatus {:analysis_version 0}
+                                      (dependencies.db/missing-analysis-finding-statuses entity-type page)))
+  nil)
 
 (mu/defn mark-analysis-finding-statuses-stale!
   "Mark the AnalysisFindingStatuses of the entities `type->ids` stale, so the analysis job analyzes them again."

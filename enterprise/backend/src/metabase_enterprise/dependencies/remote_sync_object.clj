@@ -6,6 +6,7 @@
    [metabase-enterprise.dependencies.models.dependency :as models.dependency]
    [metabase-enterprise.dependencies.models.remote-sync-object :as models.remote-sync-object]
    [metabase-enterprise.dependencies.settings :as deps.settings]
+   [metabase-enterprise.dependencies.task.util :as task.util]
    [metabase.dependencies.core :as dependencies]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
@@ -72,7 +73,8 @@
             (record-failure! model id e)))))))
 
 (defn- export-model!
-  "Export the rows of `model` whose pending `statuses` the job took, returning how many of them exist."
+  "Export the rows of `model` whose pending `statuses` the job took, deleting the RemoteSyncObjects of those that are
+  gone, returning how many statuses it took."
   [model statuses]
   (let [stale   (into {} (map (juxt :entity_id :stale)) statuses)
         rows    (dependencies.db/remote-sync-object-export-rows model (vec (keys stale)))
@@ -83,29 +85,33 @@
                                 [id x])))
                       (when (seq rows)
                         (export-columns model rows)))]
+    (models.remote-sync-object/delete-remote-sync-objects!
+     (task.util/status-entities (remove (comp rows :entity_id) statuses)))
     (when (seq columns)
       (store! model columns stale))
-    (count rows)))
+    (count statuses)))
 
 (mu/defn sync-remote-sync-objects! :- :nil
   "Delete the RemoteSyncObjects of the rows remote sync no longer syncs, and insert one for each row it syncs without
-  one."
+  one, which writes without a lifecycle event leave behind."
   []
-  (let [models (remote-sync/exported-models)]
-    (models.remote-sync-object/delete-removed-remote-sync-objects! models)
-    (models.remote-sync-object/add-missing-remote-sync-objects! models)))
+  (models.remote-sync-object/sync-remote-sync-objects! (remote-sync/exported-models)))
 
 (mu/defn export-remote-sync-objects! :- ms/IntGreaterThanOrEqualToZero
   "Export up to `batch-size` rows remote sync syncs whose RemoteSyncObject counts a write or was exported by another
-  version, clearing each one's `stale` count unless a write raised it meanwhile, or counting its failure, returning how
-  many of those rows exist."
+  version, clearing each one's `stale` count unless a write raised it meanwhile, or counting its failure, and delete
+  the RemoteSyncObjects it takes of rows that are gone or of models remote sync no longer exports, returning how many
+  it took."
   [batch-size :- ms/PositiveInt]
-  (let [pending (group-by :entity_type (dependencies.db/pending-remote-sync-objects
-                                        models.remote-sync-object/current-version batch-size))]
-    (reduce + 0 (for [model (remote-sync/exported-models)
-                      :let  [statuses (get pending model)]
-                      :when (seq statuses)]
-                  (export-model! model statuses)))))
+  (let [statuses (dependencies.db/pending-remote-sync-objects models.remote-sync-object/current-version batch-size)
+        models   (remote-sync/exported-models)
+        pending  (group-by :entity_type statuses)
+        others   (mapcat val (apply dissoc pending models))]
+    (models.remote-sync-object/delete-remote-sync-objects! (task.util/status-entities others))
+    (reduce + (count others) (for [model models
+                                   :let  [statuses (get pending model)]
+                                   :when (seq statuses)]
+                               (export-model! model statuses)))))
 
 (defn- decode-paths
   "The map by path the JSON `json` of a RemoteSyncObject holds, empty for nil."
@@ -252,39 +258,47 @@
                (merge-with into owners (into {} own)))))))
 
 (mu/defn mark-events!
-  "Mark stale the RemoteSyncObjects whose YAML the row `events`, those [[marked-events]] keeps, change, including
-  those whose own or child rows refer to the deleted rows, which the app DB deletes or changes with them, and those
-  that depend on a deleted or renamed row in the dependency graph, with a number of statements that does not grow
-  with the events."
+  "Mark stale the RemoteSyncObjects whose YAML the row `events`, those [[marked-events]] keeps, change: those of the
+  exported rows they create, change or delete, which a created row gets and a deleted one loses, and of the rows whose
+  child rows they write, then those whose own or child rows refer to the deleted rows, which the app DB deletes or
+  changes with them, and those that depend on a deleted or renamed row in the dependency graph, or every one when an
+  event changes a name that exports refer to, with a number of statements that does not grow with the events."
   [events :- [:sequential :map]]
-  (if (some marks-all? events)
-    (models.remote-sync-object/mark-all-remote-sync-objects-stale!)
-    (let [model-parents (child-parents)
-          fks           (fk-columns model-parents)
-          exported      (set (remote-sync/exported-models))
-          own           (fn [{:keys [model operation object previous-object]}]
-                          (cond
-                            (and (exported model) (= :update operation))
-                            [[model (:id object)]]
+  (let [model-parents (child-parents)
+        exported      (set (remote-sync/exported-models))
+        own           (fn [{:keys [model id object previous-object]}]
+                        (cond
+                          (exported model)
+                          [[model id]]
 
-                            (model-parents model)
-                            (let [{parent :model column :key} (model-parents model)]
-                              (for [row   [previous-object object]
-                                    :let  [id (get row column)]
-                                    :when id]
-                                [parent id]))))
-          deleted       (u/group-by :model (comp :id :previous-object) conj #{} (filter #(= :delete (:operation %)) events))
-          fk-rows       (for [[model ids]        deleted
-                              [referrer column] (fks model)
-                              id                (dependencies.db/remote-sync-object-referencing-ids referrer column (vec ids))]
-                          [referrer id])
-          models        (into exported (keys model-parents))
-          type->model   (dependencies/type->model)
-          dependents    (when-let [nodes (seq (keep dependency-node events))]
-                          (for [[entity-type id] (into #{} cat (vals (models.dependency/direct-dependents (vec nodes))))
-                                :let             [model (type->model entity-type)]
-                                :when            (models model)]
-                            [model id]))
-          rows          (u/group-by first second conj #{} (concat (mapcat own events) fk-rows dependents))]
-      (when (seq rows)
-        (models.remote-sync-object/mark-remote-sync-objects-stale! (owner-ids model-parents rows))))))
+                          (model-parents model)
+                          (let [{parent :model column :key} (model-parents model)]
+                            (for [row   [previous-object object]
+                                  :let  [id (get row column)]
+                                  :when id]
+                              [parent id]))))
+        rows          (if (some marks-all? events)
+                        (do (models.remote-sync-object/mark-all-remote-sync-objects-stale!)
+                            (mapcat own events))
+                        (let [fks         (fk-columns model-parents)
+                              deleted     (u/group-by :model (comp :id :previous-object) conj #{}
+                                                      (filter #(= :delete (:operation %)) events))
+                              fk-rows     (for [[model ids]        deleted
+                                                [referrer column] (fks model)
+                                                id                (dependencies.db/remote-sync-object-referencing-ids
+                                                                   referrer column (vec ids))]
+                                            [referrer id])
+                              models      (into exported (keys model-parents))
+                              type->model (dependencies/type->model)
+                              dependents  (when-let [nodes (seq (keep dependency-node events))]
+                                            (for [[entity-type id] (into #{}
+                                                                         cat
+                                                                         (vals (models.dependency/direct-dependents
+                                                                                (vec nodes))))
+                                                  :let             [model (type->model entity-type)]
+                                                  :when            (models model)]
+                                              [model id]))]
+                          (concat (mapcat own events) fk-rows dependents)))
+        model->ids    (u/group-by first second conj #{} rows)]
+    (when (seq model->ids)
+      (models.remote-sync-object/mark-remote-sync-objects-stale! (owner-ids model-parents model->ids)))))

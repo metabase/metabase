@@ -5,7 +5,6 @@
    [metabase.app-db.core :as app-db]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.remote-sync.core :as remote-sync]
-   [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
@@ -15,11 +14,14 @@
   than required) to keep this namespace free of module-internal logic dependencies."
   [:enum :create-pending :update-pending :delete-pending :running :succeeded :failed])
 
-(mu/defn synced-table-indexes-clause :- [:fn vector?]
-  "The clause over the TableIndex table aliased `alias` selecting the indexes of the transforms remote sync syncs."
-  [alias :- :keyword
-   opts  :- ::remote-sync.schema/synced-filter-opts]
-  (remote-sync/synced-fk-clause alias :transform_id :model/Transform opts))
+(mu/defn synced-table-index-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the indexes of the transforms remote sync syncs."
+  []
+  ^:allow-subquery
+  {:select    [[:table_index.id :id]]
+   :from      [[(t2/table-name :model/TableIndex) :table_index]]
+   :left-join [[(t2/table-name :model/Transform) :transform] [:= :transform.id :table_index.transform_id]]
+   :where     (remote-sync/synced-filter-clause :model/Transform :transform nil)})
 
 (mu/defn table-indexes-for-transform
   "The TableIndexes of the Transform with `transform-id`, in id order."

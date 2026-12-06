@@ -404,7 +404,8 @@
   [_model]
   {:name                 (fn [{:keys [display_name table_id]}] (or display_name (last table_id)))
    :synced-items         warehouse-schema.db/synced-table-user-settings-items
-   :synced-filter-clause warehouse-schema.db/synced-table-user-settings-clause})
+   :synced-ids-query     warehouse-schema.db/synced-table-user-settings-ids-query
+   :synced-filter-clause warehouse-schema.db/synced-table-user-settings-filter-clause})
 
 (defmethod dependencies/spec :model/TableUserSettings [_model]
   {:part-of      {:type :table :key :table_id}

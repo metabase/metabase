@@ -27,36 +27,36 @@
   [model :- :keyword]
   (let [pk (first (t2/primary-keys model))]
     (t2/select (into [model] (serialization/columns model))
-               pk [:in (remote-sync/synced-ids-clause model nil)]
+               pk [:in (remote-sync/synced-ids-query model)]
                {:order-by [[pk :asc]]})))
 
 (mu/defn synced-count :- :int
   "The number of rows of `model` remote sync syncs."
   [model :- :keyword]
-  (t2/count model (first (t2/primary-keys model)) [:in (remote-sync/synced-ids-clause model nil)]))
+  (:count (t2/query-one {:select [[[:count :*] :count]]
+                         :from   [[(remote-sync/synced-ids-query model) :synced]]})))
 
 (mu/defn built-in-entity-ids :- [:set :string]
   "Those of the `entity-ids` of rows of `model` that every instance has."
   [model      :- :keyword
    entity-ids :- [:sequential :string]]
-  (into #{}
-        (map :entity_id)
-        (mdb/select-batched #(t2/query {:select [:row.entity_id]
-                                        :from   [[(t2/table-name model) :row]]
-                                        :where  [:and
-                                                 [:in :row.entity_id %]
-                                                 (remote-sync/built-in-filter-clause model :row)]})
-                            entity-ids)))
+  (if-let [clause (remote-sync/synced-filter-clause model :row {:built-in? true})]
+    (into #{}
+          (map :entity_id)
+          (mdb/select-batched #(t2/query {:select [:row.entity_id]
+                                          :from   [[(t2/table-name model) :row]]
+                                          :where  [:and [:in :row.entity_id %] clause]})
+                              entity-ids))
+    #{}))
 
 (mu/defn rows-not-built-in
   "The rows of `model` with the primary keys `pks` that not every instance has."
   [model :- :keyword
    pks   :- [:sequential [:or :int :string]]]
-  (let [pk (u/qualified-key :row (first (t2/primary-keys model)))]
+  (let [pk     (u/qualified-key :row (first (t2/primary-keys model)))
+        clause (remote-sync/synced-filter-clause model :row {:built-in? true})]
     (mdb/select-batched #(t2/select [model :row.*] {:from  [[(t2/table-name model) :row]]
-                                                    :where [:and
-                                                            [:in pk %]
-                                                            [:not (remote-sync/built-in-filter-clause model :row)]]})
+                                                    :where [:and [:in pk %] (when clause [:not clause])]})
                         pks)))
 
 (mu/defn collections
@@ -68,7 +68,7 @@
   "The number of Cards remote sync syncs, by `:type`."
   []
   (t2/select-fn->fn :type :count [:model/Card :type [[:count :*] :count]]
-                    :id [:in (remote-sync/synced-ids-clause :model/Card nil)]
+                    :id [:in (remote-sync/synced-ids-query :model/Card)]
                     {:group-by [:type]}))
 
 (mu/defn task

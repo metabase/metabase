@@ -4382,6 +4382,7 @@
                     :model/Document
                     :model/Segment
                     :model/Table
+                    :model/TableUserSettings
                     :model/Transform
                     :model/User}}
 

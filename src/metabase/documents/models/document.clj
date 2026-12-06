@@ -840,7 +840,8 @@
 (defmethod remote-sync/spec :model/Document
   [_model]
   {:synced-items         documents.db/synced-document-items
-   :synced-filter-clause documents.db/synced-documents-clause})
+   :synced-ids-query     documents.db/synced-document-ids-query
+   :synced-filter-clause documents.db/synced-documents-filter-clause})
 
 (defmethod revisions/spec :model/Document [_model]
   {:track   [:name :document :content_type :exploration_id :is_placeholder :archived :archived_directly]

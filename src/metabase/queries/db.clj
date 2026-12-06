@@ -28,14 +28,24 @@
 
 ;;; ------------------------------------------------ Cards ------------------------------------------------
 
-(mu/defn synced-cards-clause :- [:fn vector?]
-  "The clause over the Card table aliased `alias` selecting the Cards remote sync syncs."
-  [alias :- :keyword
-   opts  :- ::remote-sync.schema/synced-filter-opts]
-  [:and
-   (when-not (:include-archived? opts)
-     [:= (u/qualified-key alias :archived) false])
-   (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)])
+(mu/defn synced-cards-filter-clause :- [:maybe [:fn vector?]]
+  "The clause over the Card table aliased `alias` that the Cards remote sync syncs meet, the unarchived ones, and nil
+  with `:built-in?`, since no Card is built in."
+  [alias               :- :keyword
+   {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
+  (when-not built-in?
+    [:= (u/qualified-key alias :archived) false]))
+
+(mu/defn synced-card-ids-query :- [:fn map?]
+  "The HoneySQL query of the ids of the Cards remote sync syncs, the unarchived ones in a Collection it syncs."
+  []
+  ^:allow-subquery
+  {:select    [[:card.id :id]]
+   :from      [[(t2/table-name :model/Card) :card]]
+   :left-join [[(t2/table-name :model/Collection) :collection] [:= :collection.id :card.collection_id]]
+   :where     [:and
+               (synced-cards-filter-clause :card nil)
+               (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil :data-apps]})]})
 
 (mu/defn card
   "The Card with `card-id`, or nil."

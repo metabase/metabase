@@ -73,11 +73,9 @@
 
 (mu/defn sync-statuses! :- :nil
   "Delete the AnalysisFindingStatuses of the entities the job no longer analyzes, and insert one for each entity it
-  analyzes without one."
+  analyzes without one, which writes without a lifecycle event leave behind."
   []
-  (models.analysis-finding-status/delete-removed-analysis-finding-statuses!
-   (analyzed-types) models.analysis-finding/*current-analysis-finding-version*)
-  (models.analysis-finding-status/add-missing-analysis-finding-statuses! (analyzed-types)))
+  (models.analysis-finding-status/sync-analysis-finding-statuses! (analyzed-types)))
 
 (mu/defn- handle-analysis-failure! :- :nil
   "Count the failure `e` to analyze the entity `entity-type` `entity-id`, recording it as its finding, rethrowing an
@@ -111,13 +109,16 @@
 
 (mu/defn- analyze-entities! :- nat-int?
   "Analyze the entities of `entity-type` whose pending `statuses` the job took, clearing each one's `stale` count unless
-  a write raised it meanwhile, or counting its failure, returning how many of them exist, the findings stored together,
-  or for each entity when that fails."
+  a write raised it meanwhile, or counting its failure, and delete the statuses of those that are gone, returning how
+  many statuses it took, the findings stored together, or for each entity when that fails."
   [entity-type :- ::deps.dependency-types/dependency-types
    statuses    :- [:sequential ::dependencies.schema/pending-status]
    opts        :- ::dependencies.schema/job-opts]
   (let [stale    (into {} (map (juxt :entity_id :stale)) statuses)
         entities (dependencies.db/entities entity-type (set (keys stale)))
+        found    (into #{} (map :id) entities)
+        _        (models.analysis-finding-status/delete-analysis-finding-statuses!
+                  (task.util/status-entities (remove (comp found :entity_id) statuses)))
         analyses (into {}
                        (task.util/keep-in-parallel
                         (:threads opts 1)
@@ -140,24 +141,27 @@
               (store-analyses-and-clear! entity-type stale {id analysis})
               (catch Throwable e
                 (handle-analysis-failure! entity-type id e)))))))
-    (count entities)))
+    (count statuses)))
 
 (mu/defn analyze-batch! :- nat-int?
   "Analyze up to `batch-size` analyzable entities whose AnalysisFindingStatus counts a write or is outdated, clearing
-  each one's `stale` count unless a write raised it meanwhile, or counting its failure, returning how many of those
-  entities exist, the findings of each type stored together, or for each entity when that fails."
+  each one's `stale` count unless a write raised it meanwhile, or counting its failure, and delete the statuses it
+  takes of entities that are gone or of types the job doesn't analyze, returning how many statuses it took, the
+  findings of each type stored together, or for each entity when that fails."
   [batch-size :- pos-int?
    opts       :- ::dependencies.schema/job-opts]
   (let [entity-types (analyzed-types)
         pending      (group-by :entity_type
                                (dependencies.db/pending-analysis-finding-statuses
                                 entity-types batch-size models.analysis-finding/*current-analysis-finding-version*
-                                models.dependency/current-dependency-analysis-version opts))]
+                                models.dependency/current-dependency-analysis-version opts))
+        others       (task.util/status-entities (mapcat val (apply dissoc pending entity-types)))]
+    (models.analysis-finding-status/delete-analysis-finding-statuses! others)
     ;; The cache spans the select too: reading an entity attaches a `MetadataProvider` to its query
     ;; (see `metabase.lib-be.models.transforms/transform-query`), so selecting outside the cache gives every entity in
     ;; the batch a private one.
     (lib-be/with-metadata-provider-cache
-      (reduce + 0 (for [entity-type entity-types
-                        :let        [statuses (get pending entity-type)]
-                        :when       (seq statuses)]
-                    (analyze-entities! entity-type statuses opts))))))
+      (reduce + (count others) (for [entity-type entity-types
+                                     :let        [statuses (get pending entity-type)]
+                                     :when       (seq statuses)]
+                                 (analyze-entities! entity-type statuses opts))))))

@@ -136,8 +136,8 @@
 
 (defmethod remote-sync/spec :model/SegmentTest
   [_model]
-  {:synced-items         data-testing.db/synced-segment-test-items
-   :synced-filter-clause data-testing.db/synced-segment-tests-clause})
+  {:synced-items     data-testing.db/synced-segment-test-items
+   :synced-ids-query data-testing.db/synced-segment-test-ids-query})
 
 (defmethod revisions/spec :model/SegmentTest [_model]
   {:track         revision-columns
