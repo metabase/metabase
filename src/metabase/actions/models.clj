@@ -1172,10 +1172,11 @@
 
 (defmethod serialization/spec :model/Action [_]
   {:schema              ::actions.schema/external-action
-   :copy                [:archived :archived_directly :description :entity_id :name :public_uuid :type :http_action
-                         :http_action_provider]
+   :copy                [:archived :archived_directly :description :entity_id :name :public_uuid :type]
    :skip                [:public_uuid_prefix :cache_invalidated_at]
-   :transform           {:creator_id             actions.serialization/creator-transform
+   :transform           {:http_action            (actions.serialization/definition-transform :http_action)
+                         :http_action_provider   (actions.serialization/definition-transform :http_action_provider)
+                         :creator_id             actions.serialization/creator-transform
                          :made_public_by_id      serialization/user-transform
                          :collection_id          (serialization/fk-transform :model/Collection)
                          :model_id               (serialization/fk-transform :model/Card)
