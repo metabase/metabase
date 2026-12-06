@@ -51,10 +51,12 @@
   :metabase.util.malli/value)
 
 (mu/defn mbql-clause-tag :- [:maybe [:enum :field :field-id :dimension :metric :segment :measure]]
-  "The tag of `form` when it is an MBQL entity reference clause, else nil."
+  "The tag of `form` when it is an MBQL entity reference clause, else nil. A vector of strings is not one: it's a list
+  of column names, like visualization settings hold, even when the first name is `metric` or `field` (#84710)."
   [form :- [:ref ::mbql-node]]
   (when (and (vector? form)
-             (#{:field :field-id :dimension :metric :segment :measure} (keyword (first form))))
+             (#{:field :field-id :dimension :metric :segment :measure} (keyword (first form)))
+             (not (every? string? form)))
     (keyword (first form))))
 
 (mr/def ::field-ref
