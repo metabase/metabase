@@ -1,4 +1,3 @@
-// eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- the test fixtures the specs share
 import { TAG_ISSUES } from "embedding-sdk-bundle/test/mocks/http-action";
 
 import { getActionParametersError } from "./action-parameters";
