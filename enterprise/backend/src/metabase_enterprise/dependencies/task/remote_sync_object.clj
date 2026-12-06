@@ -76,7 +76,7 @@
   (task.util/init-job! job))
 
 (defn- refresh!
-  "Mark every RemoteSyncObject of the worktree stale and trigger the UpdateRemoteSyncObjects job, when remote sync is on."
+  "Mark every RemoteSyncObject of every worktree stale and trigger the UpdateRemoteSyncObjects job, when remote sync is on."
   []
   (when (premium-features/has-feature? :remote-sync)
     (log/debug "Marking every RemoteSyncObject stale for the daily refresh")
@@ -88,7 +88,7 @@
   email."
   {:saved-class    "metabase_enterprise.dependencies.task.remote_sync_object.RefreshRemoteSyncObjects"
    :concurrent?    false
-   :worktree-scope :each}
+   :worktree-scope :main}
   [_]
   (refresh!))
 

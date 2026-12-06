@@ -68,7 +68,7 @@
   (dependencies.db/mark-remote-sync-objects-stale! model->ids))
 
 (mu/defn mark-all-remote-sync-objects-stale!
-  "Mark every RemoteSyncObject of the worktree stale, so the job exports every row again."
+  "Mark every RemoteSyncObject stale, so the job exports every row again."
   []
   (dependencies.db/mark-all-remote-sync-objects-stale!))
 

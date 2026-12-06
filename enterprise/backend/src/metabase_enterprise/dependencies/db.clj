@@ -1234,9 +1234,11 @@
     (upsert-remote-sync-objects-stale! model synced)))
 
 (mu/defn mark-all-remote-sync-objects-stale!
-  "Count one more write in every RemoteSyncObject of the worktree, with fresh attempts."
+  "Count one more write in every RemoteSyncObject of every worktree, with fresh attempts, since the rows whose names
+  exports refer to are shared by all worktrees."
   []
-  (t2/update! :model/RemoteSyncObject :id [:> 0] (assoc fresh-attempts :stale one-more-write))
+  (mdb/with-all-worktrees-scope
+    (t2/update! :model/RemoteSyncObject :id [:> 0] (assoc fresh-attempts :stale one-more-write)))
   nil)
 
 (mu/defn synced-remote-sync-objects :- [:sequential :map]

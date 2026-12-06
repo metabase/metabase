@@ -174,9 +174,8 @@
 ;;; -------------------------------------------------- Marking -----------------------------------------------------
 
 (def ^:private reference-columns
-  "The columns that exports refer to a row by, by model, whose change marks every RemoteSyncObject of the worktree
-  stale: the rows that refer to a Database are not in the dependency graph, and a User's email changes no YAML until
-  the daily refresh."
+  "The columns that exports refer to a row by, by model, whose change marks every RemoteSyncObject stale: the rows that
+  refer to a Database are not in the dependency graph, and a User's email changes no YAML until the daily refresh."
   {:model/Database #{:name}})
 
 (def ^:private dependent-columns
@@ -230,8 +229,7 @@
              events)))
 
 (defn- marks-all?
-  "Whether the row `event` changes a name that exports refer to, which makes every RemoteSyncObject of the worktree
-  stale."
+  "Whether the row `event` changes a name that exports refer to, which makes every RemoteSyncObject stale."
   [{:keys [model operation] :as event}]
   (when-let [columns (reference-columns model)]
     (or (= :delete operation)

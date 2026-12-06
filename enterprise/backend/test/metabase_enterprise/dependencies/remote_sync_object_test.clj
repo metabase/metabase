@@ -16,18 +16,14 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.models.card :as card]
-   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.serialization.core :as serialization]
-   [metabase.task.test-util :as task.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.timeline.models.timeline-event :as timeline-event]
    [metabase.users.models.user :as user]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouses.models.database :as database]
-   [toucan2.core :as t2])
-  (:import
-   (metabase_enterprise.dependencies.task.remote_sync_object RefreshRemoteSyncObjects)))
+   [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
 
@@ -186,7 +182,7 @@
       (is (= [(range 1 (inc max-ids)) [(inc max-ids)]]
              (remote-sync-object-store-batches (range 1 (+ 2 max-ids)) (constantly {:yaml "a"})))))))
 
-(deftest database-rename-marks-rows-of-its-worktree-only-test
+(deftest database-rename-marks-rows-of-every-worktree-test
   (mt/with-premium-features #{:remote-sync}
     (mt/with-temp [:model/Database           database       {:name "Before"}
                    :model/RemoteSyncWorktree {worktree :id} {:branch "other" :is_default false :creator_id (mt/user->id :rasta)}]
@@ -199,18 +195,10 @@
               (t2/insert! :model/RemoteSyncObject {:entity_type "Card" :entity_id 999999 :stale 0 :yaml "name: x"
                                                    :blob_id "0" :version "x"})))
           (database/update-databases! [{:id (:id database) :name "After"}])
-          (is (= [1 0] (mapv stale [1 worktree])))
+          (is (= [1 1] (mapv stale [1 worktree])))
           (finally
-            (t2/delete! :model/RemoteSyncObject :entity_type "Card" :entity_id 999999)))))))
-
-(deftest daily-refresh-marks-rows-in-every-worktree-test
-  (mt/with-premium-features #{:remote-sync}
-    (worktree.tu/with-worktree [worktree-id]
-      (let [scopes (atom #{})]
-        (mt/with-dynamic-fn-redefs [models.remote-sync-object/mark-all-remote-sync-objects-stale!
-                                    (fn [] (swap! scopes conj (mdb/worktree-id)))]
-          (task.tu/execute-job! (RefreshRemoteSyncObjects.)))
-        (is (= #{mdb/default-worktree-id worktree-id} @scopes))))))
+            (mdb/with-all-worktrees-scope
+              (t2/delete! :model/RemoteSyncObject :entity_type "Card" :entity_id 999999))))))))
 
 (deftest write-during-export-keeps-row-stale-test
   (mt/with-premium-features #{:remote-sync}
