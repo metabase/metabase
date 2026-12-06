@@ -107,10 +107,11 @@ export function setupRemoteSyncCancelTaskEndpoint() {
 
 export function setupRemoteSyncExportPreflightEndpoint(
   response: ExportPreflightResponse = createMockExportPreflightResponse(),
-  { delay }: { delay?: number } = {},
+  { delay, repeat }: { delay?: number; repeat?: number } = {},
 ) {
   fetchMock.get("path:/api/ee/remote-sync/export-preflight", response, {
     delay,
+    repeat,
   });
 }
 

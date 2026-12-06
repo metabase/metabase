@@ -1,5 +1,5 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock, { type RouteResponse } from "fetch-mock";
+import fetchMock from "fetch-mock";
 
 import {
   setupRemoteSyncDirtyEndpoint,
@@ -19,8 +19,6 @@ import type { SyncTask } from "../types";
 
 import { PushModal } from "./PushModal";
 
-const PREFLIGHT_PATH = "path:/api/ee/remote-sync/export-preflight";
-
 const CONFLICTING_PREFLIGHT = createMockExportPreflightResponse({
   has_changes: true,
   clean: false,
@@ -37,7 +35,7 @@ type SetupOpts = {
   hasPreflightError?: boolean;
   preflight?: ExportPreflightResponse;
   preflightDelay?: number;
-  refetchedPreflight?: RouteResponse;
+  refetchedPreflight?: ExportPreflightResponse;
 };
 
 function setup({
@@ -54,13 +52,11 @@ function setup({
       createMockRemoteSyncDirtyItem({ model: "card", name: "Revenue" }),
     ]);
   }
-  if (refetchedPreflight !== undefined) {
-    fetchMock.get(PREFLIGHT_PATH, hasPreflightError ? 500 : preflight, {
-      repeat: 1,
-    });
-    fetchMock.get(PREFLIGHT_PATH, refetchedPreflight);
-  } else if (hasPreflightError) {
+  if (hasPreflightError) {
     setupRemoteSyncExportPreflightEndpointError();
+  } else if (refetchedPreflight !== undefined) {
+    setupRemoteSyncExportPreflightEndpoint(preflight, { repeat: 1 });
+    setupRemoteSyncExportPreflightEndpoint(refetchedPreflight);
   } else {
     setupRemoteSyncExportPreflightEndpoint(preflight, {
       delay: preflightDelay,
