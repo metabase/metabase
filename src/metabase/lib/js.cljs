@@ -2775,6 +2775,7 @@
 
   - It is runnable, according to [[can-run]], and:
   - For a native query, all its template tags either have a value provided, or a default.
+  - For an MBQL query, every `:field` ref outside `:fields` resolves to a column of its source.
 
   > **Code health:** Healthy"
   ([a-query]

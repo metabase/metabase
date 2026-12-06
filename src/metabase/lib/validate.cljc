@@ -6,11 +6,15 @@
    [metabase.lib.join :as lib.join]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.calculation :as lib.metadata.calculation]
+   [metabase.lib.options :as lib.options]
+   [metabase.lib.query :as lib.query]
    [metabase.lib.schema :as lib.schema]
    [metabase.lib.schema.validate :as lib.schema.validate]
+   [metabase.lib.stage.util :as lib.stage.util]
    [metabase.lib.util :as lib.util]
    [metabase.lib.walk :as lib.walk]
    [metabase.util.malli :as mu]
+   [metabase.util.match :as match]
    [metabase.util.performance :as perf]))
 
 (mu/defn missing-table-error :- [:ref ::lib.schema.validate/missing-table-error]
@@ -209,6 +213,61 @@
   [query :- ::lib.schema/query]
   (into (find-bad-source-refs query)
         (find-bad-field-refs-with-source query)))
+
+(defn- unresolved-column?
+  [column]
+  (or (::lib.field.resolution/fallback-metadata? column)
+      (not (:active column true))))
+
+(defn- join-columns-query
+  "The stages of the join at `join-path` followed by an empty stage, in which the columns the join returns resolve."
+  [query join-path join]
+  (lib.stage.util/append-stage
+   (:query (lib.walk/query-for-path query (lib.walk/join-last-stage-path join-path join)))))
+
+(defn- unresolvable-ref?
+  "Whether `field-ref` in stage `stage-path`, or in the conditions of its join `condition-join`, fails to resolve the way
+  the query processor resolves it."
+  [query stage-path field-ref condition-join]
+  (let [{:keys [join-alias source-field]} (lib.options/options field-ref)
+        joins      (:joins (perf/get-in query stage-path))
+        join-index (when (and join-alias (not source-field))
+                     (first (keep-indexed #(when (= (:alias %2) join-alias) %1) joins)))]
+    (if join-index
+      (unresolved-column? (lib.field.resolution/resolve-field-ref
+                           (join-columns-query query (into (vec stage-path) [:joins join-index]) (nth joins join-index))
+                           -1
+                           (lib.join/with-join-alias field-ref nil)))
+      (let [column (lib.walk/apply-f-for-stage-at-path lib.field.resolution/resolve-field-ref query stage-path field-ref)]
+        (or (unresolved-column? column)
+            (and condition-join
+                 (= (:lib/source column) :source/joins)
+                 (= (:lib/join-alias column) (:alias condition-join))))))))
+
+(defn- field-refs [clauses]
+  (match/match-many clauses [:field _opts _id-or-name] &match))
+
+(mu/defn- has-unresolvable-refs? :- :boolean
+  "Whether a `:field` ref of `query` outside `:fields`, where the query processor drops refs to removed columns, resolves
+  to no active column."
+  [query :- ::lib.schema/query]
+  (let [unresolvable? (volatile! false)]
+    (lib.walk/walk-stages
+     query
+     (fn [query stage-path stage]
+       (when (or (perf/some #(unresolvable-ref? query stage-path % nil)
+                            (field-refs ((juxt :aggregation :breakout :expressions :filters :order-by) stage)))
+                 (perf/some (fn [join]
+                              (perf/some #(unresolvable-ref? query stage-path % join)
+                                         (field-refs (:conditions join))))
+                            (:joins stage)))
+         (vreset! unresolvable? true))
+       nil))
+    @unresolvable?))
+
+(defmethod lib.query/can-save?-method :mbql.stage/mbql
+  [query _card-type]
+  (not (has-unresolvable-refs? query)))
 
 (comment
   (require '[metabase.lib.core :as lib])
