@@ -513,14 +513,14 @@
   :- [:map [:ok :int] [:not-found :int] [:invalid-format :int] [:total :int]]
   "Get and clear the entity-id translation counter. This is meant to be called during the daily stats collection process."
   []
-  (let [counter (setting/get-value-of-type :json :entity-id-translation-counter)]
+  (let [counter (setting/get :entity-id-translation-counter)]
     (merge counter {:total (apply + (vals counter))})))
 
 (mu/defn- clear-translation-count!
   "We want to reset the eid translation count on every stat ping, so we do it here."
   []
   (u/prog1 eid-translation/default-counter
-    (setting/set-value-of-type! :json :entity-id-translation-counter <>)))
+    (setting/set! :entity-id-translation-counter <>)))
 
 (defn- ->one-day-ago []
   (t/minus (t/offset-date-time) (t/days 1)))

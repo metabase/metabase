@@ -8,9 +8,11 @@
    [metabase.eid-translation.spec :as eid-translation.spec]
    [metabase.eid-translation.util :as eid-translation.util]
    [metabase.models.resolution :as models.resolution]
+   [metabase.settings.models.setting.cache :as setting.cache]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
+   [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
 (use-fixtures :once (fixtures/initialize :db))
@@ -95,6 +97,30 @@
             (is (= card-id (eid-translation.util/->id :card entity-id)))))
         (is (malli= [:map [:ok pos-int?] [:total pos-int?]]
                     (#'stats/get-translation-count)))))))
+
+(deftest translation-count-writes-keep-settings-marker-test
+  (testing "Counting translations and clearing the count leave settings-last-updated alone, so other instances keep their settings caches"
+    (mt/with-temporary-setting-values [synchronous-batch-updates     true
+                                       entity-id-translation-counter nil]
+      (mt/with-temp [:model/Card {card-id :id card-eid :entity_id} {}]
+        (#'stats/clear-translation-count!)
+        (t2/delete! :model/Setting :key setting.cache/settings-last-updated-key)
+        (is (= card-id (eid-translation.util/->id :card card-eid)))
+        (is (= {:ok 1 :not-found 0 :invalid-format 0 :total 1}
+               (#'stats/get-translation-count)))
+        (#'stats/clear-translation-count!)
+        (is (nil? (t2/select-one-fn :value :model/Setting :key setting.cache/settings-last-updated-key)))))))
+
+(deftest stats-read-translation-count-stored-by-other-instance-test
+  (testing "The daily stats read the count another instance stored after this instance loaded its settings cache"
+    (mt/with-temporary-setting-values [entity-id-translation-counter nil]
+      (#'stats/clear-translation-count!)
+      (is (= {:ok 0 :not-found 0 :invalid-format 0 :total 0}
+             (#'stats/get-translation-count)))
+      (t2/update! :model/Setting :key "entity-id-translation-counter"
+                  {:value (json/encode {:ok 5 :not-found 1 :invalid-format 0})})
+      (is (= {:ok 5 :not-found 1 :invalid-format 0 :total 6}
+             (#'stats/get-translation-count))))))
 
 (deftest ^:parallel entity-id-single-card-translations-test
   (mt/with-temp
