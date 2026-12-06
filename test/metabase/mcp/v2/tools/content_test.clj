@@ -987,14 +987,21 @@
                  (str/trim (:content_markdown row)))))))))
 
 (deftest get-content-document-serializer-stack-overflow-test
-  (mt/with-temp [:model/Document {bad-id :id} {:document     (deeply-nested-ast 1)
-                                               :content_type "application/json+vnd.prose-mirror"}
-                 :model/Document {good-id :id} {:document     (deeply-nested-ast 2)
-                                                :content_type "application/json+vnd.prose-mirror"}]
+  (mt/with-temp [:model/Document {bad-id :id}
+                 {:document     {:type    "doc"
+                                 :content [{:type    "paragraph"
+                                            :attrs   {:_id "overflow"}
+                                            :content [{:type "text", :text "Unavailable"}]}]}
+                  :content_type "application/json+vnd.prose-mirror"}
+                 :model/Document {good-id :id}
+                 {:document     {:type    "doc"
+                                 :content [{:type    "paragraph"
+                                            :content [{:type "text", :text "Still readable"}]}]}
+                  :content_type "application/json+vnd.prose-mirror"}]
     (let [serialize (mt/original-fn #'documents/serialize)]
       (mt/with-dynamic-fn-redefs [documents/serialize
                                   (fn [ast]
-                                    (if (= "bq-0" (get-in ast [:content 0 :attrs :_id]))
+                                    (if (= "overflow" (get-in ast [:content 0 :attrs :_id]))
                                       (throw (StackOverflowError. "Markdown rendering"))
                                       (serialize ast)))]
         (mt/with-test-user :crowberto
@@ -1002,10 +1009,10 @@
                                                      {:type "document", :id good-id}]})]
             (is (= bad-id (:id bad)))
             (is (nil? (:error bad)))
-            (is (nil? (:content_markdown bad)))
+            (is (not (contains? bad :content_markdown)))
             (is (string? (:content_markdown_unavailable bad)))
             (is (= good-id (:id good)))
-            (is (= "> > buried" (str/trim (:content_markdown good))))))))))
+            (is (= "Still readable" (str/trim (:content_markdown good))))))))))
 
 (defn- migrate-notification-to-dashboard!
   "Repoint a payload-less notification row to :notification/dashboard via raw SQL, bypassing the
