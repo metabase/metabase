@@ -1036,9 +1036,10 @@
 
 (defmethod driver/allowed-promotions :mysql
   [_driver]
-  {:metabase.upload/int     #{:metabase.upload/float}
-   :metabase.upload/boolean #{:metabase.upload/int
-                              :metabase.upload/float}})
+  {:metabase.upload/int         #{:metabase.upload/float}
+   :metabase.upload/boolean     #{:metabase.upload/int
+                                  :metabase.upload/float}
+   :metabase.upload/varchar-255 #{:metabase.upload/text}})
 
 (defmethod driver/create-auto-pk-with-append-csv? :mysql [_driver] true)
 
