@@ -809,6 +809,30 @@
   since they need round trip times, so we skip them on PRs unless specifically needed."
   #{:athena :bigquery :databricks :motherduck :redshift :snowflake})
 
+(def drivers-with-smoke-suite
+  "Cloud drivers with a smoke test (`metabase.driver.<driver>-smoke-test`) that stands in for the full suite when a PR
+  reaches the driver only indirectly -- through a module that triggers cloud drivers, or shared code -- rather than by
+  changing it or asking for it with a label. Master and release branches always run the full suite."
+  #{:redshift})
+
+(def master-full-suite-sample
+  "On master, a driver in [[drivers-with-smoke-suite]] runs its full suite on one commit in this many, chosen by the
+  commit SHA so a rerun decides the same way, and its smoke suite on the rest. A full-suite failure then narrows to
+  at most this many merges. Release branches run the full suite on every commit."
+  3)
+
+(defn full-suite-sampled?
+  "Whether the master commit `sha` is one that runs the full suite. See [[master-full-suite-sample]]."
+  [sha]
+  (zero? (mod (BigInteger. ^String sha 16) master-full-suite-sample)))
+
+(defn- indirect-cloud-run
+  "The decision for a cloud driver that a PR reaches only indirectly: the smoke suite for a driver that has one."
+  [driver reason]
+  (if (contains? drivers-with-smoke-suite driver)
+    {:should-run true, :suite :smoke, :reason reason}
+    {:should-run true, :reason reason}))
+
 (def ^:private all-drivers
   "All driver test jobs in drivers.yml, in order."
   [:h2
@@ -894,7 +918,8 @@
 (defn- driver-decision
   "Determine if a driver should run and why.
 
-   Returns a map with :should-run (boolean) and :reason (string).
+   Returns a map with :should-run (boolean) and :reason (string), plus `:suite :smoke` when a driver in
+   [[drivers-with-smoke-suite]] should run its smoke test instead of the full suite.
 
    For the decision priority order, see: mage -driver-decisions -h
 
@@ -905,7 +930,7 @@
    - deps.edn is changed (triggers all drivers)
    - A module that a driver-test trigger depends on is changed, unless [[driver-exempt?]] exempts it"
   [driver
-   {:keys [force-run pr-labels skip particular-driver-changed? only-driver]}
+   {:keys [force-run pr-labels skip particular-driver-changed? only-driver master-sha]}
    driver-deps-affected?
    updated]
   (cond
@@ -919,7 +944,16 @@
       {:should-run false
        :reason     (str "--only-driver=" (name only-driver) " requested instead")})
 
-    ;; Priority 1: Global force-run. Every driver runs.
+    ;; Priority 1: Global force-run. Every driver runs -- on master, a driver with a smoke suite runs only that
+    ;; outside the commits sampled for its full suite.
+    (and force-run
+         master-sha
+         (contains? drivers-with-smoke-suite driver)
+         (not (full-suite-sampled? master-sha)))
+    {:should-run true
+     :suite      :smoke
+     :reason     (str "master commit outside the 1-in-" master-full-suite-sample " full-suite sample")}
+
     force-run
     {:should-run true
      :reason "force-run (master/release branch or ci:run-all label)"}
@@ -956,14 +990,12 @@
     ;; Priority 7: Cloud driver + module triggering cloud dbs updated → run it
     (and (contains? cloud-drivers driver)
          (seq (set/intersection updated modules-triggering-cloud-drivers)))
-    {:should-run true
-     :reason "Module updated which explicitly triggers cloud drivers"}
+    (indirect-cloud-run driver "Module updated which explicitly triggers cloud drivers")
 
     ;; Priority 8: Cloud driver + driver deps affected (e.g., deps.edn changed)
     (and (contains? cloud-drivers driver)
          driver-deps-affected?)
-    {:should-run true
-     :reason "driver module affected by shared code changes"}
+    (indirect-cloud-run driver "driver module affected by shared code changes")
 
     ;; Priority 9: Cloud driver, no relevant changes → skip
     (contains? cloud-drivers driver)
@@ -1041,12 +1073,15 @@
              :force-run force-run
              :pr-labels (parse-labels (:pr-labels options))
              :skip (parse-bool (:skip options))
-             :only-driver only-driver}
+             :only-driver only-driver
+             :master-sha (not-empty (:master-sha options))}
         decisions (driver-decisions ctx analysis)]
     (if github-output-only?
       ;; In github-output-only mode, print just the key=value lines (no colors)
-      (doseq [{:keys [driver should-run]} decisions]
-        (println (str (name driver) "-should-run=" should-run)))
+      (doseq [{:keys [driver should-run suite]} decisions]
+        (println (str (name driver) "-should-run=" should-run))
+        (when (contains? drivers-with-smoke-suite driver)
+          (println (str (name driver) "-suite=" (name (or suite :full))))))
       (do
         ;; Print module analysis summary
         (when analysis
@@ -1059,11 +1094,12 @@
         (println "")
         ;; Print human-readable decision summary
         (println "=== Driver Decisions ===")
-        (doseq [{:keys [driver should-run reason]} decisions]
-          (println (format "%-25s %s - %s"
+        (doseq [{:keys [driver should-run reason suite]} decisions]
+          (println (format "%-25s %s - %s%s"
                            (name driver)
                            (if should-run (c/green "RUN ") (c/yellow "SKIP"))
-                           reason)))
+                           reason
+                           (if (= suite :smoke) " (smoke suite only)" ""))))
         (println "")
         ;; Print GITHUB_OUTPUT preview with colors
         (let [{drivers-to-run true drivers-to-skip false} (group-by :should-run decisions)]
