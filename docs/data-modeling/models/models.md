@@ -65,13 +65,21 @@ You can only turn a question saved to a [collection](../../exploration-and-organ
 
 ## Model details
 
-To view a model's details, visit the model and click on the **info** button in the upper right. Here you'll see several tabs:
+To view a model's details, visit the model and click the **info** button in the upper right. The info panel has these sections:
 
-- **Overview**: Includes the description, Creator and Last Editor, and the list of fields included in the model. As well as the model's [Entity ID](../../installation-and-operation/serialization.md#metabase-uses-entity-ids-to-identify-metabase-items).
+- **Description**: The model's description.
+- **Details**: Who created the model and who edited it last, and where the model is saved.
+- **_N_ fields**: The list of fields included in the model.
+- **Used by**: Lists which questions use the model.
+- **Linked tables**: Lists which tables the model is linked to.
 - **History**: Lists changes to the model, and by whom.
-- **Relationships**: Lists which questions use the model, and which tables the model is linked to.
-- **Actions**: Lists actions created based on the model.
-- **Insights**: Info about the [model's usage](../../usage-and-performance-tools/usage-analytics.md). Only visible to admins on a [Pro or Enterprise plan](https://www.metabase.com/pricing).
+
+At the top of the info panel, you'll also find:
+
+- **Actions** icon: Goes to the list of actions created based on the model.
+- **Insights** icon: Goes to info about the model's usage. See [who can view usage insights](../../usage-and-performance-tools/usage-analytics.md#viewing-usage-insights-for-a-question-dashboard-or-model).
+
+On Pro and Enterprise plans, click **Entity ID info** at the bottom of the info panel to see the model's [Entity ID](../../installation-and-operation/serialization.md#metabase-uses-entity-ids-to-identify-metabase-items).
 
 ## Add metadata to columns in a model
 
