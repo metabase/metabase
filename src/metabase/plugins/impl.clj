@@ -1,6 +1,7 @@
 (ns metabase.plugins.impl
   (:require
    [clojure.core.memoize :as memoize]
+   [clojure.edn :as edn]
    [clojure.java.classpath :as classpath]
    [clojure.java.io :as io]
    [clojure.string :as str]
@@ -126,8 +127,19 @@
 ;;; |                                                 load-plugins!                                                  |
 ;;; +----------------------------------------------------------------------------------------------------------------+
 
+(defn- extra-plugins-dirs
+  "Optional read-only plugin directories from `MB_EXTRA_PLUGINS_DIRS` (delimited by `File/pathSeparator`).
+  Useful for sharing external driver plugin JARs across ephemeral sidecar instances."
+  []
+  (when-let [raw (env/env :mb-extra-plugins-dirs)]
+    (->> (str/split raw (re-pattern (java.util.regex.Pattern/quote File/pathSeparator)))
+         (remove str/blank?)
+         (map u.files/get-path)
+         (filter #(and (u.files/exists? %) (u.files/readable? %))))))
+
 (defn- plugins-paths []
-  (for [^Path path (u.files/files-seq (plugins-dir))
+  (for [^Path dir  (distinct (cons (plugins-dir) (extra-plugins-dirs)))
+        ^Path path (u.files/files-seq dir)
         :when      (and (u.files/regular-file? path)
                         (u.files/readable? path)
                         (str/ends-with? (.getFileName path) ".jar")
@@ -143,12 +155,22 @@
 (defn- load-plugin-manifest! [path]
   (some-> (slurp (str path)) yaml/parse-string plugins.init/normalize-manifest plugins.init/register-plugin-with-info!))
 
+(defn- indexed-bundled-manifest-paths
+  "Read build-generated `metabase/plugins/bundled-manifests.edn` if present on the classpath,
+  avoiding a full ZIP filesystem walk of the uberjar at startup."
+  []
+  (when-let [index-url (io/resource "metabase/plugins/bundled-manifests.edn")]
+    (let [entries (edn/read-string (slurp index-url))]
+      (when (sequential? entries)
+        (keep io/resource entries)))))
+
 (defn- bundled-manifest-paths
-  "Paths (URIs when running from a jar, `Path`s in dev) for every `metabase-plugin.yaml` on the classpath.
+  "Paths (URLs/URIs when running from a jar, `Path`s in dev) for every `metabase-plugin.yaml` on the classpath.
   Bundled plugins -- drivers and non-drivers alike -- live at `metabase/<plugin-name>/metabase-plugin.yaml`."
   []
   (if (u.files/running-from-jar?)
-    (u.files/find-in-current-jar "glob:/metabase/*/metabase-plugin.yaml")
+    (or (indexed-bundled-manifest-paths)
+        (u.files/find-in-current-jar "glob:/metabase/*/metabase-plugin.yaml"))
     (let [matcher (.getPathMatcher (java.nio.file.FileSystems/getDefault) "glob:**/metabase/*/metabase-plugin.yaml")]
       (for [^File f (classpath/system-classpath)
             :when (.isDirectory f)
@@ -168,8 +190,8 @@
   directory. Classes are flattened into the uberjar (rather than shipped as nested JARs under `modules/`) with
   manifests at `metabase/<plugin>/metabase-plugin.yaml`; in dev the same manifests are found via the resource
   directories on the classpath."
-  []
-  (doseq [manifest-path (bundled-manifest-paths)]
+  [manifest-paths]
+  (doseq [manifest-path manifest-paths]
     (log/infof "Loading bundled plugin manifest at %s" (str manifest-path))
     (load-plugin-manifest! manifest-path)))
 
@@ -187,10 +209,10 @@
   "Names of every bundled (classpath) plugin, whether or not its dependencies are yet satisfied. A bundled
   plugin with an unmet dependency (e.g. Oracle without its JDBC JAR) never registers, so reserving its name
   explicitly keeps a plugins-directory JAR from claiming that identity."
-  []
+  [manifest-paths]
   (into #{}
         (keep #(get-in (some-> (slurp (str %)) yaml/parse-string) [:info :name]))
-        (bundled-manifest-paths)))
+        manifest-paths))
 
 (defn- load! []
   ;; The order here matters, and step 3 is a provenance boundary. `false` (no manifest) sorts before `true`,
@@ -199,13 +221,14 @@
   ;; Reserved names come from the root-owned classpath, so they are not race-able. Pass them to *both*
   ;; batches: classification (has-manifest?) and registration read the writable JAR separately, so a JAR that
   ;; is a bare dependency when classified but a bundled-name manifest when registered must still be refused.
-  (let [reserved                              (bundled-plugin-names)
+  (let [manifest-paths                        (vec (bundled-manifest-paths))
+        reserved                              (bundled-plugin-names manifest-paths)
         {dep-jars false, user-manifests true} (group-by has-manifest? (plugins-paths))]
     ;; 1. Bare dependency JARs (e.g. the Oracle JDBC driver `ojdbc8.jar`) go on the classpath first, so a
     ;;    bundled manifest's `class:` dependency is satisfiable by the time it is registered.
     (register-plugins! reserved dep-jars)
     ;; 2. Bundled manifests next: root-owned code compiled into the uberjar.
-    (load-bundled-plugin-manifests!)
+    (load-bundled-plugin-manifests! manifest-paths)
     ;; 3. User-supplied manifest plugins last, never under a bundled plugin's name. A bundled plugin whose
     ;;    dependencies are unmet does not register, so reserving all bundled names explicitly -- rather than
     ;;    relying on registration order -- is what keeps a plugins-directory JAR off a bundled identity.

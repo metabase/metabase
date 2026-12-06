@@ -320,10 +320,20 @@
   []
   (boolean (some-> (env/env :mb-disable-scheduler) Boolean/parseBoolean)))
 
+(defn skip-scheduler-init?
+  "Whether Quartz scheduler initialization itself should be skipped during startup (`MB_SKIP_SCHEDULER_INIT=true`,
+  or automatically when `MB_DISABLE_SCHEDULER=true` under `MB_BOOT_PROFILE=sidecar`). Intended for single-node
+  ephemeral sidecars that never schedule or run background jobs."
+  []
+  (boolean
+   (or (some-> (env/env :mb-skip-scheduler-init) Boolean/parseBoolean)
+       (and (scheduler-disabled?)
+            (= "sidecar" (env/env :mb-boot-profile))))))
+
 (defn start-scheduler!
   "Start the task scheduler. Tasks do not run before calling this function."
   []
-  (if (scheduler-disabled?)
+  (if (or (scheduler-disabled?) (skip-scheduler-init?))
     (log/warn  "Metabase task scheduler disabled. Scheduled tasks will not be ran.")
     (do (init-scheduler!)
         (qs/start (scheduler))

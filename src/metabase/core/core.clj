@@ -255,8 +255,11 @@
   (init-status/set-progress! 0.4)
   (analytics.core/observe-initial-values)
   (init-status/set-progress! 0.5)
-  (task/init-scheduler!)
-  (analytics.core/add-listeners-to-scheduler!)
+  (if (task/skip-scheduler-init?)
+    (log/info "Skipping Quartz task scheduler initialization.")
+    (do
+      (task/init-scheduler!)
+      (analytics.core/add-listeners-to-scheduler!)))
   ;; run a very quick check to see if we are doing a first time installation
   ;; the test we are using is if there is at least 1 User in the database
   (let [new-install? (not (setup/has-user-setup))]

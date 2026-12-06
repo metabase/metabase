@@ -31,10 +31,11 @@
 
 (def ^:private ^Long default-ssh-timeout 30000)
 
-(def ^:private ^SshClient default-client
-  (doto (SshClient/setUpDefaultClient)
-    (.start)
-    (.setForwardingFilter AcceptAllForwardingFilter/INSTANCE)))
+(def ^:private default-client
+  (delay
+    (doto (SshClient/setUpDefaultClient)
+      (.start)
+      (.setForwardingFilter AcceptAllForwardingFilter/INSTANCE))))
 
 (defn- create-client-with-known-hosts
   "Create a new SshClient that verifies the server's host key against the given known_hosts content (UTF-8).
@@ -86,7 +87,7 @@
   {:pre [(integer? port)]}
   (let [dedicated-client           (when tunnel-known-hosts
                                      (create-client-with-known-hosts tunnel-known-hosts))
-        ^SshClient ssh-client      (or dedicated-client default-client)
+        ^SshClient ssh-client      (or dedicated-client ^SshClient @default-client)
         ^Integer tunnel-port       (or tunnel-port default-ssh-tunnel-port)
         ^ConnectFuture conn-future (.connect ssh-client tunnel-user tunnel-host tunnel-port)
         ^SessionHolder conn-status (.verify conn-future default-ssh-timeout no-cancel-options)
