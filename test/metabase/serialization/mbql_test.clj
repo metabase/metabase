@@ -49,6 +49,23 @@
     (is (= [:metric {} "already-exported-eid"]
            (export-with-field-stub [:metric {:lib/uuid (fake-uuid 1)} "already-exported-eid"])))))
 
+(deftest ^:parallel export-filtered-aggregation-test
+  (testing "The ids in both arguments of a :filtered clause are exported"
+    (let [export (fn [x]
+                   (mbql/walk-export (fn [model id] [model id]) x))]
+      (is (= [:filtered {}
+              [:sum {} [:field {} [:model/Field 1]]]
+              [:= {} [:field {} [:model/Field 2]] "EU"]]
+             (export [:filtered {:lib/uuid (fake-uuid 1)}
+                      [:sum {:lib/uuid (fake-uuid 2)} [:field {:lib/uuid (fake-uuid 3)} 1]]
+                      [:= {:lib/uuid (fake-uuid 4)} [:field {:lib/uuid (fake-uuid 5)} 2] "EU"]])))
+      (is (= [:filtered {}
+              [:metric {} [:model/Card 10]]
+              [:segment {} [:model/Segment 20]]]
+             (export [:filtered {:lib/uuid (fake-uuid 1)}
+                      [:metric {:lib/uuid (fake-uuid 2)} 10]
+                      [:segment {:lib/uuid (fake-uuid 3)} 20]]))))))
+
 (defn- transient-lib-markers
   "All `:lib`/`:lib.convert` namespaced keys anywhere in `query`, except the structural `:lib/type`."
   [query]
