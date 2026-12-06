@@ -63,15 +63,6 @@
   [_driver]
   #"Division by zero")
 
-(defmethod driver/database-supports? [::driver/driver ::empty-results-wrong-because-of-issue-5419]
-  [_driver _feature _database]
-  false)
-
-;;; due to a bug in the Mongo counts are returned as empty when there are no results (#5419)
-(defmethod driver/database-supports? [:mongo ::empty-results-wrong-because-of-issue-5419]
-  [_driver _feature _database]
-  true)
-
 (deftest ^:parallel empty-results-test
   (mt/test-drivers (mt/normal-drivers-with-feature :basic-aggregations)
     (testing "empty results"
@@ -85,10 +76,6 @@
                clojure.lang.ExceptionInfo
                (divide-null-by-zero-expected-error-message-regex driver/*driver*)
                (run-query)))
-
-          (driver/database-supports? driver/*driver* ::empty-results-wrong-because-of-issue-5419 (mt/db))
-          (is (= []
-                 (mt/rows (run-query))))
 
           :else
           (is (= [[nil]]
