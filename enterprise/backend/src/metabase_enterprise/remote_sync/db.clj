@@ -26,14 +26,16 @@
   "The rows of `model` remote sync syncs with the columns its export takes, ordered by primary key."
   [model :- :keyword]
   (let [pk (first (t2/primary-keys model))]
-    (t2/select (into [model] (serialization/columns model))
-               pk [:in (remote-sync/synced-ids-clause model nil)]
-               {:order-by [[pk :asc]]})))
+    (t2/select (into [model] (map #(u/qualified-key :entity %)) (serialization/columns model))
+               {:from     [[(t2/table-name model) :entity]]
+                :where    (remote-sync/synced-filter-clause model :entity nil)
+                :order-by [[(u/qualified-key :entity pk) :asc]]})))
 
 (mu/defn synced-count :- :int
   "The number of rows of `model` remote sync syncs."
   [model :- :keyword]
-  (t2/count model (first (t2/primary-keys model)) [:in (remote-sync/synced-ids-clause model nil)]))
+  (t2/count model {:from  [[(t2/table-name model) :entity]]
+                   :where (remote-sync/synced-filter-clause model :entity nil)}))
 
 (mu/defn built-in-entity-ids :- [:set :string]
   "Those of the `entity-ids` of rows of `model` that every instance has."
