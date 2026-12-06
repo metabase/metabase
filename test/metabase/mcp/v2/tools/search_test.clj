@@ -10,6 +10,7 @@
    [metabase.mcp.v2.projections :as projections]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.test-util :as v2.tu]
+   [metabase.mcp.v2.tools.content]
    [metabase.mcp.v2.tools.search :as tools.search]
    [metabase.metabot.tools.search :as metabot.search]
    [metabase.permissions.core :as perms]
@@ -779,3 +780,33 @@
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Remove \"database\" from type"
                               (tools.search/search-tool {:term_queries ["x"] :type ["database"] :created_by "me"}
                                                         {:token-scopes #{"agent:content:read"}})))))))
+
+(deftest search-row-reads-back-through-get-content-test
+  (testing "a search row's type and id are a get_content item as they stand, for every card type (#83059)"
+    (binding [search.ingestion/*force-sync* true]
+      (search.tu/with-appdb-search-if-available-otherwise-legacy
+        (mt/with-model-cleanup [:model/Card]
+          (let [mp       (mt/metadata-provider)
+                query    (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                cards    (card/create-cards! (for [[card-type card-query] [[:question query]
+                                                                           [:model query]
+                                                                           [:metric (lib/aggregate query (lib/count))]]]
+                                               {:name                   (str "mcpreadback " (name card-type))
+                                                :type                   card-type
+                                                :creator_id             (mt/user->id :rasta)
+                                                :database_id            (mt/id)
+                                                :display                :table
+                                                :visualization_settings {}
+                                                :dataset_query          card-query}))
+                expected (set (for [{:keys [id type] card-name :name} cards]
+                                {:type (name type) :id id :name card-name}))
+                call     (fn [tool-name args]
+                           (let [{:keys [result error]} (registry/call-tool v2.tu/all-scopes "test-session" tool-name args)]
+                             (or error (-> result :content first :text v2.tu/strip-data-boundary json/decode+kw))))]
+            (mt/with-current-user (mt/user->id :crowberto)
+              (let [rows     (filter #(str/starts-with? (:name %) "mcpreadback ")
+                                     (:data (call "search" {:term_queries ["mcpreadback"]})))
+                    response (call "get_content" {:items (mapv #(select-keys % [:type :id]) rows)})]
+                (is (= expected (set (map #(select-keys % [:type :id :name]) rows))))
+                (is (= expected (set (map #(select-keys % [:type :id :name :error]) (:results response))))
+                    (pr-str response))))))))))
