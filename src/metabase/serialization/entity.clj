@@ -43,13 +43,21 @@
 
 (defn external-entity
   "`entity`, an entity of `model`, and its nested children with only their [[external-keys]], dropping the keys their
-  specs do not read."
+  specs do not read. The values a child with a `:value` nests stay as they are."
   [model entity]
-  (reduce-kv (fn [entity k child-model]
+  (reduce-kv (fn [entity k {child-model :model value :value}]
                (cond-> entity
-                 (sequential? (get entity k)) (update k (partial mapv #(external-entity child-model %)))))
+                 (and (not value) (sequential? (get entity k)))
+                 (update k (partial mapv #(external-entity child-model %)))))
              (select-keys entity (external-keys model))
              (serialization.spec/children model)))
+
+(defn nested-entities
+  "The child entities `entity` nests under `k`, the key of `child` in the spec of its model: as they are, or for a child
+  with a `:value`, each value as the entity holding it under that key."
+  [entity k {value :value}]
+  (cond->> (get entity k)
+    value (mapv (fn [x] {value x}))))
 
 (def ^:private with-optional-keys
   "`schema` with the keys `ks` optional, compiled once for each schema and keys."
@@ -95,34 +103,55 @@
   [defaults k v]
   (and (some? v) (not= v (get defaults k))))
 
+(defn refused-child-keys
+  "A function giving, for an entity or a row of `model`, the keys of the children of `model` whose `:when` refuses it,
+  or none, at no cost, when no child of `model` has a `:when`. It reads the spec of `model` when it is built, so a
+  caller builds it once for a batch."
+  [model]
+  (let [conditional (into {} (keep (fn [[k {applies? :when}]] (when applies? [k applies?])))
+                          (serialization.spec/children model))]
+    (if (empty? conditional)
+      (constantly #{})
+      (fn [entity]
+        (into #{} (keep (fn [[k applies?]] (when-not (applies? entity) k))) conditional)))))
+
 (declare serialize-rows)
 
 (defn- serialize-children
-  "For each of `rows`, rows of `model`, the vector of the exported rows of `child-model` whose parent it is, sorted by
-  the `:order` of its parent, or by entity id."
-  [model child-model store rows]
+  "For each of `parents`, rows of `model` or nils, the vector of the exported rows of the model of `child` whose parent
+  it is, sorted by the `:order` of its parent, or by entity id, each as the value of its `:value` key when `child` has
+  one; or nil for a nil, or when the row has none and `child` is `:omit-empty?`."
+  [model {child-model :model value :value omit-empty? :omit-empty?} store parents]
   (let [pk                    (serialization.spec/primary-key model)
         {k :key order :order} (serialization.spec/parent child-model)
-        parent-pks            (into #{} (keep #(get % pk)) rows)
+        parent-pks            (into #{} (keep #(get % pk)) parents)
         children              (when (seq parent-pks)
                                 (sort-by (or order :entity_id)
                                          (protocol/select-by-parent-pks store child-model parent-pks nil)))
-        exported              (serialize-rows child-model store (vec children))
+        exported              (cond->> (serialize-rows child-model store (vec children))
+                                value (mapv #(get % value)))
         by-parent             (group-by #(get (nth children %) k) (range (count children)))]
-    (mapv (fn [row] (mapv exported (get by-parent (get row pk)))) rows)))
+    (mapv (fn [row]
+            (when row
+              (cond-> (mapv exported (get by-parent (get row pk)))
+                omit-empty? not-empty)))
+          parents)))
 
 (defn serialize-rows
   "The `rows` of `model` exported as entities by its spec, with their database ids resolved to references in `store`
   all at once, leaving out the columns that are nil or at their default, and with their children nested under the keys
-  of its spec's `:children`, but those that are `:import-only?`."
+  of its spec's `:children`, but those that are `:import-only?`, the [[refused-child-keys]] of the row, and that of an
+  `:omit-empty?` child with no children under it."
   [model store rows]
   (let [defaults (serialization.spec/defaults model)
+        refused  (mapv (refused-child-keys model) rows)
         columns  (concat (for [[k transform] (serialization.spec/transforms model)
                                :when (:export transform)]
                            [(:as transform k) (transformed store rows k {} (:export transform))])
-                         (for [[k child-model] (serialization.spec/children model)
-                               :when (not (:import-only? (serialization.spec/parent child-model)))]
-                           [k (serialize-children model child-model store rows)]))
+                         (for [[k child] (serialization.spec/children model)
+                               :when (not (:import-only? (serialization.spec/parent (:model child))))
+                               :let  [parents (mapv #(when-not (contains? %2 k) %1) rows refused)]]
+                           [k (serialize-children model child store parents)]))
         exported (fn [i row]
                    (reduce (fn [entity [k values]]
                              (let [v (nth values i)]
