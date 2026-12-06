@@ -44,7 +44,7 @@
    (java.io File)
    (java.net MalformedURLException URL URLDecoder)
    (java.sql Connection DatabaseMetaData ResultSet ResultSetMetaData SQLException Statement Types)
-   (java.time LocalDateTime OffsetDateTime OffsetTime ZonedDateTime ZoneOffset)
+   (java.time LocalDate LocalDateTime LocalTime OffsetDateTime OffsetTime ZonedDateTime ZoneOffset)
    (java.time.format DateTimeFormatter)
    (java.util.regex Pattern)))
 
@@ -890,10 +890,22 @@
   [_]
   "SET @@session.time_zone = %s;")
 
+(defn- offset-time->utc-local-time
+  "The local time of `t` in UTC."
+  [t]
+  (t/local-time (t/with-offset-same-instant t (t/zone-offset 0))))
+
 (defmethod sql-jdbc.execute/set-parameter [:mysql OffsetTime]
   [driver ps i t]
   ;; convert to a LocalTime so MySQL doesn't get F U S S Y
-  (sql-jdbc.execute/set-parameter driver ps i (t/local-time (t/with-offset-same-instant t (t/zone-offset 0)))))
+  (sql-jdbc.execute/set-parameter driver ps i (offset-time->utc-local-time t)))
+
+(defn- offset-date-time->results-local-date-time
+  "The local date-time of `t` in the results timezone."
+  [t]
+  (let [zone   (t/zone-id (driver-api/results-timezone-id))
+        offset (.. zone getRules (getOffset (t/instant t)))]
+    (t/local-date-time (t/with-offset-same-instant t offset))))
 
 ;; Regardless of session timezone it seems to be the case that OffsetDateTimes get normalized to UTC inside MySQL
 ;;
@@ -907,10 +919,37 @@
 ;; TIMEZONE FIXME — not 100% sure this behavior makes sense
 (defmethod sql-jdbc.execute/set-parameter [:mysql OffsetDateTime]
   [driver ^java.sql.PreparedStatement ps ^Integer i t]
-  (let [zone   (t/zone-id (driver-api/results-timezone-id))
-        offset (.. zone getRules (getOffset (t/instant t)))
-        t      (t/local-date-time (t/with-offset-same-instant t offset))]
-    (sql-jdbc.execute/set-parameter driver ps i t)))
+  (sql-jdbc.execute/set-parameter driver ps i (offset-date-time->results-local-date-time t)))
+
+(defn- typed-literal
+  "A typed MySQL literal for `t`, such as `date '2025-12-17'`, since the connector sends a bound java.time value as an
+  untyped string."
+  [type-keyword t]
+  [:raw (format "%s '%s'" type-keyword (u.date/format-sql t))])
+
+(defmethod sql.qp/->honeysql [:mysql LocalDate]
+  [_driver t]
+  (typed-literal "date" t))
+
+(defmethod sql.qp/->honeysql [:mysql LocalDateTime]
+  [_driver t]
+  (typed-literal "timestamp" t))
+
+(defmethod sql.qp/->honeysql [:mysql LocalTime]
+  [_driver t]
+  (typed-literal "time" t))
+
+(defmethod sql.qp/->honeysql [:mysql OffsetDateTime]
+  [driver t]
+  (sql.qp/->honeysql driver (offset-date-time->results-local-date-time t)))
+
+(defmethod sql.qp/->honeysql [:mysql ZonedDateTime]
+  [driver t]
+  (sql.qp/->honeysql driver (t/offset-date-time t)))
+
+(defmethod sql.qp/->honeysql [:mysql OffsetTime]
+  [driver t]
+  (sql.qp/->honeysql driver (offset-time->utc-local-time t)))
 
 ;; MySQL TIMESTAMPS are actually TIMESTAMP WITH LOCAL TIME ZONE, i.e. they are stored normalized to UTC when stored.
 ;; However, MySQL returns them in the report time zone in an effort to make our lives horrible.
