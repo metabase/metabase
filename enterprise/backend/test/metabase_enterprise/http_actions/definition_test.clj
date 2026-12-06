@@ -183,8 +183,8 @@
   (with-provider notes
     (let [errors (fn [template-ref config]
                    (errors-of! {:name                 "addNote"
-                               :type                 :http_action_provider
-                               :http_action_provider {:template template-ref :config config}}))
+                                :type                 :http_action_provider
+                                :http_action_provider {:template template-ref :config config}}))
           config {:label "l" :dir "d" :tag "t"}]
       (testing "a bare {{x}} in a config value is refused"
         (is (contains? (errors "notes/add_note" (assoc config :label "{{x}}")) :http_action_provider.config.label)))
