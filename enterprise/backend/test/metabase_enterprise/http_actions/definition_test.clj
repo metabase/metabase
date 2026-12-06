@@ -256,7 +256,7 @@
     (testing "it can't add one to a template that doesn't cache"
       (is (=? {:http_action_provider.cache #".*doesn't cache.*"}
               (errors-of! (template-action "slack/post_message" {:config {:channel "C0123456789"}
-                                                                :cache  {:ttl_seconds 60}})))))
+                                                                 :cache  {:ttl_seconds 60}})))))
     (testing "turning off a cache that the template doesn't have changes nothing"
       (is (nil? (http-actions.resolve/validate!
                  (template-action "slack/post_message" {:config {:channel "C0123456789"} :cache false}) false))))

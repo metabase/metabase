@@ -249,7 +249,6 @@
         (is (not= (http-cache/cache-key 1 rendered response 1) (http-cache/cache-key 1 rendered response 2)))
         (is (not= (http-cache/cache-key 1 rendered response nil) (http-cache/cache-key 1 rendered response 1)))))))
 
-
 (deftest cleared-test
   (with-read-deal [action requests]
     (call! :rasta 200 action {"deal_id" 5})
@@ -474,7 +473,6 @@
              (is (= after-miss (average))))
            (testing "and nothing goes to the query cache"
              (is (= query-caches (t2/count :model/QueryCache))))))))))
-
 
 (defn- fetch!
   "[[http-cache/fetch!]] of `result` under `k`, for `ttl` seconds."
