@@ -2166,3 +2166,10 @@
       (finally
         (t2/delete! (t2/table-name :model/Setting) :key "test-setting-1")
         (setting.cache/restore-cache!)))))
+
+(deftest user-readable-values-map-with-unreadable-setting-test
+  (testing "A stored value that does not parse maps its Setting to nil and leaves the other Settings readable"
+    (mt/with-temporary-setting-values [test-setting-2 "A value"]
+      (with-setting-row-in-db [:test-json-setting "[1, 2,"]
+        (is (= {:test-json-setting nil, :test-setting-2 "A value"}
+               (select-keys (setting/user-readable-values-map #{:admin}) [:test-json-setting :test-setting-2])))))))

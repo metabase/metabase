@@ -1776,7 +1776,9 @@
   This is currently used by `GET /api/session/properties` and
   in [[metabase.server.routes.index/load-entrypoint-template]]. These are used as read-only sources of Settings for
   the frontend client. For that reason, these Settings *should* include values that come back from environment
-  variables, *unless* they are marked `:sensitive?`."
+  variables, *unless* they are marked `:sensitive?`.
+
+  A Setting whose value cannot be read maps to nil, so that one broken value does not fail the whole map."
   [visibilities]
   ;; ignore Database-local values, but not User-local values
   (binding [*database-local-values* nil]
@@ -1787,7 +1789,10 @@
                           (can-read-setting? setting visibilities)
                           (:include-in-list? setting))))
            (map (fn [[setting-name]]
-                  [setting-name (get setting-name)])))
+                  [setting-name (try
+                                  (get setting-name)
+                                  (catch Exception e
+                                    (log/errorf "Error reading Setting %s: %s" (name setting-name) (ex-message e))))])))
      @registered-settings)))
 
 (defn- redact-parse-ex
