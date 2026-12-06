@@ -722,3 +722,26 @@
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Remove \"database\" from type"
                               (tools.search/search-tool {:term_queries ["x"] :type ["database"] :created_by "me"}
                                                         {:token-scopes #{"agent:content:read"}})))))))
+
+(deftest classic-copilot-keeps-search-disclosures-test
+  (mt/with-dynamic-fn-redefs [metabot.search/search
+                              (fn [_] (with-meta [{:id 1, :type "question", :name "My Card"}] {:total 1}))]
+    (mt/with-current-user (mt/user->id :crowberto)
+      (doseq [options [{} {:classic-copilot-studio? true}]]
+        (let [outcome (registry/call-tool #{"agent:content:read"} nil "search"
+                                          {:term_queries ["Card"], :created_by "me"} options)
+              [_ data after] (v2.tu/data-parts (get-in outcome [:result :content 0 :text]))]
+          (is (not (get-in outcome [:result :isError])) (pr-str outcome))
+          (is (= "My Card" (-> data json/decode+kw :data first :name)))
+          (is (str/includes? after "\"created_by\" narrowed the search to")))))))
+
+(deftest classic-copilot-keeps-recents-floor-test
+  (let [rows (mapv (fn [id] {:id id, :type "question", :name (str "Card " id)}) (range 20))]
+    (mt/with-dynamic-fn-redefs [tools.search/recents-page (fn [& _] {:rows rows, :total 20})]
+      (mt/with-current-user (mt/user->id :crowberto)
+        (doseq [options [{} {:classic-copilot-studio? true}]]
+          (let [outcome (registry/call-tool #{"agent:content:read"} nil "search" {:recent true} options)
+                [_ data after] (v2.tu/data-parts (get-in outcome [:result :content 0 :text]))]
+            (is (= {:data rows, :returned 20, :total 20} (json/decode+kw data)))
+            (is (str/includes? after "Returned 20 of at least 20"))
+            (is (str/includes? after "narrow with \"type\""))))))))
