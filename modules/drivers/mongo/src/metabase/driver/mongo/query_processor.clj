@@ -1617,12 +1617,13 @@ function(bin) {
    ag           :- ::lib.schema.mbql-clause/clause]
   (match/match-one ag
     [:count _opts]
-    {$sum 1}
+    (with-meta {$sum 1} {::empty-value 0})
 
     [:count _opts arg]
-    {$sum {$cond {:if   (->rvalue query stage-number arg)
-                  :then 1
-                  :else 0}}}
+    (with-meta {$sum {$cond {:if   (->rvalue query stage-number arg)
+                             :then 1
+                             :else 0}}}
+               {::empty-value 0})
 
     ;; these aggregation types can all be used in expressions as well so their implementations live above in the
     ;; general [[->rvalue]] implementations
@@ -1630,7 +1631,7 @@ function(bin) {
     (->rvalue query stage-number &match)
 
     [:distinct _opts arg]
-    {$addToSet (->rvalue query stage-number arg)}
+    (with-meta {$addToSet (->rvalue query stage-number arg)} {::empty-value []})
 
     [:sum-where _opts arg pred]
     {$sum {$cond {:if   (compile-cond query stage-number pred)
@@ -2038,17 +2039,31 @@ function(bin) {
    (ordered-map/ordered-map)
    (lib/breakouts query stage-number)))
 
+(defn- empty-accumulator-value
+  "The value of the `$group` accumulator `accumulator` when no document reaches it, as SQL has it: 0 for a count, an
+  empty set for a distinct count, and null for the rest."
+  [accumulator]
+  (::empty-value (meta accumulator)))
+
+(defn- ensure-one-group
+  "Follow the leading `$group` stage, which has no breakouts, with stages that pass on its document or, when no document
+  reaches it, a document of [[empty-accumulator-value]]s, as SQL returns one row for an aggregation without GROUP BY."
+  [[{group $group, :as group-stage} & post-stages]]
+  (into [group-stage
+         {$facet {"group" []}}
+         {$replaceRoot {"newRoot" {"$ifNull" [{"$arrayElemAt" ["$group" 0]}
+                                              {$literal (update-vals group empty-accumulator-value)}]}}}]
+        post-stages))
+
 (defn- breakouts-and-ags->pipeline-stages
   "Return a sequeunce of aggregation pipeline stages needed to implement MBQL breakouts and aggregations."
   [query stage-number projected-fields]
   (mapcat
    (partial remove nil?)
    [ ;; create the $group clause
-    (group-and-post-aggregations
-     query
-     stage-number
-     (when (seq (lib/breakouts query stage-number))
-       (projection-group-map query stage-number)))
+    (if (seq (lib/breakouts query stage-number))
+      (group-and-post-aggregations query stage-number (projection-group-map query stage-number))
+      (ensure-one-group (group-and-post-aggregations query stage-number nil)))
     [ ;; Sort by _id (group)
      {$sort {"_id" 1}}
      ;; now project back to the fields we expect

@@ -73,6 +73,9 @@
                                     [{"$expr" {"$gte" ["$datetime" {:$dateFromString {:dateString "2021-01-01T00:00Z"}}]}}
                                      {"$expr" {"$lt" ["$datetime" {:$dateFromString {:dateString "2021-02-01T00:00Z"}}]}}]}}
                                   {"$group" {"_id" nil, "count" {"$sum" 1}}}
+                                  {"$facet" {"group" []}}
+                                  {"$replaceRoot" {"newRoot" {"$ifNull" [{"$arrayElemAt" ["$group" 0]}
+                                                                         {"$literal" {"_id" nil, "count" 0}}]}}}
                                   {"$sort" {"_id" 1}}
                                   {"$project" {"_id" false, "count" true}}]
                     :collection  "attempts"
@@ -125,6 +128,9 @@
                                     [{"$expr" {"$gte" ["$datetime" {:$dateFromString {:dateString "2021-01-01T00:00Z"}}]}}
                                      {"$expr" {"$lt" ["$datetime" {:$dateFromString {:dateString "2021-02-01T00:00Z"}}]}}]}}
                                   {"$group" {"_id" nil, "count" {"$sum" 1}}}
+                                  {"$facet" {"group" []}}
+                                  {"$replaceRoot" {"newRoot" {"$ifNull" [{"$arrayElemAt" ["$group" 0]}
+                                                                         {"$literal" {"_id" nil, "count" 0}}]}}}
                                   {"$sort" {"_id" 1}}
                                   {"$project" {"_id" false, "count" true}}]
                     :collection  "attempts"
@@ -249,6 +255,9 @@
           (is (= {:projections ["count"]
                   :query       [{"$match" {"source.username" "tupac"}}
                                 {"$group" {"_id" nil, "count" {"$sum" 1}}}
+                                {"$facet" {"group" []}}
+                                {"$replaceRoot" {"newRoot" {"$ifNull" [{"$arrayElemAt" ["$group" 0]}
+                                                                       {"$literal" {"_id" nil, "count" 0}}]}}}
                                 {"$sort" {"_id" 1}}
                                 {"$project" {"_id" false, "count" true}}],
                   :collection  "tips",
@@ -305,6 +314,9 @@
       (is (= {:projections ["count" "count_2"]
               :query
               [{"$group" {"_id" nil, "count" {"$addToSet" "$name"}, "count_2" {"$addToSet" "$price"}}}
+               {"$facet" {"group" []}}
+               {"$replaceRoot" {"newRoot" {"$ifNull" [{"$arrayElemAt" ["$group" 0]}
+                                                      {"$literal" {"_id" nil, "count" [], "count_2" []}}]}}}
                {"$addFields" {"count" {"$size" "$count"} "count_2" {"$size" "$count_2"}}}
                {"$sort" {"_id" 1}}
                {"$project" {"_id" false, "count" true, "count_2" true}}
@@ -329,6 +341,14 @@
                  "expression~count1"   {"$addToSet" "$price"},
                  "expression_2~count"  {"$addToSet" "$name"},
                  "expression_2~count1" {"$addToSet" "$price"}}}
+               {"$facet" {"group" []}}
+               {"$replaceRoot"
+                {"newRoot" {"$ifNull" [{"$arrayElemAt" ["$group" 0]}
+                                       {"$literal" {"_id"                 nil,
+                                                    "expression~count"    [],
+                                                    "expression~count1"   [],
+                                                    "expression_2~count"  [],
+                                                    "expression_2~count1" []}}]}}}
                {"$addFields"
                 {"expression"   {"$add" [{"$size" "$expression~count"} {"$size" "$expression~count1"}]},
                  "expression_2" {"$subtract" [{"$size" "$expression_2~count"} {"$size" "$expression_2~count1"}]}}}
@@ -342,6 +362,21 @@
                 {:aggregation [[:+ [:distinct $name] [:distinct $price]]
                                [:- [:distinct $name] [:distinct $price]]]
                  :limit       5})))))))
+
+(deftest ^:parallel aggregation-without-breakout-over-no-documents-test
+  (mt/test-driver :mongo
+    (testing "Aggregations without breakouts return one row when the filter matches no document (#5419, #62156)"
+      (let [mp    (mt/metadata-provider)
+            venue (lib.metadata/field mp (mt/id :venues :name))
+            price (lib.metadata/field mp (mt/id :venues :price))
+            query (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                      (lib/filter (lib/= venue "No Such Venue"))
+                      (lib/aggregate (lib/count))
+                      (lib/aggregate (lib/sum price))
+                      (lib/aggregate (lib/distinct venue))
+                      (lib/aggregate (lib/+ (lib/count) 1)))]
+        (is (= [[0 nil 0 1]]
+               (mt/rows (qp/process-query query))))))))
 
 (defn- extract-projections [projections q]
   (select-keys (get-in q [:query 0 "$project"]) projections))
