@@ -5,7 +5,10 @@ import { t } from "ttag";
 
 import { DeleteObjectModal } from "metabase/actions/components/DeleteObjectModal";
 import { ActionExecuteModal } from "metabase/actions/containers/ActionExecuteModal";
-import { getActionItems } from "metabase/actions/utils";
+import {
+  getActionItems,
+  getPrimaryKeyParameterValues,
+} from "metabase/actions/utils";
 import {
   actionApi,
   skipToken,
@@ -49,7 +52,7 @@ import type {
   RowValues,
   Table,
   TableColumnOrderSetting,
-  WritebackActionId,
+  WritebackAction,
 } from "metabase-types/api";
 
 import { Sidesheet } from "./Sidesheet";
@@ -114,12 +117,15 @@ export function DetailViewSidesheet({
   const isNavEnabled = rowFromProps != null && showNav;
   const hasPk = columns.some(isPK);
 
-  const [actionId, setActionId] = useState<WritebackActionId>();
-  const [deleteActionId, setDeleteActionId] = useState<WritebackActionId>();
-  const isActionExecuteModalOpen = typeof actionId === "number";
-  const isDeleteModalOpen = typeof deleteActionId === "number";
+  const [updateAction, setUpdateAction] = useState<WritebackAction>();
+  const [deleteAction, setDeleteAction] = useState<WritebackAction>();
+  const isActionExecuteModalOpen = updateAction !== undefined;
+  const isDeleteModalOpen = deleteAction !== undefined;
   const isModalOpen = isActionExecuteModalOpen || isDeleteModalOpen;
-  const initialValues = useMemo(() => ({ id: rowId ?? null }), [rowId]);
+  const initialValues = useMemo(
+    () => getPrimaryKeyParameterValues(updateAction?.parameters, rowId ?? null),
+    [updateAction, rowId],
+  );
 
   const { data: actions } = useListActionsQuery(
     showImplicitActions && modelId != null
@@ -134,8 +140,8 @@ export function DetailViewSidesheet({
   const actionItems = getActionItems({
     actions: actions ?? [],
     databases: databases?.data ?? [],
-    onDelete: (action) => setDeleteActionId(action.id),
-    onUpdate: (action) => setActionId(action.id),
+    onDelete: setDeleteAction,
+    onUpdate: setUpdateAction,
   });
 
   const [actionsMenuOpened, actionsMenu] = useDisclosure(false);
@@ -148,27 +154,30 @@ export function DetailViewSidesheet({
   };
 
   const handleExecuteModalClose = () => {
-    setActionId(undefined);
+    setUpdateAction(undefined);
   };
 
   const handleDeleteModalClose = () => {
-    setDeleteActionId(undefined);
+    setDeleteAction(undefined);
   };
 
   const fetchInitialValues = useCallback(async () => {
-    if (typeof actionId !== "number") {
+    if (updateAction === undefined) {
       return {};
     }
 
     return runRtkEndpoint(
       {
-        id: actionId,
-        parameters: { id: String(rowId) },
+        id: updateAction.id,
+        parameters: getPrimaryKeyParameterValues(
+          updateAction.parameters,
+          String(rowId),
+        ),
       },
       dispatch,
       actionApi.endpoints.prefetchActionValues,
     );
-  }, [actionId, rowId, dispatch]);
+  }, [updateAction, rowId, dispatch]);
 
   const handleActionSuccess = useCallback(() => {
     onActionSuccess?.();
@@ -388,7 +397,7 @@ export function DetailViewSidesheet({
 
       <ActionExecuteModal
         opened={isActionExecuteModalOpen}
-        actionId={actionId}
+        actionId={updateAction?.id}
         initialValues={initialValues}
         fetchInitialValues={fetchInitialValues}
         shouldPrefetch
@@ -398,7 +407,7 @@ export function DetailViewSidesheet({
 
       <DeleteObjectModal
         opened={isDeleteModalOpen}
-        actionId={deleteActionId}
+        action={deleteAction}
         objectId={rowId}
         onClose={handleDeleteModalClose}
         onSuccess={handleDeleteSuccess}

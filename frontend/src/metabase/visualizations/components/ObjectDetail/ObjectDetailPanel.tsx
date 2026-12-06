@@ -9,6 +9,7 @@ import { DeleteObjectModal } from "metabase/actions/components/DeleteObjectModal
 import { ActionExecuteModal } from "metabase/actions/containers/ActionExecuteModal";
 import {
   getActionItems,
+  getPrimaryKeyParameterValues,
   supportsImplicitActions,
 } from "metabase/actions/utils";
 import {
@@ -28,7 +29,7 @@ import type {
   DatasetColumn,
   DatasetData,
   TableId,
-  WritebackActionId,
+  WritebackAction,
 } from "metabase-types/api";
 
 import { ObjectDetailBody } from "./ObjectDetailBody";
@@ -95,11 +96,11 @@ export function ObjectDetailPanel({
   const prevData = usePrevious(passedData);
   const prevTableForeignKeys = usePrevious(tableForeignKeys);
   const [data, setData] = useState<DatasetData>(passedData);
-  const [actionId, setActionId] = useState<WritebackActionId>();
-  const [deleteActionId, setDeleteActionId] = useState<WritebackActionId>();
+  const [updateAction, setUpdateAction] = useState<WritebackAction>();
+  const [deleteAction, setDeleteAction] = useState<WritebackAction>();
 
-  const isActionExecuteModalOpen = typeof actionId === "number";
-  const isDeleteModalOpen = typeof deleteActionId === "number";
+  const isActionExecuteModalOpen = updateAction !== undefined;
+  const isDeleteModalOpen = deleteAction !== undefined;
   const isModalOpen = isActionExecuteModalOpen || isDeleteModalOpen;
 
   const hasFks = !_.isEmpty(tableForeignKeys);
@@ -107,11 +108,11 @@ export function ObjectDetailPanel({
   const isDrillThroughDetail = question?.display() !== "object";
 
   const handleExecuteModalClose = () => {
-    setActionId(undefined);
+    setUpdateAction(undefined);
   };
 
   const handleDeleteModalClose = () => {
-    setDeleteActionId(undefined);
+    setDeleteAction(undefined);
   };
 
   const pkIndex = useMemo(
@@ -263,29 +264,36 @@ export function ObjectDetailPanel({
     ? getActionItems({
         actions,
         databases,
-        onDelete: (action) => setDeleteActionId(action.id),
-        onUpdate: (action) => setActionId(action.id),
+        onDelete: setDeleteAction,
+        onUpdate: setUpdateAction,
       })
     : [];
 
   const fetchInitialValues = useCallback(async () => {
-    if (typeof actionId !== "number") {
+    if (updateAction === undefined) {
       return {};
     }
 
     return runRtkEndpoint(
       {
-        id: actionId,
-        parameters: { id: String(zoomedRowID) },
+        id: updateAction.id,
+        parameters: getPrimaryKeyParameterValues(
+          updateAction.parameters,
+          String(zoomedRowID),
+        ),
       },
       dispatch,
       actionApi.endpoints.prefetchActionValues,
     );
-  }, [actionId, zoomedRowID, dispatch]);
+  }, [updateAction, zoomedRowID, dispatch]);
 
   const initialValues = useMemo(
-    () => ({ id: zoomedRowID ?? null }),
-    [zoomedRowID],
+    () =>
+      getPrimaryKeyParameterValues(
+        updateAction?.parameters,
+        zoomedRowID ?? null,
+      ),
+    [updateAction, zoomedRowID],
   );
 
   const handleDeleteSuccess = useCallback(() => {
@@ -359,7 +367,7 @@ export function ObjectDetailPanel({
 
       <ActionExecuteModal
         opened={isActionExecuteModalOpen}
-        actionId={actionId}
+        actionId={updateAction?.id}
         initialValues={initialValues}
         fetchInitialValues={fetchInitialValues}
         shouldPrefetch
@@ -369,7 +377,7 @@ export function ObjectDetailPanel({
 
       <DeleteObjectModal
         opened={isDeleteModalOpen}
-        actionId={deleteActionId}
+        action={deleteAction}
         objectId={zoomedRowID}
         onClose={handleDeleteModalClose}
         onSuccess={handleDeleteSuccess}

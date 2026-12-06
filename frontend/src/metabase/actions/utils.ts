@@ -23,6 +23,8 @@ import type {
   InputComponentType,
   InputSettingType,
   Parameter,
+  ParameterId,
+  ParametersForActionExecution,
   VirtualCard,
   WritebackAction,
   WritebackActionBase,
@@ -325,6 +327,16 @@ export const isValidImplicitDeleteAction = (action: WritebackAction): boolean =>
 
 export const isValidImplicitUpdateAction = (action: WritebackAction): boolean =>
   isImplicitUpdateAction(action) && !action.archived;
+
+export const getPrimaryKeyParameterValues = (
+  parameters: WritebackParameter[] = [],
+  primaryKey: ParametersForActionExecution[ParameterId],
+): ParametersForActionExecution => {
+  const primaryKeyParameter = parameters.find(
+    (parameter) => parameter["metabase.actions.models/pk?"],
+  );
+  return primaryKeyParameter ? { [primaryKeyParameter.id]: primaryKey } : {};
+};
 
 export type ActionItem = {
   title: string;
