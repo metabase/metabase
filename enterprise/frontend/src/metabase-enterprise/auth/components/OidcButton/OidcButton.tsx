@@ -5,6 +5,7 @@ import {
   AuthTextButton,
 } from "metabase/auth/components/AuthButton";
 import type { AuthProvider } from "metabase/plugins/types";
+import { getSsoRedirectUrl } from "metabase/route-guards";
 import type { OidcAuthProvider } from "metabase-types/api";
 
 interface OidcButtonProps {
@@ -20,8 +21,9 @@ export const OidcButton = ({
 }: OidcButtonProps): JSX.Element => {
   const handleLogin = useCallback(() => {
     const ssoUrl = provider["sso-url"];
-    const url = redirectUrl
-      ? `${ssoUrl}?redirect=${encodeURIComponent(redirectUrl)}`
+    const ssoRedirectUrl = getSsoRedirectUrl(redirectUrl);
+    const url = ssoRedirectUrl
+      ? `${ssoUrl}?redirect=${encodeURIComponent(ssoRedirectUrl)}`
       : ssoUrl;
     window.location.href = url;
   }, [provider, redirectUrl]);
