@@ -1685,6 +1685,53 @@
             (is (= "You're not allowed to specify a value for price."
                    (client/client :get 400 url)))))))))
 
+(deftest chain-filter-empty-string-constraint-test
+  (testing "GET /api/embed/dashboard/:token/params/:param-key/values with a linked filter set to the empty string"
+    (with-embedding-enabled-and-new-secret-key!
+      (mt/dataset chain-filer-test/nil-values-dataset
+        (let [mp     (mt/metadata-provider)
+              target (fn [field-name]
+                       [:dimension (lib/->legacy-MBQL-ref (lib/ref (lib.metadata/field mp (mt/id :tbl field-name))))])]
+          (mt/with-temp [:model/Card          card      {:dataset_query (lib/query mp (lib.metadata/table mp (mt/id :tbl)))}
+                         :model/Dashboard     dashboard {:enable_embedding true
+                                                         :embedding_params {"mytype" "enabled", "myfield" "enabled"}
+                                                         :parameters       [{:id                  "_MYTYPE_"
+                                                                             :slug                "mytype"
+                                                                             :name                "My Type"
+                                                                             :type                :string/=
+                                                                             :filteringParameters ["_MYFIELD_"]}
+                                                                            {:id   "_MYFIELD_"
+                                                                             :slug "myfield"
+                                                                             :name "My Field"
+                                                                             :type :string/=}]}
+                         :model/DashboardCard _         {:dashboard_id       (:id dashboard)
+                                                         :card_id            (:id card)
+                                                         :parameter_mappings [{:parameter_id "_MYTYPE_"
+                                                                               :card_id      (:id card)
+                                                                               :target       (target :mytype)}
+                                                                              {:parameter_id "_MYFIELD_"
+                                                                               :card_id      (:id card)
+                                                                               :target       (target :myfield)}]}]
+            (let [values-url (fn [token-params]
+                               (format "embed/dashboard/%s/params/_MYTYPE_/values?_MYFIELD_="
+                                       (dash-token dashboard {:params token-params})))]
+              (testing "an enabled linked filter constrains the values as in the dashboard API"
+                (let [dashboard-api-values (mt/user-http-request :crowberto :get 200
+                                                                 (format "dashboard/%d/params/_MYTYPE_/values?_MYFIELD_="
+                                                                         (:id dashboard)))]
+                  (is (= {:values [["empty"]], :has_more_values false}
+                         dashboard-api-values))
+                  (is (= dashboard-api-values
+                         (client/client :get 200 (values-url {}))))))
+              (testing "a disabled linked filter is refused"
+                (t2/update! :model/Dashboard :id (:id dashboard) {:embedding_params {"mytype" "enabled", "myfield" "disabled"}})
+                (is (= "You're not allowed to specify a value for myfield."
+                       (client/client :get 400 (values-url {})))))
+              (testing "a locked linked filter is refused"
+                (t2/update! :model/Dashboard :id (:id dashboard) {:embedding_params {"mytype" "enabled", "myfield" "locked"}})
+                (is (= "You can only specify a value for myfield in the JWT."
+                       (client/client :get 400 (values-url {"myfield" "value"}))))))))))))
+
 ;; Pivot tables
 
 (defn- pivot-card-query-url [card-or-id response-format & [additional-token-keys]]
