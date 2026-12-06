@@ -12,6 +12,10 @@ import {
 import { fireEvent, getIcon, screen, waitFor, within } from "__support__/ui";
 import { mockGetBoundingClientRect } from "__support__/utils";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
+import {
+  getLastSearchParams,
+  typeSearchText,
+} from "metabase/common/components/Pickers/tests/search";
 import { METAKEY, isTouchDevice } from "metabase/utils/browser";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
@@ -30,6 +34,7 @@ import {
   createMockColumn,
   createMockDatabase,
   createMockField,
+  createMockRecentCollectionItem,
   createMockSearchResult,
   createMockTable,
 } from "metabase-types/api/mocks";
@@ -1397,6 +1402,87 @@ describe("DataStep", () => {
       await setup({ step });
 
       expect(screen.queryByLabelText("Pick columns")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("personal collections", () => {
+    const PERSONAL_QUESTION_NAME = "Personal question";
+
+    const setupPersonalCollection = (opts: SetupOpts = {}) =>
+      setup({
+        step: createMockNotebookStep({
+          query: Question.create({
+            metadata: createMockMetadata(),
+            DEPRECATED_RAW_MBQL_databaseId: SAMPLE_DB_ID,
+          }).query(),
+        }),
+        recentItems: [
+          createMockRecentCollectionItem({
+            id: 50,
+            name: PERSONAL_QUESTION_NAME,
+            database_id: SAMPLE_DB_ID,
+            parent_collection: {
+              id: 7,
+              name: "Test User's Personal Collection",
+            },
+          }),
+        ],
+        ...opts,
+      });
+
+    const searchInlineAndBrowseAll = async () => {
+      await userEvent.type(
+        await screen.findByPlaceholderText(/search for tables and more/i),
+        "accounts",
+      );
+      await waitFor(() =>
+        expect(getLastSearchParams().get("context")).toBe("data-picker"),
+      );
+      const inlineFilter = getLastSearchParams().get(
+        "filter_items_in_personal_collection",
+      );
+
+      await userEvent.click(await screen.findByText("Browse all"));
+      expect(
+        await screen.findByRole("dialog", { name: "Pick your starting data" }),
+      ).toBeInTheDocument();
+
+      return { inlineFilter };
+    };
+
+    const searchModal = async () => {
+      await typeSearchText("orders");
+      expect(getLastSearchParams().get("context")).toBe("entity-picker");
+      return getLastSearchParams().get("filter_items_in_personal_collection");
+    };
+
+    it("should offer current user's personal collection items and recent items by default", async () => {
+      await setupPersonalCollection();
+
+      const { inlineFilter } = await searchInlineAndBrowseAll();
+      expect(inlineFilter).toBe("exclude-others");
+
+      await userEvent.click(await screen.findByText(/Recent items/));
+      expect(await screen.findByText(PERSONAL_QUESTION_NAME)).toBeVisible();
+
+      expect(await searchModal()).toBe("exclude-others");
+    });
+
+    it("should not offer personal collection items or recent items when notebook hides personal collections", async () => {
+      await setupPersonalCollection({
+        dataPickerOptions: { hasPersonalCollections: false },
+      });
+
+      const { inlineFilter } = await searchInlineAndBrowseAll();
+      expect(inlineFilter).toBe("exclude");
+
+      expect(await screen.findByText("Our analytics")).toBeVisible();
+      expect(screen.queryByText(/Recent items/)).not.toBeInTheDocument();
+      expect(
+        screen.queryByText(PERSONAL_QUESTION_NAME),
+      ).not.toBeInTheDocument();
+
+      expect(await searchModal()).toBe("exclude");
     });
   });
 

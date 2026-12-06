@@ -51,6 +51,7 @@ export const DataPickerModal = ({
   models: passedModels = DATA_PICKER_MODELS,
 }: Props) => {
   const hasNestedQueriesEnabled = useSetting("enable-nested-queries");
+  const hasPersonalCollections = passedOptions?.hasPersonalCollections ?? true;
 
   const models: DataPickerValue["model"][] = useMemo(
     () => (hasNestedQueriesEnabled ? passedModels : ["table"]),
@@ -63,10 +64,12 @@ export const DataPickerModal = ({
       : undefined;
     return {
       include_dashboard_questions: true,
-      filter_items_in_personal_collection: "exclude-others",
+      filter_items_in_personal_collection: hasPersonalCollections
+        ? "exclude-others"
+        : "exclude",
       ...tableParams,
     };
-  }, [onlyDatabaseId]);
+  }, [onlyDatabaseId, hasPersonalCollections]);
 
   const shouldDisable = useMemo(() => {
     const shouldDisableFn = shouldDisableItemNotInDb(onlyDatabaseId);

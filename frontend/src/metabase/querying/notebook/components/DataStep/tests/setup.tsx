@@ -11,7 +11,7 @@ import { renderWithProviders, waitForLoaderToBeRemoved } from "__support__/ui";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import * as Lib from "metabase-lib";
 import { columnFinder } from "metabase-lib/test-helpers";
-import type { Database, SearchResult } from "metabase-types/api";
+import type { Database, RecentItem, SearchResult } from "metabase-types/api";
 import {
   createMockCollection,
   createMockModelResult,
@@ -19,7 +19,7 @@ import {
 import { createSampleDatabase } from "metabase-types/api/mocks/presets";
 
 import { createMockNotebookStep } from "../../../test-utils";
-import type { NotebookStep } from "../../../types";
+import type { NotebookDataPickerOptions, NotebookStep } from "../../../types";
 import { NotebookProvider } from "../../Notebook/context";
 import { DataStep } from "../DataStep";
 
@@ -34,6 +34,8 @@ export interface SetupOpts {
   /** Re-render the step with each query passed to `updateQuery` */
   applyQueryUpdates?: boolean;
   databases?: Database[];
+  dataPickerOptions?: NotebookDataPickerOptions;
+  recentItems?: RecentItem[];
 }
 export const setup = async ({
   step = createMockNotebookStep(),
@@ -44,6 +46,8 @@ export const setup = async ({
   filterSearchByScope = false,
   applyQueryUpdates = false,
   databases = [createSampleDatabase()],
+  dataPickerOptions,
+  recentItems = [],
 }: SetupOpts = {}) => {
   if (enterprisePlugins) {
     enterprisePlugins.forEach((plugin) => {
@@ -57,7 +61,7 @@ export const setup = async ({
     collections: [createMockCollection(ROOT_COLLECTION)],
   });
   setupDatabasesEndpoints(databases);
-  setupRecentViewsAndSelectionsEndpoints([], ["selections"]);
+  setupRecentViewsAndSelectionsEndpoints(recentItems, ["selections"]);
 
   // In embedding SDK we call a different endpoint because we use a different data picker (metabase#52889)
   if (isEmbeddingSdk) {
@@ -74,7 +78,7 @@ export const setup = async ({
   }
 
   renderWithProviders(
-    <NotebookProvider>
+    <NotebookProvider dataPickerOptions={dataPickerOptions}>
       <TestDataStep
         initialStep={step}
         readOnly={readOnly}
