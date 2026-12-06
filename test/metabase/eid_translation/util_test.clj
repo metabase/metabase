@@ -30,6 +30,7 @@
     :model/OsiAiContext
     :model/PythonLibrary
     :model/SegmentTest
+    :model/TestFixture
     :model/TestSuite
     :model/TimelineEvent
     :model/TransformJob

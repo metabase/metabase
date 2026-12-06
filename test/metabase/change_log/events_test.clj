@@ -481,6 +481,7 @@
     :model/TableUserSettings
     :model/TaskHistory
     :model/TaskRun
+    :model/TestFixture
     :model/TestSuite
     :model/TestSuiteMember
     :model/TestSuiteRun

@@ -454,6 +454,14 @@
        :inputs       []
        :expectations []}))
 
+   :model/TestFixture
+   (fn [_]
+     (default-timestamped
+      {:creator_id   (rasta-id)
+       :name         (str "Test Fixture " (u/generate-nano-id))
+       :columns      [{:name "ID" :cast_type "INTEGER"}]
+       :fixture_rows [{"ID" 1}]}))
+
    :model/TestSuite
    (fn [_]
      (default-timestamped

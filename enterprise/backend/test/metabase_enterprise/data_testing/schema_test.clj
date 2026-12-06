@@ -225,7 +225,7 @@
            (explained ::data-testing.schema/expectations
                       (normalized [(empty-sql "dup") (empty-sql "dup")])))))
   (testing "and an input's format, which is the same kind of dispatch"
-    (is (= #{"unknown format :nope, must be one of: rows, sql"}
+    (is (= #{"unknown format :nope, must be one of: fixture, rows, sql"}
            (explained ::data-testing.schema/inputs [{:table {:name "PEOPLE"} :format :nope}])))))
 
 ;;; ---------------------------------- One test shape, one subject key per type ----------------------------------
