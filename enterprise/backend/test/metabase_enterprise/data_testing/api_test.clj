@@ -559,3 +559,101 @@
                                                        {:transform_id transform-id})))
                                   #(mt/user-http-request user :get 200 "ee/transform-test")))]
                 (is (= few many))))))))))
+
+(deftest a-test-with-a-statement-the-parser-keeps-as-text-is-refused-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+      (let [call           "CALL data_test_no_such_procedure()"
+            transform-of   (fn [sql]
+                             (assoc-in (transform) [:source :query] (lib/native-query (mt/metadata-provider) sql)))
+            calls          (fn [sql]
+                             [{:type "empty" :name "calls" :sql sql}])
+            refused        (fn [whose word]
+                             {:error-code "transform-test.unreadable-statement"
+                              :statements [word]
+                              :message    (data-testing.test-util/unreadable-statement-message whose word)})
+            transform-runs #(t2/count :model/DataTestRun :test_type "transform")]
+        (mt/with-temp [:model/Transform {transform-id :id} (transform)
+                       :model/Transform {call-id :id}      (transform-of call)
+                       :model/Transform {after-id :id}     (transform-of (str "SELECT id, name FROM public.people; " call))]
+          (mt/with-model-cleanup [:model/TransformTest]
+            (let [body          (fn [id]
+                                  {:transform_id id :name "My test" :inputs inputs :expectations expectations})
+                  {test-id :id} (mt/user-http-request :crowberto :post 200 "ee/transform-test" (body transform-id))
+                  path          (str "ee/transform-test/" test-id)
+                  tests-before  (t2/count :model/TransformTest)]
+              (try
+                (testing "control: a test of a SELECT, with an expectation that is a SELECT, is saved and runs"
+                  (is (=? {:status "passed"} (mt/user-http-request :crowberto :post 200 (str path "/run")))))
+                (testing "the save refuses a test of a transform whose SQL is such a statement"
+                  (is (= (refused "the query under test" "CALL")
+                         (mt/user-http-request :crowberto :post 400 "ee/transform-test"
+                                               (assoc (body call-id) :inputs [])))))
+                (testing "and of a transform whose SQL holds one after a SELECT"
+                  (is (= (refused "the query under test" "CALL")
+                         (mt/user-http-request :crowberto :post 400 "ee/transform-test" (body after-id)))))
+                (testing "the save refuses an expectation whose SQL is, or holds, such a statement, naming the expectation"
+                  (is (= (refused "expectation \"calls\"" "CALL")
+                         (mt/user-http-request :crowberto :post 400 "ee/transform-test"
+                                               (assoc (body transform-id) :expectations (calls call)))))
+                  (is (= (refused "expectation \"calls\"" "CALL")
+                         (mt/user-http-request :crowberto :post 400 "ee/transform-test"
+                                               (assoc (body transform-id)
+                                                      :expectations (calls (str (:sql (first expectations)) "; " call))))))
+                  (is (= (refused "expectation \"calls\"" "SHOW")
+                         (mt/user-http-request :crowberto :post 400 "ee/transform-test"
+                                               (assoc (body transform-id) :expectations (calls "SHOW search_path"))))))
+                (testing "an update that gives the test such an expectation is refused, and the test keeps its expectations"
+                  (is (= (refused "expectation \"calls\"" "CALL")
+                         (mt/user-http-request :crowberto :put 400 path {:expectations (calls call)})))
+                  (is (= ["no rows"] (map :name (t2/select-one-fn :expectations :model/TransformTest :id test-id)))))
+                (testing "the refused saves stored no test"
+                  (is (= tests-before (t2/count :model/TransformTest))))
+                (testing "the run of a stored test is refused the same way, and records no run"
+                  (mt/with-temp [:model/TransformTest {of-call :id} {:transform_id call-id
+                                                                     :inputs       []
+                                                                     :expectations expectations}
+                                 :model/TransformTest {calling :id} {:transform_id transform-id
+                                                                     :inputs       inputs
+                                                                     :expectations (calls call)}]
+                    (let [runs-before (transform-runs)]
+                      (is (= (refused "the query under test" "CALL")
+                             (mt/user-http-request :crowberto :post 400 (format "ee/transform-test/%d/run" of-call))))
+                      (is (= (refused "expectation \"calls\"" "CALL")
+                             (mt/user-http-request :crowberto :post 400 (format "ee/transform-test/%d/run" calling))))
+                      (is (= runs-before (transform-runs))))))
+                (finally
+                  (t2/delete! :model/DataTestRun :test_type "transform" :test_id test-id))))))))))
+
+(deftest a-test-with-input-sql-that-holds-a-statement-the-parser-keeps-as-text-is-refused-test
+  (mt/test-driver :postgres
+    (data-testing.test-util/with-transforms-enabled data-testing.test-util/data-analyst-features
+      (let [one            "SELECT 1 AS id, 'abc' AS name"
+            calling        (str one "; CALL data_test_no_such_procedure()")
+            input          (fn [sql]
+                             [{:table {:schema "public" :name "people"} :format "sql" :sql sql}])
+            refused        {:error-code "transform-test.unreadable-statement"
+                            :statements ["CALL"]
+                            :message    (data-testing.test-util/unreadable-input-statement-message "public.people" "CALL")}
+            transform-runs #(t2/count :model/DataTestRun :test_type "transform")]
+        (mt/with-temp [:model/Transform {transform-id :id} (transform)]
+          (mt/with-model-cleanup [:model/TransformTest]
+            (let [body          (fn [sql]
+                                  {:transform_id transform-id :name "My test" :inputs (input sql) :expectations expectations})
+                  {test-id :id} (mt/user-http-request :crowberto :post 200 "ee/transform-test" (body one))
+                  tests-before  (t2/count :model/TransformTest)]
+              (try
+                (testing "control: a test whose input is the rows of a SELECT is saved and runs"
+                  (is (=? {:status "passed"}
+                          (mt/user-http-request :crowberto :post 200 (format "ee/transform-test/%d/run" test-id)))))
+                (testing "the save refuses an input whose SQL holds such a statement after a SELECT, naming the input"
+                  (is (= refused (mt/user-http-request :crowberto :post 400 "ee/transform-test" (body calling))))
+                  (is (= tests-before (t2/count :model/TransformTest))))
+                (testing "the run of a stored test with such an input is refused, and records no run"
+                  (mt/with-temp [:model/TransformTest {stored :id} (dissoc (body calling) :name)]
+                    (let [runs-before (transform-runs)]
+                      (is (= refused
+                             (mt/user-http-request :crowberto :post 400 (format "ee/transform-test/%d/run" stored))))
+                      (is (= runs-before (transform-runs))))))
+                (finally
+                  (t2/delete! :model/DataTestRun :test_type "transform" :test_id test-id))))))))))
