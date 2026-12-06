@@ -155,8 +155,9 @@
 
 (mu/defn test-http-action! :- ::http-actions.schema/http-action.test-run
   "Run the HTTP `action`, saved or a draft, as [[execute!]] does, and show what happened on the wire, for the editor's
-  test: the request as sent, the raw response, and the `result`, or the `error` once the request rendered, secrets and
-  identity masked. Only a superuser's caller passes `{:http-grant :admin-test}`; any other grant gets a 403."
+  test: the request as sent, the raw response, and the `result`, or the `error` once the request rendered, with the
+  `failure_when` condition a success status matched, secrets and identity masked. Only a superuser's caller passes
+  `{:http-grant :admin-test}`; any other grant gets a 403."
   [action             :- [:or ::actions.schema/action ::http-actions.schema/http-action.draft]
    request-parameters :- [:maybe ::actions.schema/execute-parameter-values]
    ;; any keyword, so that another grant is refused here rather than by this schema, which production doesn't check
@@ -170,6 +171,8 @@
                   {:result (execute-traced! action request-parameters opts trace)}
                   (catch ExceptionInfo e
                     (if (and (:rendered @trace) (:error-code (ex-data e)))
-                      {:error (select-keys (ex-data e) [:message :error-code])}
+                      ;; the condition is only on the cause, as [[client-error]] keeps only what an app gets
+                      {:error (merge (select-keys (ex-data e) [:message :error-code])
+                                     (select-keys (ex-data (ex-cause e)) [:failure-condition]))}
                       (throw e))))]
     (traced-run @trace outcome)))

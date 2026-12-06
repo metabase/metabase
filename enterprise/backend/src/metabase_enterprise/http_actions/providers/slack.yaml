@@ -14,8 +14,9 @@ env:
     description: The Web API root
     default: https://slack.com/api
 templates:
-  # Slack answers a failed call with a 200 and `{ok: false, error}`, so the result has `ok` and `error` for the app to
-  # check; `error_message` reads the same field of a non-200 answer, such as a 429
+  # Slack answers a failed call with a 200 and `{ok: false, error}`. `failure_when` makes that a failure, so a failed
+  # post throws `upstream-rejected` with Slack's `error` as its message, which `error_message` also reads from a
+  # non-200 answer, such as a 429. The result keeps `ok` and `error` for apps that read them; its `ok` is never false
   - id: post_message
     name: Post a message
     description: Post a message to a channel, or reply in a thread
@@ -39,6 +40,7 @@ templates:
     response:
       success_status: [200]
       error_message: error
+      failure_when: [{ path: ok, equals: false }]
       result:
         ok: boolean
         error: string

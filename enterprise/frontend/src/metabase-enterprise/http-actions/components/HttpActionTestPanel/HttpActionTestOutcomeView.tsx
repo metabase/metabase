@@ -6,7 +6,7 @@ import { Alert, Code, Group, Icon, Stack, Text } from "metabase/ui";
 import { FormSection } from "../HttpActionForm";
 
 import type { HttpActionTestOutcome } from "./types";
-import { getRefusedTestError } from "./utils";
+import { getFailedConditionMessage, getRefusedTestError } from "./utils";
 
 export function HttpActionTestOutcomeView({
   outcome,
@@ -24,6 +24,7 @@ export function HttpActionTestOutcomeView({
     );
   }
   const { request, response, result, error } = outcome.run;
+  const failedCondition = error?.["failure-condition"];
   return (
     <>
       <FormSection
@@ -60,6 +61,11 @@ export function HttpActionTestOutcomeView({
             : t`The result fields of the response.`
         }
       >
+        {failedCondition !== undefined && (
+          <WarningAlert>
+            {getFailedConditionMessage(failedCondition, outcome.failureWhen)}
+          </WarningAlert>
+        )}
         <BodyCode>{toJson(error ?? result ?? {})}</BodyCode>
       </FormSection>
     </>

@@ -1,6 +1,7 @@
 import type {
   ActionTestResult,
   HttpActionDraft,
+  HttpActionFailureCondition,
   WritebackActionId,
 } from "metabase-types/api";
 
@@ -28,6 +29,8 @@ export type HttpActionTestRunOutcome = {
   /** What was sent, to tell whether the action has changed since. */
   target: HttpActionTestTarget;
   run: ActionTestResult;
+  /** The action's `failure_when` conditions, defaults included, when it was sent, which the run's error indexes. */
+  failureWhen: readonly HttpActionFailureCondition[];
 };
 
 export type HttpActionTestOutcome =

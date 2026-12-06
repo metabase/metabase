@@ -2,8 +2,13 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [clojure.test.check.clojure-test :refer [defspec]]
+   [clojure.test.check.generators :as gen]
+   [clojure.test.check.properties :as prop]
    [metabase-enterprise.http-actions.test-util :refer [thrown]]
    [metabase-enterprise.http-request.render :as render]
+   [metabase.lib.core :as lib]
+   [metabase.test :as mt]
    [metabase.util.json :as json]
    [ring.util.codec :as codec])
   (:import
@@ -129,9 +134,10 @@
    (for [[url env] [["{{env.scheme}}//{{params.host}}/x" {"scheme" "https:"}]
                     ["{{env.a}}/{{params.b}}/x"          {"a" "https:/"}]]]
      [{:method "GET" :url url} {"host" "evil" "b" "evil"} {:env env} {:status-code 400 :error-code "invalid-parameters"}])
-   ;; what `request-template-errors` finds: the same host message
+   ;; what `request-template-errors` finds: the same host message, and a character an escape stands for
    [[{:method "GET" :url "https://{{params.h}}/x"} {"h" "h"} {}
-     {:error-code "invalid-parameters" :message "The scheme and host of the URL must be literal or come from variables."}]]))
+     {:error-code "invalid-parameters" :message "The scheme and host of the URL must be literal or come from variables."}]
+    [{:method "GET" :url "https://h/x?q=\uE000"} {} {} {:error-code "invalid-parameters"}]]))
 
 (deftest ^:parallel render-refusals-test
   (doseq [[request params ctx expected] render-refusals]
@@ -244,6 +250,72 @@
       (is (= "application/vnd.api+json" (:content-type rendered)))
       (is (= {"X-A" "1"} (:headers rendered))))))
 
+(def ^:private graphql-query
+  "A GraphQL query holding what a template would read: `[[String!]!]`, `}}}`, `{{` in a string literal, `\\{{` and an
+  apostrophe."
+  (str "query Issues($team: String!, $first: Int, $labels: [[String!]!]) {\n"
+       "  # don't read \\{{ as an escape\n"
+       "  issues(team: $team, first: $first, labels: $labels) {nodes {title note(default: \"{{ draft\")}}}"))
+
+(deftest ^:parallel graphql-body-test
+  (let [graphql  (fn [body]
+                   (render {:method "POST" :url "https://h/graphql" :body (assoc body :type "graphql")}
+                           {"team" "ENG" "first" 5}))
+        rendered (graphql {:query     graphql-query
+                           :variables {"team" "{{params.team}}" "first" "{{params.first}}" "after" "{{params.after}}"}})]
+    (testing "the query is sent as written, and the variables are filled in as a json body's content is"
+      (is (= {"query" graphql-query "variables" {"team" "ENG" "first" 5}}
+             (json/decode (body-string rendered)))))
+    (testing "as JSON"
+      (is (= "application/json" (:content-type rendered))))
+    (testing "without variables, the body has none"
+      (is (= {"query" graphql-query}
+             (json/decode (body-string (graphql {:query graphql-query}))))))))
+
+(defn- commented
+  "A GraphQL query that parses, with `text` in a comment, which the parser skips and the placeholder check doesn't."
+  [text]
+  (str "# " text "\n{ a }"))
+
+(deftest ^:parallel graphql-query-test
+  (let [refusal (fn [query]
+                  (get (render/request-template-errors {:method "POST"
+                                                        :url    "https://h/graphql"
+                                                        :body   {:type "graphql" :query query}})
+                       [:body :query]))]
+    (testing "a query that names a placeholder of a known namespace is refused, pointing to variables, before it is
+              parsed; one that isn't valid GraphQL is refused with the parser's message"
+      (doseq [[query expected]
+              (concat
+               (for [text ["{{params.x}}" "{{ params.x }}" "{{user.email}}" "{{env.base}}" "{{secrets.token}}"
+                           "{{request.id}}" "{{app.slug}}" "{{action.entity_id}}" "{{config.team}}" "{{{params.x}}}"
+                           "\\{{params.x}}" "[[{{params.x}}]]"]]
+                 [(commented text) :placeholder])
+               (for [text ["{{params.x" "{{x}}" "{{params}}" "{{Params.x}}" "{{paramsx.y}}" "{{foo.x}}" "{{\"a\": 1}}"
+                           "{params.x}" "$params.x"]]
+                 [(commented text) nil])
+               [["{ a(b: \"{{params.x}}\") }"                          :placeholder]
+                ["{{params.x}}"                                        :placeholder]
+                ["query Q($l: [[String!]!]) { a(labels: $l) {b {c}}}" nil]
+                [graphql-query                                         nil]
+                ["mutation"                                            :syntax]
+                ["# only a comment"                                    :syntax]
+                ["{ a(labels: [[String!]!]) }}}"                       :syntax]])]
+        (testing (pr-str query)
+          (is (= expected (condp re-find (str (refusal query))
+                            #"Pass values as \$name through variables\." :placeholder
+                            #"^The query isn't valid GraphQL: "         :syntax
+                            nil))))))))
+
+(deftest graphql-syntax-message-locale-test
+  (testing "the parser's message is English whatever the JVM's default locale, which the site locale sets"
+    (mt/with-locale! "de"
+      (is (= "The query isn't valid GraphQL: Invalid syntax with offending token '<EOF>' at line 1 column 9"
+             (get (render/request-template-errors {:method "POST"
+                                                   :url    "https://h/graphql"
+                                                   :body   {:type "graphql" :query "mutation"}})
+                  [:body :query]))))))
+
 (deftest ^:parallel list-values-test
   (let [rendered (render {:method  "POST"
                           :url     "https://h/g/{{user.groups}}"
@@ -302,7 +374,15 @@
              (:params (render/template-names
                        {:method "POST"
                         :url    "https://h/x"
-                        :body   {:type "text" :content "{{params.t}} {{action.entity_id}}"}})))))
+                        :body   {:type "text" :content "{{params.t}} {{action.entity_id}}"}}))))
+      (testing "a graphql body: its variables, never its query"
+        (is (= #{"v"}
+               (:params (render/template-names
+                         {:method "POST"
+                          :url    "https://h/graphql"
+                          :body   {:type      "graphql"
+                                   :query     "{ a(x: \"{{params.q}}\") }"
+                                   :variables {"v" ["{{params.v}}"]}}}))))))
     (testing "nil for a template that doesn't parse or names an unknown placeholder"
       (is (nil? (render/template-names {:method "GET" :url "https://h/{{params.a"})))
       (is (nil? (render/template-names {:method "GET" :url "https://h/x" :headers {"X-A" "{{x}}"}}))))
@@ -335,6 +415,9 @@
                                                        :headers {"X A" "x" "X-B" "a\nb"}
                                                        :query   {"q" "{{user.password}}"}
                                                        :body    {:type "json" :content {"a" ["{{foo.x}}"]}}}))))))
+  (testing "a GET can't have a graphql body, as it can't have any"
+    (is (= {[:body] "A GET request can't have a body."}
+           (render/request-template-errors {:method "GET" :url "https://h/x" :body {:type "graphql" :query "{ a }"}}))))
   (testing "the scheme and host hold only literal text and {{env.*}} placeholders, with every block in but one that
             starts with /, ? or #, and a literal scheme and host are those of an http or https URL"
     (doseq [[url refused?] [["https://api.example.com/{{params.id}}"            false]
@@ -370,9 +453,86 @@
       (testing url
         (is (= refused? (contains? (render/request-template-errors {:method "POST" :url url}) [:url])))))))
 
+(defn- text-body
+  "The text body that the template `content` renders to with `params`."
+  [content params]
+  (body-string (render {:method "POST" :url "https://h/x" :body {:type "text" :content content}} params)))
+
+(defn- text-body-error
+  "The save error of a text body whose template is `content`, or nil."
+  [content]
+  (get (render/request-template-errors {:method "POST" :url "https://h/x" :body {:type "text" :content content}})
+       [:body :content]))
+
+(def ^:private text-template-cases
+  "`[template expected]`: the text a text body template renders to with `{{params.n}}` 5, or `::refused` when a save
+  refuses it."
+  [;; in a run of backslashes right before a pair, each \\ is one backslash and an odd last \ makes the pair text
+   ["\\{{name}} \\[[1,2]] {{params.n}}" "{{name}} [[1,2]] 5"]
+   ["\\{{"                              "{{"]
+   ["\\\\{{params.n}}"                  "\\5"]
+   ["\\\\\\{{"                          "\\{{"]
+   ["C:\\files\\{{params.n}}"           "C:\\files{{params.n}}"]
+   ["\\}} \\]] \\[[ \\\\]]"             "}} ]] [[ \\]]"]
+   ["[[a \\]] {{params.n}}]]"           "a ]] 5"]
+   ["[[{{params.n}}\\\\]]"              "5\\"]
+   ;; backslashes before anything else stay as written
+   ["a\\b"                              "a\\b"]
+   ["a\\\\b"                            "a\\\\b"]
+   ["a\\{b"                             "a\\{b"]
+   ["\\"                                "\\"]
+   ["{{params.n}}\\"                    "5\\"]
+   ;; the escape reads the first pair after the backslashes, so it wins over the rule that only the last two of three
+   ;; or more { open a placeholder; with an even run the backslashes are text and that rule applies
+   ["\\{{{x}}"                          "{{{x}}"]
+   ["\\\\{{{params.n}}"                 "\\{5"]
+   ;; an apostrophe doesn't change how the text after it reads
+   ["Don't {{x"                         ::refused]
+   ["Do {{x"                            ::refused]
+   ["It's [[String]]"                   ::refused]
+   ["'{{x'"                             ::refused]
+   ["It's {{params.n}}"                 "It's 5"]
+   ["'{{params.n}}' \\[[it's]] '"       "'5' [[it's]] '"]
+   ;; [[...]] without a placeholder, and a lone {{ or [[, are refused; a lone }} or ]] is text, compact GraphQL's }}}
+   ;; included
+   ["[[String]]"                        ::refused]
+   ["{{"                                ::refused]
+   ["a {{b"                             ::refused]
+   ["[[a {{params.n}}"                  ::refused]
+   ["a }} b"                            "a }} b"]
+   ["a ]] b"                            "a ]] b"]
+   ["{a{b}}}"                           "{a{b}}}"]])
+
+(deftest ^:parallel text-template-test
+  (doseq [[template expected] text-template-cases]
+    (testing template
+      (if (= ::refused expected)
+        (is (some? (text-body-error template)))
+        (do (is (nil? (text-body-error template)))
+            (is (= expected (text-body template {"n" 5}))))))))
+
+(deftest ^:parallel literal-braces-in-every-string-test
+  (testing "in every template string, and an escaped placeholder names nothing"
+    (let [request  {:method  "POST"
+                    :url     "https://h/x?q=a\\[[b"
+                    :headers {"X-T" "\\{{params.x}}"}
+                    :body    {:type "json" :content {"t" "\\{{params.x}}"}}}
+          rendered (render request {})]
+      (is (= "https://h/x?q=a[[b" (:url rendered)))
+      (is (= {"X-T" "{{params.x}}"} (:headers rendered)))
+      (is (= {"t" "{{params.x}}"} (json/decode (body-string rendered))))
+      (is (= #{} (:params (render/template-names request)))))))
+
+(deftest ^:parallel code-points-refused-test
+  (testing "a template holding a character an escape stands for is refused, naming the character"
+    (doseq [[c code] [["\uE000" "U+E000"] ["\uE001" "U+E001"] ["\uE002" "U+E002"] ["\uE003" "U+E003"] ["\uE004" "U+E004"]]]
+      (testing code
+        (is (str/includes? (str (text-body-error (str "a" c "b"))) code))))))
+
 (deftest ^:parallel config-value-check-test
   (doseq [[value expected] [["plain"            {:text "plain"}]
-                            ["a }} b ]]"        {:error "A config value can only hold text and {{env.*}} placeholders."}]
+                            ["\\{{x}}"          {:text "{{x}}"}]
+                            ["a }} b ]]"        {:text "a }} b ]]"}]
                             ["{{env.k}}"        {:template true}]
                             ["x{{env.k}}y"      {:template true}]
                             ["{{params.p}}"     {:error "A config value can only hold text and {{env.*}} placeholders."}]
@@ -380,8 +540,9 @@
                             ["{{x}}"            {:error "Unknown placeholder {{x}}."}]]]
     (testing value
       (is (= expected (render/config-value-check value)))))
-  (testing "a value that doesn't parse"
-    (is (=? {:error #"Invalid template .*"} (render/config-value-check "a {{b")))))
+  (testing "a value that doesn't parse, or holds a character an escape stands for"
+    (is (=? {:error #"Invalid template .*"} (render/config-value-check "a {{b")))
+    (is (=? {:error #".*U\+E000.*"} (render/config-value-check "a\uE000")))))
 
 (defn- filled-text
   "The text body template `content` with the config values `config` filled in, as template text."
@@ -399,3 +560,126 @@
       (is (= "[[X{{params.p}}]]" (filled-text "[[{{config.x}}{{params.p}}]]" {"x" "X"})))))
   (testing "it is left out when one of them isn't set, as rendering leaves out a block"
     (is (= "https://h/x" (:url (render/fill-config {:method "GET" :url "https://h/x[[?l={{config.l}}]]"} {} {}))))))
+
+(deftest ^:parallel fill-config-bracket-runs-test
+  (testing "a config value ending in a run of the bracket of the delimiter after it keeps every bracket on its side"
+    (doseq [[content c] [["[[{{params.p}} {{config.c}}]]" "a]]]"]
+                         ["[[{{params.p}} {{config.c}}]]" "a]]]]]"]
+                         ["[[{{params.p}} {{config.c}}]]" "a]]"]
+                         ["[[{{params.p}} {{config.c}}]]" "x\\\\]]]"]
+                         ["{{config.c}}[[{{params.p}}]]"  "x\\[[["]
+                         ["{{config.c}}[[{{params.p}}]]"  "x\\[[\\[[["]]]
+      (testing [content c]
+        (let [filled (filled-text content {"c" c})
+              text   (:text (render/config-value-check c))]
+          (is (= (str/replace content #"\{\{params\.p\}\}|\{\{config\.c\}\}|\[\[|\]\]" {"{{params.p}}" "1"
+                                                                                        "{{config.c}}" text
+                                                                                        "[[" ""
+                                                                                        "]]" ""})
+                 (text-body filled {"p" 1})))
+          (testing "and the block is left out whole"
+            (is (= (if (str/starts-with? content "[[") "" text)
+                   (text-body filled {})))))))))
+
+(deftest ^:parallel fill-config-name-ending-in-brace-test
+  (testing "a placeholder name ending in } keeps it"
+    (let [filled (filled-text "{{env.a} }} {{secrets.b} }}" {})]
+      (is (= "{{env.a} }} {{secrets.b} }}" filled))
+      (is (= {:env #{"a}"} :secrets #{"b}"}}
+             (select-keys (render/template-names {:method "POST" :url "https://h/x" :body {:type "text" :content filled}})
+                          [:env :secrets]))))))
+
+(def ^:private read-template #'render/tokens)
+
+(def ^:private write-template #'render/tokens->template)
+
+(def ^:private text-gen
+  "Short text of the characters that the template syntax and its escapes are made of."
+  (gen/fmap str/join (gen/vector (gen/elements [\a \\ \{ \} \[ \] \' \space]) 0 6)))
+
+(def ^:private placeholder-gen
+  (gen/fmap #(assoc (first (read-template "{{params.p}}")) :k (str "params." (str/join %)))
+            (gen/vector (gen/elements [\a \\ \{ \} \[ \]]) 1 5)))
+
+(def ^:private block-gen
+  (gen/fmap #(assoc (first (read-template "[[{{params.p}}]]")) :args %)
+            (gen/tuple text-gen placeholder-gen text-gen)))
+
+(defn- joined
+  "`template-tokens` with adjacent strings joined and empty ones dropped, in blocks too."
+  [template-tokens]
+  (reduce (fn [acc token]
+            (cond
+              (= "" token)                               acc
+              (and (string? token) (string? (peek acc))) (conj (pop acc) (str (peek acc) token))
+              (lib/parsed-optional-param? token)         (conj acc (update token :args joined))
+              :else                                      (conj acc token)))
+          []
+          template-tokens))
+
+(defn- unwritable?
+  "Whether `template-tokens` hold what no escape can write: text that ends in a lone `[` before a block, or a block's
+  text that ends in a lone `]`."
+  [template-tokens]
+  (let [template-tokens (joined template-tokens)]
+    (or (some (fn [[a b]] (and (string? a) (lib/parsed-optional-param? b) (re-find #"(?:^|[^\[])\[$" a)))
+              (partition 2 1 template-tokens))
+        (some (fn [token]
+                (when (lib/parsed-optional-param? token)
+                  (let [last-arg (peek (:args token))]
+                    (or (and (string? last-arg) (re-find #"(?:^|[^\]])\]$" last-arg))
+                        (unwritable? (:args token))))))
+              template-tokens))))
+
+(defspec ^:parallel template-writer-round-trip-test {:num-tests 2000 :seed 20261206}
+  (prop/for-all [template-tokens (gen/such-that (complement unwritable?)
+                                                (gen/vector (gen/one-of [text-gen placeholder-gen block-gen]) 0 5)
+                                                100)]
+    (= (joined template-tokens) (joined (read-template (write-template template-tokens))))))
+
+(def ^:private notes-request
+  "A template's request whose JSON body holds escapes, in its own text and next to its config values."
+  {:method "POST"
+   :url    "https://notes.example.com/notes"
+   :body   {:type    "json"
+            :content {:label  "{{config.label}}"
+                      :path   "{{config.dir}}{{params.file}}"
+                      :brace  "\\\\{{{params.file}}"
+                      :tagged "[[{{config.tag}} {{params.p}}]]"}}})
+
+(deftest ^:parallel fill-config-escapes-test
+  (let [config   {"label" "\\{{x}}" "dir" "C:\\files\\" "tag" "a]]b}}"}
+        filled   #(render/fill-config notes-request (merge config %) {})
+        rendered #(json/decode (body-string (render/render-request %1 {:params %2})))
+        body     (rendered (filled {}) {"p" "1" "file" "notes.txt"})]
+    (testing "the template's own escaped text before a placeholder renders as text"
+      (is (= "\\{notes.txt" (get body "brace"))))
+    (testing "a config value's escaped pair renders as text"
+      (is (= "{{x}}" (get body "label"))))
+    (testing "a config value ending in a backslash, before a placeholder, keeps the backslash"
+      (is (= "C:\\files\\notes.txt" (get body "path"))))
+    (testing "a config value's lone ]] and }} are text, the ]] escaped where it sits in a block"
+      (is (= "[[a\\]]b}} {{params.p}}]]" (get-in (filled {}) [:body :content :tagged])))
+      (is (= "a]]b}} 1" (get body "tagged"))))
+    (testing "a config value can't name a secret through an escaped placeholder"
+      (let [request (filled {"label" "\\{{secrets.other}}"})]
+        (is (= "{{secrets.other}}" (get (rendered request {"file" "f"}) "label")))
+        (is (= #{} (:secrets (render/template-names request))))))
+    (testing "nor through an escaped pair in the name of an env placeholder"
+      (is (= {:env #{"a}}{{secrets.other"} :secrets #{}}
+             (select-keys (render/template-names (filled {"label" "{{env.a\\}}\\{{secrets.other}}"}))
+                          [:env :secrets]))))))
+
+(deftest ^:parallel fill-config-graphql-test
+  (let [query   "query Q($team: String!) { team(key: \"{{config.team}}\") {name} }"
+        request {:method "POST"
+                 :url    "https://h/graphql"
+                 :body   {:type      "graphql"
+                          :query     query
+                          :variables {:team "{{config.team}}" :n "{{config.n}}" :first "{{params.first}}"}}}
+        filled  (render/fill-config request {"team" "ENG" "n" 5} {})]
+    (testing "the variables are filled in as data, a whole value keeping its type"
+      (is (= {:team "ENG" :n 5 :first "{{params.first}}"} (get-in filled [:body :variables]))))
+    (testing "the query stays as it is, so a config placeholder in it stays text, and is refused"
+      (is (= query (get-in filled [:body :query])))
+      (is (contains? (render/request-template-errors filled) [:body :query])))))

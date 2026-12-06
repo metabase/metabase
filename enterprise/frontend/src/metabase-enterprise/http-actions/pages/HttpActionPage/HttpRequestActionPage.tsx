@@ -24,6 +24,7 @@ import {
   toFormValues,
   useHttpRequestForm,
 } from "../../hooks/use-http-request-form";
+import { getEffectiveFailureWhen } from "../../utils";
 
 import { HttpActionPageFrame } from "./HttpActionPageFrame";
 import { getUnplacedErrorMessages } from "./tabs";
@@ -69,6 +70,8 @@ function HttpRequestActionForm({
       draft !== undefined ? getDraftTestTarget(draft, actionId) : undefined,
     [draft, actionId],
   );
+  const definition =
+    draft?.type === "http_action" ? draft.http_action : undefined;
   const parameterItems = useMemo(() => getParameterItems(values), [values]);
   const { lastRun } = testState;
   const unplacedErrorMessages = getUnplacedErrorMessages(errors);
@@ -105,6 +108,10 @@ function HttpRequestActionForm({
             <HttpActionTestPanel
               parameters={parameterItems.map(({ parameter }) => parameter)}
               target={testTarget}
+              failureWhen={getEffectiveFailureWhen(
+                definition?.request.body?.type,
+                definition?.response?.failure_when,
+              )}
               blocker={testBlocker}
               state={testState}
               onStateChange={setTestState}

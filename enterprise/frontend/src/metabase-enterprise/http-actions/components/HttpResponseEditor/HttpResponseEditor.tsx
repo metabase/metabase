@@ -10,7 +10,7 @@ import type {
   ResultFieldType,
   ResultRow,
 } from "../../hooks/use-http-request-form";
-import { SHORT_INPUT_WIDTH } from "../../utils";
+import { GRAPHQL_DEFAULT_ERROR_MESSAGE, SHORT_INPUT_WIDTH } from "../../utils";
 import {
   AddRowButton,
   ErrorList,
@@ -22,7 +22,8 @@ import {
   useFormReadOnly,
 } from "../HttpActionForm";
 
-import { HttpResponsePathPicker } from "./HttpResponsePathPicker";
+import { HttpFailureWhenSection } from "./HttpFailureWhenSection";
+import { ResponsePathField } from "./HttpResponsePathPicker";
 import { type PickableResponse, getPickableResponse } from "./utils";
 
 const MIN_STATUS = 100;
@@ -47,13 +48,14 @@ type HttpResponseEditorProps = {
   isTestRunStale: boolean;
 };
 
-/** The response of the `http_action` of the form it's in. */
+/** The response of the `http_action` of the form it's in, whose request's GraphQL body sets defaults it doesn't. */
 export function HttpResponseEditor({
   testRun,
   isTestRunStale,
 }: HttpResponseEditorProps) {
   const { values } = useFormikContext<HttpRequestFormValues>();
-  const { response } = values.http_action;
+  const { request, response } = values.http_action;
+  const isGraphqlBody = request.body.type === "graphql";
   const testResponse = useMemo(() => getPickableResponse(testRun), [testRun]);
 
   return (
@@ -78,12 +80,18 @@ export function HttpResponseEditor({
       </FormSection>
       <FormSection
         label={t`Error message`}
-        description={t`Where the message is in an error response, which the app shows: ${PATH_EXAMPLES}. Without one, a short text response is shown as it is.`}
+        description={
+          isGraphqlBody
+            ? t`Where the message is in an error response, which the app shows: ${PATH_EXAMPLES}. Without one, it's ${GRAPHQL_DEFAULT_ERROR_MESSAGE}, as for any GraphQL body.`
+            : t`Where the message is in an error response, which the app shows: ${PATH_EXAMPLES}. Without one, a short text response is shown as it is.`
+        }
       >
         <TextField
           name={`${RESPONSE_KEY}.error_message`}
           maw={SHORT_INPUT_WIDTH}
-          placeholder="error.message"
+          placeholder={
+            isGraphqlBody ? GRAPHQL_DEFAULT_ERROR_MESSAGE : "error.message"
+          }
           aria-label={t`Error message path`}
         />
       </FormSection>
@@ -103,6 +111,11 @@ export function HttpResponseEditor({
           isTestRunStale={isTestRunStale}
         />
       </FormSection>
+      <HttpFailureWhenSection
+        isGraphqlBody={isGraphqlBody}
+        testResponse={testResponse}
+        isTestRunStale={isTestRunStale}
+      />
     </Stack>
   );
 }
@@ -134,7 +147,6 @@ type ResultRowListProps = {
 };
 
 function ResultRowList({ testResponse, isTestRunStale }: ResultRowListProps) {
-  const { setFieldValue } = useFormikContext<HttpRequestFormValues>();
   const readOnly = useFormReadOnly();
 
   return (
@@ -157,20 +169,13 @@ function ResultRowList({ testResponse, isTestRunStale }: ResultRowListProps) {
             placeholder="request_id"
             aria-label={t`Field name`}
           />
-          <TextField
+          <ResponsePathField
             name={`${key}.path`}
             flex={1}
             placeholder={row.name || "data.id"}
             aria-label={t`Field path`}
-            rightSectionPointerEvents="all"
-            rightSection={
-              <HttpResponsePathPicker
-                response={testResponse}
-                isStale={isTestRunStale}
-                disabled={readOnly}
-                onPick={(path) => setFieldValue(`${key}.path`, path)}
-              />
-            }
+            response={testResponse}
+            isStale={isTestRunStale}
           />
           <SelectField
             name={`${key}.type`}

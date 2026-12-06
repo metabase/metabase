@@ -4,7 +4,7 @@ import { useLatest } from "react-use";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
-import { Text } from "metabase/ui";
+import { Stack, Text } from "metabase/ui";
 
 import {
   type BodyType,
@@ -23,7 +23,14 @@ import { EMPTY_ROW, HttpRequestEntryList } from "./HttpRequestEntryList";
 import { getPlaceholderCompletionSource } from "./utils";
 
 const JSON_BODY_PLACEHOLDER = '{"deal_id": "{{params.deal_id}}"}';
+const GRAPHQL_QUERY_PLACEHOLDER =
+  "query Deal($id: ID!) {\n  deal(id: $id) { title }\n}";
+const GRAPHQL_VARIABLES_PLACEHOLDER = '{"id": "{{params.deal_id}}"}';
 const BODY_KEY = "http_action.request.body";
+const QUERY_KEY = `${BODY_KEY}.query`;
+const VARIABLES_KEY = `${BODY_KEY}.variables`;
+// a constant, as `\{` in a template literal loses its backslash
+const ESCAPED_OPEN_BRACES = "\\{{";
 
 type HttpRequestBodyEditorProps = {
   request: RequestValues;
@@ -94,13 +101,42 @@ export function HttpRequestBodyEditor({
             extensions={completion}
           />
         ))
+        .with("graphql", () => (
+          <Stack gap="md">
+            <Stack gap="xs">
+              <Text fw="bold">{t`Query`}</Text>
+              <CodeField
+                name={QUERY_KEY}
+                label={t`GraphQL query`}
+                language="graphql"
+                placeholder={GRAPHQL_QUERY_PLACEHOLDER}
+              />
+            </Stack>
+            <Stack gap="xs">
+              <Text fw="bold">{t`Variables`}</Text>
+              <CodeField
+                name={VARIABLES_KEY}
+                label={t`GraphQL variables`}
+                language="json"
+                placeholder={GRAPHQL_VARIABLES_PLACEHOLDER}
+                extensions={completion}
+              />
+              <ErrorList prefix={VARIABLES_KEY} fieldKeys={[VARIABLES_KEY]} />
+            </Stack>
+          </Stack>
+        ))
         .with("none", () => (
           <Text c="text-secondary">
             {isGet ? t`A GET request can't have a body.` : t`No body`}
           </Text>
         ))
         .exhaustive()}
-      <ErrorList prefix={BODY_KEY} withRows={false} except={[FORM_KEY]} />
+      <ErrorList
+        prefix={BODY_KEY}
+        withRows={false}
+        fieldKeys={[QUERY_KEY]}
+        except={[FORM_KEY, VARIABLES_KEY]}
+      />
     </FormSection>
   );
 }
@@ -128,13 +164,24 @@ function getBodyTypes(): Record<
   BodyType,
   { label: string; description?: string }
 > {
+  const escapeHelp = t`Write ${ESCAPED_OPEN_BRACES} for a literal {{.`;
   return {
     json: {
       label: t`JSON`,
-      description: t`Sent as JSON. A value that is only a placeholder keeps its type, so a number stays a number. A missing optional value leaves its key out.`,
+      description: `${t`Sent as JSON. A value that is only a placeholder keeps its type, so a number stays a number. A missing optional value leaves its key out.`} ${escapeHelp}`,
     },
-    form: { label: t`Form`, description: t`Sent URL-encoded, as a form.` },
-    text: { label: t`Text`, description: t`Sent as plain text, as it is.` },
+    form: {
+      label: t`Form`,
+      description: `${t`Sent URL-encoded, as a form.`} ${escapeHelp}`,
+    },
+    text: {
+      label: t`Text`,
+      description: `${t`Sent as plain text, as it is.`} ${escapeHelp}`,
+    },
+    graphql: {
+      label: t`GraphQL`,
+      description: `${t`Sent as JSON. The query is sent as written, so pass values to it as $name variables, which are filled in as a JSON body is.`} ${t`In the variables, write ${ESCAPED_OPEN_BRACES} for a literal {{.`}`,
+    },
     none: { label: t`None` },
   };
 }

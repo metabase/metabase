@@ -74,12 +74,37 @@ describe("scanPlaceholders", () => {
 
   it.each([
     {
+      title:
+        "an odd run of backslashes before a pair makes it text, and two backslashes are one",
+      templates: [
+        "\\{{params.escaped}} \\\\{{params.after_backslash}}",
+        "\\\\\\{{params.escaped_after_backslash}} \\{{{params.braces}}",
+        "{{params.closed\\}} \\{{request.id}}",
+      ],
+      params: ["after_backslash"],
+    },
+    {
+      title: "an escaped pair inside or around a block is text",
+      templates: ["\\[[{{params.required}}]] [[a \\]] {{params.optional}}]]"],
+      outsideOptionalBlocks: true,
+      params: ["required"],
+    },
+    {
+      title:
+        "a run of backslashes is read once, so six are three and the pair after them is live",
+      templates: ["\\\\\\\\\\\\{{params.live}}"],
+      outsideOptionalBlocks: true,
+      params: ["live"],
+    },
+    {
       title: "a block hides its placeholders only when asked to",
       templates: ["[[?key={{request.id}}&id={{params.id}}]]"],
       params: ["id"],
     },
-  ])("$title", ({ templates, params }) => {
-    expect(scanPlaceholders(templates)).toMatchObject({ params });
+  ])("$title", ({ templates, outsideOptionalBlocks, params }) => {
+    expect(
+      scanPlaceholders(templates, { outsideOptionalBlocks }),
+    ).toMatchObject({ params });
   });
 });
 

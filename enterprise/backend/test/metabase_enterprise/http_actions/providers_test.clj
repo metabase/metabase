@@ -5,6 +5,7 @@
    [metabase-enterprise.http-actions.definition :as http-actions.definition]
    [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.providers :as providers]
+   [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.test :as mt]))
 
@@ -79,7 +80,12 @@
       (is (= "Each variable slot needs its own name: github_api_url."
              (:env (http-actions.definition/provider-errors (update (github) :env conj (first (:env (github)))))))))
     (testing "a template's own timeout and identity, which an action may override, are accepted"
-      (is (= nil (http-actions.definition/provider-errors (broken assoc :timeout_ms 5000 :sign_identity false)))))))
+      (is (= nil (http-actions.definition/provider-errors (broken assoc :timeout_ms 5000 :sign_identity false)))))
+    (testing "a template's failure conditions are accepted"
+      (is (= nil (http-actions.definition/provider-errors
+                  (broken assoc-in [:response :failure_when] [{:path "ok" :equals false}
+                                                              {:path "data" :absent true}
+                                                              {:path "errors"}])))))))
 
 (deftest slots-prefixed-test
   (doseq [{provider-id :id :keys [secrets env]} (providers/all)
@@ -99,6 +105,35 @@
             {:keys [allowed_hosts] :as secret}    secrets]
       (testing [provider-id slot (:slot secret)]
         (is (http-request/allowed-origin? (http-request/origin default) allowed_hosts))))))
+
+(defn- do-with-template-action!
+  "Calls `f` with a function of an expected status and parameters that runs, as Rasta in a data app, a saved action of
+  the template `template-ref` with `config`, and an atom of the requests a local server answering with `handler` got,
+  set up as [[actions-rest.tu/do-with-http-setup!]] says with `opts`."
+  [template-ref config handler opts f]
+  (actions-rest.tu/do-with-http-action!
+   {:name                 (str "a" (mt/random-name))
+    :type                 "http_action_provider"
+    :http_action_provider (cond-> {:template template-ref}
+                            config (assoc :config config))}
+   handler opts
+   (fn [action requests]
+     (f #(:body (actions-rest.tu/call! :rasta %1 action %2)) requests))))
+
+(deftest slack-failure-when-test
+  (testing "Slack's post_message fails on a 200 that says `ok: false`, and keeps its whole result on a success"
+    (let [answer (atom nil)]
+      (do-with-template-action!
+       "slack/post_message" {:channel "C1"}
+       (fn [_request] @answer)
+       {:env-name "slack_api_url" :secret-name "slack_bot_token" :secret-value "xoxb-test"}
+       (fn [call! _requests]
+         (reset! answer (actions-rest.tu/json-response 200 {:ok false :error "not_in_channel"}))
+         (is (= {:message "not_in_channel" :error-code "upstream-rejected" :upstream-status 200}
+                (call! 400 {"text" "hi"})))
+         (reset! answer (actions-rest.tu/json-response 200 {:ok true :channel "C1" :ts "1.2"}))
+         (is (= {:ok true :channel "C1" :ts "1.2"}
+                (call! 200 {"text" "hi"}))))))))
 
 (deftest template-lookup-test
   (provider-tu/with-fixture-providers

@@ -34,7 +34,8 @@ import {
   setupHttpActionPage,
 } from "./tests/setup";
 
-// the slots, config and parameters of Slack's template as its slack.yaml ships them: the page reads nothing else of it
+// the slots, config, parameters and failure conditions of Slack's template as its slack.yaml ships them: the page
+// reads nothing else of it
 const SLACK_PROVIDER = createMockActionProvider({
   secrets: [
     {
@@ -72,6 +73,7 @@ const SLACK_PROVIDER = createMockActionProvider({
           description: "The ts of the message to reply to",
         },
       ],
+      response: { failure_when: [{ path: "ok", equals: false }] },
     }),
   ],
 });
@@ -513,6 +515,54 @@ describe("HttpProviderActionPage", () => {
           },
         },
       });
+    });
+
+    it("shows the template's failure conditions, read-only", async () => {
+      setup();
+
+      const failureWhen = await screen.findByRole("region", {
+        name: "Failure when",
+      });
+      expect(
+        within(failureWhen).getByText("ok equals false"),
+      ).toBeInTheDocument();
+      expect(within(failureWhen).queryAllByRole("textbox")).toEqual([]);
+      expect(within(failureWhen).queryAllByRole("button")).toEqual([]);
+    });
+
+    it("shows a GraphQL body of the resolved request, read-only", async () => {
+      const query = "query { viewer { id } }";
+      setup({
+        action: FILE_TICKET,
+        resolution: (definition) => {
+          const resolved = resolve(definition);
+          return {
+            ...resolved,
+            http_action: {
+              ...resolved.http_action,
+              request: {
+                ...resolved.http_action.request,
+                body: {
+                  type: "graphql",
+                  query,
+                  variables: { title: "{{params.text}}" },
+                },
+              },
+            },
+          };
+        },
+      });
+
+      const resolved = await screen.findByRole("region", {
+        name: "Resolved request",
+      });
+      const queryEditor =
+        await within(resolved).findByLabelText("GraphQL query");
+      expect(queryEditor).toHaveValue(query);
+      expect(queryEditor).toBeDisabled();
+      expect(
+        within(resolved).getByLabelText("GraphQL variables"),
+      ).toBeDisabled();
     });
 
     it("narrows the template's parameters", async () => {

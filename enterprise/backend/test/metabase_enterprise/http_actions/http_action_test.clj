@@ -3,7 +3,8 @@
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.parameter :as http-actions.parameter]
    [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
-   [metabase-enterprise.http-actions.test-util :refer [create! file-bug-report request-discount thrown]]
+   [metabase-enterprise.http-actions.test-util :as http-actions.tu
+    :refer [call! create! file-bug-report graphql-action request-discount thrown]]
    [metabase-enterprise.http-request.core :as http-request]
    [metabase.actions.core :as actions]
    [metabase.actions.models :as actions.models]
@@ -121,6 +122,32 @@
                                       {:http_action_provider (:http_action_provider action)})))
         (is (=? {:status-code 400 :errors {:http_action_provider.parameters.title some?}}
                 (thrown #(actions.models/create-actions! [(update action :type keyword)] {:writer :import}))))))))
+
+(deftest failure-condition-test-run-only-test
+  (testing "a matched condition is named in the admin test's error, and not in the app's"
+    (http-actions.tu/do-with-http-action!
+     (assoc-in (request-discount) [:http_action :response]
+               {:error_message "error" :failure_when [{:path "ok" :equals false}]})
+     (constantly (http-actions.tu/json-response 200 {:ok false :error "not_in_channel"}))
+     (fn [action _requests]
+       (let [params {:deal_id 5 :discount_pct 10}]
+         (is (= {:message "not_in_channel" :error-code "upstream-rejected" :upstream-status 200}
+                (:body (call! :rasta 400 action params))))
+         (is (=? {:response {:status 200}
+                  :error    {:message           "not_in_channel"
+                             :error-code        "upstream-rejected"
+                             :failure-condition {:index 0 :path "ok"}}}
+                 (mt/user-http-request :crowberto :post 200 "ee/http-action/test"
+                                       {:action_id (:id action) :parameters params}))))))))
+
+(deftest graphql-defaults-test
+  (testing "an answer with data and errors fails by default"
+    (http-actions.tu/do-with-http-action!
+     (graphql-action {:result {:a {:path "data.a" :type "integer"}}})
+     (constantly (http-actions.tu/json-response 200 {:data {:a 1} :errors [{:message "x"}]}))
+     (fn [action _requests]
+       (is (= {:message "x" :error-code "upstream-rejected" :upstream-status 200}
+              (:body (call! :rasta 400 action {:team "ENG" :first 5}))))))))
 
 (deftest update-test
   (testing "PUT replaces the definition, checks it, and keeps an HTTP action one"

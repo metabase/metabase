@@ -141,8 +141,8 @@ export function TagsField<T extends string | number = string>({
 type CodeFieldProps = FieldProps & {
   /** The editor's accessible name. */
   label: string;
-  /** Text isn't highlighted. */
-  language: "json" | "text";
+  /** GraphQL and text aren't highlighted. */
+  language: "json" | "graphql" | "text";
   placeholder?: string;
   /** More editor extensions, such as a completion source: the same array on each render, or the editor is reset. */
   extensions?: Extension[];

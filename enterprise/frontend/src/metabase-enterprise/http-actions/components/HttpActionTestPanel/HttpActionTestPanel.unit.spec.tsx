@@ -4,7 +4,10 @@ import { useState } from "react";
 
 import { setupTestActionEndpoint } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
-import type { ActionTestResult } from "metabase-types/api";
+import type {
+  ActionTestResult,
+  HttpActionFailureCondition,
+} from "metabase-types/api";
 import {
   createMockActionTestResponse,
   createMockActionTestResult,
@@ -53,16 +56,25 @@ const RUN = createMockActionTestResult({
 
 type SetupOpts = {
   parameters?: HttpActionTestParameter[];
+  failureWhen?: readonly HttpActionFailureCondition[];
   run?: Parameters<typeof setupTestActionEndpoint>[0];
 };
 
-function setup({ parameters = [DEAL], run = RUN }: SetupOpts = {}) {
+function setup({
+  parameters = [DEAL],
+  failureWhen = [],
+  run = RUN,
+}: SetupOpts = {}) {
   setupTestActionEndpoint(run);
-  renderWithProviders(<TestPanel parameters={parameters} />);
+  renderWithProviders(
+    <TestPanel parameters={parameters} failureWhen={failureWhen} />,
+  );
 }
 
 /** The panel with its state kept as the page keeps it. */
-function TestPanel(props: Required<Pick<SetupOpts, "parameters">>) {
+function TestPanel(
+  props: Required<Pick<SetupOpts, "parameters" | "failureWhen">>,
+) {
   const [state, setState] = useState<HttpActionTestState>({ values: {} });
   return (
     <HttpActionTestPanel
@@ -230,6 +242,29 @@ describe("HttpActionTestPanel", () => {
       name: "What the app gets",
     });
     expect(getBodyText(app)).toBe(JSON.stringify(error, null, 2));
+  });
+
+  it("names the condition that failed the test", async () => {
+    setup({
+      failureWhen: [{ path: "ok", equals: false }],
+      run: createMockActionTestResult({
+        result: undefined,
+        error: {
+          message: "Rejected",
+          "error-code": "upstream-rejected",
+          "failure-condition": { index: 0, path: "ok" },
+        },
+      }),
+    });
+
+    await send();
+
+    const app = await screen.findByRole("region", {
+      name: "What the app gets",
+    });
+    expect(
+      within(app).getByText("Failed: condition 1, ok equals false"),
+    ).toBeInTheDocument();
   });
 
   it("shows the error a test is refused with, without saying the app gets it", async () => {

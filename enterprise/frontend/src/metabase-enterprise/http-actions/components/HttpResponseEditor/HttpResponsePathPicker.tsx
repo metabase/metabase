@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useFormikContext } from "formik";
+import { type ComponentProps, useState } from "react";
 import { msgid, ngettext, t } from "ttag";
 
 import {
@@ -14,6 +15,7 @@ import {
 } from "metabase/ui";
 import { isObject } from "metabase-types/guards";
 
+import { TextField, useFormReadOnly } from "../HttpActionForm";
 import { getStaleTestResponseMessage } from "../HttpActionTestPanel";
 
 import {
@@ -29,58 +31,64 @@ const MAX_OBJECT_FIELDS = 100;
 // each level is a nested list of its own, and a few KB of brackets nest deeper than the page can render
 const MAX_PATH_KEYS = 20;
 
-type HttpResponsePathPickerProps = {
+type ResponsePathFieldProps = ComponentProps<typeof TextField> & {
   response: PickableResponse;
   /** Whether the action asks for something else now than the test the response is from. */
   isStale: boolean;
-  disabled: boolean;
-  onPick: (path: string) => void;
 };
 
-export function HttpResponsePathPicker({
+/** A text field of a path in the response, which can also be picked from the last test's response. */
+export function ResponsePathField({
   response,
   isStale,
-  disabled,
-  onPick,
-}: HttpResponsePathPickerProps) {
+  ...props
+}: ResponsePathFieldProps) {
   const [isOpened, setIsOpened] = useState(false);
+  const { setFieldValue } = useFormikContext();
+  const readOnly = useFormReadOnly();
 
   const handlePick = (path: string) => {
-    onPick(path);
+    setFieldValue(props.name, path);
     setIsOpened(false);
   };
 
   return (
-    <Popover opened={isOpened} position="bottom-end" onChange={setIsOpened}>
-      <Popover.Target>
-        <ActionIcon
-          variant="subtle"
-          aria-label={t`Pick from the last test response`}
-          disabled={disabled}
-          onClick={() => setIsOpened((opened) => !opened)}
-        >
-          <Icon name="click" />
-        </ActionIcon>
-      </Popover.Target>
-      <Popover.Dropdown>
-        <Stack gap="sm" p="sm" maw="32rem">
-          {isStale && response.type === "fields" && (
-            <Text c="text-secondary">{getStaleTestResponseMessage()}</Text>
-          )}
-          {response.type === "fields" ? (
-            <ScrollArea.Autosize mah="24rem">
-              <HttpResponseFieldList
-                container={response.container}
-                keys={[]}
-                onPick={handlePick}
-              />
-            </ScrollArea.Autosize>
-          ) : (
-            <Text maw="20rem">{response.message}</Text>
-          )}
-        </Stack>
-      </Popover.Dropdown>
-    </Popover>
+    <TextField
+      {...props}
+      rightSectionPointerEvents="all"
+      rightSection={
+        <Popover opened={isOpened} position="bottom-end" onChange={setIsOpened}>
+          <Popover.Target>
+            <ActionIcon
+              variant="subtle"
+              aria-label={t`Pick from the last test response`}
+              disabled={readOnly}
+              onClick={() => setIsOpened((opened) => !opened)}
+            >
+              <Icon name="click" />
+            </ActionIcon>
+          </Popover.Target>
+          <Popover.Dropdown>
+            <Stack gap="sm" p="sm" maw="32rem">
+              {isStale && response.type === "fields" && (
+                <Text c="text-secondary">{getStaleTestResponseMessage()}</Text>
+              )}
+              {response.type === "fields" ? (
+                <ScrollArea.Autosize mah="24rem">
+                  <HttpResponseFieldList
+                    container={response.container}
+                    keys={[]}
+                    onPick={handlePick}
+                  />
+                </ScrollArea.Autosize>
+              ) : (
+                <Text maw="20rem">{response.message}</Text>
+              )}
+            </Stack>
+          </Popover.Dropdown>
+        </Popover>
+      }
+    />
   );
 }
 

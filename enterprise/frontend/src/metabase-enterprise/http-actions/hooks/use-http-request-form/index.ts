@@ -1,5 +1,7 @@
 export type {
   BodyType,
+  FailureKind,
+  FailureRow,
   HttpRequestFormValues,
   ParameterItem,
   RequestValues,
@@ -14,6 +16,7 @@ export {
   getParameterItems,
   scanRequestPlaceholders,
   setMethod,
+  toFailureRow,
   toFormValues,
 } from "./values";
 export { FORM_KEY } from "./errors";

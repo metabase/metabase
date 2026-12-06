@@ -1,12 +1,13 @@
 (ns ^:synchronized metabase-enterprise.http-actions.definition-test
   (:require
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.http-actions.definition :as http-actions.definition]
    [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.providers :as providers]
    [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
    [metabase-enterprise.http-actions.test-util
-    :refer [file-bug-report github-config request-discount template-action thrown]]
+    :refer [file-bug-report github-config graphql-action request-discount template-action thrown]]
    [metabase.test :as mt])
   (:import
    (clojure.lang ExceptionInfo)))
@@ -19,6 +20,11 @@
 
 (defn- errors-of! [action]
   (:errors (thrown #(http-actions.resolve/validate! action false))))
+
+(defn- refuses!
+  "Whether `action` is refused with an error under the key `k`, a keyword, or a string of the start of its name."
+  [k action]
+  (some #(if (keyword? k) (= k %) (str/starts-with? (name %) k)) (keys (errors-of! action))))
 
 (deftest validation-matrix-test
   (let [valid   (request-discount)
@@ -77,6 +83,44 @@
       (mt/with-mock-i18n-bundles! {"es" {:messages {"A hidden parameter needs a default." "Falta un valor."}}}
         (mt/with-user-locale "es"
           (is (= "Falta un valor." (get (errors-of! action) (keyword "http_action.parameters[3]")))))))))
+
+(deftest failure-when-schema-test
+  (let [with-conditions #(assoc-in (request-discount) [:http_action :response :failure_when] %)]
+    (testing "each form of condition, and none, is accepted"
+      (doseq [conditions [[{:path "errors"}
+                           {:path "ok" :equals false}
+                           {:path "a" :equals {:b [1 "x"]}}
+                           {:path "data.projects" :absent true}]
+                          []]]
+        (is (nil? (http-actions.resolve/validate! (with-conditions conditions) false)))))
+    (testing "a condition that isn't one of the three forms is refused under its index"
+      (doseq [condition [{:path "a..b"} {:path "ok" :equal false} {:path "ok" :absent false}]]
+        (testing (pr-str condition)
+          (is (refuses! "http_action.response.failure_when[0]" (with-conditions [condition]))))))
+    (testing "a null equals is refused under its equals, and equals with absent under the condition"
+      (doseq [[k condition] [["http_action.response.failure_when[0].equals" {:path "ok" :equals nil}]
+                             ["http_action.response.failure_when[0]" {:path "ok" :equals false :absent true}]]]
+        (is (contains? (errors-of! (with-conditions [condition])) (keyword k)))))
+    (testing "a template action can't set the template's response"
+      (is (contains? (errors-of! (assoc-in file-bug-report [:http_action_provider :response] {:failure_when []}))
+                     :http_action_provider.response)))))
+
+(deftest graphql-body-validation-test
+  (let [valid (graphql-action {})
+        body  (fn [f & args] (apply update-in valid [:http_action :request :body] f args))]
+    (testing "a graphql body is valid"
+      (is (nil? (http-actions.resolve/validate! valid false))))
+    (testing "each rule refuses the body, naming where"
+      (doseq [[k action] [[:http_action.request.body.query (body assoc :query " ")]
+                          [:http_action.request.body.query (body dissoc :query)]
+                          [:http_action.request.body.variables (body assoc :variables ["{{params.team}}"])]
+                          [:http_action.request.body.content (body assoc :content {})]
+                          [:http_action.parameters (body assoc-in [:variables :x] "{{params.undeclared}}")]
+                          [:http_action.secrets (body assoc-in [:variables :x] "{{secrets.undeclared}}")]
+                          [:http_action.env (body assoc-in [:variables :x] {:y ["{{env.undeclared}}"]})]
+                          [:http_action.request.body.variables.x (body assoc-in [:variables :x] "{{foo.x}}")]]]
+        (testing (pr-str k)
+          (is (contains? (errors-of! action) k)))))))
 
 (deftest narrowing-test
   (testing "overrides that narrow are accepted, and name and require the action's parameters"
@@ -166,18 +210,21 @@
                  (template-action "stamped/add_entry" {:parameters {:source {:name "Source"}}}) false))))))
 
 (def ^:private notes
-  "A provider whose template's URL has a block of a config value only."
+  "A provider whose template's JSON body holds escapes, in its own text and next to its config values, and whose URL has
+  a block of a config value only."
   (provider "notes" "add_note"
             {:config     [{:slug "label" :name "Label" :type "string" :required true}
                           {:slug "dir" :name "Directory" :type "string" :required true}
                           {:slug "tag" :name "Tag" :type "string" :required true}
                           {:slug "labels" :name "Labels" :type "string"}
-                          {:slug "kind" :name "Kind" :type "enum" :values ["a" "b"]}]
+                          {:slug "kind" :name "Kind" :type "enum" :values ["a" "b"]}
+                          {:slug "day" :name "Day" :type "date"}]
              :parameters [{:slug "file" :type "string" :required true}]
              :request    {:method "POST"
                           :url    "https://notes.example.com/notes[[?labels={{config.labels}}]]"
                           :body   {:type    "json"
                                    :content {:kind  "{{config.kind}}"
+                                             :day   "{{config.day}}"
                                              :label "{{config.label}}"
                                              :path  "{{config.dir}}{{params.file}}"
                                              :tag   "{{config.tag}}"}}}}))
@@ -189,6 +236,14 @@
                                 :type                 :http_action_provider
                                 :http_action_provider {:template template-ref :config config}}))
           config {:label "l" :dir "d" :tag "t"}]
+      (testing "a value whose pairs are escaped is checked as the text it stands for, as its entry's type says"
+        (is (=? {:http_action_provider.config.channel #".*65536.*"}
+                (errors "slack/post_message" {:channel (str "\\{{" (apply str (repeat 70000 "a")))})))
+        (is (= {:http_action_provider.config.kind "This value must be one of a, b."}
+               (errors "notes/add_note" (assoc config :kind "\\{{x}}"))))
+        (is (= {:http_action_provider.config.day "This value must be a date, as YYYY-MM-DD."}
+               (errors "notes/add_note" (assoc config :day "\\{{x}}"))))
+        (is (nil? (errors "notes/add_note" (assoc config :kind "a" :day "2026-12-03" :label "\\{{x}}")))))
       (testing "a bare {{x}} in a config value is refused"
         (is (contains? (errors "notes/add_note" (assoc config :label "{{x}}")) :http_action_provider.config.label)))
       (testing "a value with a placeholder is for a string entry only"
@@ -201,13 +256,28 @@
                    {:name                 "addNote"
                     :type                 :http_action_provider
                     :http_action_provider {:template "notes/add_note" :config config}})
-        config   {:label "l" :dir "d" :tag "t"}]
+        config   {:label "l" :dir "d" :tag "t"}
+        graphql  (assoc-in notes [:templates 0 :request :body]
+                           {:type      "graphql"
+                            :query     "query { note(label: \"{{config.label}}\") { id } }"
+                            :variables {:file "{{params.file}}"}})]
     (with-provider notes
+      (testing "the definition a template action resolves to is checked as an http_action's: a config value can't name a
+                secret through an escaped pair in the name of an env placeholder"
+        (let [action (add-note (assoc config :label "{{env.a\\}}\\{{secrets.other}}"))]
+          (is (=? {(keyword "http_action_provider.env[0]") #"must start with a letter.*"} (errors-of! action)))
+          (is (=? {:status-code 400 :error-code "not-configured"}
+                  (thrown #(http-actions.resolve/resolve-definition action))))))
       (testing "a block whose only placeholder is a config one is its text when the value is set, and saves"
         (let [action (add-note (assoc config :labels "bug,ui"))]
           (is (= "https://notes.example.com/notes?labels=bug%2Cui"
                  (get-in (http-actions.resolve/resolve-definition action) [:request :url])))
-          (is (nil? (http-actions.resolve/validate! action false))))))))
+          (is (nil? (http-actions.resolve/validate! action false))))))
+    (testing "a config placeholder in a template's GraphQL query stays text, which refuses the template and an action
+              that uses it"
+      (is (contains? (http-actions.definition/provider-errors graphql) (keyword "templates[0].request.body.query")))
+      (with-redefs [providers/extra-providers [graphql]]
+        (is (contains? (errors-of! (add-note config)) :http_action_provider.request.body.query))))))
 
 (deftest stored-template-action-is-checked-at-run-time-test
   (testing "a stored template action that its schema refuses isn't configured, as an invalid http_action isn't"

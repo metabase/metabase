@@ -42,6 +42,8 @@ type FormRowListProps<Row> = {
   renderRow: (row: Row, key: string) => ReactNode;
   /** What shows under a row's inputs. */
   renderBelowRow?: (row: Row, key: string) => ReactNode;
+  /** Removes the row at `index`, when that is more than leaving it out of the list. */
+  onRemove?: (index: number) => void;
 };
 
 /** The rows at `name`, each with a remove button while the form isn't read-only, and the errors of the list. */
@@ -51,6 +53,7 @@ export function FormRowList<Row>({
   header,
   renderRow,
   renderBelowRow,
+  onRemove,
 }: FormRowListProps<Row>) {
   const { rows, remove } = useRows<Row>(name);
   const readOnly = useFormReadOnly();
@@ -72,7 +75,7 @@ export function FormRowList<Row>({
                 <ActionIcon
                   variant="subtle"
                   aria-label={t`Remove`}
-                  onClick={() => remove(index)}
+                  onClick={() => (onRemove ?? remove)(index)}
                 >
                   <Icon name="close" />
                 </ActionIcon>

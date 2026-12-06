@@ -25,7 +25,7 @@ import {
   narrowParameter,
   useTemplateActionForm,
 } from "../../components/TemplateActionDefinition";
-import { findProviderTemplate } from "../../utils";
+import { findProviderTemplate, getEffectiveFailureWhen } from "../../utils";
 
 import { HttpActionPageFrame } from "./HttpActionPageFrame";
 
@@ -152,6 +152,11 @@ function HttpProviderActionForm({
                     ),
                 )}
                 target={testTarget}
+                // a template action can't override the response, so its template's conditions are its own
+                failureWhen={getEffectiveFailureWhen(
+                  found?.template.request.body?.type,
+                  found?.template.response.failure_when,
+                )}
                 blocker={testBlocker}
                 state={testState}
                 onStateChange={setTestState}

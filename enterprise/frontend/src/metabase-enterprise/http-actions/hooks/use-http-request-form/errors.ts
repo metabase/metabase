@@ -6,20 +6,30 @@ import { parseJsonBody } from "../../utils";
 
 import type {
   BodyValues,
+  FailureRow,
   HttpRequestFormValues,
   ResultRow,
   Row,
 } from "./types";
+import { parseConditionValue, parseGraphqlVariables } from "./values";
 
 const BODY_KEY = "http_action.request.body";
 export const FORM_KEY = `${BODY_KEY}.form`;
+const FAILURE_WHEN_KEY = "http_action.response.failure_when";
 
-/** What the values don't have yet that a test, a resolve and a save need: a URL. Undefined when they have one. */
+/**
+ * What the values don't have yet that a test, a resolve and a save need: a URL, then a GraphQL body's query. Undefined
+ * when they have them.
+ */
 export function getMissingRequestMessage({
   http_action,
 }: HttpRequestFormValues): string | undefined {
-  return http_action.request.url.trim() === ""
-    ? t`The request needs a URL.`
+  const { url, body } = http_action.request;
+  if (url.trim() === "") {
+    return t`The request needs a URL.`;
+  }
+  return body.type === "graphql" && body.query.trim() === ""
+    ? t`The GraphQL body needs a query.`
     : undefined;
 }
 
@@ -55,14 +65,14 @@ const ROW_LISTS: RowList[] = [
 ];
 
 /**
- * What a save of `values` would lose, keyed by the form path of its part: a JSON body that doesn't parse, and a row
- * that would be lost or that repeats a name. The server checks the rest when the draft is resolved, and the name when
- * it's saved.
+ * What a save of `values` would lose, keyed by the form path of its part: a JSON body, GraphQL variables or a
+ * condition's value that doesn't parse, and a row that would be lost or that repeats a name. The server checks the rest
+ * when the draft is resolved, and the name when it's saved.
  */
 export function getRequestClientErrors(
   values: HttpRequestFormValues,
 ): FormErrors {
-  const { request } = values.http_action;
+  const { request, response } = values.http_action;
   return {
     ...getBodyErrors(request.body),
     ...mergeErrors(
@@ -70,6 +80,7 @@ export function getRequestClientErrors(
         getRowErrors(key, getRows(values), duplicateMessage),
       ),
     ),
+    ...getFailureConditionErrors(response.failure_when ?? []),
   };
 }
 
@@ -79,7 +90,18 @@ function getBodyErrors(body: BodyValues): FormErrors {
       ? {}
       : { [BODY_KEY]: t`The body isn't valid JSON.` };
   }
-  return {};
+  if (body.type !== "graphql") {
+    return {};
+  }
+  const variables = parseGraphqlVariables(body.variables);
+  if (variables.isValid) {
+    return {};
+  }
+  return {
+    [`${BODY_KEY}.variables`]: variables.isJson
+      ? t`The variables must be a JSON object.`
+      : t`The variables aren't valid JSON.`,
+  };
 }
 
 /** A repeated name, at the list, and a row without a name that has something else, which a save would lose, at the row. */
@@ -109,4 +131,21 @@ function hasRowValue(row: Row | ResultRow): boolean {
   return "value" in row
     ? row.value !== ""
     : row.path.trim() !== "" || row.values.length > 0;
+}
+
+function getFailureConditionErrors(rows: FailureRow[]): FormErrors {
+  return Object.fromEntries(
+    rows.flatMap(({ kind, value }, index): [string, string][] =>
+      kind === "equals" && parseConditionValue(value) === undefined
+        ? [[`${FAILURE_WHEN_KEY}[${index}].equals`, getEqualsMessage(value)]]
+        : [],
+    ),
+  );
+}
+
+function getEqualsMessage(value: string): string {
+  const parsed = parseJsonBody(value);
+  return parsed.isValid && parsed.content === null
+    ? t`A condition can't equal null. Choose is missing or null instead.`
+    : t`Enter a JSON value, such as false, 0 or "failed".`;
 }

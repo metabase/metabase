@@ -8,7 +8,7 @@ import type {
   HttpProviderAction,
 } from "metabase-types/api";
 
-import { getProviderIconName } from "../../utils";
+import { getEffectiveFailureWhen, getProviderIconName } from "../../utils";
 import {
   ErrorList,
   FormSection,
@@ -16,6 +16,7 @@ import {
   useFormReadOnly,
 } from "../HttpActionForm";
 import { FormParameterValueField } from "../HttpParameterInputs";
+import { FailureConditionSummary } from "../HttpResponseEditor";
 
 import { ResolvedRequestSection } from "./ResolvedRequestSection";
 import { TemplateActionDetachSection } from "./TemplateActionDetach";
@@ -49,6 +50,10 @@ export function TemplateActionDefinition({
   isDirty,
 }: TemplateActionDefinitionProps) {
   const readOnly = useFormReadOnly();
+  const failureWhen = getEffectiveFailureWhen(
+    template.request.body?.type,
+    template.response.failure_when,
+  );
   const isDetachable = action !== undefined && !readOnly;
   const placedErrorKeys = [
     "name",
@@ -85,6 +90,14 @@ export function TemplateActionDefinition({
         placedErrorKeys={placedErrorKeys}
         isDetachable={isDetachable}
       />
+      {failureWhen.length > 0 && (
+        <FormSection
+          label={t`Failure when`}
+          description={t`From the template, which the action can't change. A success status still fails when one of these matches.`}
+        >
+          <FailureConditionSummary conditions={failureWhen} />
+        </FormSection>
+      )}
       {isDetachable && (
         <TemplateActionDetachSection
           action={action}
