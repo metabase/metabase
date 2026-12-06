@@ -170,50 +170,42 @@
   (when-not (instance? Exception e)
     (throw e)))
 
-(mu/defn sync-statuses! :- :nil
-  "Delete the ResultMetadataStatuses of the cards the job no longer re-derives, and insert one for each card it
-  re-derives that has none."
-  []
-  (models.result-metadata-status/sync-result-metadata-statuses!))
-
-(mu/defn- rederived-statuses :- [:sequential ::dependencies.schema/pending-status]
-  "Those of the pending `statuses` the job took whose Cards it re-derives, after deleting the others, those of Cards
-  that are gone, native or created by Metabase itself, and of other types."
-  [statuses :- [:sequential ::dependencies.schema/pending-status]]
-  (let [card-ids   (into [] (comp (filter (comp #{:card} :entity_type)) (map :entity_id)) statuses)
-        rederived  (if (seq card-ids) (dependencies.db/result-metadata-card-ids card-ids) #{})
-        rederived? #(and (= :card (:entity_type %)) (contains? rederived (:entity_id %)))]
-    (models.result-metadata-status/delete-result-metadata-statuses!
-     (task.util/status-entities (remove rederived? statuses)))
-    (filterv rederived? statuses)))
+(mu/defn- handle-unreadable! :- :nil
+  "Count the failure `e` to read the Card `card-id`."
+  [card-id :- ::lib.schema.id/card
+   e       :- (ms/InstanceOfClass Exception)]
+  (log/warnf "Failed to read card %s: %s" card-id (ex-message e))
+  (record-failure! card-id))
 
 (mu/defn update-result-metadata! :- nat-int?
-  "Re-derive up to `batch-size` MBQL cards whose ResultMetadataStatus counts a write or is outdated, clearing each
-  one's `stale` count unless a write raised it meanwhile, or counting its failure, and delete the statuses it takes of
-  cards it doesn't re-derive. Store the re-derived metadata together, or each card's alone when that fails, and return
-  how many statuses the job took."
+  "Delete the statuses of deleted cards, then re-derive up to `batch-size` MBQL cards whose ResultMetadataStatus
+  counts a write, is missing or is outdated, clearing each one's `stale` count unless a write raised it meanwhile, or
+  counting its failure, returning how many statuses it took, deleted ones included, the re-derived metadata stored
+  together, or for each card when that fails."
   [batch-size :- ms/PositiveInt
    opts       :- ::dependencies.schema/job-opts]
-  (let [taken    (dependencies.db/pending-result-metadata-statuses
-                  batch-size models.result-metadata-status/current-result-metadata-version
-                  models.dependency/current-dependency-analysis-version opts)
-        statuses (rederived-statuses taken)
-        ;; a card's query keeps the metadata provider it was read with, so the read shares the batch's cache too
-        derived  (if (seq statuses)
-                   (lib-be/with-metadata-provider-cache
-                     (into {}
-                           (task.util/keep-in-parallel
-                            (:threads opts 1)
-                            (fn [[card-id {:keys [state card]}]]
-                              (try
-                                [card-id {:state state :metadata (rederived-card-metadata card)}]
-                                (catch Throwable e
-                                  (handle-failure! card-id e)
-                                  nil)))
-                            (filterv (comp :card second) (cards-with-states (set (map :entity_id statuses)))))))
-                   {})]
-    (when (seq derived)
+  (let [deleted-ids (dependencies.db/result-metadata-deleted-card-ids batch-size)
+        statuses    (models.result-metadata-status/take-pending-result-metadata-statuses!
+                     batch-size models.result-metadata-status/current-result-metadata-version
+                     models.dependency/current-dependency-analysis-version opts)]
+    (when (seq deleted-ids)
+      (models.result-metadata-status/delete-result-metadata-statuses! deleted-ids))
+    (when (seq statuses)
       (let [stale    (into {} (map (juxt :entity_id :stale)) statuses)
+            ;; a card's query keeps the metadata provider it was read with, so the read shares the batch's cache too
+            derived  (lib-be/with-metadata-provider-cache
+                       (into {}
+                             (task.util/keep-in-parallel
+                              (:threads opts 1)
+                              (fn [[card-id {:keys [state card]}]]
+                                (try
+                                  [card-id {:state state :metadata (rederived-card-metadata card)}]
+                                  (catch Throwable e
+                                    (handle-failure! card-id e)
+                                    nil)))
+                              (dependencies.db/readable-entities cards-with-states
+                                                                 (set (map :entity_id statuses))
+                                                                 handle-unreadable!))))
             updates  (into {} (filter (comp (every-pred :state :metadata) val)) derived)
             stored   (if (seq updates)
                        (try
@@ -239,4 +231,4 @@
         (when (seq cleared)
           (models.result-metadata-status/clear-result-metadata-statuses!
            cleared models.result-metadata-status/current-result-metadata-version))))
-    (count taken)))
+    (+ (count deleted-ids) (count statuses))))

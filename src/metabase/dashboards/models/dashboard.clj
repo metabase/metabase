@@ -907,8 +907,7 @@
 (defmethod remote-sync/spec :model/Dashboard
   [_model]
   {:synced-items         dashboards.db/synced-dashboard-items
-   :synced-ids-query     dashboards.db/synced-dashboard-ids-query
-   :synced-filter-clause dashboards.db/synced-dashboards-filter-clause})
+   :synced-filter-clause dashboards.db/synced-dashboards-clause})
 
 (defmethod revisions/spec :model/Dashboard [_model]
   {:track    [:name :description :archived :archived_directly :auto_apply_filters :cache_ttl :collection_id

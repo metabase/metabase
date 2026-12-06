@@ -1,6 +1,6 @@
 (ns metabase-enterprise.dependencies.task.dependency
-  "The job that computes the dependencies of the entities whose dependency_status counts a write or records an older
-  analysis_version, clearing each count afterwards unless a write raised it meanwhile."
+  "The job that computes the dependencies of the entities whose dependency_status counts a write, records an older
+  analysis_version or is missing, clearing each count afterwards unless a write raised it meanwhile."
   (:require
    [clojurewerkz.quartzite.scheduler :as qs]
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
@@ -88,6 +88,18 @@
       (drop-stale-dependents! entity-type (mapv first entities+deps)))
     nil))
 
+(mu/defn- remove-deleted-entity-batch! :- ms/IntGreaterThanOrEqualToZero
+  "Drop the dependencies and status of up to `batch-size` deleted entities of `entity-type`, returning how many were
+  removed."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   batch-size  :- ms/PositiveInt]
+  (let [entity-ids (dependencies.db/dependency-deleted-entity-ids entity-type batch-size)]
+    (when (seq entity-ids)
+      (t2/with-transaction [_]
+        (models.dependency/delete-dependencies-for-entities! entity-type entity-ids)
+        (models.dependency-status/delete-dependency-statuses! entity-type entity-ids)))
+    (count entity-ids)))
+
 (mu/defn- record-failure! :- :nil
   "Count a failure `e` to compute the dependencies of `entity-type` `entity-id`. The analysis only runs on current
   dependencies, so an analyzable entity the job gives up on gets `e` as its finding, and is marked stale so the
@@ -124,20 +136,18 @@
   nil)
 
 (mu/defn- update-entity-batch! :- ms/IntGreaterThanOrEqualToZero
-  "Compute the dependencies of the entities of `entity-type` whose pending `statuses` the job took, clearing each one's
-  `stale` count unless a write raised it meanwhile, or counting its failure, and delete the statuses of those that are
-  gone, with the Dependencies from them. Store the dependencies together, or each entity's alone when that fails, and
-  return how many statuses the job took."
+  "Compute the dependencies of up to `batch-size` pending entities of `entity-type`, clearing each one's `stale` count
+  unless a write raised it meanwhile, or counting its failure, returning how many it took, the dependencies stored
+  together, or for each entity when that fails."
   [entity-type :- ::deps.dependency-types/dependency-types
-   statuses    :- [:sequential ::deps.schema/pending-status]
+   batch-size  :- ms/PositiveInt
    opts        :- ::deps.schema/job-opts]
   (lib-be/with-metadata-provider-cache
     (let [type-name (name entity-type)
-          stale     (into {} (map (juxt :entity_id :stale)) statuses)
-          entities  (hydrated-entities entity-type (set (keys stale)))
-          found     (into #{} (map :id) entities)]
-      (models.dependency-status/delete-statuses! (task.util/status-entities (remove (comp found :entity_id) statuses)))
-      (log/debugf "Processing a batch of %s %s(s)..." (count entities) type-name)
+          statuses  (models.dependency-status/take-pending-statuses! entity-type batch-size opts)
+          stale     (into {} (map (juxt :entity_id :stale)) statuses)]
+      (when (seq statuses)
+        (log/debugf "Processing a batch of %s %s(s)..." (count statuses) type-name))
       (let [computed (task.util/keep-in-parallel
                       (:threads opts 1)
                       (fn [entity]
@@ -147,7 +157,10 @@
                           (catch Throwable e
                             (handle-failure! entity-type (:id entity) e)
                             nil)))
-                      entities)]
+                      (when (seq statuses)
+                        (dependencies.db/readable-entities #(hydrated-entities entity-type %)
+                                                           (set (keys stale))
+                                                           #(record-failure! entity-type %1 %2))))]
         (when (seq computed)
           (try
             (store-and-clear! entity-type stale computed)
@@ -161,32 +174,25 @@
                     (handle-failure! entity-type (:id (first pair)) e))))))))
       (count statuses))))
 
-(mu/defn- sync-statuses! :- :nil
-  "Delete the DependencyStatuses of deleted entities, with the Dependencies from them, and insert one for each entity
-  without one."
-  []
-  (when (premium-features/has-feature? :dependencies)
-    (models.dependency-status/sync-statuses!))
-  nil)
-
 (mu/defn- update-dependencies! :- [:maybe :boolean]
-  "Update the dependencies of up to a batch of entities with pending statuses, deleting the statuses it takes of types
-  the job doesn't compute, triggering the jobs that read them, and return whether the batch took any statuses."
+  "Update the dependencies of up to a batch of entities, triggering the jobs that read them, and return whether the
+  batch took any."
   [opts :- ::deps.schema/job-opts]
   (when (premium-features/has-feature? :dependencies)
-    (let [entity-types (deps.calculation/computed-types)
-          pending      (group-by :entity_type
-                                 (dependencies.db/pending-dependency-statuses
-                                  entity-types (deps.settings/dependency-backfill-batch-size)
-                                  models.dependency/current-dependency-analysis-version opts))
-          others       (task.util/status-entities (mapcat val (apply dissoc pending entity-types)))
-          _            (models.dependency-status/delete-statuses! others)
-          processed    (reduce + (count others) (for [entity-type entity-types
-                                                      :let        [statuses (get pending entity-type)]
-                                                      :when       (seq statuses)]
-                                                  (update-entity-batch! entity-type statuses opts)))]
-      (when (pos? processed)
-        (log/debug "Updated" processed "entities.")
+    (let [batch-size (deps.settings/dependency-backfill-batch-size)
+          remaining  (reduce (fn [remaining entity-type]
+                               (if (< remaining 1)
+                                 (reduced 0)
+                                 (let [removed   (remove-deleted-entity-batch! entity-type remaining)
+                                       processed (if (< removed remaining)
+                                                   (update-entity-batch! entity-type (- remaining removed) opts)
+                                                   0)]
+                                   (when (pos? processed)
+                                     (log/debug "Updated" processed "entities."))
+                                   (- remaining removed processed))))
+                             batch-size
+                             (deps.calculation/computed-types))]
+      (when (< remaining batch-size)
         (task.analysis-finding/trigger-analysis-finding-job!)
         (task.result-metadata/trigger-result-metadata-job!)
         true))))
@@ -226,13 +232,12 @@
    :batch-size       deps.settings/dependency-backfill-batch-size
    :delay-minutes    deps.settings/dependency-backfill-delay-minutes
    :variance-minutes deps.settings/dependency-backfill-variance-minutes
-   :sync!            #'sync-statuses!
    :run-batch!       #'run-batch!})
 
-(mu/defn in-place-job :- ::task.util/in-place-job
-  "The UpdateDependencies job with `opts`, to run in place rather than on its schedule."
+(mu/defn run-batch-in-place! :- ::task.util/batch-outcome
+  "Run a batch of the UpdateDependencies job now rather than on its schedule."
   [opts :- ::deps.schema/job-opts]
-  (task.util/in-place-job job opts))
+  (task.util/run-batch-in-place! job opts))
 
 (mu/defn drain-unless-scheduled! :- :nil
   "When this node's scheduler is disabled, run batches of the UpdateDependencies job now, in the worktree this thread
@@ -243,7 +248,7 @@
     ;; while only the default worktree exists a request works in every worktree, so a worktree created mid-drain would
     ;; join it
     (mdb/with-worktree-scope (or (mdb/worktree-id) mdb/default-worktree-id)
-      (task.util/drain! [(in-place-job {})])))
+      (task.util/drain! [#(run-batch-in-place! {})])))
   nil)
 
 (mu/defn enabled? :- :boolean

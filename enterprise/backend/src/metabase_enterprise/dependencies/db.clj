@@ -14,6 +14,7 @@
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
    [metabase.util :as u]
+   [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
@@ -99,7 +100,7 @@
    entity-id-field            :- Column
    {:keys [entity-type ids]}  :- [:map {:closed true}
                                   [:entity-type ::dependencies.schema/entity-type]
-                                  [:ids         [:sequential ms/PositiveInt]]]]
+                                  [:ids         [:sequential ::deps.dependency-types/entity-id]]]]
   [:and [:= entity-type-field (name entity-type)] [:in entity-id-field ids]])
 
 (mu/defn- edge-restriction-expr :- [:maybe ::funnysql.schema/expr]
@@ -134,7 +135,7 @@
        [:dst-type [:enum :from_entity_type :to_entity_type]]
        [:dst-id   [:enum :from_entity_id :to_entity_id]]
        [:entity-type ::dependencies.schema/entity-type]
-       [:entity-ids [:sequential ms/PositiveInt]]
+       [:entity-ids [:sequential ::deps.dependency-types/entity-id]]
        [:destination-restriction ::dependencies.schema/edge-restriction]
        [:source-restriction ::dependencies.schema/edge-restriction]]]
   (into []
@@ -152,7 +153,7 @@
   "The AnalysisFindingErrors caused by any of the entities `source-entity-type` `source-entity-ids`, whose analyzed
   entity is visible to the user described by `user-id`, `is-superuser?`, and `is-data-analyst?`."
   [source-entity-type  :- ::dependencies.schema/entity-type
-   source-entity-ids   :- [:sequential ms/PositiveInt]
+   source-entity-ids   :- [:sequential ::deps.dependency-types/entity-id]
    {:keys [user-id is-superuser? is-data-analyst?]} :- ::dependencies.schema/visible-opts]
   (mdb/select-batched #(t2/select :model/AnalysisFindingError
                                   {:where [:and
@@ -167,7 +168,7 @@
   "The AnalysisFindingErrors analyzing any of the entities `entity-type` `entity-ids`, excluding those whose source
   entity exists but is not visible to the user described by `user-id`, `is-superuser?`, and `is-data-analyst?`."
   [entity-type :- ::dependencies.schema/entity-type
-   entity-ids  :- [:sequential ms/PositiveInt]
+   entity-ids  :- [:sequential ::deps.dependency-types/entity-id]
    {:keys [user-id is-superuser? is-data-analyst?]} :- ::dependencies.schema/visible-opts]
   (mdb/select-batched #(t2/select :model/AnalysisFindingError
                                   {:where [:and
@@ -350,8 +351,8 @@
         :total)
     0))
 
-(mu/defn broken-entity-pairs :- [:set [:tuple ::deps.dependency-types/dependency-types ms/PositiveInt]]
-  "The `[entity-type entity-id]` pairs of the entities whose analysis failed because of the entity
+(mu/defn broken-entity-pairs
+  "The `[:analyzed_entity_type :analyzed_entity_id]` pairs whose analysis failed and were caused by the entity
   `source-entity-type` `source-entity-id`, restricted to `dependent-types` and `dependent-card-types` (each nil
   for no restriction), visible to the user described by `user-id`, `is-superuser?`, and `is-data-analyst?`."
   [{:keys [source-entity-type source-entity-id dependent-types dependent-card-types
@@ -364,30 +365,29 @@
        [:user-id ::lib.schema.id/user]
        [:is-superuser? {:optional true} [:maybe :boolean]]
        [:is-data-analyst? {:optional true} [:maybe :boolean]]]]
-  (set (t2/select-fn-set
-        (juxt :analyzed_entity_type :analyzed_entity_id)
-        [:model/AnalysisFindingError :afe.analyzed_entity_type :afe.analyzed_entity_id]
-        (cond-> {:from [[(t2/table-name :model/AnalysisFindingError) :afe]]
-                 :join [[(t2/table-name :model/AnalysisFinding) :af]
-                        [:and
-                         [:= :af.entity_type :afe.analyzed_entity_type]
-                         [:= :af.entity_id :afe.analyzed_entity_id]]]
-                 :where (cond-> [:and
-                                 [:= :afe.source_entity_type (name source-entity-type)]
-                                 [:= :afe.source_entity_id source-entity-id]
-                                 [:= :af.result false]
-                                 (visible-entities-expr :afe.analyzed_entity_type :afe.analyzed_entity_id
-                                                        {:user-id user-id :is-superuser? is-superuser?
-                                                         :is-data-analyst? is-data-analyst?
-                                                         :include-archived-items :exclude})]
-                          dependent-types      (conj [:in :afe.analyzed_entity_type dependent-types])
-                          dependent-card-types (conj [:or
-                                                      [:!= :afe.analyzed_entity_type "card"]
-                                                      [:in :rc.type dependent-card-types]]))}
-          dependent-card-types (assoc :left-join [[(t2/table-name :model/Card) :rc]
-                                                  [:and
-                                                   [:= :afe.analyzed_entity_type "card"]
-                                                   [:= :rc.id :afe.analyzed_entity_id]]])))))
+  (t2/query
+   (cond-> {:select-distinct [[:afe.analyzed_entity_type :entity_type] [:afe.analyzed_entity_id :entity_id]]
+            :from [[(t2/table-name :model/AnalysisFindingError) :afe]]
+            :join [[(t2/table-name :model/AnalysisFinding) :af]
+                   [:and
+                    [:= :af.entity_type :afe.analyzed_entity_type]
+                    [:= :af.entity_id :afe.analyzed_entity_id]]]
+            :where (cond-> [:and
+                            [:= :afe.source_entity_type (name source-entity-type)]
+                            [:= :afe.source_entity_id source-entity-id]
+                            [:= :af.result false]
+                            (visible-entities-expr :afe.analyzed_entity_type :afe.analyzed_entity_id
+                                                   {:user-id user-id :is-superuser? is-superuser?
+                                                    :is-data-analyst? is-data-analyst?
+                                                    :include-archived-items :exclude})]
+                     dependent-types      (conj [:in :afe.analyzed_entity_type dependent-types])
+                     dependent-card-types (conj [:or
+                                                 [:!= :afe.analyzed_entity_type "card"]
+                                                 [:in :rc.type dependent-card-types]]))}
+     dependent-card-types (assoc :left-join [[(t2/table-name :model/Card) :rc]
+                                             [:and
+                                              [:= :afe.analyzed_entity_type "card"]
+                                              [:= :rc.id :afe.analyzed_entity_id]]]))))
 
 ;;; ---------------------------------------------------- Entities ----------------------------------------------------
 
@@ -400,7 +400,7 @@
   "The entities of the entity type `entity-type` with `ids`: whole rows, except for the types in [[narrow-columns]],
   whose rows hold only those columns."
   [entity-type :- ::deps.dependency-types/dependency-types
-   ids         :- [:set ms/PositiveInt]]
+   ids         :- [:set ::deps.dependency-types/entity-id]]
   (let [model     (dependencies/entity-model entity-type)
         modelable (if-let [columns (narrow-columns entity-type)] (into [model] columns) model)]
     (mdb/select-batched #(t2/select modelable :id [:in %]) ids)))
@@ -420,17 +420,39 @@
   (when-not (app-db-reachable?)
     (throw e)))
 
+(mu/defn readable-entities :- [:sequential :any]
+  "The entities `read-entities` returns for `ids`. When that fails, reads each id alone, calling `on-unreadable` with
+  the id and exception of each that fails, so one unreadable row doesn't block the rest. Rethrows instead while the
+  app DB is unreachable: that failure isn't about any row."
+  [read-entities :- [:fn {:error/message "a function"} ifn?]
+   ids           :- [:set ::deps.dependency-types/entity-id]
+   on-unreadable :- [:fn {:error/message "a function"} ifn?]]
+  (try
+    (vec (read-entities ids))
+    (catch Exception e
+      (throw-unless-app-db-reachable! e)
+      (log/warnf "Reading %s entities together failed, reading each on its own: %s" (count ids) (ex-message e))
+      (into []
+            (mapcat (fn [id]
+                      (try
+                        (vec (read-entities #{id}))
+                        (catch Exception e
+                          (throw-unless-app-db-reachable! e)
+                          (on-unreadable id e)
+                          nil))))
+            ids))))
+
 (mu/defn entity
   "The entity of the entity type `entity-type` with `id`, or nil, with the columns of [[entities]]."
   [entity-type :- ::deps.dependency-types/dependency-types
-   id          :- ms/PositiveInt]
+   id          :- ::deps.dependency-types/entity-id]
   (first (entities entity-type #{id})))
 
 (mu/defn entities-with-columns
   "The `columns` of the entities of the entity type `entity-type` with `ids`."
   [entity-type :- ::deps.dependency-types/dependency-types
    columns     :- [:sequential :keyword]
-   ids         :- [:sequential ms/PositiveInt]]
+   ids         :- [:sequential ::deps.dependency-types/entity-id]]
   (let [model (into [(dependencies/entity-model entity-type)] columns)]
     (into [] (mapcat #(t2/select model :id [:in %])) (partition-all 1000 ids))))
 
@@ -501,6 +523,12 @@
   [dependency-ids :- [:sequential ms/PositiveInt]]
   (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/Dependency :id [:in %]) dependency-ids))
 
+(mu/defn delete-dependencies-for-entities!
+  "Delete the Dependencies of the entities `entity-type` `entity-ids`, returning the number deleted."
+  [entity-type :- ::dependencies.schema/entity-type
+   entity-ids  :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/Dependency :from_entity_type entity-type :from_entity_id [:in %]) entity-ids))
+
 ;;; -------------------------------------------- Statuses, shared by the jobs --------------------------------------------
 
 (def ^:private StatusModel
@@ -516,32 +544,32 @@
   {:fail_count 0 :terminal false})
 
 (defn- upsert-stale-query
-  "The statement that inserts a status in the status `model` counting one write, with the constant columns of `row`,
-  for each `{:entity_type :entity_id}` of `entities`, or counts one more write, with fresh attempts, in the one it has,
-  on the app DB `db-type`."
-  [db-type model row entities]
+  "The statement that inserts a status in the status `model` counting one write, with the constant columns of
+  `row`, for each of the `entity-ids` of `entity-type`, or counts one more write, with fresh attempts, in the one it
+  has, on the app DB `db-type`."
+  [db-type model entity-type row entity-ids]
   (let [table (t2/table-name model)
         fresh {:fail_count [:inline 0] :terminal false}]
     (case db-type
       :postgres
       {:insert-into   table
-       :values        (for [entity entities] (merge entity {:stale 1} row))
+       :values        (for [id entity-ids] (merge {:entity_type entity-type :entity_id id :stale 1} row))
        :on-conflict   [:entity_type :entity_id :worktree_id]
        :do-update-set (assoc fresh :stale [:+ (u/qualified-key table :stale) [:inline 1]])}
 
       :mysql
       {:insert-into             table
-       :values                  (for [entity entities] (merge entity {:stale 1} row))
+       :values                  (for [id entity-ids] (merge {:entity_type entity-type :entity_id id :stale 1} row))
        :on-duplicate-key-update (assoc fresh :stale [:+ :stale [:inline 1]])}
 
       :h2
       {:merge-into              [table :t]
        :using                   [(with-meta
-                                  {:union-all (mapv (fn [{:keys [entity_type entity_id]}]
+                                  {:union-all (mapv (fn [id]
                                                       ^:allow-subquery
-                                                      {:select [[[:cast entity_type [:varchar 254]] :entity_type]
-                                                                [[:cast entity_id :integer] :entity_id]]})
-                                                    entities)}
+                                                      {:select [[[:cast entity-type [:varchar 254]] :entity_type]
+                                                                [[:cast id :integer] :entity_id]]})
+                                                    entity-ids)}
                                   {:allow-subquery true})
                                  :s]
        :on                      [:and [:= :t.entity_type :s.entity_type] [:= :t.entity_id :s.entity_id]]
@@ -553,8 +581,8 @@
 
 (mu/defn- mark-stale!
   "Count one more write in the statuses in the status `model` of the entities `type->ids`, with fresh attempts, so the
-  job processes them until it clears a count no write raised meanwhile; an entity without a status keeps none until
-  a status sync inserts one."
+  job processes them until it clears a count no write raised meanwhile; an entity without a status is processed
+  anyway."
   [model      :- StatusModel
    type->ids  :- ::dependencies.schema/type->ids]
   (doseq [[entity-type ids] type->ids
@@ -634,15 +662,15 @@
   (mark-dependents-stale! :model/AnalysisFindingStatus entity-type entity-ids))
 
 (mu/defn- current-dependencies-clause
-  "Whether the dependency status of the entity whose type and id `type-field` and `id-field` hold is current for the
-  dependency logic of `dependency-version`, as Honey SQL."
-  [type-field         :- :keyword
+  "Whether the dependency status of the entity of `entity-type` with `id-field` is current for the dependency logic of
+  `dependency-version`, as Honey SQL."
+  [entity-type        :- ::deps.dependency-types/dependency-types
    id-field           :- :keyword
    dependency-version :- ms/PositiveInt]
   [:exists ^:allow-subquery {:select [1]
                              :from   [[(t2/table-name :model/DependencyStatus) :ds]]
                              :where  [:and
-                                      [:= :ds.entity_type type-field]
+                                      [:= :ds.entity_type (name entity-type)]
                                       [:= :ds.entity_id id-field]
                                       [:= :ds.stale 0]
                                       [:= :ds.analysis_version dependency-version]]}])
@@ -663,10 +691,10 @@
     (conj [:= (u/qualified-key table-alias :archived) false])))
 
 (mu/defn- depended-on-clause
-  "Whether an entity the analysis checks, or one that such an entity expands inline, depends on the entity whose type
-  and id `type-field` and `id-field` hold, as Honey SQL."
-  [type-field :- :keyword
-   id-field   :- :keyword]
+  "Whether an entity the analysis checks, or one that such an entity expands inline, depends on the entity of
+  `entity-type` with `id-field`, as Honey SQL."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   id-field    :- :keyword]
   (let [from-types (for [[from-type model] (dependencies/type->model)
                          :let              [spec (dependencies/spec model)]
                          :when             (or (:analysis spec) (:inlined? spec))]
@@ -674,244 +702,105 @@
     [:exists ^:allow-subquery {:select [1]
                                :from   [[(t2/table-name :model/Dependency) :dep]]
                                :where  [:and
-                                        [:= :dep.to_entity_type type-field]
+                                        [:= :dep.to_entity_type (name entity-type)]
                                         [:= :dep.to_entity_id id-field]
                                         [:in :dep.from_entity_type from-types]]}]))
 
 (mu/defn- synced-clause
-  "Whether remote sync syncs the entity of `entity-type` whose id `id-field` holds, as Honey SQL."
+  "Whether remote sync syncs the entity of `entity-type` in the table aliased `table-alias`, as Honey SQL."
   [entity-type :- ::deps.dependency-types/dependency-types
-   id-field    :- :keyword]
+   table-alias :- :keyword]
   (let [model (dependencies/entity-model entity-type)]
     (if (some #{model} (remote-sync/synced-models))
-      [:exists ^:allow-subquery {:select [1]
-                                 :from   [[(remote-sync/synced-ids-query model) :synced]]
-                                 :where  [:= :synced.id id-field]}]
+      (remote-sync/synced-filter-clause model table-alias nil)
       [:= 1 0])))
 
-(def ^:private PendingStatusesOpts
-  "The options of a status read: the job's options and `dependency-version`, which keeps the entities whose
-  dependencies the dependency logic of that version computed."
+(mr/def ::pending-statuses-opts
   [:merge ::dependencies.schema/job-opts
    [:map {:closed true}
+    [:user-mbql-only?    {:optional true} :boolean]
     [:dependency-version {:optional true} ms/PositiveInt]]])
 
-(mu/defn- user-mbql-clause
-  "Whether the card in the table aliased `table-alias` is an MBQL card that Metabase did not create itself, as Honey
-  SQL."
-  [table-alias :- :keyword]
-  [:and
-   [:or [:= (u/qualified-key table-alias :query_type) nil] [:not= (u/qualified-key table-alias :query_type) "native"]]
-   (mi/non-internal-filter-clause :model/Card table-alias)])
-
-(mu/defn- narrowing-clauses :- [:sequential ::funnysql.schema/expr]
-  "The Honey SQL conditions that narrow the statuses in the table aliased `:status`: by `dependency-version` to the
-  entities whose dependencies are current, by `depended-on-only?` to the ones that an entity the analysis checks
-  depends on, directly or through what it expands inline, by `reported-only?` to those of `entity-types` that are
-  neither archived nor internal content, and by `synced-only?` to those of `entity-types` that remote sync syncs."
-  [entity-types :- [:sequential ::deps.dependency-types/dependency-types]
-   {:keys [dependency-version reported-only? depended-on-only? synced-only?]} :- PendingStatusesOpts]
-  (cond-> []
-    dependency-version (conj (current-dependencies-clause :status.entity_type :status.entity_id dependency-version))
-    depended-on-only?  (conj (depended-on-clause :status.entity_type :status.entity_id))
-    (or reported-only? synced-only?)
-    (conj (into [:or]
-                (for [entity-type entity-types]
-                  (cond-> [:and [:= :status.entity_type (name entity-type)]]
-                    reported-only?
-                    (conj [:exists ^:allow-subquery
-                           {:select [1]
-                            :from   [[(t2/table-name (dependencies/entity-model entity-type)) :entity]]
-                            :where  [:and [:= :entity.id :status.entity_id] (reported-clause entity-type :entity)]}])
-
-                    synced-only?
-                    (conj (synced-clause entity-type :status.entity_id))))))))
-
-(mu/defn- clear-statuses!
-  "Record that a job processed the entities of `entity-type` whose ids are the keys of `id->stale` with the logic of
-  `current-version`, clearing each count of `stale` writes in their statuses in `model` unless a write raised it, with
-  one update for each distinct count and partition of ids."
-  [model           :- StatusModel
-   entity-type     :- ::dependencies.schema/entity-type
-   id->stale       :- [:map-of ms/PositiveInt ms/IntGreaterThanOrEqualToZero]
-   current-version :- ms/PositiveInt]
-  (doseq [[stale ids] (u/group-by val key conj [] id->stale)
-          batch       (partition-all mdb/update-partition-size ids)]
-    (t2/update! model :entity_type entity-type :entity_id [:in (vec batch)] :stale stale
-                {:stale 0 :fail_count 0 :analysis_version current-version})))
-
-(def ^:private StatusTarget
-  "The rows of one type that a status table tracks: the `:entity-type` their statuses store, their `:entity-table`, and
-  `:scope`, the Honey SQL condition over the table aliased `:entity` that the rows the job processes meet, or nil when
-  the job processes every row."
-  [:map {:closed true}
-   [:entity-type  :string]
-   [:entity-table :keyword]
-   [:scope        [:maybe ::funnysql.schema/expr]]])
-
-(mu/defn- type-target :- StatusTarget
-  "The [[StatusTarget]] of the entities of `entity-type` that meet the condition `scope`, or of every entity when
-  `scope` is nil."
-  [entity-type :- ::deps.dependency-types/dependency-types
-   scope       :- [:maybe ::funnysql.schema/expr]]
-  {:entity-type  (name entity-type)
-   :entity-table (t2/table-name (dependencies/entity-model entity-type))
-   :scope        scope})
-
-(def ^:private sync-page-size
-  "How many ids one read of a status sync, or one write of [[mark-remote-sync-object-page-stale!]], covers."
-  10000)
-
-(mu/defn- pages :- [:sequential ::dependencies.schema/id-page]
-  "The ranges of [[sync-page-size]] ids that cover `lo` through `hi`, none when they are nil."
-  [lo :- [:maybe :int]
-   hi :- [:maybe :int]]
-  (if (some? lo)
-    (mapv (fn [after] [after (min hi (+ after sync-page-size))]) (range (dec lo) hi sync-page-size))
-    []))
-
-(mu/defn- target-pages :- [:sequential ::dependencies.schema/id-page]
-  "The ranges of [[sync-page-size]] ids that cover the ids of the rows of `target` and the entity ids of its statuses in
-  `status-model`, in one read of the lowest and highest of them."
-  [status-model                       :- StatusModel
-   {:keys [entity-type entity-table]} :- StatusTarget]
-  (let [entity-ids      ^:allow-subquery {:select [[[:min :id] :lo] [[:max :id] :hi]]
-                                          :from   [entity-table]}
-        status-ids      ^:allow-subquery {:select [[[:min :entity_id] :lo] [[:max :entity_id] :hi]]
-                                          :from   [(t2/table-name status-model)]
-                                          :where  [:= :entity_type entity-type]}
-        both-ids        (with-meta {:union-all [entity-ids status-ids]} {:allow-subquery true})
-        {:keys [lo hi]} (first (t2/query {:select [[[:min :ids.lo] :lo] [[:max :ids.hi] :hi]]
-                                          :from   [[both-ids :ids]]}))]
-    (pages lo hi)))
-
-(mu/defn- removed-statuses :- [:sequential ::dependencies.schema/status-entity]
-  "The entities of the statuses in `status-model` of the type of `target` with an entity id in `page` whose row is
-  deleted or outside the target's scope, in one read bounded by `page` on both sides."
-  [status-model                            :- StatusModel
-   {:keys [entity-type entity-table scope]} :- StatusTarget
-   [after through]                         :- ::dependencies.schema/id-page]
-  (t2/query {:select    [:status.entity_type :status.entity_id]
-             :from      [[(t2/table-name status-model) :status]]
-             :left-join [[entity-table :entity] (cond-> [:and
-                                                         [:= :entity.id :status.entity_id]
-                                                         [:> :entity.id after]
-                                                         [:<= :entity.id through]]
-                                                  scope (conj scope))]
-             :where     [:and
-                         [:= :status.entity_type entity-type]
-                         [:> :status.entity_id after]
-                         [:<= :status.entity_id through]
-                         [:= :entity.id nil]]}))
-
-(mu/defn- missing-statuses :- [:sequential ::dependencies.schema/status-entity]
-  "The entities of the rows of `target` with an id in `page`, within its scope and without a status in `status-model`,
-  in one read bounded by `page` on both sides."
-  [status-model                            :- StatusModel
-   {:keys [entity-type entity-table scope]} :- StatusTarget
-   [after through]                         :- ::dependencies.schema/id-page]
-  (mapv (fn [{:keys [entity_id]}] {:entity_type entity-type :entity_id entity_id})
-        (t2/query {:select    [[:entity.id :entity_id]]
-                   :from      [[entity-table :entity]]
-                   :left-join [[(t2/table-name status-model) :status] [:and
-                                                                       [:= :status.entity_type entity-type]
-                                                                       [:= :status.entity_id :entity.id]
-                                                                       [:> :status.entity_id after]
-                                                                       [:<= :status.entity_id through]]]
-                   :where     (cond-> [:and [:> :entity.id after] [:<= :entity.id through] [:= :status.id nil]]
-                                scope (conj scope))})))
-
-(defn- entities-clause
-  "Whether the `type-column` and `id-column` of a row hold the `:entity_type` and `:entity_id` of one of `entities`, as
-  Honey SQL."
-  [type-column id-column entities]
-  (into [:or] (for [[entity-type ids] (u/group-by :entity_type :entity_id conj [] entities)]
-                [:and [:= type-column entity-type] [:in id-column ids]])))
-
-(mu/defn delete-statuses! :- ms/IntGreaterThanOrEqualToZero
-  "Delete the statuses in `status-model` of `entities`, with one statement for each `mdb/delete-partition-size` of
-  them, returning the number deleted."
-  [status-model :- StatusModel
-   entities     :- [:sequential ::dependencies.schema/status-entity]]
-  (mdb/sum-batched mdb/delete-partition-size
-                   #(t2/delete! status-model {:where (entities-clause :entity_type :entity_id %)})
-                   entities))
-
-(mu/defn insert-statuses! :- :nil
-  "Insert a status in `status-model` counting one write, with the constant columns of `row`, for each of `entities`,
-  or count one more write, with fresh attempts, in the one it has, with one statement for each
-  `mdb/create-partition-size` of them."
-  [status-model :- StatusModel
-   row          :- :map
-   entities     :- [:sequential ::dependencies.schema/status-entity]]
-  (doseq [batch (partition-all mdb/create-partition-size entities)]
-    (t2/query (upsert-stale-query (mdb/db-type) status-model row batch)))
-  nil)
-
 (mu/defn- pending-statuses :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `limit` statuses in `status-model` that the job has not given up on and that meet one of `classes` and each of
-  `narrowing`, Honey SQL conditions over the table aliased `:status`, those meeting an earlier class first, in one
-  read."
-  [status-model :- StatusModel
-   classes      :- [:sequential ::funnysql.schema/expr]
-   narrowing    :- [:sequential ::funnysql.schema/expr]
-   limit        :- ms/PositiveInt]
-  (let [status-table (t2/table-name status-model)
-        pending      (into []
-                           (map-indexed
-                            (fn [i class]
-                              ^:allow-subquery
-                              {:select [:pending_order :entity_type :entity_id :stale]
-                               :from   [[^:allow-subquery
-                                         {:select [[[:inline i] :pending_order]
-                                                   :status.entity_type
-                                                   :status.entity_id
-                                                   :status.stale]
-                                          :from   [[status-table :status]]
-                                          :where  (into [:and [:= :status.terminal false] class] narrowing)
-                                          :limit  limit}
-                                         (keyword (str "class_" i))]]}))
-                           classes)]
-    (t2/select [status-model :pending.entity_type :pending.entity_id :pending.stale]
-               {:from     [[(with-meta {:union-all pending} {:allow-subquery true}) :pending]]
-                :order-by [:pending_order]
-                :limit    limit})))
+  "Up to `batch-size` entities of `entity-type` without a status in `status-model`, or whose status the job has not
+  given up on and that counts a write or records a version of the job's logic below `current-version`, those last,
+  with their `stale` counts, nil without a status; `user-mbql-only?` narrows cards to MBQL ones that Metabase did not create itself, and `dependency-version`
+  to the entities whose dependencies are current. `reported-only?` narrows them to the ones that are neither archived
+  nor internal content, `depended-on-only?` to the ones that an entity the analysis checks depends on, directly
+  or through what it expands inline, and `synced-only?` to the ones remote sync syncs."
+  [entity-type     :- ::deps.dependency-types/dependency-types
+   status-model    :- StatusModel
+   batch-size      :- ms/PositiveInt
+   current-version :- ms/PositiveInt
+   {:keys [user-mbql-only? dependency-version reported-only? depended-on-only? synced-only?]}
+   :- ::pending-statuses-opts]
+  (let [table-name (t2/table-name (dependencies/entity-model entity-type))
+        id-field   (u/qualified-key table-name :id)
+        outdated   [:< :status.analysis_version current-version]]
+    (mapv #(select-keys % [:entity_id :stale])
+          (t2/query
+           {:select    [[id-field :entity_id] [:status.stale :stale]]
+            :from      [table-name]
+            :left-join [[(t2/table-name status-model) :status] [:and
+                                                                [:= :status.entity_type (name entity-type)]
+                                                                [:= :status.entity_id id-field]]]
+            :where     (cond-> [:and [:or [:= :status.id nil]
+                                      [:and [:= :status.terminal false] [:or [:> :status.stale 0] outdated]]]]
+                         user-mbql-only?    (conj [:or [:= (u/qualified-key (t2/table-name :model/Card) :query_type) nil]
+                                                   [:not= (u/qualified-key (t2/table-name :model/Card) :query_type) "native"]]
+                                                  (mi/non-internal-filter-clause :model/Card (t2/table-name :model/Card)))
+                         dependency-version (conj (current-dependencies-clause
+                                                   entity-type id-field dependency-version))
+                         reported-only?     (conj (reported-clause entity-type table-name))
+                         depended-on-only?  (conj (depended-on-clause entity-type id-field))
+                         synced-only?       (conj (synced-clause entity-type table-name)))
+            :order-by  [[[:case outdated [:inline 1] :else [:inline 0]]]]
+            :limit     batch-size}))))
 
-(defn- status-classes
-  "The statuses a job processes, in the order it takes them, as Honey SQL over the table aliased `:status`: those that
-  count a write and record a version of its logic of at least `current-version`, those that count a write and record
-  an older one, and those that count none and record an older one."
-  [current-version]
-  [[:and [:> :status.stale 0] [:>= :status.analysis_version current-version]]
-   [:and [:> :status.stale 0] [:< :status.analysis_version current-version]]
-   [:and [:= :status.stale 0] [:< :status.analysis_version current-version]]])
+(mu/defn- take-pending-statuses! :- [:sequential ::dependencies.schema/pending-status]
+  "The [[pending-statuses]] a job is to process, each with the `stale` count it clears afterwards, inserting a status
+  counting one write for each entity without one before the job reads it, so a write while it is processed counts."
+  [entity-type     :- ::deps.dependency-types/dependency-types
+   status-model    :- StatusModel
+   batch-size      :- ms/PositiveInt
+   current-version :- ms/PositiveInt
+   opts            :- ::pending-statuses-opts]
+  (let [statuses (pending-statuses entity-type status-model batch-size current-version opts)
+        missing  (sort (keep #(when-not (:stale %) (:entity_id %)) statuses))]
+    ;; an upsert, since another node's runner can insert the status between the read and here; counting its write
+    ;; again only makes a job process the entity once more
+    (doseq [batch (partition-all mdb/create-partition-size missing)]
+      (t2/query (upsert-stale-query (mdb/db-type) status-model (name entity-type) {:analysis_version 0} batch)))
+    (mapv #(update % :stale (fnil identity 1)) statuses)))
+
+(mu/defn- deleted-entity-ids-with-status :- [:sequential ms/PositiveInt]
+  "Up to `batch-size` IDs of deleted entities of `entity-type` that still have a status in `status-model`."
+  [status-model :- StatusModel
+   entity-type  :- ::deps.dependency-types/dependency-types
+   batch-size   :- ms/PositiveInt]
+  (let [table-name (t2/table-name (dependencies/entity-model entity-type))]
+    (mapv :entity_id (t2/query {:select [:status.entity_id]
+                                :from   [[(t2/table-name status-model) :status]]
+                                :where  [:and
+                                         [:= :status.entity_type (name entity-type)]
+                                         [:not [:exists ^:allow-subquery {:select [1]
+                                                                          :from   [[table-name :entity]]
+                                                                          :where  [:= :entity.id :status.entity_id]}]]]
+                                :limit  batch-size}))))
 
 ;;; ---------------------------------------------- Dependency job ----------------------------------------------
 
-(mu/defn delete-dependencies-for-entities! :- ms/IntGreaterThanOrEqualToZero
-  "Delete the Dependencies from `entities`, with one statement for each `mdb/delete-partition-size` of them, returning
-  the number deleted."
-  [entities :- [:sequential ::dependencies.schema/status-entity]]
-  (mdb/sum-batched mdb/delete-partition-size
-                   #(t2/delete! :model/Dependency {:where (entities-clause :from_entity_type :from_entity_id %)})
-                   entities))
-
-(mu/defn dependency-status-pages :- [:sequential ::dependencies.schema/id-page]
-  "The ranges of ids that cover the entities of `entity-type` and their DependencyStatuses."
-  [entity-type :- ::deps.dependency-types/dependency-types]
-  (target-pages :model/DependencyStatus (type-target entity-type nil)))
-
-(mu/defn removed-dependency-statuses :- [:sequential ::dependencies.schema/status-entity]
-  "The entities of the DependencyStatuses of the deleted entities of `entity-type` with an id in `page`."
+(mu/defn dependency-deleted-entity-ids :- [:sequential ms/PositiveInt]
+  "Up to `batch-size` IDs of deleted entities of `entity-type` that still have a DependencyStatus."
   [entity-type :- ::deps.dependency-types/dependency-types
-   page        :- ::dependencies.schema/id-page]
-  (removed-statuses :model/DependencyStatus (type-target entity-type nil) page))
+   batch-size  :- ms/PositiveInt]
+  (deleted-entity-ids-with-status :model/DependencyStatus entity-type batch-size))
 
-(mu/defn missing-dependency-statuses :- [:sequential ::dependencies.schema/status-entity]
-  "The entities of `entity-type` with an id in `page` without a DependencyStatus."
-  [entity-type :- ::deps.dependency-types/dependency-types
-   page        :- ::dependencies.schema/id-page]
-  (missing-statuses :model/DependencyStatus (type-target entity-type nil) page))
+(mu/defn delete-dependency-statuses!
+  "Delete the DependencyStatuses of the entities `entity-type` `entity-ids`, returning the number deleted."
+  [entity-type :- ::dependencies.schema/entity-type
+   entity-ids  :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/DependencyStatus :entity_type entity-type :entity_id [:in %]) entity-ids))
 
 (mu/defn record-dependency-failure! :- :boolean
   "Record that the dependency job failed to compute the dependencies of the entity `entity-type` `entity-id`, giving up on it until a write changes it once it failed
@@ -929,69 +818,48 @@
   (t2/select [:model/DependencyStatus :entity_type :entity_id] :terminal true))
 
 (mu/defn clear-dependency-statuses!
-  "Record that the dependency job computed the dependencies of the entities of `entity-type` whose ids are the keys
-  of `id->stale` with the analysis of `current-version`, clearing each count of `stale` writes unless a write raised it,
+  "Record that the dependency job computed the dependencies of the entities `entity-type` whose ids are the keys of
+  `id->stale` with the analysis of `current-version`, clearing each count of `stale` writes unless a write raised it,
   with one update for each distinct count and partition of ids."
   [entity-type     :- ::dependencies.schema/entity-type
    id->stale       :- [:map-of ms/PositiveInt ms/IntGreaterThanOrEqualToZero]
    current-version :- ms/PositiveInt]
-  (clear-statuses! :model/DependencyStatus entity-type id->stale current-version))
+  (doseq [[stale ids] (u/group-by val key conj [] id->stale)
+          batch       (partition-all mdb/update-partition-size ids)]
+    (t2/update! :model/DependencyStatus :entity_type entity-type :entity_id [:in (vec batch)] :stale stale
+                {:stale 0 :fail_count 0 :analysis_version current-version})))
 
-(mu/defn pending-dependency-statuses :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `limit` DependencyStatuses that the job has not given up on and that count a write or record a version of
-  the dependency logic below `current-version`, narrowed by `opts`, outdated ones last. Only `:reported-only?` and
-  `:synced-only?` keep them to the entities of `entity-types`."
-  [entity-types    :- [:sequential ::deps.dependency-types/dependency-types]
-   limit           :- ms/PositiveInt
+(mu/defn dependency-pending? :- :boolean
+  "Whether an entity of the type `entity-type` has no DependencyStatus, or one that counts a write or records a version
+  of the dependency logic below `current-version`."
+  [entity-type     :- ::deps.dependency-types/dependency-types
+   current-version :- ms/PositiveInt]
+  (boolean (seq (pending-statuses entity-type :model/DependencyStatus 1 current-version {}))))
+
+(mu/defn take-pending-dependency-statuses! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` entities of the type `entity-type` without a DependencyStatus, or whose status counts a write or
+  records a version of the dependency logic below `current-version`, outdated ones last, with the `stale` count the job
+  clears afterwards."
+  [entity-type     :- ::deps.dependency-types/dependency-types
+   batch-size      :- ms/PositiveInt
    current-version :- ms/PositiveInt
    opts            :- ::dependencies.schema/job-opts]
-  (pending-statuses :model/DependencyStatus (status-classes current-version) (narrowing-clauses entity-types opts)
-                    limit))
+  (take-pending-statuses! entity-type :model/DependencyStatus batch-size current-version opts))
 
 ;;; ------------------------------------------- Result metadata job -------------------------------------------
 
-(defn- result-metadata-target
-  "The [[StatusTarget]] of the result metadata job: the MBQL cards Metabase did not create itself."
-  []
-  (type-target :card (user-mbql-clause :entity)))
-
-(mu/defn result-metadata-status-pages :- [:sequential ::dependencies.schema/id-page]
-  "The ranges of ids that cover the Cards and their ResultMetadataStatuses."
-  []
-  (target-pages :model/ResultMetadataStatus (result-metadata-target)))
-
-(mu/defn removed-result-metadata-statuses :- [:sequential ::dependencies.schema/status-entity]
-  "The entities of the ResultMetadataStatuses of the Cards with an id in `page` that are deleted, native or created by
-  Metabase itself."
-  [page :- ::dependencies.schema/id-page]
-  (removed-statuses :model/ResultMetadataStatus (result-metadata-target) page))
-
-(mu/defn missing-result-metadata-statuses :- [:sequential ::dependencies.schema/status-entity]
-  "The entities of the MBQL cards with an id in `page` that Metabase did not create itself and that have no
-  ResultMetadataStatus."
-  [page :- ::dependencies.schema/id-page]
-  (missing-statuses :model/ResultMetadataStatus (result-metadata-target) page))
-
-(mu/defn result-metadata-card-ids :- [:set ::lib.schema.id/card]
-  "The ids among `card-ids` of the Cards whose result metadata the job re-derives, the MBQL cards Metabase did not
-  create itself."
-  [card-ids :- [:sequential ::lib.schema.id/card]]
-  (into #{} (mdb/select-batched #(t2/select-fn-vec :id [:model/Card :entity.id]
-                                                   {:from  [[(t2/table-name :model/Card) :entity]]
-                                                    :where [:and [:in :entity.id %] (user-mbql-clause :entity)]})
-                                card-ids)))
-
-(mu/defn pending-result-metadata-statuses :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `limit` ResultMetadataStatuses that the job has not given up on and that count a write or record a version
-  of the logic below `current-version`, of cards whose dependencies the dependency logic of `dependency-version`
-  computed, narrowed by `opts`, outdated ones last."
-  [limit              :- ms/PositiveInt
+(mu/defn take-pending-result-metadata-statuses! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` MBQL cards Metabase did not create itself without a ResultMetadataStatus, or whose status counts a
+  write or records a version of the logic below `current-version`, and whose dependencies the dependency logic of
+  `dependency-version` computed, outdated ones last, with the `stale` count the job clears afterwards."
+  [batch-size         :- ms/PositiveInt
    current-version    :- ms/PositiveInt
    dependency-version :- ms/PositiveInt
    opts               :- ::dependencies.schema/job-opts]
-  (pending-statuses :model/ResultMetadataStatus (status-classes current-version)
-                    (narrowing-clauses [:card] (assoc opts :dependency-version dependency-version))
-                    limit))
+  (take-pending-statuses! :card :model/ResultMetadataStatus batch-size current-version
+                          (assoc opts
+                                 :user-mbql-only?    true
+                                 :dependency-version dependency-version)))
 
 (mu/defn record-result-metadata-failure! :- :boolean
   "Record that the result metadata job failed to re-derive the Card with `card-id`, giving up on it until a write
@@ -1006,7 +874,20 @@
   count and partition of ids."
   [id->stale       :- [:map-of ::lib.schema.id/card ms/IntGreaterThanOrEqualToZero]
    current-version :- ms/PositiveInt]
-  (clear-statuses! :model/ResultMetadataStatus :card id->stale current-version))
+  (doseq [[stale ids] (u/group-by val key conj [] id->stale)
+          batch       (partition-all mdb/update-partition-size ids)]
+    (t2/update! :model/ResultMetadataStatus :entity_type :card :entity_id [:in (vec batch)] :stale stale
+                {:stale 0 :fail_count 0 :analysis_version current-version})))
+
+(mu/defn result-metadata-deleted-card-ids :- [:sequential ::lib.schema.id/card]
+  "Up to `batch-size` IDs of deleted Cards that still have a ResultMetadataStatus."
+  [batch-size :- ms/PositiveInt]
+  (deleted-entity-ids-with-status :model/ResultMetadataStatus :card batch-size))
+
+(mu/defn delete-result-metadata-statuses!
+  "Delete the ResultMetadataStatuses of the Cards with `card-ids`, returning the number deleted."
+  [card-ids :- [:sequential ::lib.schema.id/card]]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/ResultMetadataStatus :entity_type :card :entity_id [:in %]) card-ids))
 
 (mu/defn remapped-table-ids :- [:set ::lib.schema.id/table]
   "The IDs of the Tables of the Fields remapped to one of the Fields with `field-ids` as their human-readable field."
@@ -1089,36 +970,17 @@
     (t2/query (upsert-findings-query (mdb/db-type) entity-type rows)))
   nil)
 
-(mu/defn analysis-finding-status-pages :- [:sequential ::dependencies.schema/id-page]
-  "The ranges of ids that cover the entities of `entity-type` and their AnalysisFindingStatuses."
-  [entity-type :- ::deps.dependency-types/dependency-types]
-  (target-pages :model/AnalysisFindingStatus (type-target entity-type nil)))
-
-(mu/defn removed-analysis-finding-statuses :- [:sequential ::dependencies.schema/status-entity]
-  "The entities of the AnalysisFindingStatuses of the deleted entities of `entity-type` with an id in `page`."
-  [entity-type :- ::deps.dependency-types/dependency-types
-   page        :- ::dependencies.schema/id-page]
-  (removed-statuses :model/AnalysisFindingStatus (type-target entity-type nil) page))
-
-(mu/defn missing-analysis-finding-statuses :- [:sequential ::dependencies.schema/status-entity]
-  "The entities of `entity-type` with an id in `page` without an AnalysisFindingStatus."
-  [entity-type :- ::deps.dependency-types/dependency-types
-   page        :- ::dependencies.schema/id-page]
-  (missing-statuses :model/AnalysisFindingStatus (type-target entity-type nil) page))
-
-(mu/defn pending-analysis-finding-statuses :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `limit` AnalysisFindingStatuses that the job has not given up on and that count a write or record an
-  analysis below `current-version`, of entities whose dependencies the dependency logic of `dependency-version`
-  computed, narrowed by `opts`, outdated ones last. Only `:reported-only?` and `:synced-only?` keep them to the
-  entities of `entity-types`."
-  [entity-types       :- [:sequential ::deps.dependency-types/dependency-types]
-   limit              :- ms/PositiveInt
+(mu/defn take-pending-analysis-finding-statuses! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` entities of the type `entity-type` without an AnalysisFindingStatus, or whose status counts a
+  write or records an analysis below `current-version`, and whose dependencies the analysis of `dependency-version`
+  computed, outdated ones last, with the `stale` count the job clears afterwards."
+  [entity-type        :- ::deps.dependency-types/dependency-types
+   batch-size         :- ms/PositiveInt
    current-version    :- ms/PositiveInt
    dependency-version :- ms/PositiveInt
    opts               :- ::dependencies.schema/job-opts]
-  (pending-statuses :model/AnalysisFindingStatus (status-classes current-version)
-                    (narrowing-clauses entity-types (assoc opts :dependency-version dependency-version))
-                    limit))
+  (take-pending-statuses! entity-type :model/AnalysisFindingStatus batch-size current-version
+                          (assoc opts :dependency-version dependency-version)))
 
 (mu/defn record-analysis-finding-failure! :- :boolean
   "Record that the analysis job failed to analyze the entity `entity-type` `entity-id`, giving up on it until a write changes it once it failed
@@ -1129,13 +991,28 @@
   (record-failure! :model/AnalysisFindingStatus entity-type entity-id max-failures))
 
 (mu/defn clear-analysis-finding-statuses!
-  "Record that the analysis job analyzed the entities of `entity-type` whose ids are the keys of `id->stale` with the
+  "Record that the analysis job analyzed the entities `entity-type` whose ids are the keys of `id->stale` with the
   analysis of `current-version`, clearing each count of `stale` writes unless a write raised it, with one update for
   each distinct count and partition of ids."
   [entity-type     :- ::dependencies.schema/entity-type
    id->stale       :- [:map-of ms/PositiveInt ms/IntGreaterThanOrEqualToZero]
    current-version :- ms/PositiveInt]
-  (clear-statuses! :model/AnalysisFindingStatus entity-type id->stale current-version))
+  (doseq [[stale ids] (u/group-by val key conj [] id->stale)
+          batch       (partition-all mdb/update-partition-size ids)]
+    (t2/update! :model/AnalysisFindingStatus :entity_type entity-type :entity_id [:in (vec batch)] :stale stale
+                {:stale 0 :fail_count 0 :analysis_version current-version})))
+
+(mu/defn analysis-finding-deleted-entity-ids :- [:sequential ms/PositiveInt]
+  "Up to `batch-size` IDs of deleted entities of `entity-type` that still have an AnalysisFindingStatus."
+  [entity-type :- ::deps.dependency-types/dependency-types
+   batch-size  :- ms/PositiveInt]
+  (deleted-entity-ids-with-status :model/AnalysisFindingStatus entity-type batch-size))
+
+(mu/defn delete-analysis-finding-statuses!
+  "Delete the AnalysisFindingStatuses of the entities `entity-type` `entity-ids`, returning the number deleted."
+  [entity-type :- ::dependencies.schema/entity-type
+   entity-ids  :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size #(t2/delete! :model/AnalysisFindingStatus :entity_type entity-type :entity_id [:in %]) entity-ids))
 
 (mu/defn failed-analysis-entities :- [:sequential [:map
                                                    [:id            ms/PositiveInt]
@@ -1149,24 +1026,24 @@
   [entity-type            :- (into [:enum] (keys reported-entity-columns))
    {:keys [synced-only?]} :- ::dependencies.schema/findings-opts]
   (let [model (dependencies/entity-model entity-type)]
-    (t2/select (cond-> [model :entity.id :entity.entity_id :entity.name [:ds.terminal :given_up]]
-                 (:collection? (reported-entity-columns entity-type)) (conj :entity.collection_id))
-               {:from      [[(t2/table-name model) :entity]]
-                :left-join [[(t2/table-name :model/AnalysisFinding) :af]
-                            [:and
-                             [:= :af.entity_id :entity.id]
-                             [:= :af.entity_type (name entity-type)]]
-                            [(t2/table-name :model/DependencyStatus) :ds]
-                            [:and
-                             [:= :ds.entity_id :entity.id]
-                             [:= :ds.entity_type (name entity-type)]]]
-                :where     (cond-> [:and
-                                    [:or
-                                     [:= :af.result false]
-                                     [:= :ds.terminal true]]
-                                    (reported-clause entity-type :entity)]
-                             synced-only? (conj (synced-clause entity-type :entity.id)))
-                :order-by  [[:entity.id :asc]]})))
+    (t2/query {:select    (cond-> [:entity.id :entity.entity_id :entity.name [:ds.terminal :given_up]]
+                            (:collection? (reported-entity-columns entity-type)) (conj :entity.collection_id))
+               :from      [[(t2/table-name model) :entity]]
+               :left-join [[(t2/table-name :model/AnalysisFinding) :af]
+                           [:and
+                            [:= :af.entity_id :entity.id]
+                            [:= :af.entity_type (name entity-type)]]
+                           [(t2/table-name :model/DependencyStatus) :ds]
+                           [:and
+                            [:= :ds.entity_id :entity.id]
+                            [:= :ds.entity_type (name entity-type)]]]
+               :where     (cond-> [:and
+                                   [:or
+                                    [:= :af.result false]
+                                    [:= :ds.terminal true]]
+                                   (reported-clause entity-type :entity)]
+                            synced-only? (conj (synced-clause entity-type :entity)))
+               :order-by  [[:entity.id :asc]]})))
 
 ;;; --------------------------------------------- Analysis finding errors ---------------------------------------------
 
@@ -1206,43 +1083,41 @@
 
 ;;; ------------------------------------------- Remote sync object job -------------------------------------------
 
-(mu/defn removed-remote-sync-objects :- [:sequential ::dependencies.schema/status-entity]
-  "The entities of the RemoteSyncObjects of the rows of `model` that are deleted or no longer synced, in one read of
-  those RemoteSyncObjects against the rows remote sync syncs."
-  [model :- :keyword]
-  (t2/query {:select    [:status.entity_type :status.entity_id]
-             :from      [[(t2/table-name :model/RemoteSyncObject) :status]]
-             :left-join [[(remote-sync/synced-ids-query model) :synced] [:= :synced.id :status.entity_id]]
-             :where     [:and [:= :status.entity_type (name model)] [:= :synced.id nil]]}))
+(mu/defn- upsert-remote-sync-objects-stale!
+  "Count one more write, with fresh attempts, in the RemoteSyncObjects of the rows of `model` with `entity-ids`,
+  inserting those missing, so a write the job's first export of a row misses still counts, with one statement for each
+  `mdb/create-partition-size` of them."
+  [model      :- :keyword
+   entity-ids :- [:set ms/PositiveInt]]
+  (doseq [batch (partition-all mdb/create-partition-size (sort entity-ids))]
+    (t2/query (upsert-stale-query (mdb/db-type) :model/RemoteSyncObject (name model) {} batch))))
 
-(mu/defn missing-remote-sync-objects :- [:sequential ::dependencies.schema/status-entity]
-  "The entities of the rows of `model` that remote sync syncs and that have no RemoteSyncObject, in one read of those
-  rows against their RemoteSyncObjects."
-  [model :- :keyword]
-  (mapv (fn [{:keys [id]}] {:entity_type (name model) :entity_id id})
-        (t2/query {:select    [:synced.id]
-                   :from      [[(remote-sync/synced-ids-query model) :synced]]
-                   :left-join [[(t2/table-name :model/RemoteSyncObject) :status] [:and
-                                                                                  [:= :status.entity_type (name model)]
-                                                                                  [:= :status.entity_id :synced.id]]]
-                   :where     [:= :status.id nil]})))
-
-(mu/defn pending-remote-sync-objects :- [:sequential ::dependencies.schema/pending-status]
-  "Up to `limit` RemoteSyncObjects that the job has not given up on and that count a write or were exported by
-  another version than `current-version` or never, those that count a write and were exported by `current-version`
-  first and those that count none last."
-  [current-version :- :string
-   limit           :- ms/PositiveInt]
-  (let [not-current [:or
-                     [:= :status.version nil]
-                     [:< :status.version current-version]
-                     [:> :status.version current-version]]]
-    (pending-statuses :model/RemoteSyncObject
-                      [[:and [:> :status.stale 0] [:= :status.version current-version]]
-                       [:and [:> :status.stale 0] not-current]
-                       [:and [:= :status.stale 0] not-current]]
-                      []
-                      limit)))
+(mu/defn take-pending-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
+  "The `{:entity_id :stale}` of up to `batch-size` synced rows of `model` that the job has not given up on and whose
+  RemoteSyncObject is missing, counts a write, or was exported by another version than `current-version`, those
+  exported by `current-version` first, after inserting each missing RemoteSyncObject with one write counted."
+  [model           :- :keyword
+   batch-size      :- ms/PositiveInt
+   current-version :- :string]
+  (let [pk       (u/qualified-key :entity (first (t2/primary-keys model)))
+        outdated [:or [:= :se.version nil] [:not= :se.version current-version]]
+        statuses (mapv #(select-keys % [:entity_id :stale])
+                       (t2/query
+                        {:select    [[pk :entity_id] [:se.stale :stale]]
+                         :from      [[(t2/table-name model) :entity]]
+                         :left-join [[(t2/table-name :model/RemoteSyncObject) :se] [:and
+                                                                                    [:= :se.entity_type (name model)]
+                                                                                    [:= :se.entity_id pk]]]
+                         :where     [:and
+                                     (remote-sync/synced-filter-clause model :entity nil)
+                                     [:or [:= :se.id nil]
+                                      [:and [:= :se.terminal false] [:or [:> :se.stale 0] outdated]]]]
+                         :order-by  [[[:case outdated [:inline 1] :else [:inline 0]]]]
+                         :limit     batch-size}))
+        missing  (into #{} (comp (remove :stale) (map :entity_id)) statuses)]
+    (when (seq missing)
+      (upsert-remote-sync-objects-stale! model missing))
+    (mapv #(update % :stale (fnil identity 1)) statuses)))
 
 (def ^:private remote-sync-object-store-partition-size
   "How many exported entities one update stores at most, few since one YAML can take megabytes."
@@ -1281,7 +1156,7 @@
   (doseq [[stale ids] (u/group-by #(id->stale (key %)) key conj [] id->update)
           batch       (remote-sync-object-store-batches ids id->update)
           :let        [column (fn [k] (into [:case] (mapcat (fn [id] [[:= :entity_id id] (get-in id->update [id k])])) batch))]]
-    (t2/update! :model/RemoteSyncObject :entity_type model :entity_id [:in (vec batch)] :stale stale
+    (t2/update! :model/RemoteSyncObject :entity_type (name model) :entity_id [:in (vec batch)] :stale stale
                 {:yaml              (column :yaml)
                  :resources         (column :resources)
                  :resource_blob_ids (column :resource_blob_ids)
@@ -1307,6 +1182,30 @@
    max-failures :- ms/PositiveInt]
   (record-failure! :model/RemoteSyncObject (name model) entity-id max-failures))
 
+(mu/defn unsynced-remote-sync-object-ids :- [:sequential ms/PositiveInt]
+  "Up to `batch-size` ids of rows of `model` that have a RemoteSyncObject but are deleted or no longer synced."
+  [model      :- :keyword
+   batch-size :- ms/PositiveInt]
+  (let [table (t2/table-name :model/RemoteSyncObject)
+        pk    (u/qualified-key :entity (first (t2/primary-keys model)))]
+    (vec (t2/select-fn-vec :entity_id [:model/RemoteSyncObject :entity_id]
+                           :entity_type (name model)
+                           {:where [:not [:exists ^:allow-subquery
+                                          {:select [1]
+                                           :from   [[(t2/table-name model) :entity]]
+                                           :where  [:and
+                                                    [:= pk (u/qualified-key table :entity_id)]
+                                                    (remote-sync/synced-filter-clause model :entity nil)]}]]
+                            :limit batch-size}))))
+
+(mu/defn delete-remote-sync-objects!
+  "Delete the RemoteSyncObjects of the rows of `model` with `entity-ids`, returning the number deleted."
+  [model      :- :keyword
+   entity-ids :- [:sequential ms/PositiveInt]]
+  (mdb/sum-batched mdb/delete-partition-size
+                   #(t2/delete! :model/RemoteSyncObject :entity_type (name model) :entity_id [:in %])
+                   entity-ids))
+
 (mu/defn remote-sync-object-referencing-ids :- [:sequential ms/PositiveInt]
   "The ids of the rows of `model` whose `column` holds one of `ids`."
   [model  :- :keyword
@@ -1315,28 +1214,31 @@
   (let [pk (first (t2/primary-keys model))]
     (mdb/select-batched #(t2/select-fn-vec pk [model pk] column [:in %]) ids)))
 
-(mu/defn synced-row-ids :- [:set ms/PositiveInt]
+(mu/defn- synced-remote-sync-object-ids :- [:set ms/PositiveInt]
   "Those of `ids` whose rows of `model` remote sync syncs."
   [model :- :keyword
    ids   :- [:set ms/PositiveInt]]
-  (into #{}
-        (map :id)
-        (mdb/select-batched #(t2/query {:select [:synced.id]
-                                        :from   [[(remote-sync/synced-ids-query model) :synced]]
-                                        :where  [:in :synced.id %]})
-                            ids)))
+  (let [pk (u/qualified-key :entity (first (t2/primary-keys model)))]
+    (into #{} (mdb/select-batched #(t2/select-fn-vec :id [model [pk :id]]
+                                                     {:from  [[(t2/table-name model) :entity]]
+                                                      :where [:and [:in pk %] (remote-sync/synced-filter-clause model :entity nil)]})
+                                  ids))))
 
-(mu/defn remote-sync-object-id-pages :- [:sequential ::dependencies.schema/id-page]
-  "The ranges of ids that cover the RemoteSyncObjects, in one read of the lowest and highest of them."
+(mu/defn mark-remote-sync-objects-stale!
+  "Count one more write in the RemoteSyncObjects of those of the rows `model->ids` that remote sync syncs, with fresh
+  attempts, inserting those missing."
+  [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]]
+  (doseq [[model ids] model->ids
+          :let        [synced (synced-remote-sync-object-ids model ids)]
+          :when       (seq synced)]
+    (upsert-remote-sync-objects-stale! model synced)))
+
+(mu/defn mark-all-remote-sync-objects-stale!
+  "Count one more write in every RemoteSyncObject of every worktree, with fresh attempts, since the rows whose names
+  exports refer to are shared by all worktrees."
   []
-  (let [{:keys [lo hi]} (first (t2/query {:select [[[:min :id] :lo] [[:max :id] :hi]]
-                                          :from   [(t2/table-name :model/RemoteSyncObject)]}))]
-    (pages lo hi)))
-
-(mu/defn mark-remote-sync-object-page-stale! :- :nil
-  "Count one more write, with fresh attempts, in the RemoteSyncObjects with an id in `page`."
-  [[after through] :- ::dependencies.schema/id-page]
-  (t2/update! :model/RemoteSyncObject :id [:between (inc after) through] (assoc fresh-attempts :stale one-more-write))
+  (mdb/with-all-worktrees-scope
+    (t2/update! :model/RemoteSyncObject :id [:> 0] (assoc fresh-attempts :stale one-more-write)))
   nil)
 
 (mu/defn synced-remote-sync-objects :- [:sequential :map]
@@ -1351,12 +1253,12 @@
                    (into (map #(u/qualified-key :entity %)) (distinct (cons pk columns)))
                    (conj [:se.blob_id :serialized_blob_id] [:se.resource_blob_ids :serialized_resource_blob_ids]))
                {:from      [[(t2/table-name model) :entity]]
-                :join      [[(remote-sync/synced-ids-query model) :synced] [:= :synced.id (u/qualified-key :entity pk)]]
                 :left-join [[(t2/table-name :model/RemoteSyncObject) :se] [:and
                                                                            [:= :se.entity_type (name model)]
                                                                            [:= :se.entity_id (u/qualified-key :entity pk)]
                                                                            [:= :se.stale 0]
                                                                            [:= :se.version current-version]]]
+                :where     (remote-sync/synced-filter-clause model :entity nil)
                 :order-by  [[(u/qualified-key :entity pk) :asc]]})))
 
 (mu/defn remote-sync-object-contents :- [:sequential [:map {:closed true}
@@ -1368,6 +1270,13 @@
   "The YAML and resources of the RemoteSyncObjects of the rows of `model` with `ids`, with the blob ids they have."
   [model :- :keyword
    ids   :- [:sequential ms/PositiveInt]]
-  (mdb/select-batched #(t2/select [:model/RemoteSyncObject :entity_id :yaml :resources :resource_blob_ids :blob_id]
-                                  :entity_type model :entity_id [:in %])
+  (mdb/select-batched #(t2/query {:select [:entity_id :yaml :resources :resource_blob_ids :blob_id]
+                                  :from   [(t2/table-name :model/RemoteSyncObject)]
+                                  :where  [:and [:= :entity_type (name model)] [:in :entity_id %]]})
                       ids))
+
+(mu/defn delete-unexported-remote-sync-objects!
+  "Delete the RemoteSyncObjects of the rows of the models that are not among `models`."
+  [models :- [:sequential :keyword]]
+  (t2/delete! :model/RemoteSyncObject :entity_type [:not-in (mapv name models)])
+  nil)

@@ -26,58 +26,24 @@
    [(t2/table-name :model/Table) :tbl]         [:= :tbl.id :ia.table_id]
    [(t2/table-name :model/Database) :db]       [:= :db.id [:coalesce :qa.database_id :card.database_id :tbl.db_id]]])
 
-(mu/defn synced-actions-filter-clause :- [:maybe [:fn vector?]]
-  "The condition over the Action table aliased `alias` that every action remote sync syncs meets: the action is not
-  archived. Nil with `:built-in?`."
-  [alias               :- :keyword
-   {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
-  (when-not built-in?
-    [:= (u/qualified-key alias :archived) false]))
+(mu/defn synced-action-details-clause :- [:fn vector?]
+  "The clause over an action details table aliased `alias` selecting the details of the synced actions."
+  [alias :- :keyword
+   opts  :- ::remote-sync.schema/synced-filter-opts]
+  (remote-sync/synced-fk-clause alias :action_id :model/Action opts))
 
-(mu/defn synced-action-ids-query :- [:fn map?]
-  "The HoneySQL query of the ids of the actions remote sync syncs, the unarchived ones in a Collection it syncs, or in
-  none and of no model."
-  []
-  ^:allow-subquery
-  {:select    [[:action.id :id]]
-   :from      [[(t2/table-name :model/Action) :action]]
-   :left-join [[(t2/table-name :model/Collection) :collection] [:= :collection.id :action.collection_id]]
-   :where     [:and
-               (synced-actions-filter-clause :action nil)
-               [:or
-                (remote-sync/synced-filter-clause :model/Collection :collection
-                                                  {:namespaces [nil :data-actions :data-apps]})
-                [:and [:= :action.collection_id nil] [:= :action.model_id nil]]]]})
-
-(mu/defn synced-query-action-ids-query :- [:fn map?]
-  "The HoneySQL query of the action ids, as `:id`, of the query details of the actions remote sync syncs."
-  []
-  ^:allow-subquery
-  {:select    [[:query_action.action_id :id]]
-   :from      [[(t2/table-name :model/QueryAction) :query_action]]
-   :left-join [[(t2/table-name :model/Action) :action]         [:= :action.id :query_action.action_id]
-               [(t2/table-name :model/Collection) :collection] [:= :collection.id :action.collection_id]]
-   :where     [:and
-               (synced-actions-filter-clause :action nil)
-               [:or
-                (remote-sync/synced-filter-clause :model/Collection :collection
-                                                  {:namespaces [nil :data-actions :data-apps]})
-                [:and [:= :action.collection_id nil] [:= :action.model_id nil]]]]})
-
-(mu/defn synced-implicit-action-ids-query :- [:fn map?]
-  "The HoneySQL query of the action ids, as `:id`, of the implicit details of the actions remote sync syncs."
-  []
-  ^:allow-subquery
-  {:select    [[:implicit_action.action_id :id]]
-   :from      [[(t2/table-name :model/ImplicitAction) :implicit_action]]
-   :left-join [[(t2/table-name :model/Action) :action]         [:= :action.id :implicit_action.action_id]
-               [(t2/table-name :model/Collection) :collection] [:= :collection.id :action.collection_id]]
-   :where     [:and
-               (synced-actions-filter-clause :action nil)
-               [:or
-                (remote-sync/synced-filter-clause :model/Collection :collection
-                                                  {:namespaces [nil :data-actions :data-apps]})
-                [:and [:= :action.collection_id nil] [:= :action.model_id nil]]]]})
+(mu/defn synced-actions-clause :- [:fn vector?]
+  "The clause over the Action table aliased `alias` selecting the actions remote sync syncs."
+  [alias :- :keyword
+   opts  :- ::remote-sync.schema/synced-filter-opts]
+  [:and
+   (when-not (:include-archived? opts)
+     [:= (u/qualified-key alias :archived) false])
+   [:or
+    (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)
+    [:and
+     [:= (u/qualified-key alias :collection_id) nil]
+     [:= (u/qualified-key alias :model_id) nil]]]])
 
 (mu/defn database-for-action
   "The Database the Action with `action-id` runs against: its query's, or its model's or table's for an implicit action,

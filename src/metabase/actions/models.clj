@@ -1109,8 +1109,7 @@
 (defmethod remote-sync/spec :model/Action
   [_model]
   {:synced-items         actions.db/synced-action-items
-   :synced-ids-query     actions.db/synced-action-ids-query
-   :synced-filter-clause actions.db/synced-actions-filter-clause})
+   :synced-filter-clause actions.db/synced-actions-clause})
 
 (defmethod search/spec :model/Action
   [_model]
@@ -1167,7 +1166,7 @@
 
 (defmethod remote-sync/spec :model/QueryAction
   [_model]
-  {:synced-ids-query actions.db/synced-query-action-ids-query})
+  {:synced-filter-clause actions.db/synced-action-details-clause})
 
 (defmethod app-db-copy/spec :model/ImplicitAction [_model]
   {:skip?    false
@@ -1186,4 +1185,4 @@
 
 (defmethod remote-sync/spec :model/ImplicitAction
   [_model]
-  {:synced-ids-query actions.db/synced-implicit-action-ids-query})
+  {:synced-filter-clause actions.db/synced-action-details-clause})

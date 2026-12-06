@@ -5,7 +5,6 @@
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
    [metabase.app-db.copy-spec :as app-db-copy]
-   [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
@@ -20,14 +19,6 @@
 (derive :model/RemoteSyncObject :metabase/model)
 (derive :model/RemoteSyncObject :hook/worktree-id)
 
-(def ^:private transform-model-name
-  "Transform for the name of a model, `Card` for `:model/Card`."
-  {:in  name
-   :out #(keyword "model" %)})
-
-(t2/deftransforms :model/RemoteSyncObject
-  {:entity_type transform-model-name})
-
 (def current-version
   "The version of the export that a RemoteSyncObject must have been exported by to be current: the running Metabase
   version, and outside production also the time this namespace loaded, since there the export code changes without it."
@@ -35,6 +26,13 @@
     (not config/is-prod?) (str " " (u/now-epoch-ms))))
 
 ;;; ---------------------------------------------------- Writes ------------------------------------------------------
+
+(mu/defn take-pending-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
+  "Up to `batch-size` rows of `model` that remote sync syncs whose RemoteSyncObject is missing, counts a write or was
+  exported by another version, outdated ones last, with the `stale` count the job clears afterwards."
+  [model      :- :keyword
+   batch-size :- ms/PositiveInt]
+  (dependencies.db/take-pending-remote-sync-objects! model batch-size current-version))
 
 (mu/defn store-remote-sync-objects!
   "Store what the job exported of the rows of `model`, `id->columns`, clearing the `stale` count `id->stale` gives each
@@ -52,40 +50,27 @@
    max-failures :- ms/PositiveInt]
   (dependencies.db/record-remote-sync-object-failure! model id max-failures))
 
-(mu/defn delete-remote-sync-objects! :- :nil
-  "Delete the RemoteSyncObjects of `entities`."
-  [entities :- [:sequential ::dependencies.schema/status-entity]]
-  (dependencies.db/delete-statuses! :model/RemoteSyncObject entities)
+(mu/defn delete-remote-sync-objects!
+  "Delete the RemoteSyncObjects of the rows of `model` with `ids`."
+  [model :- :keyword
+   ids   :- [:sequential ms/PositiveInt]]
+  (dependencies.db/delete-remote-sync-objects! model ids)
   nil)
 
-(mu/defn sync-remote-sync-objects! :- :nil
-  "Delete the RemoteSyncObjects of the rows of `models` that are deleted or no longer synced, and insert one counting a
-  write for each row of those models that remote sync syncs and that has none, a model at a time."
+(mu/defn delete-unexported-remote-sync-objects!
+  "Delete the RemoteSyncObjects of the rows of the models that are not among `models`."
   [models :- [:sequential :keyword]]
-  (doseq [model models]
-    (delete-remote-sync-objects! (dependencies.db/removed-remote-sync-objects model))
-    (dependencies.db/insert-statuses! :model/RemoteSyncObject {} (dependencies.db/missing-remote-sync-objects model)))
-  nil)
+  (dependencies.db/delete-unexported-remote-sync-objects! models))
 
-(mu/defn mark-remote-sync-objects-stale! :- :nil
-  "Count one more write, with fresh attempts, in the RemoteSyncObjects of those of the rows `model->ids` that remote
-  sync syncs, inserting those missing, so the job exports them again, and delete those of the other rows, which are
-  deleted or no longer synced."
+(mu/defn mark-remote-sync-objects-stale!
+  "Mark the RemoteSyncObjects of the rows `model->ids` stale, so the job exports them again."
   [model->ids :- [:map-of :keyword [:set ms/PositiveInt]]]
-  (doseq [[model ids] model->ids
-          :let        [synced   (dependencies.db/synced-row-ids model ids)
-                       entities (fn [ids] (mapv (fn [id] {:entity_type (name model) :entity_id id}) (sort ids)))]]
-    (dependencies.db/insert-statuses! :model/RemoteSyncObject {} (entities synced))
-    (delete-remote-sync-objects! (entities (remove synced ids))))
-  nil)
+  (dependencies.db/mark-remote-sync-objects-stale! model->ids))
 
-(mu/defn mark-all-remote-sync-objects-stale! :- :nil
-  "Count one more write, with fresh attempts, in every RemoteSyncObject of every worktree, a page of ids per
-  statement, so the job exports every row again."
+(mu/defn mark-all-remote-sync-objects-stale!
+  "Mark every RemoteSyncObject stale, so the job exports every row again."
   []
-  (mdb/with-all-worktrees-scope
-    (run! dependencies.db/mark-remote-sync-object-page-stale! (dependencies.db/remote-sync-object-id-pages)))
-  nil)
+  (dependencies.db/mark-all-remote-sync-objects-stale!))
 
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 

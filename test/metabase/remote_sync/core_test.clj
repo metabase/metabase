@@ -14,9 +14,8 @@
 (defn- synced?
   "Whether the row of `model` with `pk` is synced."
   [model pk]
-  (some? (t2/query-one {:select [:synced.id]
-                        :from   [[(remote-sync/synced-ids-query model) :synced]]
-                        :where  [:= :synced.id pk]})))
+  (let [pk-column (first (t2/primary-keys model))]
+    (t2/exists? model {:where [:and [:= pk-column pk] [:in pk-column (remote-sync/synced-ids-clause model nil)]]})))
 
 (defn- table-segment-definition
   "A full query on `table-id` with an always-true filter."
@@ -37,13 +36,6 @@
     (is (every? (set (remote-sync/synced-models))
                 [:model/Card :model/Collection :model/Dashboard :model/DashboardCard :model/Document
                  :model/NativeQuerySnippet :model/Timeline :model/Transform]))))
-
-(deftest synced-ids-query-test
-  (doseq [model (remote-sync/synced-models)]
-    (testing (str model " gives the query of the ids of the rows it syncs, which runs on the app DB")
-      (is (sequential? (t2/query {:select [:synced.id]
-                                  :from   [[(remote-sync/synced-ids-query model) :synced]]
-                                  :limit  1}))))))
 
 (deftest collection-content-test
   (mt/with-temp [:model/Collection    synced   {:name "Synced" :is_remote_synced true :location "/"}

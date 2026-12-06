@@ -29,8 +29,7 @@
                                                                                       (mt/id :venues :name)
                                                                                       (mt/id :venues :price)])))))
         (testing "a delete count summed over partitions"
-          (is (= 3 (mt/with-partition-size 2 (dependencies.db/delete-dependencies!
-                                              (mapv :id (dependencies.db/dependencies-from-entities :card card-ids))))))
+          (is (= 3 (mt/with-partition-size 2 (dependencies.db/delete-dependencies-for-entities! :card card-ids))))
           (is (= [] (dependencies.db/dependencies-from-entities :card card-ids))))))))
 
 (deftest ^:synchronized card-states-lock-in-id-order-test

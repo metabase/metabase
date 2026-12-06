@@ -299,5 +299,6 @@
 
 (defmethod remote-sync/spec :model/TestSuite
   [_model]
-  {:synced-items     data-testing.db/synced-test-suite-items
-   :synced-ids-query data-testing.db/synced-test-suite-ids-query})
+  ;; No filter clause: every suite syncs, whatever its members, and a run reports a member the instance lacks as
+  ;; missing.
+  {:synced-items data-testing.db/synced-test-suite-items})

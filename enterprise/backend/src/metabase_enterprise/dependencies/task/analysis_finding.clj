@@ -1,5 +1,5 @@
 (ns metabase-enterprise.dependencies.task.analysis-finding
-  "The job that runs the analysis of the entities whose AnalysisFindingStatus is stale or outdated."
+  "The job that runs the analysis of the entities whose AnalysisFindingStatus is stale, missing or outdated."
   (:require
    [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
    [metabase-enterprise.dependencies.schema :as dependencies.schema]
@@ -12,14 +12,6 @@
    [metabase.util.malli.schema :as ms]))
 
 (set! *warn-on-reflection* true)
-
-(mu/defn- sync-statuses! :- :nil
-  "Delete the AnalysisFindingStatuses of the deleted entities of the types the job analyzes, and insert one for each
-  entity of those types that has none."
-  []
-  (when (premium-features/has-feature? :dependencies)
-    (deps.analysis-finding/sync-statuses!))
-  nil)
 
 (mu/defn- run-batch! :- [:maybe ms/PositiveInt]
   "Analyze a batch of entities whose findings are outdated, returning when to run again: a second from now when it took
@@ -51,13 +43,12 @@
    :batch-size       deps.settings/dependency-entity-check-batch-size
    :delay-minutes    deps.settings/dependency-entity-check-delay-minutes
    :variance-minutes deps.settings/dependency-entity-check-variance-minutes
-   :sync!            #'sync-statuses!
    :run-batch!       #'run-batch!})
 
-(mu/defn in-place-job :- ::task.util/in-place-job
-  "The UpdateAnalysisFindings job with `opts`, to run in place rather than on its schedule."
+(mu/defn run-batch-in-place! :- ::task.util/batch-outcome
+  "Run a batch of the UpdateAnalysisFindings job now rather than on its schedule."
   [opts :- ::dependencies.schema/job-opts]
-  (task.util/in-place-job job opts))
+  (task.util/run-batch-in-place! job opts))
 
 (mu/defn enabled? :- :boolean
   "Whether the UpdateAnalysisFindings job runs."

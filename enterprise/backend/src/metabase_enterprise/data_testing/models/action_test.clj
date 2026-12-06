@@ -221,8 +221,8 @@
 
 (defmethod remote-sync/spec :model/ActionTest
   [_model]
-  {:synced-items     data-testing.db/synced-action-test-items
-   :synced-ids-query data-testing.db/synced-action-test-ids-query})
+  {:synced-items         data-testing.db/synced-action-test-items
+   :synced-filter-clause data-testing.db/synced-action-tests-clause})
 
 (defmethod revisions/spec :model/ActionTest [_model]
   {:track         revision-columns

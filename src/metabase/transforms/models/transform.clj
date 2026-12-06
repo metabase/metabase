@@ -790,8 +790,7 @@
 
 (defmethod remote-sync/spec :model/Transform
   [_model]
-  {:synced-items     transforms.db/synced-transform-items
-   :synced-ids-query transforms.db/synced-transform-ids-query})
+  {:synced-items transforms.db/synced-transform-items})
 
 (defmethod revisions/spec :model/Transform [_model]
   {:track     revision-columns

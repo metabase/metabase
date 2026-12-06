@@ -14,21 +14,13 @@
    [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
-(mu/defn synced-snippets-filter-clause :- [:maybe [:fn vector?]]
-  "The condition over the NativeQuerySnippet table aliased `alias` that every snippet remote sync syncs meets: the
-  snippet is not archived. Nil with `:built-in?`."
-  [alias               :- :keyword
-   {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
-  (when-not built-in?
+(mu/defn synced-snippets-clause :- [:fn vector?]
+  "The clause over the NativeQuerySnippet table aliased `alias` selecting the snippets remote sync syncs."
+  [alias :- :keyword
+   opts  :- ::remote-sync.schema/synced-filter-opts]
+  (if (:include-archived? opts)
+    [:= 1 1]
     [:= (u/qualified-key alias :archived) false]))
-
-(mu/defn synced-snippet-ids-query :- [:fn map?]
-  "The HoneySQL query of the ids of the snippets remote sync syncs, the unarchived ones."
-  []
-  ^:allow-subquery
-  {:select [[:snippet.id :id]]
-   :from   [[(t2/table-name :model/NativeQuerySnippet) :snippet]]
-   :where  (synced-snippets-filter-clause :snippet nil)})
 
 (mu/defn snippets-by-archived
   "The NativeQuerySnippets whose archived flag is `archived`, in case-insensitive name order."

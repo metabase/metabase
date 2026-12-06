@@ -122,7 +122,7 @@
                                                               :type                 :category
                                                               :values_source_type   :card
                                                               :values_source_config {:card_id (:id source)}}]}]
-      (task.util/drain! [(task.dependency/in-place-job {})])
+      (task.util/drain! [#(task.dependency/run-batch-in-place! {})])
       (is (str/includes? (stored-yaml! :model/Dashboard (:id dashboard)) (:entity_id source)))
       (card/delete-cards! [(:id source)])
       (is (not (str/includes? (stored-yaml! :model/Dashboard (:id dashboard)) (:entity_id source)))))))
@@ -141,7 +141,7 @@
                                                   :dataset_query (lib/query mp (lib.metadata/table mp (:id table)))
                                                   :visualization_settings {}}]))]
         (try
-          (task.util/drain! [(task.dependency/in-place-job {})])
+          (task.util/drain! [#(task.dependency/run-batch-in-place! {})])
           (is (str/includes? (stored-yaml! :model/Card (:id question)) "orders"))
           (table/update-tables! [{:id (:id table) :name "archived_orders"}])
           (is (str/includes? (stored-yaml! :model/Card (:id question)) "archived_orders"))
@@ -151,7 +151,7 @@
 (deftest drain-stops-at-time-limit-test
   (with-redefs-fn {#'task.util/drain-millis 50}
     (fn []
-      (is (= :limited (task.util/drain! [{:sync! (constantly nil) :run-batch! (constantly :worked)}]))))))
+      (is (= :limited (task.util/drain! [(constantly :worked)]))))))
 
 (deftest refused-store-counts-failure-of-its-row-only-test
   (mt/with-premium-features #{:remote-sync}

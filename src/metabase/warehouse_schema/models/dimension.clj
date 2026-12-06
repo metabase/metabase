@@ -158,8 +158,8 @@
 
 (defmethod remote-sync/spec :model/Dimension
   [_model]
-  {:synced-items     warehouse-schema.db/synced-dimension-items
-   :synced-ids-query warehouse-schema.db/synced-dimension-ids-query})
+  {:synced-items         warehouse-schema.db/synced-dimension-items
+   :synced-filter-clause warehouse-schema.db/synced-field-clause})
 
 (defmethod eid-translation/spec :model/Dimension [_model]
   {:names [:dimension]})

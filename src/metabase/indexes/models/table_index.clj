@@ -211,4 +211,4 @@
 
 (defmethod remote-sync/spec :model/TableIndex
   [_model]
-  {:synced-ids-query indexes.db/synced-table-index-ids-query})
+  {:synced-filter-clause indexes.db/synced-table-indexes-clause})

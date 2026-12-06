@@ -59,14 +59,12 @@
 (defn- backfill-dependencies-single-trigger!
   []
   (mt/with-premium-features #{:dependencies}
-    (#'task.dependency/sync-statuses!)
     (#'task.dependency/update-dependencies! {})))
 
 (defn- forget-status!
-  "Delete the dependency status of an entity, so the next status sync inserts one and the job computes its
-  dependencies again."
+  "Delete the dependency status of an entity, so the dependency job computes its dependencies again."
   [entity-type entity-id]
-  (t2/delete! :model/DependencyStatus :entity_type entity-type :entity_id entity-id))
+  (dependencies.db/delete-dependency-statuses! entity-type [entity-id]))
 
 (def ^:private pending? deps.test/dependency-pending?)
 
@@ -237,24 +235,6 @@
           (is (t2/exists? :model/Dependency :from_entity_type :card :from_entity_id card-id
                           :to_entity_type :table :to_entity_id (mt/id :orders))))))))
 
-(deftest ^:synchronized pending-status-of-uncomputed-type-deleted-by-batch-test
-  (testing "a batch deletes each pending DependencyStatus it takes of a type the job doesn't compute, so the status
-           takes no place in a later batch"
-    (backfill-all-existing-entities!)
-    (with-redefs [env/env (assoc env/env :mb-dependency-backfill-batch-size "1")]
-      (mt/with-premium-features #{:dependencies}
-        (mt/with-model-cleanup [:model/DependencyStatus]
-          (mt/with-temp [:model/Card {card-id :id} {:dataset_query (deps.test/table-query :orders)}]
-            (t2/insert! :model/DependencyStatus
-                        {:entity_type      :table
-                         :entity_id        (mt/id :orders)
-                         :stale            1
-                         :analysis_version dependencies.model/current-dependency-analysis-version})
-            (dotimes [_ 2]
-              (backfill-dependencies-single-trigger!))
-            (assert-processed :card card-id)
-            (is (not (t2/exists? :model/DependencyStatus :entity_type :table :entity_id (mt/id :orders))))))))))
-
 (defn- wait-for-condition
   [predicate timeout-ms]
   (let [limit (u/deadline-in timeout-ms)]
@@ -277,7 +257,8 @@
             (mt/with-premium-features #{}
               (mt/with-temp [:model/Card {card1-id :id} card-data
                              :model/Card {card2-id :id} card-data]
-                (deps.dependency-status/add-statuses! {:card #{card1-id card2-id}})
+                (forget-status! :card card1-id)
+                (forget-status! :card card2-id)
                 (let [both-processed? #(every? (partial processed? :card) [card1-id card2-id])]
                   (is (not (both-processed?)))
                   (mt/with-premium-features #{:dependencies}
@@ -430,41 +411,22 @@
         (is (t2/exists? :model/Dependency :from_entity_type :card :from_entity_id card-id
                         :to_entity_type :table :to_entity_id (mt/id :orders)))))))
 
-(deftest ^:synchronized has-pending-entities?-counts-synced-status-rows-test
-  (testing "has-pending-entities? (backing /backfill-status) counts the statuses the dependency job processes, which the
-           status sync adds for the entities without one"
+(deftest ^:synchronized has-pending-entities?-counts-no-status-row-test
+  (testing "has-pending-entities? (backing /backfill-status) stays consistent with what the dependency job processes"
     (backfill-all-existing-entities!)
     (mt/with-premium-features #{}
+      ;; Clean slate: nothing left to process.
       (is (false? (deps.dependency-status/has-pending-entities?))
           "Expected no pending work after backfilling all existing entities")
       (mt/with-temp [:model/Card {card-id :id} {:dataset_query (mt/mbql-query orders)}]
+        ;; A card with no status row is pending work, even though no DependencyStatus row exists.
         (is (not (t2/exists? :model/DependencyStatus :entity_type :card :entity_id card-id)))
-        (is (false? (deps.dependency-status/has-pending-entities?))
-            "Expected no pending work before the status sync adds the card's status")
-        (mt/with-premium-features #{:dependencies}
-          (#'task.dependency/sync-statuses!))
         (is (true? (deps.dependency-status/has-pending-entities?))
-            "Expected pending work once the card has a status")
+            "Expected pending work: a card with no status row still needs calculation")
         (backfill-dependencies-single-trigger!)
         (assert-processed :card card-id)
         (is (false? (deps.dependency-status/has-pending-entities?))
             "Expected no pending work once the card has been processed")))))
-
-(deftest ^:synchronized has-pending-entities?-counts-written-outdated-status-test
-  (testing "a status that counts a write and records an older version of the dependency logic is pending work"
-    (backfill-all-existing-entities!)
-    (mt/with-premium-features #{}
-      (let [mp     (mt/metadata-provider)
-            orders (lib/query mp (lib.metadata/table mp (mt/id :orders)))]
-        (mt/with-temp [:model/Card {card-id :id} {:dataset_query orders}]
-          (backfill-dependencies-single-trigger!)
-          (assert-processed :card card-id)
-          (is (false? (deps.dependency-status/has-pending-entities?)))
-          (t2/update! :model/DependencyStatus :entity_type :card :entity_id card-id {:stale 1 :analysis_version 0})
-          (is (true? (deps.dependency-status/has-pending-entities?)))
-          (backfill-dependencies-single-trigger!)
-          (assert-processed :card card-id)
-          (is (false? (deps.dependency-status/has-pending-entities?))))))))
 
 (deftest ^:synchronized batch-size-zero-disables-job-test
   (testing "a batch size that isn't positive keeps the job from being scheduled by writes or at startup"
@@ -545,15 +507,18 @@
         (is (=? {:terminal true :fail_count (deps.settings/dependency-max-failures)}
                 (t2/select-one :model/DependencyStatus :entity_type :card :entity_id card-id)))))))
 
-(defn- run-while-card-reads-fail!
-  "Run `thunk` while every read of cards among `ids` throws `e`."
-  [ids e thunk]
-  (let [entities (mt/original-fn #'dependencies.db/entities)]
-    (mt/with-dynamic-fn-redefs [dependencies.db/entities (fn [entity-type entity-ids]
-                                                           (when (and (= :card entity-type) (some ids entity-ids))
-                                                             (throw e))
-                                                           (entities entity-type entity-ids))]
-      (thunk))))
+(defn- with-card-reads-failing!
+  "Run `thunk` with every read of cards among `ids` throwing `e`, or `bulk-e` when reading several and `single-e` when
+  reading one."
+  ([ids e thunk]
+   (with-card-reads-failing! ids e e thunk))
+  ([ids bulk-e single-e thunk]
+   (let [entities (mt/original-fn #'dependencies.db/entities)]
+     (mt/with-dynamic-fn-redefs [dependencies.db/entities (fn [entity-type entity-ids]
+                                                            (when (and (= :card entity-type) (some ids entity-ids))
+                                                              (throw (if (next entity-ids) bulk-e single-e)))
+                                                            (entities entity-type entity-ids))]
+       (thunk)))))
 
 (defn- counted-failure? [& card-ids]
   (t2/exists? :model/DependencyStatus :entity_type :card :entity_id [:in card-ids]
@@ -576,15 +541,23 @@
       (mt/with-temp [:model/Card {card1-id :id} {:dataset_query (mt/mbql-query orders)}
                      :model/Card {card2-id :id} {:dataset_query (mt/mbql-query products)}]
         (mt/with-dynamic-fn-redefs [dependencies.db/app-db-reachable? (constantly false)]
-          (run-while-card-reads-fail! #{card1-id card2-id} (ex-info "connection lost" {})
-                                      #(dotimes [_ (deps.settings/dependency-max-failures)]
-                                         (is (thrown-with-msg? Exception #"connection lost"
-                                                               (backfill-dependencies-single-trigger!))))))
+          (with-card-reads-failing! #{card1-id card2-id} (ex-info "connection lost" {})
+            #(dotimes [_ (deps.settings/dependency-max-failures)]
+               (is (thrown-with-msg? Exception #"connection lost" (backfill-dependencies-single-trigger!))))))
         (is (not (counted-failure? card1-id card2-id)))
         (testing "and the entities compute once reads work again"
           (backfill-dependencies-single-trigger!)
           (assert-processed :card card1-id)
           (assert-processed :card card2-id))))
+    (testing "a row read alone failing once the app DB became unreachable fails the batch, counting against no entity"
+      (mt/with-temp [:model/Card {card1-id :id} {:dataset_query (mt/mbql-query orders)}
+                     :model/Card {card2-id :id} {:dataset_query (mt/mbql-query products)}]
+        (with-card-reads-failing! #{card1-id card2-id} (ex-info "corrupt row" {}) (ex-info "connection lost" {})
+          #(dotimes [_ (deps.settings/dependency-max-failures)]
+             (let [probes (atom 0)]
+               (mt/with-dynamic-fn-redefs [dependencies.db/app-db-reachable? (fn [] (= 1 (swap! probes inc)))]
+                 (is (thrown-with-msg? Exception #"connection lost" (backfill-dependencies-single-trigger!)))))))
+        (is (not (counted-failure? card1-id card2-id)))))
     (testing "a computation failing while the app DB is unreachable fails the batch, counting against no entity"
       (mt/with-temp [:model/Card {good-id :id} {:dataset_query (mt/mbql-query orders)}
                      :model/Card {bad-id :id}  {:dataset_query (mt/mbql-query products)}]
@@ -607,18 +580,19 @@
           (assert-processed :card bad-id)
           (is (=? {:fail_count 0} (t2/select-one :model/DependencyStatus :entity_type :card :entity_id bad-id))))))))
 
-(deftest ^:synchronized unreadable-row-fails-its-batch-test
+(deftest ^:synchronized unreadable-row-does-not-block-its-batch-test
   (backfill-all-existing-entities!)
   (mt/with-premium-features #{}
     (doseq [e [(ex-info "corrupt row" {}) (java.sql.SQLException. "invalid page in block" "XX001")]]
-      (testing (str "a row that can't be read while the app DB answers fails its batch, counting against no entity: " e)
-        (mt/with-temp [:model/Card {good-id :id} {:dataset_query (deps.test/table-query :orders)}
-                       :model/Card {bad-id :id}  {:dataset_query (deps.test/table-query :products)}]
-          (run-while-card-reads-fail! #{bad-id} e
-                                      #(is (thrown-with-msg? Exception (re-pattern (ex-message e))
-                                                             (backfill-dependencies-single-trigger!))))
-          (is (not (counted-failure? good-id bad-id)))
-          (assert-pending :card good-id))))))
+      (testing (str "a row that can't be read while the app DB answers is given up on, and the rest of its batch computes: "
+                    e)
+        (mt/with-temp [:model/Card {good-id :id} {:dataset_query (mt/mbql-query orders)}
+                       :model/Card {bad-id :id}  {:dataset_query (mt/mbql-query products)}]
+          (with-card-reads-failing! #{bad-id} e
+            #(dotimes [_ (deps.settings/dependency-max-failures)]
+               (backfill-dependencies-single-trigger!)))
+          (assert-processed :card good-id)
+          (is (=? {:terminal true} (t2/select-one :model/DependencyStatus :entity_type :card :entity_id bad-id))))))))
 
 (deftest ^:synchronized fatal-error-still-reschedules-test
   (testing "A failure must not leave the job unscheduled. The job is one-shot self-rescheduling with no cron
@@ -1462,8 +1436,7 @@
                                  (for [_ (range n)]
                                    (merge (mt/with-temp-defaults :model/Card) {:dataset_query query})))]
                         (try
-                          (#'task.dependency/sync-statuses!)
-                          {:count (events.tu/real-statement-count! #(#'task.dependency/update-dependencies! {}))
+                          {:count (events.tu/real-statement-count! #(#'task.dependency/update-entity-batch! :card 100 {}))
                            :edges (t2/count :model/Dependency :from_entity_type "card" :from_entity_id [:in ids]
                                             :to_entity_type "table" :to_entity_id (mt/id :orders))}
                           (finally
@@ -1490,18 +1463,14 @@
                                        (lib/query mp (lib.metadata/table mp (mt/id table)))))
             ids            (into source-ids (card-ids (map deps.test/card-query source-ids)))
             run!           (fn [opts]
-                             (t2/delete! :model/DependencyStatus :entity_type "card" :entity_id [:in ids])
+                             (dependencies.db/delete-dependency-statuses! :card ids)
                              (t2/delete! :model/Dependency :from_entity_type "card" :from_entity_id [:in ids])
-                             (t2/insert! :model/DependencyStatus (for [id ids]
-                                                                   {:entity_type :card :entity_id id :stale 1
-                                                                    :analysis_version 0}))
                              (let [threads (atom #{})]
                                (mt/with-dynamic-fn-redefs [deps.calculation/calculate-deps
                                                            (fn [entity-type entity]
                                                              (swap! threads conj (Thread/currentThread))
                                                              (calculate-deps entity-type entity))]
-                                 (#'task.dependency/update-entity-batch!
-                                  :card (mapv #(hash-map :entity_type :card :entity_id % :stale 1) ids) opts))
+                                 (#'task.dependency/update-entity-batch! :card 100 opts))
                                {:threads   @threads
                                 :processed (filterv #(processed? :card %) ids)
                                 :edges     (t2/select-fn-set (juxt :from_entity_id :to_entity_type :to_entity_id)
@@ -1517,6 +1486,6 @@
             (is (= 8 (count (:edges serial))))
             (is (= (:edges serial) (:edges parallel))))
           (finally
-            (t2/delete! :model/DependencyStatus :entity_type "card" :entity_id [:in ids])
+            (dependencies.db/delete-dependency-statuses! :card ids)
             (t2/delete! :model/Dependency :from_entity_type "card" :from_entity_id [:in ids])
             (t2/delete! :model/Card :id [:in ids])))))))

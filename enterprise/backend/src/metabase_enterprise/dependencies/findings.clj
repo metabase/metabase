@@ -21,16 +21,16 @@
 
 ;;; ------------------------------------------- Draining the jobs -------------------------------------------
 
-(mu/defn- in-place-jobs :- [:sequential ::task.util/in-place-job]
-  "The jobs to drain, in the order work flows between them. The last two take only what [[failed-entities]] can depend
+(mu/defn- job-batches :- [:sequential [:fn ifn?]]
+  "The jobs' batches, in the order work flows between them. The last two take only what [[failed-entities]] can depend
   on, leaving the rest to their scheduled runs."
   [{:keys [synced-only?] :or {synced-only? false}} :- ::dependencies.schema/findings-opts]
   [;; of every entity, since dependencies say which cards something depends on. With `synced-only?` every batch takes
    ;; the synced ones only: remote sync refuses to push synced content that depends on content it doesn't sync
-   (task.dependency/in-place-job {:synced-only? synced-only?})
+   #(task.dependency/run-batch-in-place! {:synced-only? synced-only?})
    ;; an entity's analysis reads its upstreams' result metadata, never its own
-   (task.result-metadata/in-place-job {:depended-on-only? true :synced-only? synced-only?})
-   (task.analysis-finding/in-place-job {:reported-only? true :synced-only? synced-only?})])
+   #(task.result-metadata/run-batch-in-place! {:depended-on-only? true :synced-only? synced-only?})
+   #(task.analysis-finding/run-batch-in-place! {:reported-only? true :synced-only? synced-only?})])
 
 (def ^:private jobs-enabled?
   [task.dependency/enabled?
@@ -49,7 +49,7 @@
     (throw (ex-info (tru "The analysis cannot run while Metabase is in read-only mode.")
                     {:status-code 503})))
   (when (or (not (every? #(%) jobs-enabled?))
-            (= :disabled (task.util/drain! (in-place-jobs opts))))
+            (= :disabled (task.util/drain! (job-batches opts))))
     (throw (job-disabled-error))))
 
 ;;; ------------------------------------------- Reading the findings -------------------------------------------

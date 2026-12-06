@@ -35,10 +35,3 @@
   "The Glossary terms with `ids`, as remote sync lists them."
   [ids :- [:sequential pos-int?]]
   (mdb/select-batched #(t2/select [:model/Glossary :id :term] :id [:in %]) ids))
-
-(mu/defn synced-glossary-ids-query :- [:fn map?]
-  "The HoneySQL query of the ids of the Glossary terms remote sync syncs, all of them."
-  []
-  ^:allow-subquery
-  {:select [[:glossary.id :id]]
-   :from   [[(t2/table-name :model/Glossary) :glossary]]})

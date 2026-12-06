@@ -11,21 +11,11 @@
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
-(mu/defn synced-python-libraries-filter-clause :- [:maybe [:fn vector?]]
-  "The clause over the PythonLibrary table aliased `alias` that the libraries remote sync syncs meet, all but the
-  default one, and nil with `:built-in?`."
-  [alias               :- :keyword
-   {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
-  (when-not built-in?
-    [:= (u/qualified-key alias :is_default) false]))
-
-(mu/defn synced-python-library-ids-query :- [:fn map?]
-  "The HoneySQL query of the ids of the libraries remote sync syncs, all but the default one."
-  []
-  ^:allow-subquery
-  {:select [[:library.id :id]]
-   :from   [[(t2/table-name :model/PythonLibrary) :library]]
-   :where  (synced-python-libraries-filter-clause :library nil)})
+(mu/defn synced-python-libraries-clause :- [:fn vector?]
+  "The clause over the PythonLibrary table aliased `alias` selecting the libraries remote sync syncs."
+  [alias :- :keyword
+   _opts :- ::remote-sync.schema/synced-filter-opts]
+  [:= (u/qualified-key alias :is_default) false])
 
 (mu/defn tables
   "The Tables with `table-ids`."

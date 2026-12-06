@@ -471,8 +471,8 @@
 
 (defmethod remote-sync/spec :model/TransformTest
   [_model]
-  {:synced-items     data-testing.db/synced-transform-test-items
-   :synced-ids-query data-testing.db/synced-transform-test-ids-query})
+  {:synced-items         data-testing.db/synced-transform-test-items
+   :synced-filter-clause data-testing.db/synced-transform-tests-clause})
 
 (defmethod revisions/spec :model/TransformTest [_model]
   {:track         revision-columns

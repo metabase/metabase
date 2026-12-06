@@ -13,5 +13,4 @@
    [metabase-enterprise.dependencies.task.analysis-finding]
    [metabase-enterprise.dependencies.task.dependency]
    [metabase-enterprise.dependencies.task.remote-sync-object]
-   [metabase-enterprise.dependencies.task.result-metadata]
-   [metabase-enterprise.dependencies.task.sync-statuses]))
+   [metabase-enterprise.dependencies.task.result-metadata]))

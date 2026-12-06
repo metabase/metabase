@@ -16,32 +16,27 @@
 
 ;;; ---------------------------------------------- Single Collections ----------------------------------------------
 
-(mu/defn synced-collections-filter-clause :- [:maybe [:fn vector?]]
-  "The clause over the Collection table aliased `alias` that the collections remote sync syncs meet, the unarchived ones
-  flagged `is_remote_synced` and those of the `always-synced` namespaces, kept to `:namespaces` when given, where nil
-  stands for the main one, and nil with `:built-in?`."
-  [always-synced                  :- [:sequential :keyword]
-   alias                          :- :keyword
-   {:keys [built-in? namespaces]} :- ::remote-sync.schema/synced-filter-opts]
-  (when-not built-in?
-    (let [column     #(u/qualified-key alias %)
-          namespaces (set (or namespaces (cons nil always-synced)))
-          listed     (filterv namespaces always-synced)
-          branches   (cond-> []
-                       (contains? namespaces nil) (conj [:= (column :is_remote_synced) true])
-                       (seq listed)               (conj [:in (column :namespace) (mapv name listed)]))]
-      [:and
-       [:= (column :archived) false]
-       (if (seq branches) (into [:or] branches) false)])))
-
-(mu/defn synced-collection-ids-query :- [:fn map?]
-  "The HoneySQL query of the ids of the collections remote sync syncs, the unarchived ones flagged `is_remote_synced` or
-  of the `always-synced` namespaces."
-  [always-synced :- [:sequential :keyword]]
-  ^:allow-subquery
-  {:select [[:collection.id :id]]
-   :from   [[(t2/table-name :model/Collection) :collection]]
-   :where  (synced-collections-filter-clause always-synced :collection nil)})
+(mu/defn synced-collections-clause :- [:fn vector?]
+  "The clause over the Collection table aliased `alias` selecting the collections remote sync syncs: the synced
+  top-level ones with their descendants, and those of the `always-synced` namespaces."
+  [always-synced :- [:sequential :keyword]
+   alias         :- :keyword
+   opts          :- ::remote-sync.schema/synced-filter-opts]
+  (let [column #(u/qualified-key alias %)]
+    [:and
+     (when-not (:include-archived? opts)
+       [:= (column :archived) false])
+     [:or
+      [:exists ^:allow-subquery {:select [[[:inline 1] :one]]
+                                 :from   [[(t2/table-name :model/Collection) :synced_root]]
+                                 :where  [:and
+                                          [:= :synced_root.is_remote_synced true]
+                                          [:= :synced_root.location "/"]
+                                          [:or
+                                           [:= :synced_root.id (column :id)]
+                                           [:like (column :location)
+                                            [:concat [:literal "/"] :synced_root.id [:literal "/%"]]]]]}]
+      [:in (column :namespace) (mapv name always-synced)]]]))
 
 (mu/defn collection
   "The ::collections.schema/collection with `collection-id`, or nil."

@@ -3039,8 +3039,7 @@
 (defmethod remote-sync/spec :model/Card
   [_model]
   {:synced-items         queries.db/synced-card-items
-   :synced-ids-query     queries.db/synced-card-ids-query
-   :synced-filter-clause queries.db/synced-cards-filter-clause})
+   :synced-filter-clause queries.db/synced-cards-clause})
 
 (defmethod revisions/spec :model/Card [_model]
   {:track         [:name :description :display :type :dataset_query :visualization_settings :parameters

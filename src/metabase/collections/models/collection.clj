@@ -3156,23 +3156,18 @@
     {:entries entries :columns (write-collection-updates! entries ancestors)}))
 
 (mu/defn update-collections! :- :nil
-  "Apply the columns of each of `updates` to the Collection with its `:id`, and the `is_remote_synced` of a top-level
-  one to its descendants, in one transaction, publishing their update event, which `:writer :import` in `opts` marks
-  as an import, keeping the names of the system Collections and not bringing back an archived transforms folder."
+  "Apply the columns of each of `updates` to the Collection with its `:id`, in one transaction, publishing their
+  update event, an import, `:writer :import` in `opts`, keeping the names of the system Collections and not bringing
+  back an archived transforms folder."
   ([updates :- [:sequential ::collections.schema/collection.update]]
    (update-collections! updates nil))
   ([updates :- [:sequential ::collections.schema/collection.update]
     opts    :- :metabase.events.schema/write-opts]
    (t2/with-transaction [_conn]
-     (let [batches   (mapv #(update-collection-batch! (vec %) opts) (partition-all mdb/update-partition-size updates))
-           entries   (into [] (mapcat :entries) batches)
-           reflagged (filter #(and (contains? (:changes %) :is_remote_synced)
-                                   (= "/" (:location (merged %))))
-                             entries)]
+     (let [batches (mapv #(update-collection-batch! (vec %) opts) (partition-all mdb/update-partition-size updates))
+           entries (into [] (mapcat :entries) batches)]
        (when (seq entries)
-         (publish-update! entries (into [] (mapcat :columns) batches) opts))
-       (doseq [[remote-synced? flagged] (group-by (comp boolean :is_remote_synced merged) reflagged)]
-         (set-remote-synced! (mapv merged flagged) remote-synced?))))
+         (publish-update! entries (into [] (mapcat :columns) batches) opts))))
    nil))
 
 (defn- check-deletable
@@ -3244,8 +3239,7 @@
 (defmethod remote-sync/spec :model/Collection
   [_model]
   {:synced-items         collections.db/synced-collection-items
-   :synced-ids-query     (partial collections.db/synced-collection-ids-query (vec (sort remote-synced-namespaces)))
-   :synced-filter-clause (partial collections.db/synced-collections-filter-clause (vec (sort remote-synced-namespaces)))
+   :synced-filter-clause (partial collections.db/synced-collections-clause (vec (sort remote-synced-namespaces)))
    :ensure-built-ins     ensure-trash-collection!})
 
 (defmethod search/spec :model/Collection

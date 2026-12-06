@@ -360,8 +360,7 @@
 (defmethod remote-sync/spec :model/NativeQuerySnippet
   [_model]
   {:synced-items         native-query-snippets.db/synced-snippet-items
-   :synced-ids-query     native-query-snippets.db/synced-snippet-ids-query
-   :synced-filter-clause native-query-snippets.db/synced-snippets-filter-clause})
+   :synced-filter-clause native-query-snippets.db/synced-snippets-clause})
 
 (defmethod dependencies/spec :model/NativeQuerySnippet [_model]
   {:type     :snippet

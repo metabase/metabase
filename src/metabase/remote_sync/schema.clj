@@ -7,12 +7,10 @@
   [:or :int :string])
 
 (mr/def ::synced-filter-opts
-  "The options of a synced filter clause: with `:built-in?`, it selects instead the rows every instance has with the
-  same entity id, which synced content can depend on without syncing them; with `:namespaces`, where nil stands for
-  the main namespace, the clause of Collection keeps to the collections of those namespaces."
+  "The options of a synced filter clause: with `:include-archived?`, it selects the archived rows too that it would
+  select if they weren't archived."
   [:maybe [:map {:closed true}
-           [:built-in?  {:optional true} :boolean]
-           [:namespaces {:optional true} [:sequential {:min 1} [:maybe :keyword]]]]])
+           [:include-archived? {:optional true} :boolean]]])
 
 (mr/def ::worktree
   "A remote sync worktree, a checkout of a branch whose content lives in the same tables as the main app."

@@ -122,51 +122,24 @@
   []
   {:order-by [[:id :asc]]})
 
-(mu/defn synced-table-user-settings-filter-clause :- [:maybe [:fn vector?]]
-  "The condition over the TableUserSettings table aliased `alias` that every TableUserSettings remote sync syncs meets:
-  the table is in a Collection, which only a published table can be. Nil with `:built-in?`."
-  [alias               :- :keyword
-   {:keys [built-in?]} :- ::remote-sync.schema/synced-filter-opts]
-  (when-not built-in?
-    [:not= (u/qualified-key alias :collection_id) nil]))
+(mu/defn synced-table-user-settings-clause :- [:fn vector?]
+  "The clause over the TableUserSettings table aliased `alias` selecting the published tables remote sync syncs."
+  [alias :- :keyword
+   opts  :- ::remote-sync.schema/synced-filter-opts]
+  [:and
+   [:= (u/qualified-key alias :is_published) true]
+   (remote-sync/synced-fk-clause alias :collection_id :model/Collection opts)])
 
-(mu/defn synced-table-user-settings-ids-query :- [:fn map?]
-  "The HoneySQL query of the ids of the TableUserSettings remote sync syncs, those of the tables published into a
-  Collection it syncs, of the main namespace, the only one tables are published into."
-  []
-  ^:allow-subquery
-  {:select    [[:settings.id :id]]
-   :from      [[(t2/table-name :model/TableUserSettings) :settings]]
-   :left-join [[(t2/table-name :model/Collection) :collection] [:= :collection.id :settings.collection_id]]
-   :where     [:and
-               (synced-table-user-settings-filter-clause :settings nil)
-               (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil]})]})
-
-(mu/defn synced-field-user-settings-ids-query :- [:fn map?]
-  "The HoneySQL query of the ids of the FieldUserSettings remote sync syncs, those of the fields of synced tables."
-  []
-  ^:allow-subquery
-  {:select    [[:field_settings.id :id]]
-   :from      [[(t2/table-name :model/FieldUserSettings) :field_settings]]
-   :left-join [[(t2/table-name :model/Field) :field]                [:= :field.id :field_settings.field_id]
-               [(t2/table-name :model/TableUserSettings) :settings] [:= :settings.table_id :field.table_id]
-               [(t2/table-name :model/Collection) :collection]      [:= :collection.id :settings.collection_id]]
-   :where     [:and
-               (synced-table-user-settings-filter-clause :settings nil)
-               (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil]})]})
-
-(mu/defn synced-dimension-ids-query :- [:fn map?]
-  "The HoneySQL query of the ids of the Dimensions remote sync syncs, those of the fields of the tables it syncs."
-  []
-  ^:allow-subquery
-  {:select    [[:dimension.id :id]]
-   :from      [[(t2/table-name :model/Dimension) :dimension]]
-   :left-join [[(t2/table-name :model/Field) :field]                [:= :field.id :dimension.field_id]
-               [(t2/table-name :model/TableUserSettings) :settings] [:= :settings.table_id :field.table_id]
-               [(t2/table-name :model/Collection) :collection]      [:= :collection.id :settings.collection_id]]
-   :where     [:and
-               (synced-table-user-settings-filter-clause :settings nil)
-               (remote-sync/synced-filter-clause :model/Collection :collection {:namespaces [nil]})]})
+(mu/defn synced-field-clause :- [:fn vector?]
+  "The clause over the table aliased `alias`, with a `field_id` column, selecting the rows of synced tables' fields."
+  [alias :- :keyword
+   opts  :- ::remote-sync.schema/synced-filter-opts]
+  [:in (u/qualified-key alias :field_id) ^:allow-subquery {:select [:f.id]
+                                                           :from   [[(t2/table-name :model/Field) :f]]
+                                                           :where  [:in :f.table_id
+                                                                    ^:allow-subquery {:select [:settings.table_id]
+                                                                                      :from   [[(t2/table-name :model/TableUserSettings) :settings]]
+                                                                                      :where  (synced-table-user-settings-clause :settings opts)}]}])
 
 (mu/defn field
   "The ::warehouse-schema.schema/field with `field-id`, or nil."

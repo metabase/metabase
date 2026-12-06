@@ -184,6 +184,5 @@
   [_model]
   {:name                 :path
    :synced-items         transforms-python.db/synced-python-library-items
-   :synced-ids-query     transforms-python.db/synced-python-library-ids-query
-   :synced-filter-clause transforms-python.db/synced-python-libraries-filter-clause
+   :synced-filter-clause transforms-python.db/synced-python-libraries-clause
    :ensure-built-ins     ensure-default-python-library!})

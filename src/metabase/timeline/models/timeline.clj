@@ -228,8 +228,7 @@
 (defmethod remote-sync/spec :model/Timeline
   [_model]
   {:synced-items         timeline.db/synced-timeline-items
-   :synced-ids-query     timeline.db/synced-timeline-ids-query
-   :synced-filter-clause timeline.db/synced-timelines-filter-clause})
+   :synced-filter-clause timeline.db/synced-timelines-clause})
 
 (defmethod collection-items/spec :model/Timeline [_model]
   {"timeline" {:rank    8

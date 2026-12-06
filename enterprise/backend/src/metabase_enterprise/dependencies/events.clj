@@ -1,10 +1,7 @@
 (ns metabase-enterprise.dependencies.events
-  "Handlers of the lifecycle events that insert the statuses of the entities their writes create, mark the statuses
-  their writes make stale and delete those of the entities they delete, once per event inside its transaction, and
-  trigger the background jobs once it commits."
+  "Handlers of the lifecycle events that mark the statuses their writes make stale, once per event inside its
+  transaction, and trigger the background jobs once it commits."
   (:require
-   [metabase-enterprise.dependencies.analysis-finding :as deps.analysis-finding]
-   [metabase-enterprise.dependencies.calculation :as deps.calculation]
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.dependency-types :as deps.dependency-types]
    [metabase-enterprise.dependencies.models.analysis-finding-status :as models.analysis-finding-status]
@@ -18,7 +15,6 @@
    [metabase-enterprise.dependencies.task.dependency :as task.dependency]
    [metabase-enterprise.dependencies.task.remote-sync-object :as task.remote-sync-object]
    [metabase-enterprise.dependencies.task.result-metadata :as task.result-metadata]
-   [metabase-enterprise.dependencies.task.sync-statuses :as task.sync-statuses]
    [metabase.app-db.core :as mdb]
    [metabase.batch-processing.core :as grouper]
    [metabase.dependencies.core :as dependencies]
@@ -58,10 +54,8 @@
   (mdb/do-after-commit #(grouper/submit! @writes-queue {:dependency-jobs true})))
 
 (def ^:private Marks
-  "An atom of what the writes of a batch mark when it ends: `:created` and `:deleted`, the entities whose statuses are
-  inserted and deleted, and `:dependency` and `:analysis`, the entities whose own statuses go stale, as
-  `{entity-type #{entity-id}}`; `:result-metadata-cards`, the ids of the Cards whose result metadata status is inserted
-  or deleted as the job now re-derives them or not; `:transitive`, the measures and snippets whose every transitive
+  "An atom of what the writes of a batch mark when it ends: `:dependency` and `:analysis`, the entities whose own
+  statuses go stale, as `{entity-type #{entity-id}}`; `:transitive`, the measures and snippets whose every transitive
   dependent goes stale, as `{entity-type [entity]}`; `:dependents`, the entities whose direct dependents go stale;
   `:data-app-collections`, the resource collections of the data apps whose dependencies go stale; `:remapped-tables`
   and `:remap-targets`."
@@ -135,19 +129,11 @@
                    (get row column))]))
 
 (mu/defn- mark-own!
-  "Add the entities `type->ids` to those of `kind` in `batched`: `:created` and `:deleted`, whose statuses it inserts
-  and deletes, or `:dependency` and `:analysis`, whose statuses of the job of that name it marks stale."
+  "Add the entities `type->ids` to those whose statuses in `kind`, `:dependency` or `:analysis`, `batched` marks stale."
   [batched   :- Marks
-   kind      :- [:enum :created :deleted :dependency :analysis]
+   kind      :- [:enum :dependency :analysis]
    type->ids :- ::dependencies.schema/type->ids]
   (swap! batched update kind #(merge-with into % type->ids)))
-
-(mu/defn- mark-result-metadata-cards!
-  "Add the Cards with `card-ids` to those whose result metadata status `batched` inserts or deletes, as the job now
-  re-derives their result metadata or not."
-  [batched  :- Marks
-   card-ids :- [:set ms/PositiveInt]]
-  (swap! batched update :result-metadata-cards (fnil into #{}) card-ids))
 
 (mu/defn- mark-dependents!
   "Add the entity `entity-type` `entity-id` to what `batched`, an atom of the marks of a batch, marks when it ends: the
@@ -267,11 +253,7 @@
         output?     (output-changed? event)
         part?       (u.events/changed-any? event (:part-columns spec))
         parts?      (boolean (:written-with-parts? spec))
-        data-apps?  (data-apps-changed? event)
-        scope?      (and (= :model/Card model)
-                         (u.events/changed-any? event models.result-metadata-status/scope-columns))]
-    (when scope?
-      (mark-result-metadata-cards! batched #{(:id object)}))
+        data-apps?  (data-apps-changed? event)]
     (when (or dependency? parts?)
       (mark-own! batched :dependency own))
     (when analysis?
@@ -288,7 +270,7 @@
         nil))
     (when data-apps?
       (mark-data-apps! batched [(:collection_id previous-object) (:collection_id object)]))
-    (or dependency? parts? analysis? output? part? data-apps? scope?
+    (or dependency? parts? analysis? output? part? data-apps?
         (case model
           :model/Dimension   (boolean (when (u.events/changed-any? event dimension-columns)
                                         (run! #(mark-dimension! batched lookups %) (distinct [previous-object object]))
@@ -297,18 +279,10 @@
           false))))
 
 (defn- flush-marks!
-  "Write, with a number of statements that does not grow with the writes of the batch, the statuses that `marks`
-  hold: first those of the created entities and of the Cards the result metadata job now re-derives or not, then the
-  marks of the entities' own statuses, the transitive dependents of the measures and snippets, the dependents, the
-  data apps of the resource collections, the remapped Tables and the remap targets, and last the deletes of the
-  statuses of the deleted entities, with the Dependencies from them."
-  [{:keys [created deleted result-metadata-cards dependency analysis transitive dependents data-app-collections
-           remapped-tables remap-targets]}]
-  (when (seq created)
-    (models.dependency-status/add-statuses! created)
-    (models.analysis-finding-status/add-analysis-finding-statuses! (deps.analysis-finding/analyzed-types) created))
-  (when-let [card-ids (not-empty (into (set result-metadata-cards) (:card created)))]
-    (models.result-metadata-status/refresh-result-metadata-statuses! card-ids))
+  "Mark, with a number of statements that does not grow with the writes of the batch, the statuses that `marks`
+  hold: the entities' own, the transitive dependents of the measures and snippets, the dependents, the data apps of the
+  resource collections, the remapped Tables and the remap targets."
+  [{:keys [dependency analysis transitive dependents data-app-collections remapped-tables remap-targets]}]
   (when (seq dependency)
     (models.dependency-status/mark-dependency-statuses-stale! dependency))
   (when (seq analysis)
@@ -332,26 +306,14 @@
     (when (seq remapped)
       (let [dependents (models.dependency/transitive-dependents {:table (mapv #(hash-map :id %) remapped)})]
         (models.result-metadata-status/mark-result-metadata-statuses-stale! dependents)
-        (models.analysis-finding-status/mark-analysis-finding-statuses-stale! dependents))))
-  (when (seq deleted)
-    (let [entities (fn [entity-types]
-                     (for [entity-type entity-types
-                           id          (sort (get deleted entity-type))]
-                       {:entity_type (name entity-type) :entity_id id}))]
-      (models.dependency-status/delete-statuses! (entities (deps.calculation/computed-types)))
-      (models.analysis-finding-status/delete-analysis-finding-statuses!
-       (entities (deps.analysis-finding/analyzed-types)))
-      (models.result-metadata-status/delete-result-metadata-statuses! (entities [:card])))))
+        (models.analysis-finding-status/mark-analysis-finding-statuses-stale! dependents)))))
 
 (mu/defn- mark-insert!
-  "Mark what inserting `row` of `model` changes: the statuses of a new entity, which have the jobs process it, and the
-  entity it is a part of."
+  "Mark what inserting `row` of `model` changes; a new entity has no status, which has the jobs process it."
   [batched :- Marks
    lookups :- Lookups
    model   :- :keyword
    row     :- [:map]]
-  (when-let [entity-type (dependencies/model-type model)]
-    (mark-own! batched :created {entity-type #{(:id row)}}))
   (when (:part-of (dependencies/spec model))
     (mark-part-owner! batched (part-owner lookups model row)))
   (case model
@@ -362,14 +324,11 @@
     nil))
 
 (mu/defn- mark-delete!
-  "Mark what deleting `row` of `model` changes: the statuses of the deleted entity, which go with it, the entity `row`
-  is a part of, and what reads `row`."
+  "Mark what deleting `row` of `model` changes, the entity it is a part of and what reads a deleted entity."
   [batched :- Marks
    lookups :- Lookups
    model   :- :keyword
    row     :- [:map]]
-  (when-let [entity-type (dependencies/model-type model)]
-    (mark-own! batched :deleted {entity-type #{(:id row)}}))
   (when (:part-of (dependencies/spec model))
     (mark-part-owner! batched (part-owner lookups model row)))
   (case model
@@ -454,8 +413,7 @@
 (events/derive! :event/premium-token-update ::premium-token)
 
 (methodical/defmethod events/publish-event! ::premium-token
-  "When the dependencies feature is enabled, trigger the SyncStatuses job, then every job."
+  "Restart every job, since they stop while the dependencies feature is disabled."
   [_topic _event]
   (when (premium-features/has-feature? :dependencies)
-    (task.sync-statuses/trigger-sync-statuses-job!)
     (trigger-jobs-now!)))

@@ -76,4 +76,4 @@
 
 (defmethod remote-sync/spec :model/TransformTransformTag
   [_model]
-  {:synced-ids-query transforms.db/synced-transform-transform-tag-ids-query})
+  {:synced-filter-clause transforms.db/synced-transform-transform-tags-clause})

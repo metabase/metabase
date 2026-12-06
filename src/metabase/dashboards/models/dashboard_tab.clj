@@ -190,7 +190,7 @@
 
 (defmethod remote-sync/spec :model/DashboardTab
   [_model]
-  {:synced-ids-query dashboards.db/synced-dashboard-tab-ids-query})
+  {:synced-filter-clause dashboards.db/synced-dashboard-tabs-clause})
 
 (defmethod eid-translation/spec :model/DashboardTab [_model]
   {:names [:dashboard-tab]})

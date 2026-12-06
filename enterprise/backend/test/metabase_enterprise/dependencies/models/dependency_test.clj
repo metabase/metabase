@@ -303,4 +303,10 @@
                          ids     (vec (targets n))]
                      (deps.graph/replace-dependencies! :card from-id {:table (set (take-nth 2 ids)) :card (set (take 1 ids))})
                      (events.tu/statement-count!
-                      #(deps.graph/replace-dependencies! :card from-id {:table (set ids) :transform #{(fresh)}})))))))))
+                      #(deps.graph/replace-dependencies! :card from-id {:table (set ids) :transform #{(fresh)}}))))))
+      (testing "deleting the dependencies of entities"
+        (counted (fn [n]
+                   (let [from-ids (vec (repeatedly n fresh))]
+                     (doseq [from-id from-ids]
+                       (deps.graph/replace-dependencies! :card from-id {:table #{(fresh)}}))
+                     (events.tu/statement-count! #(deps.graph/delete-dependencies-for-entities! :card from-ids)))))))))

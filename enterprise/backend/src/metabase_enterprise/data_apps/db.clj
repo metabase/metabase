@@ -283,13 +283,6 @@
   [ids :- [:sequential pos-int?]]
   (mdb/select-batched #(t2/select [:model/DataApp :id :slug :name] :id [:in %]) ids))
 
-(mu/defn synced-data-app-ids-query :- [:fn map?]
-  "The HoneySQL query of the ids of the DataApps remote sync syncs, all of them."
-  []
-  ^:allow-subquery
-  {:select [[:data_app.id :id]]
-   :from   [[(t2/table-name :model/DataApp) :data_app]]})
-
 (mu/defn dependency-data-app-items :- [:maybe :map]
   "The query of the DataApps the dependencies lists hold for `opts`, as `entity_id`, `name` and `location`, which is
   none: those the user reads, none without the data apps feature."

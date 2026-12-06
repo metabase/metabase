@@ -51,21 +51,6 @@
                                       :display-name tag
                                       :id           (str (random-uuid))}}))))
 
-(defn- update-result-metadata!
-  "Insert the missing ResultMetadataStatuses, as a status sync does, then re-derive a batch."
-  ([]
-   (update-result-metadata! {}))
-  ([opts]
-   (deps.result-metadata/sync-statuses!)
-   (deps.result-metadata/update-result-metadata! 1000 opts)))
-
-(defn- scheduled-run!
-  "Insert the missing ResultMetadataStatuses, as a status sync does, then run a batch as a scheduled run does,
-  returning when to run again."
-  []
-  (#'task.result-metadata/sync-statuses!)
-  (#'task.result-metadata/run-batch! {}))
-
 (defn- run-jobs!
   "Run the dependency job, whose current dependencies the result metadata job waits for, then the result metadata job,
   as each triggers the other, until neither has anything left to do."
@@ -73,7 +58,7 @@
   (mt/with-premium-features #{:dependencies}
     (loop [runs 1]
       (deps.test/synchronously-run-dependency-job!)
-      (when (and (pos? (update-result-metadata!)) (< runs 20))
+      (when (and (pos? (deps.result-metadata/update-result-metadata! 1000 {})) (< runs 20))
         (recur (inc runs))))))
 
 (defn- column [card-id column-name]
@@ -93,13 +78,13 @@
 (defn- reprocess!
   "Have the result metadata job process the Cards with `card-ids` again, as if they changed."
   [& card-ids]
-  (t2/delete! :model/ResultMetadataStatus :entity_type "card" :entity_id [:in card-ids]))
+  (dependencies.db/delete-result-metadata-statuses! (vec card-ids)))
 
 (defn- rederive!
   "Run one batch of the result metadata job."
   []
   (mt/with-premium-features #{:dependencies}
-    (update-result-metadata!)))
+    (deps.result-metadata/update-result-metadata! 1000 {})))
 
 (defn- do-with-field-display-name!
   "Run `thunk` with `display-name` set by a user as the display name of the Field with `field-id`."
@@ -423,7 +408,7 @@
                                                                   :dataset_query          (card-query source-id)}])))]
             (queries.card/update-cards! [{:id source-id :dataset_query (add-grand-total (table-query :orders))}])
             (mt/with-premium-features #{:dependencies}
-              (update-result-metadata!))
+              (deps.result-metadata/update-result-metadata! 1000 {}))
             (run-jobs!)
             (is (some? (column card-id "Grand total")))))))))
 
@@ -459,7 +444,7 @@
                                                                   :database_id            (mt/id)
                                                                   :dataset_query          (card-query source-id)}])))]
             (queries.card/update-cards! [{:id source-id :dataset_query (add-grand-total (table-query :orders))}])
-            (update-result-metadata!)
+            (deps.result-metadata/update-result-metadata! 1000 {})
             (queries.card/update-cards! [{:id card-id :name "Renamed"}])
             (run-jobs!)
             (is (some? (column card-id "Grand total")))))))))
@@ -470,9 +455,9 @@
       (mt/with-temp [:model/Card {source-id :id} {:dataset_query (table-query :orders)}
                      :model/Card _               {:dataset_query (card-query source-id)}]
         (deps.test/synchronously-run-dependency-job!)
-        (is (= 1 (scheduled-run!)))
+        (is (= 1 (#'task.result-metadata/run-batch! {})))
         (run-jobs!)
-        (is (nil? (scheduled-run!)))))))
+        (is (nil? (#'task.result-metadata/run-batch! {})))))))
 
 (deftest storing-card-triggers-jobs-test
   (testing "the job stores a re-derived card through the Card model, so its hooks trigger the jobs, and keeps its
@@ -522,7 +507,7 @@
           (deps.test/synchronously-run-dependency-job!)
           (reprocess! card-id)
           (mt/with-premium-features #{:dependencies :sandboxes}
-            (update-result-metadata!))
+            (deps.result-metadata/update-result-metadata! 1000 {}))
           (let [columns (t2/select-one-fn :result_metadata :model/Card :id card-id)]
             (is (= ["ID" "NAME" "CATEGORY_ID" "LATITUDE" "LONGITUDE" "PRICE"] (mapv :name columns)))
             (is (every? (comp nil? :fingerprint) columns))))))))
@@ -541,7 +526,7 @@
         (run-jobs!)
         (is (seq (column card-id "PRICE")))
         (is (not (pending? card-id)))
-        (is (nil? (scheduled-run!)))))))
+        (is (nil? (#'task.result-metadata/run-batch! {})))))))
 
 (deftest new-upstream-changed-before-its-edge-test
   (testing "a card changed to read a card that changes before the dependency job stores the new edge is re-derived
@@ -750,10 +735,10 @@
           @locked
           (do-with-inference (fn [infer query card] (rename-column (infer query card) "TOTAL" "Changed"))
                              #(mt/with-premium-features #{:dependencies}
-                                (update-result-metadata!)
+                                (deps.result-metadata/update-result-metadata! 1000 {})
                                 @save
                                 (deps.test/synchronously-run-dependency-job!)
-                                (update-result-metadata!)))
+                                (deps.result-metadata/update-result-metadata! 1000 {})))
           (is (= "Saved" (t2/select-one-fn :name :model/Card :id card-id)))
           (is (= "Changed" (:display_name (column card-id "TOTAL")))))))))
 
@@ -862,6 +847,25 @@
           (is (> 30 (- (:count large) (:count small))))
           (is (= [10 40] [(:updated small) (:updated large)])))))))
 
+(deftest unreadable-card-fails-alone-in-batch-test
+  (testing "a card the job can't read counts one failure, and the rest of its batch is re-derived"
+    (with-dependencies-feature
+      (mt/with-temp [:model/Card {bad-id :id}  {:dataset_query (table-query :venues)}
+                     :model/Card {good-id :id} {:dataset_query (table-query :venues)}]
+        (run-jobs!)
+        (reprocess! bad-id good-id)
+        (let [cards (mt/original-fn #'dependencies.db/cards)]
+          (mt/with-dynamic-fn-redefs [dependencies.db/cards (fn [ids]
+                                                              (when (some #{bad-id} ids)
+                                                                (throw (ex-info "Unreadable row" {})))
+                                                              (cards ids))]
+            (do-with-inference (fn [infer query card] (rename-column (infer query card) "NAME" "Changed")) rederive!)))
+        (is (= "Changed" (:display_name (column good-id "NAME"))))
+        (is (not (pending? good-id)))
+        (is (not= "Changed" (:display_name (column bad-id "NAME"))))
+        (is (=? {:fail_count 1}
+                (t2/select-one :model/ResultMetadataStatus :entity_type :card :entity_id bad-id)))))))
+
 (deftest store-locks-cards-before-marking-dependents-test
   (testing "storing re-derived cards locks their rows before it marks their dependents stale, as a save of a card does"
     (with-dependencies-feature
@@ -893,7 +897,7 @@
                      (do-with-inference (fn [infer query card]
                                           (swap! threads conj (Thread/currentThread))
                                           (rename-column (infer query card) "ID" display-name))
-                                        #(update-result-metadata! opts))
+                                        #(deps.result-metadata/update-result-metadata! 1000 opts))
                      {:threads @threads
                       :columns (into {}
                                      (map (fn [id]
