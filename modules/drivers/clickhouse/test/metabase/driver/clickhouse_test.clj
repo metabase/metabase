@@ -647,6 +647,22 @@
                          /* comment */
                          select 1;"}))))))))
 
+(deftest ^:parallel empty-line-comment-field-filter-test
+  (mt/test-driver :clickhouse
+    (testing "a query with an empty line comment runs with a field filter (#87105)"
+      (let [query (-> (lib/native-query (mt/metadata-provider)
+                                        "--\nSELECT count(*) FROM `test_data`.`checkins` WHERE 1 = 1 [[AND {{date}}]]")
+                      (lib/with-template-tags {"date" {:name         "date"
+                                                       :display-name "Date"
+                                                       :type         :dimension
+                                                       :field-id     (mt/id :checkins :date)
+                                                       :widget-type  :date/all-options}})
+                      (assoc :parameters [{:type   :date/all-options
+                                           :target [:dimension [:template-tag "date"]]
+                                           :value  "2015-04-01~2015-04-30"}]))]
+        (is (= [[27]]
+               (mt/formatted-rows [int] (qp/process-query query))))))))
+
 (deftest ^:parallel subquery-with-cte-test
   (mt/test-driver :clickhouse
     (testing "a query with a CTE in a subquery should work correctly"
