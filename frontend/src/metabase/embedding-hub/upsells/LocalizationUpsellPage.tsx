@@ -15,6 +15,7 @@ export function LocalizationUpsellPage() {
     <BaseUpsellPage
       campaign="content-translation"
       location="embedding-hub-localization"
+      feature="content_translation"
       header={t`Localization`}
       title={t`Translate your embedded content`}
       description={t`Upload a translation dictionary to translate content such as item titles, headings, filter labels, and data in your embedded components.`}

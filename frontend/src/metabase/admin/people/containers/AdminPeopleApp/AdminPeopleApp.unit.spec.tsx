@@ -194,10 +194,16 @@ describe("AdminPeopleApp", () => {
       expect(screen.getByText(nudgeText)).toBeInTheDocument();
       const link = screen.getByRole("link", { name: /try metabase pro/i });
       expect(link).toBeInTheDocument();
-      expect(link).toHaveAttribute(
-        "href",
-        expect.stringMatching(/^https:\/\/www.metabase.com\/upgrade/),
+      const url = new URL(link.getAttribute("href") ?? "");
+      expect(url.origin + url.pathname).toBe(
+        "https://store.staging.metabase.com/upgrade",
       );
+      expect(url.searchParams.get("utm_campaign")).toBe("sso");
+      expect(url.searchParams.get("utm_content")).toBe(
+        "people-groups-settings",
+      );
+      expect(url.searchParams.get("utm_users")).toBe("50");
+      expect(url.searchParams.get("email")).toBe("user@metabase.test");
     });
 
     it("should not be visible with less than 50 users", async () => {

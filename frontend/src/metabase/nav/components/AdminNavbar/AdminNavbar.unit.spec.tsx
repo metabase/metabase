@@ -81,6 +81,16 @@ describe("AdminNavbar", () => {
       expect(screen.getByTestId("store-link")).toBeInTheDocument();
     });
 
+    it("links the store icon to the store upgrade entry point", () => {
+      setup({ isAdmin: true, isPaidPlan: false });
+
+      const url = new URL(
+        screen.getByTestId("store-link").getAttribute("href") ?? "",
+      );
+      expect(url.pathname).toBe("/upgrade");
+      expect(url.search).toMatch(/^\?utm_source=product&utm_medium=upsell/);
+    });
+
     it("does not show store link when user is admin and on paid plan", () => {
       setup({ isAdmin: true, isPaidPlan: true });
       expect(screen.queryByTestId("store-link")).not.toBeInTheDocument();
