@@ -4,8 +4,10 @@ import {
   createMockCard,
   createMockColumn,
   createMockDatasetData,
+  createMockVisualizationSettings,
 } from "metabase-types/api/mocks";
 
+import { getPieRows } from "../../../shared/settings/pie";
 import type { RenderingContext } from "../../../types";
 
 import { getPieChartModel } from ".";
@@ -304,6 +306,51 @@ describe("getPieChartModel", () => {
 
       expect(slice?.color).toBe(color("accent3-dark"));
       expect(slice?.color).not.toBe("#123456");
+    });
+  });
+
+  describe("with a metric value above 2^53 (metabase#83510)", () => {
+    const setup = () => {
+      const bigIntRawSeries = [
+        {
+          card: createMockCard({ display: "pie" }),
+          data: createMockDatasetData({
+            cols: [
+              createMockColumn({ name: "name", base_type: "type/Text" }),
+              createMockColumn({ name: "size", base_type: "type/Decimal" }),
+            ],
+            rows: [
+              ["small", 5000000000000000],
+              ["medium", 8000000000000000],
+              ["large", "20000000000000000"],
+            ],
+          }),
+        },
+      ];
+      const bigIntSettings = createMockVisualizationSettings({
+        "pie.metric": "size",
+        "pie.dimension": ["name"],
+        "pie.sort_rows": true,
+        "pie.slice_threshold": 2.5,
+        column: () => ({}),
+      });
+
+      return getPieChartModel(
+        bigIntRawSeries,
+        {
+          ...bigIntSettings,
+          "pie.rows": getPieRows(bigIntRawSeries, bigIntSettings, String),
+        },
+        [],
+        renderingContext,
+      );
+    };
+
+    it("plots a slice for the value the API sends as a string and counts it in the total", () => {
+      const chartModel = setup();
+
+      expect(chartModel.sliceTree.get("large")?.value).toBe(20000000000000000);
+      expect(chartModel.total).toBe(33000000000000000);
     });
   });
 });

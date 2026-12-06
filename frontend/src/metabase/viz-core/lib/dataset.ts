@@ -7,6 +7,8 @@ import type {
   RowValues,
 } from "metabase-types/api";
 
+import { getNumberOr } from "./settings/row-values";
+
 /**
  * Sums two metric column values.
  *
@@ -15,15 +17,14 @@ import type {
  * @returns The sum of the two values unless both values are not numbers.
  */
 export const sumMetric = (left: RowValue, right: RowValue): number | null => {
-  if (typeof left === "number" && typeof right === "number") {
-    return left + right;
-  } else if (typeof left === "number") {
-    return left;
-  } else if (typeof right === "number") {
-    return right;
+  const leftNumber = getNumberOr(left, null);
+  const rightNumber = getNumberOr(right, null);
+
+  if (leftNumber !== null && rightNumber !== null) {
+    return leftNumber + rightNumber;
   }
 
-  return null;
+  return leftNumber ?? rightNumber;
 };
 
 /**
