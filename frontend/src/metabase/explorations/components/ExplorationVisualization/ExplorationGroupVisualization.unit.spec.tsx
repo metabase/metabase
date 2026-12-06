@@ -2,6 +2,7 @@ import { act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
+import { setupUserMetabotPermissionsEndpoint } from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
 import { setHighlightedComment } from "metabase/explorations/explorations.slice";
 import { createPage, createQuery } from "metabase/explorations/test-utils";
@@ -310,6 +311,7 @@ describe("ExplorationGroupVisualization", () => {
   beforeEach(() => {
     lastVisualizationProps = undefined;
     visualizationCommitCount = 0;
+    setupUserMetabotPermissionsEndpoint();
   });
 
   afterEach(() => {
@@ -775,13 +777,15 @@ describe("ExplorationGroupVisualization", () => {
       expect(typeof lastVisualizationProps?.onBrush).toBe("function");
     });
 
-    it("includes explore further", () => {
+    it("includes explore further", async () => {
       setup({ ...timeseriesSetup });
 
-      expect(screen.getByTestId("visualization-stub")).toHaveAttribute(
-        "data-action-names",
-        "explore-further,add-comment",
-      );
+      await waitFor(() => {
+        expect(screen.getByTestId("visualization-stub")).toHaveAttribute(
+          "data-action-names",
+          "explore-further,add-comment",
+        );
+      });
     });
   });
 

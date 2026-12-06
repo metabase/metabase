@@ -10,6 +10,7 @@ import {
   setupSetExplorationPageStarredEndpoint,
   setupSetExplorationPagesHiddenEndpoint,
   setupTimelinesEndpoints,
+  setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import {
   fireEvent,
@@ -130,6 +131,7 @@ function setup({
   );
   setupSetExplorationPagesHiddenEndpoint({ status: writeStatus });
   setupSetExplorationPageStarredEndpoint({ status: writeStatus });
+  setupUserMetabotPermissionsEndpoint();
 
   const { router, unmount } = renderWithProviders(
     <Route

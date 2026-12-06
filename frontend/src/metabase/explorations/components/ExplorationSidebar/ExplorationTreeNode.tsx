@@ -27,6 +27,7 @@ import {
   trackExplorationVisualizationChanged,
 } from "metabase/explorations/analytics";
 import { useCopyLink } from "metabase/explorations/hooks/useCopyLink";
+import { useUserMetabotPermissions } from "metabase/metabot/hooks";
 import {
   ActionIcon,
   Box,
@@ -203,6 +204,7 @@ function ExplorationGroupMenu({
   const [cancelThread] = useCancelExplorationThreadMutation();
   const [restartExplorationThread] = useRestartExplorationThreadMutation();
   const [setPagesHidden] = useSetPagesHiddenMutation();
+  const { hasNlqAccess } = useUserMetabotPermissions();
   const [sendToast] = useToast();
   const copyLink = useCopyLink();
 
@@ -299,6 +301,7 @@ function ExplorationGroupMenu({
     !isTerminalExplorationThreadStatus(thread.status);
   const canRestart =
     canWrite &&
+    hasNlqAccess &&
     thread != null &&
     isRestartableExplorationThreadStatus(thread.status);
 
