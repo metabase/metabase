@@ -242,6 +242,14 @@
                 qp.pipeline/*reduce*  (or reduce qp.pipeline/*reduce*)]
         (qp/process-query first-query rff)))))
 
+(defn- rows-with-unassigned-breakouts
+  "Return `rows` followed by the `breakouts` that are in neither `rows` nor `columns`, so that a breakout the column
+  split leaves out is pivoted as the last row, or return `rows` unchanged when both are empty."
+  [rows columns breakouts]
+  (if (or (seq rows) (seq columns))
+    (into (vec rows) (remove (set (concat rows columns))) breakouts)
+    rows))
+
 (mu/defn- column-name-pivot-options :- ::pivot-opts
   "Looks at the `pivot_table.column_split` key in the card's visualization settings and generates `pivot-rows` and
   `pivot-cols` to use for generating subqueries. Supports column name-based settings only."
@@ -265,8 +273,11 @@
         process-columns    (fn process-columns [column-names]
                              (when (seq column-names)
                                (into [] (keep column-name->index) column-names)))
-        pivot-opts         {:pivot-rows         (process-columns rows)
-                            :pivot-cols         (process-columns columns)
+        pivot-cols         (process-columns columns)
+        pivot-opts         {:pivot-rows         (rows-with-unassigned-breakouts (process-columns rows)
+                                                                                pivot-cols
+                                                                                (range (count breakouts)))
+                            :pivot-cols         pivot-cols
                             :pivot-measures     (process-columns values)
                             :show-row-totals    show-row-totals
                             :show-column-totals show-column-totals}]
@@ -325,8 +336,12 @@
         process-refs                  (fn process-refs [refs]
                                         (when (seq refs)
                                           (into [] (keep index-in-breakouts) refs)))
-        pivot-opts                    {:pivot-rows         (process-refs rows)
-                                       :pivot-cols         (process-refs columns)
+        pivot-cols                    (process-refs columns)
+        pivot-opts                    {:pivot-rows         (rows-with-unassigned-breakouts
+                                                            (process-refs rows)
+                                                            pivot-cols
+                                                            (range (count (lib/breakouts mbql5-query))))
+                                       :pivot-cols         pivot-cols
                                        :pivot-measures     (process-refs values)
                                        :show-row-totals    show-row-totals
                                        :show-column-totals show-column-totals}]
@@ -373,8 +388,10 @@
   [query        :- :metabase.lib.schema/query
    viz-settings :- [:maybe :metabase.lib.schema.visualization/visualization-settings]]
   (when-let [{:keys [rows columns]} (:pivot_table.column_split viz-settings)]
-    (let [row-uuids (resolve-refs-to-uuids query rows)
-          col-uuids (resolve-refs-to-uuids query columns)]
+    (let [col-uuids (resolve-refs-to-uuids query columns)
+          row-uuids (rows-with-unassigned-breakouts (resolve-refs-to-uuids query rows)
+                                                    col-uuids
+                                                    (map lib.options/uuid (lib/breakouts query)))]
       (when (or (seq row-uuids) (seq col-uuids))
         {:rows               (or row-uuids [])
          :columns            (or col-uuids [])
