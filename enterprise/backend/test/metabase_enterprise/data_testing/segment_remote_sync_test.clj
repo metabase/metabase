@@ -118,7 +118,7 @@
                                                       :definition (definition (:id synced) (:id synced-field))}
                           :model/SegmentTest t       {:segment_id (:id segment) :name "Only ones"}]
              (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/export"
-                                                           {:branch "main" :message "Push"})]
+                                                           {:message "Push"})]
                (is (=? {:status "successful"} (remote-sync.tu/wait-for-task! task_id))))
              (segment-test/update-segment-tests! [{:id (:id t) :description "changed"}])
              (testing "a changed segment test is listed with its segment, the segment's table, and the table's collection"

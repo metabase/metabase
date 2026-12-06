@@ -56,8 +56,6 @@ function Controls({ branch }: ControlsProps) {
   const pull = async (keepChanges?: boolean) => {
     try {
       const { task_id } = await importChanges({
-        branch,
-        expected_branch: branch,
         ...(keepChanges != null && {
           merge: keepChanges,
           force: !keepChanges,
@@ -104,7 +102,6 @@ function Controls({ branch }: ControlsProps) {
       />
       <PushModal
         opened={modal?.type === "push"}
-        branch={branch}
         onTaskStarted={handleTaskStarted}
         onClose={handleClose}
       />
