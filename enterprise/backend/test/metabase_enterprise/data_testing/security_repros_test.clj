@@ -241,6 +241,13 @@
   "An `empty` expectation of a transform test, which reads the transform's target, `public.orders_summary`."
   {:type "empty" :name "check" :sql "SELECT * FROM public.orders_summary WHERE 1 = 0"})
 
+(def ^:private test-type
+  "The `test_type` of a run of a test of each model."
+  {:model/CardTest      "card"
+   :model/TransformTest "transform"
+   :model/SegmentTest   "segment"
+   :model/MeasureTest   "measure"})
+
 (deftest impersonated-user-cannot-save-or-run-a-test-of-any-subject-test
   (data-testing.test-util/with-transforms-enabled #{:advanced-permissions :transforms-testing :transforms-basic}
     (do-with-unreachable-postgres
@@ -265,6 +272,10 @@
                                                                                               (lib/> (lib.metadata/field mp field-id) 0))}
                         :model/SegmentTest   {segment-test-id :id}   {:segment_id   segment-id
                                                                       :inputs       [sql-input]
+                                                                      :expectations [output-expectation]}
+                        :model/Measure       {measure-id :id}        (data-testing.test-util/measure-on table-id "orders")
+                        :model/MeasureTest   {measure-test-id :id}   {:measure_id   measure-id
+                                                                      :inputs       [sql-input]
                                                                       :expectations [output-expectation]}]
            (mt/with-db (t2/select-one :model/Database :id db-id)
              ;; As in `impersonated-user-cannot-save-or-run-a-data-test-test`, rasta's group is impersonated on the
@@ -286,14 +297,23 @@
                                    [:put (str "ee/segment-test/" segment-test-id)
                                     {:expectations [(assoc output-expectation :name "changed")]}]
                                    [:post (str "ee/segment-test/" segment-test-id "/run")]]]
+                                 ["measure-test" :model/MeasureTest
+                                  [[:post "ee/measure-test" {:measure_id measure-id :name "t" :inputs [sql-input]
+                                                             :expectations [output-expectation]}]
+                                   [:put (str "ee/measure-test/" measure-test-id)
+                                    {:inputs [(update sql-input :sql str ", 3 AS other")]}]
+                                   [:post (str "ee/measure-test/" measure-test-id "/run")]]]
                                  ["card-test" :model/CardTest
                                   [[:put (str "ee/card-test/" card-test-id)
                                     {:expectations [(assoc output-expectation :name "changed")]}]]]]
                        ;; Sends the request with the warehouse replaced by a recorder, and keeps the id of a test it
                        ;; creates, to delete it after.
-                       request! (fn [model user method path body]
-                                  (let [recorded (with-recorder! #(apply mt/user-http-request user method path
-                                                                         (when body [body])))]
+                       ;; `status` is the HTTP status the response must have, none when `nil`.
+                       request! (fn [model user method path body status]
+                                  (let [recorded (with-recorder! #(apply mt/user-http-request user method
+                                                                         (concat (when status [status])
+                                                                                 [path]
+                                                                                 (when body [body]))))]
                                     (when-let [id (and (= :post method) (not (str/ends-with? path "/run"))
                                                        (:id (:result recorded)))]
                                       (swap! created conj [model id]))
@@ -303,12 +323,12 @@
                              [method path body]             prefix-requests]
                        (testing (str (u/upper-case-en (name method)) " " path)
                          (testing "rasta is refused, and nothing reaches the warehouse"
-                           (let [{:keys [result sent roles]} (request! model :rasta method path body)]
+                           (let [{:keys [result sent roles]} (request! model :rasta method path body 403)]
                              (is (= (str prefix ".impersonated-user") (:error-code result)) (pr-str result))
                              (is (= [] sent))
                              (is (= [] roles))))
                          (testing "control: an admin's same request succeeds"
-                           (let [{:keys [result sent]} (request! model :crowberto method path body)]
+                           (let [{:keys [result sent]} (request! model :crowberto method path body nil)]
                              (if (str/ends-with? path "/run")
                                (do (is (= "passed" (:status result)) (pr-str result))
                                    (is (seq sent)))
@@ -316,7 +336,14 @@
                      (finally
                        (doseq [[model id] @created]
                          (t2/delete! model :id id))
-                       (t2/delete! :model/DataTestRun :test_id [:in [card-test-id transform-test-id segment-test-id]])))))))))))))
+                       ;; The admin's creations and updates, through the API, record Revisions.
+                       (doseq [[model id] (concat [[:model/CardTest card-test-id]
+                                                   [:model/TransformTest transform-test-id]
+                                                   [:model/SegmentTest segment-test-id]
+                                                   [:model/MeasureTest measure-test-id]]
+                                                  @created)]
+                         (t2/delete! :model/DataTestRun :test_type (test-type model) :test_id id)
+                         (t2/delete! :model/Revision :model (name model) :model_id id))))))))))))))
 
 (deftest impersonated-user-cannot-run-a-data-test-in-a-suite-or-revert-one-test
   (mt/with-premium-features #{:advanced-permissions :transforms-testing :transforms-basic}
@@ -485,6 +512,63 @@
                (finally
                  (t2/delete! :model/DataTestRun :test_type "action" :test_id [:in (conj @created 0)])
                  (actions.models/delete-actions! [action-id]))))))))))
+
+(deftest measure-test-impersonation-control-and-row-effects-test
+  (mt/with-premium-features #{:advanced-permissions :transforms-testing}
+    (do-with-unreachable-postgres
+     (fn [db-id]
+       (let [table-id (t2/select-one-pk :model/Table :db_id db-id)]
+         ;; Outside `mt/with-db`: the default attributes of a temporary Measure name a test-data Table.
+         (mt/with-temp [:model/Database    {other-db-id :id}  {}
+                        :model/Measure     {measure-id :id}   (data-testing.test-util/measure-on table-id "orders")
+                        :model/MeasureTest {test-id :id}      {:measure_id   measure-id
+                                                               :name         "saved"
+                                                               :inputs       [sql-input]
+                                                               :expectations [output-expectation]}]
+           (mt/with-db (t2/select-one :model/Database :id db-id)
+             (let [path    (str "ee/measure-test/" test-id)
+                   body    {:measure_id measure-id :name "t" :inputs [sql-input] :expectations [output-expectation]}
+                   inputs  {:inputs [(assoc sql-input :sql "SELECT 2 AS id")]}
+                   created (atom [])
+                   ;; Sends the request with the warehouse replaced by a recorder, and keeps the id of a test it creates.
+                   ;; `status` is the HTTP status the response must have, none when `nil`.
+                   request! (fn [method request-path request-body status]
+                              (let [recorded (with-recorder! #(apply mt/user-http-request :rasta method
+                                                                     (concat (when status [status])
+                                                                             [request-path]
+                                                                             (when request-body [request-body]))))]
+                                (when-let [id (and (= "ee/measure-test" request-path) (:id (:result recorded)))]
+                                  (swap! created conj id))
+                                recorded))]
+               (try
+                 (testing "control: rasta, impersonated on another Database, creates a test, changes its inputs and runs it"
+                   (impersonation.util-test/with-impersonations! {:impersonations [{:db-id other-db-id :attribute "role_attr"}]
+                                                                  :attributes     {"role_attr" "limited_role"}}
+                     (perms/set-database-permission! &group db-id :perms/view-data :unrestricted)
+                     (perms/set-database-permission! &group db-id :perms/create-queries :query-builder-and-native)
+                     (mt/with-data-analyst-role! (mt/user->id :rasta)
+                       (is (pos-int? (:id (:result (request! :post "ee/measure-test" body nil)))))
+                       (is (= test-id (:id (:result (request! :put path inputs nil)))))
+                       (let [{:keys [result sent]} (request! :post (str path "/run") nil nil)]
+                         (is (= "passed" (:status result)) (pr-str result))
+                         (is (seq sent))))))
+                 ;; The table of `impersonated-user-cannot-save-or-run-a-test-of-any-subject-test` checks the refusals
+                 ;; of a create, an update and a run; here, that a refused update leaves the inputs, and that a rename
+                 ;; is not refused.
+                 (impersonation.util-test/with-impersonations! {:impersonations [{:db-id db-id :attribute "role_attr"}]
+                                                                :attributes     {"role_attr" "limited_role"}}
+                   (mt/with-data-analyst-role! (mt/user->id :rasta)
+                     (testing "the update of the inputs is refused with a 403"
+                       (request! :put path (update-in inputs [:inputs 0 :sql] str ", 3 AS other") 403))
+                     (is (= "SELECT 2 AS id" (:sql (first (t2/select-one-fn :inputs :model/MeasureTest :id test-id))))
+                         "the refused update leaves the inputs as they were")
+                     (testing "a rename by rasta succeeds"
+                       (is (= "renamed" (:name (:result (request! :put path {:name "renamed"} nil)))))
+                       (is (= "renamed" (t2/select-one-fn :name :model/MeasureTest :id test-id))))))
+                 (finally
+                   (t2/delete! :model/DataTestRun :test_type "measure" :test_id [:in (conj @created test-id)])
+                   (t2/delete! :model/Revision :model "MeasureTest" :model_id [:in (conj @created test-id)])
+                   (t2/delete! :model/MeasureTest :id [:in (conj @created 0)])))))))))))
 
 (defn- seen-by!
   "What `user` gets, with the warehouse replaced by a recorder: whether they may run each of `tests`, `[model id]`
