@@ -10,7 +10,6 @@ import {
   waitForLoaderToBeRemoved,
 } from "__support__/ui";
 import { getNextId } from "__support__/utils";
-import { checkNotNull } from "metabase/utils/types";
 import {
   createMockCollection,
   createMockDatabase,
@@ -24,24 +23,21 @@ import { DatabasePane } from "./DatabasePane";
 const mockDatabaseApi = createMockDatabase();
 const database = mockDatabaseApi;
 
-const incompleteTableSearchResult = createMockSearchResult({
+const incompleteTable = createMockTable({
   id: getNextId(),
-  table_name: "Incomplete result",
-  model: "table",
+  name: "Incomplete result",
   initial_sync_status: "incomplete",
 });
 
-const abortedTableSearchResult = createMockSearchResult({
+const abortedTable = createMockTable({
   id: getNextId(),
-  table_name: "Aborted result",
-  model: "table",
+  name: "Aborted result",
   initial_sync_status: "aborted",
 });
 
-const completeTableSearchResult = createMockSearchResult({
+const completeTable = createMockTable({
   id: getNextId(),
-  table_name: "Complete result",
-  model: "table",
+  name: "Complete result",
   initial_sync_status: "complete",
 });
 
@@ -63,66 +59,70 @@ const setup = (options?: Partial<DatabasePaneProps>) => {
 describe("DatabasePane", () => {
   describe("table sync status", () => {
     it("should show tables with initial_sync_status='incomplete' as non-interactive (disabled)", async () => {
-      setup();
-      setupSearchEndpoints([incompleteTableSearchResult]);
+      const db = createMockDatabase({
+        id: getNextId(),
+        tables: [incompleteTable],
+      });
+
+      setup({ id: db.id });
+      setupDatabaseEndpoints(db);
 
       await waitForLoaderToBeRemoved();
 
-      const textElement = screen.getByText(
-        checkNotNull(incompleteTableSearchResult.table_name),
-      );
+      const textElement = screen.getByText(incompleteTable.name);
 
       expect(textElement).toBeInTheDocument();
       expect(textElement).toHaveAttribute("data-disabled", "true");
     });
 
     it("should show tables with initial_sync_status='aborted' as non-interactive (disabled)", async () => {
-      setup();
-      setupSearchEndpoints([abortedTableSearchResult]);
+      const db = createMockDatabase({
+        id: getNextId(),
+        tables: [abortedTable],
+      });
+
+      setup({ id: db.id });
+      setupDatabaseEndpoints(db);
 
       await waitForLoaderToBeRemoved();
 
-      const textElement = screen.getByText(
-        checkNotNull(abortedTableSearchResult.table_name),
-      );
+      const textElement = screen.getByText(abortedTable.name);
 
       expect(textElement).toBeInTheDocument();
       expect(textElement).toHaveAttribute("data-disabled", "true");
     });
 
     it("should show tables with initial_sync_status='complete' as interactive (enabled)", async () => {
-      setup();
-      setupSearchEndpoints([completeTableSearchResult]);
+      const db = createMockDatabase({
+        id: getNextId(),
+        tables: [completeTable],
+      });
+
+      setup({ id: db.id });
+      setupDatabaseEndpoints(db);
 
       await waitForLoaderToBeRemoved();
 
-      const textElement = screen.getByText(
-        checkNotNull(completeTableSearchResult.table_name),
-      );
+      const textElement = screen.getByText(completeTable.name);
 
       expect(textElement).toBeInTheDocument();
       await expectToBeEnabled(textElement);
     });
 
     it("should handle mix of complete, incomplete, and aborted tables in same list", async () => {
-      setup();
-      setupSearchEndpoints([
-        incompleteTableSearchResult,
-        abortedTableSearchResult,
-        completeTableSearchResult,
-      ]);
+      const db = createMockDatabase({
+        id: getNextId(),
+        tables: [incompleteTable, abortedTable, completeTable],
+      });
+
+      setup({ id: db.id });
+      setupDatabaseEndpoints(db);
 
       await waitForLoaderToBeRemoved();
 
-      const incompleteElement = screen.getByText(
-        checkNotNull(incompleteTableSearchResult.table_name),
-      );
-      const abortedElement = screen.getByText(
-        checkNotNull(abortedTableSearchResult.table_name),
-      );
-      const completeElement = screen.getByText(
-        checkNotNull(completeTableSearchResult.table_name),
-      );
+      const incompleteElement = screen.getByText(incompleteTable.name);
+      const abortedElement = screen.getByText(abortedTable.name);
+      const completeElement = screen.getByText(completeTable.name);
 
       expect(incompleteElement).toHaveAttribute("data-disabled", "true");
       expect(abortedElement).toHaveAttribute("data-disabled", "true");
@@ -144,17 +144,8 @@ describe("DatabasePane", () => {
         ],
       });
 
-      const table1 = createMockSearchResult({
-        id: getNextId(),
-        table_name: "Table 1",
-        model: "table",
-        table_schema: "public",
-        initial_sync_status: "complete",
-      });
-
       setup({ id: singleSchemaDb.id });
       setupDatabaseEndpoints(singleSchemaDb);
-      setupSearchEndpoints([table1]);
 
       await waitForLoaderToBeRemoved();
 
@@ -181,24 +172,8 @@ describe("DatabasePane", () => {
         ],
       });
 
-      const table1 = createMockSearchResult({
-        id: getNextId(),
-        table_name: "Table 1",
-        model: "table",
-        table_schema: "public",
-        initial_sync_status: "complete",
-      });
-      const table2 = createMockSearchResult({
-        id: getNextId(),
-        table_name: "Table 2",
-        model: "table",
-        table_schema: "analytics",
-        initial_sync_status: "complete",
-      });
-
       setup({ id: multiSchemaDb.id });
       setupDatabaseEndpoints(multiSchemaDb);
-      setupSearchEndpoints([table1, table2]);
 
       await waitForLoaderToBeRemoved();
 
@@ -223,27 +198,17 @@ describe("DatabasePane", () => {
 
   describe("tables", () => {
     it("should render multiple tables correctly", async () => {
-      const table1 = createMockSearchResult({
+      const db = createMockDatabase({
         id: getNextId(),
-        table_name: "Table 1",
-        model: "table",
-        initial_sync_status: "complete",
-      });
-      const table2 = createMockSearchResult({
-        id: getNextId(),
-        table_name: "Table 2",
-        model: "table",
-        initial_sync_status: "complete",
-      });
-      const table3 = createMockSearchResult({
-        id: getNextId(),
-        table_name: "Table 3",
-        model: "table",
-        initial_sync_status: "complete",
+        tables: [
+          createMockTable({ id: getNextId(), name: "Table 1" }),
+          createMockTable({ id: getNextId(), name: "Table 2" }),
+          createMockTable({ id: getNextId(), name: "Table 3" }),
+        ],
       });
 
-      setup();
-      setupSearchEndpoints([table1, table2, table3]);
+      setup({ id: db.id });
+      setupDatabaseEndpoints(db);
 
       await waitForLoaderToBeRemoved();
 
@@ -272,27 +237,62 @@ describe("DatabasePane", () => {
         ],
       });
 
-      const table1 = createMockSearchResult({
-        id: getNextId(),
-        table_name: "Table 1",
-        model: "table",
-        table_schema: "public",
-        initial_sync_status: "complete",
-      });
-      const table2 = createMockSearchResult({
-        id: getNextId(),
-        table_name: "Table 2",
-        model: "table",
-        table_schema: "analytics",
-        initial_sync_status: "complete",
-      });
-
       setup({ id: multiSchemaDb.id });
       setupDatabaseEndpoints(multiSchemaDb);
-      setupSearchEndpoints([table1, table2]);
 
       await waitForLoaderToBeRemoved();
       expect(screen.getByText("2 tables in 2 schemas")).toBeInTheDocument();
+    });
+
+    it("should list all database tables, not only those search returns", async () => {
+      const ordersTable = createMockTable({
+        id: getNextId(),
+        name: "orders",
+        display_name: "Orders",
+        schema: "public",
+      });
+      const eventsTable = createMockTable({
+        id: getNextId(),
+        name: "events",
+        display_name: "Events",
+        schema: "analytics",
+      });
+      const peopleTable = createMockTable({
+        id: getNextId(),
+        name: "people",
+        display_name: "People",
+        schema: "analytics",
+      });
+      const db = createMockDatabase({
+        id: getNextId(),
+        tables: [ordersTable, eventsTable, peopleTable],
+      });
+      const model = createMockSearchResult({
+        id: getNextId(),
+        name: "Model 1",
+        model: "dataset",
+        collection: createMockCollection({ id: 1, name: "Collection 1" }),
+      });
+      const ordersSearchResult = createMockSearchResult({
+        id: ordersTable.id,
+        name: ordersTable.display_name,
+        table_name: ordersTable.name,
+        table_schema: ordersTable.schema,
+        model: "table",
+      });
+
+      setup({ id: db.id });
+      setupDatabaseEndpoints(db);
+      setupSearchEndpoints([model, ordersSearchResult]);
+
+      await waitForLoaderToBeRemoved();
+
+      expect(screen.getByText("3 tables in 2 schemas")).toBeInTheDocument();
+      expect(screen.getByText("1 model in 1 collection")).toBeInTheDocument();
+
+      await userEvent.click(screen.getByText("analytics"));
+      expect(screen.getByText("Events")).toBeInTheDocument();
+      expect(screen.getByText("People")).toBeInTheDocument();
     });
   });
 
@@ -368,15 +368,13 @@ describe("DatabasePane", () => {
     });
 
     it("should return null when no models are present", async () => {
-      const table1 = createMockSearchResult({
+      const db = createMockDatabase({
         id: getNextId(),
-        table_name: "Table 1",
-        model: "table",
-        initial_sync_status: "complete",
+        tables: [createMockTable({ id: getNextId(), name: "Table 1" })],
       });
 
-      setup();
-      setupSearchEndpoints([table1]);
+      setup({ id: db.id });
+      setupDatabaseEndpoints(db);
 
       await waitForLoaderToBeRemoved();
 
@@ -388,15 +386,11 @@ describe("DatabasePane", () => {
   describe("user interactions", () => {
     it("should call onItemClick with correct type ('table') and item for tables", async () => {
       const onItemClick = jest.fn();
-      const table1 = createMockSearchResult({
-        id: getNextId(),
-        table_name: "Table 1",
-        model: "table",
-        initial_sync_status: "complete",
-      });
+      const table1 = createMockTable({ id: getNextId(), name: "Table 1" });
+      const db = createMockDatabase({ id: getNextId(), tables: [table1] });
 
-      setup({ onItemClick });
-      setupSearchEndpoints([table1]);
+      setup({ id: db.id, onItemClick });
+      setupDatabaseEndpoints(db);
 
       await waitForLoaderToBeRemoved();
 

@@ -53,8 +53,8 @@ const groupModelsByCollection = (models: SearchResult[]) => {
   );
 };
 
-const groupTablesBySchema = (tables: SearchResult[]) => {
-  const grouped = _.groupBy(tables, (table) => table.table_schema ?? "");
+const groupTablesBySchema = (tables: Table[]) => {
+  const grouped = _.groupBy(tables, (table) => table.schema);
 
   return _.pairs(grouped).map(
     ([id, tables = []]): ITreeNodeItem => ({
@@ -63,7 +63,7 @@ const groupTablesBySchema = (tables: SearchResult[]) => {
       icon: "folder_database",
       children: tables.map((table) => ({
         id: table.id,
-        name: table.name,
+        name: table.display_name,
         icon: "table",
         data: table,
       })),
@@ -73,7 +73,7 @@ const groupTablesBySchema = (tables: SearchResult[]) => {
 
 export type TablesListProps = {
   schemas: string[];
-  tables: SearchResult[];
+  tables: Table[];
   onItemClick: OnItemClick;
 };
 
@@ -149,7 +149,7 @@ const TablesList = ({ schemas, tables, onItemClick }: TablesListProps) => {
               <NodeListItemName
                 data-disabled={table.initial_sync_status !== "complete"}
               >
-                {table.table_name}
+                {table.name}
               </NodeListItemName>
             </NodeListItemLink>
           </li>
@@ -220,7 +220,9 @@ export const DatabasePane = ({
     data: databaseData,
     isLoading: isLoadingDatabase,
     error: databaseError,
-  } = useGetDatabaseQuery(databaseId != null ? { id: databaseId } : skipToken);
+  } = useGetDatabaseQuery(
+    databaseId != null ? { id: databaseId, include: "tables" } : skipToken,
+  );
 
   const {
     data: schemasData,
@@ -237,7 +239,7 @@ export const DatabasePane = ({
   } = useSearchQuery(
     databaseId != null
       ? {
-          models: ["dataset", "table"],
+          models: ["dataset"],
           table_db_id: databaseId,
           context: "data-picker",
         }
@@ -248,24 +250,20 @@ export const DatabasePane = ({
   const error = databaseError || schemasError || searchError;
 
   const schemas = useMemo(() => schemasData ?? [], [schemasData]);
-  const searchResults = useMemo(
-    () => searchResponse?.data ?? [],
-    [searchResponse],
-  );
 
   const tables = useMemo(
     () =>
-      searchResults
-        .filter((searchResult) => searchResult.model === "table")
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    [searchResults],
+      [...(databaseData?.tables ?? [])].sort((a, b) =>
+        a.display_name.localeCompare(b.display_name),
+      ),
+    [databaseData],
   );
   const models = useMemo(
     () =>
-      searchResults
-        .filter((searchResult) => searchResult.model === "dataset")
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    [searchResults],
+      [...(searchResponse?.data ?? [])].sort((a, b) =>
+        a.name.localeCompare(b.name),
+      ),
+    [searchResponse],
   );
 
   return (
