@@ -3825,6 +3825,7 @@
            search
            serialization
            settings
+           startup
            sync.analyze
            util
            warehouses
