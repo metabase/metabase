@@ -18,6 +18,7 @@
    [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.date-time-zone-functions-test :as qp.datetime-test]
    [metabase.query-processor.pivot :as qp.pivot]
+   [metabase.query-processor.pivot.test-util :as qp.pivot.test-util]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.test :as mt]
@@ -872,6 +873,27 @@
                     :effective_type           :type/Integer}]
                   :rows [[14 37.65 0 1] [nil 37.65 1 1] [14 nil 2 1] [nil nil 3 1]]}}
                 (qp.pivot/run-pivot-query pivot-query)))))))
+
+(deftest pivot-nested-field-breakout-column-names-test
+  (mt/test-driver :mongo
+    (testing "A single-query pivot names nested-field breakout columns as the multi-query pivot does (#88161)"
+      (mt/dataset geographical-tips
+        (let [mp       (mt/metadata-provider)
+              pivot-q  (-> (lib/query mp (lib.metadata/table mp (mt/id :tips)))
+                           (lib/breakout (lib.metadata/field mp (mt/id :tips :source :service)))
+                           (lib/breakout (lib.metadata/field mp (mt/id :tips :venue :name)))
+                           (lib/aggregate (lib/count))
+                           (assoc :pivot-rows [0] :pivot-cols [1]))
+              names    (fn [results] (mapv (juxt :name :display_name) (mt/cols results)))
+              expected (names (qp.pivot.test-util/with-multi-query-pivot! (qp.pivot/run-pivot-query pivot-q)))]
+          (doseq [[shape constraints] {"$facet"     {:max-results 2000}
+                                       "$unionWith" nil}]
+            (testing shape
+              (let [results (qp.pivot.test-util/with-single-query-pivot!
+                              (qp.pivot/run-pivot-query (cond-> pivot-q
+                                                          constraints (assoc :constraints constraints))))]
+                (is (some #(contains? % shape) (get-in results [:data :native_form :query])))
+                (is (= expected (names results)))))))))))
 
 (deftest ^:parallel nested-native-card-recompile-no-bson-wrappers-test
   (mt/test-driver :mongo
