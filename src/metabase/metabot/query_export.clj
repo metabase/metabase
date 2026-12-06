@@ -4,6 +4,7 @@
   provider, so the permission check in [[metabase.metabot.tools.shared.content-store]] runs first
   and this namespace turns its answer into the text the caller renders."
   (:require
+   [metabase.metabot.scope :as scope]
    [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.shared.llm-shape :as llm-shape]
    [metabase.metabot.util :as metabot.u]))
@@ -24,12 +25,18 @@
                     (contains? node "native"))))
          (tree-seq coll? seq query))))
 
+(defn sql-hidden?
+  "Whether `query` is native and the current user has no SQL generation, so the model may not see its SQL."
+  [query]
+  (and (native-query? query) (not (scope/sql-generation-allowed?))))
+
 (defn export->text
   "Render what [[shared.content-store/query-for-export]] returned, through `store`.
-  Nil when the permission check could not be made and the query is native: a structured query still
-  prints then, resolving nothing, but native SQL spells its table and column names out in the text."
+  Nil when [[sql-hidden?]], or when the permission check could not be made and the query is native: a structured
+  query still prints then, resolving nothing, but native SQL spells its table and column names out in the text."
   [{:keys [query mp unchecked?]} store]
-  (when-not (and unchecked? (native-query? query))
+  (when-not (or (sql-hidden? query)
+                (and unchecked? (native-query? query)))
     (llm-shape/export-gated-query-for-llm query mp store)))
 
 (defn- source-query-text

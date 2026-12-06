@@ -1098,6 +1098,13 @@
   403 on a card, measure or segment inside the query."
   "The query is hidden because it references content the user cannot read.")
 
+(defn- withheld-message
+  "The text that stands in for the body of the state `query` when it is withheld."
+  [query]
+  (if (query-export/sql-hidden? query)
+    "The query's SQL is hidden because SQL generation is off for the user."
+    query-withheld-message))
+
 (defn- export-state-query
   "Export a conversation-state query for presentation, nil when the user may not see it.
   `query-id` picks the treatment: an id seeded from the client's viewing context carries
@@ -1119,7 +1126,7 @@
      {:type        "conversation-query"
       :id          query-id
       :description (or (export-state-query query-id query)
-                       query-withheld-message)})
+                       (withheld-message query))})
     ;; The ids are the agent's own — it minted them in this conversation — so echoing them back is
     ;; not instance content.
     (not-in-conversation! {:id        query-id
@@ -1147,7 +1154,7 @@
                           (cond
                             (nil? query) "\nNo query is attached to this chart."
                             query-text   (str "\nQuery:\n" query-text)
-                            :else        (str "\n" query-withheld-message)))}))
+                            :else        (str "\n" (withheld-message query))))}))
     (fetch-conversation-query chart-id)))
 
 ;; ----- Dispatch -----
