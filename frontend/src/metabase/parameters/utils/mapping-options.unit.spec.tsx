@@ -400,6 +400,63 @@ describe("parameters/utils/mapping-options", () => {
 
         expect(getOptionNames(card, parameter)).toContain("Created At");
       });
+
+      it("should offer the aggregation stage's date breakout for a time grouping parameter when a custom column follows it (metabase#87087)", () => {
+        const card = structured({
+          stages: [
+            {
+              source: { type: "table", id: ORDERS_ID },
+              aggregations: [
+                { type: "operator", operator: "count", args: [] },
+                {
+                  type: "operator",
+                  operator: "sum",
+                  args: [{ type: "column", name: "TOTAL" }],
+                },
+              ],
+              breakouts: [
+                { type: "column", name: "CREATED_AT", unit: "month" },
+              ],
+            },
+            {
+              expressions: [
+                {
+                  name: "Average Total",
+                  value: {
+                    type: "operator",
+                    operator: "/",
+                    args: [
+                      { type: "column", name: "sum" },
+                      { type: "column", name: "count" },
+                    ],
+                  },
+                },
+              ],
+            },
+          ],
+        });
+        const parameter = createMockParameter({ type: "temporal-unit" });
+        const options = getParameterMappingOptions(
+          new Question(card, metadata),
+          parameter,
+          card,
+        );
+
+        expect(options).toEqual([
+          expect.objectContaining({
+            name: "Created At: Month",
+            target: [
+              "dimension",
+              [
+                "field",
+                ORDERS.CREATED_AT,
+                expect.objectContaining({ "temporal-unit": "month" }),
+              ],
+              { "stage-number": 0 },
+            ],
+          }),
+        ]);
+      });
     });
 
     describe("native query", () => {
