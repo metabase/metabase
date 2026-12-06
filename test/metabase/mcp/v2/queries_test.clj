@@ -8,6 +8,7 @@
    [metabase.mcp.v2.queries :as v2.queries]
    [metabase.mcp.v2.recovery-hints :as v2.recovery-hints]
    [metabase.metabot.tools.construct :as metabot.construct]
+   [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util.json :as json]))
@@ -150,6 +151,59 @@
       (is (= [400 "\"definition\" could not be resolved. Pass a full query."]
              (thrown #(v2.queries/resolve-external-query {} (message/msg ["Pass a full query."]))))))))
 
+(deftest card-source-not-runnable-test
+  (testing "MCP relays the refusal of a model whose tables the user cannot view, with a step that says not to retry"
+    (mt/with-premium-features #{}
+      (mt/with-temp [:model/Card {model-id :id} {:name          "Venues \"model\""
+                                                 :type          :model
+                                                 :database_id   (mt/id)
+                                                 :table_id      (mt/id :venues)
+                                                 :dataset_query {:database (mt/id)
+                                                                 :type     :query
+                                                                 :query    {:source-table (mt/id :venues)}}}]
+        (mt/with-no-data-perms-for-all-users!
+          (perms/set-database-permission! (perms/all-users-group) (mt/id) :perms/view-data :blocked)
+          (mt/with-test-user :rasta
+            (let [query {:lib/type "mbql/query"
+                         :stages   [{:lib/type "mbql.stage/mbql" :source-card model-id}]}]
+              (testing "execute_query and visualize_query"
+                (let [[status message] (thrown #(v2.queries/execute-representations-query query))]
+                  (is (= 403 status))
+                  (is (str/starts-with? (str message) "You can open \"Venues \\\"model\\\"\", but"))
+                  (is (str/includes? (str message) "Do not retry"))))
+              (testing "a `definition` passes the refusal through, not as a teaching error about its shape"
+                (let [[status message] (thrown #(v2.queries/resolve-external-query
+                                                 query (message/msg ["Pass a full query."])))]
+                  (is (= 403 status))
+                  (is (str/includes? (str message) "Do not retry"))
+                  (is (not (str/includes? (str message) "Pass a full query."))))))))))))
+
+(deftest card-source-preprocessing-failed-test
+  (testing "MCP relays a model whose query cannot be prepared as a final error, with a step that says not to retry"
+    (mt/with-temp [:model/Table {table-id :id} {:db_id (mt/id) :name "NO_FIELDS_TABLE" :active true}
+                   :model/Card  {model-id :id} {:name          "No fields model"
+                                                :type          :model
+                                                :database_id   (mt/id)
+                                                :table_id      table-id
+                                                :dataset_query {:database (mt/id)
+                                                                :type     :query
+                                                                :query    {:source-table table-id}}}]
+      (mt/with-test-user :rasta
+        (let [query {:lib/type "mbql/query"
+                     :stages   [{:lib/type "mbql.stage/mbql" :source-card model-id}]}]
+          (testing "execute_query and visualize_query"
+            (let [[status message] (thrown #(v2.queries/execute-representations-query query))]
+              (is (= 400 status))
+              (is (str/includes? (str message) "No fields model"))
+              (is (str/includes? (str message) "Do not retry"))
+              (is (not (str/includes? (str message) "NO_FIELDS_TABLE")))))
+          (testing "a `definition` passes the error through, not as a teaching error about its shape"
+            (let [[status message] (thrown #(v2.queries/resolve-external-query
+                                             query (message/msg ["Pass a full query."])))]
+              (is (= 400 status))
+              (is (str/includes? (str message) "Do not retry"))
+              (is (not (str/includes? (str message) "Pass a full query."))))))))))
+
 (defn- pipeline-failure
   "The exception [[v2.queries/execute-representations-query]] throws when the shared pipeline throws `e`."
   [e]
@@ -206,6 +260,22 @@
   (testing "GHY-4544: a non-agent error gains no hint"
     (let [original (ex-info "boom" {:status-code 500 :error :unknown-table})]
       (is (identical? original (pipeline-failure original))))))
+
+(deftest ^:parallel card-source-refusal-not-quoted-again-test
+  (testing "A card-source refusal is server text with the card name already quoted, so v2 does not quote it again"
+    (doseq [[error text hint]
+            [[:card-source-not-runnable
+              (str "You can open \"Venues \\\"model\\\"\", but you do not have access to the data or the saved "
+                   "questions under it, so no query on it can run.")
+              (str "Tell the user that they need access to the data and the saved questions under it. "
+                   "Do not retry with other columns or with another query on it.")]
+             [:card-source-preprocessing-failed
+              "Metabase cannot prepare the query of \"Venues \\\"model\\\"\", so no query on it can run."
+              (str "Tell the user that Metabase cannot run a query on it. "
+                   "Do not retry with other columns or with another query on it.")]]]
+      (testing error
+        (is (= (str text "\n" hint)
+               (ex-message (pipeline-failure (ex-info text {:agent-error? true :status-code 400 :error error})))))))))
 
 (deftest ^:parallel recovery-hint-test
   (testing "GHY-4544: a hint is a message"

@@ -891,6 +891,15 @@
   (mdb/select-batched #(t2/select (into [:model/Card :name :entity_id] queries/card-read-check-columns) :id [:in %])
                       card-ids))
 
+(mu/defn models-on-tables
+  "Return the unarchived models whose `table_id` is in `table-ids`, by ascending ID, with their name, entity ID,
+  Database ID, table ID and the columns needed by `can-read?`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (vec (sort-by :id (mdb/select-batched #(t2/select (into [:model/Card :name :entity_id :database_id :table_id]
+                                                          queries/card-read-check-columns)
+                                                    :type :model :archived false :table_id [:in %])
+                                        table-ids))))
+
 (mu/defn card-search-rows
   "The searchable columns of the Cards with `card-ids`."
   [card-ids :- [:sequential ::lib.schema.id/card]]

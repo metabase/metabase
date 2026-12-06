@@ -1621,3 +1621,29 @@
           (is (seq venues))
           (is (< (count checkins) (count all-checkins)))
           (is (empty? users)))))))
+
+(deftest get-metric-details-offers-a-model-to-a-view-only-user-test
+  (testing "A table metric whose table the user can view but not query names a readable model on that table"
+    (mt/with-temp [:model/Card {model-id :id model-eid :entity_id}
+                   {:name "Venues model" :type :model :database_id (mt/id) :table_id (mt/id :venues)
+                    :dataset_query (mt/mbql-query venues)}
+                   :model/Card {metric-id :id}
+                   {:name "Venues count" :type :metric :database_id (mt/id) :table_id (mt/id :venues)
+                    :dataset_query (mt/mbql-query venues {:aggregation [[:count]]})}]
+      (mt/with-no-data-perms-for-all-users!
+        ;; create-queries on another table, so that the database itself is readable
+        (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+        (perms/set-table-permission! (perms-group/all-users) (mt/id :orders) :perms/create-queries :query-builder)
+        (mt/with-current-user (mt/user->id :rasta)
+          (let [output (:structured-output (entity-details/get-metric-details
+                                            {:metric-id                  metric-id
+                                             :with-queryable-dimensions? true
+                                             :with-field-values?         false}))]
+            (is (= {:source_card_id                 model-id
+                    :source_card_name               "Venues model"
+                    :source_card_portable_entity_id model-eid}
+                   (select-keys output [:source_card_id :source_card_name :source_card_portable_entity_id
+                                        :base_table_id :source_unavailable])))
+            (is (not-any? #(contains? output %)
+                          [:queryable-dimensions :default_time_dimension_field_name :join-required-dimensions])
+                "the dimensions of the table are not shown; the model's own fields are")))))))
