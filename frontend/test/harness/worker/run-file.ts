@@ -59,6 +59,7 @@ import {
   restoreSharedPackages,
 } from "./package-loading.ts";
 import { globals, tryTo } from "./properties.ts";
+import { isReactStuck } from "./react-state.ts";
 import {
   recordRealmBaseline,
   restoreEnvironment,
@@ -88,6 +89,7 @@ import {
   clearPendingTimers,
   fakeClock,
   isPoisoned,
+  poisonWorker,
   realSystemTime,
   restoreTimerGlobals,
   trackTimers,
@@ -201,6 +203,7 @@ async function runFileInScope(t: TestContext, file: string): Promise<void> {
   try {
     await runFileSuite(t, fileSuite);
   } finally {
+    retireWorkerIfReactIsStuck("The file", { atFileEnd: true });
     logFile(path.relative(root, file), startedAt);
     await resetForNextFile();
     recordLateLeaks();
@@ -244,6 +247,9 @@ async function runBeforeAll(hooks: TestFunction[]): Promise<Failure | null> {
     }
   }
   recordPendingErrorOnFile();
+  if (failure) {
+    retireWorkerIfReactIsStuck("A beforeAll hook");
+  }
   return failure;
 }
 
@@ -255,9 +261,29 @@ async function runAfterAll(hooks: TestFunction[]): Promise<void> {
       await runHook(fn);
     } catch (error) {
       recordSuiteError("afterAll", error);
+      retireWorkerIfReactIsStuck("An afterAll hook");
     }
   }
   recordPendingErrorOnFile();
+}
+
+// React stays loaded in the worker, so a later file could not render. The
+// remaining tests of this file are skipped, and a new worker runs the next
+// file.
+function retireWorkerIfReactIsStuck(
+  culprit: string,
+  { atFileEnd = false } = {},
+): void {
+  if (isPoisoned() || !isReactStuck()) {
+    return;
+  }
+  poisonWorker();
+  const consequence = atFileEnd
+    ? "A new worker runs the next file."
+    : "The remaining tests of its file are skipped, and a new worker runs the next file.";
+  process.stderr.write(
+    `[harness] ${culprit} left React inside a commit. ${consequence}\n`,
+  );
 }
 
 function runHook(fn: TestFunction): Promise<unknown> {
@@ -332,7 +358,7 @@ async function runChildren(
 ): Promise<void> {
   for (const child of suite.children) {
     if (child.type === "suite") {
-      const skip = child.suite.mode === "skip";
+      const skip = isPoisoned() || child.suite.mode === "skip";
       if (skip) {
         recordNotRun(child.suite);
       }
@@ -342,8 +368,9 @@ async function runChildren(
       continue;
     }
     // A test that outlived its deadline is still running and still writing
-    // to the shared registries, so every test after it in this worker is
-    // skipped rather than scored against that mess.
+    // to the shared registries, and stuck React fails every later render. So
+    // after either, every later test and block of this file is skipped rather
+    // than scored against that mess.
     const identity = { ancestors: child.path, title: child.name };
     if (child.mode === "todo") {
       recordTodo([identity]);
@@ -408,6 +435,7 @@ async function runTest(test: TestNode, hooks: HookChain): Promise<void> {
     recordPassed(identity);
     return;
   }
+  retireWorkerIfReactIsStuck(`"${testScope.name}"`);
   recordFailure(testScope.name, failure.error, output, identity);
   throw failure.error;
 }
