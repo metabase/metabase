@@ -144,6 +144,7 @@ export interface QueryBuilderState {
   parameterValues: ParameterValuesMap;
 
   zoomedRowObjectId: number | string | null;
+  zoomedRowIndex: number | null;
   tableForeignKeyReferences: Record<number, ForeignKeyReference> | null;
 
   selectedTimelineEventIds: number[];

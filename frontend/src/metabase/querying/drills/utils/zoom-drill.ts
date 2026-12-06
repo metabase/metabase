@@ -16,7 +16,7 @@ export const zoomDrill: Drill<Lib.ZoomDrillThruInfo> = ({
   const isDashboard = clicked.extraData?.dashboard != null;
   // Unjustified type cast. FIXME
   const zoomInRow = clicked.extraData?.zoomInRow as
-    | ((opts: { objectId: string | number }) => Dispatcher)
+    | ((opts: { objectId: string | number; rowIndex?: number }) => Dispatcher)
     | undefined;
 
   const base = {
@@ -34,7 +34,13 @@ export const zoomDrill: Drill<Lib.ZoomDrillThruInfo> = ({
   }
 
   if (zoomInRow) {
-    return [{ ...base, action: () => zoomInRow({ objectId }) }];
+    return [
+      {
+        ...base,
+        action: () =>
+          zoomInRow({ objectId, rowIndex: clicked.origin?.rowIndex }),
+      },
+    ];
   }
 
   return [];
