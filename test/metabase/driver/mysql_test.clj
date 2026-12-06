@@ -50,7 +50,7 @@
    [toucan2.core :as t2])
   (:import
    (java.io File)
-   (java.sql Connection SQLException SQLTransientConnectionException)
+   (java.sql Connection DatabaseMetaData PreparedStatement SQLException SQLTransientConnectionException)
    (java.util Properties)
    (org.mariadb.jdbc UrlParser)))
 
@@ -1343,6 +1343,40 @@
 
          "webapp@localhost"
          "SET ROLE 'webapp'@'localhost';")))))
+
+(defn- timeout-recording-connection
+  "A MariaDB Connector/J `Connection` to a MySQL `version` server whose statements record their query timeouts."
+  ^Connection [^String version timeouts]
+  (let [metadata  (reify DatabaseMetaData
+                    (getDriverName [_] "MariaDB Connector/J")
+                    (getDatabaseProductVersion [_] version)
+                    (getDatabaseMajorVersion [_] (parse-long (first (str/split version #"\.")))))
+        statement (fn [conn]
+                    (reify PreparedStatement
+                      (getConnection [_] conn)
+                      (setQueryTimeout [_ seconds] (swap! timeouts conj seconds))
+                      (setObject [_ _ _])))]
+    (reify Connection
+      (getMetaData [_] metadata)
+      (createStatement [this _ _ _] (statement this))
+      (prepareStatement [this _ _ _ _] (statement this)))))
+
+(defn- statement-query-timeouts
+  "The query timeouts set on the statement that sql-jdbc creates with `params` for a MySQL `version` server."
+  [version params]
+  (let [timeouts (atom [])]
+    (sql-jdbc.execute/statement-or-prepared-statement
+     :mysql (timeout-recording-connection version timeouts) "SELECT 1" params nil)
+    @timeouts))
+
+(deftest mysql-26-statements-carry-no-query-timeout-test
+  (binding [driver.settings/*query-timeout-ms* 7000]
+    (doseq [[statement-type params] [["statement" []] ["prepared statement" ["shop"]]]]
+      (testing statement-type
+        (testing "a MySQL 9 server gets the query timeout"
+          (is (= [7] (statement-query-timeouts "9.7.1" params))))
+        (testing "a MySQL 26 server gets none, since MariaDB Connector/J would send it as SQL MySQL 26 rejects (#83703)"
+          (is (= [] (statement-query-timeouts "26.7.0" params))))))))
 
 (deftest ^:synchronized cancel-slow-mysql-query-via-query-timeout-test
   (mt/test-driver :mysql
