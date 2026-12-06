@@ -14,6 +14,7 @@
    [metabase.channel.render.style :as style]
    [metabase.config.core :as config]
    [metabase.formatter.core :as formatter]
+   [metabase.lib.core :as lib]
    [metabase.notification.payload.execute :as notification.execute]
    [metabase.pulse.render.test-util :as render.tu]
    [metabase.query-processor.test :as qp]
@@ -800,6 +801,34 @@
                                     (filter row-names))]
             (is (= (map :key (get-in funnel-card [:visualization_settings :funnel.rows]))
                    section-labels))))))))
+
+(deftest render-funnel-with-null-step-test
+  (testing "Static-viz Funnel Chart shows a null step as (empty) with its value, like the interactive funnel (#45261)"
+    (let [query (lib/native-query (mt/metadata-provider)
+                                  (str "select 'foo' as step, 10 as v"
+                                       " union all select 'baz', 8"
+                                       " union all select null, 6"
+                                       " union all select 'bar', 4"))
+          steps #{"foo" "baz" "(empty)" "bar"}]
+      (doseq [[desc viz-settings expected-steps]
+              [["in the order of the query's rows"
+                {}
+                ["foo" "baz" "(empty)" "bar"]]
+               ["in the order of saved funnel.rows"
+                {:funnel.rows [{:key "foo" :name "foo" :enabled true}
+                               {:key "(empty)" :name "(empty)" :enabled true}
+                               {:key "baz" :name "baz" :enabled true}
+                               {:key "bar" :name "bar" :enabled true}]}
+                ["foo" "(empty)" "baz" "bar"]]]]
+        (testing desc
+          (mt/with-temp [:model/Card {card-id :id} {:display                :funnel
+                                                    :dataset_query          query
+                                                    :visualization_settings viz-settings}]
+            (let [texts (->> (render.tu/render-card-as-hickory! card-id)
+                             (hik.s/select (hik.s/tag :tspan))
+                             (mapv (comp first :content)))]
+              (is (= expected-steps (filter steps texts)))
+              (is (some #{"60.00 %"} texts)))))))))
 
 ;; Test data with numeric first column and text second column
 ;; This matches the bug scenario: SELECT 100 as val, 'step 1' as step
