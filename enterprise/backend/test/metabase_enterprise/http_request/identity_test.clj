@@ -115,12 +115,11 @@
                      :model/User   user           {:email "tenant-identity@example.com" :tenant_id tenant-id}]
         (let [signed-claims (fn []
                               (claims (http-request/sign-identity
-                                       (identity-request :user (-> (select-keys user [:id :email :first_name :last_name])
+                                       (identity-request :user (-> (select-keys user [:id :email :first_name :last_name :tenant_id])
                                                                    (assoc :groups ["All tenant users"]))))))]
           (testing "with tenants off, no tenant"
             (is (not (contains? (signed-claims) (keyword "@tenant")))))
-          (testing "with tenants on, the tenant of the user with that id, read from the app DB, under the
-                    jwt-attribute-tenant name"
+          (testing "with tenants on, the slug of the user's tenant, under the jwt-attribute-tenant name"
             (mt/with-temporary-setting-values [use-tenants true]
               (is (= "acme" (get (signed-claims) (keyword "@tenant"))))
               (mt/with-temporary-setting-values [jwt-attribute-tenant "org"]

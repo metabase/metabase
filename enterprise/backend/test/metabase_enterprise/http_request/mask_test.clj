@@ -9,7 +9,9 @@
   (testing "a space is masked in its url and form encodings"
     (is (= "*** ***" (mask/mask "a%20b a+b" ["a b"]))))
   (testing "a quote in JSON"
-    (is (= "***" (mask/mask "a\\\"b" ["a\"b"])))))
+    (is (= "***" (mask/mask "a\\\"b" ["a\"b"]))))
+  (testing "a value as a URL holds it, `+` as %2B and `~` as it is"
+    (is (= "***" (mask/mask "a%2Bb~c" ["a+b~c"])))))
 
 (deftest ^:parallel mask-walk-test
   (is (= {:a ["*** x" {:b "***"}] :n 1}

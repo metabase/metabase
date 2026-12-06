@@ -3,11 +3,14 @@
   encoded for its position, and is never parsed again. Also what a save refuses in a template."
   (:require
    [clojure.string :as str]
+   [medley.core :as m]
+   [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase-enterprise.http-request.send :as send]
    [metabase.lib.core :as lib]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.json :as json]
+   [metabase.util.malli :as mu]
    [ring.util.codec :as codec])
   (:import
    (clojure.lang ExceptionInfo)
@@ -50,9 +53,9 @@
   "The namespace keyword and name of the placeholder token `token`, as `[:params \"deal_id\"]`. Throws a 400 for an
   unknown one."
   [{k :k}]
-  (let [[ns-name placeholder-name] (str/split k #"\." 2)
-        ns-key                     (keyword ns-name)
-        names                      (namespace-names ns-key)]
+  (let [[namespace-part placeholder-name] (str/split k #"\." 2)
+        ns-key                            (keyword namespace-part)
+        names                             (namespace-names ns-key)]
     (when-not (and (seq placeholder-name)
                    (or (= :any names) (contains? names placeholder-name)))
       (throw (invalid-parameters (tru "Unknown placeholder {0}." (str "{{" k "}}")))))
@@ -63,6 +66,16 @@
   [[token :as template-tokens]]
   (when (and (= 1 (count template-tokens)) (lib/parsed-param? token))
     token))
+
+(defn- method-key
+  "`method`, a keyword or a string such as `\"POST\"`, as a lower-case keyword."
+  [method]
+  (keyword (u/lower-case-en (u/qualified-name method))))
+
+(defn- body-type-key
+  "The type of `body` as a keyword, `:none` for no body."
+  [body]
+  (keyword (u/qualified-name (or (:type body) :none))))
 
 ;;; ------------------------------------------------- One token walk -----------------------------------------------
 
@@ -89,38 +102,45 @@
 (defn- missing-message [missing]
   (tru "Missing values for {0}." (str/join ", " (map #(str "{{" % "}}") missing))))
 
+(defn- check-not-missing
+  "Throws a 400 naming the placeholders `missing`, as `params.deal_id`, with an error for each parameter among them."
+  [missing]
+  (when-let [missing (seq (distinct missing))]
+    (throw (invalid-parameters
+            (missing-message missing)
+            :errors (into {}
+                          (keep #(when-let [[_ slug] (re-matches #"params\.(.+)" %)]
+                                   [slug (tru "This value is required.")]))
+                          missing)))))
+
 (defn- value->string
   [value]
   (if (sequential? value)
     (str/join "," (map value->string value))
     (str value)))
 
-(defn- raw [_ns-key s] s)
+(defn- raw [_ns-key s _before] s)
 
 (defn- render-template
-  "`template-tokens` with each placeholder replaced by `(value-of token)`, passed through `(encode ns-key s)`, as `{:s
-  string :values [[ns-key name start]]}`, `:values` holding the namespace, name and index in `:s` of each value put in.
-  An optional block is left out when one of its values is nil; throws when a value outside one is."
+  "`template-tokens` with each placeholder replaced by `(value-of token)`, passed through `(encode ns-key s before)`,
+  `before` being the text that comes before it, as `{:s string :values [[ns-key name start]]}`, `:values` holding the
+  namespace, name and index in `:s` of each value put in. An optional block is left out when one of its values is nil.
+  Outside one, a missing parameter throws and any other missing value is empty text."
   [template-tokens value-of encode]
   (let [{rendered :tokens :keys [missing]}
         (substitute template-tokens
                     (fn [token]
                       (when-some [value (value-of token)]
                         (let [[ns-key placeholder-name] (placeholder token)]
-                          [{::ns ns-key ::name placeholder-name ::s (encode ns-key (value->string value))}]))))]
-    (when-let [missing (seq (distinct missing))]
-      (throw (invalid-parameters
-              (missing-message missing)
-              :errors (into {}
-                            (keep #(when-let [[_ slug] (re-matches #"params\.(.+)" %)]
-                                     [slug (tru "This value is required.")]))
-                            missing))))
+                          [{::ns ns-key ::name placeholder-name ::value (value->string value)}]))))]
+    ;; only a parameter is the caller's to send; a user without a last name, or no app in a test, is no caller's error
+    (check-not-missing (filter #(str/starts-with? % "params.") missing))
     (reduce (fn [{:keys [s] :as acc} token]
               (if (string? token)
                 (update acc :s str token)
                 (-> acc
                     (update :values conj [(::ns token) (::name token) (count s)])
-                    (update :s str (::s token)))))
+                    (update :s str (encode (::ns token) (::value token) s)))))
             {:s "" :values []}
             rendered)))
 
@@ -197,11 +217,11 @@
              (lib/parsed-optional-param? %) (token-placeholders (:args %)))
           template-tokens))
 
-(defn template-names
+(mu/defn template-names
   "The names of the placeholders in `request-template` by namespace, a set for each (`{:params #{\"deal_id\"}
   :secrets #{} ...}`); nil when a template doesn't parse or names an unknown placeholder, which
   [[request-template-errors]] reports."
-  [request-template]
+  [request-template :- ::http-request.schema/request-template]
   (try
     (reduce (fn [names [ns-key placeholder-name]]
               (update names ns-key conj placeholder-name))
@@ -210,10 +230,10 @@
     (catch ExceptionInfo _
       nil)))
 
-(defn path-parameter-names
+(mu/defn path-parameter-names
   "The names of the `{{params.*}}` placeholders in the path of the URL of `request-template`: before its first literal
   `?` or `#`, an optional block's too. Throws a 400 for a URL template that doesn't parse."
-  [{:keys [url]}]
+  [{:keys [url]} :- ::http-request.schema/request-template]
   (let [{:keys [s values]} (sample-url (tokens url))
         end                (count (re-find #"[^?#]*" s))]
     (into #{}
@@ -234,7 +254,8 @@
         entries))
 
 (def ^:private raw-url-namespaces
-  "The namespaces whose values go in a URL as they are, so an env value can be a base URL."
+  "The namespaces whose values go in a URL as they are before its query, so an env value can be a base URL and a secret
+  a path."
   #{:env :secrets})
 
 (defn- host-end
@@ -245,9 +266,8 @@
              (re-find #"^[^/?#]*" url))))
 
 (defn- check-url
-  "Throws unless `url` is an http or https URL with a host and no `.` or `..` path segment. The scheme and host are
-  those [[send/origin]] reads, which binds secrets to origins, and the host is an IP address or a name of letters,
-  digits, `.`, `-` and `_` (a Docker service name, `crm_backend`, has one)."
+  "Throws unless `url` is an http or https URL whose host, as [[send/origin]] reads it, is an IP address or a name of
+  letters, digits, `.`, `-` and `_`, and that has no `.` or `..` path segment."
   [url]
   (let [^URI uri (try
                    (URI. url)
@@ -255,7 +275,7 @@
                      ;; not the message, which holds the URL and so any secret in it
                      (throw (invalid-parameters
                              (tru "The URL is invalid: {0} at index {1}." (.getReason e) (.getIndex e))))))]
-    ;; an IPv6 address in brackets has passed the URI parser's own check above
+    ;; `_` for a Docker service name, as `crm_backend`; an IPv6 address in brackets has passed the URI parser's check
     (when-not (some->> (send/origin url) second (re-matches #"[a-z0-9._-]+|\[.+\]"))
       (throw (invalid-parameters (tru "The URL must be an http or https URL with a host."))))
     ;; the decoded path, since some servers decode `%2F` and `%5C` before they resolve dot segments
@@ -275,8 +295,7 @@
 (defn- url-template-error
   "What [[render-request]] refuses in the URL template `url` whatever the values, or nil: a value other than an env
   value in the scheme and host of its [[sample-url]], or a literal scheme and host that [[check-url]] refuses. The
-  sample leaves out each [[after-host-block?]], since what follows one is in the host when it is left out. An env value
-  can hold `:` or `/`, so [[render-request]] checks the rendered URL again."
+  sample leaves out each [[after-host-block?]], since what follows one is in the host when it is left out."
   [url]
   (let [{:keys [s values]} (sample-url (remove after-host-block? (tokens url)))
         end                (host-end s)
@@ -293,22 +312,20 @@
         (catch ExceptionInfo e
           (ex-message e))))))
 
-(defn request-template-errors
+(mu/defn request-template-errors
   "What [[render-request]] refuses in `request-template` whatever the values, by the path of each part, or nil: a
   template that doesn't parse or names an unknown placeholder, a GET with a body, what [[header-errors]] finds, and
   what [[url-template-error]] refuses."
-  [{:keys [method url headers body] :as request-template}]
-  (let [template-errors (template-errors (template-entries request-template))
-        body-type       (keyword (name (or (:type body) :none)))]
+  [{:keys [method url headers body] :as request-template} :- ::http-request.schema/request-template]
+  (let [parse-errors (template-errors (template-entries request-template))]
     (not-empty
      (merge
-      (when (and (= :get (keyword (u/lower-case-en (name method))))
-                 (not= :none body-type))
+      (when (and (= :get (method-key method)) (not= :none (body-type-key body)))
         {[:body] (tru "A GET request can''t have a body.")})
       (header-errors headers)
-      (when-not (contains? template-errors [:url])
+      (when-not (contains? parse-errors [:url])
         (some->> (url-template-error url) (hash-map [:url])))
-      template-errors))))
+      parse-errors))))
 
 ;;; --------------------------------------------------- Rendering --------------------------------------------------
 
@@ -323,10 +340,10 @@
     value))
 
 (defn- encode-for-url
-  "`s`, the value of a placeholder in namespace `ns-key`, as it goes in a URL: raw for [[raw-url-namespaces]], else
-  url-encoded."
-  [ns-key s]
-  (if (raw-url-namespaces ns-key)
+  "`s`, the value of a placeholder in namespace `ns-key`, as it goes in a URL after the text `before`: as it is for
+  [[raw-url-namespaces]] before a `?`, else url-encoded."
+  [ns-key s before]
+  (if (and (raw-url-namespaces ns-key) (not (str/includes? before "?")))
     s
     ;; `+` too, which a query string would decode as a space
     (str/replace (codec/url-encode s) "+" "%2B")))
@@ -371,6 +388,7 @@
                                         :else                               (str before-fragment "?" query))
                                       (subs base fragment-start))
         end                      (host-end base)]
+    ;; again on the rendered URL, since an env value can hold `:` or `/` and so move the end of the host
     (when (some (fn [[ns-key _ start]] (and (not (raw-url-namespaces ns-key)) (< start end))) values)
       (throw (invalid-parameters (host-message))))
     (check-url url)
@@ -387,19 +405,19 @@
       :text (:s (render-template (tokens content) #(lookup ctx %) raw))
       (throw (invalid-parameters (tru "Unknown body type {0}." (name body-type)))))))
 
-(defn render-request
+(mu/defn render-request
   "`request-template`, the `request` map of an HTTP action, filled in from `ctx`, the values by namespace and name, as
   `{:method :url :headers :body-bytes :content-type :secret-names :env-names}`. Throws a 400 `invalid-parameters` for
   what it can't render or send, and a 400 `not-configured` for an env value or secret `ctx` lacks."
-  [{:keys [method url headers query body] :as request-template} ctx]
-  (let [method    (keyword (u/lower-case-en (name method)))
-        body-type (keyword (name (or (:type body) :none)))]
+  [{:keys [method url headers query body] :as request-template} :- ::http-request.schema/request-template
+   ctx                                                          :- ::http-request.schema/render-context]
+  (let [body-type (body-type-key body)]
     (when-let [[_path message] (first (request-template-errors request-template))]
       (throw (invalid-parameters message)))
     (let [headers          (render-headers headers ctx)
-          content-type-key (some #(when (= "content-type" (u/lower-case-en %)) %) (keys headers))
+          content-type-key (m/find-first #(= "content-type" (u/lower-case-en %)) (keys headers))
           names            (template-names request-template)]
-      {:method       method
+      {:method       (method-key method)
        :url          (render-url url query ctx)
        :headers      (dissoc headers content-type-key)
        :body-bytes   (some-> ^String (render-body body-type body ctx) (.getBytes StandardCharsets/UTF_8))

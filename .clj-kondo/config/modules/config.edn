@@ -3624,6 +3624,7 @@
    :model-imports #{:model/Dashboard
                     :model/DataPermissions
                     :model/Database
+                    :model/PermissionsGroup
                     :model/PermissionsGroupMembership
                     :model/PulseChannelRecipient
                     :model/Tenant}}
@@ -4527,10 +4528,10 @@
            global-system
            lib.schema
            premium-features
+           users
            util
            workspaces
-           enterprise/http-request}
-   :model-imports #{:model/PermissionsGroup}}
+           enterprise/http-request}}
 
   enterprise/http-request
   {:team       "Data Apps"
@@ -4551,8 +4552,7 @@
            users.schema
            users.tenants
            util
-           enterprise/sso}
-   :model-imports #{:model/User}}
+           enterprise/sso}}
 
   enterprise/library
   {:team "UX West"

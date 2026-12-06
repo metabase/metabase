@@ -23,3 +23,13 @@
         (is (= 5 (mt/with-partition-size 2
                    (users.db/delete-user-parameter-values! parameters))))
         (is (zero? (t2/count :model/UserParameterValue :dashboard_id dashboard-id)))))))
+
+(deftest user-group-names-test
+  (testing "the names of the groups of a user, in order"
+    (mt/with-temp [:model/PermissionsGroup           {zebras :id}    {:name "Zebras"}
+                   :model/PermissionsGroup           {aardvarks :id} {:name "Aardvarks"}
+                   :model/User                       {user-id :id}   {}
+                   :model/PermissionsGroupMembership _               {:user_id user-id :group_id zebras}
+                   :model/PermissionsGroupMembership _               {:user_id user-id :group_id aardvarks}]
+      (is (= ["Aardvarks" "Zebras"]
+             (users.db/user-group-names user-id))))))

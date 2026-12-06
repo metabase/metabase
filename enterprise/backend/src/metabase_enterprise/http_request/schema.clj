@@ -103,6 +103,12 @@
    [:timeout_ms    {:optional true} [:int {:min 1 :max 30000}]]
    [:sign_identity {:optional true} :boolean]])
 
+(mr/def ::render-context
+  "The values a request template's placeholders take, by namespace (`:params`, `:user`, ...) and name: text, a number,
+  a boolean or a list of them, or nil for none."
+  [:map-of :keyword [:map-of :string [:maybe [:or :string number? :boolean
+                                              [:sequential [:or :string number? :boolean]]]]]])
+
 (def ^:private result-scalar-types
   ["string" "integer" "number" "boolean" "json"])
 
@@ -138,7 +144,8 @@
                  [:email      ms/NonBlankString]
                  [:first_name {:optional true} [:maybe :string]]
                  [:last_name  {:optional true} [:maybe :string]]
-                 [:groups     {:description "the names of the user's Metabase groups"} [:sequential :string]]]]
+                 [:groups     {:description "the names of the user's Metabase groups"} [:sequential :string]]
+                 [:tenant_id  {:optional true :description "the id of the user's Tenant"} [:maybe ms/PositiveInt]]]]
    [:method     :keyword]
    [:url        :string]
    [:app        {:optional true :description "the slug of the data app that sends the request"} [:maybe :string]]

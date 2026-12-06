@@ -62,98 +62,137 @@
                 :when               (not (contains? stored used-name))]
             {:name used-name :set false :used_by used-by}))))
 
-(def ^:private kinds
-  "Each kind of named value by its route segment: its model, its key in [[http-request/all-usages]], its write
-  functions, and the bodies its create and update take."
-  {"secret" {:model   :model/HttpRequestSecret
-             :usages  :secrets
-             :create! models/create-http-request-secrets!
-             :update! models/update-http-request-secrets!
-             :delete! models/delete-http-request-secrets!
-             :create  [:map {:closed true}
-                       [:name          ::http-request.schema/name]
-                       [:value         ms/NonBlankString]
-                       [:allowed_hosts ::http-request.schema/allowed-hosts]]
-             :update  [:map {:closed true}
-                       [:name          {:optional true} ::http-request.schema/name]
-                       [:value         {:optional true} [:maybe :string]]
-                       [:allowed_hosts {:optional true} ::http-request.schema/allowed-hosts]]}
-   "env"    {:model   :model/HttpRequestEnv
-             :usages  :env
-             :create! models/create-http-request-envs!
-             :update! models/update-http-request-envs!
-             :delete! models/delete-http-request-envs!
-             :create  [:map {:closed true}
-                       [:name  ::http-request.schema/name]
-                       [:value :string]]
-             :update  [:map {:closed true}
-                       [:name  {:optional true} ::http-request.schema/name]
-                       [:value {:optional true} :string]]}})
+(def ^:private secrets
+  "The secrets: their model, their key in [[http-request/all-usages]], and their write functions."
+  {:model   :model/HttpRequestSecret
+   :usages  :secrets
+   :create! models/create-http-request-secrets!
+   :update! models/update-http-request-secrets!
+   :delete! models/delete-http-request-secrets!})
+
+(def ^:private env-values
+  "The env values: their model, their key in [[http-request/all-usages]], and their write functions."
+  {:model   :model/HttpRequestEnv
+   :usages  :env
+   :create! models/create-http-request-envs!
+   :update! models/update-http-request-envs!
+   :delete! models/delete-http-request-envs!})
+
+(defn- list-rows
+  "The stored rows of `kind` as the API lists them, followed by the names that items use and none of them has."
+  [{:keys [model usages]}]
+  (listed (http-request.db/stored-rows model) (usages (http-request/all-usages))))
 
 (defn- present
   "The stored row of `kind` with `id` as the API returns it, with the items that use its name; a 404 for no row."
   [{:keys [model usages]} id]
   (first (with-usage (usages (http-request/all-usages)) [(api/check-404 (http-request.db/stored-row model id))])))
 
-(defn- body-of
-  "`body` checked against the `schema-key` body of `kind`, a 400 naming each bad key otherwise."
-  [kind schema-key body]
-  (api.macros/decode-and-validate-params :body (schema-key kind) body))
-
-(api.macros/defendpoint :get "/:kind" :- [:sequential [:or ::secret ::env ::not-set]]
-  "The secrets or env values that HTTP requests can use, secrets without their values, followed by the names that items
-  use and none of them has."
-  [{:keys [kind]} :- [:map {:closed true}
-                      [:kind [:enum "secret" "env"]]]]
-  (api/check-superuser)
-  (let [{:keys [model usages]} (kinds kind)]
-    (listed (http-request.db/stored-rows model) (usages (http-request/all-usages)))))
-
-(api.macros/defendpoint :get "/:kind/:id" :- [:or ::secret ::env]
-  "The secret or env value with `id`, a secret without its value."
-  [{:keys [kind id]} :- [:map {:closed true}
-                         [:kind [:enum "secret" "env"]]
-                         [:id   ms/PositiveInt]]]
-  (api/check-superuser)
-  (present (kinds kind) id))
-
-(api.macros/defendpoint :post "/:kind" :- [:or ::secret ::env]
-  "Create a secret, which HTTP requests send only to its allowed hosts and which is never returned, or an env value."
-  [{:keys [kind]} :- [:map {:closed true}
-                      [:kind [:enum "secret" "env"]]]
-   _query-params
-   body :- [:map {:closed false}]]
-  (api/check-superuser)
-  (let [{:keys [create!] :as kind} (kinds kind)
-        [{:keys [id]}]             (create! [(assoc (body-of kind :create body) :creator_id api/*current-user-id*)])]
+(defn- create-row!
+  "Create a row of `kind` from `body`, as the current user's, and return it as the API does."
+  [{:keys [create!] :as kind} body]
+  (let [[{:keys [id]}] (create! [(assoc body :creator_id api/*current-user-id*)])]
     (present kind id)))
 
-(api.macros/defendpoint :put "/:kind/:id" :- [:or ::secret ::env]
-  "Update a secret or env value. A blank or missing secret value keeps the stored one, unless the allowed hosts change:
-  then the value is required."
-  [{:keys [kind id]} :- [:map {:closed true}
-                         [:kind [:enum "secret" "env"]]
-                         [:id   ms/PositiveInt]]
-   _query-params
-   body :- [:map {:closed false}]]
-  (api/check-superuser)
-  (let [{:keys [model update!] :as kind} (kinds kind)
-        body                             (body-of kind :update body)]
-    (api/check-404 (http-request.db/stored-row model id))
-    (update! [(cond-> (assoc body :id id)
-                (and (= model :model/HttpRequestSecret) (str/blank? (:value body))) (dissoc :value))])
-    (present kind id)))
+(defn- update-row!
+  "Apply `body` to the row of `kind` with `id`, a 404 for no row, and return it as the API does."
+  [{:keys [model update!] :as kind} id body]
+  (api/check-404 (http-request.db/stored-row model id))
+  (update! [(assoc body :id id)])
+  (present kind id))
 
-(api.macros/defendpoint :delete "/:kind/:id" :- ::api/generic-204-no-content
-  "Delete a secret or env value. Items that use its name see it as not set."
-  [{:keys [kind id]} :- [:map {:closed true}
-                         [:kind [:enum "secret" "env"]]
-                         [:id   ms/PositiveInt]]]
+(defn- delete-row!
+  "Delete the row of `kind` with `id`, a 404 for no row."
+  [{:keys [model delete!]} id]
+  (api/check-404 (http-request.db/stored-row model id))
+  (delete! [id])
+  api/generic-204-no-content)
+
+(api.macros/defendpoint :get "/secret" :- [:sequential [:or ::secret ::not-set]]
+  "The secrets that HTTP requests can use, without their values, followed by the names that items use and no secret
+  has."
+  []
   (api/check-superuser)
-  (let [{:keys [model delete!]} (kinds kind)]
-    (api/check-404 (http-request.db/stored-row model id))
-    (delete! [id])
-    api/generic-204-no-content))
+  (list-rows secrets))
+
+(api.macros/defendpoint :get "/secret/:id" :- ::secret
+  "The secret with `id`, without its value."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (api/check-superuser)
+  (present secrets id))
+
+(api.macros/defendpoint :post "/secret" :- ::secret
+  "Create a secret, which HTTP requests send only to its allowed hosts and which is never returned."
+  [_route-params
+   _query-params
+   body :- [:map {:closed true}
+            [:name          ::http-request.schema/name]
+            [:value         ms/NonBlankString]
+            [:allowed_hosts ::http-request.schema/allowed-hosts]]]
+  (api/check-superuser)
+  (create-row! secrets body))
+
+(api.macros/defendpoint :put "/secret/:id" :- ::secret
+  "Update a secret. A blank or missing value keeps the stored one, unless the allowed hosts change: then the value is
+  required."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]
+   _query-params
+   body :- [:map {:closed true}
+            [:name          {:optional true} ::http-request.schema/name]
+            [:value         {:optional true} [:maybe :string]]
+            [:allowed_hosts {:optional true} ::http-request.schema/allowed-hosts]]]
+  (api/check-superuser)
+  (update-row! secrets id (cond-> body (str/blank? (:value body)) (dissoc :value))))
+
+(api.macros/defendpoint :delete "/secret/:id" :- ::api/generic-204-no-content
+  "Delete a secret. Items that use its name see it as not set."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (api/check-superuser)
+  (delete-row! secrets id))
+
+(api.macros/defendpoint :get "/env" :- [:sequential [:or ::env ::not-set]]
+  "The env values that HTTP requests can use, followed by the names that items use and no env value has."
+  []
+  (api/check-superuser)
+  (list-rows env-values))
+
+(api.macros/defendpoint :get "/env/:id" :- ::env
+  "The env value with `id`."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (api/check-superuser)
+  (present env-values id))
+
+(api.macros/defendpoint :post "/env" :- ::env
+  "Create an env value."
+  [_route-params
+   _query-params
+   body :- [:map {:closed true}
+            [:name  ::http-request.schema/name]
+            [:value :string]]]
+  (api/check-superuser)
+  (create-row! env-values body))
+
+(api.macros/defendpoint :put "/env/:id" :- ::env
+  "Update an env value."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]
+   _query-params
+   body :- [:map {:closed true}
+            [:name  {:optional true} ::http-request.schema/name]
+            [:value {:optional true} :string]]]
+  (api/check-superuser)
+  (update-row! env-values id body))
+
+(api.macros/defendpoint :delete "/env/:id" :- ::api/generic-204-no-content
+  "Delete an env value. Items that use its name see it as not set."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (api/check-superuser)
+  (delete-row! env-values id))
 
 (def routes
   "`/api/ee/http-request` routes."

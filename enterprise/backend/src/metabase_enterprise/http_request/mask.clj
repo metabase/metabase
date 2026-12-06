@@ -16,11 +16,13 @@
   [value]
   (let [json-escaped (let [s (json/encode value)] (subs s 1 (dec (count s))))
         url-encoded  (codec/url-encode value)
-        ;; ring leaves `/` and a few more characters as they are, other encoders do not
+        ;; ring leaves `+` and `~` as they are, other encoders do not
         strict       (URLEncoder/encode ^String value "UTF-8")]
     (distinct
      [value
       url-encoded
+      ;; as a URL holds a value, `+` encoded too
+      (str/replace url-encoded "+" "%2B")
       (str/replace url-encoded "%20" "+")
       strict
       (str/replace strict "+" "%20")

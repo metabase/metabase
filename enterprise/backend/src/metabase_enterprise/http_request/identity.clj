@@ -6,7 +6,6 @@
    [buddy.sign.jwt :as jwt]
    [buddy.sign.util :as buddy-util]
    [clojure.string :as str]
-   [metabase-enterprise.http-request.db :as http-request.db]
    [metabase-enterprise.http-request.schema :as http-request.schema]
    [metabase-enterprise.http-request.send :as send]
    [metabase-enterprise.http-request.settings :as http-request.settings]
@@ -44,21 +43,16 @@
                    (send/origin-string request-origin))
               (tru "The user''s identity can only be sent to an http or https URL with a host."))))))
 
-(defn- tenant-slug
-  "The slug of the Tenant of the User with `user-id`, read from the app DB rather than taken from the caller, or nil."
-  [user-id]
-  (:slug (tenants/user->tenant {:tenant_id (http-request.db/user-tenant-id user-id)})))
-
 (defn- user-claims
   "The claims about `user`, under the names JWT SSO login reads them from."
-  [{:keys [id email first_name last_name groups]}]
+  [{:keys [email first_name last_name groups] :as user}]
   (u/remove-nils
    (cond-> {(sso-settings/jwt-attribute-email)     email
             (sso-settings/jwt-attribute-firstname) first_name
             (sso-settings/jwt-attribute-lastname)  last_name
             (sso-settings/jwt-attribute-groups)    groups}
      (setting/get :use-tenants)
-     (assoc (sso-settings/jwt-attribute-tenant) (tenant-slug id)))))
+     (assoc (sso-settings/jwt-attribute-tenant) (:slug (tenants/user->tenant user))))))
 
 (defn- htu
   "`url`, whose origin is `request-origin`, without its query, fragment and userinfo, as RFC 9449 defines `htu`, so a
