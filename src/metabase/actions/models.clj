@@ -1196,12 +1196,8 @@
 
 (defmethod remote-sync/spec :model/Action
   [_model]
-  {:synced-items              actions.db/synced-action-items
-   :synced-filter-clause      actions.db/synced-actions-clause
-   ;; HTTP action files are written by hand in the synced repository, which is how an agent makes one
-   :hand-written?             actions.http-action/http-type?
-   ;; kept in step with [[actions.serialization/creator-transform]], which imports no creator of an HTTP action
-   :hand-written-ignored-keys #{:creator_id}})
+  {:synced-items         actions.db/synced-action-items
+   :synced-filter-clause actions.db/synced-actions-clause})
 
 (defmethod search/spec :model/Action
   [_model]

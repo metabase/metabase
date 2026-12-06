@@ -5,8 +5,7 @@
   and `:yaml`, `:resources` and `:entity`, the content of those files and the entity, which a document of a tree read
   from its files has and [[load-documents]] gives the others. A document of the app DB also has the `:row` `[model pk]`
   it is exported from, and a document of a tree, or one of the app DB after [[assoc-paths]], the `:path` of its YAML
-  file. A tree's document of an entity that people write by hand has the text the export writes of it as its `:yaml`,
-  and the blob id of that text as its `:blob-id` (see [[in-export-layout]])."
+  file."
   (:require
    [clojure.string :as str]
    [metabase-enterprise.dependencies.remote-sync-object :as deps.remote-sync-object]
@@ -174,26 +173,10 @@
                   (:resource-blob-ids doc))
       [k (-> doc (assoc :path path) (dissoc :row))])))
 
-(defn- in-export-layout
-  "`doc`, the loaded document a tree holds of an entity of `model`, with the text the export writes of what the entity
-  loads as its `:yaml`, and the blob id of that text as its `:blob-id`, when the `:hand-written?` of the spec of `model`
-  holds for the entity: that of the entity [[serialization/as-exported]], without the `:hand-written-ignored-keys` of
-  the spec. A file written by hand in another layout than the export's, with its keys in another order or flow
-  collections, or with a key the export leaves out, then has the same content as the export of what it loads, so that
-  importing it isn't a change."
-  [model {:keys [entity] :as doc}]
-  (let [{:keys [hand-written? hand-written-ignored-keys]
-         :or   {hand-written? (constantly false)}} (remote-sync/spec model)]
-    (if (hand-written? entity)
-      (let [yaml (serialization/entity-yaml
-                  (serialization/as-exported model (apply dissoc entity hand-written-ignored-keys)))]
-        (assoc doc :yaml yaml :blob-id (serialization/blob-id yaml)))
-      doc)))
-
 (defn tree-documents
   "The documents of the entity YAML files of the tree of `version` of `repo`, a [[protocol/Repository]], reusing a
   document of `known`, documents of a tree or of the app DB, whose YAML file and resource files have the same ids, and
-  reading and parsing only the other files, each [[in-export-layout]]; none for a nil `version`."
+  reading and parsing only the other files; none for a nil `version`."
   [repo version known]
   (if version
     (let [exported? (set (remote-sync/exported-models))
@@ -201,10 +184,7 @@
           by-id     (into {} (map (fn [[k doc]] [(:blob-id doc) [k doc]])) known)
           paths     (filterv serialization/entity-file-path? (keys ids))
           reused    (into {} (keep #(some->> (reused-document by-id ids %) (vector %))) paths)
-          fresh     (into {}
-                          (comp (filter (comp exported? ffirst))
-                                (map (fn [[[model :as k] doc]] [(:path doc) [k (in-export-layout model doc)]])))
-                          (read-documents repo ids (filterv (complement reused) paths)))]
+          fresh     (into {} (map (juxt (comp :path second) identity)) (read-documents repo ids (filterv (complement reused) paths)))]
       (into {}
             (comp (map #(or (reused %) (fresh %)))
                   (filter (comp exported? ffirst)))
