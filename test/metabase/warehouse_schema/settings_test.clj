@@ -1,9 +1,12 @@
 (ns metabase.warehouse-schema.settings-test
   (:require
    [clojure.test :refer :all]
+   [metabase.settings.core :as setting]
+   [metabase.startup.core :as startup]
    [metabase.test :as mt]
    [metabase.test.util :as tu]
    [metabase.warehouse-schema.humanization :as humanization]
+   [metabase.warehouse-schema.models.field :as field]
    [metabase.warehouse-schema.models.field-user-settings :as field-user-settings]
    [metabase.warehouse-schema.models.table :as table]
    [metabase.warehouse-schema.settings :as warehouse-schema.settings]
@@ -83,6 +86,29 @@
           (is (= "Some Other Name" (t2/select-one-fn :display_name :model/Field, :id custom-id))))
         (testing "a humanized display name is rewritten to the new strategy"
           (is (= "bird_watchers" (t2/select-one-fn :display_name :model/Field, :id synced-id))))))))
+
+(deftest env-var-strategy-re-humanizes-names-at-startup-test
+  (testing "at startup, a strategy that MB_HUMANIZATION_STRATEGY sets re-humanizes the names the stored one computed"
+    (let [db-id (mt/id)]
+      (tu/with-temporary-raw-setting-values [humanization-strategy "none"]
+        (let [[{table-id :id}] (table/create-tables! [{:db_id db-id :name "toucansare_cool" :active true}])
+              [{field-id :id}] (field/create-fields! [{:table_id      table-id
+                                                       :name          "bird_watchers"
+                                                       :base_type     :type/Text
+                                                       :database_type "TEXT"}])
+              display-name     #(t2/select-one-fn :display_name %1 :id %2)]
+          (try
+            (is (= "toucansare_cool" (display-name :model/Table table-id)))
+            (is (= "bird_watchers" (display-name :model/Field field-id)))
+            (mt/with-temp-env-var-value! [mb-humanization-strategy "simple"]
+              @(startup/def-startup-logic! ::warehouse-schema.settings/apply-humanization-strategy-env-var)
+              (testing "the Table and the Field get the env var's humanization"
+                (is (= "Toucansare Cool" (display-name :model/Table table-id)))
+                (is (= "Bird Watchers" (display-name :model/Field field-id))))
+              (testing "the env var's strategy is stored, so the next startup leaves the names alone"
+                (is (= "simple" (setting/db-stored-value :humanization-strategy)))))
+            (finally
+              (table/delete-tables! [table-id]))))))))
 
 (deftest invalid-strategies-default-to-simple
   (tu/with-temporary-raw-setting-values [humanization-strategy "invalid-choice"]
