@@ -47,6 +47,10 @@ const DATA_SOURCE_SEARCH_PARAMS: MiniPickerSearchParams = {
   filter_items_in_personal_collection: "exclude-others",
 };
 
+const NON_PERSONAL_DATA_SOURCE_SEARCH_PARAMS: MiniPickerSearchParams = {
+  filter_items_in_personal_collection: "exclude",
+};
+
 export interface NotebookDataPickerProps {
   title: string;
   query: Lib.Query;
@@ -225,6 +229,16 @@ function ModernDataPicker({
 }: ModernDataPickerProps) {
   const context = useNotebookContext();
   const getItemTooltip = context.dataPickerOptions?.getItemTooltip;
+  const hasPersonalCollections =
+    context.dataPickerOptions?.hasPersonalCollections ?? true;
+  const modalOptions = useMemo(
+    () => ({
+      getItemTooltip,
+      hasPersonalCollections,
+      hasRecents: hasPersonalCollections,
+    }),
+    [getItemTooltip, hasPersonalCollections],
+  );
   const modalModelList = getModelFilterList(context, hasMetrics);
   const miniPickerModelList = getModelFilterList(
     context,
@@ -300,7 +314,11 @@ function ModernDataPicker({
         // minipicker doesn't support picking a database
         models={miniPickerModelList.filter((model) => model !== "database")}
         searchQuery={dataSourceSearchQuery}
-        searchParams={DATA_SOURCE_SEARCH_PARAMS}
+        searchParams={
+          hasPersonalCollections
+            ? DATA_SOURCE_SEARCH_PARAMS
+            : NON_PERSONAL_DATA_SOURCE_SEARCH_PARAMS
+        }
         onBrowseAll={() => setIsBrowsing(true)}
         trapFocus={focusPicker}
         onChange={handleMiniPickerChange}
@@ -330,7 +348,7 @@ function ModernDataPicker({
                 shouldDisableDatabase?.(i)),
             );
           }}
-          options={getItemTooltip ? { getItemTooltip } : undefined}
+          options={modalOptions}
           // searchQuery={dataSourceSearchQuery} ?
         />
       )}

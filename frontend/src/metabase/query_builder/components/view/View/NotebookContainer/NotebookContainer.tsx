@@ -1,9 +1,10 @@
 import type { SyntheticEvent, TransitionEventHandler } from "react";
-import { forwardRef, useEffect, useState } from "react";
+import { forwardRef, useEffect, useMemo, useState } from "react";
 import type { ResizableBoxProps, ResizeCallbackData } from "react-resizable";
 import { ResizableBox } from "react-resizable";
 import { useWindowSize } from "react-use";
 
+import { skipToken, useGetCollectionQuery } from "metabase/api";
 import { useIsSmallScreen } from "metabase/common/hooks/use-is-small-screen";
 import {
   Notebook,
@@ -42,6 +43,21 @@ export const NotebookContainer = ({
 }: NotebookContainerProps) => {
   const [shouldShowNotebook, setShouldShowNotebook] = useState(isOpen);
   const { width: windowWidth } = useWindowSize();
+
+  const dashboardId = question.dashboardId();
+  const collectionId = question.collectionId();
+  const { data: dashboardCollection } = useGetCollectionQuery(
+    dashboardId != null && collectionId != null
+      ? { id: collectionId }
+      : skipToken,
+  );
+  const dataPickerOptions = useMemo(
+    () => ({
+      hasPersonalCollections:
+        dashboardId == null || dashboardCollection?.is_personal === true,
+    }),
+    [dashboardId, dashboardCollection],
+  );
 
   useEffect(() => {
     if (isOpen) {
@@ -145,6 +161,7 @@ export const NotebookContainer = ({
             runQuestionQuery={runQuestionQuery}
             setQueryBuilderMode={setQueryBuilderMode}
             hasVisualizeButton={hasVisualizeButton}
+            dataPickerOptions={dataPickerOptions}
           />
         </Box>
       )}
