@@ -200,16 +200,24 @@
   ([metadata-providerable :- ::lib.schema.metadata/metadata-providerable
     query-text            :- ::common/non-blank-string
     existing-tags         :- [:maybe ::lib.schema.template-tag/template-tags]]
-   (let [direct-tags        (recognize-template-tags query-text)
-         tags-from-snippets (extract-snippet-tags metadata-providerable direct-tags)
-         query-tags         (merge-template-tags direct-tags tags-from-snippets)]
-     (if (or (seq query-tags)
-             (seq existing-tags))
-       ;; If there's at least some tags, unify them.
-       (->> (unify-template-tags query-tags existing-tags)
-            (add-snippet-ids metadata-providerable))
-       ;; Otherwise just an empty vector, no tags.
-       []))))
+   (if-let [direct-tags (try
+                          (recognize-template-tags query-text)
+                          (catch #?(:clj clojure.lang.ExceptionInfo :cljs ExceptionInfo) e
+                            (if (= {:type nil} (ex-data e))
+                              nil
+                              (throw e))))]
+     (let [tags-from-snippets (extract-snippet-tags metadata-providerable direct-tags)
+           query-tags         (merge-template-tags direct-tags tags-from-snippets)]
+       (if (or (seq query-tags)
+               (seq existing-tags))
+         ;; If there's at least some tags, unify them.
+         (->> (unify-template-tags query-tags existing-tags)
+              (add-snippet-ids metadata-providerable))
+         ;; Otherwise just an empty vector, no tags.
+         []))
+     ;; Preserve existing tags when the query has an unclosed `{{` or `[[` so edits still commit
+     ;; and `validate-template-tags` can surface the syntax error.
+     (vec existing-tags))))
 
 (defn- assert-native-stage [stage]
   (assert (= (:lib/type stage) :mbql.stage/native) (i18n/tru "Must be a native query")))
@@ -457,11 +465,28 @@
     (conj {:error/message (i18n/tru "The variable \"{0}\" needs to be mapped to a table." tag-name)
            :tag-name tag-name})))
 
-(mu/defn validate-template-tags :- [:sequential [:map [:error/message :string] [:tag-name :string]]]
+(defn- validate-template-tag-syntax
+  "Check native stages with string queries for unclosed `{{` or `[[` clauses."
+  [query]
+  (keep (fn [{stage-type :lib/type, :keys [native]}]
+          (when (and (= stage-type :mbql.stage/native)
+                     (string? native))
+            (try
+              (lib.parse/parse {} native)
+              nil
+              (catch #?(:clj clojure.lang.ExceptionInfo :cljs ExceptionInfo) e
+                (if (= {:type nil} (ex-data e))
+                  {:error/message (i18n/tru "Invalid query: found {0} or {1} with no matching {2} or {3}"
+                                            "'[['" "'{{'" "']]'" "'}}'")}
+                  (throw e))))))
+        (:stages query)))
+
+(mu/defn validate-template-tags :- [:sequential [:map [:error/message :string] [:tag-name {:optional true} :string]]]
   "Given a query, returns a list of errors for each template tag in the query that is not valid."
   [query :- ::lib.schema/query]
-  (mapcat #(validate-template-tag query %)
-          (lib.walk.util/all-template-tags query)))
+  (into (vec (validate-template-tag-syntax query))
+        (mapcat #(validate-template-tag query %)
+                (lib.walk.util/all-template-tags query))))
 
 (defmethod lib.query/can-run-method :mbql.stage/native
   [query card-type]

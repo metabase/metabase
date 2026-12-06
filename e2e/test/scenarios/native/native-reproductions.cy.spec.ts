@@ -1304,3 +1304,63 @@ describe("issue 64293", () => {
     });
   });
 });
+
+describe("issue 80942", () => {
+  const UNCLOSED_TAG_ERROR =
+    "Invalid query: found '[[' or '{{' with no matching ']]' or '}}'";
+
+  beforeEach(() => {
+    H.restore();
+    cy.signInAsNormalUser();
+  });
+
+  it("should consistently show a disabled save button with an error tooltip for unclosed template tags (metabase#80942)", () => {
+    H.createNativeQuestion(
+      {
+        name: "Question with template tag",
+        native: {
+          query: "SELECT * FROM ORDERS WHERE ID = {{id}}",
+          "template-tags": {
+            id: {
+              id: "1",
+              name: "id",
+              "display-name": "ID",
+              type: "number",
+            },
+          },
+        },
+      },
+      { visitQuestion: true },
+    );
+
+    cy.findByTestId("query-builder-main").findByText("Open Editor").click();
+
+    cy.log(
+      "Deleting closing braces shows disabled Save button with error tooltip",
+    );
+    H.NativeEditor.type("{backspace}{backspace}");
+    cy.findByTestId("qb-save-button")
+      .should("be.visible")
+      .and("have.attr", "aria-disabled", "true")
+      .realHover();
+    cy.findByRole("tooltip").should("contain", UNCLOSED_TAG_ERROR);
+
+    cy.log("Closing the tag with a valid edit re-enables the Save button");
+    H.NativeEditor.type("}} -- edited");
+    cy.findByTestId("qb-save-button")
+      .should("be.visible")
+      .and("not.have.attr", "aria-disabled", "true");
+
+    cy.log(
+      "Replacing with an unclosed optional clause disables Save with the same tooltip",
+    );
+    H.NativeEditor.clear().type("SELECT * FROM ORDERS [[WHERE ID = {{id}}", {
+      allowFastSet: true,
+    });
+    cy.findByTestId("qb-save-button")
+      .should("be.visible")
+      .and("have.attr", "aria-disabled", "true")
+      .realHover();
+    cy.findByRole("tooltip").should("contain", UNCLOSED_TAG_ERROR);
+  });
+});
