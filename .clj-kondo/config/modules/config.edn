@@ -2025,6 +2025,7 @@
            settings
            startup
            task
+           task.secure-delegate
            util
            util.classloader}}
 
@@ -3237,6 +3238,7 @@
    :uses #{app-db
            global-system
            remote-sync
+           task.secure-delegate
            tracing
            util
            util.classloader}}
