@@ -24,9 +24,15 @@ jobs:
   # Force-cancel is the only decision left here. The jobs below read `matched`;
   # each suite that owns its gating calls the gate itself with the filters it cares about.
   gate:
+    permissions:
+      contents: read
+      actions: write
+      checks: write
+      pull-requests: read
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: build_embedding_sdk_package build_uberjar e2e_all
+      check-throttle: true
 
   # The plan only ever narrows a PR's suites; every other run skips this and they run in full. A
   # planner failure does the same, so it must not fail the run either.
@@ -55,6 +61,7 @@ jobs:
     needs: gate
     if: >-
       ${{ needs.gate.outputs.verdict != 'force-skip'
+      && needs.gate.outputs.verdict != 'throttle-skip'
       && contains(fromJSON(needs.gate.outputs.matched), 'build_uberjar') }}
     # `actions: write` lets the build delete an uploaded JAR that turns out not to start.
     permissions:
@@ -101,7 +108,10 @@ jobs:
   e2e-cljs:
     name: Compile CLJS for e2e
     needs: gate
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
+    if: >-
+      ${{ needs.gate.outputs.verdict != 'force-skip'
+      && needs.gate.outputs.verdict != 'throttle-skip'
+      && contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
     timeout-minutes: 15
     steps:
@@ -127,6 +137,7 @@ jobs:
     needs: gate
     if: >-
       ${{ needs.gate.outputs.verdict != 'force-skip'
+      && needs.gate.outputs.verdict != 'throttle-skip'
       && needs.gate.outputs.verdict != 'stack-skip' }}
     uses: ./.github/workflows/static-viz.yml
 
@@ -138,6 +149,7 @@ jobs:
       !cancelled() &&
       needs.gate.result == 'success' &&
       needs.gate.outputs.verdict != 'force-skip' &&
+      needs.gate.outputs.verdict != 'throttle-skip' &&
       needs.static-viz.result != 'failure' &&
       needs.static-viz.result != 'cancelled'
     uses: ./.github/workflows/backend.yml
@@ -146,7 +158,7 @@ jobs:
   # These suites gate themselves; the only thing decided here is whether to call them at all.
   semantic-search-tests:
     needs: gate
-    if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
+    if: ${{ needs.gate.outputs.verdict != 'force-skip' && needs.gate.outputs.verdict != 'throttle-skip' }}
     uses: ./.github/workflows/semantic-search.yml
     secrets: inherit
 
@@ -157,6 +169,7 @@ jobs:
       !cancelled() &&
       needs.gate.result == 'success' &&
       needs.gate.outputs.verdict != 'force-skip' &&
+      needs.gate.outputs.verdict != 'throttle-skip' &&
       needs.static-viz.result != 'failure' &&
       needs.static-viz.result != 'cancelled'
     uses: ./.github/workflows/app-db.yml
@@ -164,7 +177,7 @@ jobs:
 
   driver-tests:
     needs: gate
-    if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
+    if: ${{ needs.gate.outputs.verdict != 'force-skip' && needs.gate.outputs.verdict != 'throttle-skip' }}
     uses: ./.github/workflows/drivers.yml
     secrets: inherit
 
@@ -173,7 +186,8 @@ jobs:
     # `!cancelled()` so a skipped planner (no plan) still runs the suite.
     if: >-
       ${{ !cancelled() && needs.gate.result == 'success'
-      && needs.gate.outputs.verdict != 'force-skip' }}
+      && needs.gate.outputs.verdict != 'force-skip'
+      && needs.gate.outputs.verdict != 'throttle-skip' }}
     uses: ./.github/workflows/frontend.yml
     secrets: inherit
     with:
@@ -185,7 +199,8 @@ jobs:
     # `!cancelled()` so a skipped planner (no plan) still runs the suite.
     if: >-
       ${{ !cancelled() && needs.gate.result == 'success'
-      && needs.gate.outputs.verdict != 'force-skip' }}
+      && needs.gate.outputs.verdict != 'force-skip'
+      && needs.gate.outputs.verdict != 'throttle-skip' }}
     uses: ./.github/workflows/loki.yml
     with:
       # No artifact means the suite runs in full.
@@ -205,6 +220,7 @@ jobs:
       !cancelled() &&
       needs.gate.result == 'success' &&
       needs.gate.outputs.verdict != 'force-skip' &&
+      needs.gate.outputs.verdict != 'throttle-skip' &&
       needs.uberjar.result != 'failure' &&
       needs.uberjar.result != 'cancelled'
     uses: ./.github/workflows/e2e-tests.yml
@@ -215,7 +231,10 @@ jobs:
 
   embedding-sdk-package:
     needs: gate
-    if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'build_embedding_sdk_package') }}
+    if: >-
+      ${{ needs.gate.outputs.verdict != 'force-skip'
+      && needs.gate.outputs.verdict != 'throttle-skip'
+      && contains(fromJSON(needs.gate.outputs.matched), 'build_embedding_sdk_package') }}
     uses: ./.github/workflows/embedding-sdk-package-build.yml
     secrets: inherit
 
@@ -228,6 +247,8 @@ jobs:
     if: |
       !cancelled() &&
       needs.gate.result == 'success' &&
+      needs.gate.outputs.verdict != 'force-skip' &&
+      needs.gate.outputs.verdict != 'throttle-skip' &&
       needs.uberjar.result != 'failure' &&
       needs.uberjar.result != 'cancelled' &&
       needs.embedding-sdk-package.result != 'failure' &&
@@ -237,6 +258,6 @@ jobs:
 
   build-scripts-tests:
     needs: gate
-    if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
+    if: ${{ needs.gate.outputs.verdict != 'force-skip' && needs.gate.outputs.verdict != 'throttle-skip' }}
     uses: ./.github/workflows/build-scripts.yml
     secrets: inherit

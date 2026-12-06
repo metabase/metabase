@@ -156,29 +156,107 @@ export async function getIssueWithCache({
   return issue?.data as Issue | null;
 }
 
-function checksPassed(checks: GithubCheck[]) {
-  // we need to check total checks to make sure we didn't hit a temporary state where all checks are passing
-  // because only a few checks have triggered
-  const MIN_TOTAL_CHECKS = 95; // v49 has 96 checks, v50 has 99 checks
+export const CI_THROTTLED_CHECK_NAME = "CI Throttled";
 
-  const failedChecks = checks.filter(
-    (check) => !["success", "skipped"].includes(check.conclusion ?? ""),
-  );
+type ReleaseCheck = Pick<
+  GithubCheck,
+  "id" | "name" | "status" | "conclusion" | "external_id"
+>;
 
-  const pendingChecks = checks.filter(
-    (check) => check.status === "in_progress",
-  );
-  const totalChecks = checks.length;
-
-  const sha = checks[0]?.head_sha;
-
-  console.log({ sha, totalChecks, failedChecks, pendingChecks });
-
+function checksPassed(checks: ReleaseCheck[]) {
+  const ci = checks.filter((check) => check.name !== CI_THROTTLED_CHECK_NAME);
+  // Older release branches have as few as 96 checks.
   return (
-    failedChecks.length === 0 &&
-    pendingChecks.length === 0 &&
-    totalChecks >= MIN_TOTAL_CHECKS
+    ci.length >= 95 &&
+    ci.every(
+      (check) =>
+        check.status === "completed" &&
+        (check.conclusion === "success" || check.conclusion === "skipped"),
+    )
   );
+}
+
+async function retryEvidence(
+  { github, owner, repo, ref }: GithubProps & { ref: string },
+  checks: ReleaseCheck[],
+): Promise<"not-throttled" | "success" | "tested-failure" | "unverified"> {
+  const marker = checks
+    .filter(
+      (c) => c.name === CI_THROTTLED_CHECK_NAME && c.conclusion === "skipped",
+    )
+    .reduce<ReleaseCheck | undefined>(
+      (latest, c) => (!latest || c.id > latest.id ? c : latest),
+      undefined,
+    );
+  if (!marker) {
+    return "not-throttled";
+  }
+  const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
+    owner,
+    repo,
+    workflow_id: "run-tests.yml",
+    branch: "master",
+    event: "push",
+    head_sha: ref,
+    per_page: 100,
+  });
+  // Old markers lack a run ID. Only an unambiguous master push can clear one.
+  const matching =
+    marker.external_id == null
+      ? runs
+      : runs.filter((r) => String(r.id) === marker.external_id);
+  const run = matching.length === 1 ? matching[0] : undefined;
+  if (
+    !run ||
+    !run.run_attempt ||
+    run.run_attempt < 2 ||
+    run.status !== "completed"
+  ) {
+    return "unverified";
+  }
+  if (run.conclusion !== "success" && run.conclusion !== "failure") {
+    return "unverified";
+  }
+  const jobs = await github.paginate(
+    github.rest.actions.listJobsForWorkflowRunAttempt,
+    {
+      owner,
+      repo,
+      run_id: run.id,
+      attempt_number: run.run_attempt,
+      per_page: 100,
+    },
+  );
+  // A failed setup or gate is not a test result. Only inspect this attempt's suite steps.
+  const tested = jobs.some(
+    (job) =>
+      /^(frontend-tests|backend-tests|app-db-tests|driver-tests|semantic-search-tests) \/ [^/]+$/.test(
+        job.name,
+      ) &&
+      job.steps?.some(
+        (step) =>
+          /^(Run frontend unit tests$|Test )/.test(step.name) &&
+          (step.conclusion === "success" || step.conclusion === "failure"),
+      ),
+  );
+  if (!tested) {
+    return "unverified";
+  }
+  return run.conclusion === "success" ? "success" : "tested-failure";
+}
+
+export async function isCommitThrottled(args: GithubProps & { ref: string }) {
+  const evidence = await retryEvidence(args, await getChecksForRef(args));
+  if (evidence === "unverified") {
+    return {
+      throttled: true,
+      reason: `CI was throttled on ${args.ref.slice(0, 7)}. Re-run all jobs in the original master push before releasing.`,
+    };
+  }
+  return {
+    throttled: false,
+    reason: evidence === "not-throttled" ? evidence : "ci-ran",
+  };
 }
 
 export async function getChecksForRef({
@@ -221,7 +299,14 @@ export async function getLatestGreenCommit({
       ref: commit.sha,
     });
 
-    if (checksPassed(checks)) {
+    if (!checksPassed(checks)) {
+      continue;
+    }
+    const evidence = await retryEvidence(
+      { github, owner, repo, ref: commit.sha },
+      checks,
+    );
+    if (evidence === "not-throttled" || evidence === "success") {
       return commit.sha;
     }
   }
