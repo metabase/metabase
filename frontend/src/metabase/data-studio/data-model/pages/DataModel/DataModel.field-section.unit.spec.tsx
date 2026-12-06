@@ -96,6 +96,8 @@ import {
 
 registerVisualizations();
 
+let user = userEvent.setup();
+
 type Area = "admin" | "data studio";
 
 const AREAS: Area[] = ["admin", "data studio"];
@@ -389,6 +391,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
   beforeEach(() => {
     // so the virtual lists render in the tests
     mockGetBoundingClientRect();
+    user = userEvent.setup();
   });
 
   afterEach(() => {
@@ -400,9 +403,9 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       await setup({ area, tableId: ORDERS_ID, fieldId: ORDERS.TAX });
 
       const input = getFieldNameInput();
-      await userEvent.clear(input);
-      await userEvent.type(input, "New tax");
-      await userEvent.tab();
+      await user.clear(input);
+      await user.type(input, "New tax");
+      await user.tab();
 
       await waitFor(() =>
         expect(getFieldPutBody(ORDERS.TAX)).toEqual({
@@ -467,8 +470,8 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       });
 
       // show error when strategy not chosen after toggling
-      await userEvent.click(getFieldCoercionToggle());
-      await userEvent.click(document.body);
+      await user.click(getFieldCoercionToggle());
+      await user.click(document.body);
       expect(
         await within(getFieldSection()).findByText(
           "To enable casting, please select a data type",
@@ -508,7 +511,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       await assertAndCloseToast("Casting updated for Quantity");
 
       // disable casting
-      await userEvent.click(getFieldCoercionToggle());
+      await user.click(getFieldCoercionToggle());
       await waitFor(() =>
         expect(getFieldPutBody(ORDERS.QUANTITY)).toEqual({
           coercion_strategy: null,
@@ -520,11 +523,9 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       ).not.toBeInTheDocument();
 
       // enable casting again, the toggle opens the picker by itself
-      await userEvent.click(getFieldCoercionToggle());
+      await user.click(getFieldCoercionToggle());
       const listbox = await screen.findByRole("listbox");
-      await userEvent.click(
-        within(listbox).getByText("UNIX seconds → Datetime"),
-      );
+      await user.click(within(listbox).getByText("UNIX seconds → Datetime"));
       await waitFor(() =>
         expect(getFieldPutBody(ORDERS.QUANTITY)).toEqual({
           coercion_strategy: "Coercion/UNIXSeconds->DateTime",
@@ -545,7 +546,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
 
       const input = getFieldSemanticTypeInput();
       expect(input).toHaveValue("Foreign Key");
-      await userEvent.type(input, "no sema{ArrowDown}{Enter}");
+      await user.type(input, "no sema{ArrowDown}{Enter}");
 
       await waitFor(() =>
         expect(getFieldPutBody(ORDERS.PRODUCT_ID)).toEqual({
@@ -572,7 +573,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
 
       const input = getFieldSemanticTypeFkTargetInput();
       await waitFor(() => expect(input).toHaveValue("Products → ID"));
-      await userEvent.clear(input);
+      await user.clear(input);
       const listbox = await screen.findByRole("listbox");
       expect(listbox).toHaveTextContent("Orders → ID");
       expect(listbox).toHaveTextContent("People → ID");
@@ -580,15 +581,15 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       expect(listbox).toHaveTextContent("Reviews → ID");
 
       // case-insensitive match of the field display name
-      await userEvent.type(input, "id");
+      await user.type(input, "id");
       expect(listbox).toHaveTextContent("Orders → ID");
       expect(listbox).toHaveTextContent("People → ID");
       expect(listbox).toHaveTextContent("Products → ID");
       expect(listbox).toHaveTextContent("Reviews → ID");
 
       // case-insensitive match of the field description
-      await userEvent.clear(input);
-      await userEvent.type(input, "EXT");
+      await user.clear(input);
+      await user.type(input, "EXT");
       expect(listbox).not.toHaveTextContent("Orders → ID");
       expect(listbox).not.toHaveTextContent("People → ID");
       expect(listbox).toHaveTextContent("Products → ID");
@@ -633,7 +634,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       ).toHaveTextContent(
         "There are other fields with this semantic type: Json: Json → D",
       );
-      await userEvent.click(
+      await user.click(
         within(getFieldSection()).getByRole("link", {
           name: "Json: Json → D",
         }),
@@ -647,7 +648,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       ).toHaveTextContent(
         "There are other fields with this semantic type: Text",
       );
-      await userEvent.click(
+      await user.click(
         within(getFieldSection()).getByRole("link", { name: "Text" }),
       );
       await waitFor(() => expect(getFieldNameInput()).toHaveValue("Text"));
@@ -696,7 +697,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       ).toEqual([[{ direction: "asc", fieldId: ORDERS.ID }]]);
       expect(getDatasetLimits()).toEqual([50]);
 
-      await userEvent.click(preview.getByLabelText("Detail"));
+      await user.click(preview.getByLabelText("Detail"));
       expect(await preview.findByText("2.07")).toBeInTheDocument();
       expect(preview.getByText("Tax")).toBeInTheDocument();
     });
@@ -706,7 +707,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
 
       await openPreview();
       const preview = within(getPreviewSection());
-      await userEvent.click(preview.getByLabelText("Filtering"));
+      await user.click(preview.getByLabelText("Filtering"));
       expect(
         await preview.findByTestId("number-filter-picker"),
       ).toBeInTheDocument();
@@ -749,7 +750,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       ).toBeInTheDocument();
       expect(getDataModelDatasetRequests()).toHaveLength(0);
 
-      await userEvent.click(preview.getByLabelText("Detail"));
+      await user.click(preview.getByLabelText("Detail"));
       expect(await preview.findByText("2.07")).toBeInTheDocument();
       expect(preview.getByText("Tax")).toBeInTheDocument();
       expect(getDatasetSourceTableIds()).toEqual([ORDERS_ID]);
@@ -783,7 +784,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
 
       await openPreview();
       const preview = within(getPreviewSection());
-      await userEvent.click(preview.getByLabelText("Filtering"));
+      await user.click(preview.getByLabelText("Filtering"));
       expect(await preview.findByPlaceholderText("Min")).toBeInTheDocument();
       expect(preview.getByPlaceholderText("Max")).toBeInTheDocument();
       expect(
@@ -816,7 +817,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
 
       await openPreview();
       const preview = within(getPreviewSection());
-      await userEvent.click(preview.getByLabelText("Filtering"));
+      await user.click(preview.getByLabelText("Filtering"));
       expect(
         await preview.findByPlaceholderText("Search the list"),
       ).toBeInTheDocument();
@@ -1313,9 +1314,9 @@ function getDatasetSourceTableIds() {
 }
 
 async function selectOption(input: HTMLElement, name: string) {
-  await userEvent.click(input);
+  await user.click(input);
   const listbox = await screen.findByRole("listbox");
-  await userEvent.click(within(listbox).getByText(name));
+  await user.click(within(listbox).getByText(name));
 }
 
 async function assertAndCloseToast(message: string) {
@@ -1324,7 +1325,7 @@ async function assertAndCloseToast(message: string) {
   const [toast] = undoList
     .getAllByTestId("toast-undo")
     .filter((toast) => within(toast).queryByText(message) != null);
-  await userEvent.click(within(toast).getByLabelText("close icon"));
+  await user.click(within(toast).getByLabelText("close icon"));
   await waitFor(() =>
     expect(undoList.queryByText(message)).not.toBeInTheDocument(),
   );
@@ -1334,27 +1335,35 @@ async function assertAndCloseToast(message: string) {
 }
 
 async function discardCachedFieldValues() {
-  await userEvent.click(
-    within(getFieldSection()).getByRole("button", { name: /Field values/ }),
-  );
-  const modal = within(await screen.findByRole("dialog"));
-  await userEvent.click(
-    modal.getByRole("button", { name: "Discard cached field values" }),
-  );
-  expect(
-    await modal.findByRole("button", { name: "Discard triggered!" }),
-  ).toBeInTheDocument();
-  expect(
-    await modal.findByRole(
-      "button",
-      { name: "Discard cached field values" },
-      { timeout: 3000 },
-    ),
-  ).toBeInTheDocument();
+  jest.useFakeTimers({
+    doNotFake: ["queueMicrotask", "nextTick", "setImmediate"],
+  });
+  try {
+    const fakeUser = userEvent.setup({
+      advanceTimers: jest.advanceTimersByTime,
+    });
+    await fakeUser.click(
+      within(getFieldSection()).getByRole("button", { name: /Field values/ }),
+    );
+    const modal = within(await screen.findByRole("dialog"));
+    await fakeUser.click(
+      modal.getByRole("button", { name: "Discard cached field values" }),
+    );
+    expect(
+      await modal.findByRole("button", { name: "Discard triggered!" }),
+    ).toBeInTheDocument();
+    await act(() => jest.advanceTimersByTimeAsync(3000));
+    expect(
+      modal.getByRole("button", { name: "Discard cached field values" }),
+    ).toBeInTheDocument();
+  } finally {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  }
 }
 
 async function openPreview() {
-  await userEvent.click(
+  await user.click(
     within(getFieldSection()).getByRole("button", { name: /Preview/ }),
   );
 }
@@ -1425,7 +1434,7 @@ async function findTableSectionFieldNameInput(name: string) {
 
 async function clickTableSectionField(name: string) {
   const field = within(getTableSection()).getByRole("listitem", { name });
-  await userEvent.click(within(field).getByRole("img"));
+  await user.click(within(field).getByRole("img"));
 }
 
 async function findTablePickerItem(name: string) {

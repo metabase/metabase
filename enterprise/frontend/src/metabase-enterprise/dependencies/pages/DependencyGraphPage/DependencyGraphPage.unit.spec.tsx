@@ -809,11 +809,24 @@ describe("DependencyGraphPage", () => {
       eventDetail: DependencyType;
     }) {
       const label = getLabel(node);
-      await userEvent.type(
-        screen.getByPlaceholderText("Pick an item to see its dependencies"),
-        label,
-      );
-      await userEvent.click(await findOption(label));
+      jest.useFakeTimers({
+        doNotFake: ["queueMicrotask", "nextTick", "setImmediate"],
+      });
+      try {
+        const fakeUser = userEvent.setup({
+          advanceTimers: jest.advanceTimersByTime,
+        });
+        const input = screen.getByPlaceholderText(
+          "Pick an item to see its dependencies",
+        );
+        await fakeUser.click(input);
+        await fakeUser.paste(label);
+        await act(() => jest.advanceTimersByTimeAsync(500));
+        await fakeUser.click(await findOption(label));
+      } finally {
+        jest.clearAllTimers();
+        jest.useRealTimers();
+      }
 
       const entryButton = await findEntryButton(label);
       expect(
