@@ -1,15 +1,18 @@
 import type { FunctionComponent } from "react";
 import { t } from "ttag";
 
-import { getActionErrorMessage } from "metabase/actions/utils";
+import {
+  getActionErrorMessage,
+  getPrimaryKeyParameterValues,
+} from "metabase/actions/utils";
 import { useExecuteActionMutation } from "metabase/api";
 import { useToast } from "metabase/common/hooks/use-toast";
 import { Button, Modal, Text } from "metabase/ui";
-import type { WritebackActionId } from "metabase-types/api";
+import type { WritebackAction } from "metabase-types/api";
 
 interface Props {
   opened: boolean;
-  actionId: WritebackActionId | undefined;
+  action: WritebackAction | undefined;
   objectId: number | string | null | undefined;
   onClose: () => void;
   onSuccess: () => void;
@@ -17,7 +20,7 @@ interface Props {
 
 export const DeleteObjectModal: FunctionComponent<Props> = ({
   opened,
-  actionId,
+  action,
   objectId,
   onClose,
   onSuccess,
@@ -27,19 +30,19 @@ export const DeleteObjectModal: FunctionComponent<Props> = ({
     useExecuteActionMutation();
 
   const handleSubmit = async () => {
-    if (actionId == null || isSubmitting) {
+    if (action === undefined || isSubmitting) {
       return;
     }
 
     try {
       await executeAction({
-        id: actionId,
-        parameters: {
-          id:
-            typeof objectId === "string"
-              ? parseInt(objectId, 10)
-              : (objectId ?? null),
-        },
+        id: action.id,
+        parameters: getPrimaryKeyParameterValues(
+          action.parameters,
+          typeof objectId === "string"
+            ? parseInt(objectId, 10)
+            : (objectId ?? null),
+        ),
       }).unwrap();
 
       const message = t`Successfully deleted`;
@@ -68,7 +71,7 @@ export const DeleteObjectModal: FunctionComponent<Props> = ({
           color="negative"
           loading={isSubmitting}
           disabled={
-            typeof actionId === "undefined" ||
+            typeof action === "undefined" ||
             typeof objectId === "undefined" ||
             objectId === null
           }

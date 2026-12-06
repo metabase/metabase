@@ -44,11 +44,13 @@ const updateAction = createMockImplicitQueryAction({
       id: "id",
       "display-name": "ID",
       type: "type/Integer",
+      "metabase.actions.models/pk?": true,
     }),
     createMockActionParameter({
       id: "team_name",
       "display-name": "Team Name",
       type: "type/Text",
+      "metabase.actions.models/pk?": false,
     }),
   ],
 });
@@ -62,6 +64,41 @@ const deleteAction = createMockImplicitQueryAction({
       id: "id",
       "display-name": "ID",
       type: "type/Integer",
+      "metabase.actions.models/pk?": true,
+    }),
+  ],
+});
+const anotherIdUpdateAction = createMockImplicitQueryAction({
+  id: getNextId(),
+  database_id: database.id,
+  kind: "row/update",
+  name: "Update",
+  parameters: [
+    createMockActionParameter({
+      id: "team_name",
+      "display-name": "Team Name",
+      type: "type/Text",
+      "metabase.actions.models/pk?": false,
+    }),
+    createMockActionParameter({
+      id: "another_id",
+      "display-name": "Another ID",
+      type: "type/Integer",
+      "metabase.actions.models/pk?": true,
+    }),
+  ],
+});
+const anotherIdDeleteAction = createMockImplicitQueryAction({
+  id: getNextId(),
+  database_id: database.id,
+  kind: "row/delete",
+  name: "Delete",
+  parameters: [
+    createMockActionParameter({
+      id: "another_id",
+      "display-name": "Another ID",
+      type: "type/Integer",
+      "metabase.actions.models/pk?": true,
     }),
   ],
 });
@@ -329,6 +366,61 @@ describe("DetailViewSidesheet", () => {
       ).toEqual({ parameters: { id: ROW_ID } });
       expect(onActionSuccess).toHaveBeenCalledTimes(1);
       expect(onClose).toHaveBeenCalledTimes(1);
+    });
+
+    it("updates a row by the primary key parameter of the action (metabase#73534)", async () => {
+      setupPrefetchActionValuesEndpoint(anotherIdUpdateAction.id, {
+        another_id: ROW_ID,
+        team_name: "Kind Koalas",
+      });
+      setupExecuteActionEndpoint(anotherIdUpdateAction.id, {
+        body: { "rows-updated": [1] },
+      });
+      setup({ actions: [anotherIdUpdateAction] });
+
+      const modal = await openUpdateModal();
+      expect(
+        getRequestBody(
+          `path:/api/action/${anotherIdUpdateAction.id}/execute/values`,
+        ),
+      ).toEqual({ parameters: { another_id: String(ROW_ID) } });
+
+      const teamNameInput = await within(modal).findByLabelText("Team Name");
+      await waitFor(() => expect(teamNameInput).toHaveValue("Kind Koalas"));
+      await userEvent.clear(teamNameInput);
+      await userEvent.type(teamNameInput, "Dusty Ducks");
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Update" }),
+      );
+
+      expect(
+        await screen.findByText("Successfully updated"),
+      ).toBeInTheDocument();
+      expect(
+        getRequestBody(`path:/api/action/${anotherIdUpdateAction.id}/execute`),
+      ).toEqual({
+        parameters: { another_id: String(ROW_ID), team_name: "Dusty Ducks" },
+      });
+    });
+
+    it("deletes a row by the primary key parameter of the action (metabase#73534)", async () => {
+      setupExecuteActionEndpoint(anotherIdDeleteAction.id, {
+        body: { "rows-deleted": [1] },
+      });
+      setup({ actions: [anotherIdUpdateAction, anotherIdDeleteAction] });
+
+      await openActionFromMenu("Delete");
+      const modal = await screen.findByTestId("delete-object-modal");
+      await userEvent.click(
+        within(modal).getByRole("button", { name: "Delete forever" }),
+      );
+
+      expect(
+        await screen.findByText("Successfully deleted"),
+      ).toBeInTheDocument();
+      expect(
+        getRequestBody(`path:/api/action/${anotherIdDeleteAction.id}/execute`),
+      ).toEqual({ parameters: { another_id: ROW_ID } });
     });
   });
 });

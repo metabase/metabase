@@ -76,6 +76,7 @@ export type UpdateActionRequest =
 
 export interface WritebackParameter extends Parameter {
   target: ParameterTarget;
+  "metabase.actions.models/pk?"?: boolean;
 }
 
 export type WritebackActionType = "query" | "implicit";
