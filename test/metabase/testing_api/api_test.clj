@@ -15,6 +15,7 @@
    [metabase.search.ingestion :as search.ingestion]
    [metabase.server.settings :as server.settings]
    [metabase.session.api :as session.api]
+   [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.testing-api.api :as testing]
    [metabase.util :as u]
@@ -271,3 +272,31 @@
                :output         #"(?s).*Total results: 0.*"}
               (mt/user-http-request :crowberto :post 502 "testing/metabot/retrieve"
                                     {:retriever "general", :arguments {:keyword_queries ["orders" "people"]}}))))))
+
+(deftest metabot-search-config-test
+  (testing "Only an admin can inspect the effective search configuration"
+    (is (= "You don't have permissions to do that."
+           (mt/user-http-request :rasta :get 403 "testing/metabot/search-config"))))
+  (doseq [[settings expected] [[{} {:vector_selection "cutoff", :vector_k nil}]
+                               [{:metabot-search-vector-selection :cutoff
+                                 :metabot-search-vector-k         20}
+                                {:vector_selection "cutoff", :vector_k nil}]
+                               [{:metabot-search-vector-selection :floor
+                                 :metabot-search-vector-k         10}
+                                {:vector_selection "floor", :vector_k 10}]
+                               [{:metabot-search-vector-selection :floor
+                                 :metabot-search-vector-k         20}
+                                {:vector_selection "floor", :vector_k 20}]]]
+    (testing (str "Capture the getter values " settings)
+      (let [get-setting (mt/original-fn #'setting/get)
+            registered? (mt/original-fn #'setting/registered?)]
+        (mt/with-dynamic-fn-redefs [setting/registered? (fn [key]
+                                                          (if (#{:metabot-search-vector-selection :metabot-search-vector-k} key)
+                                                            (contains? settings key)
+                                                            (registered? key)))
+                                    setting/get         (fn [key]
+                                                          (if (contains? settings key)
+                                                            (get settings key)
+                                                            (get-setting key)))]
+          (is (= expected
+                 (mt/user-http-request :crowberto :get 200 "testing/metabot/search-config"))))))))
