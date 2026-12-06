@@ -2628,6 +2628,102 @@
         (is (seq (mt/cols result)))
         (is (every? nil? (vals (col-fingerprints result))))))))
 
+(def ^:private category-remap
+  "A custom mapping of Venues CATEGORY_ID, with labels for categories the sandbox below hides."
+  {50 "Mexican", 2 "HIDDEN-2", 40 "HIDDEN-40"})
+
+(defn- do-with-category-remap-sandbox!
+  "Call `(f mp)` as a user whose Venues sandbox shows only category 50, with `mp` a metadata provider that maps
+  CATEGORY_ID by [[category-remap]]. `gtap-fn` returns the Venues sandbox definition; by default a filter on the table.
+  It is called inside the sandbox, which runs against a temp copy of the test DB, so that its IDs are of that copy."
+  ([f]
+   (do-with-category-remap-sandbox!
+    (fn [] {:remappings {:cat ["variable" [:field (mt/id :venues :category_id) nil]]}})
+    f))
+  ([gtap-fn f]
+   (met/with-gtaps! {:gtaps {:venues (gtap-fn)}, :attributes {"cat" 50}}
+     (f (lib.tu/remap-metadata-provider (mt/metadata-provider) (mt/id :venues :category_id) category-remap)))))
+
+(defn- venues-id-and-category-query
+  "The first two Venues by ID, with their ID and CATEGORY_ID."
+  [mp]
+  (let [id (lib.metadata/field mp (mt/id :venues :id))]
+    (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        (lib/with-fields [id (lib.metadata/field mp (mt/id :venues :category_id))])
+        (lib/order-by id :asc)
+        (lib/limit 2))))
+
+(defn- check-sandboxed-result-omits-internal-remap
+  "Check that `result` is sandboxed, has `rows`, and holds no internal remap and no label of a hidden category."
+  [rows result]
+  (is (true? (-> result :data :is_sandboxed)))
+  (is (= rows (mt/rows result)))
+  (is (not-any? :lib/internal-remap (mt/cols result)))
+  (is (seq (-> result :data :results_metadata :columns)))
+  (is (not-any? :lib/internal-remap (-> result :data :results_metadata :columns)))
+  (is (not (str/includes? (pr-str result) "HIDDEN"))))
+
+(deftest sandboxed-results-omit-internal-remap-values-test
+  (testing "A custom mapping on a sandboxed column does not send the values and labels of hidden rows"
+    (do-with-category-remap-sandbox!
+     (fn [mp]
+       (check-sandboxed-result-omits-internal-remap [[22 50 "Mexican"] [23 50 "Mexican"]]
+                                                    (qp/process-query (venues-id-and-category-query mp)))))))
+
+(deftest sandboxed-results-with-remaps-disabled-omit-internal-remap-values-test
+  (testing "With remaps disabled, a sandboxed column with a custom mapping does not send the labels of hidden rows"
+    (do-with-category-remap-sandbox!
+     (fn [mp]
+       (check-sandboxed-result-omits-internal-remap
+        [[22 50] [23 50]]
+        (qp/process-query (assoc (venues-id-and-category-query mp) :middleware {:disable-remaps? true})))))))
+
+(deftest card-sandboxed-results-omit-internal-remap-values-test
+  (testing "A sandbox defined by a saved question does not send the values and labels of hidden rows"
+    (doseq [[sandbox-type gtap-fn] {"MBQL"   venues-category-mbql-gtap-def
+                                    "native" venues-category-native-sandbox-def}]
+      (testing sandbox-type
+        (do-with-category-remap-sandbox!
+         gtap-fn
+         (fn [mp]
+           (check-sandboxed-result-omits-internal-remap [[22 50 "Mexican"] [23 50 "Mexican"]]
+                                                        (qp/process-query (venues-id-and-category-query mp)))))))))
+
+(deftest sandboxed-pivot-results-omit-internal-remap-values-test
+  (testing "A pivot query on a sandboxed column with a custom mapping does not send the labels of hidden rows"
+    (do-with-category-remap-sandbox!
+     (fn [mp]
+       ;; the pivot paths already disagree on rows for an internally remapped breakout
+       (qp.pivot.test-util/with-metadata-only-parity
+         (let [result (qp.pivot/run-pivot-query
+                       (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                           (lib/aggregate (lib/count))
+                           (lib/breakout (lib.metadata/field mp (mt/id :venues :price)))
+                           (lib/breakout (lib.metadata/field mp (mt/id :venues :category_id)))
+                           (merge {:pivot-rows [0] :pivot-cols [1]})))]
+           (is (=? {:status :completed, :data {:is_sandboxed true}} result))
+           (is (seq (mt/rows result)))
+           (is (not (str/includes? (pr-str result) "HIDDEN")))))))))
+
+(deftest cached-sandboxed-results-omit-internal-remap-values-test
+  (testing "Cached results of a sandboxed column with a custom mapping do not send the values and labels of hidden rows"
+    (do-with-category-remap-sandbox!
+     (fn [mp]
+       (cache-test/with-mock-cache! [save-chan]
+         (letfn [(run-query []
+                   (qp/process-query (assoc (venues-id-and-category-query mp)
+                                            :cache-strategy {:type             :ttl
+                                                             :multiplier       60
+                                                             :avg-execution-ms 10
+                                                             :min_duration_ms  0})))]
+           (is (nil? (:cached (:cache/details (run-query)))))
+           (testing "cache entry should be saved within 5 seconds"
+             (let [[_ chan] (a/alts!! [save-chan (a/timeout 5000)])]
+               (is (= save-chan chan))))
+           (let [result (run-query)]
+             (is (true? (:cached (:cache/details result))))
+             (check-sandboxed-result-omits-internal-remap [[22 50 "Mexican"] [23 50 "Mexican"]] result))))))))
+
 (deftest explicit-fields-not-exposed-by-sandbox-card-test
   (testing "a query selecting a field that the sandbox card does not expose still runs (#66617)"
     (mt/test-drivers #{:h2}
