@@ -788,14 +788,19 @@
                          (some #(when (= "object_array_probe" (:name %))
                                   (get-in % [:inputSchema :properties :value]))))]
          (is (= expected (set (u/one-or-many (:type schema)))))
-         (is (= (when-not (:json-string-objects? options) {}) (:items schema)))))
-     ;; The object representation changes; arrays and ordinary object calls still work.
+         (is (= (when-not (:json-string-objects? options) {}) (:items schema)))
+         (when (:json-string-objects? options)
+           (is (str/includes? (:description schema) "query object or clause array")))))
+     ;; Native objects and arrays still work for clients that send structured arguments.
      (doseq [[value expected] [[{:aggregation [["count" {}]]} {:aggregation [["count" {}]]}]
                                ["{\"aggregation\":[[\"count\",{}]]}" {:aggregation [["count" {}]]}]
-                               [[["count" {}]] [["count" {}]]]]]
+                               [[["count" {}]] [["count" {}]]]
+                               [(json/encode [["count" {}]]) [["count" {}]]]]]
        (is (= {:value expected}
               (get-in (registry/call-tool #{"agent:query:run"} nil "object_array_probe" {:value value})
-                      [:result :structuredContent])))))))
+                      [:result :structuredContent]))))
+     (is (true? (get-in (registry/call-tool #{"agent:query:run"} nil "object_array_probe" {:value "null"})
+                        [:result :isError]))))))
 
 (deftest json-string-object-preserves-union-records-test
   (v2.tu/do-with-temp-tool!

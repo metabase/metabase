@@ -50,6 +50,12 @@
     (contains? schema :enum)  (some string? (:enum schema))
     :else                    true))
 
+(defn- accepts-array?
+  "Whether the JSON Schema property has an array alternative."
+  [property]
+  (some #(some #{"array"} (u/one-or-many (:type %)))
+        (tree-seq :anyOf :anyOf property)))
+
 (defn- json-string-object-schema
   [input-schema object-keys]
   (reduce (fn [schema k]
@@ -57,8 +63,9 @@
                        (fn [property]
                          {:type        "string"
                           :description (str (:description property)
-                                            " For this client, encode the full query object as a JSON string."
-                                            " Do not pass bare clause arrays.")})))
+                                            (if (accepts-array? property)
+                                              " For this client, encode the query object or clause array as a JSON string."
+                                              " For this client, encode the full query object as a JSON string."))})))
           input-schema
           object-keys))
 
@@ -180,7 +187,7 @@
    - `:annotations` - _optional_ - overrides for the default annotations
    - `:args` - malli schema for the arguments, published as `inputSchema`
    - `:json-string-object-args` - _optional_ - set of query argument keys published as JSON text for classic Copilot.
-     These accept full query objects and must not accept literal strings.
+     These accept full query objects and any clause arrays their schemas allow, and must not accept literal strings.
    - `:output-schema` - _optional_ - malli schema for the structured output, published as `outputSchema`
    - `:required-extensions` - _optional_ - set of client extensions (e.g. `:mcp-app-ui`) the tool
      needs to render. Clients that don't advertise one don't see the tool listed and get a
@@ -422,18 +429,22 @@
 (defn- decode-object-arguments
   [tool arguments]
   ;; Accept both representations regardless of session: clients may discover and call tools under different names.
-  (reduce (fn [args k]
-            (if (string? (get args k))
-              (let [value (try
-                            (json/decode-document+kw (get args k))
-                            (catch Exception _ ::invalid-json))]
-                (when-not (map? value)
-                  (common/throw-teaching-error
-                   (message/msg ["Invalid arguments: %s must be a JSON object encoded as a string."] (name k))))
-                (assoc args k value))
-              args))
-          arguments
-          (:object-keys (::argument-schemas (meta tool)))))
+  (let [{:keys [object-keys standard-schema]} (::argument-schemas (meta tool))]
+    (reduce (fn [args k]
+              (if (string? (get args k))
+                (let [value  (try
+                               (json/decode-document+kw (get args k))
+                               (catch Exception _ ::invalid-json))
+                      array? (accepts-array? (get-in standard-schema [:properties k]))]
+                  (when-not (or (map? value) (and array? (vector? value)))
+                    (common/throw-teaching-error
+                     (if array?
+                       (message/msg ["Invalid arguments: %s must be a JSON object or array encoded as a string."] (name k))
+                       (message/msg ["Invalid arguments: %s must be a JSON object encoded as a string."] (name k)))))
+                  (assoc args k value))
+                args))
+            arguments
+            object-keys)))
 
 (defn- dispatch-tool-call
   [token-scopes session-id tool-name arguments options]
