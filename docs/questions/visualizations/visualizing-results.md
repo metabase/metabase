@@ -49,7 +49,7 @@ Each visualization type has its own advanced options. To change the settings for
 
 ## Area charts
 
-[Area charts](./line-bar-and-area-charts.md) are useful when comparing the proportions of two metrics over time. Both bar and area charts can be stacked.
+[Area charts](./line-bar-and-area-charts.md) are useful when comparing the proportions of two metrics over time. Both bar and area charts can be [stacked](./visualization-settings/series.md#stack-rows-bars-or-areas).
 
 ![Stacked area chart](../images/area.png)
 
@@ -135,7 +135,7 @@ A [sunburst chart](./pie-or-donut-chart.md) is a pie chart with more than one ri
 
 ## Row charts
 
-[Row charts](./line-bar-and-area-charts.md) are good for visualizing data grouped by a column that has a lot of possible values, like a Vendor or Product Title field.
+[Row charts](./line-bar-and-area-charts.md#row-charts) are good for visualizing data grouped by a column that has a lot of possible values, like a Vendor or Product Title field.
 
 ![Row chart](../images/row.png)
 
@@ -153,7 +153,7 @@ The [Trend](./trend.md) visualization is great for displaying how a single numbe
 
 ## Histograms
 
-If you have a bar chart like Count of Users by Age, where the x-axis is a number, you'll get a special kind of bar chart called a [histogram](./line-bar-and-area-charts.md) where each bar represents a range of values (called a "bin").
+If you have a bar chart like Count of Users by Age, where the x-axis is a number, you'll get a special kind of bar chart called a [histogram](./line-bar-and-area-charts.md#histograms) where each bar represents a range of values (called a "bin").
 
 ![Histogram](../images/histogram.png)
 
@@ -185,7 +185,15 @@ On [Pro and Enterprise plans](https://www.metabase.com/pricing), admins can add 
 
 You can access formatting options for the columns used in a chart. Just open the visualization settings by clicking on the **Gear** icon in bottom left.
 
-Options differ depending on the chart, and can include settings for the chart's data, its display, and its axes.
+Options differ depending on the chart, and can include settings for the chart's data, its display, and its axes. Many charts share the same settings:
+
+- [Formatting values on a chart](./visualization-settings/formatting.md)
+- [Chart axes](./visualization-settings/axes.md)
+- [Chart legends](./visualization-settings/legend.md)
+- [Series and display settings](./visualization-settings/series.md)
+- [Goal lines](./visualization-settings/goal-lines.md)
+- [Trend lines](./visualization-settings/trend-lines.md)
+- [Tooltips](./visualization-settings/tooltips.md)
 
 See also [Formatting defaults](../../data-modeling/metadata/formatting.md).
 

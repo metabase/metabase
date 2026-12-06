@@ -21,6 +21,8 @@ By default, the Trend chart will display the value of the number during the most
 
 By default, Trends will display increases as green (i.e., "good") and decreases as red ("bad"). If your number is something where an increase is bad and a decrease is good (such as Bounce Rate, or Costs), you can reverse this behavior in the visualization settings.
 
+To format the number, like adding a currency symbol or changing the number of decimal places, go to the **Display** tab and click the three-dot menu (**...**). See [Formatting values on a chart](./visualization-settings/formatting.md).
+
 ## Adding comparisons
 
 ![Add comparison to a trend chart](../images/add-comparison.png)
