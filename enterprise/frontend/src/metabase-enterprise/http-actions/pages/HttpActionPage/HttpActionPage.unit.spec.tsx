@@ -68,6 +68,34 @@ const WITH_INTEGER_DEFAULT = createMockHttpRequestAction({
   },
 });
 
+const WITH_LIST_PARAMETERS = createMockHttpRequestAction({
+  ...REQUEST_DISCOUNT,
+  http_action: {
+    parameters: [
+      {
+        slug: "deal_ids",
+        name: "Deals",
+        type: "list",
+        items: { type: "integer" },
+      },
+      {
+        slug: "tiers",
+        name: "Tiers",
+        type: "list",
+        items: { type: "enum", values: ["gold", "silver"] },
+      },
+    ],
+    request: {
+      method: "POST",
+      url: "https://crm.acme.com/deals",
+      body: {
+        type: "json",
+        content: { ids: "{{params.deal_ids}}", tiers: "{{params.tiers}}" },
+      },
+    },
+  },
+});
+
 const TEAM_QUERY = "query Team($id: String!) {\n  team(id: $id) { name }\n}";
 
 const TEAM_NAME = createMockHttpRequestAction({
@@ -815,6 +843,103 @@ describe("HttpActionPage", () => {
       expect(body).not.toHaveProperty("http_action.parameters.0.default");
     });
 
+    it("edits a list parameter: an item with a comma in it, the item type, the maximum items, and a default item that isn't a whole number", async () => {
+      setup({
+        resolution: refuseParameters((parameter, key) => {
+          const index = Array.isArray(parameter.default)
+            ? parameter.default.findIndex((item) => !Number.isInteger(item))
+            : -1;
+          return parameter.type === "list" &&
+            parameter.items.type === "integer" &&
+            index >= 0
+            ? {
+                [`${key}.default`]: `Item ${index + 1}: This value must be an integer.`,
+              }
+            : {};
+        }),
+      });
+      const getDefault = () => screen.getByRole("textbox", { name: "Default" });
+
+      await openParameterDetails("legacy");
+      await pickOption("Type", "List");
+      await userEvent.type(getDefault(), "Acme, Inc.{enter}");
+      expect(await saveAndGetBody(PUT_ROUTE)).toHaveProperty(
+        ["http_action", "parameters", "1"],
+        {
+          slug: "legacy",
+          type: "list",
+          items: { type: "string" },
+          default: ["Acme, Inc."],
+        },
+      );
+
+      await pickOption("Item type", "Integer");
+      const maximumItems = screen.getByLabelText("Maximum items");
+      expect(maximumItems).toHaveAttribute("placeholder", "100");
+      await userEvent.type(maximumItems, "5");
+      await userEvent.type(getDefault(), "1{enter}1.5{enter}");
+      expect(screen.getByText("1.5")).toBeInTheDocument();
+      expect(
+        await screen.findByText("Item 2: This value must be an integer."),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+      await userEvent.type(getDefault(), "{backspace}2{enter}");
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
+      );
+      expect(await saveAndGetBody(PUT_ROUTE)).toHaveProperty(
+        ["http_action", "parameters", "1"],
+        {
+          slug: "legacy",
+          type: "list",
+          items: { type: "integer" },
+          max_items: 5,
+          default: [1, 2],
+        },
+      );
+    });
+
+    it("needs a value for enum items", async () => {
+      const message = "should have at least 1 elements";
+      setup({
+        resolution: refuseParameters((parameter, key) =>
+          parameter.type === "list" &&
+          parameter.items.type === "enum" &&
+          parameter.items.values.length === 0
+            ? { [`${key}.items.values`]: message }
+            : {},
+        ),
+      });
+
+      await openParameterDetails("legacy");
+      await pickOption("Type", "List");
+      await pickOption("Item type", "Enum");
+
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+
+      await userEvent.type(
+        screen.getByRole("textbox", { name: "Values" }),
+        "gold{enter}",
+      );
+      await pickOption("Default", "gold");
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Save" })).toBeEnabled(),
+      );
+      expect(await saveAndGetBody(PUT_ROUTE)).toHaveProperty(
+        ["http_action", "parameters", "1"],
+        {
+          slug: "legacy",
+          type: "list",
+          items: { type: "enum", values: ["gold"] },
+          default: ["gold"],
+        },
+      );
+
+      expect(screen.queryByText(message)).not.toBeInTheDocument();
+    });
+
     it("lists in a parameter's details what a resolve refuses under one of its fields' keys, as one of an enum's values", async () => {
       const message = "should be a string";
       setup({
@@ -831,6 +956,60 @@ describe("HttpActionPage", () => {
           message,
         ),
       ).toBeInTheDocument();
+    });
+
+    it("shows a stored empty-list default, and saves no default or an empty list as the checkbox and the typed items say", async () => {
+      setup({
+        action: createMockHttpRequestAction({
+          ...WITH_LIST_PARAMETERS,
+          http_action: {
+            ...WITH_LIST_PARAMETERS.http_action,
+            parameters: WITH_LIST_PARAMETERS.http_action.parameters?.map(
+              (parameter) =>
+                parameter.slug === "deal_ids" && parameter.type === "list"
+                  ? { ...parameter, default: [] }
+                  : parameter,
+            ),
+          },
+        }),
+      });
+
+      await openParameterDetails("deal_ids");
+      const defaultInput = screen.getByRole("textbox", { name: "Default" });
+      const getEmptyList = () =>
+        screen.getByRole("checkbox", { name: "Default to an empty list" });
+      expect(getEmptyList()).toBeChecked();
+      expect(defaultInput).toHaveAttribute("placeholder", "Empty list");
+
+      await userEvent.click(getEmptyList());
+      expect(getEmptyList()).not.toBeChecked();
+      expect(defaultInput).toHaveAttribute("placeholder", "No default");
+
+      await userEvent.type(defaultInput, "7{enter}");
+      expect(
+        screen.queryByRole("checkbox", { name: "Default to an empty list" }),
+      ).not.toBeInTheDocument();
+      await userEvent.type(defaultInput, "{backspace}");
+      expect(getEmptyList()).not.toBeChecked();
+      expect(defaultInput).toHaveAttribute("placeholder", "No default");
+      const dealIds = {
+        slug: "deal_ids",
+        name: "Deals",
+        type: "list",
+        items: { type: "integer" },
+      };
+      expect(await saveAndGetBody(PUT_ROUTE)).toHaveProperty(
+        ["http_action", "parameters", "0"],
+        dealIds,
+      );
+
+      await userEvent.click(getEmptyList());
+      expect(getEmptyList()).toBeChecked();
+      expect(defaultInput).toHaveAttribute("placeholder", "Empty list");
+      expect(await saveAndGetBody(PUT_ROUTE)).toHaveProperty(
+        ["http_action", "parameters", "0"],
+        { ...dealIds, default: [] },
+      );
     });
   });
   describe("response", () => {

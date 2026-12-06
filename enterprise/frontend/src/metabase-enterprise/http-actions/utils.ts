@@ -253,7 +253,10 @@ export function getPlaceholderSuggestions(
   };
 }
 
-/** Whether `value` is a value of a parameter of `type`. NaN, a number input's text that isn't a number yet, isn't one. */
+/**
+ * Whether `value` is a value of a parameter, or of a list item, of `type`. NaN, a number input's text that isn't a
+ * number yet, isn't one. An enum's values and a list's items are the server's to check.
+ */
 export function isValueOfType(
   value: unknown,
   type: HttpActionParameter["type"],
@@ -263,5 +266,6 @@ export function isValueOfType(
     .with("integer", () => Number.isInteger(value))
     .with("number", () => Number.isFinite(value))
     .with("boolean", () => typeof value === "boolean")
+    .with("list", () => Array.isArray(value))
     .exhaustive();
 }

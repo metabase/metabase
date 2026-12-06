@@ -36,7 +36,9 @@
 (defn limit-keys
   "The limits a parameter of `type-name` takes."
   [type-name]
-  (set (keys (:limits (parameter-types type-name)))))
+  (if (= "list" type-name)
+    #{:items :min_items :max_items}
+    (set (keys (:limits (parameter-types type-name))))))
 
 (defn- limit-entries
   "The map entries of the limits of `type`, a row of [[parameter-types]]: the required ones, or the others."
@@ -57,6 +59,24 @@
          [:hidden      {:optional true} :boolean]]
         entries))
 
+(mr/def ::http-action.list-items
+  "What each item of a list parameter is: a `type` and that type's limits, which `items` takes in place of the
+  parameter's own. There are no lists of lists, and no booleans."
+  (let [item-types (dissoc parameter-types "boolean")]
+    (into [:multi {:dispatch (fn [items] (some-> (when (map? items) (:type items)) u/qualified-name))}]
+          (concat
+           (for [[type-name row] item-types]
+             [type-name (into [:map {:closed true} [:type [:= type-name]]]
+                              (concat (limit-entries row true) (limit-entries row false)))])
+           [[::mc/default [:map [:type (into [:enum] (keys item-types))]]]]))))
+
+(mr/def ::http-action.list-default
+  "The default of a list parameter. Its items' type is a sibling's, `items.type`, which the schema can't read, so the
+  value check types the items; every item type is a string or a number in JSON."
+  [:sequential [:any {:json-schema {:anyOf [{:type "string"} {:type "number"}]}}]])
+
+(def ^:private item-count [:int {:min 0 :max 1000}])
+
 (mr/def ::http-action.parameter
   "A typed parameter of an HTTP action, which the server checks a value against before the call. `hidden` with a
   `default` makes a fixed value the caller can't set."
@@ -65,7 +85,12 @@
          (for [[type-name {:keys [value] :as row}] parameter-types]
            [type-name (apply http-action-parameter type-name
                              (concat (limit-entries row true) [[:default {:optional true} value]] (limit-entries row false)))])
-         [[::mc/default [:map [:type (into [:enum] (keys parameter-types))]]]])))
+         [["list" (http-action-parameter "list"
+                                         [:items [:ref ::http-action.list-items]]
+                                         [:min_items {:optional true} item-count]
+                                         [:max_items {:optional true} item-count]
+                                         [:default {:optional true} [:ref ::http-action.list-default]])]
+          [::mc/default [:map [:type (into [:enum] (concat (keys parameter-types) ["list"]))]]]])))
 
 (mr/def ::http-action
   "The definition of an action of type `http_action`: its typed parameters, the names of the secrets and env values it
@@ -90,7 +115,10 @@
          [:description {:optional true} [:maybe :string]]
          [:required    {:optional true} :boolean]
          [:hidden      {:optional true} :boolean]
-         [:default     {:optional true} [:or :string number? :boolean]]]
+         [:default     {:optional true} [:or :string number? :boolean [:ref ::http-action.list-default]]]
+         [:min_items   {:optional true} item-count]
+         [:max_items   {:optional true} item-count]
+         [:items       {:optional true} (into [:map {:closed true}] limit-overrides)]]
         limit-overrides))
 
 (mr/def ::http-action-provider
@@ -137,6 +165,8 @@
   template fixes."
   [:and
    ::http-action.parameter
+   [:fn {:error/message "a config value is written into text once, so it can't be a list"}
+    #(not= "list" (some-> % :type u/qualified-name))]
    [:map [:name ms/NonBlankString]]])
 
 (mr/def ::provider.template

@@ -120,6 +120,17 @@ describe("HttpActionListPage", () => {
     expect(within(envRow).getByText("0 apps")).toBeInTheDocument();
   });
 
+  it("marks an action that uses a template", async () => {
+    setup();
+
+    expect(
+      within(await findRow("fileBugReport")).getByText("Template"),
+    ).toBeInTheDocument();
+    expect(
+      within(await findRow("requestDiscount")).queryByText("Template"),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the status from the action, with its reasons on hover", async () => {
     setup();
 

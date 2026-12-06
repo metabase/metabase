@@ -35,6 +35,26 @@ export const REQUEST_DISCOUNT = {
   },
 } as const;
 
+export const TAG_ISSUES = {
+  type: "http-action",
+  entityId: "tagIssues000000000001",
+  name: "tagIssues",
+  parameters: {
+    ids: {
+      type: "list",
+      items: { type: "integer", jsType: "number" },
+      required: true,
+    },
+    kinds: {
+      type: "list",
+      items: { type: "enum", jsType: "string", values: ["bug", "task"] },
+    },
+    priority: { type: "enum", jsType: "string", values: ["low", "high"] },
+    title: { type: "string", jsType: "string" },
+  },
+  result: {},
+} as const;
+
 export const LINEAR_PROJECTS_EXECUTE_PATH = `path:/api/action/${LINEAR_PROJECTS.entityId}/execute`;
 
 export type ExecuteResponse = {

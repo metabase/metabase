@@ -13,6 +13,7 @@ import { isObject } from "metabase-types/guards";
 
 import type { HttpActionTestParameter } from "../HttpActionTestPanel";
 import {
+  DEFAULT_MAX_LIST_ITEMS,
   DEFAULT_MAX_STRING_LENGTH,
   getParameterLimits,
 } from "../HttpParameterInputs";
@@ -68,17 +69,23 @@ export function isActionCaching(
 }
 
 /**
- * The typed parameter of a template as the action's override narrows it: what the override's default and a test value
- * must fit.
+ * The typed parameter of a template as the action's override narrows it, its items too: what the override's default
+ * and a test value must fit. Narrowed items keep the template's item type, as an override's items have none.
  */
 export function narrowParameter(
   parameter: HttpActionParameter,
   override: HttpActionProviderParameter | undefined,
 ): HttpActionTestParameter {
-  return { ...parameter, ...override };
+  return parameter.type === "list"
+    ? {
+        ...parameter,
+        ...override,
+        items: { ...parameter.items, ...override?.items },
+      }
+    : { ...parameter, ...override };
 }
 
-type OverrideField = keyof HttpActionProviderParameter;
+type OverrideField = Exclude<keyof HttpActionProviderParameter, "items">;
 
 /** How a switch reads on and off; a template that leaves one out has it off. */
 const SWITCHES: Partial<
@@ -91,15 +98,22 @@ const SWITCHES: Partial<
 /** The server's caps, which a limit the template leaves out has. */
 const CAPS: Partial<Record<OverrideField, number>> = {
   max_length: DEFAULT_MAX_STRING_LENGTH,
+  max_items: DEFAULT_MAX_LIST_ITEMS,
 };
 
-/** "Template: …" for each setting of `override` that changes `template`'s, since its own value hides the template's. */
+/**
+ * "Template: …" for each setting of `override` that changes `template`'s, a parameter's or a list's items', since its
+ * own value hides the template's.
+ */
 export function getTemplateHints(
   template: { type: string } & Partial<Record<OverrideField, unknown>>,
   override: HttpActionProviderParameter = {},
 ): Partial<Record<OverrideField, string>> {
   return Object.fromEntries(
     getObjectKeys(override).flatMap((field) => {
+      if (field === "items") {
+        return [];
+      }
       const value = override[field];
       const templateValue =
         template[field] ?? (SWITCHES[field] !== undefined ? false : undefined);
@@ -136,7 +150,7 @@ export function formatTemplateSetting(
     return value ? t`True` : t`False`;
   }
   if (Array.isArray(value)) {
-    return value.join(", ");
+    return value.length > 0 ? value.join(", ") : t`empty list`;
   }
   return String(value);
 }

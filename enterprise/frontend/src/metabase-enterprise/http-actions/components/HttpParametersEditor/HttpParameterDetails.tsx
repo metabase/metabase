@@ -28,7 +28,7 @@ import {
   getTextOrUndefined,
 } from "../HttpParameterInputs";
 
-import { getParameterTypeOptions } from "./utils";
+import { getListItemTypeOptions, getParameterTypeOptions } from "./utils";
 
 /** The fields that show their own errors; the pane lists the parameter's other errors above them. */
 const FIELDS_WITH_ERRORS = [
@@ -40,6 +40,12 @@ const FIELDS_WITH_ERRORS = [
   "min",
   "max",
   "max_length",
+  "items.values",
+  "items.min",
+  "items.max",
+  "items.max_length",
+  "min_items",
+  "max_items",
 ] as const;
 
 type FieldWithError = (typeof FIELDS_WITH_ERRORS)[number];
@@ -133,6 +139,28 @@ export function HttpParameterDetails({
           onChange={(values) => update({ values })}
         />
       )}
+      {parameter.type === "list" && (
+        <Select
+          maw={SHORT_INPUT_WIDTH}
+          label={t`Item type`}
+          data={getListItemTypeOptions()}
+          value={parameter.items.type}
+          allowDeselect={false}
+          disabled={readOnly}
+          onChange={(type) => update({ items: { type } })}
+        />
+      )}
+      {parameter.type === "list" && parameter.items.type === "enum" && (
+        <TagsInput
+          maw={SHORT_INPUT_WIDTH}
+          label={t`Values`}
+          description={t`The values each item can have.`}
+          error={getFieldError("items.values")}
+          value={parameter.items.values}
+          disabled={readOnly}
+          onChange={(values) => update({ items: { values } })}
+        />
+      )}
       <Switch
         label={t`Required`}
         checked={parameter.required ?? false}
@@ -153,8 +181,17 @@ export function HttpParameterDetails({
         placeholder={t`No default`}
         error={getFieldError("default")}
         readOnly={readOnly}
+        withEmptyListCheckbox={parameter.type === "list"}
         onChange={(value) => update({ default: value })}
       />
+      {parameter.type === "list" && (
+        <ParameterLimitInputs
+          type={parameter.items.type}
+          limits={getParameterLimits(parameter.items)}
+          errorKey={`${errorKey}.items`}
+          onChange={(items) => update({ items })}
+        />
+      )}
       <ParameterLimitInputs
         type={parameter.type}
         limits={getParameterLimits(parameter)}

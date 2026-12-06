@@ -45,6 +45,16 @@ const EVERY_PARAMETER_TYPE: HttpActionTestParameter[] = [
   },
 ];
 
+const LIST_PARAMETERS: HttpActionTestParameter[] = [
+  { slug: "deal_ids", name: "Deals", type: "list", items: { type: "integer" } },
+  {
+    slug: "tiers",
+    name: "Tiers",
+    type: "list",
+    items: { type: "enum", values: ["gold", "silver"] },
+  },
+];
+
 const TARGET: HttpActionTestTarget = { action_id: 1 };
 
 // a big integer and a decimal that JSON.parse would rewrite, so that a body shown as it arrived can be told apart
@@ -180,23 +190,49 @@ describe("HttpActionTestPanel", () => {
     );
   });
 
-  it.each([{ field: /^Deal\b/, text: "-", message: "Enter a number." }])(
-    "doesn't send while a number field's text isn't a number: $message",
-    async ({ field, text, message }) => {
-      setup({ parameters: [DEAL] });
+  it("sends a list, an item that isn't a number as typed for the server to refuse, and leaves out an empty one", async () => {
+    setup({ parameters: LIST_PARAMETERS });
 
-      await userEvent.type(
-        within(getForm()).getByRole("textbox", { name: field }),
-        text,
-      );
+    await userEvent.type(
+      within(getForm()).getByLabelText("Deals"),
+      "1{enter}2{enter}",
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Send/ }));
+    await waitFor(() =>
+      expect(getSentParameters()).toEqual({ deal_ids: [1, 2] }),
+    );
 
-      expect(within(getForm()).getByText(message)).toBeInTheDocument();
-      expect(
-        screen.getByText("Enter a number in each number field."),
-      ).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Send/ })).toBeDisabled();
-    },
-  );
+    await userEvent.type(within(getForm()).getByLabelText("Deals"), "x{enter}");
+    await userEvent.click(screen.getByRole("button", { name: /Send/ }));
+    await waitFor(() =>
+      expect(getSentParameters()).toEqual({ deal_ids: [1, 2, "x"] }),
+    );
+
+    await userEvent.click(within(getForm()).getByLabelText("Tiers"));
+    await userEvent.click(await screen.findByRole("option", { name: "gold" }));
+    await userEvent.click(screen.getByRole("button", { name: /Send/ }));
+    await waitFor(() =>
+      expect(getSentParameters()).toEqual({
+        deal_ids: [1, 2, "x"],
+        tiers: ["gold"],
+      }),
+    );
+  });
+
+  it("doesn't send while a number field's text isn't a number", async () => {
+    setup({ parameters: [DEAL] });
+
+    await userEvent.type(
+      within(getForm()).getByRole("textbox", { name: /^Deal\b/ }),
+      "-",
+    );
+
+    expect(within(getForm()).getByText("Enter a number.")).toBeInTheDocument();
+    expect(
+      screen.getByText("Enter a number in each number field."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Send/ })).toBeDisabled();
+  });
 
   it("shows the request, the raw response and what the app gets", async () => {
     setup();

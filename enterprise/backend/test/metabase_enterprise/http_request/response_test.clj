@@ -38,6 +38,7 @@
     {:result {:status :string :first {:path "items[0]" :type :string}}} (response 200 {:status "ok" :items ["a"]}) []
     {:result {:status "ok" :first "a"}}]
    ["a missing field is left out"      {:result {:a :string}} (response 200 {:b 1})   [] {:result {}}]
+   ["a null field is left out"         {:result {:a :string}} (response 200 {:a nil}) [] {:result {}}]
    ["no result gives {}"               {}                     (response 204 "")       [] {:result {}}]
    ["result values are masked"         {:result {:a :string}} (response 200 {:a "s3cr3t"}) ["s3cr3t"]
     {:result {:a "***"}}]
@@ -140,7 +141,11 @@
   (testing "another value, or none, doesn't equal"
     (doseq [body [{:ok true} {} {:ok "false"} {:ok nil}]]
       (testing (pr-str body)
-        (is (= {:result {}} (outcome {:failure_when [{:path "ok" :equals false}]} (response 200 body) [])))))))
+        (is (= {:result {}} (outcome {:failure_when [{:path "ok" :equals false}]} (response 200 body) []))))))
+  (testing "a number beyond the range of a double, which decodes as an infinite one, equals no finite number"
+    (doseq [body ["{\"n\":1e400}" "{\"n\":-1e400}" "{\"n\":[1e400]}"]]
+      (testing body
+        (is (= {:result {}} (outcome {:failure_when [{:path "n" :equals 1}]} (response 200 body) [])))))))
 
 (defn- http-date
   "The HTTP date `seconds` from now."

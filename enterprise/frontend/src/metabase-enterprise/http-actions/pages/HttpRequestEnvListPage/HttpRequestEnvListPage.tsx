@@ -9,10 +9,12 @@ import {
 } from "metabase-enterprise/api";
 import type { HttpRequestEnv, StoredHttpRequestEnv } from "metabase-types/api";
 
+import { getStatusColumn } from "../../components/HttpListTable";
 import { HttpRequestEnvModal } from "../../components/HttpRequestEnvModal";
 import {
   HttpRequestValueList,
   type HttpRequestValueRow,
+  HttpRequestValueStatusBadge,
   getNameColumn,
   getUsedByColumn,
 } from "../../components/HttpRequestValueTable";
@@ -72,13 +74,20 @@ function getColumns(
         if (original.stored !== undefined) {
           return <Ellipsified>{original.stored.value}</Ellipsified>;
         }
-        return defaultLabel === undefined ? (
-          <Text c="text-secondary">{t`Not set`}</Text>
-        ) : (
+        return defaultLabel === undefined ? null : (
           <Text c="text-secondary">{t`Default: ${defaultLabel}`}</Text>
         );
       },
     },
+    getStatusColumn(
+      ({ name, stored }) => (
+        <HttpRequestValueStatusBadge
+          isSet={stored !== undefined}
+          defaultLabel={defaultLabels.has(name) ? t`Default in use` : undefined}
+        />
+      ),
+      100,
+    ),
     getUsedByColumn(),
   ];
 }

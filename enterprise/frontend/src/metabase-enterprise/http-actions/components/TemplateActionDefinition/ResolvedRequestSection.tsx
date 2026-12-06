@@ -55,7 +55,10 @@ export function ResolvedRequestSection({
       )}
       {resolved !== undefined && (
         <Card withBorder>
-          <HttpRequestView definition={resolved.http_action} />
+          <HttpRequestView
+            definition={resolved.http_action}
+            envDefaults={resolved.env_defaults}
+          />
         </Card>
       )}
       {isWaiting && <Loader size="sm" />}

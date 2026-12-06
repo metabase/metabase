@@ -122,6 +122,29 @@
                (testing "with the names of the user's groups"
                  (is (some #{"All Users"} (get-in @signed [:user :groups]))))))))))))
 
+(def ^:private list-action
+  "An action with a list of integers and a list of strings, and a hidden list of integers, each sent as a whole value."
+  (-> (request-discount)
+      (assoc-in [:http_action :parameters]
+                [{:slug "ids" :type "list" :items {:type "integer"} :required true}
+                 {:slug "tags" :type "list" :items {:type "string"}}
+                 {:slug "fixed" :type "list" :items {:type "integer"} :hidden true :default [3 4]}])
+      (assoc-in [:http_action :request :url] "{{env.crm_base_url}}/api/v2/search")
+      (assoc-in [:http_action :request :query] {:tag "{{params.tags}}"})
+      (assoc-in [:http_action :request :body :content] {:ids "{{params.ids}}" :fixed "{{params.fixed}}"})))
+
+(deftest list-values-test
+  (do-with-http-action!
+   list-action approved
+   (fn [action requests]
+     (let [sent-body #(json/decode (:body (last @requests)))]
+       (testing "a list reaches the request, in a JSON body as an array, and a hidden one as its default"
+         (is (= approved-result (execute! :rasta action {"ids" [1 2] "tags" ["a" "b"]} app-grant)))
+         (is (= {"ids" [1 2] "fixed" [3 4]} (sent-body))))
+       (testing "an empty list is a value, sent as an empty array"
+         (is (= approved-result (execute! :rasta action {"ids" []} app-grant)))
+         (is (= {"ids" [] "fixed" [3 4]} (sent-body))))))))
+
 (deftest groups-read-only-when-sent-test
   (testing "a call reads the user's groups only when its request names `{{user.groups}}` or sends their identity"
     (let [reads (atom 0)]
@@ -190,13 +213,20 @@
                  (:body (call! :rasta 502 action)))))))))
 
 (deftest endpoint-nested-value-refused-test
-  (testing "the endpoints refuse a value that is an object by its slug, and send nothing"
+  (testing "the endpoints refuse a value that is an object, or a list holding a list or an object, by its slug, and
+           send nothing"
     (do-with-http-action!
-     (request-discount)
+     (-> list-action
+         (update-in [:http_action :parameters] conj {:slug "reason" :type "string"})
+         (assoc-in [:http_action :request :body :content :reason] "{{params.reason}}"))
      approved
      (fn [action requests]
        (with-app-grant
-         (doseq [[desc params errors] [["a scalar that is an object" {"deal_id" 5 "discount_pct" 10 "reason" {"k" 1}}
+         (doseq [[desc params errors] [["a list item that is a list" {"ids" [1] "tags" ["a" ["b"]]}
+                                        {:tags "Item 2: This value must be a string."}]
+                                       ["a list item that is an object" {"ids" [1] "tags" ["a" {"b" 1}]}
+                                        {:tags "Item 2: This value must be a string."}]
+                                       ["a scalar that is an object" {"ids" [1] "reason" {"k" 1}}
                                         {:reason "This value must be a string."}]]]
            (testing desc
              (doseq [[endpoint user path body] [["POST /api/action/:id/execute" :rasta (execute-path action)
@@ -296,11 +326,13 @@
   (actions/select-action :id (:id (mt/user-http-request :crowberto :post 200 "action" (request-discount)))))
 
 (deftest throttle-tiers-test
-  (doseq [[tier limit refused]
+  (doseq [[tier limit refused message]
           [["per call: every call counts, one with invalid parameters too"
-            {:calls 3} :other]
+            {:calls 3} :other
+            "You made more than 120 calls of HTTP actions in a minute."]
            ["upstream budget: only a call that reaches the upstream counts"
-            {:upstream 2} :action]]]
+            {:upstream 2} :action
+            "You made more than 60 calls in a minute that reach the services HTTP actions call."]]]
     (testing tier
       (do-with-http-action!
        (request-discount) approved
@@ -318,6 +350,9 @@
                  (is (=? {:error-code "too-many-requests" :message string?} body))
                  (is (not (contains? body :upstream-status)))
                  (is (re-matches #"\d+" (get headers "Retry-After")))
+                 (testing "its message names the limit, and says to wait as long as Retry-After does"
+                   (is (= (str message " Try again in " (get headers "Retry-After") " seconds.")
+                          (:message body))))
                  (is (empty? (mt/action-executions since)))))
              (is (= 2 (count @requests)))
              (testing "per user: another user isn't refused"

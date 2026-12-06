@@ -1,7 +1,7 @@
 # Metabase HTTP actions test backend
 
-A fake 3rd-party backend for the HTTP actions e2e tests: a CRM that checks the signed identity of the caller.
-It logs every request, so a test can check exactly what Metabase sent.
+A fake 3rd-party backend for the HTTP actions e2e tests: a CRM that checks the signed identity of the caller, and an
+echo endpoint. It logs every request, so a test can check exactly what Metabase sent.
 
 It runs in the Cypress process: the e2e specs start a fresh one per test with the `startHttpActionsTestBackend` task,
 on `http://127.0.0.1:4600` with the e2e JWT shared secret, and stop it with `stopHttpActionsTestBackend`.
@@ -9,6 +9,8 @@ on `http://127.0.0.1:4600` with the e2e JWT shared secret, and stop it with `sto
 | Endpoint | What it does |
 | --- | --- |
 | `POST /api/v2/deals/:dealId/discounts` | Needs `Authorization: Bearer crm-test-token`, and refuses an invalid `X-Metabase-Identity`. Deals 1 to 999 exist. A JSON `discount` that isn't a number (a placeholder lost its type) or is over 50 is 422 `{error: {message}}`. Over 15 is `pending_approval`, unless the identity's `groups` has `Finance`. 201 `{...body, id, deal_id, source, status, approved_by}`. |
+| `GET /api/v2/deals/:dealId?fields=name,amount` | The same checks, and the deal's `fields`. |
+| `ANY /echo/*` | The request as the log has it, and its `rawQuery`. |
 | `GET /__requests` | The log, oldest first: `{method, path, query, headers, body, identity, status}` per request. `body` is the parsed JSON, `identity` `{status: "absent" \| "valid" \| "invalid", claims?, reason?}`. |
 
 Metabase needs:
@@ -20,3 +22,6 @@ Metabase needs:
 
 `actions/` holds HTTP actions that call it:
 - `request_discount.yaml`: the signed identity, an idempotency key per submission, and the CRM's own refusal over 50
+- `get_deal.yaml`, `list_deal_activity.yaml`: cached reads, for an app's `useActionQuery` and `useActionInfiniteQuery`
+- `post_deal_update.yaml`: the built-in `slack/post_message` template, pointed at the echo endpoint by `slack_echo_url`
+- `add_deal_tags.yaml`: a list parameter, sent as a repeated query key and as a JSON array

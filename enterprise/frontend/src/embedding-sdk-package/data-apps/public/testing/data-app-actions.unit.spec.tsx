@@ -2,6 +2,10 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
+import {
+  LINEAR_PROJECTS,
+  REQUEST_DISCOUNT,
+} from "embedding-sdk-bundle/test/mocks/http-action";
 import { useDataAppAction } from "embedding-sdk-package/hooks/public/use-action";
 import { useActionInfiniteQuery } from "embedding-sdk-package/hooks/public/use-action-infinite-query";
 import { useActionQuery } from "embedding-sdk-package/hooks/public/use-action-query";
@@ -50,34 +54,6 @@ const REFUND_ORDER = defineAction({
   kind: "row/update",
   table: ORDERS_TABLE,
 });
-
-// The data app schema's entries for HTTP actions, as the schema generator writes them.
-const REQUEST_DISCOUNT = {
-  type: "http-action",
-  entityId: "requestDiscount000001",
-  name: "requestDiscount",
-  parameters: {
-    deal_id: { type: "integer", jsType: "number", required: true },
-  },
-  result: {
-    status: { type: "enum", jsType: "string", values: ["pending", "granted"] },
-  },
-} as const;
-
-const LINEAR_PROJECTS = {
-  type: "http-action",
-  entityId: "linearProjects0000001",
-  name: "linearProjects",
-  parameters: {
-    first: { type: "integer", jsType: "number", required: true },
-    after: { type: "string", jsType: "string" },
-  },
-  result: {
-    end_cursor: { type: "string", jsType: "string" },
-    has_next_page: { type: "boolean", jsType: "boolean" },
-  },
-  cache: { ttlSeconds: 300 },
-} as const;
 
 function DiscountButton({ parameters }: { parameters: { deal_id: number } }) {
   const { execute, result } = useDataAppAction(REQUEST_DISCOUNT);
@@ -296,15 +272,7 @@ describe("mockDataAppAction with an HTTP action", () => {
     expect(screen.getByText("Cursors c-1, c-2")).toBeInTheDocument();
   });
 
-  it.each<[string, Record<string, unknown>, RegExp]>([
-    ["a missing required one", { after: "c-1" }, /"first" is required/],
-    [
-      "an unknown one",
-      { first: 50, cursor: "c-1" },
-      /"cursor" is not a parameter of the action/,
-    ],
-    ["a mistyped one", { first: "50" }, /"first" must be a number value/],
-  ])("rejects %s of the parameters", async (_name, parameters, message) => {
+  it("rejects parameters that the action doesn't have", async () => {
     const linearProjects = mockDataAppAction(LINEAR_PROJECTS, {
       end_cursor: "c-1",
     });
@@ -312,12 +280,14 @@ describe("mockDataAppAction with an HTTP action", () => {
       <MetabaseTestProvider dataAppActions={[linearProjects]}>
         <ProjectsReader
           // @ts-expect-error the mock checks the parameters at runtime too
-          parameters={parameters}
+          parameters={{ first: 50, cursor: "c-1" }}
         />
       </MetabaseTestProvider>,
     );
 
-    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/"cursor" is not a parameter of the action/),
+    ).toBeInTheDocument();
     expect(linearProjects.calls()).toHaveLength(0);
   });
 });

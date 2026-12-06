@@ -123,6 +123,17 @@
         (is (=? {:status-code 400 :errors {:http_action_provider.parameters.title some?}}
                 (thrown #(actions.models/create-actions! [(update action :type keyword)] {:writer :import}))))))))
 
+(deftest list-computed-parameters-test
+  (testing "a list is a multi-select of its item type's Metabase type"
+    (is (=? [{:id "tags" :type :string/= :isMultiSelect true :required false}
+             {:id "ids" :type :number/= :isMultiSelect true}
+             {:id "kinds" :type :string/= :isMultiSelect true
+              :values_source_type :static-list :values_source_config {:values ["a" "b"]}}]
+            (http-actions.parameter/computed-parameters
+             {:parameters [{:slug "tags" :type "list" :items {:type "string"}}
+                           {:slug "ids" :type "list" :items {:type "integer"}}
+                           {:slug "kinds" :type "list" :items {:type "enum" :values ["a" "b"]}}]})))))
+
 (deftest failure-condition-test-run-only-test
   (testing "a matched condition is named in the admin test's error, and not in the app's"
     (http-actions.tu/do-with-http-action!
@@ -370,7 +381,10 @@
               (mt/user-http-request :crowberto :put 200 path {:archived true})))
       (is (nil? (actions/select-action :id id :archived false)))
       (is (contains? (listed! :type "http_action" :archived true) id))
-      (is (not (contains? (listed! :type "http_action") id))))
+      (is (not (contains? (listed! :type "http_action") id)))
+      (testing "while an admin still reads it, to restore or delete it"
+        (is (=? {:id id :archived true :can_write true :status {:status string?}}
+                (mt/user-http-request :crowberto :get 200 path)))))
     (testing "restoring brings it back"
       (is (=? {:archived false :archived_directly false}
               (mt/user-http-request :crowberto :put 200 path {:archived false})))

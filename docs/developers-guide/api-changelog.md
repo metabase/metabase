@@ -27,13 +27,15 @@ summary: Breaking changes to the Metabase API, listed by release.
   - An `http_action_provider` must name a known template, or the answer is `400` with the error at
     `http_action_provider.template`; only a serialization import keeps an unknown one, whose `status` then says it is
     broken. It must only narrow the template's parameters (limits only tighten, enum `values` only shrink, `required`
-    and `hidden` can't be turned off, `hidden` needs a `default`, and a `default` must fit its own limits and values),
+    and `hidden` can't be turned off, `hidden` needs a `default`, the `default` of a parameter the template hides
+    can't be set, and a `default` must fit its own limits and values),
     give a value to each required `config` entry, hold only literals and `{{env.*}}` in `config` values and bind only
     the provider's slots; its `parameters` in responses are computed from the definition its template resolves to.
     An `http_action` parameter's `default` must fit its own limits and values too.
   - `PUT /api/action/:id` replaces the `http_action` or `http_action_provider` map whole.
   - `GET /api/action` leaves HTTP actions out, unless `type` names an HTTP type. Only superusers read HTTP actions,
-    there and with `GET /api/action/:id`. A data app never reads them: `GET /api/action/:id` answers `403`.
+    there and with `GET /api/action/:id`, which also returns an archived HTTP action, while other archived actions
+    stay `404`. A data app never reads them: `GET /api/action/:id` answers `403`.
   - Both return each HTTP action with `status: {status, reasons}`. `status` is `ok`, `needs-setup` when a secret or
     env value it uses isn't set (an env slot with a `default` counts as set) or it signs the user's identity and JWT
     SSO or the identity origins aren't set up, or `broken` when its template is unknown or doesn't resolve, or its definition was stored unchecked, by an

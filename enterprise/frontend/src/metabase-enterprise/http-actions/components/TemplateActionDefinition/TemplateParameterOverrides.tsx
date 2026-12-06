@@ -1,4 +1,4 @@
-import { t } from "ttag";
+import { c, t } from "ttag";
 
 import {
   Button,
@@ -12,6 +12,7 @@ import {
 } from "metabase/ui";
 import { titleize } from "metabase/utils/formatting/strings";
 import type {
+  HttpActionListItems,
   HttpActionParameter,
   HttpActionProviderParameter,
 } from "metabase-types/api";
@@ -36,7 +37,19 @@ import {
 } from "./utils";
 
 /** The fields of an override that show their own errors; the card lists its other errors below them. */
-const FIELDS_WITH_ERRORS = ["default", "min", "max", "max_length", "values"];
+const FIELDS_WITH_ERRORS = [
+  "default",
+  "min",
+  "max",
+  "max_length",
+  "values",
+  "min_items",
+  "max_items",
+  "items.min",
+  "items.max",
+  "items.max_length",
+  "items.values",
+];
 
 export function TemplateParameterOverrides({
   parameters,
@@ -68,6 +81,7 @@ function ParameterOverride({ parameter }: { parameter: HttpActionParameter }) {
   } = useHttpActionField<HttpActionProviderParameter>(name);
   const label = parameter.name ?? titleize(parameter.slug);
   const hints = getTemplateHints(parameter, override);
+  const items = parameter.type === "list" ? parameter.items : undefined;
 
   return (
     <Card withBorder component="section" aria-label={label}>
@@ -76,9 +90,7 @@ function ParameterOverride({ parameter }: { parameter: HttpActionParameter }) {
           <Group gap="sm">
             <Text fw="bold">{label}</Text>
             <Code>{`{{params.${parameter.slug}}}`}</Code>
-            <Text c="text-secondary">
-              {getParameterTypeLabel(parameter.type)}
-            </Text>
+            <Text c="text-secondary">{getTypeLabel(parameter)}</Text>
             {!readOnly && compact(override) !== undefined && (
               <Button
                 variant="subtle"
@@ -120,7 +132,18 @@ function ParameterOverride({ parameter }: { parameter: HttpActionParameter }) {
                 : formatTemplateSetting("default", parameter.default)
             }
             isInline
+            // a template's empty list default already means what the checkbox would set
+            withEmptyListCheckbox={
+              parameter.type === "list" && parameter.default?.length !== 0
+            }
           />
+          {items !== undefined && (
+            <NarrowingInputs
+              name={`${name}.items`}
+              template={items}
+              hints={getTemplateHints(items, override?.items)}
+            />
+          )}
           <NarrowingInputs name={name} template={parameter} hints={hints} />
         </Group>
         <ErrorList
@@ -160,11 +183,14 @@ function OverrideSwitch({
 
 type NarrowingInputsProps = {
   name: string;
-  template: HttpActionParameter;
+  template: HttpActionParameter | HttpActionListItems;
   hints: ReturnType<typeof getTemplateHints>;
 };
 
-/** The limits a parameter can tighten, and the values of an enum it keeps of the template's, none picked keeping all. */
+/**
+ * The limits a parameter or its items can tighten, and the values of an enum it keeps of the template's, none picked
+ * keeping all.
+ */
 function NarrowingInputs({ name, template, hints }: NarrowingInputsProps) {
   const values = useHttpActionField<string[]>(`${name}.values`);
   return (
@@ -192,4 +218,13 @@ function NarrowingInputs({ name, template, hints }: NarrowingInputsProps) {
       )}
     </>
   );
+}
+
+function getTypeLabel(parameter: HttpActionParameter): string {
+  if (parameter.type !== "list") {
+    return getParameterTypeLabel(parameter.type);
+  }
+  const itemTypeLabel = getParameterTypeLabel(parameter.items.type);
+  return c("{0} is the type of each item of a list, such as Integer")
+    .t`List of ${itemTypeLabel}`;
 }

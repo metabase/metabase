@@ -2,8 +2,10 @@ import { match } from "ts-pattern";
 import { c, msgid, ngettext, t } from "ttag";
 
 import {
+  Badge,
   Ellipsified,
   FixedSizeIcon,
+  Group,
   Menu,
   type TreeNodeData,
   type TreeTableColumnDef,
@@ -91,7 +93,14 @@ export function getColumns({
       accessorKey: "typeLabel",
       header: t`Type`,
       minWidth: 160,
-      cell: ({ row }) => <Ellipsified>{row.original.typeLabel}</Ellipsified>,
+      cell: ({ row }) => (
+        <Group gap="sm" wrap="nowrap">
+          {row.original.action.type === "http_action_provider" && (
+            <Badge variant="outline" flex="none">{t`Template`}</Badge>
+          )}
+          <Ellipsified>{row.original.typeLabel}</Ellipsified>
+        </Group>
+      ),
     },
     {
       id: "request",

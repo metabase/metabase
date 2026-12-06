@@ -1,7 +1,6 @@
 import type {
   ActionExecutionResult,
   ExecuteActionRequest,
-  ParametersForActionExecution,
   WritebackActionId,
   WritebackParameter,
 } from "./actions";
@@ -61,7 +60,29 @@ type ByType<TFields> = {
 export type HttpActionScalarParameter = HttpActionParameterBase &
   ByType<HttpScalarParameterFields>;
 
-export type HttpActionParameter = HttpActionScalarParameter;
+/** What each item of a list parameter is: its type and that type's limits. */
+export type HttpActionListItems = ByType<{
+  [K in Exclude<keyof HttpScalarParameterFields, "boolean">]: Omit<
+    HttpScalarParameterFields[K],
+    "default"
+  >;
+}>;
+
+export type HttpActionParameter =
+  | HttpActionScalarParameter
+  | (HttpActionParameterBase & {
+      type: "list";
+      items: HttpActionListItems;
+      min_items?: number;
+      /** At most 100 items without it. */
+      max_items?: number;
+      default?: HttpParameterListValue;
+    });
+
+export type HttpActionListItemType = HttpActionListItems["type"];
+
+/** The value of a list parameter. The editor keeps text that a number item's input couldn't convert as it was typed. */
+export type HttpParameterListValue = (string | number)[];
 
 export type HttpActionResultFieldType =
   | "string"
@@ -110,10 +131,21 @@ export type HttpActionProviderParameter = Omit<
   HttpActionParameterBase,
   "slug"
 > & {
-  default?: string | number | boolean;
+  default?: string | number | boolean | HttpParameterListValue;
   min?: number;
   max?: number;
   max_length?: number;
+  values?: string[];
+  min_items?: number;
+  max_items?: number;
+  items?: HttpActionProviderListItems;
+};
+
+/** How a template action narrows the limits of a list parameter's items, which the server merges into the template's. */
+export type HttpActionProviderListItems = {
+  max_length?: number;
+  min?: number;
+  max?: number;
   values?: string[];
 };
 
@@ -193,7 +225,11 @@ export type InvalidateHttpActionCacheResponse = {
 };
 
 /** A read of an HTTP action that caches. Its key is the action and the parameters. */
-export type QueryHttpActionRequest = Omit<ExecuteActionRequest, "requestId"> & {
+export type QueryHttpActionRequest = Omit<
+  ExecuteActionRequest,
+  "requestId" | "parameters"
+> & {
+  parameters: HttpActionTestParameters;
   /** The app schema's TTL: a result is kept for the smaller of it and the server's. */
   maxTtlSeconds: number;
   /** Skips the server's stored result and stores a new one, for a superuser only. */
@@ -208,8 +244,8 @@ export type QueryHttpActionPagesRequest = QueryHttpActionRequest & {
   getNextParams: (
     lastPage: ActionExecutionResult,
     pages: ActionExecutionResult[],
-    pageParams: ParametersForActionExecution[],
-  ) => ParametersForActionExecution | null | undefined;
+    pageParams: HttpActionTestParameters[],
+  ) => HttpActionTestParameters | null | undefined;
   /** Skips the pages the frontend keeps, but not the server's. */
   skipMemory?: boolean;
 };
@@ -239,7 +275,7 @@ export type ListHttpActionsRequest = {
 
 export type HttpActionTestParameters = Record<
   string,
-  string | number | boolean | null
+  string | number | boolean | null | HttpParameterListValue
 >;
 
 export type TestHttpActionRequest = {
@@ -351,6 +387,7 @@ export type ActionProviderTemplate = HttpActionRunSettings & {
   id: string;
   name: string;
   description: string;
+  /** The server refuses a list here: a config value is written into text once. */
   config?: (HttpActionScalarParameter & { name: string })[];
   parameters?: HttpActionParameter[];
   request: Omit<HttpActionRequestTemplate, keyof HttpActionRunSettings>;

@@ -32,9 +32,12 @@
     values   (assoc :values values)))
 
 (defn- parameter-schema
-  "The schema of a parameter."
-  [{:keys [required] :as parameter}]
-  (typed parameter required))
+  "The schema of a parameter. A list's is `{type: \"list\", items}`, `items` being its items' schema without limits."
+  [{:keys [type required items] :as parameter}]
+  (if (= (u/qualified-name type) "list")
+    (cond-> (array-map :type "list" :items (typed items nil))
+      required (assoc :required true))
+    (typed parameter required)))
 
 (defn- result-field-schema
   "The schema of a `result` field, written as its type alone or as `{type, path?, values?}`."

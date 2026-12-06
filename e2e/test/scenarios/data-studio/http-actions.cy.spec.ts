@@ -1,0 +1,452 @@
+import type {
+  HttpActionParameter,
+  HttpProviderAction,
+  HttpRequestAction,
+} from "metabase-types/api";
+
+const { H } = cy;
+
+const APP_NAME = "Deal desk";
+
+const TAG_DEAL_NAME = "tagDeal";
+const TAG_DEAL_URL = "{{env.crm_base_url}}/echo/deals/{{params.deal_id}}";
+const TAG_DEAL_AUTHORIZATION = "Bearer {{secrets.crm_api_token}}";
+const TAG_DEAL_BODY =
+  '{"contact_ids": "{{params.contact_ids}}", "source": "data-studio"}';
+
+const SLACK_ACTION_NAME = "postDeployNote";
+const SLACK_ECHO_URL = `${H.HTTP_ACTIONS_TEST_BACKEND_URL}/echo`;
+const SLACK_RESOLVED_URL = "{{env.slack_echo_url}}/chat.postMessage";
+
+describe("scenarios > data studio > HTTP actions", () => {
+  beforeEach(() => {
+    H.restore();
+    cy.signInAsAdmin();
+    H.activateToken("bleeding-edge");
+    H.launchHttpActionsTestBackend();
+
+    cy.intercept("POST", "/api/action").as("createAction");
+    cy.intercept("PUT", "/api/action/*").as("updateAction");
+    cy.intercept("POST", "/api/ee/http-action/test").as("testAction");
+  });
+
+  afterEach(() => {
+    H.shutdownHttpActionsTestBackend();
+  });
+
+  it("sets a variable and a secret, then creates, tests and saves an HTTP request action", () => {
+    cy.log("set the CRM's URL and token on this instance");
+    cy.visit("/data-studio/http-actions/variables");
+    cy.findByRole("button", { name: /New variable/ }).click();
+    H.modal().within(() => {
+      cy.findByLabelText("Name").type("crm_base_url");
+      cy.findByLabelText("Value").type(H.HTTP_ACTIONS_TEST_BACKEND_URL);
+      cy.findByRole("button", { name: "Create" }).click();
+    });
+    cy.findByRole("row", { name: /crm_base_url/ })
+      .should("contain", H.HTTP_ACTIONS_TEST_BACKEND_URL)
+      .and("contain", "Set");
+
+    cy.findByRole("tab", { name: "Secrets" }).click();
+    cy.findByRole("button", { name: /New secret/ }).click();
+    H.modal().within(() => {
+      cy.findByLabelText("Name").type("crm_api_token");
+      cy.findByLabelText("Value").type(H.HTTP_ACTIONS_CRM_API_TOKEN);
+      cy.findByLabelText("Allowed origins").type(
+        H.HTTP_ACTIONS_TEST_BACKEND_URL,
+      );
+      cy.findByRole("button", { name: "Create" }).click();
+    });
+    cy.findByRole("row", { name: /crm_api_token/ })
+      .should("contain", H.HTTP_ACTIONS_TEST_BACKEND_URL)
+      .and("contain", "Set");
+
+    cy.log("define a request that uses them");
+    cy.findByRole("tab", { name: "Actions" }).click();
+    cy.findByTestId("http-actions-page")
+      .findByRole("button", { name: /New/ })
+      .click();
+    pickMenuItem(/From scratch/);
+    cy.findByTestId("http-action-header")
+      .findByPlaceholderText("Name")
+      .type(TAG_DEAL_NAME)
+      .blur();
+    cy.findByLabelText("Method").click();
+    pickOption("PUT");
+    cy.findByLabelText("URL")
+      .type(TAG_DEAL_URL, { parseSpecialCharSequences: false })
+      .blur();
+    cy.findByRole("region", { name: "Headers" }).within(() => {
+      cy.findByRole("button", { name: /Add header/ }).click();
+      cy.findByLabelText("Header name").type("Authorization");
+      cy.findByLabelText("Header value")
+        .type(TAG_DEAL_AUTHORIZATION, { parseSpecialCharSequences: false })
+        .blur();
+    });
+    // typing would trigger the editor's bracket closing and completions
+    H.codeMirrorHelpers("http-request-editor", {}).paste(TAG_DEAL_BODY);
+    cy.findByRole("region", { name: "Secrets" }).within(() => {
+      cy.findByRole("button", { name: /crm_api_token/ }).click();
+      cy.findByRole("listitem", { name: "crm_api_token" }).should(
+        "contain",
+        "Set",
+      );
+    });
+    cy.findByRole("region", { name: "Variables" }).within(() => {
+      cy.findByRole("button", { name: /crm_base_url/ }).click();
+      cy.findByRole("listitem", { name: "crm_base_url" }).should(
+        "contain",
+        "Set",
+      );
+    });
+
+    cy.log("make the body's placeholder a list of integers with a default");
+    cy.findByRole("tab", { name: "Parameters" }).click();
+    cy.findByRole("list", { name: "Parameters" }).within(() => {
+      cy.findByRole("listitem", { name: "deal_id" }).should("be.visible");
+      cy.findByRole("listitem", { name: "contact_ids" }).click();
+    });
+    cy.findByTestId("http-parameter-details").findByLabelText("Type").click();
+    pickOption("List");
+    cy.findByTestId("http-parameter-details")
+      .findByLabelText("Item type")
+      .click();
+    pickOption("Integer");
+    cy.findByTestId("http-parameter-details")
+      .findByLabelText("Default")
+      .type("7{enter}");
+    cy.findByRole("listitem", { name: "contact_ids" }).should(
+      "contain",
+      "List",
+    );
+
+    cy.log("give the app one field of the response");
+    cy.findByRole("tab", { name: "Response" }).click();
+    cy.findByRole("region", { name: "Result" }).within(() => {
+      cy.findByRole("button", { name: /Add field/ }).click();
+      cy.findByLabelText("Field name").type("deal_path");
+      cy.findByLabelText("Field path").type("path");
+    });
+
+    cy.log("test it before it's saved");
+    cy.findByRole("tab", { name: "Test" }).click();
+    cy.findByTestId("http-action-test-panel").within(() => {
+      cy.findByLabelText(/Deal/).type("42");
+      cy.findByLabelText(/Contact/).type("12{enter}");
+      cy.findByRole("button", { name: /Send/ }).click();
+    });
+    cy.wait("@testAction");
+    cy.findByRole("region", { name: "Request" })
+      .should("contain", `PUT ${H.HTTP_ACTIONS_TEST_BACKEND_URL}/echo/deals/42`)
+      .and("contain", "Bearer ***")
+      .and("not.contain", H.HTTP_ACTIONS_CRM_API_TOKEN);
+    cy.findByRole("region", { name: "Raw response" })
+      .should("not.contain", H.HTTP_ACTIONS_CRM_API_TOKEN)
+      .findByText("200")
+      .scrollIntoView()
+      .should("be.visible");
+    cy.findByRole("region", { name: "What the app gets" })
+      .findByTestId("http-action-test-body")
+      .should("contain", '"deal_path": "/echo/deals/42"');
+
+    cy.log("the CRM got the token and the list as a JSON array");
+    H.getHttpActionsTestBackendRequests({
+      method: "PUT",
+      path: "/echo/deals/42",
+    }).then((calls) => {
+      expect(calls).to.have.length(1);
+      expect(calls[0]).to.deep.nested.include({
+        "headers.authorization": `Bearer ${H.HTTP_ACTIONS_CRM_API_TOKEN}`,
+        body: { contact_ids: [7, 12], source: "data-studio" },
+      });
+    });
+
+    cy.log("save it");
+    cy.findByTestId("http-action-header")
+      .findByRole("button", { name: "Save" })
+      .click();
+    cy.wait("@createAction")
+      .its("response.body.id")
+      .then((actionId: number) => {
+        cy.location("pathname").should(
+          "eq",
+          `/data-studio/http-actions/${actionId}/test`,
+        );
+        cy.request<HttpRequestAction>(`/api/action/${actionId}`)
+          .its("body.http_action")
+          .should("deep.nested.include", {
+            "request.method": "PUT",
+            "request.url": TAG_DEAL_URL,
+            "request.headers": { Authorization: TAG_DEAL_AUTHORIZATION },
+            "request.body": {
+              type: "json",
+              content: {
+                contact_ids: "{{params.contact_ids}}",
+                source: "data-studio",
+              },
+            },
+            secrets: ["crm_api_token"],
+            env: ["crm_base_url"],
+            "response.result.deal_path.path": "path",
+            "response.result.deal_path.type": "string",
+          })
+          .its("parameters")
+          .invoke(
+            "find",
+            ({ slug }: HttpActionParameter) => slug === "contact_ids",
+          )
+          .should("deep.include", {
+            type: "list",
+            items: { type: "integer" },
+            default: [7],
+          });
+      });
+
+    cy.log("the list shows it");
+    H.DataStudio.breadcrumbs()
+      .findByRole("link", { name: "HTTP actions" })
+      .click();
+    cy.findByRole("row", { name: new RegExp(TAG_DEAL_NAME) })
+      .should("contain", "HTTP request")
+      .and("contain", "PUT {{env.crm_base_url}}")
+      .and("contain", "OK");
+  });
+
+  it("creates an action from a template, narrows it, tests it, saves it and detaches it", () => {
+    H.createHttpRequestEnv({ name: "slack_echo_url", value: SLACK_ECHO_URL });
+
+    cy.log("start from Slack's Post a message");
+    cy.visit("/data-studio/http-actions");
+    cy.findByTestId("http-actions-page")
+      .findByRole("button", { name: /New/ })
+      .click();
+    pickMenuItem(/From template/);
+    H.modal().within(() => {
+      cy.findByRole("tab", { name: /Slack/ }).click();
+      cy.findByRole("link", { name: /Post a message/ }).click();
+    });
+    cy.findByTestId("http-action-header")
+      .findByPlaceholderText("Name")
+      .type(SLACK_ACTION_NAME)
+      .blur();
+    cy.findByRole("textbox", { name: "Channel ID" })
+      .type(H.HTTP_ACTIONS_SLACK_CHANNEL)
+      .blur();
+
+    cy.log("send the bot token, and the request, to the test backend");
+    cy.findByRole("region", { name: "Secret bindings" })
+      .findByRole("button", { name: "Create secret" })
+      .click();
+    H.modal().within(() => {
+      cy.findByLabelText("Name").should("have.value", "slack_bot_token");
+      cy.findByLabelText("Allowed origins")
+        .should("have.value", "https://slack.com")
+        .clear()
+        .type(H.HTTP_ACTIONS_TEST_BACKEND_URL);
+      cy.findByLabelText("Value").type(H.HTTP_ACTIONS_SLACK_BOT_TOKEN);
+      cy.findByRole("button", { name: "Create" }).click();
+    });
+    cy.findByRole("region", { name: "Secret bindings" })
+      .should("contain", "Set")
+      .and("not.contain", "Not set");
+    cy.findByRole("region", { name: "Variable bindings" }).within(() => {
+      cy.findByRole("button", { name: "Use another variable" }).click();
+      cy.findByLabelText("Slack API URL").click();
+    });
+    pickOption("slack_echo_url");
+    cy.findByRole("region", { name: "Variable bindings" }).within(() => {
+      cy.findByRole("button", { name: "Done" }).click();
+      cy.findByText("127.0.0.1:4600/echo").should("be.visible");
+    });
+
+    cy.log("narrow the text, which the template lets be longer");
+    cy.findByRole("region", { name: "Text" }).within(() => {
+      cy.findByRole("textbox", { name: "Maximum length" }).type("100");
+      cy.findByText("Template: 40000").should("be.visible");
+    });
+    cy.findByRole("region", { name: "Resolved request" }).within(() => {
+      cy.findByLabelText("URL").should("have.value", SLACK_RESOLVED_URL);
+      cy.findByRole("listitem", { name: "slack_echo_url" }).should(
+        "contain",
+        "Set",
+      );
+      cy.findByRole("textbox", { name: "JSON body" }).should(
+        "contain",
+        `"channel": "${H.HTTP_ACTIONS_SLACK_CHANNEL}"`,
+      );
+    });
+
+    cy.log("test it");
+    cy.findByRole("tab", { name: "Test" }).click();
+    cy.findByTestId("http-action-test-panel").within(() => {
+      cy.findByLabelText(/^Text/).type("Deploy finished");
+      cy.findByRole("button", { name: /Send/ }).click();
+    });
+    cy.wait("@testAction");
+    cy.findByRole("region", { name: "Request" })
+      .should("contain", `POST ${SLACK_ECHO_URL}/chat.postMessage`)
+      .and("contain", "Bearer ***")
+      .and("not.contain", H.HTTP_ACTIONS_SLACK_BOT_TOKEN);
+    cy.findByRole("region", { name: "Raw response" })
+      .findByText("200")
+      .scrollIntoView()
+      .should("be.visible");
+    cy.findByRole("region", { name: "Raw response" }).should(
+      "not.contain",
+      H.HTTP_ACTIONS_SLACK_BOT_TOKEN,
+    );
+
+    cy.log("save it, and read it back");
+    cy.findByTestId("http-action-header")
+      .findByRole("button", { name: "Save" })
+      .click();
+    cy.wait("@createAction")
+      .its("response.body.id")
+      .then((actionId: number) => {
+        cy.location("pathname").should(
+          "eq",
+          `/data-studio/http-actions/${actionId}/test`,
+        );
+        cy.request<HttpProviderAction>(`/api/action/${actionId}`)
+          .its("body.http_action_provider")
+          .should("deep.include", {
+            template: "slack/post_message",
+            config: { channel: H.HTTP_ACTIONS_SLACK_CHANNEL },
+            env: { slack_api_url: "slack_echo_url" },
+            parameters: { text: { max_length: 100 } },
+          });
+
+        cy.log("reopen it, and detach it, keeping the request it resolves to");
+        H.DataStudio.breadcrumbs()
+          .findByRole("link", { name: "HTTP actions" })
+          .click();
+        cy.findByRole("row", { name: new RegExp(SLACK_ACTION_NAME) }).click();
+        cy.findByRole("tab", { name: "Definition" }).click();
+        cy.findByRole("button", { name: "Detach to HTTP request" })
+          .should("be.enabled")
+          .click();
+        H.modal().findByRole("button", { name: "Detach" }).click();
+        cy.wait("@updateAction");
+        // The save's toast can still be up.
+        H.undoToastListContainer().should(
+          "contain.text",
+          `${SLACK_ACTION_NAME} detached from its template`,
+        );
+        cy.findByTestId("http-request-editor").within(() => {
+          cy.findByLabelText("URL")
+            .should("be.enabled")
+            .and("have.value", SLACK_RESOLVED_URL);
+          cy.findByDisplayValue("Authorization").should("be.visible");
+          cy.findByDisplayValue("Bearer {{secrets.slack_bot_token}}").should(
+            "have.attr",
+            "aria-label",
+            "Header value",
+          );
+        });
+        cy.request<HttpRequestAction>(`/api/action/${actionId}`)
+          .its("body")
+          .should("deep.nested.include", {
+            type: "http_action",
+            "http_action.secrets": ["slack_bot_token"],
+            "http_action.env": ["slack_echo_url"],
+          })
+          .its("http_action.parameters")
+          .invoke("find", ({ slug }: HttpActionParameter) => slug === "text")
+          .should("deep.include", { type: "string", max_length: 100 });
+      });
+  });
+
+  it("names the apps that list an action when it's archived, and shows it missing there until it's restored", () => {
+    H.syncHttpActionsRepository({
+      message: "Add the Deal desk app and the HTTP actions",
+      syncType: "read-write",
+    });
+
+    cy.log("the action is used by the app, which lists it");
+    cy.visit("/data-studio/http-actions");
+    cy.findByRole("row", { name: /requestDiscount/ }).click();
+    cy.findByRole("tab", { name: "Used by" }).click();
+    cy.findByTestId("http-action-used-by")
+      .findByRole("listitem", { name: APP_NAME })
+      .click();
+    cy.findByRole("tab", { name: "Actions" }).click();
+    cy.findByTestId("data-app-actions")
+      .findByRole("row", { name: /requestDiscount/ })
+      .should("contain", "HTTP request")
+      .click();
+
+    cy.log("archiving it warns that the app stops opening");
+    cy.findByRole("button", { name: "Action options" }).click();
+    pickMenuItem(/Archive/);
+    H.modal().within(() => {
+      cy.findByText("These apps list it and will stop opening:").should(
+        "be.visible",
+      );
+      cy.findByRole("listitem").should("have.text", APP_NAME);
+      cy.findByRole("button", { name: "Archive" }).click();
+    });
+    cy.wait("@updateAction");
+    cy.findByTestId("http-actions-page").within(() => {
+      cy.findByRole("row", { name: /getDeal/ }).should("be.visible");
+      cy.findByRole("row", { name: /requestDiscount/ }).should("not.exist");
+    });
+
+    cy.log("the app shows the archived action as missing");
+    cy.findByRole("button", { name: "HTTP action options" }).click();
+    pickMenuItem(/View archived HTTP actions/);
+    cy.findByTestId("archived-http-actions-page")
+      .findByRole("row", { name: /requestDiscount/ })
+      .should("contain", "1 app")
+      .click();
+    cy.findByRole("alert", { name: "This HTTP action is archived" }).should(
+      "be.visible",
+    );
+    cy.findByRole("tab", { name: "Used by" }).click();
+    cy.findByTestId("http-action-used-by")
+      .findByRole("listitem", { name: APP_NAME })
+      .click();
+    cy.findByRole("tab", { name: "Actions" }).click();
+    cy.findByTestId("data-app-actions")
+      .findByRole("row", { name: /Missing action/ })
+      .should("contain", H.REQUEST_DISCOUNT_ENTITY_ID);
+
+    cy.log("restoring it brings it back to the app");
+    H.DataStudio.nav().findByRole("link", { name: "HTTP actions" }).click();
+    cy.findByRole("button", { name: "HTTP action options" }).click();
+    pickMenuItem(/View archived HTTP actions/);
+    cy.findByTestId("archived-http-actions-page")
+      .findByRole("button", { name: "requestDiscount options" })
+      .click();
+    pickMenuItem(/Restore/);
+    H.modal().within(() => {
+      cy.findByText("These apps list it and can use it again:").should(
+        "be.visible",
+      );
+      cy.findByRole("listitem").should("have.text", APP_NAME);
+      cy.findByRole("button", { name: "Restore" }).click();
+    });
+    cy.wait("@updateAction");
+    cy.findByTestId("archived-http-actions-page").should(
+      "contain",
+      "No archived HTTP actions",
+    );
+    H.DataStudio.nav().findByRole("link", { name: "Data apps" }).click();
+    cy.findByTestId("data-app-list")
+      .findByRole("row", { name: new RegExp(APP_NAME) })
+      .click();
+    cy.findByRole("tab", { name: "Actions" }).click();
+    cy.findByTestId("data-app-actions")
+      .findByRole("row", { name: /requestDiscount/ })
+      .should("contain", "HTTP request");
+  });
+});
+
+/** Picks `name` in the open dropdown of a select. */
+function pickOption(name: string) {
+  H.popover().findByRole("option", { name }).click();
+}
+
+/** Picks `name` in the open menu. */
+function pickMenuItem(name: RegExp) {
+  H.popover().findByRole("menuitem", { name }).click();
+}

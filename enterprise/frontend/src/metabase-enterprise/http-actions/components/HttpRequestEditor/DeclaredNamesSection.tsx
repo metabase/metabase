@@ -13,7 +13,11 @@ import {
   TextInput,
 } from "metabase/ui";
 
-import { SHORT_INPUT_WIDTH, isIdentifier } from "../../utils";
+import {
+  SHORT_INPUT_WIDTH,
+  getUrlWithoutScheme,
+  isIdentifier,
+} from "../../utils";
 import { ErrorList, FormSection, useHttpActionField } from "../HttpActionForm";
 import { HttpRequestValueStatusBadge } from "../HttpRequestValueTable";
 
@@ -28,6 +32,8 @@ type DeclaredNamesSectionProps = {
   usedNames: string[];
   /** The names that have a value on this instance; undefined while they load. */
   setNames: ReadonlySet<string> | undefined;
+  /** What a name falls back to while it isn't set, by name. */
+  defaults?: Readonly<Record<string, string>>;
 };
 
 export function DeclaredNamesSection({
@@ -38,6 +44,7 @@ export function DeclaredNamesSection({
   emptyMessage,
   usedNames,
   setNames,
+  defaults,
 }: DeclaredNamesSectionProps) {
   const {
     value: names = [],
@@ -77,6 +84,7 @@ export function DeclaredNamesSection({
               key={name}
               name={name}
               isSet={setNames?.has(name)}
+              defaultValue={defaults?.[name]}
               isUsed={usedNames.includes(name)}
               readOnly={readOnly}
               onRemove={() => onChange(names.filter((other) => other !== name))}
@@ -128,6 +136,8 @@ export function DeclaredNamesSection({
 type DeclaredNameChipProps = {
   name: string;
   isSet: boolean | undefined;
+  /** What the name falls back to while it isn't set. */
+  defaultValue: string | undefined;
   isUsed: boolean;
   readOnly: boolean;
   onRemove: () => void;
@@ -136,6 +146,7 @@ type DeclaredNameChipProps = {
 function DeclaredNameChip({
   name,
   isSet,
+  defaultValue,
   isUsed,
   readOnly,
   onRemove,
@@ -152,7 +163,16 @@ function DeclaredNameChip({
       bdrs="xl"
     >
       <Text fw="bold">{name}</Text>
-      {isSet !== undefined && <HttpRequestValueStatusBadge isSet={isSet} />}
+      {isSet !== undefined && (
+        <HttpRequestValueStatusBadge
+          isSet={isSet}
+          defaultLabel={
+            defaultValue !== undefined
+              ? t`Default: ${getUrlWithoutScheme(defaultValue)}`
+              : undefined
+          }
+        />
+      )}
       {!isUsed && (
         <Badge variant="light" color="neutral">
           {t`Not used`}

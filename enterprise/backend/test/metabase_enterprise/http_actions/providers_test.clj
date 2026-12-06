@@ -5,15 +5,17 @@
    [metabase-enterprise.http-actions.definition :as http-actions.definition]
    [metabase-enterprise.http-actions.provider-test-util :as provider-tu]
    [metabase-enterprise.http-actions.providers :as providers]
+   [metabase-enterprise.http-actions.resolve :as http-actions.resolve]
    [metabase-enterprise.http-actions.test-util :as actions-rest.tu]
    [metabase-enterprise.http-request.core :as http-request]
-   [metabase.test :as mt]))
+   [metabase.test :as mt]
+   [metabase.util.json :as json]))
 
 (set! *warn-on-reflection* true)
 
 (deftest all-built-ins-valid-test
-  (testing "Metabase ships the Slack provider only"
-    (is (= ["slack"]
+  (testing "Metabase ships the Linear and Slack providers"
+    (is (= ["linear" "slack"]
            (map :id (providers/all))))
     (is (nil? (providers/template "github/create_issue"))))
   (testing "each provider is one its schema accepts, and each of its templates is checked like an http_action"
@@ -79,6 +81,11 @@
     (testing "a slot named twice is named as Data Studio names it"
       (is (= "Each variable slot needs its own name: github_api_url."
              (:env (http-actions.definition/provider-errors (update (github) :env conj (first (:env (github)))))))))
+    (testing "a config entry can't be a list"
+      (is (contains? (http-actions.definition/provider-errors
+                      (assoc-in (github) [:templates 0 :config 0]
+                                {:slug "owner" :name "Owner" :type "list" :items {:type "string"}}))
+                     (keyword "templates[0].config[0]"))))
     (testing "a template's own timeout and identity, which an action may override, are accepted"
       (is (= nil (http-actions.definition/provider-errors (broken assoc :timeout_ms 5000 :sign_identity false)))))
     (testing "a template's failure conditions are accepted"
@@ -134,6 +141,98 @@
          (reset! answer (actions-rest.tu/json-response 200 {:ok true :channel "C1" :ts "1.2"}))
          (is (= {:ok true :channel "C1" :ts "1.2"}
                 (call! 200 {"text" "hi"}))))))))
+
+(def ^:private linear-templates
+  "Each Linear template: its reference, the path of the connection its result reads, and `[parameters variables]` of
+  calls, the variables being those a call with the parameters sends."
+  [{:template-ref "linear/list_projects"
+    :connection   "data.projects"
+    :calls        [[{}
+                    {"first" 50 "includeArchived" false}]
+                   [{"first" 2 "after" "c1" "include_archived" true}
+                    {"first" 2 "after" "c1" "includeArchived" true}]
+                   [{"status_type" "started"}
+                    {"first" 50 "includeArchived" false "statusType" "started"}]]}
+   {:template-ref "linear/list_project_updates"
+    :connection   "data.projectUpdates"
+    :calls        [[{}
+                    {"first" 50}]
+                   [{"first" 2 "after" "c1"}
+                    {"first" 2 "after" "c1"}]
+                   [{"project_id" "p1"}
+                    {"first" 50 "projectId" "p1"}]
+                   [{"project_status_type" "started"}
+                    {"first" 50 "projectStatusType" "started"}]
+                   [{"project_id" "p1" "project_status_type" "planned"}
+                    {"first" 50 "projectId" "p1" "projectStatusType" "planned"}]]}
+   {:template-ref "linear/list_issues"
+    :connection   "data.issues"
+    :calls        [[{}
+                    {"first" 50 "includeArchived" false}]
+                   [{"first" 250 "after" "c1" "include_archived" true}
+                    {"first" 250 "after" "c1" "includeArchived" true}]
+                   [{"project_id" "p1"}
+                    {"first" 50 "includeArchived" false "projectId" "p1"}]
+                   [{"project_status_type" "started"}
+                    {"first" 50 "includeArchived" false "projectStatusType" "started"}]
+                   [{"project_id" "p1" "project_status_type" "planned"}
+                    {"first" 50 "includeArchived" false "projectId" "p1" "projectStatusType" "planned"}]]}])
+
+(defn- linear-definition
+  "The definition an action of the Linear template `template-ref` resolves to."
+  [template-ref]
+  (http-actions.resolve/resolve-definition {:name                 "linearPage"
+                                            :type                 :http_action_provider
+                                            :http_action_provider {:template template-ref}}))
+
+(deftest linear-templates-resolve-test
+  (doseq [{:keys [template-ref connection]} linear-templates]
+    (testing template-ref
+      (let [definition (linear-definition template-ref)]
+        (testing "resolves to a POST of a GraphQL query to the API root, with the API key as it is, and a page of
+                  results, failing on any GraphQL errors"
+          (is (=? {:secrets    ["linear_api_key"]
+                   :env        ["linear_api_url"]
+                   :request    {:method  "POST"
+                                :url     "{{env.linear_api_url}}/graphql"
+                                :headers {:Authorization "{{secrets.linear_api_key}}"}
+                                :body    {:type "graphql" :query string?}}
+                   :response   {:failure_when  [{:path "errors"}]
+                                :error_message "errors[0].message"
+                                :result        {:nodes         {:path (str connection ".nodes") :type "json"}
+                                                :has_next_page {:path (str connection ".pageInfo.hasNextPage")
+                                                                :type "boolean"}
+                                                :end_cursor    {:path (str connection ".pageInfo.endCursor")
+                                                                :type "string"}}}}
+                  definition)))
+        (testing "only reads, so it keeps its result for 5 minutes"
+          (is (nil? (http-request/write-reason (:request definition) (http-request/template-names (:request definition)))))
+          (is (= 300 (get-in definition [:response :cache :ttl_seconds]))))))))
+
+(def ^:private linear-server
+  "The options of [[do-with-template-action!]] for the Linear provider, with an API key."
+  {:env-name "linear_api_url" :secret-name "linear_api_key" :secret-value "lin_api_test"})
+
+(deftest linear-request-test
+  (testing "a Linear template sends its query as written, and only the paging variables it has"
+    (doseq [{:keys [template-ref connection calls]} linear-templates
+            :let [[data-key connection-key] (str/split connection #"\.")
+                  query                     (get-in (linear-definition template-ref) [:request :body :query])]
+            [parameters variables] calls]
+      (testing [template-ref parameters]
+        (do-with-template-action!
+         template-ref nil
+         (fn [_request]
+           (actions-rest.tu/json-response 200 {data-key {connection-key {:pageInfo {:hasNextPage true :endCursor "c2"}
+                                                                         :nodes    [{:id "n1"}]}}}))
+         linear-server
+         (fn [call! requests]
+           (is (= {:nodes [{:id "n1"}] :has_next_page true :end_cursor "c2"}
+                  (call! 200 parameters)))
+           (let [[sent & more] @requests]
+             (is (empty? more))
+             (is (= {"query" query "variables" variables}
+                    (json/decode (:body sent)))))))))))
 
 (deftest template-lookup-test
   (provider-tu/with-fixture-providers

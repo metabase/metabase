@@ -51,8 +51,13 @@ const HTTP_REQUEST_METHODS: HttpRequestMethod[] = [
   "DELETE",
 ];
 
+type HttpRequestEditorProps = {
+  /** What each env value falls back to while it isn't set, by name, such as a template's API root. */
+  envDefaults?: Readonly<Record<string, string>>;
+};
+
 /** The request of the `http_action` of the form it's in, with the secrets and variables it declares. */
-export function HttpRequestEditor() {
+export function HttpRequestEditor({ envDefaults }: HttpRequestEditorProps) {
   const { values, setFieldValue } = useFormikContext<HttpRequestFormValues>();
   const { request, secrets, env } = values.http_action;
   const readOnly = useFormReadOnly();
@@ -186,6 +191,7 @@ export function HttpRequestEditor() {
         emptyMessage={t`No variables`}
         usedNames={usedNames.env}
         setNames={getSetNames(envList)}
+        defaults={envDefaults}
       />
     </Stack>
   );
