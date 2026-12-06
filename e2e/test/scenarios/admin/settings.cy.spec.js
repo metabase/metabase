@@ -1011,6 +1011,17 @@ describe("notifications", { tags: "@external" }, () => {
       .button(/Delete this destination/)
       .click();
 
+    cy.log("should confirm the delete and say that no alert uses the webhook");
+    cy.findByTestId("confirm-modal").within(() => {
+      cy.findByRole("heading", { name: "Delete this webhook?" }).should(
+        "exist",
+      );
+      cy.findByText(
+        "No alerts or dashboard subscriptions send to this webhook. You can't undo this.",
+      ).should("exist");
+      cy.button("Delete").click();
+    });
+
     cy.findByRole("heading", { name: "Add a webhook" }).should("exist");
   });
 });

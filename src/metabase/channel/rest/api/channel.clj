@@ -10,6 +10,8 @@
    [metabase.channel.models.channel :as models.channel]
    [metabase.channel.schema :as channel.schema]
    [metabase.models.interface :as mi]
+   [metabase.notification.models :as models.notification]
+   [metabase.pulse.core :as pulse]
    [metabase.util.api-error :as api-error]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
@@ -100,6 +102,18 @@
   (api/write-check (channel.db/channel id))
   (models.channel/update-channels! [(assoc body :id id)])
   (channel.db/channel id))
+
+(api.macros/defendpoint :get "/:id/usage-info" :- [:map {:closed true}
+                                                   [:notifications                           ms/IntGreaterThanOrEqualToZero]
+                                                   [:notifications_with_no_other_destination ms/IntGreaterThanOrEqualToZero]
+                                                   [:dashboard_subscriptions                 ms/IntGreaterThanOrEqualToZero]]
+  "What sends to the channel with `id`: the number of active alerts, the number of those for which it is the only
+  destination, and the number of unarchived dashboard subscriptions."
+  [{:keys [id]} :- [:map {:closed true}
+                    [:id ms/PositiveInt]]]
+  (api/write-check (channel.db/channel id))
+  (assoc (models.notification/channel-usage id)
+         :dashboard_subscriptions (pulse/dashboard-subscription-count-for-channel id)))
 
 (defn- test-channel-connection!
   "Test if a channel can be connected, throw an exception if it fails."
