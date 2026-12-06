@@ -81,6 +81,18 @@
             (is (false? (boolean (mi/can-read? (t2/hydrate row :can_read))))
                 "and the narrowed row does not make a restricted card look readable")))))))
 
+(deftest document-search-permission-rows-test
+  (mt/with-temp [:model/Collection  {collection-id :id}  {}
+                 :model/Exploration {exploration-id :id} {}
+                 :model/Document    {document-id :id}    {:collection_id  collection-id
+                                                          :exploration_id exploration-id}]
+    (let [[row] (metabot.db/documents-in-archived-state #{document-id} false)]
+      (is (= {:id             document-id
+              :collection_id  collection-id
+              :exploration_id exploration-id}
+             (select-keys row [:id :collection_id :exploration_id])))
+      (is (not (contains? row :document)) "Checking search permissions does not fetch the document body."))))
+
 (deftest partitioned-reads-match-single-statement-reads-test
   (let [table-ids (t2/select-pks-vec :model/Table :db_id (mt/id) {:order-by [[:id :asc]]})
         read-all  (fn []

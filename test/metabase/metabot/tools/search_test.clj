@@ -1270,6 +1270,19 @@
                   {:id 1 :type "dashboard" :name "Unrelated dashboard"}]
                  (#'search/validate-and-enrich-documents false results))))))))
 
+(deftest document-search-respects-collection-permissions-test
+  (mt/with-non-admin-groups-no-root-collection-perms
+    (mt/with-temp [:model/Collection {collection-id :id} {}
+                   :model/Document   {document-id :id}   {:collection_id collection-id}]
+      (let [hit {:id document-id, :type "document"}]
+        (perms/grant-collection-read-permissions! (perms-group/all-users) collection-id)
+        (mt/with-test-user :rasta
+          (is (= [(assoc hit :can_write false)]
+                 (#'search/validate-and-enrich-documents false [hit]))))
+        (perms/revoke-collection-permissions! (perms-group/all-users) collection-id)
+        (mt/with-test-user :rasta
+          (is (empty? (#'search/validate-and-enrich-documents false [hit]))))))))
+
 (deftest archived-document-hits-survive-an-archived-search-test
   (testing "GHY-4137: the staleness check must validate document hits against the archived set the
             search actually asked for. With a hardcoded `:archived false`, every archived document

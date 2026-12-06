@@ -1136,13 +1136,12 @@
              {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn documents-in-archived-state
-  "The Documents with `document-ids` whose archived flag matches `archived?`. The flag is the
-  caller's search state, not a constant: an archived search validates its hits against the
-  archived set, and hardcoding `false` here drops every archived hit while the caller's total
-  still counts it."
+  "The document, collection, and exploration IDs for permission checks on search hits matching `archived?`."
   [document-ids :- [:set ms/PositiveInt]
    archived?    :- :boolean]
-  (mdb/select-batched #(t2/select :model/Document :id [:in %] :archived (boolean archived?)) document-ids))
+  (mdb/select-batched #(t2/select [:model/Document :id :collection_id :exploration_id]
+                                  :id [:in %] :archived (boolean archived?))
+                      document-ids))
 
 (mu/defn transforms
   "The Transforms with `transform-ids`."
