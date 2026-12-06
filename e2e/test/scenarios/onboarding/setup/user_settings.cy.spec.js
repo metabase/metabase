@@ -148,7 +148,7 @@ describe("user > settings", () => {
       assertLightMode();
 
       //Need to take focus off the input
-      H.navigationSidebar().findByRole("link", { name: /Home/ }).click();
+      cy.findByTestId("main-logo-link").click();
       // Wait for navigation to complete so kbar shortcut handlers are re-registered
       cy.location("pathname").should("eq", "/");
       // Use eventConstructor: "KeyboardEvent" so tinykeys' instanceof check

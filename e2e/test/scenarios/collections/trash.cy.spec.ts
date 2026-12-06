@@ -66,7 +66,8 @@ describe("scenarios > collections > trash", () => {
       cy.log(
         "should be able to move to restore items from trash collection view",
       );
-      H.navigationSidebar().findByText("Trash").click();
+      H.undoToastList().icon("close").click({ multiple: true });
+      H.MainNavbar.trash().findByText("Trash").click();
 
       toggleEllipsisMenuFor(/Collection A/);
       H.popover().findByText("Restore").click();
@@ -698,9 +699,8 @@ function selectItem(name: string) {
 }
 
 function ensureBookmarkVisible(bookmark: string | RegExp) {
-  cy.findByRole("section", { name: "Bookmarks" })
-    .findByText(bookmark)
-    .should("be.visible");
+  H.MainNavbar.Bookmarks.open();
+  H.MainNavbar.Bookmarks.list().findByText(bookmark).should("be.visible");
 }
 
 function dragAndDrop(

@@ -73,14 +73,18 @@
   By default, admin users will see all collections. To hide other user's collections pass in
   `?exclude-other-user-collections=true`.
 
-  If personal-only is `true`, then return only personal collections where `personal_owner_id` is not `nil`."
+  If personal-only is `true`, then return only personal collections where `personal_owner_id` is not `nil`.
+
+  If `authority-level` is given, return only the Collections with that authority level, without the Root Collection."
   {:scope api-scope/data-app}
   [_route-params
-   {:keys [archived exclude-other-user-collections namespace personal-only]} :- [:map {:closed true}
-                                                                                 [:archived                       {:default false} [:maybe ms/BooleanValue]]
-                                                                                 [:exclude-other-user-collections {:default false} [:maybe ms/BooleanValue]]
-                                                                                 [:namespace                      {:optional true} [:maybe ms/NonBlankString]]
-                                                                                 [:personal-only                  {:default false} [:maybe ms/BooleanValue]]]]
+   {:keys [archived authority-level exclude-other-user-collections namespace personal-only]}
+   :- [:map {:closed true}
+       [:archived                       {:default false} [:maybe ms/BooleanValue]]
+       [:authority-level                {:optional true} [:maybe collection/AuthorityLevel]]
+       [:exclude-other-user-collections {:default false} [:maybe ms/BooleanValue]]
+       [:namespace                      {:optional true} [:maybe ms/NonBlankString]]
+       [:personal-only                  {:default false} [:maybe ms/BooleanValue]]]]
   (as->
    (collections.children/select-collections {:archived                       (boolean archived)
                                              :exclude-other-user-collections exclude-other-user-collections
@@ -91,11 +95,10 @@
                                                                                #{nil})
                                              :shallow                        false
                                              :personal-only                  personal-only
+                                             :authority-level                authority-level
                                              :include-library?               true}) collections
-    ;; include Root Collection at beginning or results if archived or personal-only isn't `true`
     (t2/hydrate collections :can_write :is_personal :can_delete :is_remote_synced :parent_id)
-    ;; include Root Collection at beginning or results if archived or personal-only isn't `true`
-    (if (or archived personal-only)
+    (if (or archived personal-only authority-level)
       collections
       (let [root (root-collection namespace)]
         (cond->> collections
@@ -391,6 +394,7 @@
   `snippets`, you can pass the `?namespace=` parameter.
 
   By default, library collections are excluded from the results; to include them, pass `?include-library=true`.
+  Personal collections are excluded too; pass `?include-personal-collection=true` to include the current user's own.
 
   Pass `?q=` to filter items by name or last editor. Pass `?include-available-models=true` to include the models that
   have at least one visible item in the requested scope.
@@ -400,13 +404,14 @@
   {:scope api-scope/data-app}
   [_route-params
    {:keys [models archived namespace pinned-state sort-column sort-direction official-collections-first
-           include-library collection-type show-dashboard-questions
+           include-library include-personal-collection collection-type show-dashboard-questions
            q include-available-models show-exploration-documents]} :- [:map {:closed true}
                                                                        [:models                      {:optional true} [:maybe collection-items/Models]]
                                                                        [:collection-type             {:optional true} collection-items/CollectionType]
                                                                        [:archived                    {:default false} [:maybe ms/BooleanValue]]
                                                                        [:namespace                   {:optional true} [:maybe ms/NonBlankString]]
                                                                        [:include-library             {:default false} [:maybe ms/BooleanValue]]
+                                                                       [:include-personal-collection {:default false} [:maybe ms/BooleanValue]]
                                                                        [:pinned-state                {:optional true} [:maybe (into [:enum] collection-items/valid-pinned-state-values)]]
                                                                        [:sort-column                 {:optional true} [:maybe (into [:enum] collection-items/valid-sort-columns)]]
                                                                        [:sort-direction              {:optional true} [:maybe (into [:enum] collection-items/valid-sort-directions)]]
@@ -428,6 +433,7 @@
                          :show-exploration-documents? (boolean show-exploration-documents)
                          :collection-types            (some-> collection-type hash-set)
                          :include-library?            include-library
+                         :include-personal-collection? include-personal-collection
                          :models                      (if-not (contains? collection-items/namespaces-holding-non-collection-types namespace)
                                                         #{:collection}
                                                         model-kwds)

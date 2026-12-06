@@ -1179,7 +1179,8 @@ describe("admin > custom visualizations", () => {
       cy.visit("/collection/root");
 
       cy.log("Navigation sidebar bookmark");
-      H.navigationSidebar()
+      H.MainNavbar.Bookmarks.open();
+      H.MainNavbar.Bookmarks.list()
         .findByRole("link", { name: new RegExp(ICON_QUESTION_NAME) })
         .find(PLUGIN_ICON_SELECTOR)
         .should("exist");
@@ -1223,9 +1224,8 @@ describe("admin > custom visualizations", () => {
         .find(PLUGIN_ICON_SELECTOR)
         .should("exist");
 
-      cy.log('Navigate → home via the nav-sidebar "Home" link');
-      H.openNavigationSidebar();
-      H.navigationSidebar().findByText("Home").click();
+      cy.log("Navigate → home via the logo");
+      cy.findByTestId("main-logo-link").click();
 
       cy.log("Home recently-viewed section");
       cy.findByTestId("recent-items-section")
@@ -1247,7 +1247,8 @@ describe("admin > custom visualizations", () => {
 
       cy.log("Navigate → dashboard via bookmark link in the nav sidebar");
       H.openNavigationSidebar();
-      H.navigationSidebar()
+      H.MainNavbar.Bookmarks.open();
+      H.MainNavbar.Bookmarks.list()
         .findByRole("link", { name: new RegExp(DASHBOARD_NAME) })
         .click();
 
@@ -1265,7 +1266,8 @@ describe("admin > custom visualizations", () => {
 
       cy.log("Navigate → document via bookmark link");
       H.openNavigationSidebar();
-      H.navigationSidebar()
+      H.MainNavbar.Bookmarks.open();
+      H.MainNavbar.Bookmarks.list()
         .findByRole("link", { name: new RegExp(DOC_NAME) })
         .click();
 

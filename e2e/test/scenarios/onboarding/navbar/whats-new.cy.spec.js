@@ -76,5 +76,5 @@ function loadHomepage() {
   // make sure page is loaded
   cy.findByText("loading").should("not.exist");
 
-  H.navigationSidebar().findByText("Home").should("exist");
+  H.MainNavbar.tabPanel().should("exist");
 }

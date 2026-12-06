@@ -129,19 +129,6 @@ export function navigationSidebar() {
   return cy.findByTestId("main-navbar-root");
 }
 
-export function assertNavigationSidebarItemSelected(name, value = "true") {
-  navigationSidebar()
-    .findByRole("treeitem", { name })
-    .should("have.attr", "aria-selected", value);
-}
-
-export function assertNavigationSidebarBookmarkSelected(name, value = "true") {
-  navigationSidebar()
-    .findByRole("section", { name: "Bookmarks" })
-    .findByRole("listitem", { name })
-    .should("have.attr", "aria-selected", value);
-}
-
 export function appBar() {
   return cy.findByLabelText("Navigation bar");
 }
@@ -180,10 +167,6 @@ function setNavigationSidebarOpen(isOpen, attempt = 0) {
       setNavigationSidebarOpen(isOpen, attempt + 1);
     }
   });
-}
-
-export function browseDatabases() {
-  return navigationSidebar().findByLabelText("Browse databases");
 }
 
 export function notificationList() {

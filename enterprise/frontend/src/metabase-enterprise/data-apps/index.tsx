@@ -5,7 +5,7 @@ import { hasPremiumFeature } from "metabase-enterprise/settings";
 import { getDataStudioDataAppRoutes } from "./data-studio/routes";
 import { EmbedDataAppPicker } from "./embedding/EmbedDataAppPicker";
 import { getRoutes, registerDataAppsPagePrefetch } from "./host/routes";
-import { DataAppsNavbarSection } from "./navbar/DataAppsNavbarSection";
+import { DataAppsNavbarTab, useDataAppsNavbarTabState } from "./navbar";
 
 export { isDataAppOpenable } from "./utils";
 
@@ -21,7 +21,8 @@ export function initializePlugin() {
     PLUGIN_DATA_APPS.isEnabled = true;
     PLUGIN_DATA_APPS.getRoutes = getRoutes;
     PLUGIN_DATA_APPS.getDataStudioRoutes = getDataStudioDataAppRoutes;
-    PLUGIN_DATA_APPS.MainNavbarSection = DataAppsNavbarSection;
+    PLUGIN_DATA_APPS.MainNavbarTab = DataAppsNavbarTab;
+    PLUGIN_DATA_APPS.useMainNavbarTabState = useDataAppsNavbarTabState;
     PLUGIN_DATA_APPS.useDataApps = useDataApps;
     PLUGIN_DATA_APPS.EmbedDataAppPicker = EmbedDataAppPicker;
     registerDataAppsPagePrefetch();

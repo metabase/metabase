@@ -693,11 +693,9 @@ describe("issue 15542", () => {
 
   function openOrdersTable() {
     // Navigate without reloading the page
-    H.navigationSidebar().findByText("Databases").click({
-      // force the click because the sidebar might be closed but
-      // that is not what we are testing here.
-      force: true,
-    });
+    H.openNavigationSidebar();
+    H.MainNavbar.Data.open();
+    H.MainNavbar.Data.databasesLink().click();
 
     cy.findByText("Sample Database").click();
     cy.findByText("Orders").click();
@@ -893,7 +891,8 @@ describe("issue 55619", () => {
     });
 
     cy.log("model metadata");
-    H.navigationSidebar().findByText("Models").click();
+    H.MainNavbar.Data.open();
+    H.MainNavbar.Data.modelsLink().click();
     H.main().within(() => {
       cy.findByLabelText("Create a new model").click();
       cy.findByText("Use the notebook editor").click();

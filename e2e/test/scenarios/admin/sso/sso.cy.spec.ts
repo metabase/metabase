@@ -177,9 +177,7 @@ describe(
       );
       cy.findByLabelText("Password").type("123456");
       cy.button("Sign in").click();
-      cy.findByTestId("main-navbar-root").within(() => {
-        cy.findByText("Home").should("exist");
-      });
+      H.MainNavbar.tabPanel().should("exist");
     });
 
     it("should allow user login on EE when LDAP is enabled", () => {
@@ -196,9 +194,7 @@ describe(
       );
       cy.findByLabelText("Password").type("123456");
       cy.button("Sign in").click();
-      cy.findByTestId("main-navbar-root").within(() => {
-        cy.findByText("Home").should("exist");
-      });
+      H.MainNavbar.tabPanel().should("exist");
 
       cy.signOut();
       cy.signInAsAdmin();

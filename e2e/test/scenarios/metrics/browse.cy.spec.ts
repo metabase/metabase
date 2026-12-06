@@ -120,7 +120,8 @@ describe("scenarios > browse > metrics", () => {
 
       cy.log("the metrics table truncates long names and descriptions");
       cy.visit("/");
-      H.navigationSidebar().findByText("Metrics").click();
+      H.MainNavbar.Data.open();
+      H.MainNavbar.Data.metricsLink().click();
       cy.location("pathname").should("eq", "/browse/metrics");
       metricsTable()
         .findByText(LONG_NAME_METRIC.name)
@@ -161,12 +162,15 @@ describe("scenarios > browse > metrics", () => {
       shouldNotHaveBookmark(ORDERS_SCALAR_METRIC.name);
 
       cy.log("trash from the metrics page and restore from the trash");
-      H.navigationSidebar().findByText("Metrics").click();
+      H.MainNavbar.Data.open();
+      H.MainNavbar.Data.metricsLink().click();
       openMetricMenu(ORDERS_SCALAR_METRIC.name);
       H.popover().findByText("Move to trash").click();
       metricsTable().findByText(ORDERS_SCALAR_METRIC.name).should("not.exist");
 
-      H.navigationSidebar().findByText("Trash").click();
+      H.undoToastList().icon("close").click({ multiple: true });
+      H.MainNavbar.Collections.open();
+      H.MainNavbar.trash().findByText("Trash").click();
       H.openUnpinnedItemMenu(ORDERS_SCALAR_METRIC.name);
       H.popover().findByText("Restore").click();
       // eslint-disable-next-line metabase/no-unsafe-element-filtering
@@ -193,7 +197,9 @@ describe("scenarios > browse > metrics", () => {
         .findByText(ORDERS_SCALAR_METRIC.name)
         .should("not.exist");
 
-      H.navigationSidebar().findByText("Trash").click();
+      H.undoToastList().icon("close").click({ multiple: true });
+      H.MainNavbar.Collections.open();
+      H.MainNavbar.trash().findByText("Trash").click();
       H.openUnpinnedItemMenu(ORDERS_SCALAR_METRIC.name);
       H.popover().findByText("Delete permanently").click();
       H.modal().button("Delete permanently").click();
@@ -206,7 +212,8 @@ describe("scenarios > browse > metrics", () => {
       cy.visit("/browse/metrics");
       findMetric(LONG_NAME_METRIC.name).should("be.visible");
       metricsTable().findByText(ORDERS_SCALAR_METRIC.name).should("not.exist");
-      H.navigationSidebar().findByText("Trash").click();
+      H.MainNavbar.Collections.open();
+      H.MainNavbar.trash().findByText("Trash").click();
       H.main().findByText("Nothing here").should("be.visible");
     });
   });
@@ -272,13 +279,13 @@ function openMetricMenu(name: string) {
 }
 
 function shouldHaveBookmark(name: string) {
-  H.getSidebarSectionTitle(/Bookmarks/).should("be.visible");
-  H.navigationSidebar().findByText(name).should("be.visible");
+  H.MainNavbar.Bookmarks.open();
+  H.MainNavbar.Bookmarks.list().findByText(name).should("be.visible");
 }
 
 function shouldNotHaveBookmark(name: string) {
-  H.getSidebarSectionTitle(/Bookmarks/).should("not.exist");
-  H.navigationSidebar().findByText(name).should("not.exist");
+  H.MainNavbar.Bookmarks.tab().should("not.exist");
+  H.MainNavbar.get().findByText(name).should("not.exist");
 }
 
 function verifyMetric(metric: StructuredQuestionDetailsWithName) {
@@ -288,9 +295,8 @@ function verifyMetric(metric: StructuredQuestionDetailsWithName) {
   H.MetricPage.moreMenu().click();
   H.popover().findByText("Verify this metric").click();
   cy.icon("verified").should("be.visible");
-  H.navigationSidebar()
-    .findByRole("listitem", { name: "Browse metrics" })
-    .click();
+  H.MainNavbar.Data.open();
+  H.MainNavbar.Data.metricsLink().click();
 }
 
 function unverifyMetric(metric: StructuredQuestionDetailsWithName) {
@@ -300,9 +306,8 @@ function unverifyMetric(metric: StructuredQuestionDetailsWithName) {
   H.MetricPage.moreMenu().click();
   H.popover().findByText("Remove verification").click();
   cy.icon("verified").should("not.exist");
-  H.navigationSidebar()
-    .findByRole("listitem", { name: "Browse metrics" })
-    .click();
+  H.MainNavbar.Data.open();
+  H.MainNavbar.Data.metricsLink().click();
 }
 
 function verifiedMetricsSwitch() {

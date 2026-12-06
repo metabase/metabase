@@ -57,7 +57,8 @@ describe("scenarios > browse", () => {
 
   it("can browse to a model", () => {
     cy.visit("/");
-    H.navigationSidebar().findByLabelText("Browse models").click();
+    H.MainNavbar.Data.open();
+    H.MainNavbar.Data.modelsLink().click();
     cy.location("pathname").should("eq", "/browse/models");
     cy.findByRole("heading", { name: "Orders Model" }).click();
     cy.url().should("include", `/model/${ORDERS_MODEL_ID}-`);
@@ -70,7 +71,8 @@ describe("scenarios > browse", () => {
 
   it("can browse to a table in a database", () => {
     cy.visit("/");
-    H.browseDatabases().click();
+    H.MainNavbar.Data.open();
+    H.MainNavbar.Data.databasesLink().click();
     cy.findByRole("heading", { name: "Sample Database" }).click();
     cy.findByRole("heading", { name: "Products" }).click();
     cy.findByRole("button", { name: /Summarize/ });
@@ -84,7 +86,8 @@ describe("scenarios > browse", () => {
 
   it("opens a table at a clean /table/:slug URL that falls back to /question on edit", () => {
     cy.visit("/");
-    H.browseDatabases().click();
+    H.MainNavbar.Data.open();
+    H.MainNavbar.Data.databasesLink().click();
     cy.findByRole("heading", { name: "Sample Database" }).click();
     cy.findByRole("heading", { name: "Products" }).click();
 
@@ -156,7 +159,8 @@ describe("scenarios > browse", () => {
 
   it("can visit 'Learn about our data' page", () => {
     cy.visit("/");
-    H.browseDatabases().click();
+    H.MainNavbar.Data.open();
+    H.MainNavbar.Data.databasesLink().click();
     cy.findByRole("link", { name: /Learn about our data/ }).click();
     cy.location("pathname").should("eq", "/reference/databases");
     H.expectNoBadSnowplowEvents();
@@ -171,7 +175,8 @@ describe("scenarios > browse", () => {
 
   it("on an open-source instance, the Browse models page has no controls for setting filters", () => {
     cy.visit("/");
-    H.navigationSidebar().findByLabelText("Browse models").click();
+    H.MainNavbar.Data.open();
+    H.MainNavbar.Data.modelsLink().click();
     cy.findByRole("heading", { name: "Orders Model" }).should("be.visible");
     verifiedFilterToggleButton().should("not.exist");
   });
@@ -220,9 +225,8 @@ describe("scenarios > browse (EE)", () => {
   const browseModels = () => {
     cy.visit("/");
 
-    H.navigationSidebar()
-      .findByRole("listitem", { name: "Browse models" })
-      .click();
+    H.MainNavbar.Data.open();
+    H.MainNavbar.Data.modelsLink().click();
   };
 
   it("/browse/models allows models to be filtered, on an enterprise instance", () => {
@@ -344,7 +348,8 @@ describe("issue 37907", () => {
 
   it("allows to change field descriptions in data reference page (metabase#37907)", () => {
     cy.visit("/");
-    H.browseDatabases().click();
+    H.MainNavbar.Data.open();
+    H.MainNavbar.Data.databasesLink().click();
     cy.findByRole("link", { name: /Learn about our data/ }).click();
     cy.findByTestId("data-reference-list-item").click();
     cy.findByRole("link", { name: /Tables in Sample Database/ }).click();

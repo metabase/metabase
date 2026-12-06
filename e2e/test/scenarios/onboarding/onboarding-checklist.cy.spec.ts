@@ -37,12 +37,8 @@ describe("Inaccessible Onboarding checklist", () => {
 
   it("should not render when embedded in an iframe", () => {
     H.visitFullAppEmbeddingUrl({ url: "/", qs: {} });
-    cy.findByTestId("main-navbar-root").within(() => {
-      cy.findByRole("listitem", { name: "Home" }).should("be.visible");
-      cy.findByRole("listitem", { name: "How to use Metabase" }).should(
-        "not.exist",
-      );
-    });
+    H.MainNavbar.tabPanel().should("be.visible");
+    H.MainNavbar.GettingStarted.tab().should("not.exist");
 
     cy.log("Redirects to the home page");
     H.visitFullAppEmbeddingUrl({ url: "/getting-started", qs: {} });
@@ -53,12 +49,8 @@ describe("Inaccessible Onboarding checklist", () => {
     H.updateSetting("application-name", "Acme, corp.");
 
     cy.visit("/");
-    cy.findByTestId("main-navbar-root").within(() => {
-      cy.findByRole("listitem", { name: "Home" }).should("be.visible");
-      cy.findByRole("listitem", { name: "How to use Metabase" }).should(
-        "not.exist",
-      );
-    });
+    H.MainNavbar.tabPanel().should("be.visible");
+    H.MainNavbar.GettingStarted.tab().should("not.exist");
 
     cy.log("Redirects to the home page");
     cy.visit("/getting-started");
@@ -91,9 +83,8 @@ describe("Onboarding checklist events", () => {
 
   it('should track clicking on "How to use Metabase" button', () => {
     cy.visit("/");
-    cy.findByTestId("main-navbar-root")
-      .findByRole("listitem", { name: "How to use Metabase" })
-      .click();
+    H.MainNavbar.GettingStarted.open();
+    H.MainNavbar.GettingStarted.howToUseLink().click();
     cy.location("pathname").should("eq", "/getting-started");
     H.expectUnstructuredSnowplowEvent({
       event: "onboarding_checklist_opened",
@@ -127,11 +118,12 @@ describe("Onboarding checklist events", () => {
     it("should track individual items' cta(s) when clicked", () => {
       cy.visit("/getting-started");
       // Not strictly necessary but reduces the flakiness by allowing the page to load fully
-      cy.findByTestId("main-navbar-root")
-        .findByRole("listitem", {
-          name: "How to use Metabase",
-        })
-        .should("have.attr", "aria-selected", "true");
+      H.MainNavbar.GettingStarted.open();
+      H.MainNavbar.GettingStarted.howToUseLink().should(
+        "have.attr",
+        "aria-selected",
+        "true",
+      );
 
       cy.findByTestId("database-cta")
         .findByRole("link", { name: "Add database" })

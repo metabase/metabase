@@ -161,8 +161,6 @@ export const MCP_APPS_BOOTSTRAP_SETTING_KEYS = [
   "enable-sandboxes?",
   "enable-xrays",
   "example-dashboard-id",
-  "expand-bookmarks-in-nav",
-  "expand-browse-in-nav",
   "google-auth-client-id",
   "google-auth-enabled",
   "has-sample-database?",

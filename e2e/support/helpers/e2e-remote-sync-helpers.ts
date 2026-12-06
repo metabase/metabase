@@ -3,12 +3,12 @@ import yaml from "js-yaml";
 import type { RemoteSyncTask } from "metabase-types/api";
 
 import { openCollectionItemMenu } from "./e2e-collection-helpers";
+import { MainNavbar } from "./e2e-main-navbar-helpers";
 import {
   collectionTable,
   entityPickerModal,
   entityPickerModalItem,
   modal,
-  navigationSidebar,
   popover,
 } from "./e2e-ui-elements-helpers";
 
@@ -177,7 +177,8 @@ export const moveCollectionItemToSyncedCollection = (
   name: string,
   targetCollection = "Synced Collection",
 ) => {
-  navigationSidebar()
+  MainNavbar.Collections.open();
+  MainNavbar.tabPanel()
     .findByRole("treeitem", { name: /Our analytics/ })
     .click();
 
@@ -189,19 +190,19 @@ export const moveCollectionItemToSyncedCollection = (
     cy.button("Move").click();
   });
 
-  navigationSidebar()
-    .findByRole("treeitem", { name: new RegExp(targetCollection) })
-    .click();
+  goToSyncedCollection(targetCollection);
   collectionTable().findByText(name).should("exist");
 };
 
 export const goToSyncedCollection = (
   collectionName = "Synced Collection",
   opts?: Partial<Cypress.ClickOptions>,
-) =>
-  navigationSidebar()
+) => {
+  MainNavbar.OfficialCollections.open();
+  MainNavbar.tabPanel()
     .findByRole("treeitem", { name: new RegExp(collectionName) })
     .click(opts);
+};
 
 export const getGitSyncControls = () => cy.findByTestId("git-sync-controls");
 
