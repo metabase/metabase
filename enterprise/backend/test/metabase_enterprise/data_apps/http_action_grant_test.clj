@@ -55,6 +55,20 @@
                    (data-apps/http-action-grant {:data-app-scoped? true :headers (app-headers (:slug crm))}
                                                 action id)))))))))
 
+(deftest viewer-header-line-break-error-test
+  (actions-rest.tu/do-with-http-action!
+   (assoc-in (actions-rest.tu/request-discount) [:http_action :request :headers :X-Partner-Note] "{{params.reason}}")
+   actions-rest.tu/approved
+   (fn [action requests]
+     (data-apps.tu/do-with-app-listing!
+      [action]
+      (fn [crm]
+        (testing "a viewer whose parameter puts a line break in a header gets a 400 that doesn't name the header"
+          (is (=? {:error-code "invalid-parameters" :message #(not (str/includes? % "X-Partner-Note"))}
+                  (mt/user-http-request :rasta :post 400 (format "action/%d/execute" (:id action))
+                                        (as-app (:slug crm)) {:parameters (assoc params "reason" "a\nb")}))))
+        (is (empty? @requests)))))))
+
 (defn- usage-rows
   "The audit rows of the runs of the action with `action-id` after the `query_execution` row with id `since`, as
   `query_execution` holds them and as usage analytics reads them through `v_query_log`, whose `is_preview` MySQL

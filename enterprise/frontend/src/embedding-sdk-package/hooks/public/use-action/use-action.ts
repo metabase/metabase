@@ -8,6 +8,8 @@ import { getWindow } from "embedding-sdk-shared/lib/get-window";
 // eslint-disable-next-line metabase/no-external-references-for-sdk-package-code -- the shared helper falls back where `crypto.randomUUID` is missing (an instance served over plain HTTP)
 import { uuid } from "metabase/utils/uuid";
 
+import { stableStringifyQuery } from "../use-metabase-query/stable-query-key";
+
 import { toActionExecuteError } from "./lib/to-action-execute-error";
 import type {
   ActionExecuteError,
@@ -29,7 +31,9 @@ type UseActionImplResult<TParameters, TResult> = {
 
 type Submission = {
   actionId: SdkActionInput;
-  parameters: Record<string, unknown>;
+  // a copy, so that app code that changes its parameters object in place
+  // after a call makes a new submission
+  parametersKey: string;
   requestId: string;
 };
 
@@ -44,16 +48,18 @@ function getSubmission(
   parameters: Record<string, unknown>,
   requestId: string | undefined,
 ): Submission {
+  const parametersKey = stableStringifyQuery(parameters);
+
   if (requestId !== undefined) {
-    return { actionId, parameters, requestId };
+    return { actionId, parametersKey, requestId };
   }
 
   const isResubmission =
     last !== null &&
     _.isEqual(last.actionId, actionId) &&
-    _.isEqual(last.parameters, parameters);
+    last.parametersKey === parametersKey;
 
-  return isResubmission ? last : { actionId, parameters, requestId: uuid() };
+  return isResubmission ? last : { actionId, parametersKey, requestId: uuid() };
 }
 
 /**

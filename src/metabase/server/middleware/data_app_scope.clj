@@ -13,8 +13,10 @@
   and needs no cryptographic protection either. The grant still requires a user who can open
   the named app, so a viewer who forges both headers from devtools runs only what an app
   they can open would run for them anyway. Between apps, the grant trusts the identifier to
-  name the app the viewer opened, so the host page's broker must set it itself rather than
-  forward the one the app's code sends. With the dev-preview header as well, the grant
+  name the app the viewer opened, so app code must not choose it. With an isolated origin the
+  host page's broker sets it, whatever the app's code sends. Without one, the frontend keeps
+  the first identifier the host code sets, and only the in-page sandbox keeps app code from
+  sending its own requests. With the dev-preview header as well, the grant
   covers any HTTP action named by entity id, but only for an admin's API key, which runs
   any of them through the admin test already.
 

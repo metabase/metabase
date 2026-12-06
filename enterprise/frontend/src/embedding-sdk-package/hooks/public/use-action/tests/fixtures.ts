@@ -7,6 +7,7 @@ export const REQUEST_DISCOUNT = {
   name: "requestDiscount",
   parameters: {
     deal_id: { type: "integer", jsType: "number", required: true },
+    note: { type: "string", jsType: "string" },
   },
   result: {
     status: { type: "enum", jsType: "string", values: ["pending", "granted"] },
