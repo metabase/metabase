@@ -8,9 +8,9 @@
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
-(defn quartz-table
+(mu/defn quartz-table :- :keyword
   "The Quartz table `table`, upper case on MySQL and lower case elsewhere, as Quartz's schema creates it."
-  [table]
+  [table :- :keyword]
   (if (= :mysql (mdb/db-type)) table (keyword (u/lower-case-en (name table)))))
 
 (mu/defn waiting-queue-triggers-before

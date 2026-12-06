@@ -520,7 +520,7 @@
   [table-id :- ::lib.schema.id/table]
   (t2/select-one-fn :db_id :model/Table :id table-id))
 
-(defn readable-active-table-database-id
+(mu/defn readable-active-table-database-id :- [:maybe ::lib.schema.id/database]
   "The Database ID of the active Table with `table-id`, or nil when there is no such table *or*
   the current user cannot read it.
 
@@ -531,7 +531,7 @@
 
   Selects the whole row rather than the two columns this fn returns, so `mi/can-read?` for a Table
   answers for the row as stored."
-  [table-id]
+  [table-id :- ::lib.schema.id/table]
   (when-let [table (t2/select-one :model/Table :id table-id :active true)]
     (when (mi/can-read? (t2/hydrate table :can_read))
       (:db_id table))))

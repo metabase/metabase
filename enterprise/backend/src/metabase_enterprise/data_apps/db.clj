@@ -81,7 +81,7 @@
   (mdb/select-batched-map #(t2/select-pk->fn identity :model/Collection :id [:in %])
                           collection-ids))
 
-(defn resource-collection-ids
+(mu/defn resource-collection-ids
   "The IDs of the resource collections owned by data apps."
   []
   (t2/select-fn-set :resource_collection_id :model/DataApp :resource_collection_id [:not= nil]))
@@ -91,14 +91,14 @@
   [data-app-id :- ms/PositiveInt]
   (t2/select-one-fn :resource_collection_id :model/DataApp :id data-app-id))
 
-(defn collection-card-ids
+(mu/defn collection-card-ids
   "The IDs of the cards in the collection with `collection-id`."
-  [collection-id]
+  [collection-id :- [:maybe ::lib.schema.id/collection]]
   (t2/select-pks-vec :model/Card :collection_id collection-id))
 
-(defn collection-action-ids
+(mu/defn collection-action-ids
   "The IDs of the actions in the collection with `collection-id`."
-  [collection-id]
+  [collection-id :- [:maybe ::lib.schema.id/collection]]
   (t2/select-pks-vec :model/Action :collection_id collection-id))
 
 (mu/defn cards-in-collections :- [:sequential [:map [:id ms/PositiveInt] [:collection_id ms/PositiveInt]]]
@@ -111,9 +111,9 @@
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (mdb/select-batched #(t2/select [:model/Action :id :collection_id] :collection_id [:in %]) collection-ids))
 
-(defn resource-collection
+(mu/defn resource-collection
   "The resource collection with `collection-id`, or nil."
-  [collection-id]
+  [collection-id :- ::lib.schema.id/collection]
   (t2/select-one :model/Collection :id collection-id))
 
 (mu/defn readable-data-app-ids-select
@@ -149,9 +149,11 @@
              {:where    [:in :id (readable-data-app-ids-select user-id superuser?)]
               :order-by [[:name :asc]]}))
 
-(defn permissions-for-warnings
+(mu/defn permissions-for-warnings
   "View-data permission rows for the warning tables and their databases."
-  [group-ids database-ids table-ids]
+  [group-ids    :- [:or [:set ms/PositiveInt] [:sequential ms/PositiveInt]]
+   database-ids :- [:or [:set ms/PositiveInt] [:sequential ms/PositiveInt]]
+   table-ids    :- [:or [:set ms/PositiveInt] [:sequential ms/PositiveInt]]]
   (if (and (seq group-ids) (seq database-ids) (seq table-ids))
     (into []
           (comp (map-indexed (fn [i rows]
@@ -196,9 +198,9 @@
                                                                          :id [:in %]
                                                                          :collection_id collection-id) card-ids))))
 
-(defn destination-database-ids
+(mu/defn destination-database-ids
   "The IDs among `database-ids` of the databases that are routing destinations."
-  [database-ids]
+  [database-ids :- [:set ::lib.schema.id/database]]
   (if (seq database-ids)
     (mdb/select-batched-set #(t2/select-fn-set :id :model/Database :id [:in %] :router_database_id [:not= nil])
                             database-ids)

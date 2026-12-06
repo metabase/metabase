@@ -77,10 +77,13 @@
   (into [] (comp (remove #(types/is-coercible-from? % base-type)) (map u/qualified-name))
         (cons :Coercion/* (descendants :Coercion/*))))
 
-(defn derived-types-clause
+(mu/defn derived-types-clause
   "The `:coercion_strategy` and `:effective_type` values, expressions the database evaluates against the stored row, that
   an update of `changes`, a map of Field columns, derives: a map from column to value, which may be empty."
-  [changes]
+  [changes :- [:map
+               [:coercion_strategy {:optional true} [:maybe [:or :keyword :string]]]
+               [:base_type         {:optional true} [:maybe [:or :keyword :string]]]
+               [:effective_type    {:optional true} [:maybe [:or :keyword :string]]]]]
   (let [strategy? (contains? changes :coercion_strategy)
         base?     (contains? changes :base_type)
         strategy  (some-> (:coercion_strategy changes) keyword)
@@ -117,7 +120,7 @@
   "How should we order fields."
   [[:position :asc] [[:lower :name] :asc]])
 
-(defn copy-fields-select
+(mu/defn copy-fields-select
   "The HoneySQL fragment by which copying the application database reads all fields in id order."
   []
   {:order-by [[:id :asc]]})
@@ -835,15 +838,16 @@
   [table-id :- ::lib.schema.id/table]
   (t2/select-one-fn :db_id :model/Table :id table-id))
 
-(defn active-tables-for-database
+(mu/defn active-tables-for-database
   "The active Tables of the Database with `database-id`."
-  [database-id]
+  [database-id :- ::lib.schema.id/database]
   (t2/select :model/Table :db_id database-id :active true))
 
-(defn active-table-schemas
+(mu/defn active-table-schemas
   "The distinct schemas of the active Tables of the Database with `database-id`, in schema order. Unless
   `include-hidden?`, Tables whose `data_layer` is hidden are left out."
-  [database-id include-hidden?]
+  [database-id     :- ::lib.schema.id/database
+   include-hidden? :- [:maybe :boolean]]
   (let [clauses (cond-> []
                   (not include-hidden?) (conj [:not= :data_layer "hidden"]))]
     (t2/select-fn-set :schema :model/Table :db_id database-id :active true
@@ -851,18 +855,20 @@
                              (when clauses
                                {:where (into [:and] clauses)})))))
 
-(defn active-tables-in-schema
+(mu/defn active-tables-in-schema
   "The active Tables in `schema` of the Database with `database-id`, in display name order."
-  [database-id schema]
+  [database-id :- ::lib.schema.id/database
+   schema      :- [:maybe :string]]
   (t2/select :model/Table
              :db_id database-id
              :schema schema
              :active true
              {:order-by [[:display_name :asc]]}))
 
-(defn active-visible-tables-in-schema
+(mu/defn active-visible-tables-in-schema
   "The active, visible Tables in `schema` of the Database with `database-id`, in display name order."
-  [database-id schema]
+  [database-id :- ::lib.schema.id/database
+   schema      :- [:maybe :string]]
   (t2/select :model/Table
              :db_id database-id
              :schema schema

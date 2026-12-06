@@ -239,14 +239,15 @@
   [card-ids :- [:set ::lib.schema.id/card]]
   (mdb/select-batched-map #(t2/select-pk->fn :dataset_query :model/Card :id [:in %]) card-ids))
 
-(defn dashboard-question-exists?
+(mu/defn dashboard-question-exists? :- :boolean
   "Does the Dashboard with `dashboard-id` hold an unarchived Card saved inside it?"
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/exists? :model/Card :dashboard_id dashboard-id :archived false))
 
-(defn card-internal-to-other-dashboard?
+(mu/defn card-internal-to-other-dashboard? :- :boolean
   "Is any Card among `card-ids` saved inside a dashboard other than the one with `dashboard-id`?"
-  [dashboard-id card-ids]
+  [dashboard-id :- ::lib.schema.id/dashboard
+   card-ids     :- [:set :int]]
   (boolean (some #(t2/exists? :model/Card
                               {:where [:and
                                        [:not= :dashboard_id dashboard-id]
@@ -356,41 +357,42 @@
   [series-ids :- [:sequential ms/PositiveInt]]
   (mdb/select-batched #(t2/select :model/DashboardCardSeries :id [:in %]) series-ids))
 
-(defn parameter-card-card-ids
+(mu/defn parameter-card-card-ids
   "The Card ids referenced by the ParameterCards of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-fn-vec :card_id :model/ParameterCard
                     :parameterized_object_type "dashboard"
                     :parameterized_object_id   dashboard-id))
 
-(defn dashcard-card-ids
+(mu/defn dashcard-card-ids
   "The Card ids of the DashboardCards of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-fn-vec :card_id :model/DashboardCard :dashboard_id dashboard-id))
 
-(defn dashcard-series-card-ids
+(mu/defn dashcard-series-card-ids
   "The Card ids of the DashboardCardSeries of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-fn-vec :card_id :model/DashboardCardSeries
                     {:where [:in :dashboardcard_id
                              ^:allow-subquery {:select [:id]
                                                :from   [(t2/table-name :model/DashboardCard)]
                                                :where  [:= :dashboard_id dashboard-id]}]}))
 
-(defn dashcard-action-ids
+(mu/defn dashcard-action-ids
   "The Action ids of the DashboardCards of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-fn-vec :action_id :model/DashboardCard :dashboard_id dashboard-id))
 
-(defn dashcard-parameter-mappings
+(mu/defn dashcard-parameter-mappings
   "A map of DashboardCard id to parameter mappings for the DashboardCards of the Dashboard with `dashboard-id`."
-  [dashboard-id]
+  [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-pk->fn :parameter_mappings :model/DashboardCard :dashboard_id dashboard-id))
 
-(defn dashcard-card-ids-by-dashcard-id
+(mu/defn dashcard-card-ids-by-dashcard-id
   "A map of DashboardCard id to Card id for the DashboardCards with `dashcard-ids` on the Dashboard with
   `dashboard-id`."
-  [dashboard-id dashcard-ids]
+  [dashboard-id :- ::lib.schema.id/dashboard
+   dashcard-ids :- [:set ::lib.schema.id/dashcard]]
   (mdb/select-batched-map #(t2/select-pk->fn :card_id :model/DashboardCard
                                              :dashboard_id dashboard-id
                                              :id           [:in %])

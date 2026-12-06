@@ -95,9 +95,9 @@
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (app-db/select-batched-map #(t2/select-fn->fn :id :location :model/Collection :id [:in %]) collection-ids))
 
-(defn collection-location-columns
+(mu/defn collection-location-columns
   "The location, id, and type of the Collection with `collection-id`, or nil."
-  [collection-id]
+  [collection-id :- ::lib.schema.id/collection]
   (t2/select-one [:model/Collection :location :id :type :namespace :is_remote_synced] :id collection-id))
 
 (mu/defn root-collection-types-by-ids :- [:map-of ::lib.schema.id/collection [:maybe :string]]
@@ -263,15 +263,17 @@
   [user-ids :- [:set ::lib.schema.id/user]]
   (app-db/select-batched-map #(t2/select-fn->pk :personal_owner_id :model/Collection :personal_owner_id [:in %]) user-ids))
 
-(defn other-users-personal-collection-ids
+(mu/defn other-users-personal-collection-ids
   "The IDs of the personal Collections owned by Users other than `user-id`."
-  [user-id]
+  [user-id :- ::lib.schema.id/user]
   (t2/select-fn-set :id :model/Collection
                     {:where [:and [:!= :personal_owner_id nil] [:!= :personal_owner_id user-id]]}))
 
-(defn collections-matching
+(mu/defn collections-matching
   "The Collections matching the Honey SQL `query` map, which the caller builds."
-  [query]
+  ;; TODO (loose schema): any map passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
+  ;; Tighten it before argument checks are turned on in prod to block injection.
+  [query :- [:maybe [:fn {:description "a Honey SQL statement"} map?]]]
   (t2/select :model/Collection (h2x/assert-map-or-nil! query)))
 
 ;;; ------------------------------------------- Reference check reads ----------------------------------------------
@@ -521,9 +523,9 @@
                                                   :is_published true)
                                collection-ids)))
 
-(defn cards-in-collection
+(mu/defn cards-in-collection
   "The Cards in the Collection with `collection-id`."
-  [collection-id]
+  [collection-id :- ::lib.schema.id/collection]
   (t2/select :model/Card :collection_id collection-id))
 
 (mu/defn published-table-collection-ids :- [:map-of ::lib.schema.id/table [:maybe ::lib.schema.id/collection]]
@@ -549,10 +551,11 @@
                                                                                            [:= (u/qualified-key (t2/table-name :model/DashboardCard) :dashboard_id) (u/qualified-key (t2/table-name :model/Card) :dashboard_id)]]}]]})
                          dashboard-ids))
 
-(defn unarchived-card-collection-types-in-reducible
+(mu/defn unarchived-card-collection-types-in-reducible
   "A reducible of the distinct Collection ID and type of the unarchived Cards in the Collections with
   `collection-ids`, leaving out dashboard questions when `exclude-dashboard-questions?`."
-  [collection-ids exclude-dashboard-questions?]
+  [collection-ids               :- [:sequential ::lib.schema.id/collection]
+   exclude-dashboard-questions? :- :boolean]
   (app-db/select-batched-reducible #(t2/reducible-query {:select-distinct [:collection_id :type]
                                                          :from            [(t2/table-name :model/Card)]
                                                          :where           [:and
@@ -561,9 +564,9 @@
                                                                            [:= :archived false]
                                                                            [:in :collection_id %]]}) collection-ids))
 
-(defn published-table-collection-ids-in
+(mu/defn published-table-collection-ids-in
   "The distinct `:collection_id`s of the published, active, unarchived Tables in the Collections with `collection-ids`."
-  [collection-ids]
+  [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (app-db/select-batched #(t2/query {:select-distinct [:s.collection_id]
                                      :from            [[(t2/table-name :model/TableUserSettings) :s]]
                                      :join            [[(t2/table-name :model/Table) :t] [:= :t.id :s.table_id]]
@@ -574,10 +577,11 @@
                                                        [:in :s.collection_id %]]})
                          collection-ids))
 
-(defn transform-collection-ids-in
+(mu/defn transform-collection-ids-in
   "The distinct `:collection_id`s of the Transforms with one of `source-types` in the Collections with
   `collection-ids`."
-  [collection-ids source-types]
+  [collection-ids :- [:sequential ::lib.schema.id/collection]
+   source-types   :- [:set :string]]
   (app-db/select-batched #(t2/query {:select-distinct [:collection_id]
                                      :from            (t2/table-name :model/Transform)
                                      :where           [:and
@@ -585,9 +589,9 @@
                                                        [:in :source_type source-types]]})
                          collection-ids))
 
-(defn unarchived-action-collection-ids-in
+(mu/defn unarchived-action-collection-ids-in
   "The distinct `:collection_id`s of the unarchived Actions in the Collections with `collection-ids`."
-  [collection-ids]
+  [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (app-db/select-batched #(t2/query {:select-distinct [:collection_id]
                                      :from            (t2/table-name :model/Action)
                                      :where           [:and
@@ -595,9 +599,9 @@
                                                        [:in :collection_id %]]})
                          collection-ids))
 
-(defn unarchived-dashboard-collection-ids-in
+(mu/defn unarchived-dashboard-collection-ids-in
   "The distinct `:collection_id`s of the unarchived Dashboards in the Collections with `collection-ids`."
-  [collection-ids]
+  [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (app-db/select-batched #(t2/query {:select-distinct [:collection_id]
                                      :from            (t2/table-name :model/Dashboard)
                                      :where           [:and
@@ -605,18 +609,22 @@
                                                        [:in :collection_id %]]})
                          collection-ids))
 
-(defn collection-children-rows
+(mu/defn collection-children-rows
   "The rows matching the collection-children Honey SQL `query`, built by `metabase.collection-items.core` from the
   per-model item queries for a Collection's paginated child listing. Follows the same exception as
   `metabase.search.db` for spec-driven Honey SQL that can't be reduced to plain-data parameters."
-  [query]
+  ;; TODO (loose schema): any map passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
+  ;; Tighten it before argument checks are turned on in prod to block injection.
+  [query :- [:fn {:description "a Honey SQL statement"} map?]]
   (app-db/query query))
 
-(defn collection-filter-metadata-rows
+(mu/defn collection-filter-metadata-rows
   "The rows matching the collection-filter-metadata Honey SQL `query`, built by `metabase.collection-items.core` to
   probe which item models have at least one visible child in a Collection. Follows the same exception as
   `metabase.search.db` for spec-driven Honey SQL that can't be reduced to plain-data parameters."
-  [query]
+  ;; TODO (loose schema): any map passes, including HoneySQL syntax such as `[:raw "..."]` that reaches the SQL.
+  ;; Tighten it before argument checks are turned on in prod to block injection.
+  [query :- [:fn {:description "a Honey SQL statement"} map?]]
   (app-db/query query))
 
 ;;; ------------------------------------------------ Permissions ------------------------------------------------
