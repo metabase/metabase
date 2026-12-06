@@ -107,11 +107,6 @@
   [& body]
   `(do-with-mysql-local-infile-on-and-off (fn [] ~@body)))
 
-(defmacro ^:private with-mysql-local-infile-on
-  "Exectute the body with local_infile on"
-  [& body]
-  `(do-with-mysql-local-infile-on (fn [] ~@body)))
-
 (defmacro ^:private with-mysql-local-infile-off
   "Exectute the body with local_infile off"
   [& body]
@@ -2197,23 +2192,92 @@
                                    (count (rows-for-table table)))))
                           (io/delete-file file))))))))))))))
 
-;; FIXME: uploading to a varchar-255 column can fail if the text is too long
-;; We ideally want to change the column type to text if we detect this will happen, but that's difficult
-;; currently because we don't store the character length of the column. e.g. a varchar(255) column in postgres
-;; will have `varchar` as the database_type in metabase_field.
-;; In any case, this test documents the current behaviour
+(defn- distinct-text-columns?
+  "Whether `driver` creates different columns for varchar-255 and text uploads."
+  [driver]
+  (apply not= (for [upload-type [vchar-type text-type]]
+                (driver/upload-type->database-type driver (keyword "metabase.upload" (name upload-type))))))
+
+(driver/register! ::same-text-columns-test-driver, :parent :postgres)
+
+(defmethod driver/upload-type->database-type ::same-text-columns-test-driver
+  [driver upload-type]
+  (if (= :metabase.upload/varchar-255 upload-type)
+    [:text]
+    ((get-method driver/upload-type->database-type :postgres) driver upload-type)))
+
+(driver/register! ::no-text-promotion-test-driver, :parent :postgres)
+
+(defmethod driver/allowed-promotions ::no-text-promotion-test-driver
+  [_driver]
+  {:metabase.upload/int #{:metabase.upload/float}})
+
+(deftest existing-column-types-test
+  (let [existing-types (fn [driver database-types]
+                         (#'upload/existing-column-types
+                          driver
+                          (#'upload/translate-type-keywords (driver/allowed-promotions driver))
+                          (concat (for [database-type database-types]
+                                    {:base_type :type/Text, :database_type database-type})
+                                  [{:base_type :type/BigInteger, :database_type "BIGINT"} nil])))]
+    (testing "A varchar field reads as varchar-255, which the driver widens to text"
+      (is (= [vchar-type text-type int-type nil] (existing-types :postgres ["varchar" "text"])))
+      (is (= [vchar-type text-type int-type nil] (existing-types :mysql ["VARCHAR" "TEXT"]))))
+    (testing "Text fields read as text where the driver cannot widen varchar-255"
+      (is (= [text-type text-type int-type nil] (existing-types ::no-text-promotion-test-driver ["varchar" "text"]))))
+    (testing "Text fields read as text where the driver creates the same column for varchar-255 and text"
+      (is (= [text-type text-type int-type nil] (existing-types ::same-text-columns-test-driver ["text" "varchar"]))))))
+
+(deftest update-long-text-widens-varchar-255-column-test
+  (mt/test-drivers (filter #(and (distinct-text-columns? %) (seq (driver/allowed-promotions %)))
+                           (mt/normal-drivers-with-feature :uploads))
+    (doseq [action [:metabase.upload/append :metabase.upload/replace]]
+      (testing (action-testing-str action)
+        (with-mysql-local-infile-on-and-off
+          (with-upload-table!
+            [table (create-upload-table! {:col->upload-type (columns-with-auto-pk
+                                                             (ordered-map/ordered-map
+                                                              :short_text vchar-type
+                                                              :long_text  text-type))
+                                          :rows             [["short" "short"]]})]
+            (let [long-value (apply str (repeat 256 "x"))
+                  file       (csv-file-with ["short_text,long_text" (str long-value "," long-value)])]
+              (testing "\nThe update succeeds"
+                (is (= {:row-count 1}
+                       (update-csv! action {:file file, :table-id (:id table)}))))
+              (testing "\nThe long values are stored whole"
+                (is (= (updated-contents action [["short" "short"]] [[long-value long-value]])
+                       (rows-for-table table))))
+              (io/delete-file file))))))))
+
+(deftest update-long-text-into-text-column-with-dependent-view-test
+  (mt/test-driver :postgres
+    (with-upload-table!
+      [table (create-upload-table! {:col->upload-type (columns-with-auto-pk
+                                                       (ordered-map/ordered-map :long_text text-type))
+                                    :rows             [["short"]]})]
+      (let [spec       (sql-jdbc.conn/db->pooled-connection-spec (lib.metadata/database (mt/metadata-provider)))
+            view       (format "\"%s\".\"%s\"" (:schema table) (mt/random-name))
+            long-value (apply str (repeat 256 "x"))
+            file       (csv-file-with ["long_text" long-value])]
+        (jdbc/execute! spec [(format "CREATE VIEW %s AS SELECT * FROM \"%s\".\"%s\"" view (:schema table) (:name table))])
+        (try
+          (testing "Appending long text to a text column alters no column, which a dependent view would block"
+            (is (= {:row-count 1}
+                   (update-csv! :metabase.upload/append {:file file, :table-id (:id table)})))
+            (is (= (rows-with-auto-pk [["short"] [long-value]])
+                   (rows-for-table table))))
+          (finally
+            (jdbc/execute! spec [(str "DROP VIEW " view)])
+            (io/delete-file file)))))))
+
 (deftest update-too-long-for-varchar-255-test
-  (mt/test-drivers (filter (fn [driver]
-                             ;; use of varchar(255) is not universal for all drivers, so only test drivers that
-                             ;; have different database types for varchar(255) and text
-                             (apply not= (->> [vchar-type text-type]
-                                              (map #(keyword "metabase.upload" (name %)))
-                                              (map (partial driver/upload-type->database-type driver)))))
+  (mt/test-drivers (filter #(and (distinct-text-columns? %) (empty? (driver/allowed-promotions %)))
                            (mt/normal-drivers-with-feature :uploads))
     (doseq [action (actions-to-test driver/*driver*)]
       (testing (action-testing-str action)
         (with-mysql-local-infile-off
-          (testing "Fails if the CSV file contains string values that are too long for the column"
+          (testing "Fails if the CSV file contains string values that are too long for the column, on drivers that change no column types"
             ;; for drivers that insert rows in chunks, we change the chunk size to 1 so that we can test that the
             ;; inserted rows are rolled back
             (binding [driver/*insert-chunk-rows* 1]
@@ -2233,34 +2297,6 @@
                     ;; TODO in future it would be good to enhance ::replace to be atomic, i.e. to preserve the existing row
                     (is (= (case action :metabase.upload/append 1 :metabase.upload/replace 0)
                            (count (rows-for-table table))))))))))))))
-
-(deftest update-too-long-for-varchar-255-mysql-local-infile-test
-  (mt/test-driver :mysql
-    (doseq [action (actions-to-test driver/*driver*)]
-      (testing (action-testing-str action)
-        (with-mysql-local-infile-on
-          (testing "Append succeeds if the CSV file is uploaded to MySQL and contains a string value that is too long for the column"
-            ;; for drivers that insert rows in chunks, we change the chunk size to 1 so that we can test that the
-            ;; inserted rows are rolled back
-            (binding [driver/*insert-chunk-rows* 1]
-              (let [upload-type vchar-type,
-                    uncoerced   (apply str (repeat 256 "x"))
-                    coerced     (apply str (repeat 255 "x"))]
-                (testing (format "\nUploading %s into a column of type %s should be coerced to %s"
-                                 uncoerced (name upload-type) coerced)
-                  (with-upload-table!
-                    [table (create-upload-table! {:col->upload-type (columns-with-auto-pk
-                                                                     (ordered-map/ordered-map :test_column upload-type))
-                                                  :rows             []})]
-                    (let [csv-rows ["test_column" uncoerced]
-                          file (csv-file-with csv-rows)]
-                      (testing "\nAppend should succeed"
-                        (is (= {:row-count 1}
-                               (update-csv! action {:file file, :table-id (:id table)}))))
-                      (testing "\nCheck the value was coerced correctly"
-                        (is (= (rows-with-auto-pk [[coerced]])
-                               (rows-for-table table))))
-                      (io/delete-file file))))))))))))
 
 (defn- round-floats
   "Round all floats to have n digits of precision."

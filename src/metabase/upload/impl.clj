@@ -722,6 +722,35 @@
    {:added {}, :updated {}}
    (map vector field-names existing-types new-types)))
 
+(defn- column-type-name
+  "The lower-case name of the type that `column-definition` declares, such as \"varchar\" for `[[:varchar 255]]`."
+  [column-definition]
+  (let [column-type (cond-> column-definition (sequential? column-definition) first)]
+    (u/lower-case-en (name (cond-> column-type (sequential? column-type) first)))))
+
+(defn- widenable-varchar-name
+  "The type name of `driver`'s `::varchar-255` columns, when it differs from that of its `::text` columns and
+  `allowed-promotions` widens the first to the second."
+  [driver allowed-promotions]
+  (when (contains? (get allowed-promotions ::upload-types/varchar-255) ::upload-types/text)
+    (let [[varchar-name text-name] (for [upload-type [::upload-types/varchar-255 ::upload-types/text]]
+                                     (column-type-name (database-type driver upload-type)))]
+      (when (not= varchar-name text-name)
+        varchar-name))))
+
+(defn- existing-column-types
+  "Upload types of the existing `fields`, nil for a new column, reading a text field of the widenable varchar type as
+  `::varchar-255`, which its base type alone does not tell apart from `::text`."
+  [driver allowed-promotions fields]
+  (let [varchar-name (widenable-varchar-name driver allowed-promotions)]
+    (for [{base-type :base_type, db-type :database_type} fields
+          :let [upload-type (upload-types/base-type->upload-type base-type)]]
+      (if (and varchar-name
+               (= ::upload-types/text upload-type)
+               (= varchar-name (some-> db-type u/lower-case-en)))
+        ::upload-types/varchar-255
+        upload-type))))
+
 (defn- old-column-types
   [driver field-names existing-types]
   (->> (for [[field-name col-type] (map vector field-names existing-types)
@@ -794,13 +823,13 @@
                 name->field        (cond-> name->field auto-pk? (dissoc auto-pk-column-name))
                 _                  (check-schema (keys name->field) column-names header)
                 settings           (upload-parsing/get-settings)
+                allowed-promotions (translate-type-keywords (driver/allowed-promotions driver))
                 ;; TODO: Add a method for drivers to override types here. See https://github.com/metabase/metabase/pull/55209.
-                old-types          (map (comp upload-types/base-type->upload-type :base_type name->field) column-names)
+                old-types          (existing-column-types driver allowed-promotions (map name->field column-names))
                 ;; in the happy, and most common, case all the values will match the existing types
                 ;; for now we just plan for the worst and perform a fairly expensive operation to detect any type changes
                 ;; we can come back and optimize this to an optimistic-with-fallback approach later.
                 detected-types     (upload-types/column-types-from-rows settings old-types rows)
-                allowed-promotions (translate-type-keywords (driver/allowed-promotions driver))
                 new-types          (map #(upload-types/new-type %1 %2 allowed-promotions) old-types detected-types)
                 ;; avoid any schema modification unless all the promotions required by the file are supported,
                 ;; choosing to not promote means that we will defer failure until we hit the first value that cannot
