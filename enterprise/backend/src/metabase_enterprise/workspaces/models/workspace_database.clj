@@ -183,6 +183,13 @@
   [_model databases]
   (delete-workspace-databases-of-databases! (mapv :id databases)))
 
+(defmethod database/check-stub-for-databases :model/WorkspaceDatabase
+  [_model databases]
+  (when-let [db-id (some->> (not-empty (mapv :id databases)) ws.db/database-id-with-active-workspace-databases)]
+    (throw (ex-info "Cannot turn a Database with active workspace_database rows into a stub; delete their workspaces first (DELETE /api/ee/workspace-manager/:id)."
+                    {:status-code 409
+                     :database_id db-id}))))
+
 ;;; ----------------------------------------------- Specs -----------------------------------------------
 
 (defmethod app-db-copy/spec :model/WorkspaceDatabase [_model]
