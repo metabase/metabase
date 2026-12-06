@@ -5,7 +5,7 @@
    [metabase-enterprise.http-request.mask]
    [metabase-enterprise.http-request.render]
    [metabase-enterprise.http-request.response :refer [map-response]]
-   [metabase-enterprise.http-request.send :refer [check-secret-origins!]]
+   [metabase-enterprise.http-request.send :refer [check-secret-origins]]
    [metabase.util.malli :as mu]
    [potemkin :as p]))
 
@@ -46,7 +46,7 @@
                                          (select-keys rendered [:method :url]))))]
     (when (and trace signed)
       (vswap! trace #(-> % (assoc :identity (:token signed)) (update :mask-values conj (:token signed)))))
-    (check-secret-origins! rendered secrets)
+    (check-secret-origins rendered secrets)
     {:rendered   rendered
      :identity   (:token signed)
      :claims     (:claims signed)
