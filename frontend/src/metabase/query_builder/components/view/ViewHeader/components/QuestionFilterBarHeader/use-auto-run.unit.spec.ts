@@ -39,6 +39,14 @@ const QUERY_1 = Lib.limit(QUERY, -1, 1);
 const QUERY_2 = Lib.limit(QUERY, -1, 2);
 const QUERY_3 = Lib.limit(QUERY, -1, 3);
 
+const createQueryCompletedAction = (runningTime: number) => ({
+  type: QUERY_COMPLETED,
+  payload: {
+    card: createMockCard(),
+    queryResults: [createMockDataset({ running_time: runningTime })],
+  },
+});
+
 const setup = ({
   isAutoRunEnabled = true,
   result = createMockDataset({ running_time: 500 }),
@@ -136,13 +144,7 @@ describe("useAutoRun", () => {
 
     act(() => result.current.handleChange(QUERY_1));
     act(() => {
-      store.dispatch({
-        type: QUERY_COMPLETED,
-        payload: {
-          card: createMockCard(),
-          queryResults: [createMockDataset({ running_time: 2000 })],
-        },
-      });
+      store.dispatch(createQueryCompletedAction(2000));
     });
     act(() => result.current.handleChange(QUERY_2));
     act(() => jest.advanceTimersByTime(500));
@@ -153,6 +155,36 @@ describe("useAutoRun", () => {
     });
     const [appliedQuestion] = checkNotNull(updateQuestion.mock.lastCall);
     expect(appliedQuestion.datasetQuery()).toEqual(Lib.toJsQuery(QUERY_2));
+  });
+
+  it("should stop and resume auto-run as runs get slow and fast again", () => {
+    const { result, store, updateQuestion } = setup();
+
+    act(() => result.current.handleChange(QUERY_1));
+    act(() => jest.advanceTimersByTime(500));
+    expect(updateQuestion).toHaveBeenLastCalledWith(expect.any(Question), {
+      run: true,
+    });
+
+    act(() => {
+      store.dispatch(createQueryCompletedAction(2000));
+    });
+    act(() => result.current.handleChange(QUERY_2));
+    expect(updateQuestion).toHaveBeenCalledTimes(2);
+    expect(updateQuestion).toHaveBeenLastCalledWith(expect.any(Question), {
+      run: false,
+    });
+
+    act(() => {
+      store.dispatch(createQueryCompletedAction(500));
+    });
+    act(() => result.current.handleChange(QUERY_3));
+    expect(updateQuestion).toHaveBeenCalledTimes(2);
+    act(() => jest.advanceTimersByTime(500));
+    expect(updateQuestion).toHaveBeenCalledTimes(3);
+    expect(updateQuestion).toHaveBeenLastCalledWith(expect.any(Question), {
+      run: true,
+    });
   });
 
   it("should apply and run a waiting change on unmount", () => {
