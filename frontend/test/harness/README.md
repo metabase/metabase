@@ -79,18 +79,18 @@ worker, if you can. `NT_FILE_LOG` prints that list.
 In CI, the log lists the files that ran before each failed file in its worker,
 in a collapsed group, in the order they ran. To run them in that order, run
 them and the failed file with `-w 1` and
-`--testSequencer=frontend/test/harness-compat/given-order-sequencer.js`, and set
-`HARNESS_COMPAT_ORDER` to a JSON list of their absolute paths. Without the
-sequencer, a run of 100 files or fewer has jest's order, not the order of the
+`--testSequencer=./frontend/test/harness-compat/given-order-sequencer.js`, and set
+`HARNESS_COMPAT_ORDER` to a JSON list of the paths from the log, with the failed
+file last. Without the sequencer, the files do not run in the order of the
 list.
 
 A failure can also leave React inside a commit. React stays loaded, so every
 later render in the worker would fail with `Should not already be working`. The
 runner checks for this after a failed test or hook, and at the end of each
 file. It then skips the remaining tests of the file, and starts a new worker for
-the next file. The check runs only after a failure. So when a test passes but
-leaves React stuck, the next test that renders fails, and the log names that
-test.
+the next file. Inside a file, the check runs only after a failure. So when a
+test passes but leaves React stuck, the next test of the file that renders
+fails, and the log names that test.
 
 One case is handled: a package that a spec file's `jest.mock` reaches. When a
 package loads while a spec file mocks a module, and the package requires that

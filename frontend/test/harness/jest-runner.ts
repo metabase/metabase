@@ -25,6 +25,7 @@ type GlobalConfig = {
   collectCoverage: boolean;
   noStackTrace: boolean;
   testTimeout: number;
+  testSequencer: string;
   silent?: boolean;
 };
 
@@ -211,9 +212,7 @@ export default class HarnessRunner {
       },
     });
     try {
-      await pool.run(
-        runOrder([...testsByFile.keys()], this.#globalConfig.maxWorkers),
-      );
+      await pool.run(runOrder([...testsByFile.keys()], this.#globalConfig));
     } finally {
       pool.close();
     }
@@ -255,10 +254,17 @@ function printEarlierFiles({ file, earlierFiles }: FileDone): void {
   );
 }
 
-function runOrder(files: string[], workers: number): string[] {
-  return files.length > PATH_ORDER_MIN_FILES_PER_WORKER * workers
-    ? [...files].sort()
-    : files;
+// A test sequencer of the user's own sets the order itself.
+function runOrder(
+  files: string[],
+  { maxWorkers, testSequencer }: GlobalConfig,
+): string[] {
+  const hasOwnSequencer = !/[\\/]@jest[\\/]test-sequencer[\\/]/.test(
+    testSequencer,
+  );
+  const isLargeRun =
+    files.length > PATH_ORDER_MIN_FILES_PER_WORKER * maxWorkers;
+  return isLargeRun && !hasOwnSequencer ? [...files].sort() : files;
 }
 
 function testOf(testsByFile: Map<string, Test>, file: string): Test {
