@@ -18,18 +18,20 @@ export function useRouteActionTest() {
     data: action,
     isLoading: isLoadingAction,
     error: actionError,
-  } = useGetActionQuery(actionId != null ? { id: actionId } : skipToken);
+  } = useGetActionQuery(actionId !== undefined ? { id: actionId } : skipToken);
   const {
     data: test,
     isLoading: isLoadingTest,
     error: testError,
-  } = useGetActionTestQuery(testId ?? skipToken);
+  } = useGetActionTestQuery(
+    actionId !== undefined && testId !== undefined ? testId : skipToken,
+  );
 
   const isLoading = isLoadingAction || isLoadingTest;
   const isMissing =
-    actionId == null ||
-    testId == null ||
-    (test != null && test.action_id !== actionId);
+    actionId === undefined ||
+    testId === undefined ||
+    (test !== undefined && test.action_id !== actionId);
   const notFoundError = !isLoading && isMissing ? t`Not found.` : undefined;
 
   return {

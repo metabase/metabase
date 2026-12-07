@@ -24,9 +24,9 @@ import {
 } from "../DataTestRunTitle";
 
 type ActionTestHeaderProps = {
-  action: WritebackAction;
-  test: ActionTest;
-  selectedTab: DataTestTab;
+  readonly action: WritebackAction;
+  readonly test: ActionTest;
+  readonly selectedTab: DataTestTab;
   run?: DataTestRun;
 };
 

@@ -9,8 +9,8 @@ import * as Urls from "metabase/urls";
 import type { WritebackAction } from "metabase-types/api";
 
 type ActionBreadcrumbsProps = {
-  action: Pick<WritebackAction, "collection_id">;
-  children?: ReactNode;
+  readonly action: Pick<WritebackAction, "collection_id">;
+  readonly children?: ReactNode;
 };
 
 export function ActionBreadcrumbs({

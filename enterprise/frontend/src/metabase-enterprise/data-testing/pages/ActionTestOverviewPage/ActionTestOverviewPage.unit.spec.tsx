@@ -7,6 +7,7 @@ import {
   setupDatabaseListEndpointError,
   setupDatabasesEndpoints,
   setupGetActionTestEndpoint,
+  setupGetActionTestEndpointError,
   setupRunActionTestEndpoint,
   setupRunActionTestEndpointError,
 } from "__support__/server-mocks";
@@ -89,10 +90,7 @@ function setup({
   });
   setupActionEndpoints(action);
   setupGetActionTestEndpoint(test);
-  fetchMock.get("path:/api/ee/action-test/99", {
-    status: 404,
-    body: "No such test",
-  });
+  setupGetActionTestEndpointError(99, 404, "No such test");
   if (runError) {
     setupRunActionTestEndpointError(test.id, runError.status, runError.body);
   } else {
@@ -153,6 +151,15 @@ describe("ActionTestOverviewPage", () => {
     setup({ initialRoute: "/data-studio/actions/1/tests/nope" });
 
     expect(await screen.findByText("Not found.")).toBeInTheDocument();
+  });
+
+  it("says not found without loading the test when the action id in the URL is not a number", async () => {
+    setup({ initialRoute: "/data-studio/actions/nope/tests/2" });
+
+    expect(await screen.findByText("Not found.")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("path:/api/ee/action-test/2")).toBe(
+      false,
+    );
   });
 
   it("shows the error when the test can't be loaded", async () => {
@@ -492,7 +499,7 @@ describe("ActionTestOverviewPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("shows the rows that stand in for the tables the action changes", async () => {
+  it("shows the rows that stand in for the tables the action's SQL names", async () => {
     setup({
       test: createMockActionTest({
         id: 2,

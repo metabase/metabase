@@ -6,7 +6,7 @@ import type {
   RunActionTestResponse,
 } from "metabase-types/api";
 
-export function setupListActionTestsEndpoint(tests: ActionTest[]) {
+export function setupListActionTestsEndpoint(tests: readonly ActionTest[]) {
   fetchMock.get("path:/api/ee/action-test", tests);
 }
 
@@ -27,4 +27,12 @@ export function setupRunActionTestEndpointError(
   body: Record<string, unknown>,
 ) {
   fetchMock.post(`path:/api/ee/action-test/${testId}/run`, { status, body });
+}
+
+export function setupGetActionTestEndpointError(
+  testId: ActionTestId,
+  status: number,
+  body: string,
+) {
+  fetchMock.get(`path:/api/ee/action-test/${testId}`, { status, body });
 }

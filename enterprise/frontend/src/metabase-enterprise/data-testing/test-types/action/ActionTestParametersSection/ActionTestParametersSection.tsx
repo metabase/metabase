@@ -15,8 +15,8 @@ import { DataTestSection } from "../../../components/DataTestSection";
 import { formatValue } from "../../../utils";
 
 type ActionTestParametersSectionProps = {
-  parameters: NonNullable<ActionTest["parameters"]>;
-  actionParameters?: WritebackParameter[];
+  readonly parameters: NonNullable<ActionTest["parameters"]>;
+  readonly actionParameters?: readonly WritebackParameter[];
 };
 
 type ParameterValue = NonNullable<ActionTest["parameters"]>[string];
@@ -27,7 +27,10 @@ type ParameterEntry = {
   value: ParameterValue;
 };
 
-function getParameterName(key: string, actionParameters: WritebackParameter[]) {
+function getParameterName(
+  key: string,
+  actionParameters: readonly WritebackParameter[],
+) {
   const parameter =
     actionParameters.find((parameter) => parameter.id === key) ??
     actionParameters.find((parameter) => parameter.slug === key);
@@ -67,7 +70,7 @@ export function ActionTestParametersSection({
 }
 
 type ParameterValueCellProps = {
-  value: ParameterValue;
+  readonly value: ParameterValue;
 };
 
 function ParameterValueCell({ value }: ParameterValueCellProps) {
@@ -82,7 +85,7 @@ function ParameterValueCell({ value }: ParameterValueCellProps) {
 }
 
 type ParametersTableProps = {
-  entries: ParameterEntry[];
+  readonly entries: ParameterEntry[];
 };
 
 function ParametersTable({ entries }: ParametersTableProps) {

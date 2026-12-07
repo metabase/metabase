@@ -1,11 +1,11 @@
 import { t } from "ttag";
 
 import { skipToken, useGetActionQuery } from "metabase/api";
-import { useListDatabasesQuery } from "metabase/api/database";
 import {
   hasActionsEnabled,
   hasNativeWritePermissions,
 } from "metabase/common/utils/database";
+import { useActionDatabase } from "metabase/data-studio/actions/hooks/use-action-database";
 import * as Urls from "metabase/urls";
 import {
   useGetActionTestQuery,
@@ -44,19 +44,16 @@ function useActionReadOnly({
     error: actionError,
   } = useGetActionQuery(actionId === skipToken ? skipToken : { id: actionId });
   const {
-    data: databases,
+    database,
     isLoading: isLoadingDatabases,
     error: databasesError,
-  } = useListDatabasesQuery();
-  const database = databases?.data.find(
-    (database) => database.id === action?.database_id,
-  );
+  } = useActionDatabase(action);
 
   return {
     readOnly:
       action?.type !== "query" ||
       action.archived ||
-      database == null ||
+      database === undefined ||
       !hasNativeWritePermissions(database) ||
       !hasActionsEnabled(database),
     isLoading: isLoadingAction || isLoadingDatabases,

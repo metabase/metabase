@@ -5,13 +5,13 @@ import * as Urls from "metabase/urls";
 import type { ActionTest } from "metabase-types/api";
 
 type ActionLinkProps = {
-  test: ActionTest;
+  readonly test: ActionTest;
 };
 
 export function ActionLink({ test }: ActionLinkProps) {
   const { data: action } = useGetActionQuery({ id: test.action_id });
 
-  if (action == null) {
+  if (action === undefined) {
     return null;
   }
 

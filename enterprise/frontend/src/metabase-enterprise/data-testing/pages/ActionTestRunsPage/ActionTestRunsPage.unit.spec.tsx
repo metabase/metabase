@@ -96,12 +96,12 @@ describe("ActionTestRunsPage", () => {
     const row = await screen.findByRole("row", { name: /Ada Admin/ });
     expect(within(row).getByText("Failed")).toBeInTheDocument();
 
-    const call = fetchMock.callHistory.lastCall("path:/api/ee/data-test-run", {
-      method: "GET",
-    });
-    const { searchParams } = new URL(call?.url ?? "", "http://localhost");
-    expect(searchParams.get("test-type")).toBe("action");
-    expect(searchParams.get("test-id")).toBe("2");
+    expect(
+      fetchMock.callHistory.called("path:/api/ee/data-test-run", {
+        method: "GET",
+        query: { "test-type": "action", "test-id": "2" },
+      }),
+    ).toBe(true);
   });
 
   it("shows the error when the databases can't be loaded", async () => {

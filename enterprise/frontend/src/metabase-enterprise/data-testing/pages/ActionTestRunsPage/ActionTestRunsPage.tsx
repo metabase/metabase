@@ -9,7 +9,12 @@ import { useRouteActionTest } from "../../hooks/use-route-action-test";
 export function ActionTestRunsPage() {
   const { action, test, isLoading, error } = useRouteActionTest();
 
-  if (action == null || test == null || isLoading || error != null) {
+  if (
+    action === undefined ||
+    test === undefined ||
+    isLoading ||
+    error != null
+  ) {
     return (
       <Center h="100%">
         <LoadingAndErrorWrapper loading={isLoading} error={error} />
