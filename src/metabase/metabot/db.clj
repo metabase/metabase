@@ -897,7 +897,8 @@
                               (update :order-by (fnil conj []) [:card.id])))))
 
 (mu/defn card-entity-ids
-  "A map of Card ID to entity ID for `card-ids`."
+  "A map of Card ID to entity ID for `card-ids`.
+  Selecting only the IDs skips saved-query and metric-dimension upgrades."
   [card-ids :- [:sequential ::lib.schema.id/card]]
   (mdb/select-batched-map #(t2/select-pk->fn :entity_id [:model/Card :id :entity_id] :id [:in %]) card-ids))
 

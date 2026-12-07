@@ -29,7 +29,7 @@
                 (str "can-read? disagrees for " user))))))))
 
 (deftest legacy-metric-lookups-test
-  (testing "Reading metric sources and entity IDs skips upgrades to curated dimensions"
+  (testing "Metric sources keep their query stages, and both lookups skip dimension upgrades"
     (let [mp (mt/metadata-provider)]
       (mt/with-temp [:model/Card {source-id :id} {:name          "Orders source"
                                                   :database_id   (mt/id)
