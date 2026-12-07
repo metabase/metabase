@@ -11,6 +11,7 @@ export type NavbarCollection = {
   is_sample?: CollectionItem["is_sample"];
   can_write?: CollectionItem["can_write"];
   here?: CollectionItem["here"];
+  below?: CollectionItem["below"];
   children?: NavbarCollection[];
   non_navigable?: boolean;
 };

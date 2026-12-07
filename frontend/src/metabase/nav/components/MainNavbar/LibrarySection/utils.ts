@@ -3,6 +3,8 @@ import { t } from "ttag";
 import type { NavbarCollection } from "metabase/nav/types";
 import type { CollectionType } from "metabase-types/api";
 
+import { isVisibleCollection } from "../CollectionTree";
+
 function getLibrarySection(
   libraryCollections: NavbarCollection[],
   sectionType: CollectionType,
@@ -37,9 +39,10 @@ function getLibrarySection(
 export function getLibraryTree(
   libraryCollections: NavbarCollection[],
 ): NavbarCollection[] {
+  const visibleCollections = libraryCollections.filter(isVisibleCollection);
   return [
-    getLibrarySection(libraryCollections, "library-data", t`Data`),
-    getLibrarySection(libraryCollections, "library-metrics", t`Metrics`),
-    getLibrarySection(libraryCollections, "library-dashboards", t`Dashboards`),
+    getLibrarySection(visibleCollections, "library-data", t`Data`),
+    getLibrarySection(visibleCollections, "library-metrics", t`Metrics`),
+    getLibrarySection(visibleCollections, "library-dashboards", t`Dashboards`),
   ].filter((section) => section != null);
 }
