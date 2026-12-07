@@ -10,7 +10,6 @@
    outside the normal sync sweep, or scores null'ed to force a recompute)."
   (:require
    [metabase.analyze.core :as analyze]
-   [metabase.interestingness.core :as interestingness]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.analyze.table-chunks :as table-chunks]
@@ -31,7 +30,7 @@
   "The dimension interestingness score of `field`, or the Exception scoring it threw, which is logged."
   [field :- ::warehouse-schema.schema/field]
   (sync-util/with-error-handling (format "Error scoring interestingness for %s" (sync-util/name-for-logging field))
-    (interestingness/dimension-interestingness field)))
+    ((requiring-resolve 'metabase.interestingness.core/dimension-interestingness) field)))
 
 (defn- save-scores!
   "Write the scores of `pairs`, each a Field and its update row, with one call."

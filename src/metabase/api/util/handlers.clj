@@ -5,7 +5,8 @@
    [compojure.core :as compojure]
    [medley.core :as m]
    [metabase.api.macros :as api.macros]
-   [metabase.api.open-api :as open-api]))
+   [metabase.api.open-api :as open-api]
+   [metabase.classloader.core :as classloader]))
 
 (set! *warn-on-reflection* true)
 
@@ -87,3 +88,35 @@
    (apply #_{:clj-kondo/ignore [:discouraged-var]} compojure/routes handlers)
    (fn [prefix]
      (routes->open-api-spec handlers prefix))))
+
+(defn lazy-route
+  "Create a Ring + OpenAPI route handler whose underlying handler is resolved at most once via `thunk` on
+  first request or OpenAPI spec generation."
+  [thunk]
+  (let [resolved (delay (thunk))]
+    (open-api/handler-with-open-api-spec
+     (fn [request respond raise]
+       (@resolved request respond raise))
+     (fn [prefix]
+       (open-api/open-api-spec @resolved prefix)))))
+
+(defn lazy-ns-route
+  "Lazily require `ns-sym` and return its [[api.macros/ns-handler]] on first request."
+  [ns-sym]
+  (lazy-route
+   (fn []
+     #_{:clj-kondo/ignore [:metabase/modules]}
+     (classloader/require ns-sym)
+     (api.macros/ns-handler ns-sym))))
+
+(defn lazy-var-route
+  "Lazily resolve `var-sym` (a qualified symbol pointing to a Ring handler var) on first request."
+  [var-sym]
+  (lazy-route
+   (fn []
+     (let [ns-sym (symbol (namespace var-sym))]
+       #_{:clj-kondo/ignore [:metabase/modules]}
+       (classloader/require ns-sym)
+       @(or (resolve var-sym)
+            (throw (ex-info (format "Lazy route var %s could not be resolved" var-sym)
+                            {:var var-sym})))))))

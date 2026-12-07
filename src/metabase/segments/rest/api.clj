@@ -12,7 +12,6 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
-   [metabase.xrays.core :as xrays]
    [toucan2.core :as t2]))
 
 (defn- checked-definition
@@ -128,4 +127,4 @@
   "Return related entities."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (-> (segments.db/segment id) api/read-check xrays/related))
+  (-> (segments.db/segment id) api/read-check ((requiring-resolve 'metabase.xrays.core/related))))

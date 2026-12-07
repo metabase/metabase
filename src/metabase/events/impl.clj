@@ -9,6 +9,7 @@
   by [[initialize-events!]]."
   (:require
    [clojure.spec.alpha :as s]
+   [metabase.config.core :as config]
    [metabase.events.hierarchy :as events.hierarchy]
    [metabase.events.schema :as events.schema]
    [metabase.util :as u]
@@ -33,7 +34,8 @@
    qualified-keyword?
    [:fn
     {:error/message "Events should derive from :metabase/event"}
-    #(events.hierarchy/isa? % :metabase/event)]])
+    #(or (events.hierarchy/isa? % :metabase/event)
+         (and (config/sidecar-boot-profile?) (= (namespace %) "event")))]])
 
 (s/def ::publish-event-dispatch-value
   (s/and
@@ -117,21 +119,29 @@
                           (cond-> (select-keys object [:id])
                             model
                             (assoc :model model))))))
-  (assert (and (qualified-keyword? topic)
-               (events.hierarchy/isa? topic :metabase/event))
-          (format "Invalid event topic %s: events must derive from :metabase/event" (pr-str topic)))
-  (assert (map? event)
-          (format "Invalid event %s: event must be a map." (pr-str event)))
-  (try
-    (when-let [schema (and (mu/instrument-ns? *ns*) (events.schema/event-schema topic))]
-      (mu/validate-throw schema event))
-    (when-not (and (contains? event :changes) (empty? (:changes event)))
-      (next-method topic event))
-    (catch Throwable e
-      (throw (ex-info (i18n/tru "Error publishing {0} event: {1}" topic (ex-message e))
-                      {:topic topic, :event event}
-                      e))))
-  event)
+  (if (and (config/sidecar-boot-profile?)
+           (qualified-keyword? topic)
+           (= (namespace topic) "event")
+           (not (events.hierarchy/isa? topic :metabase/event)))
+    (do
+      (log/debugf "Skipping %s event with no active subscribers in :sidecar boot profile" (pr-str topic))
+      event)
+    (do
+      (assert (and (qualified-keyword? topic)
+                   (events.hierarchy/isa? topic :metabase/event))
+              (format "Invalid event topic %s: events must derive from :metabase/event" (pr-str topic)))
+      (assert (map? event)
+              (format "Invalid event %s: event must be a map." (pr-str event)))
+      (try
+        (when-let [schema (and (mu/instrument-ns? *ns*) (events.schema/event-schema topic))]
+          (mu/validate-throw schema event))
+        (when-not (and (contains? event :changes) (empty? (:changes event)))
+          (next-method topic event))
+        (catch Throwable e
+          (throw (ex-info (i18n/tru "Error publishing {0} event: {1}" topic (ex-message e))
+                          {:topic topic, :event event}
+                          e))))
+      event)))
 
 (defn object->metadata
   "Determine metadata, if there is any, for given `object`.

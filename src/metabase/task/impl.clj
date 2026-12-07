@@ -24,6 +24,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.app-db.quartz]
    [metabase.classloader.core :as classloader]
+   [metabase.config.core :as config]
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as system]
    [metabase.remote-sync.core :as remote-sync]
@@ -328,7 +329,7 @@
   (boolean
    (or (some-> (env/env :mb-skip-scheduler-init) Boolean/parseBoolean)
        (and (scheduler-disabled?)
-            (= "sidecar" (env/env :mb-boot-profile))))))
+            (config/sidecar-boot-profile?)))))
 
 (defn start-scheduler!
   "Start the task scheduler. Tasks do not run before calling this function."

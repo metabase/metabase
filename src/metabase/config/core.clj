@@ -1,5 +1,6 @@
 (ns metabase.config.core
   (:require
+   [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [environ.core :as env]
@@ -202,6 +203,27 @@
   Using this effectively means `MB_LOAD_SAMPLE_CONTENT` defaults to true."
   []
   (not (false? (config-bool :mb-load-sample-content))))
+
+(def ^:private build-default-boot-profile
+  "Default boot profile baked into the build (`resources/metabase/config/build-profile.edn`), if any.
+  Overridable at runtime via `MB_BOOT_PROFILE`."
+  (delay
+    (when-let [r (io/resource "metabase/config/build-profile.edn")]
+      (some-> (slurp r) edn/read-string :boot-profile keyword))))
+
+(defn boot-profile
+  "Active boot profile keyword: `:full` (default) or `:sidecar`.
+  Controlled by `MB_BOOT_PROFILE` / `-Dmb.boot.profile`, falling back to any build-time default
+  in `metabase/config/build-profile.edn`."
+  []
+  (or (some-> (config-str :mb-boot-profile) str/trim not-empty keyword)
+      @build-default-boot-profile
+      :full))
+
+(defn sidecar-boot-profile?
+  "True when Metabase is booting in the lean `:sidecar` profile (deferring non-sidecar modules and routes)."
+  []
+  (= :sidecar (boot-profile)))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *request-id*

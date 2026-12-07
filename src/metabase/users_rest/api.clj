@@ -21,7 +21,6 @@
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.request.core :as request]
    [metabase.session.core :as session]
-   [metabase.sso.core :as sso]
    [metabase.system.core :as system]
    [metabase.tenants.core :as tenants]
    [metabase.users-rest.db :as users-rest.db]
@@ -426,14 +425,15 @@
       maybe-add-sso-source
       add-custom-homepage-info
       add-can-write-any-collection
-      (assoc :slack_account_status (sso/slack-account-status api/*current-user-id*))))
+      (assoc :slack_account_status (when-not (config/sidecar-boot-profile?)
+                                     ((requiring-resolve 'metabase.sso.core/slack-account-status) api/*current-user-id*)))))
 
 (api.macros/defendpoint :delete "/:id/slack" :- ::api/generic-204-no-content
   "Remove the current user's Slack Connect link."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-403 (= id api/*current-user-id*))
-  (sso/disconnect-slack-account! id)
+  ((requiring-resolve 'metabase.sso.core/disconnect-slack-account!) id)
   api/generic-204-no-content)
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
@@ -581,8 +581,8 @@
                         ;; if the user originally logged in via Google Auth/LDAP and it's no longer enabled, convert them into a regular user
                         ;; (see metabase#3323)
                         :sso_source   (case (:sso_source existing-user)
-                                        :google (when (sso/google-auth-enabled) :google)
-                                        :ldap   (when (sso/ldap-enabled) :ldap)
+                                        :google (when ((requiring-resolve 'metabase.sso.core/google-auth-enabled)) :google)
+                                        :ldap   (when ((requiring-resolve 'metabase.sso.core/ldap-enabled)) :ldap)
                                         (:sso_source existing-user))}])
   ;; now return the existing user whether they were originally active or not
   (users/fetch-user :id (u/the-id existing-user)))
@@ -631,7 +631,7 @@
     ;; admins can't give a password to an SSO-only user (see `sso/sso-only-user?`); that would let them log in as that
     ;; user while bypassing SSO. A user who already logs in with a password gains no new way in.
     (when api/*is-superuser?*
-      (api/check-404 (not (sso/sso-only-user? id (:email user) (:sso_source user)))))
+      (api/check-404 (not ((requiring-resolve 'metabase.sso.core/sso-only-user?) id (:email user) (:sso_source user)))))
     ;; admins are allowed to reset anyone's password (in the admin people list) so no need to check the value of
     ;; `old_password` for them regular users have to know their password, however
     (when-not api/*is-superuser?*
@@ -675,7 +675,7 @@
   (let [user (api/check-404 (users-rest.db/user-active-type-and-sso-source id))]
     (api/check-404 (:is_active user))
     (api/check-404 (= :personal (:type user)))
-    (api/check-404 (not (sso/sso-only-user? id (:email user) (:sso_source user))))
+    (api/check-404 (not ((requiring-resolve 'metabase.sso.core/sso-only-user?) id (:email user) (:sso_source user))))
     (let [reset-token        (auth-identity/create-password-reset! id)
           password-reset-url (str (system/site-url) "/auth/reset_password/" reset-token)]
       (events/publish-event! :event/password-reset-initiated
@@ -690,7 +690,7 @@
   "Whether `user` signs in through an SSO provider that is still enabled. They get no reset link: it would let them
   bypass the provider."
   [{:keys [sso_source]}]
-  (boolean (and sso_source (sso/sso-source-enabled? sso_source))))
+  (boolean (and sso_source ((requiring-resolve 'metabase.sso.core/sso-source-enabled?) sso_source))))
 
 (def ^:private max-concurrent-reset-emails
   "How many forced-reset emails may be sent at once, so a burst of resets doesn't open a burst of SMTP connections."

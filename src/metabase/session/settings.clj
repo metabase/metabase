@@ -4,7 +4,6 @@
    [buddy.core.nonce :as nonce]
    [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting :refer [defsetting]]
-   [metabase.sso.settings :as sso.settings]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.password :as u.password]))
 
@@ -20,7 +19,7 @@
                 ;; otherwise this always returns true.
                 (let [v (setting/get-value-of-type :boolean :enable-password-login)]
                   (if (and (some? v)
-                           (sso.settings/sso-enabled?))
+                           ((requiring-resolve 'metabase.sso.settings/sso-enabled?)))
                     v
                     true))))
 
