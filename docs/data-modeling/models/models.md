@@ -67,11 +67,13 @@ You can only turn a question saved to a [collection](../../exploration-and-organ
 
 To view a model's details, visit the model and click on the **info** button in the upper right. Here you'll see several tabs:
 
-- **Overview**: Includes the description, Creator and Last Editor, and the list of fields included in the model. As well as the model's [Entity ID](../../installation-and-operation/serialization.md#metabase-uses-entity-ids-to-identify-metabase-items).
+- **Overview**: Includes the description, Creator and Last Editor, and the list of fields included in the model.
 - **History**: Lists changes to the model, and by whom.
 - **Relationships**: Lists which questions use the model, and which tables the model is linked to.
 - **Actions**: Lists actions created based on the model.
 - **Insights**: Info about the [model's usage](../../usage-and-performance-tools/usage-analytics.md). Only visible to admins on a [Pro or Enterprise plan](https://www.metabase.com/pricing).
+
+On Pro and Enterprise plans, you can find the model's [Entity ID](../../installation-and-operation/serialization.md#metabase-uses-entity-ids-to-identify-metabase-items) at the bottom of the info panel, under **Entity ID info**. This section doesn't appear when Metabase is embedded in an iframe.
 
 ## Add metadata to columns in a model
 
