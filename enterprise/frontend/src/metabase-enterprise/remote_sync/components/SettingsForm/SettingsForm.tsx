@@ -7,6 +7,7 @@ import { t } from "ttag";
 import { skipToken, useListCollectionItemsQuery } from "metabase/api";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { useToast } from "metabase/common/hooks";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import {
   Form,
   FormErrorMessage,
@@ -44,7 +45,6 @@ import {
   trackBranchSwitched,
   trackRemoteSyncSettingsChanged,
 } from "../../analytics";
-import { getIsCurrentWorktreeReadOnly } from "../../selectors";
 import type { SettingsFormValues } from "../../types";
 import { SyncTaskModal } from "../SyncTaskModal";
 

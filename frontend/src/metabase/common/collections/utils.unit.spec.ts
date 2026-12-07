@@ -657,7 +657,7 @@ describe("Collections > utils", () => {
             audit_app: true,
           }),
         });
-        setupEnterpriseOnlyPlugin("collections");
+        setupEnterpriseOnlyPlugin("official_collections");
       });
 
       it("returns correct icon for official collections", () => {
@@ -696,11 +696,6 @@ describe("Collections > utils", () => {
         collection: createMockCollection({ personal_owner_id: 4 }),
         expectedIcon: "person",
       },
-      {
-        name: "Usage Analytics",
-        collection: createMockCollection({ type: "instance-analytics" }),
-        expectedIcon: "audit",
-      },
     ];
 
     const testCasesOSS = [
@@ -715,6 +710,11 @@ describe("Collections > utils", () => {
 
     const testCasesEE = [
       ...commonTestCases,
+      {
+        name: "Usage Analytics",
+        collection: createMockCollection({ type: "instance-analytics" }),
+        expectedIcon: "audit",
+      },
       {
         name: "Official collection",
         collection: createMockCollection({ authority_level: "official" }),
@@ -742,7 +742,8 @@ describe("Collections > utils", () => {
             audit_app: true,
           }),
         });
-        setupEnterpriseOnlyPlugin("collections");
+        setupEnterpriseOnlyPlugin("official_collections");
+        setupEnterpriseOnlyPlugin("audit_app");
       });
 
       testCasesEE.forEach((testCase) => {

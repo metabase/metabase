@@ -1,5 +1,4 @@
-import { renderHook } from "@testing-library/react";
-
+import { renderHookWithProviders } from "__support__/ui";
 import {
   type VisualizationDefinition,
   registerVisualization,
@@ -32,7 +31,7 @@ describe("useGetIcon", () => {
   });
 
   const createGetIcon = () => {
-    const { result } = renderHook(() => useGetIcon());
+    const { result } = renderHookWithProviders(() => useGetIcon(), {});
     return result.current;
   };
 
