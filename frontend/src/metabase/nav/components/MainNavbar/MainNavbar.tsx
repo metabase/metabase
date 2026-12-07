@@ -5,7 +5,7 @@ import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import { PLUGIN_DATA_APPS } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { getIsNavbarOpen } from "metabase/selectors/app";
-import { Flex } from "metabase/ui";
+import { Box, Flex } from "metabase/ui";
 
 import { BookmarksSection } from "./BookmarksSection";
 import { CollectionsSection } from "./CollectionsSection";
@@ -60,7 +60,7 @@ function NavbarContent() {
 
   return (
     <ErrorBoundary>
-      <Flex direction="column" flex={1}>
+      <Box flex={1}>
         <HomeSection />
         <GettingStartedSection />
         <BookmarksSection />
@@ -72,7 +72,7 @@ function NavbarContent() {
         )}
         <DataSection />
         <TrashTree />
-      </Flex>
+      </Box>
     </ErrorBoundary>
   );
 }
