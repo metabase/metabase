@@ -434,18 +434,8 @@
                    (qp/process-query)
                    (->> (mt/formatted-rows [str])))))))))
 
-(defmethod driver/database-supports? [::driver/driver ::breakout-with-expressions-test]
-  [_driver _feature _database]
-  true)
-
-;;; FIXME: SQLite compiles `:floor` as `round(x - 0.5)`, which is -1 for 0.0, so the first rating bucket is wrong.
-(defmethod driver/database-supports? [:sqlite ::breakout-with-expressions-test]
-  [_driver _feature _database]
-  false)
-
 (deftest ^:parallel breakout-with-expressions-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions :nested-queries
-                                                   ::breakout-with-expressions-test)
+  (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions :nested-queries)
     (let [mp    (lib.tu/mock-metadata-provider
                  (mt/metadata-provider)
                  {:cards [{:id            1

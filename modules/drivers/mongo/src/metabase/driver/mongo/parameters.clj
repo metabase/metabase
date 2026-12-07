@@ -18,7 +18,7 @@
    [metabase.util.match :as match]
    [metabase.util.performance :refer [get-in]])
   (:import
-   (java.time ZoneOffset)
+   (java.time LocalDate ZoneOffset)
    (java.time.temporal Temporal)
    (org.bson.types ObjectId)))
 
@@ -103,13 +103,21 @@
     (params.dates/not-single-date-type? param-type)
     (substitute-one-field-filter-date-range metadata-providerable field-filter)
 
-    ;; a `date/single` like `2020-01-10`
+    ;; a `date/single` like `2020-01-10` matches that day; one with a time of day, like `2020-01-10T07:20:00`,
+    ;; matches that minute, as it does for the SQL drivers.
     (and (params.dates/date-type? param-type)
          (string? value))
-    (let [t (u.date/parse value)]
+    (let [t     (u.date/parse value)
+          unit  (if (instance? LocalDate t)
+                  :day
+                  :minute)
+          ;; `ISODate` rejects a datetime that has no offset, so a value without one is read as UTC, as it is for
+          ;; date ranges.
+          start (->utc-instant t)
+          end   (u.date/add start unit 1)]
       (format "{$and: [%s, %s]}"
-              (format "{%s: {$gte: %s}}" (field->name metadata-providerable field alias) (param-value->str field t))
-              (format "{%s: {$lt: %s}}"  (field->name metadata-providerable field alias) (param-value->str field (u.date/add t :day 1)))))
+              (format "{%s: {$gte: %s}}" (field->name metadata-providerable field alias) (param-value->str field start))
+              (format "{%s: {$lt: %s}}"  (field->name metadata-providerable field alias) (param-value->str field end))))
 
     :else
     (format "{%s: %s}" (field->name metadata-providerable field alias) (param-value->str field value))))

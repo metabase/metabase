@@ -706,22 +706,8 @@
                      filter-value
                      expected-count))))))))))
 
-(defmethod driver/database-supports? [::driver/driver ::native-query-datetime-filter-test]
-  [_driver _feature _database]
-  true)
-
-;;; FIXME: on SQLite a Field Filter whose value has a time of day matches no rows.
-(defmethod driver/database-supports? [:sqlite ::native-query-datetime-filter-test]
-  [_driver _feature _database]
-  false)
-
-;;; FIXME: MongoDB cannot parse a `:date/single` value that has a time of day ("Failed to parse string as a date").
-(defmethod driver/database-supports? [:mongo ::native-query-datetime-filter-test]
-  [_driver _feature _database]
-  false)
-
 (deftest ^:parallel native-query-datetime-filter-test
-  (mt/test-drivers (mt/normal-drivers-with-feature :native-parameters ::native-query-datetime-filter-test)
+  (mt/test-drivers (mt/normal-drivers-with-feature :native-parameters)
     (testing "Field Filters with datetime values should behave like gui questions (#33492)"
       (are [native-type native-value mbql-filter expected-row-count]
            (let [mbql-count   (->> (mt/mbql-query orders {:aggregation [[:count]]
