@@ -8,6 +8,7 @@
    [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.core :as warehouse-schema]
    [toucan2.core :as t2]))
 
 (mu/defn run
@@ -107,7 +108,7 @@
                                             :join  [(t2/table-name :model/Table)
                                                     [:= (u/qualified-key (t2/table-name :model/Field) :table_id) (u/qualified-key (t2/table-name :model/Table) :id)]]
                                             :where [:and
-                                                    [:in (u/qualified-key (t2/table-name :model/Field) :fk_target_field_id) %]
+                                                    (warehouse-schema/fk-target-clause (t2/table-name :model/Field) [:in %])
                                                     [:= (u/qualified-key (t2/table-name :model/Field) :active) true]
                                                     [:= (u/qualified-key (t2/table-name :model/Table) :active) true]]})
                  (mdb/select-partitions field-ids))))

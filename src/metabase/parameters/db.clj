@@ -5,6 +5,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util.malli :as mu]
+   [metabase.warehouse-schema.core :as warehouse-schema]
    [toucan2.core :as t2]))
 
 (defn- nested
@@ -166,19 +167,22 @@
   "Rows describing FK -> PK Field relationships (`:f1`/`:t1` FK Field/Table ids, `:f2`/`:t2` PK Field/Table ids)
   for active Fields in the Database with `database-id`."
   [database-id :- ::lib.schema.id/database]
-  (mdb/query {:select    [[:fk-field.id :f1]
-                          [:fk-table.id :t1]
-                          [:pk-field.id :f2]
-                          [:pk-field.table_id :t2]]
-              :from      [[(t2/table-name :model/Field) :fk-field]]
-              :left-join [[(t2/table-name :model/Table) :fk-table]    [:and [:= :fk-field.table_id :fk-table.id]
-                                                                       :fk-table.active]
-                          [(t2/table-name :model/Database) :database] [:= :fk-table.db_id :database.id]
-                          [(t2/table-name :model/Field) :pk-field] [:and [:= :fk-field.fk_target_field_id :pk-field.id]
-                                                                    :pk-field.active]]
-              :where     [:and
-                          [:= :database.id database-id]
-                          [:not= :fk-field.fk_target_field_id nil]
-                          :fk-field.active]
-              :order-by  [[:fk-field.id :desc]
-                          [:pk-field.id :desc]]}))
+  (mdb/query {:union-all (mapv (fn [fk-clause]
+                                 ^:allow-subquery
+                                 {:select    [[:fk-field.id :f1]
+                                              [:fk-table.id :t1]
+                                              [:pk-field.id :f2]
+                                              [:pk-field.table_id :t2]]
+                                  :from      [[(t2/table-name :model/Field) :fk-field]]
+                                  :left-join [[(t2/table-name :model/Table) :fk-table]    [:and [:= :fk-field.table_id :fk-table.id]
+                                                                                           :fk-table.active]
+                                              [(t2/table-name :model/Database) :database] [:= :fk-table.db_id :database.id]
+                                              [(t2/table-name :model/Field) :pk-field] [:and [:= :fk-field.fk_target_field_id :pk-field.id]
+                                                                                        :pk-field.active]]
+                                  :where     [:and
+                                              [:= :database.id database-id]
+                                              fk-clause
+                                              :fk-field.active]})
+                               (warehouse-schema/fk-target-clauses :fk-field [:not= nil]))
+              :order-by  [[:f1 :desc]
+                          [:f2 :desc]]}))

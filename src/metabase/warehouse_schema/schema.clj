@@ -11,6 +11,13 @@
    [metabase.util.malli.schema :as ms]
    [metabase.warehouses.schema]))
 
+(mr/def ::fk-target-condition
+  "A condition on the FK target of a Field: `[:= field-id]`, `[:in field-ids]` or `[:not= nil]`."
+  [:or
+   [:tuple [:= :=] ::lib.schema.id/field]
+   [:tuple [:= :in] [:sequential ::lib.schema.id/field]]
+   [:tuple [:= :not=] :nil]])
+
 (mr/def ::dimension.type
   [:enum {:decode/normalize lib.schema.common/normalize-keyword} :internal :external])
 
