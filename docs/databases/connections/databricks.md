@@ -33,9 +33,9 @@ Additionally, see [Compute settings for the Databricks JDBC Driver](https://docs
 
 ### Authentication
 
-There are two ways to authenticate with Databricks. You can use a personal access token (PAT) or a service principal using OAuth (OAuth M2M).
+You can authenticate with Databricks with a personal access token (PAT), a service principal using OAuth (OAuth M2M), or workload identity federation.
 
-The Databricks driver supports both options. Use the toggle to select the authentication method you want to use.
+Select the method you want to use in **Authentication method**.
 
 #### Personal access token authentication
 
@@ -44,6 +44,35 @@ See [Personal Access Token (PAT)](https://docs.databricks.com/en/dev-tools/auth/
 #### Authenticate access with a service principal using OAuth (OAuth M2M)
 
 See [Authenticate access with a service principal using OAuth](https://docs.databricks.com/en/dev-tools/auth/oauth-m2m.html).
+
+#### Workload identity federation
+
+With workload identity federation, Metabase connects with a token from your identity provider, so you don't store a long-lived Databricks secret in Metabase. Databricks checks the token against a federation policy that you set up in Databricks. To use it, select **Workload Identity Federation** in **Authentication method**. See [Authenticate access to Databricks using OAuth token federation](https://docs.databricks.com/aws/en/dev-tools/auth/oauth-federation).
+
+##### Workload identity provider
+
+- **OpenID Connect (JWT)**: You give Metabase the token. For production, enter the path of a file that contains the token. To test the connection, you can paste a token instead.
+- **Google Cloud**: For a Metabase that runs on Google Cloud. Metabase gets an identity token for the machine's default service account from the Google Cloud metadata server.
+
+On Metabase Cloud, only **OpenID Connect (JWT)** with a pasted token is available.
+
+##### Service principal client ID
+
+Optional. The application ID of the Databricks service principal whose federation policy checks the token. Leave it blank for account-wide federation.
+
+##### OIDC token (inline, for testing)
+
+A JWT that you paste into Metabase, for a one-off test. Metabase doesn't refresh this token, so once it expires, the connection fails until you paste a new one.
+
+##### OIDC token file path
+
+The path to a file on the Metabase server that contains the JWT, like `/var/run/secrets/tokens/oidc-token`. When the token expires (the time in its `exp` claim), Metabase reads the file again, so a token that's rotated in place keeps working.
+
+If you set both a pasted token and a file path, Metabase uses the file.
+
+##### Token audience
+
+Only for **Google Cloud**, and required. The audience in your Databricks federation policy. Metabase asks the metadata server for a token with this audience.
 
 ### Enable multiple catalogs
 
