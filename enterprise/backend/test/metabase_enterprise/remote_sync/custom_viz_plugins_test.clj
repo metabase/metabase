@@ -123,19 +123,22 @@
               (is (not (t2/exists? :model/CustomVizPlugin :id id)))
               (is (= "v2();" (stored-js "Thumbs2"))))))))))
 
-(deftest pull-renames-a-plugin-whose-identifier-changes-case-test
-  (testing "identifiers are unique ignoring case, so a plugin under another case of its identifier is the same plugin"
+(deftest pull-refuses-a-plugin-whose-identifier-changes-case-test
+  (testing "cards save a plugin's identifier exactly, so a pull refuses to replace a plugin with one under another case"
     (with-plugin-sync [url :read-write]
       (let [v0 (remote-sync.tu/commit! url "main" (plugin-tree "thumbs" "v1();"))
             _  (pull-ok! url nil)
             id (plugin-id "thumbs")]
-        (mt/user-http-request :crowberto :put 200 (str "ee/custom-viz-plugin/" id) {:enabled false})
         (remote-sync.tu/commit! url "main" (merge (removed (plugin-tree "thumbs" "v1();"))
                                                   (plugin-tree "Thumbs" "v2();")))
-        (pull-ok! url v0)
-        (is (=? [{:id id :identifier "Thumbs" :enabled false}]
-                (t2/select :model/CustomVizPlugin {:where [:= [:lower :identifier] "thumbs"]})))
-        (is (= "v2();" (stored-js "Thumbs")))))))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Failed to load"
+                              (remote-sync.tu/pull! url v0)))
+        (is (= [id] (t2/select-pks-vec :model/CustomVizPlugin {:where [:= [:lower :identifier] "thumbs"]})))
+        (is (= "v1();" (stored-js "thumbs")))
+        (testing "once the local plugin is deleted, the pull lands the repository's"
+          (delete-plugin! 204 id)
+          (pull-ok! url v0)
+          (is (= "v2();" (stored-js "Thumbs"))))))))
 
 (deftest pull-updates-a-plugin-registered-here-test
   (testing "a plugin uploaded here is the repository's plugin of that identifier, so a pull updates it in place"

@@ -30,13 +30,11 @@
   []
   (t2/select non-blob-columns :status :active :enabled true {:order-by [[:display_name :asc]]}))
 
-(mu/defn plugin-identifier-ignoring-case :- [:maybe :string]
-  "The identifier of a plugin other than `except-id` (nil for none) that equals `identifier` ignoring case, or nil."
-  [identifier :- :string
-   except-id  :- [:maybe ms/PositiveInt]]
-  (t2/select-one-fn :identifier :model/CustomVizPlugin
-                    {:where (cond-> [:and [:= [:lower :identifier] (u/lower-case-en identifier)]]
-                              except-id (conj [:not= :id except-id]))}))
+(mu/defn plugin-identifiers-ignoring-case :- [:sequential :string]
+  "The identifiers of the plugins whose identifier equals one of `identifiers` ignoring case."
+  [identifiers :- [:sequential {:min 1} :string]]
+  (app-db/select-batched #(t2/select-fn-vec :identifier :model/CustomVizPlugin {:where [:in [:lower :identifier] %]})
+                         (mapv u/lower-case-en identifiers)))
 
 (mu/defn plugin-bundle
   "The bundle bytes of the CustomVizPlugin with `plugin-id`."
@@ -74,12 +72,13 @@
   [plugin-ids :- [:sequential {:min 1} ms/PositiveInt]]
   (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/CustomVizPlugin :id [:in %]) plugin-ids))
 
-(mu/defn plugins-by-lower-case-identifiers :- [:sequential :map]
-  "The plugins whose identifier in lower case is one of `identifiers`, with only `columns` unless nil."
+(mu/defn plugins-by-identifiers :- [:sequential :map]
+  "The plugins whose identifier is one of `identifiers`, with only `columns` unless nil. The app DB's collation
+  decides whether the match ignores case."
   [identifiers :- [:sequential {:min 1} :string]
    columns     :- [:maybe [:sequential :keyword]]]
   (app-db/select-batched #(t2/select (if columns (into [:model/CustomVizPlugin] columns) :model/CustomVizPlugin)
-                                     {:where [:in [:lower :identifier] %]})
+                                     :identifier [:in %])
                          identifiers))
 
 (mu/defn synced-custom-viz-plugin-items :- [:sequential ::custom-viz-plugin.schema/custom-viz-plugin]

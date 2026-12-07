@@ -270,16 +270,23 @@
                       {:status-code 400})))
     validated))
 
-(defn check-identifier-free!
-  "Throws a 400 if a plugin other than `except-id` (nil for none) already holds `identifier`, ignoring case, so
-  case-only variants can't become two plugins. `exists-message` is the error when it holds exactly `identifier`."
-  [identifier except-id exists-message]
-  (when-let [existing (custom-viz-plugin.db/plugin-identifier-ignoring-case identifier except-id)]
-    (throw (ex-info (if (= existing identifier)
-                      exists-message
-                      (format "Custom viz plugin \"%s\" differs only in case from the existing plugin \"%s\""
-                              identifier existing))
-                    {:status-code 400}))))
+(defn check-new-identifiers-free!
+  "Throws a 400 if a plugin already holds one of the new `identifiers`, ignoring case, or if two of them differ only in
+  case. Only new identifiers are checked: plugins registered before this rule may already differ only in case."
+  [identifiers]
+  (let [by-lower (group-by u/lower-case-en identifiers)]
+    (when-let [[identifier other] (some #(when (next %) %) (vals by-lower))]
+      (throw (ex-info (format "Custom viz plugins \"%s\" and \"%s\" differ only in case" identifier other)
+                      {:status-code 400})))
+    (when-let [existing (some-> (not-empty identifiers)
+                                custom-viz-plugin.db/plugin-identifiers-ignoring-case
+                                first)]
+      (let [[identifier] (get by-lower (u/lower-case-en existing))]
+        (throw (ex-info (if (= existing identifier)
+                          (format "A custom visualization with identifier \"%s\" already exists." identifier)
+                          (format "Custom viz plugin \"%s\" differs only in case from the existing plugin \"%s\""
+                                  identifier existing))
+                        {:status-code 400}))))))
 
 (defn derived-columns
   "DB columns derived from a validated bundle (see [[validate-bundle!]])."

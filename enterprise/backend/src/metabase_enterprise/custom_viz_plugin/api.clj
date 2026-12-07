@@ -47,13 +47,6 @@
                       {:status-code 413})))
     tempfile))
 
-(defn- check-identifier-free!
-  "Throw a 400 when a plugin already has `identifier`, or has it in another case: identifiers are unique ignoring
-   case."
-  [identifier]
-  (cache/check-identifier-free!
-   identifier nil (format "A custom visualization with identifier \"%s\" already exists." identifier)))
-
 ;;; ------------------------------------------------ Schemas ------------------------------------------------
 
 (def ^:private BundleUploadParts
@@ -165,7 +158,7 @@
       (let [bundle-bytes (Files/readAllBytes (.toPath tempfile))
             validated    (cache/check-bundle-icon! (cache/validate-bundle! bundle-bytes))
             identifier   (get-in validated [:manifest :name])
-            _            (check-identifier-free! identifier)
+            _            (cache/check-new-identifiers-free! [identifier])
             plugin       (custom-viz-plugin/insert-bundle! identifier validated)]
         (plugin->response (dissoc plugin :bundle)))
       (finally
@@ -191,7 +184,7 @@
                                          {:status-code 400})))
         _            (when-let [error (manifest/identifier-error identifier)]
                        (throw (ex-info error {:status-code 400})))
-        _            (check-identifier-free! identifier)
+        _            (cache/check-new-identifiers-free! [identifier])
         display-name (or (:name manifest) identifier)
         icon         (:icon manifest)
         version-str  (get-in manifest [:metabase :version])

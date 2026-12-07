@@ -7,6 +7,7 @@
    [metabase-enterprise.custom-viz-plugin.schema :as custom-viz-plugin.schema]
    [metabase-enterprise.custom-viz-plugin.test-util :as cv.tu]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.events.test-util :as events.tu]
    [metabase.models.interface :as mi]
    [metabase.serialization.core :as serialization]
@@ -142,8 +143,8 @@
 ;;; ------------------------------------------------- Serialization --------------------------------------------------
 
 (deftest key-test
-  (testing "a plugin is identified by its identifier, ignoring case but not surrounding whitespace"
-    (is (= [:model/CustomVizPlugin " my-viz"]
+  (testing "a plugin is identified by its identifier exactly, keeping case and surrounding whitespace"
+    (is (= [:model/CustomVizPlugin " My-Viz"]
            (serialization/key-of {:serdes/meta [{:model "CustomVizPlugin"}]
                                   :identifier  " My-Viz"})))))
 
@@ -310,10 +311,27 @@
       (testing "a plugin registered here separately is the file's plugin, and is updated in place"
         (is (=? {:id id :identifier "thumbs" :status :active}
                 (load-plugin! (ingested "thumbs")))))
-      (testing "a plugin under another case of an identifier held here is that plugin, and takes the file's case"
-        (is (=? {:id id :identifier "THUMBS" :status :active}
-                (load-plugin! (ingested "THUMBS"))))
-        (is (= [id] (t2/select-pks-vec :model/CustomVizPlugin {:where [:= [:lower :identifier] "thumbs"]})))))))
+      (testing "a new plugin under another case of an identifier held here aborts the import, as on upload"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              #"\"THUMBS\" differs only in case from the existing plugin \"thumbs\""
+                              (load-plugin! (ingested "THUMBS"))))
+        (is (= [id] (t2/select-pks-vec :model/CustomVizPlugin {:where [:= [:lower :identifier] "thumbs"]})))))
+    (testing "two new plugins whose identifiers differ only in case abort the import"
+      (mt/with-model-cleanup [:model/CustomVizPlugin]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"\"thumbs\" and \"Thumbs\" differ only in case"
+                              (serialization/load :model/CustomVizPlugin [(ingested "thumbs") (ingested "Thumbs")])))
+        (is (not (t2/exists? :model/CustomVizPlugin {:where [:= [:lower :identifier] "thumbs"]})))))
+    ;; MySQL's case-insensitive collation never let the two be registered
+    (when-not (= :mysql (mdb/db-type))
+      (testing "plugins registered before the rule whose identifiers differ only in case each load in place"
+        (let [stale (cv.tu/valid-bundle-bytes "stale")]
+          (mt/with-temp [:model/CustomVizPlugin {lower-id :id} (active-plugin-row "thumbs" stale)
+                         :model/CustomVizPlugin {upper-id :id} (active-plugin-row "Thumbs" stale)]
+            (serialization/load :model/CustomVizPlugin [(ingested "thumbs") (ingested "Thumbs")])
+            (is (=? {"thumbs" {:id lower-id :status :active :display_name "thumbs"}
+                     "Thumbs" {:id upper-id :status :active :display_name "Thumbs"}}
+                    (t2/select-fn->fn :identifier identity :model/CustomVizPlugin
+                                      {:where [:= [:lower :identifier] "thumbs"]})))))))))
 
 (deftest load-update-validates-bundle-test
   (testing "re-importing over an existing plugin re-validates the new bundle"

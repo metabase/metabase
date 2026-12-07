@@ -136,20 +136,23 @@
                     {:identifier identifier :status-code 413}))))
 
 (defn entity-ref
-  "The `:entity-ref` of CustomVizPlugins: the identifier in lower case, since identifiers are unique ignoring case, so
-  a plugin under another case of its identifier is the same plugin. Surrounding whitespace is kept, since identifiers
-  may differ only in it."
+  "The `:entity-ref` of CustomVizPlugins: the identifier exactly as it is, since cards save it in their display, so a
+  plugin under another case of it, or with other surrounding whitespace, is another plugin."
   [entity]
-  (some-> (:identifier entity) u/lower-case-en))
+  ;; the default ref trims it
+  (:identifier entity))
 
 (defn rows-by-refs
-  "The `:rows-by-refs` of CustomVizPlugins, whose refs are their identifiers in lower case."
+  "The `:rows-by-refs` of CustomVizPlugins, whose refs are their identifiers (see [[entity-ref]])."
   [refs columns]
-  (if-let [identifiers (not-empty (filterv some? refs))]
+  (if-let [identifiers (not-empty (into #{} (filter some?) refs))]
     (into {}
-          (map (juxt entity-ref identity))
-          (custom-viz-plugin.db/plugins-by-lower-case-identifiers
-           identifiers
+          ;; filtered again here, since a case-insensitive collation also returns rows in another case
+          (keep (fn [{:keys [identifier] :as row}]
+                  (when (contains? identifiers identifier)
+                    [identifier row])))
+          (custom-viz-plugin.db/plugins-by-identifiers
+           (vec identifiers)
            (some->> columns (concat [:id :identifier]) distinct vec)))
     {}))
 
@@ -159,11 +162,13 @@
   (and (nil? (:bundle_hash local)) (some? (:dev_bundle_url local))))
 
 (defn before-load
-  "The CustomVizPlugin load `items`, refusing oversized bundles, without the bundles their local rows
-  already hold, the others with the columns their bundles derive."
+  "The CustomVizPlugin load `items`, refusing oversized bundles and new identifiers that differ only in case from
+  another plugin's, without the bundles their local rows already hold, the others with the columns their bundles
+  derive."
   [items]
-  ;; no identifier check here: `rows-by-refs` matched each row to the local plugin with its identifier ignoring case,
-  ;; and entities whose identifiers differ only in case share a key, so an import holds only one of them
+  ;; as on upload, only a plugin the import creates must differ in more than case from the others: plugins that
+  ;; already differ only in case keep loading in place
+  (cache/check-new-identifiers-free! (into [] (comp (remove :local) (keep (comp :identifier :row))) items))
   (mapv (fn [{:keys [row local] :as item}]
           (check-bundle-size! row)
           (if (and local (some-> ^bytes (:bundle row) cache/bytes-hash (= (:bundle_hash local))))
