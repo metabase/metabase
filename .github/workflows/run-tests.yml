@@ -213,6 +213,17 @@ jobs:
       # No artifact means the suite runs in full.
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
 
+  e2e-subpath-smoke:
+    needs: [gate, uberjar]
+    # Same rule as e2e-tests: no point fetching an uberjar that failed to build.
+    if: |
+      !cancelled() &&
+      needs.gate.result == 'success' &&
+      needs.gate.outputs.verdict != 'force-skip' &&
+      needs.uberjar.result == 'success'
+    uses: ./.github/workflows/e2e-subpath-smoke.yml
+    secrets: inherit
+
   embedding-sdk-package:
     needs: gate
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'build_embedding_sdk_package') }}
