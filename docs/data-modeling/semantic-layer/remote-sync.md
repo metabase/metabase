@@ -13,7 +13,7 @@ Remote sync stores your [Library](./library.md), [transforms](../transforms/tran
 
 Remote sync syncs:
 
-- The Library: published tables with their segments and measures, metrics, [data apps](../../data-apps/build.md#what-syncs-with-a-data-app), SQL snippets, [data actions](../data-actions.md), and the glossary.
+- The Library: published tables with their metadata, segments, and measures, metrics, [data apps](../../data-apps/build.md#what-syncs-with-a-data-app), SQL snippets, [data actions](../data-actions.md), and the glossary.
 - Transforms: their tags, tests, folders, and Python libraries.
 - [Other collections](#syncing-other-collections) you choose: their questions, models, dashboards, documents, timelines, and events.
 
@@ -48,9 +48,9 @@ Your repository can't change users, groups, or permissions, because those [don't
 
 Remote sync stores your content as [YAML files](../../installation-and-operation/serialization.md#example-of-a-serialized-question) in your Git repository. Each published table, metric, transform, and item in a synced collection becomes a YAML file that can be reviewed in pull requests and versioned like code.
 
-### Remote sync excludes table metadata
+### Remote sync only includes metadata for published tables
 
-Table metadata doesn't sync. Table metadata includes things like table names, column types, descriptions, and visibility settings. If you need to version table metadata, use [serialization](../../installation-and-operation/serialization.md) instead.
+Remote sync includes the [metadata](../metadata/metadata-editing.md) you set on published tables and their columns, like display names, descriptions, visibility layers, owners, semantic types, and formatting. Metadata for tables you haven't published doesn't sync. If you need to version metadata for those tables, use [serialization](../../installation-and-operation/serialization.md) instead.
 
 ### One branch at a time per Metabase
 
@@ -316,7 +316,7 @@ Remote sync uses the same serialization format as the [Metabase CLI serializatio
 **What syncs:**
 
 - The Library's collection structure
-- Published tables with their segments and measures
+- Published tables with their metadata, segments, and measures
 - Metrics
 - [Data apps](../../data-apps/build.md#what-syncs-with-a-data-app). Metabase syncs the app's manifest, bundle, and collection, but ignores the app's source code. You (or your agent) commit all of these to the same repository, including the source code, so that you can edit the app over time.
 - SQL snippets
@@ -334,7 +334,7 @@ If you [sync other collections](#syncing-other-collections), Metabase also syncs
 - Transform jobs
 - Built-in transform tags and the default `common.py`
 - Personal collections, and any other collections you don't [choose to sync](#syncing-other-collections)
-- Table metadata (table names, column types, descriptions, visibility settings, etc.)
+- Metadata for tables you haven't published
 - A data app's live or draft status, and its group access
 
 ### Synced content that uses a database your Metabase doesn't have
@@ -526,7 +526,7 @@ If you want to switch fully to Remote sync, we recommend starting with a new rep
 3. Publish the tables and move the metrics you want to sync into the Library, and [sync the collections](#syncing-other-collections) that hold your other content.
 4. Push up your changes to the new repo.
 
-Remote sync does NOT sync table metadata, so if you're importing and exporting your [table metadata](../metadata/metadata-editing.md), you should stick with serialization.
+Remote sync only syncs [metadata](../metadata/metadata-editing.md) for published tables, so if you're importing and exporting metadata for other tables, you should stick with serialization.
 
 ## Further reading
 
