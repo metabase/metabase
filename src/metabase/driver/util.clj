@@ -264,14 +264,19 @@
                   (:is_attached_dwh database))
                 (premium-features/has-attached-dwh?))))
 
-(defn check-not-stub!
-  "Throw a 400 if `database` is a stub. A stub has no connection: its connection details were removed, or never
-  given, so there is nothing to connect to. `database` may be a Toucan row or a Lib metadata database, told apart as in
+(defn stub?
+  "Whether `database` is a stub. A stub has no connection: its connection details were removed, or never given, so
+  there is nothing to connect to. `database` may be a Toucan row or a Lib metadata database, told apart as in
   [[network-exempt-warehouse?]]."
   [database]
-  (when (if (= (:lib/type database) :metadata/database)
-          (:is-stub database)
-          (:is_stub database))
+  (boolean (if (= (:lib/type database) :metadata/database)
+             (:is-stub database)
+             (:is_stub database))))
+
+(defn check-not-stub!
+  "Throw a 400 if `database` is a [[stub?]]."
+  [database]
+  (when (stub? database)
     (throw (ex-info (str (deferred-tru "This database has placeholder connection details. Replace them with actual connection details to connect to it."))
                     {:status-code 400, :database-id (:id database)}))))
 

@@ -488,6 +488,7 @@
     ;; it's okay to allow testing H2 connections during sync. We only want to disallow you from testing them for the
     ;; purposes of creating a new H2 database.
     (if-let [ex (try
+                  (driver.u/check-not-stub! database)
                   (binding [driver.settings/*allow-testing-h2-connections* true
                             driver.settings/*allow-testing-sqlite-connections* true]
                     (driver.u/can-connect-with-details? (:engine database) (:details database) :throw-exceptions))

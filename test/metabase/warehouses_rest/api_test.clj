@@ -1031,6 +1031,43 @@
         (is (=? {:details {:db "nest"} :is_stub false}
                 (t2/select-one :model/Database :id db-id)))))))
 
+(def ^:private connection-tests
+  "How many times [[driver/can-connect?]] was called for `::connection-tests-driver`."
+  (atom 0))
+
+(driver/register! ::connection-tests-driver
+                  :parent ::test-driver
+                  :abstract? true)
+
+(defmethod driver/can-connect? ::connection-tests-driver
+  [_ _]
+  (swap! connection-tests inc)
+  true)
+
+(def ^:private stub-message
+  "This database has placeholder connection details. Replace them with actual connection details to connect to it.")
+
+(deftest stub-database-connection-test-refused-test
+  (testing "A stub database has no connection to test, so a sync that starts with one refuses it"
+    (mt/with-temp [:model/Database {db-id :id} {:engine ::connection-tests-driver :details {} :is_stub true}
+                   :model/Table    table       {:db_id db-id}
+                   :model/Field    field       {:table_id (:id table)}]
+      (reset! connection-tests 0)
+      (testing "POST /api/database/:id/sync_schema"
+        (is (= stub-message (mt/user-http-request :crowberto :post 422 (format "database/%d/sync_schema" db-id)))))
+      (testing "POST /api/table/:id/sync_schema"
+        (is (= stub-message (mt/user-http-request :crowberto :post 422 (format "table/%d/sync_schema" (:id table))))))
+      (testing "POST /api/data-studio/table/sync-schema"
+        (is (= stub-message
+               (mt/user-http-request :crowberto :post 422 "data-studio/table/sync-schema" {:database_ids [db-id]}))))
+      (testing "syncing unhidden tables"
+        ;; inline, so the task sees the temp rows
+        (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [f] (f))]
+          (sync/sync-tables-in-background! [table])))
+      (testing "refingerprinting a field"
+        (is (= :sync/no-connection (sync/refingerprint-field! field))))
+      (is (zero? @connection-tests)))))
+
 (deftest reject-sample-database-edit-test
   (testing "PUT /api/database/:id rejects any edit to the sample database"
     (mt/with-temp [:model/Database {db-id :id} {:engine    ::test-driver
