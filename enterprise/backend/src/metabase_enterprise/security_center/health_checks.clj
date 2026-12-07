@@ -10,7 +10,7 @@
    [clojure.string :as str]
    [java-time.api :as t]
    [metabase-enterprise.security-center.db :as security-center.db]
-   [metabase-enterprise.security-center.read-only-connections :as read-only-connections]
+   [metabase-enterprise.security-center.notification-channels :as notification-channels]
    [metabase-enterprise.security-center.settings :as settings]
    [metabase.app-db.cluster-lock :as cluster-lock]
    [metabase.config.core :as config]
@@ -20,6 +20,7 @@
    [metabase.session.core :as session]
    [metabase.settings.core :as setting]
    [metabase.system.core :as system]
+   [metabase.util :as u]
    [metabase.util.encryption :as encryption]
    [metabase.util.i18n :refer [deferred-tru tru]]
    [metabase.util.log :as log]
@@ -84,7 +85,9 @@
 
 (defn- stored
   [id]
-  (get (settings/security-center-health-check-results) id))
+  ;; another node may have stored a result after this process cached the setting
+  (binding [config/*disable-setting-cache* true]
+    (get (settings/security-center-health-check-results) id)))
 
 (mu/defn stored-result :- [:maybe :map]
   "What the last refresh of the background check `id` returned, read back from JSON: a keyword that the refresh stored
@@ -92,7 +95,8 @@
   [id :- ::security-center.schema/health-check-id]
   (:result (stored id)))
 
-(defn- stored-checked-at
+(defn stored-checked-at
+  "When the last stored refresh of the background check `id` ran, or nil before the first one."
   [id]
   (some-> (stored id) :checked_at t/offset-date-time))
 
@@ -326,18 +330,19 @@
    :applicable?       (constantly true)
    :run               supported-version-items})
 
-(def ^:private read-only-connections
-  {:id                :read-only-connections
+(def ^:private notification-channels
+  {:id                :notification-channels
    :severity          :high
-   :title             (deferred-tru "Database connections should be read-only")
-   :description       (deferred-tru "A connection user that can write lets a query change or delete your data.")
-   :remediation       (deferred-tru "Give the connection user read-only privileges. If Metabase must write to a database, add a writable connection to it.")
-   :docs-page         "databases/users-roles-privileges"
-   :docs-anchor       "recommended-setup"
+   :title             (deferred-tru "Security Center notifications should be delivered")
+   :description       (deferred-tru "If no email or Slack notification gets through, nobody hears about new advisories.")
+   :remediation       (deferred-tru "Set up email or Slack for Security Center notifications, and fix the settings of any channel that fails.")
+   :docs-page         "installation-and-operation/security-center"
+   :docs-anchor       "get-notified-about-security-issues"
    :requires-restart? false
    :applicable?       (constantly true)
-   :refresh           read-only-connections/refresh
-   :run               #(read-only-connections/items (stored-result :read-only-connections))})
+   :refresh           notification-channels/refresh
+   :run               #(notification-channels/items (stored-result :notification-channels)
+                                                    (stored-checked-at :notification-channels))})
 
 ;;; The registry
 
@@ -354,7 +359,7 @@
     :scim-provisioning         scim-provisioning
     :mfa-required              mfa-required
     :all-users-permissions     all-users-permissions
-    :read-only-connections     read-only-connections
+    :notification-channels     notification-channels
     :supported-version         supported-version}))
 
 (defn all-checks
@@ -384,9 +389,9 @@
 (mu/defn applicable? :- :boolean
   "Whether `entry` is returned at all. A throw counts as applicable, so an error shows up as an unknown check instead
   of hiding the check."
-  [{:keys [id applicable?]} :- ::entry]
+  [{:keys [id], applies? :applicable?} :- ::entry]
   (try
-    (boolean (applicable?))
+    (boolean (applies?))
     (catch Exception e
       (log/errorf e "Health check %s could not tell whether it applies" (name id))
       true)))
@@ -434,11 +439,15 @@
   []
   (filter #(and (:refresh %) (applicable? %)) (all-checks)))
 
+(def ^:private refresh-timeout-ms
+  "How long one `:refresh` may run."
+  60000)
+
 (mu/defn- refresh-check!
-  "Runs the `:refresh` of `entry` and stores what it returns. A throw keeps the result stored before."
+  "Runs the `:refresh` of `entry` and stores what it returns. A throw or a timeout keeps the result stored before."
   [{:keys [id refresh]} :- ::entry]
   (try
-    (store-result! id (refresh))
+    (store-result! id (u/with-timeout refresh-timeout-ms (refresh)))
     (catch Exception e
       (log/errorf e "Health check %s could not refresh" (name id)))))
 
@@ -463,33 +472,55 @@
 
 (defn- refreshed-within?
   [duration]
-  ;; another process may have stored a result after this process cached the setting
+  (when-let [at (last-refreshed-at)]
+    (t/after? at (t/minus (t/offset-date-time) duration))))
+
+(def ^:private refresh-stale-after
+  "How long after its start a refresh that never cleared its start time stops counting as running, as when its process
+  died. Longer than [[refresh-timeout-ms]]."
+  (t/minutes 2))
+
+(defn refreshing?
+  "Whether a refresh of the background checks is running on any node."
+  []
+  ;; another node may have stored the start time after this process cached the setting
   (binding [config/*disable-setting-cache* true]
-    (when-let [at (last-refreshed-at)]
-      (t/after? at (t/minus (t/offset-date-time) duration)))))
+    (boolean (some-> (settings/security-center-health-check-refresh-started-at)
+                     t/offset-date-time
+                     (t/after? (t/minus (t/offset-date-time) refresh-stale-after))))))
 
 (mu/defn refresh-and-run-checks :- [:sequential ::security-center.schema/health-check]
   "Refreshes every background check that applies, then runs every check that applies, as [[run-checks]] does. Blocks
-  until every refresh is done; each `:refresh` caps its own duration.
+  until every refresh is done, at most [[refresh-timeout-ms]] each.
 
-  One process in the cluster refreshes at a time. When another process is refreshing, this one does not refresh and
-  does not wait: it runs the checks on the results stored before. With `:skip-if-refreshed-within`, a duration, it
-  does not refresh either when a stored result is newer than that."
+  One refresh runs at a time in the cluster. When one is already running, this call does not refresh and does not
+  wait: it runs the checks on the results stored before. With `:skip-if-refreshed-within`, a duration, it does not
+  refresh either when a stored result is newer than that."
   ([]
    (refresh-and-run-checks {}))
   ([{:keys [skip-if-refreshed-within]} :- [:map [:skip-if-refreshed-within {:optional true} (ms/InstanceOfClass java.time.Duration)]]]
    (try
-     ;; detached: the refresh can take up to 30 s, and the lock must not keep an app-DB transaction open for that long
+     ;; detached: the refresh can take a minute, and the lock must not keep an app-DB transaction open for that long
      (cluster-lock/with-detached-cluster-lock {:lock refresh-lock, :timeout-seconds 1, :retry-config {:max-retries 0}}
        (if (and skip-if-refreshed-within (refreshed-within? skip-if-refreshed-within))
          (log/info "Health checks refreshed recently; using the stored results")
-         ;; one after the other: there is one background check so far
-         (run! refresh-check! (background-checks))))
+         (do
+           (settings/security-center-health-check-refresh-started-at! (t/offset-date-time))
+           (try
+             ;; one after the other: there is one background check so far
+             (run! refresh-check! (background-checks))
+             (finally
+               (settings/security-center-health-check-refresh-started-at! nil))))))
      (catch Throwable e
        (if (refresh-lock-held-elsewhere? e)
          (log/info "Another process is refreshing the health checks; using the stored results")
          (throw e))))
    (run-checks)))
+
+(defn background-checks?
+  "Whether any background check applies, so that a refresh has something to do."
+  []
+  (boolean (seq (background-checks))))
 
 (defn background-check-without-result?
   "Whether a background check that applies has no stored result yet."

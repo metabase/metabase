@@ -70,6 +70,7 @@
 
 (doto :model/Dashboard
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive :hook/timestamped?)
   (derive :hook/entity-id))
 
@@ -438,16 +439,19 @@
   instance read before, with one statement for the rows that get the same changes, moving the dashboard questions of
   a Dashboard that moves, updating the ParameterCards of a change of `parameters` and archiving or restoring the
   dashboard questions of a change of `archived`, and return the rows with the `archived_directly` that the database
-  gave to those that change `archived`."
+  gave to those that change `archived`; the questions of a Dashboard the write restores move after its row is written."
   [id->stored rows]
   (let [moved           (filterv #(changed? (get id->stored (:id %)) % :collection_id) rows)
         reparameterised (filterv #(changed? (get id->stored (:id %)) % :parameters) rows)
-        archived        (filterv #(changed? (get id->stored (:id %)) % :archived) rows)]
-    (move-questions! moved)
+        archived        (filterv #(changed? (get id->stored (:id %)) % :archived) rows)
+        restored-ids    (into #{} (comp (remove :archived) (map :id)) archived)
+        restored?       #(contains? restored-ids (:id %))]
+    (move-questions! (filterv (complement restored?) moved))
     (when (seq reparameterised)
       (parameter-card/sync-parameter-cards!
        "dashboard" (mapv (juxt :id :parameters) reparameterised)))
     (dashboards.db/update-dashboards-by-changes! rows)
+    (move-questions! (filterv restored? moved))
     (set-questions-archived! archived)
     (if-let [ids (not-empty (into [] (comp (remove #(contains? % :archived_directly)) (map :id)) archived))]
       (let [fresh (dashboards.db/dashboards-by-ids ids)]
@@ -747,8 +751,13 @@
                              (remove #(and (contains? current-tab-ids (:dashboard_tab_id %))
                                            (not (contains? kept-tab-ids (:dashboard_tab_id %)))))
                              (dashboards.revisions/snapshot-dashcards))]
-      (queries/check-newly-exposed-dashcards-timeline-permissions!
-       (dashboards.db/dashboard dashboard-id) current-cards dashcards)
+      ;; Reverting can put a card back on a publicly shared or embedded dashboard, exposing its selected timeline
+      ;; events and its goals, so the current user needs read access to those timelines and to what the goals reference.
+      (let [dashboard (dashboards.db/dashboard dashboard-id)]
+        (queries/check-newly-exposed-dashcards-timeline-permissions! dashboard current-cards dashcards)
+        (queries/check-newly-exposed-dashcards-goal-permissions! dashboard current-cards dashcards))
+      ;; a restored dashcard may reuse goals still on the dashboard; one that's no longer anywhere is checked
+      (dashboard-card/check-new-goal-references current-cards dashcards)
       (update-dashboard! dashboard-id
                          (assoc (select-keys serialized-dashboard (:track (revisions/spec :model/Dashboard)))
                                 :tabs      (mapv #(select-keys % [:id :name :position]) (:tabs serialized-dashboard))
@@ -777,10 +786,6 @@
   [id   :- ::lib.schema.id/dashboard
    time :- ms/TemporalInstant]
   (dashboards.db/set-dashboard-last-viewed-at! id time))
-
-(defmethod collection/shift-positions-in-collection! :model/Dashboard
-  [_model collection-id positions direction]
-  (dashboards.db/shift-dashboard-positions! collection-id positions direction))
 
 (defmethod collection/positioned-rows-in-collections :model/Dashboard
   [_model collection-ids]

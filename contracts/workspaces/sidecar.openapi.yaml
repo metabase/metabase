@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Workspace instance API (sidecar Metabase)
-  version: 2026-11-09
+  version: 2026-12-01
   description: |
     The API that MB Code (Metabase Code, the desktop app) uses on a sidecar to put it in workspace mode and to
     inspect its table remappings. Same terms and the same `x-status` and `x-source` conventions as
@@ -54,8 +54,9 @@ info:
     `paths` (#86735) need no premium feature.
 
     Contract version (#86790, decision 0021). Every response that the `/api/ee/workspace-instance`
-    routes build carries `X-Metabase-Workspaces-Version: 2`: a 2xx, the 401, and every error that an endpoint
+    routes build carries `X-Metabase-Workspaces-Version: 3`: a 2xx, the 401, and every error that an endpoint
     throws (400, 403, 500). A client can read the version from any of them.
+    The sidecar routes are the same in versions 2 and 3; version 3 adds a parent route (#88664).
     Responses the server builds before a request reaches these routes carry no header and say nothing about the
     version: the 402 for a missing `:workspaces` feature, the 404 of a path or method no route matches, and the 400
     for a body that is not valid JSON.
@@ -423,7 +424,10 @@ components:
         the 402, on the 404 of a path or method no route matches, or on the 400 for a body that is not valid JSON;
         those say nothing about the version. Any other response of these routes without it comes from a server
         that predates the header (version 1). The two core routes never carry it.
-      schema: { type: string, const: "2" }
+      schema:
+        type: string
+        const: "3"
+        description: "#88664 changes it from 2 to 3. The routes of this spec are the same in both."
 
   responses:
     Unauthenticated:

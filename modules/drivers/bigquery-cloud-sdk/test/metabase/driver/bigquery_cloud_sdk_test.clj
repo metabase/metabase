@@ -577,6 +577,35 @@
             ;; the "YES" between the pairs is the is_partitioning_column comparison
             (is (= [1 200 "YES" 1 200] (take 5 @captured-params)))))))))
 
+(deftest ^:parallel describe-fields-reads-tables-one-by-one-test
+  (mt/test-driver :bigquery-cloud-sdk
+    (testing "describe-fields returns a table's fields before it reads the field paths of the tables after it, so a batch
+              of tables with many nested STRUCT fields is never held in memory at once (#74413)"
+      (let [nested-count   50
+            rows-per-table (inc nested-count)
+            struct-type    "STRUCT<entry_0 STRING>"
+            rows           (for [table-name ["t0" "t1" "t2"]
+                                 field-path (cons "items" (map #(str "items.entry_" %) (range nested-count)))]
+                             [table-name "items" struct-type 1 false
+                              (if (= field-path "items") struct-type "STRING") field-path nil])
+            rows-read      (atom 0)]
+        (binding [bigquery/*process-native* (fn [respond _database _sql _params _cancel-chan]
+                                              (respond {:cols (mapv #(hash-map :name %)
+                                                                    ["table_name" "column_name" "data_type"
+                                                                     "ordinal_position" "partitioned"
+                                                                     "nested_data_type" "field_path" "description"])}
+                                                       (eduction (map #(do (swap! rows-read inc) %)) rows)))]
+          (let [[field rows-read-by-first-field]
+                (reduce (fn [_ field] (reduced [field @rows-read]))
+                        nil
+                        (#'bigquery/describe-dataset-fields-reducible
+                         :bigquery-cloud-sdk nil "some-project" "some_dataset" ["t0" "t1" "t2"]))]
+            (testing "the first field is the first table's STRUCT column with all its nested fields"
+              (is (= ["t0" "items" "RECORD"] ((juxt :table-name :name :database-type) field)))
+              (is (= nested-count (count (:nested-fields field)))))
+            (testing "only the first table's rows, and the row that starts the next table, are read by then"
+              (is (<= rows-read-by-first-field (inc rows-per-table))))))))))
+
 (deftest ^:parallel describe-dataset-table-descriptions-test
   (mt/test-driver :bigquery-cloud-sdk
     (testing "a column's description comes from its own COLUMN_FIELD_PATHS entry, even when a row for one of its nested

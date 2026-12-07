@@ -31,7 +31,7 @@
   cursor: pointer;
 
   &:hover {
-    background-color: var(--mb-color-input-focus);
+    background-color: var(--mb-color-background_surface-hover);
   }
 }
 

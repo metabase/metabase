@@ -58,13 +58,13 @@
            [:user_id          ::lib.schema.id/user]
            [:anti_csrf_token  :nil]
            [:auth_identity_id ms/PositiveInt]
-           [:created_at       :keyword]]]
+           [:created_at       [:= [:now]]]]]
   (t2/insert-returning-instance! (t2/table-name :model/Session) row))
 
 (defn- session-ending
   "The columns that record the ending of a Session with `reason` by `ended-by`, clearing its key."
   [reason ended-by]
-  {:ended_at         :%now
+  {:ended_at         [:now]
    :end_reason       reason
    :ended_by_user_id ended-by
    :key_hashed       nil})
@@ -114,7 +114,7 @@
   (when-not (string? key-hashed)
     (throw (ex-info "key-hashed must be a string" {:key-hashed key-hashed})))
   (t2/query-one {:update (t2/table-name :model/Session)
-                 :set    {:last_active_at :%now}
+                 :set    {:last_active_at [:now]}
                  :where  [:= :key_hashed key-hashed]}))
 
 (mu/defn sessions-with-unrecorded-ending :- [:sequential [:map {:closed true}
@@ -197,7 +197,7 @@
   [email :- :string]
   (when-not (string? email)
     (throw (ex-info "email must be a string" {:email email})))
-  (t2/select-one [:model/User :id :sso_source :is_active] :%lower.email (u/lower-case-en email)))
+  (t2/select-one [:model/User :id :sso_source :is_active] {:where [:= [:lower :email] (u/lower-case-en email)]}))
 
 (mu/defn user
   "The User with `user-id`, or nil."
@@ -215,3 +215,69 @@
   "The id, active flag, last login, and tenant id of the User with `user-id`, or nil."
   [user-id :- ::lib.schema.id/user]
   (t2/select-one [:model/User :id :is_active :last_login :tenant_id] :id user-id))
+
+;;; ------------------------------------------------- Permission previews --------------------------------------------
+
+(mu/defn live-session-id :- [:maybe :string]
+  "The id of the live Session with `key-hashed`, or nil."
+  [key-hashed :- :string
+   liveness   :- ::session.schema/liveness-params]
+  (:id (t2/query-one (merge (session.query/session-from-and-joins)
+                            {:select [:session.id]
+                             :where  (into [:and [:= :session.key_hashed key-hashed]]
+                                           (session.query/live-session-conditions liveness))
+                             :limit  [:inline 1]}))))
+
+(mu/defn previewable-user
+  "The facts about the User with `user-id` that decide whether an admin may preview as them, or nil."
+  [user-id :- ::lib.schema.id/user]
+  (t2/select-one [:model/User :id :is_active :is_superuser :type :tenant_id] :id user-id))
+
+(mu/defn tenant-active? :- :boolean
+  "Whether the Tenant with `tenant-id` is active."
+  [tenant-id :- ms/PositiveInt]
+  (t2/exists? :tenant :id tenant-id :is_active true))
+
+(mu/defn admin-permission-preview-session-ids :- [:sequential ms/PositiveInt]
+  "Of the preview `ids`, the ones that the admin `admin-user-id` started. A preview that doesn't exist, or that another
+  admin started, is left out."
+  [ids           :- [:sequential ms/PositiveInt]
+   admin-user-id :- ::lib.schema.id/user]
+  (mdb/select-batched #(t2/select-pks-vec :model/PermissionPreviewSession
+                                          :id [:in %]
+                                          :admin_user_id admin-user-id)
+                      ids))
+
+(mu/defn permission-preview-user-info
+  "The person and the admin of the preview with `token-hash`, or nil when there is none or it has expired. Also nil when
+  the person is an admin, is deactivated (a stand-in user is inactive and exempt), or has a tenant that can't sign in;
+  when the admin's Session is no longer live; or when the admin is no longer an admin. The person's fields are the ones
+  a Session's lookup returns, and `:previewing-admin-id` is the admin."
+  [token-hash :- :string
+   liveness   :- ::session.schema/liveness-params]
+  ;; The admin's Session as an ordinary request looks it up, with the preview and the person it runs as joined on: the
+  ;; person's fields come from `person`, the admin's from `user`.
+  (t2/query-one
+   (session.query/select-group-manager
+    {:select    (conj (session.query/user-info-columns :person.id :person)
+                      [:preview.admin_user_id :previewing-admin-id])
+     :from      [[(t2/table-name :model/Session) :session]]
+     :join      [[(t2/table-name :model/PermissionPreviewSession) :preview] [:= :preview.admin_session_id :session.id]]
+     :left-join (into (session.query/session-left-joins)
+                      [[(t2/table-name :model/User) :person] [:= :person.id :preview.user_id]
+                       [:tenant :person_tenant]              [:= :person_tenant.id :person.tenant_id]])
+     :where     (into [:and
+                       [:= :preview.token_hash token-hash]
+                       [:> :preview.expires_at [:current-timestamp]]
+                       ;; a stand-in user is inactive by design
+                       [:or
+                        [:= :person.is_active true]
+                        [:= :person.type "permission-preview"]]
+                       [:= :person.is_superuser false]
+                       (session.query/tenant-allows-sign-in :person_tenant.id :person_tenant.is_active
+                                                            (:enable-tenants? liveness))
+                       [:= :user.is_superuser true]]
+                      (session.query/live-session-conditions liveness))
+     :limit     [:inline 1]}
+    :person.id
+    true)))

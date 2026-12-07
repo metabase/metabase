@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call -- FIXME: any-typed values */
+import { useElementSize } from "@mantine/hooks";
 import cx from "classnames";
 import { type ComponentProps, forwardRef } from "react";
 import { match } from "ts-pattern";
@@ -40,6 +41,8 @@ import { SIDEBAR_SIZES } from "../../../../constants";
 import { DatasetEditor } from "../../../DatasetEditor";
 import { QueryModals } from "../../../QueryModals";
 import { SavedQuestionIntroModal } from "../../../SavedQuestionIntroModal";
+import { FormulaBarSlotProvider } from "../../FormulaBar";
+import { ResizableSummaryPanel } from "../../ResizableSummaryPanel";
 import { ViewSidebar } from "../../ViewSidebar";
 import { ExpressionSidebarSlot } from "../ExpressionSidebarSlot";
 import { NotebookContainer } from "../NotebookContainer";
@@ -98,6 +101,7 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
   function ViewInnerImpl(propsIn, ref) {
     const dispatch = useDispatch();
     const setCollection = useSetCollection();
+    const { ref: contentRef, width: contentWidth } = useElementSize();
     const props: ViewProps = {
       ...propsIn,
       onMove: async (question, newCollection) => {
@@ -245,13 +249,15 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
     const isNotebookContainerOpen =
       isNewQuestion || queryBuilderMode === "notebook";
 
+    const isShowingStructuredSummarySidebar =
+      !isNative && isShowingSummarySidebar;
     const showLeftSidebar =
       isShowingChartSettingsSidebar || isShowingChartTypeSidebar;
     const showRightSidebar =
       isShowingTimelineSidebar ||
       isShowingQuestionInfoSidebar ||
       isShowingQuestionSettingsSidebar ||
-      (!isNative && isShowingSummarySidebar) ||
+      isShowingStructuredSummarySidebar ||
       (isNative &&
         (isShowingTemplateTagsEditor ||
           isShowingDataReference ||
@@ -266,44 +272,51 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
       .with({ isShowingQuestionInfoSidebar: true }, () => 0)
       .with({ isShowingQuestionSettingsSidebar: true }, () => 0)
       .otherwise(() => SIDEBAR_SIZES.NORMAL);
-    return (
-      <ExpressionSidebarProvider>
-        <div className={CS.fullHeight} ref={ref}>
-          <Flex
-            className={cx(QueryBuilderS.QueryBuilder, S.QueryBuilderViewRoot)}
-            data-testid="query-builder-root"
-          >
-            {isHeaderVisible && <ViewHeaderContainer {...props} />}
+    const content = (
+      <div className={CS.fullHeight} ref={ref}>
+        <Flex
+          className={cx(QueryBuilderS.QueryBuilder, S.QueryBuilderViewRoot)}
+          data-testid="query-builder-root"
+        >
+          {isHeaderVisible && <ViewHeaderContainer {...props} />}
 
-            <Flex className={S.QueryBuilderContentContainer}>
-              {!isNative && (
-                <NotebookContainer
-                  isOpen={isNotebookContainerOpen}
-                  updateQuestion={updateQuestion}
-                  reportTimezone={reportTimezone}
-                  readOnly={readOnly}
-                  question={question}
-                  isDirty={isDirty}
-                  isRunnable={isRunnable}
-                  isResultDirty={isResultDirty}
-                  hasVisualizeButton={hasVisualizeButton}
-                  runQuestionQuery={runQuestionQuery}
-                  setQueryBuilderMode={setQueryBuilderMode}
-                />
-              )}
-              <ViewSidebar side="left" isOpen={showLeftSidebar}>
-                <ViewLeftSidebarContainer
-                  question={question}
-                  result={result}
-                  isShowingChartSettingsSidebar={isShowingChartSettingsSidebar}
-                  isShowingChartTypeSidebar={isShowingChartTypeSidebar}
-                />
-              </ViewSidebar>
-              <ViewMainContainer
-                {...props}
-                showLeftSidebar={showLeftSidebar}
-                showRightSidebar={showRightSidebar}
+          <Flex ref={contentRef} className={S.QueryBuilderContentContainer}>
+            {!isNative && (
+              <NotebookContainer
+                isOpen={isNotebookContainerOpen}
+                updateQuestion={updateQuestion}
+                reportTimezone={reportTimezone}
+                readOnly={readOnly}
+                question={question}
+                isDirty={isDirty}
+                isRunnable={isRunnable}
+                isResultDirty={isResultDirty}
+                hasVisualizeButton={hasVisualizeButton}
+                runQuestionQuery={runQuestionQuery}
+                setQueryBuilderMode={setQueryBuilderMode}
               />
+            )}
+            <ViewSidebar side="left" isOpen={showLeftSidebar}>
+              <ViewLeftSidebarContainer
+                question={question}
+                result={result}
+                isShowingChartSettingsSidebar={isShowingChartSettingsSidebar}
+                isShowingChartTypeSidebar={isShowingChartTypeSidebar}
+              />
+            </ViewSidebar>
+            <ViewMainContainer
+              {...props}
+              showLeftSidebar={showLeftSidebar}
+              showRightSidebar={showRightSidebar}
+            />
+            {isShowingStructuredSummarySidebar ? (
+              <ResizableSummaryPanel
+                containerWidth={contentWidth}
+                data-testid="sidebar-right"
+              >
+                <ViewRightSidebarContainer {...props} />
+              </ResizableSummaryPanel>
+            ) : (
               <ViewSidebar
                 side="right"
                 isOpen={showRightSidebar}
@@ -311,44 +324,47 @@ const ViewInner = forwardRef<HTMLDivElement, ViewInnerProps>(
               >
                 <ViewRightSidebarContainer {...props} />
               </ViewSidebar>
-              {/* The docs of the expression editors in the popovers of the
-                  chart screen. The notebook has its own slot. */}
-              {!isNative && !isNotebookContainerOpen && (
-                <ExpressionSidebarSlot />
-              )}
-            </Flex>
+            )}
+            {/* The docs of the expression editors in the popovers of the
+                chart screen. The notebook has its own slot. */}
+            {!isNative && !isNotebookContainerOpen && <ExpressionSidebarSlot />}
           </Flex>
+        </Flex>
 
-          {isShowingNewbModal && (
-            <SavedQuestionIntroModal
-              question={question}
-              isShowingNewbModal={isShowingNewbModal}
-              onClose={() => closeQbNewbModal()}
-            />
-          )}
-
-          <QueryModals
-            onSave={onSave}
-            onCreate={onCreate}
-            modal={modal}
-            card={card}
+        {isShowingNewbModal && (
+          <SavedQuestionIntroModal
             question={question}
-            onCloseModal={onCloseModal}
-            onOpenModal={onOpenModal}
-            setQueryBuilderMode={setQueryBuilderMode}
-            originalQuestion={originalQuestion}
-            onChangeLocation={onChangeLocation}
+            isShowingNewbModal={isShowingNewbModal}
+            onClose={() => closeQbNewbModal()}
           />
+        )}
 
-          <Toaster
-            message={t`Would you like to be notified when this question is done loading?`}
-            isShown={isShowingToaster}
-            onDismiss={onDismissToast}
-            onConfirm={onConfirmToast}
-            fixed
-          />
-        </div>
-      </ExpressionSidebarProvider>
+        <QueryModals
+          onSave={onSave}
+          onCreate={onCreate}
+          modal={modal}
+          card={card}
+          question={question}
+          onCloseModal={onCloseModal}
+          onOpenModal={onOpenModal}
+          setQueryBuilderMode={setQueryBuilderMode}
+          originalQuestion={originalQuestion}
+          onChangeLocation={onChangeLocation}
+        />
+
+        <Toaster
+          message={t`Would you like to be notified when this question is done loading?`}
+          isShown={isShowingToaster}
+          onDismiss={onDismissToast}
+          onConfirm={onConfirmToast}
+          fixed
+        />
+      </div>
+    );
+    return (
+      <FormulaBarSlotProvider>
+        <ExpressionSidebarProvider>{content}</ExpressionSidebarProvider>
+      </FormulaBarSlotProvider>
     );
   },
 );

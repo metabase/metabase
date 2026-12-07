@@ -55,10 +55,12 @@
    we load instances of entities before others that might depend on them, e.g. `Databases` before `Tables` before
    `Fields`."
   (concat
-   [:model/Channel
+   [:remote_sync_worktree
+    :model/Channel
     :model/ChannelTemplate
     :model/Database
     :model/User
+    :remote_sync_worktree_user
     :model/Setting
     :model/EmbeddingTheme
     :model/Table
@@ -138,7 +140,10 @@
     :model/MetabotFeedback
     :model/MetabotSourceFeedback
     :model/MetabotUsedTable
+    :model/MetabotLlmCall
+    :model/MetabotToolCall
     :model/MetabotPrompt
+    :model/MetabotPromptSnapshot
     :model/OsiAiContext
     ;; 61+, by table name: migrations create and seed it on every edition, but its model is EE-only
     :metabot_permissions
@@ -172,8 +177,10 @@
       :model/ContentDiagnosticsFinding
       :model/TransformTest
       :model/CardTest
+      :model/ActionTest
       :model/SegmentTest
       :model/DataTestRun
+      :model/TestFixture
       :model/TestSuite
       :model/TestSuiteMember
       :model/TestSuiteRun
@@ -225,8 +232,10 @@
 
 (def ^:private table-specs
   "The copy specs of the [[entities]] named by table, which have no model on some edition."
-  {:metabot_permissions {:skip?  false
-                         :select metabot-permissions-select}})
+  {:metabot_permissions       {:skip?  false
+                               :select metabot-permissions-select}
+   :remote_sync_worktree      {:skip? false}
+   :remote_sync_worktree_user {:skip? false}})
 
 (defn- entity-spec
   "The copy spec of an entry of [[entities]]."
@@ -316,14 +325,21 @@
 
 (defmethod disable-db-constraints! :postgres
   [_ conn]
-  ;; make all of our FK constraints deferrable. This only works on Postgres 9.4+ (December 2014)! (There's no pressing
+  ;; make all of our FK constraints deferrable, on the partitioned tables rather than their partitions, which inherit
+  ;; theirs. This only works on Postgres 9.4+ (December 2014)! (There's no pressing
   ;; reason to turn these back on at the conclusion of this script. It makes things more complicated since it doesn't
   ;; work if done inside the same transaction.)
   (doseq [{constraint :constraint_name, table :table_name} (jdbc/query
                                                             conn
-                                                            (sql/format {:select [:constraint_name :table_name]
-                                                                         :from   [:information_schema.table_constraints]
-                                                                         :where  [:= :constraint_type "FOREIGN KEY"]}
+                                                            (sql/format {:select [:tc.constraint_name :tc.table_name]
+                                                                         :from   [[:information_schema.table_constraints :tc]]
+                                                                         :where  [:and
+                                                                                  [:= :tc.constraint_type "FOREIGN KEY"]
+                                                                                  [:not [:exists {:select [1]
+                                                                                                  :from   [[:pg_class :c]]
+                                                                                                  :where  [:and
+                                                                                                           [:= :c.relname :tc.table_name]
+                                                                                                           :c.relispartition]}]]]}
                                                                         {:quoted false}))]
     (jdbc/execute! conn [(format "ALTER TABLE \"%s\" ALTER CONSTRAINT \"%s\" DEFERRABLE" table constraint)]))
   ;; now enable constraint deferring for the duration of the transaction
@@ -469,8 +485,8 @@
                                             :where  [:and [:= :mp.group_id :pg.id] [:= :mp.perm_type perm-type]]}]]}]}
      {:quoted false})))
 
-(mu/defn copy!
-  "Copy data from a source application database into an empty destination application database."
+(mu/defn- copy-application-db!
+  "Impl for [[copy!]]."
   [source-db-type     :- [:enum :h2 :postgres :mysql]
    source-data-source :- (ms/InstanceOfClass javax.sql.DataSource)
    target-db-type     :- [:enum :h2 :postgres :mysql]
@@ -513,3 +529,13 @@
   (step (trs "Seeding metabot permissions for magic groups without any...")
     (doseq [statement (metabot-permissions-seed-queries)]
       (jdbc/execute! {:datasource target-data-source} statement))))
+
+(mu/defn copy!
+  "Copy data from a source application database into an empty destination application database, the rows of every
+  remote sync worktree included."
+  [source-db-type     :- [:enum :h2 :postgres :mysql]
+   source-data-source :- (ms/InstanceOfClass javax.sql.DataSource)
+   target-db-type     :- [:enum :h2 :postgres :mysql]
+   target-data-source :- (ms/InstanceOfClass javax.sql.DataSource)]
+  (mdb/with-all-worktrees-scope
+    (copy-application-db! source-db-type source-data-source target-db-type target-data-source)))

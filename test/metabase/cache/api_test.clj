@@ -1,9 +1,11 @@
 (ns metabase.cache.api-test
   (:require
    [clojure.test :refer :all]
+   [metabase.config.core :as config]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -81,3 +83,18 @@
                                                 {:model "question" :model_id id :strategy :nocache :config {}}))
                (delete! 403 (conj ids forbidden))
                (is (= 5 (t2/count :model/CacheConfig :model "question" :model_id [:in (conj ids forbidden)])))))))))))
+
+(deftest root-and-database-cache-in-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-additional-premium-features #{:cache-granular-controls}
+        (mt/with-model-cleanup [:model/CacheConfig]
+          (let [opts  (worktree.tu/worktree-request-options worktree-id)
+                count (t2/count :model/CacheConfig)]
+            (testing "root and database caching are refused in worktree"
+              (doseq [[model model-id] [["root" 0] ["database" (mt/id)]]]
+                (testing model
+                  (is (= "Root and database caching can only be changed in the default worktree."
+                         (mt/user-http-request :crowberto :put 400 "cache/" opts
+                                               {:model model :model_id model-id :strategy {:type "nocache"}})))))
+              (is (= count (t2/count :model/CacheConfig))))))))))

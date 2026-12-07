@@ -26,7 +26,7 @@ jobs:
   app-db-matrix:
     needs: gate
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ vars.SLIM_RUNNER_KEY }}
     timeout-minutes: 5
     name: Determine app DB versions
     outputs:
@@ -199,7 +199,7 @@ jobs:
     name: "${{ matrix.version.name }} ${{ matrix.job.name }}"
     # Shared by every app DB job below via `*app-db-test-steps`.
     steps: &app-db-test-steps
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
       - name: Test ${{ matrix.version.name }}
         id: test-driver
         uses: ./.github/actions/test-driver
@@ -212,7 +212,7 @@ jobs:
   be-tests-mysql:
     needs: app-db-matrix
     runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    timeout-minutes: 40
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

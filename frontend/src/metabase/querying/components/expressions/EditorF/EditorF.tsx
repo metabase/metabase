@@ -732,7 +732,7 @@ export function EditorF(props: EditorFProps) {
               indentWithTab={false}
               // Tab with nothing to pick or fill in moves on to the toolbar, instead
               // of typing spaces.
-              tabIndents={false}
+              tabMovesFocus
               // Also the brackets around column names.
               matchBrackets="()[]"
               // In AI mode the prompt has the focus.

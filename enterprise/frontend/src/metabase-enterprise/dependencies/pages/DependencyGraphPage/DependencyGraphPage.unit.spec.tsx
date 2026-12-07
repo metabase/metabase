@@ -1,14 +1,19 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupDatabasesEndpoints,
   setupDependencyGraphEndpoint,
   setupListDataAppsEndpoint,
+  setupListSourceReplacementRunsEndpoint,
   setupRecentViewsAndSelectionsEndpoints,
+  setupTableEndpoints,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import {
   act,
   fireEvent,
@@ -19,6 +24,7 @@ import {
   within,
 } from "__support__/ui";
 import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
+import type { State } from "metabase/redux/store";
 import { Route } from "metabase/router";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type {
@@ -50,8 +56,10 @@ import {
   createMockTable,
   createMockTableDependencyNode,
   createMockTableDependencyNodeData,
+  createMockTokenFeatures,
   createMockTransformDependencyNode,
   createMockTransformDependencyNodeData,
+  createMockUser,
 } from "metabase-types/api/mocks";
 
 import { DependencyGraphPage } from "./DependencyGraphPage";
@@ -571,7 +579,12 @@ function setupSearchAndRecentsEndpoints() {
   });
 }
 
-function setup({ entry }: { entry?: DependencyNode } = {}) {
+type SetupOpts = {
+  entry?: DependencyNode;
+  storeInitialState?: Partial<State>;
+};
+
+function setup({ entry, storeInitialState }: SetupOpts = {}) {
   setupGraphEndpoints();
   setupSearchAndRecentsEndpoints();
 
@@ -579,7 +592,7 @@ function setup({ entry }: { entry?: DependencyNode } = {}) {
     entry != null ? `${BASE_URL}?id=${entry.id}&type=${entry.type}` : BASE_URL;
   const { router } = renderWithProviders(
     <Route path={BASE_URL} element={<DependencyGraphPage />} />,
-    { withRouter: true, initialRoute },
+    { withRouter: true, initialRoute, storeInitialState },
   );
 
   if (router == null) {
@@ -1304,6 +1317,44 @@ describe("DependencyGraphPage", () => {
       ).toBeInTheDocument();
       expect(within(infoPanel).getByText("Parameters")).toBeInTheDocument();
       expect(within(infoPanel).getByText("Team ID")).toBeInTheDocument();
+    });
+  });
+
+  // Initializes the enterprise plugins. The other tests in this file pass with
+  // or without them, so the order of the tests does not matter.
+  describe("source replacement", () => {
+    it("opens the replacement modal with the selected node as the source", async () => {
+      mockGetBoundingClientRect();
+      setupListSourceReplacementRunsEndpoint([]);
+      setupTableEndpoints(SCOREBOARD_TABLE);
+      const storeInitialState = createMockState({
+        currentUser: createMockUser({ is_superuser: true }),
+        settings: mockSettings({
+          "token-features": createMockTokenFeatures({ dependencies: true }),
+        }),
+      });
+      setupEnterprisePlugins();
+      setup({ entry: TABLE, storeInitialState });
+
+      const tableNode = await findGraphNode("Scoreboard Actions");
+      // xyflow's drag handler on nodes needs a pointer event `view`, which
+      // user-event does not provide in jsdom
+      fireEvent.click(within(tableNode).getByText("Scoreboard Actions"));
+      const infoPanel = await screen.findByTestId("graph-info-panel");
+      const replaceButton = await within(infoPanel).findByRole("button", {
+        name: "Replace data source",
+      });
+      // disabled until the list of active replacement runs loads
+      await waitFor(() => expect(replaceButton).toBeEnabled());
+      await userEvent.click(replaceButton);
+
+      const modal = await screen.findByRole("dialog");
+      expect(
+        within(modal).getByText("Find and replace a data source"),
+      ).toBeInTheDocument();
+      expect(
+        await within(modal).findByText("Scoreboard Actions"),
+      ).toBeInTheDocument();
     });
   });
 });

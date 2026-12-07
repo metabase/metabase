@@ -1,9 +1,11 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
+  setupCollectionItemsEndpoint,
   setupDashboardQuestionCandidatesEndpoint,
+  setupStaleItemsEndpointWithError,
+  setupStaleItemsStoreEndpoints,
   setupUpdateSettingEndpoint,
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
@@ -21,12 +23,10 @@ import { CollectionMenu } from "metabase/collections/components/CollectionMenu";
 import { dayjs } from "metabase/dayjs";
 import { PLUGIN_COLLECTIONS } from "metabase/plugins";
 import { Outlet, Route } from "metabase/router";
-import type { Collection, CollectionId } from "metabase-types/api";
+import type { Collection } from "metabase-types/api";
 import {
-  createMockCard,
   createMockCollection,
   createMockCollectionItem,
-  createMockDashboard,
   createMockTokenFeatures,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -74,8 +74,6 @@ const VERY_STALE_DATE = "2000-01-01";
 const STALE_DATE = TODAY.subtract(7, "months").format("YYYY-MM-DD");
 const NOT_STALE_DATE = TODAY.format("YYYY-MM-DD");
 
-type FakeItem = StaleCollectionItem & { parentId: CollectionId };
-
 const fakeItem = ({
   id,
   model,
@@ -88,7 +86,7 @@ const fakeItem = ({
   name: string;
   lastUsedAt: string;
   collection: Collection;
-}): FakeItem => ({
+}): StaleCollectionItem => ({
   ...createMockCollectionItem({
     id,
     model,
@@ -97,17 +95,20 @@ const fakeItem = ({
     collection: createMockCollection({
       id: collection.id,
       name: collection.name,
+      location: collection.location,
     }),
     collection_id: typeof collection.id === "number" ? collection.id : null,
   }),
   last_used_at: lastUsedAt,
-  parentId: collection.id,
 });
+
+const isInCollection = (item: StaleCollectionItem, collection: Collection) =>
+  (item.collection_id ?? "root") === collection.id;
 
 // Same seed as the e2e test this replaces: 12 models (4 very stale, 4 stale, 4
 // recently used) and 9 dashboards (3/3/3) in the collection, and 5 very stale
 // dashboards in a child collection.
-const createMainSeed = (): FakeItem[] => {
+const createMainSeed = (): StaleCollectionItem[] => {
   const questions = [12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1].map((n, index) =>
     fakeItem({
       id: 100 + n,
@@ -143,102 +144,9 @@ const createMainSeed = (): FakeItem[] => {
 const TOTAL_STALE_ITEM_COUNT = 14;
 const RECURSIVE_STALE_ITEM_COUNT = 19;
 
-const compareItems = (
-  a: FakeItem,
-  b: FakeItem,
-  column: string,
-  direction: string,
-) => {
-  const order =
-    column === "last_used_at"
-      ? a.last_used_at.localeCompare(b.last_used_at)
-      : a.name.localeCompare(b.name);
-  return direction === "desc" ? -order : order;
-};
-
-/**
- * A fake `/api/ee/stale/:id` backend. It filters, sorts and paginates the
- * items like the real endpoint, so a request with a wrong id, date, recursive
- * flag, sort or page returns different rows. Archive requests change the
- * stored items inside their own handlers.
- */
-const setupFakeStaleBackend = (items: FakeItem[]) => {
-  fetchMock.get(
-    "express:/api/ee/stale/:id",
-    ({ url, expressParams }) => {
-      const params = new URL(url).searchParams;
-      const collectionId =
-        expressParams?.id === "root" ? "root" : Number(expressParams?.id);
-      const beforeDate = params.get("before_date") ?? "";
-      const isRecursive = params.get("is_recursive") === "true";
-      const limit = Number(params.get("limit") ?? 50);
-      const offset = Number(params.get("offset") ?? 0);
-      const sortColumn = params.get("sort_column") ?? "name";
-      const sortDirection = params.get("sort_direction") ?? "asc";
-
-      const matching = items
-        .filter((item) => !item.archived)
-        .filter(
-          (item) =>
-            item.parentId === collectionId ||
-            (isRecursive &&
-              collectionId === PARENT_COLLECTION.id &&
-              item.parentId === CHILD_COLLECTION.id),
-        )
-        .filter((item) => item.last_used_at < beforeDate)
-        .sort((a, b) => compareItems(a, b, sortColumn, sortDirection));
-
-      return {
-        data: matching
-          .slice(offset, offset + limit)
-          .map(({ parentId: _parentId, ...item }) => item),
-        total: matching.length,
-        limit,
-        offset,
-      };
-    },
-    { name: "stale-items" },
-  );
-
-  const archiveHandler =
-    (models: string[]) =>
-    ({
-      expressParams,
-      options,
-    }: {
-      expressParams?: Record<string, string>;
-      options: RequestInit;
-    }) => {
-      const id = Number(expressParams?.id);
-      const item = items.find(
-        (item) => item.id === id && models.includes(item.model),
-      );
-      if (!item) {
-        return 404;
-      }
-      const body: unknown = JSON.parse(String(options.body));
-      const archived =
-        typeof body === "object" &&
-        body !== null &&
-        "archived" in body &&
-        body.archived === true;
-      item.archived = archived;
-      return models.includes("dashboard")
-        ? createMockDashboard({ id, archived })
-        : createMockCard({ id, archived });
-    };
-
-  fetchMock.put("express:/api/card/:id", archiveHandler(["card", "dataset"]), {
-    name: "archive-card",
-  });
-  fetchMock.put("express:/api/dashboard/:id", archiveHandler(["dashboard"]), {
-    name: "archive-dashboard",
-  });
-};
-
 interface SetupOpts {
   collection?: Collection;
-  items?: FakeItem[];
+  items?: StaleCollectionItem[];
 }
 
 const setup = ({
@@ -247,11 +155,9 @@ const setup = ({
 }: SetupOpts = {}) => {
   const trackSchemaEvent = jest.spyOn(Analytics, "trackSchemaEvent");
 
-  fetchMock.get(`path:/api/collection/${collection.id}/items`, {
-    data: [],
-    total: items.filter((item) => item.parentId === collection.id).length,
-    limit: 0,
-    offset: 0,
+  setupCollectionItemsEndpoint({
+    collection,
+    collectionItems: items.filter((item) => isInCollection(item, collection)),
   });
   setupDashboardQuestionCandidatesEndpoint([]);
   setupUserKeyValueEndpoints({
@@ -265,7 +171,7 @@ const setup = ({
     value: false,
   });
   setupUpdateSettingEndpoint();
-  setupFakeStaleBackend(items);
+  const { getItems, getLastRequestUrl } = setupStaleItemsStoreEndpoints(items);
 
   const state = createMockState({
     settings: mockSettings({
@@ -306,7 +212,8 @@ const setup = ({
   return {
     trackSchemaEvent,
     getPathname: () => router?.location.pathname,
-    items,
+    getItems,
+    getLastRequestUrl,
   };
 };
 
@@ -354,39 +261,32 @@ const moveToTrash = async () => {
   );
 };
 
-const lastStaleRequestParams = () => {
-  const url = fetchMock.callHistory.lastCall("stale-items")?.url;
-  return new URL(url ?? "http://localhost").searchParams;
-};
-
 describe("CleanupCollectionModal", () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });
 
   it("opens from the collection menu and lists the stale items of the collection", async () => {
-    const { getPathname } = setup();
+    const { getPathname, getLastRequestUrl } = setup();
 
     await openCleanUpModal();
     expect(getPathname()).toBe("/collection/10-clean-up-test/cleanup");
     await assertStaleItemCount(TOTAL_STALE_ITEM_COUNT);
 
-    const params = lastStaleRequestParams();
-    expect(fetchMock.callHistory.lastCall("stale-items")?.url).toContain(
-      "/api/ee/stale/10?",
-    );
-    expect(params.get("before_date")).toBe(
+    const params = getLastRequestUrl()?.searchParams;
+    expect(getLastRequestUrl()?.pathname).toBe("/api/ee/stale/10");
+    expect(params?.get("before_date")).toBe(
       TODAY.subtract(3, "months").format("YYYY-MM-DD"),
     );
-    expect(params.get("is_recursive")).toBe("false");
-    expect(params.get("limit")).toBe("10");
-    expect(params.get("offset")).toBe("0");
-    expect(params.get("sort_column")).toBe("name");
-    expect(params.get("sort_direction")).toBe("asc");
+    expect(params?.get("is_recursive")).toBe("false");
+    expect(params?.get("limit")).toBe("10");
+    expect(params?.get("offset")).toBe("0");
+    expect(params?.get("sort_column")).toBe("name");
+    expect(params?.get("sort_direction")).toBe("asc");
   });
 
   it("filters, paginates and sorts the stale items", async () => {
-    setup();
+    const { getLastRequestUrl } = setup();
     await openCleanUpModal();
     await assertStaleItemCount(TOTAL_STALE_ITEM_COUNT);
 
@@ -403,15 +303,15 @@ describe("CleanupCollectionModal", () => {
     expect(
       within(getModal()).getAllByTestId("clean-up-table-check"),
     ).toHaveLength(7);
-    expect(lastStaleRequestParams().get("before_date")).toBe(
+    expect(getLastRequestUrl()?.searchParams.get("before_date")).toBe(
       TODAY.subtract(1, "year").format("YYYY-MM-DD"),
     );
 
     await setDateFilter("6 months");
     await toggleRecursiveFilter();
     await assertStaleItemCount(RECURSIVE_STALE_ITEM_COUNT);
-    expect(lastStaleRequestParams().get("is_recursive")).toBe("true");
-    expect(lastStaleRequestParams().get("before_date")).toBe(
+    expect(getLastRequestUrl()?.searchParams.get("is_recursive")).toBe("true");
+    expect(getLastRequestUrl()?.searchParams.get("before_date")).toBe(
       TODAY.subtract(6, "months").format("YYYY-MM-DD"),
     );
 
@@ -427,7 +327,7 @@ describe("CleanupCollectionModal", () => {
     expect(
       await within(getModal()).findByText("Bulk question 9"),
     ).toBeInTheDocument();
-    expect(lastStaleRequestParams().get("offset")).toBe("10");
+    expect(getLastRequestUrl()?.searchParams.get("offset")).toBe("10");
     await userEvent.click(
       within(getPagination()).getByTestId("previous-page-btn"),
     );
@@ -464,15 +364,17 @@ describe("CleanupCollectionModal", () => {
     await userEvent.click(table.getByText(/Name/));
     expect(await table.findByText("Bulk question 9")).toBeInTheDocument();
     expect(table.queryByText("Bulk dashboard 1")).not.toBeInTheDocument();
-    expect(lastStaleRequestParams().get("sort_direction")).toBe("desc");
+    expect(getLastRequestUrl()?.searchParams.get("sort_direction")).toBe(
+      "desc",
+    );
     await userEvent.click(table.getByText(/Name/));
     expect(await table.findByText("Bulk dashboard 1")).toBeInTheDocument();
     expect(table.queryByText("Bulk question 9")).not.toBeInTheDocument();
-    expect(lastStaleRequestParams().get("sort_direction")).toBe("asc");
+    expect(getLastRequestUrl()?.searchParams.get("sort_direction")).toBe("asc");
   });
 
   it("moves the selected stale items to the trash, undoes it and closes", async () => {
-    const { trackSchemaEvent, getPathname, items } = setup();
+    const { trackSchemaEvent, getPathname, getItems } = setup();
     await openCleanUpModal();
     await assertStaleItemCount(TOTAL_STALE_ITEM_COUNT);
 
@@ -501,7 +403,7 @@ describe("CleanupCollectionModal", () => {
       "Bulk question 5",
     ];
     expect(
-      items
+      getItems()
         .filter((item) => item.archived)
         .map((item) => item.name)
         .sort(),
@@ -535,7 +437,7 @@ describe("CleanupCollectionModal", () => {
       within(screen.getByTestId("toast-undo")).getByText("Undo"),
     );
     await assertStaleItemCount(TOTAL_STALE_ITEM_COUNT);
-    expect(items.filter((item) => item.archived)).toHaveLength(0);
+    expect(getItems().filter((item) => item.archived)).toHaveLength(0);
 
     await selectAllItemsOnPage();
     await moveToTrash();
@@ -556,8 +458,8 @@ describe("CleanupCollectionModal", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      items
-        .filter((item) => item.parentId === PARENT_COLLECTION.id)
+      getItems()
+        .filter((item) => isInCollection(item, PARENT_COLLECTION))
         .filter((item) => !item.archived)
         .map((item) => item.last_used_at),
     ).toEqual(Array(7).fill(NOT_STALE_DATE));
@@ -574,29 +476,28 @@ describe("CleanupCollectionModal", () => {
   });
 
   it("reports stale items archived in the root collection with a null collection id and closes", async () => {
-    const { trackSchemaEvent, getPathname, items } = setup({
-      collection: ROOT_COLLECTION,
-      items: [
-        fakeItem({
-          id: 1,
-          model: "card",
-          name: "Orders",
-          lastUsedAt: STALE_DATE,
-          collection: ROOT_COLLECTION,
-        }),
-        fakeItem({
-          id: 2,
-          model: "card",
-          name: "Orders, Count",
-          lastUsedAt: NOT_STALE_DATE,
-          collection: ROOT_COLLECTION,
-        }),
-      ],
-    });
+    const { trackSchemaEvent, getPathname, getItems, getLastRequestUrl } =
+      setup({
+        collection: ROOT_COLLECTION,
+        items: [
+          fakeItem({
+            id: 1,
+            model: "card",
+            name: "Orders",
+            lastUsedAt: STALE_DATE,
+            collection: ROOT_COLLECTION,
+          }),
+          fakeItem({
+            id: 2,
+            model: "card",
+            name: "Orders, Count",
+            lastUsedAt: NOT_STALE_DATE,
+            collection: ROOT_COLLECTION,
+          }),
+        ],
+      });
     await openCleanUpModal();
-    expect(fetchMock.callHistory.lastCall("stale-items")?.url).toContain(
-      "/api/ee/stale/root?",
-    );
+    expect(getLastRequestUrl()?.pathname).toBe("/api/ee/stale/root");
 
     expect(await within(getModal()).findByText("Orders")).toBeInTheDocument();
     expect(
@@ -613,8 +514,8 @@ describe("CleanupCollectionModal", () => {
         cutoff_date: expect.any(String),
       }),
     );
-    expect(items.find((item) => item.id === 1)?.archived).toBe(true);
-    expect(items.find((item) => item.id === 2)?.archived).toBe(false);
+    expect(getItems().find((item) => item.id === 1)?.archived).toBe(true);
+    expect(getItems().find((item) => item.id === 2)?.archived).toBe(false);
 
     expect(getPathname()).toBe("/collection/root/cleanup");
     await userEvent.click(
@@ -655,7 +556,7 @@ describe("CleanupCollectionModal", () => {
     await openCleanUpModal();
     await assertStaleItemCount(TOTAL_STALE_ITEM_COUNT);
 
-    fetchMock.modifyRoute("stale-items", { response: 500 });
+    setupStaleItemsEndpointWithError();
     await setDateFilter("1 year");
 
     expect(

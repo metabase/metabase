@@ -4,7 +4,6 @@ import { getColumnIcon } from "metabase/common/utils/columns";
 import * as Lib from "metabase-lib";
 
 import { formatIdentifier } from "../identifier";
-import { tokenAtPos } from "../position";
 import { getTemplateFieldKind } from "../templates";
 
 import {
@@ -15,7 +14,7 @@ import {
 } from "./argument-type";
 import { isOnPlaceholder } from "./placeholders";
 import type { CompletionResult, ExpressionSuggestion } from "./types";
-import { fuzzyMatcher } from "./util";
+import { fuzzyMatcher, referenceTokenMatcher } from "./util";
 
 export type Options = {
   query: Lib.Query;
@@ -42,6 +41,8 @@ export function suggestFields({
   if (!columns || columns.length === 0) {
     return null;
   }
+
+  const matchToken = referenceTokenMatcher(columns);
 
   return function (context: CompletionContext): CompletionResult | null {
     const source = context.state.doc.toString();
@@ -81,7 +82,7 @@ export function suggestFields({
       };
     }
 
-    const token = tokenAtPos(source, context.pos);
+    const token = matchToken(source, context.pos);
 
     if (!token) {
       return null;

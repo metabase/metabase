@@ -35,6 +35,7 @@
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.queries.models.card :as card]
    [metabase.query-processor :as qp]
+   [metabase.search.core :as search.core]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
    [metabase.session.models.session :as session.models]
@@ -238,6 +239,24 @@
                    :total_count 1}
                   (mt/user-http-request :rasta :post 200 "agent/v1/search"
                                         {:term_queries ["AgentSearchTestTable"]}))))))))
+
+(deftest search-keeps-vector-cutoff-test
+  (testing "the deprecated Agent API keeps the cutoff when Metabot uses floor"
+    (let [contexts (atom [])]
+      (mt/with-temporary-setting-values [metabot-search-vector-selection :floor]
+        (mt/with-dynamic-fn-redefs [search.core/ranked-results (fn [context]
+                                                                 (swap! contexts conj context)
+                                                                 [])]
+          (is (= {:data [], :total_count 0}
+                 (mt/user-http-request :rasta :post 200 "agent/v1/search"
+                                       {:semantic_queries ["quixotic"]})))
+          (is (= [nil] (mapv :vector-selection @contexts))))))))
+
+(deftest search-query-cap-test
+  (testing "a list of more queries than the cap is refused before any search runs"
+    (is (=? {:errors {:term_queries some?}}
+            (mt/user-http-request :rasta :post 400 "agent/v1/search"
+                                  {:term_queries (mapv #(str "query " %) (range 11))})))))
 
 (deftest search-content-types-test
   (testing "search surfaces saved questions, dashboards, and collections (not just tables/metrics/models)"
@@ -965,6 +984,20 @@
                 create-resp))
         (t2/delete! :model/Card :id (:id create-resp))))))
 
+(deftest question-goal-reference-test
+  (testing "A goal reading a missing card is refused when a question is created or updated with it"
+    (mt/with-model-cleanup [:model/Card]
+      (let [query (:query (mt/user-http-request :rasta :post 200 "agent/v2/construct-query"
+                                                {:query (orders-query :limit 10)}))
+            viz   {:gauge.segments [{:min {:type "card" :id Integer/MAX_VALUE :column "count"} :max 100 :color "red"}]}]
+        (mt/user-http-request :rasta :post 404 "agent/v1/question"
+                              {:name "Agent goal question" :query query :display "gauge" :visualization_settings viz})
+        (is (not (t2/exists? :model/Card :name "Agent goal question")))
+        (let [{card-id :id} (mt/user-http-request :rasta :post 200 "agent/v1/question"
+                                                  {:name "Agent question without a goal" :query query})]
+          (mt/user-http-request :rasta :put 404 (str "agent/v1/question/" card-id) {:visualization_settings viz})
+          (is (= {} (t2/select-one-fn :visualization_settings :model/Card :id card-id))))))))
+
 (deftest create-question-without-run-permissions-test
   (testing "Returns 403 when caller cannot run the proposed query"
     ;; Mirrors retro's data-perms-bypass repro: collection write does not imply the right
@@ -1074,6 +1107,24 @@
                                                       :dataset_query (orders-limit-query 5)}]
         (mt/user-http-request :rasta :post 403
                               (format "agent/v1/question/%d/query" card-id))))))
+
+(deftest execute-question-runs-no-goal-queries-test
+  (testing "Running a saved question whose chart reads a dynamic goal runs only the question's own query"
+    (mt/with-temp [:model/Card {goal-id :id} {:dataset_query (orders-count-query)}
+                   :model/Card {card-id :id} {:dataset_query          (orders-count-query)
+                                              :display                :progress
+                                              :visualization_settings {:progress.goal {:id     goal-id
+                                                                                       :type   "card"
+                                                                                       :column "count"}}}]
+      (let [runs          (atom 0)
+            process-query (mt/original-fn #'qp/process-query)]
+        (mt/with-dynamic-fn-redefs [qp/process-query (fn [& args]
+                                                       (swap! runs inc)
+                                                       (apply process-query args))]
+          (let [resp (mt/user-http-request :crowberto :post 202 (format "agent/v1/question/%d/query" card-id))]
+            (is (=? {:status "completed" :row_count 1} resp))
+            (is (not (contains? (:data resp) :referenced_entities)))
+            (is (= 1 @runs))))))))
 
 (deftest execute-question-rejects-parameterized-test
   (testing "Refuses a card with a native template-tag variable (400)"
@@ -1773,6 +1824,38 @@
                                 {:dashcards [{:action "add" :card_id card-id}]})
           (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))))
 
+(deftest update-dashboard-dashcards-add-restricted-goal-card-test
+  (testing "Adding a card to a shared dashboard needs read access to the sources of its goals"
+    (mt/with-temporary-setting-values [enable-public-sharing true]
+      (mt/with-temp [:model/Collection restricted {}
+                     :model/Card {goal-id :id} {:collection_id (:id restricted)
+                                                :dataset_query (orders-count-query)}
+                     :model/Card {card-id :id} {:name          "Orders gauge"
+                                                :dataset_query (orders-count-query)
+                                                :display       :gauge
+                                                :visualization_settings
+                                                {:gauge.segments [{:min   {:type "card" :id goal-id :column "count"}
+                                                                   :max   100
+                                                                   :color "red"}]}}]
+        (perms/revoke-collection-permissions! (perms-group/all-users) restricted)
+        (doseq [[sharing dashboard-props] [["public"   {:public_uuid (str (random-uuid))}]
+                                           ["embedded" {:enable_embedding true}]]]
+          (testing sharing
+            (mt/with-temp [:model/Dashboard {dash-id :id} dashboard-props]
+              (is (re-find #"You don't have permissions to do that\."
+                           (mt/user-http-request :rasta :put 403 (str "agent/v1/dashboard/" dash-id)
+                                                 {:dashcards [{:action "add" :card_id card-id}]})))
+              (is (empty? (t2/select :model/DashboardCard :dashboard_id dash-id)))
+              (testing "a user who can read the goal source can add it"
+                (mt/user-http-request :crowberto :put 200 (str "agent/v1/dashboard/" dash-id)
+                                      {:dashcards [{:action "add" :card_id card-id}]})
+                (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))
+          (testing "private: the same user can add it"
+            (mt/with-temp [:model/Dashboard {dash-id :id} {}]
+              (mt/user-http-request :rasta :put 200 (str "agent/v1/dashboard/" dash-id)
+                                    {:dashcards [{:action "add" :card_id card-id}]})
+              (is (= [card-id] (map :card_id (t2/select :model/DashboardCard :dashboard_id dash-id)))))))))))
+
 (deftest update-dashboard-dashcards-statements-do-not-grow-with-mutations-test
   (testing "adds to a shared dashboard and removals cost the same number of statements for any number of mutations"
     (mt/with-temporary-setting-values [enable-public-sharing true]
@@ -2402,7 +2485,7 @@
                          :user_id   (mt/user->id :crowberto)
                          :client_id client-id
                          :scope     (vec (mcp/v2-scopes))
-                         :expiry    (+ (System/currentTimeMillis) 3600000)})
+                         :expiry    (u/wallclock-ms-in 3600000)})
             (is (= 403 (:status (client/client-full-response
                                  :post "agent/v1/read-resource"
                                  {:request-options {:headers {"authorization" (str "Bearer " token)}}}
@@ -2423,7 +2506,7 @@
                                       :user_id   (mt/user->id :crowberto)
                                       :client_id client-id
                                       :scope     (vec (mcp/v2-scopes))
-                                      :expiry    (+ (System/currentTimeMillis) 3600000)})
+                                      :expiry    (u/wallclock-ms-in 3600000)})
                 response (client/client-full-response
                           :get (str "user/" (mt/user->id :crowberto))
                           {:request-options {:headers {"authorization" (str "Bearer " token)}}})]

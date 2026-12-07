@@ -23,7 +23,9 @@
    :model/FieldUserSettings
    :model/Dimension
    :model/Segment
-   :model/SegmentTest])
+   :model/SegmentTest
+   ;; a dynamic goal in viz settings can name a Measure
+   :model/Measure])
 
 (def content
   "Content model types"
@@ -45,7 +47,8 @@
   "The list of all models exported by serialization by default. Used for production code and by tests."
   (concat data-model
           content
-          [:model/CardTest
+          [:model/ActionTest
+           :model/CardTest
            :model/CustomVizPlugin
            :model/DataApp
            :model/EmbeddingTheme
@@ -54,6 +57,7 @@
            :model/OsiAiContext
            :model/PythonLibrary
            :model/Setting
+           :model/TestFixture
            :model/TestSuite
            :model/Transform
            :model/TransformJob
@@ -90,6 +94,8 @@
    :model/BookmarkOrdering
    :model/CacheConfig
    :model/CardBookmark
+   :model/CardFavorite
+   :model/CardLabel
    :model/ChangeLog
    :model/ChannelTemplate
    :model/CloudMigration
@@ -101,6 +107,7 @@
    :model/ContentDiagnosticsFinding
    :model/ContentTranslation
    :model/DashboardBookmark
+   :model/DashboardFavorite
    :model/DataComplexityScore
    :model/DataPermissions
    :model/DatabaseRouter
@@ -128,9 +135,12 @@
    :model/MetabotFeedback
    :model/MetabotGroupLimit
    :model/MetabotInstanceLimit
+   :model/MetabotLlmCall
    :model/MetabotMessage
    :model/MetabotPermissions
+   :model/MetabotPromptSnapshot
    :model/MetabotSourceFeedback
+   :model/MetabotToolCall
    :model/MetabotUsedTable
    :model/ModelIndex
    :model/ModelIndexValue
@@ -145,6 +155,7 @@
    :model/OAuthClient
    :model/OAuthClientEvent
    :model/OAuthRefreshToken
+   :model/PermissionPreviewSession
    :model/Permissions
    :model/PermissionsGroup
    :model/PermissionsGroupMembership
@@ -162,8 +173,11 @@
    :model/QueryField
    :model/QueryTable
    :model/RecentViews
+   :model/RemoteSyncObject
    :model/ReplacementRun
    :model/RemoteSyncTask
+   :model/RemoteSyncWorktree
+   :model/RemoteSyncWorktreeUser
    :model/ResultMetadataStatus
    :model/Revision
    :model/Sandbox

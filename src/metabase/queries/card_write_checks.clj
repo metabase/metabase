@@ -96,7 +96,16 @@
   (check-allowed-to-run-query! (:dataset_query card))
   ;; if a `dashboard-id` is specified, check permissions on the *dashboard's* collection ID.
   (api/create-check :model/Card (assoc card :collection_id (actual-collection-id card)))
+  (queries.card/check-new-card-goal-references card)
   (check-no-save-cycle (:dataset_query card)))
+
+(defn- check-updated-card-can-be-saved
+  "Throws a 400 when `card-updates` change the query or the type of `card-before-update` into a Card that cannot be saved."
+  [card-before-update card-updates]
+  (let [card-type (or (:type card-updates) (:type card-before-update))]
+    (when (and (= card-type :metric)
+               (or (:dataset_query card-updates) (:type card-updates)))
+      (check-card-can-be-saved! (or (:dataset_query card-updates) (:dataset_query card-before-update)) card-type))))
 
 (mu/defn check-allowed-to-update-card!
   "Throws unless the current user may apply `card-updates` to `card-before-update`."
@@ -104,7 +113,9 @@
    card-updates       :- ::queries.schema/card]
   (check-embedding-enabled-to-change-embedding card-before-update card-updates)
   (api/update-check card-before-update card-updates)
-  (doseq [f [check-update-result-metadata-data-perms
+  (queries.card/check-updated-goal-references [[card-before-update card-updates]])
+  (doseq [f [check-updated-card-can-be-saved
+             check-update-result-metadata-data-perms
              check-allowed-to-modify-query]]
     (f card-before-update card-updates)))
 
@@ -118,4 +129,5 @@
                            {:user-id api/*current-user-id*
                             :object  (first (or (queries.card/first-update-refused card-changes)
                                                 (first card-changes)))})
-    (api/check-403 false)))
+    (api/check-403 false))
+  (queries.card/check-updated-goal-references card-changes))

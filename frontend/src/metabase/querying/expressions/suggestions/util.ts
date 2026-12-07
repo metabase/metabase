@@ -2,7 +2,17 @@ import { snippetCompletion } from "@codemirror/autocomplete";
 
 import type * as Lib from "metabase-lib";
 
-import { CALL, FIELD, IDENTIFIER, type Token } from "../pratt";
+import { getDisplayNameWithSeparator } from "../identifier";
+import { tokenAtPos } from "../position";
+import {
+  CALL,
+  FIELD,
+  IDENTIFIER,
+  LOGICAL_AND,
+  LOGICAL_NOT,
+  LOGICAL_OR,
+  type Token,
+} from "../pratt";
 
 import { FUNCTION_ALIASES } from "./aliases";
 import { withPlaceholders } from "./placeholders";
@@ -52,6 +62,19 @@ export function expressionClauseSnippet(clause: Lib.MBQLClauseFunctionConfig) {
   return args.length > 0 ? `${call}\${}` : call;
 }
 
+export function referenceTokenMatcher(options: { displayLabel: string }[]) {
+  const names = options.map(({ displayLabel }) =>
+    getDisplayNameWithSeparator(displayLabel, " ").toLowerCase(),
+  );
+  function matchesName(text: string) {
+    const prefix = getDisplayNameWithSeparator(text, " ").toLowerCase();
+    return names.some(
+      (name) => name.startsWith(prefix) || name.includes(` ${prefix}`),
+    );
+  }
+  return (source: string, pos: number) => tokenAtPos(source, pos, matchesName);
+}
+
 export function fuzzyMatcher(options: ExpressionSuggestion[]) {
   return function (word: string) {
     return matchOptions(options, word);
@@ -60,6 +83,12 @@ export function fuzzyMatcher(options: ExpressionSuggestion[]) {
 
 export function isIdentifier(token: Token | null) {
   return token != null && (token.type === IDENTIFIER || token.type === CALL);
+}
+
+const PREFIX_OPERATORS = new Set([LOGICAL_OR, LOGICAL_AND, LOGICAL_NOT]);
+
+export function isPotentialFunctionPrefix(token: Token) {
+  return isIdentifier(token) || PREFIX_OPERATORS.has(token.type);
 }
 
 export function isFieldReference(token: Token | null) {

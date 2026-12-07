@@ -16,7 +16,11 @@
   :type       :boolean
   :default    false
   :export?    false
-  :visibility :internal)
+  :visibility :internal
+  ;; Lazy resolve to avoid a load-time cycle: pivot.metrics requires qp.settings.
+  :on-change  (fn [_old new]
+                (when-let [updater (requiring-resolve 'metabase.query-processor.pivot.metrics/update-setting-gauge!)]
+                  (updater (= "true" new)))))
 
 ;;; the default values for the next two settings live in [[metabase.query-processor.middleware.constraints]] instead of
 ;;; as setting `:default`s... there is some sort of reason for this but I don't understand it -- Cam

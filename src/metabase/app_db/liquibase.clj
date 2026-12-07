@@ -8,6 +8,7 @@
    [metabase.app-db.liquibase.h2 :as liquibase.h2]
    [metabase.app-db.liquibase.mysql :as liquibase.mysql]
    [metabase.app-db.liquibase.versions :as versions]
+   [metabase.app-db.worktree :as mdb.worktree]
    [metabase.classloader.core :as classloader]
    [metabase.config.core :as config]
    [metabase.util :as u]
@@ -138,7 +139,8 @@
              (.checkLiquibaseTables liquibase false (.getDatabaseChangeLog liquibase) nil nil)
              (.setShowSummaryOutput liquibase UpdateSummaryOutputEnum/LOG)
              (f liquibase))]
-    (binding [t2.conn/*current-connectable* conn-or-data-source]
+    (binding [t2.conn/*current-connectable* conn-or-data-source
+              mdb.worktree/*scope*            {:type :all}]
       (if (instance? Connection conn-or-data-source)
         (f* (->> conn-or-data-source liquibase-connection database (liquibase conn-or-data-source)))
         ;; closing the `LiquibaseConnection`/`Database` closes the parent JDBC `Connection`, so only use it in combination
@@ -308,7 +310,7 @@
   "A new Liquibase-style deployment id: the last 10 digits of the current epoch millis (the same format
   `liquibase.Scope/generateDeploymentId` uses, fitting the `varchar(10)` DEPLOYMENT_ID column)."
   ^String []
-  (let [s (str (System/currentTimeMillis))]
+  (let [s (str (u/now-epoch-ms))]
     (subs s (max 0 (- (count s) 10)))))
 
 (defn run-in-scope-locked

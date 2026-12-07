@@ -52,10 +52,10 @@ export type ExtensionOptions = {
   /** The brackets whose match is outlined next to the cursor. */
   matchBrackets?: string;
   /**
-   * False: Tab types no spaces when it has nothing else to do, so the browser
+   * True: Tab types no spaces when it has nothing else to do, so the browser
    * moves the focus out of the editor.
    */
-  tabIndents?: boolean;
+  tabMovesFocus?: boolean;
   extensions?: (Extension | null)[];
 };
 
@@ -92,7 +92,7 @@ function useBaseExtensions({
   autoCorrect,
   tabIndex,
   matchBrackets = "()",
-  tabIndents = true,
+  tabMovesFocus = false,
 }: Omit<ExtensionOptions, "extensions">) {
   // Read when a key is pressed: a change of onFormat must not reconfigure the
   // editor, which would end an active snippet.
@@ -109,7 +109,7 @@ function useBaseExtensions({
         brackets: matchBrackets,
       }),
       search(),
-      keyboardShortcuts({ onFormatRef, tabIndents }),
+      keyboardShortcuts({ onFormatRef, tabMovesFocus }),
       formatWithAltShiftF({ onFormatRef }),
       closeSearchPanelAfterLastReplace(),
       EditorView.lineWrapping,
@@ -122,7 +122,14 @@ function useBaseExtensions({
         tabIndex,
       }),
     ],
-    [onFormatRef, tabIndex, autoFocus, autoCorrect, matchBrackets, tabIndents],
+    [
+      onFormatRef,
+      tabIndex,
+      autoFocus,
+      autoCorrect,
+      matchBrackets,
+      tabMovesFocus,
+    ],
   );
 }
 
@@ -209,10 +216,10 @@ type OnFormatRef = { readonly current: (() => void) | undefined };
 
 function keyboardShortcuts({
   onFormatRef,
-  tabIndents,
+  tabMovesFocus,
 }: {
   onFormatRef: OnFormatRef;
-  tabIndents: boolean;
+  tabMovesFocus: boolean;
 }) {
   // Stop Cmd+Enter in CodeMirror from inserting a newline
   // Has to be Prec.highest so that it overwrites after the default Cmd+Enter handler
@@ -230,7 +237,7 @@ function keyboardShortcuts({
         key: "Tab",
         run: acceptCompletion,
       },
-      ...(tabIndents ? [{ key: "Tab", run: insertIndent }] : []),
+      ...(tabMovesFocus ? [] : [{ key: "Tab", run: insertIndent }]),
       {
         key: "Mod-j",
         run: moveCompletionSelection(true),

@@ -28,7 +28,8 @@ export const CodeMirror = forwardRef(function CodeMirrorInner(
     autoCorrect,
     tabIndex,
     matchBrackets,
-    tabIndents,
+    indentWithTab,
+    tabMovesFocus,
     extensions,
     ...rest
   } = props;
@@ -40,7 +41,7 @@ export const CodeMirror = forwardRef(function CodeMirrorInner(
     autoCorrect,
     tabIndex,
     matchBrackets,
-    tabIndents,
+    tabMovesFocus,
   });
 
   const localRef = useRef<ReactCodeMirrorRef>(null);
@@ -54,6 +55,7 @@ export const CodeMirror = forwardRef(function CodeMirrorInner(
       ref={mergedRef}
       {...rest}
       autoFocus={autoFocus}
+      indentWithTab={tabMovesFocus ? false : indentWithTab}
       className={cx(S.editor, className)}
       basicSetup={setup}
       extensions={extendedExtensions}

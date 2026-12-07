@@ -482,6 +482,7 @@ type SendAgentRequestError =
       serverStarted: boolean;
       error: MetabotAgentTurnError;
       display?: MetabotAgentTurnDisplayError;
+      elapsedMs?: number;
     }
   | ({
       type: "abort";
@@ -784,24 +785,23 @@ export const sendAgentRequest = createAsyncThunk<
           onStart: function handleStart() {
             serverStarted = true;
           },
-          onTextPart: function handleTextPart(delta) {
+          onTextPart: function handleTextPart(delta, blockId) {
             dispatch(
               addAgentTextDelta({
                 conversationId,
                 text: delta,
-                nowMs: Date.now(),
+                blockId,
               }),
             );
           },
           onReasoningStart: function handleReasoningStart() {
-            dispatch(reasoningStart({ conversationId, nowMs: Date.now() }));
+            dispatch(reasoningStart({ conversationId }));
           },
           onReasoningDelta: function handleReasoningDelta(event) {
             dispatch(
               reasoningDelta({
                 conversationId,
                 text: event.delta,
-                nowMs: Date.now(),
               }),
             );
           },
@@ -812,7 +812,6 @@ export const sendAgentRequest = createAsyncThunk<
                 toolName: event.toolName,
                 title: event.title,
                 conversationId,
-                nowMs: Date.now(),
               }),
             );
           },
@@ -824,7 +823,6 @@ export const sendAgentRequest = createAsyncThunk<
                 title: event.title,
                 args: JSON.stringify(event.input),
                 conversationId,
-                nowMs: Date.now(),
               }),
             );
           },
@@ -837,7 +835,6 @@ export const sendAgentRequest = createAsyncThunk<
                     ? event.output
                     : JSON.stringify(event.output),
                 conversationId,
-                nowMs: Date.now(),
               }),
             );
           },
@@ -848,7 +845,6 @@ export const sendAgentRequest = createAsyncThunk<
                 result: event.errorText,
                 isError: true,
                 conversationId,
-                nowMs: Date.now(),
               }),
             );
           },
@@ -876,6 +872,7 @@ export const sendAgentRequest = createAsyncThunk<
           serverStarted,
           error: streamedError,
           display: getServerErrorDisplay(streamedError),
+          elapsedMs: response.messageMetadata?.elapsedMs,
         });
       }
 

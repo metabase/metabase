@@ -28,7 +28,7 @@ jobs:
       branch_name: ${{ fromJson(steps.build-sample-apps-data.outputs.result).branch_name }}
       matrix: ${{ toJSON(fromJson(steps.build-sample-apps-data.outputs.result).matrix) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Prepare release scripts
         uses: ./.github/actions/prepare-release-scripts
@@ -111,7 +111,7 @@ jobs:
       actions: read
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - uses: ./.github/actions/maximize-disk-space
 
@@ -223,7 +223,7 @@ jobs:
       actions: read
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Prepare Shoppy E2E environment
         uses: ./.github/actions/prepare-shoppy-e2e
@@ -286,7 +286,7 @@ jobs:
       actions: read
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Prepare Shoppy E2E environment
         uses: ./.github/actions/prepare-shoppy-e2e
@@ -384,7 +384,7 @@ jobs:
       actions: read
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: useblacksmith/checkout@75c49b6ed30ce59336e9252425796cfcfac155f8 # v1.8.3
 
       - name: Retrieve uberjar artifact for ee
         uses: ./.github/actions/fetch-artifact
@@ -449,6 +449,8 @@ jobs:
       # which is what creates the `postgres-writable` snapshot the data-app
       # action tests restore.
       - name: Generate database snapshots
+        env:
+          CYPRESS_BROWSER: ${{ steps.cypress-prep.outputs.chrome-path }}
         run: |
           if [ "${{ matrix.test_suite }}" = "vite-6-data-app-host-app-e2e" ]; then
             node e2e/runner/run_cypress_ci.js snapshot
