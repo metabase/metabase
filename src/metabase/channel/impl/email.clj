@@ -365,27 +365,6 @@
 ;;                                         System Events                                           ;;
 ;; ------------------------------------------------------------------------------------------------;;
 
-(defn- notification-recipients->emails
-  [recipients notification-payload]
-  (into [] cat (for [recipient recipients
-                     :let [details (:details recipient)
-                           emails (case (:type recipient)
-                                    :notification-recipient/user
-                                    (when (not= :api-key (-> recipient :user :type))
-                                      [(-> recipient :user :email)])
-                                    :notification-recipient/group
-                                    (->> recipient :permissions_group :members
-                                         (remove #(= :api-key (:type %)))
-                                         (map :email))
-                                    :notification-recipient/raw-value
-                                    [(:value details)]
-                                    :notification-recipient/template
-                                    [(not-empty (channel.params/substitute-params (:pattern details) notification-payload :ignore-missing? (:is_optional details)))]
-                                    nil)]
-                     :let  [emails (filter some? emails)]
-                     :when (seq emails)]
-                 emails)))
-
 (mu/defmethod channel/render-notification
   [:channel/email :notification/system-event]
   [_channel-type
@@ -404,6 +383,6 @@
                                 [(make-message-attachment (first (:attachment logo)))])
         attachments           logo-attachment]
     [(construct-email (channel.params/substitute-params (-> template :details :subject) updated-payload)
-                      (notification-recipients->emails recipients updated-payload)
+                      (email/notification-recipients->emails recipients updated-payload)
                       (render-message-body template updated-payload attachments)
                       (-> template :details :recipient-type keyword))]))

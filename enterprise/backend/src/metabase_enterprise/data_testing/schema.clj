@@ -59,10 +59,11 @@
    [:cast_type ::lib.schema.common/non-blank-string]])
 
 (mr/def ::result-column
-  "A column reported by a test run, with its database native type."
+  "A column reported by a test run, with its database native type. Either can be empty; SQL Server gives an unaliased
+  expression an empty name."
   [:map {:closed true}
-   [:name          ::lib.schema.common/non-blank-string]
-   [:database_type ::lib.schema.common/non-blank-string]])
+   [:name          :string]
+   [:database_type :string]])
 
 (mr/def ::row
   "A row of inline test data, keyed by column name, with `:string` first so request decoding keeps every cell as sent."
@@ -523,6 +524,7 @@
    [:test_type      ::test-type]
    [:test_id        [:maybe ms/PositiveInt]]
    [:initiated_by   [:maybe ::lib.schema.id/user]]
+   [:database_id    [:maybe ::lib.schema.id/database]]
    [:start_time     ms/TemporalInstant]
    [:end_time       [:maybe ms/TemporalInstant]]
    [:status         ::run-status]
@@ -710,7 +712,7 @@
 (mr/def ::expectation-result
   "What one expectation found. Each type owns the schema of its own result, registered under the key
   named here."
-  [:multi {:dispatch :type}
+  [:multi {:dispatch (comp keyword :type)}
    [:equals :metabase-enterprise.data-testing.expectations.equals/result]
    [:empty  :metabase-enterprise.data-testing.expectations.empty/result]])
 
@@ -721,7 +723,27 @@
   [:map {:closed true}
    [:status       ::status]
    [:expectations [:sequential ::expectation-result]]
-   [:tables       [:map-of :string :string]]])
+   [:tables       (ms/string-keyed-map :string)]])
+
+(mr/def ::run-refusal
+  "A run refused after it started: the message, and the `:error-code` naming the refusal."
+  [:map {:closed true}
+   [:message    :string]
+   [:error-code :string]])
+
+(mr/def ::stored-run-result
+  "The run's result or refusal, with string values limited to 1,000 characters. If the result exceeds the storage
+  limit, its row samples and cell mismatches are dropped. If it still exceeds the limit, no result is stored."
+  [:or ::run-result ::run-refusal])
+
+(mr/def ::data-test-run.detail
+  "One test run with the user who started it. `:can_read_result` indicates whether the caller may read the result.
+  `:result` is nil when access is denied or no stored result is available."
+  [:merge
+   ::data-test-run.response
+   [:map {:closed true}
+    [:result          [:maybe ::stored-run-result]]
+    [:can_read_result :boolean]]])
 
 (mr/def ::test-suite-run.member-status
   "The outcome of one member of a suite run. The suite passes only when every member is `:passed`.

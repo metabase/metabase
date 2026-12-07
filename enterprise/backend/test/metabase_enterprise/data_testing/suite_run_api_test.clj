@@ -187,15 +187,21 @@
             (is (=? {:members [{:status "refused"} {:status "refused" :error {:message string?}}]}
                     (mt/user-http-request :crowberto :post 200 (run-path suite-id)))))
           (mt/with-data-analyst-role! (mt/user->id :lucky)
-            (testing "the history hides the error of a member the reader cannot read"
+            (testing "the history hides every error of a run the reader did not start"
               (let [[readable hidden] (-> (mt/user-http-request :lucky :get 200 (runs-path suite-id)) :data first :members)]
-                (is (contains? readable :error))
+                (is (not (contains? readable :error)))
                 (is (= {:test_type "card" :test_entity_id hidden-eid :position 1 :status "refused"} hidden))))
             (testing "a member the user cannot read is forbidden, shown without its name, and not run"
               (let [runs-before (t2/count :model/DataTestRun :test_type "card" :test_id hidden-id)]
                 (is (= {:test_type "card" :test_entity_id hidden-eid :position 1 :status "forbidden"}
                        (second (:members (mt/user-http-request :lucky :post 200 (run-path suite-id))))))
-                (is (= runs-before (t2/count :model/DataTestRun :test_type "card" :test_id hidden-id)))))))))))
+                (is (= runs-before (t2/count :model/DataTestRun :test_type "card" :test_id hidden-id)))))
+            (testing "the history shows the reader the errors of a run they started"
+              (is (contains? (-> (mt/user-http-request :lucky :get 200 (runs-path suite-id)) :data first :members first)
+                             :error)))
+            (testing "and shows an admin the errors of a run someone else started"
+              (is (contains? (-> (mt/user-http-request :crowberto :get 200 (runs-path suite-id)) :data first :members first)
+                             :error)))))))))
 
 (deftest run-suite-member-without-native-queries-is-forbidden-test
   (mt/test-driver :postgres

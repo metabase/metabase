@@ -15,7 +15,9 @@
    [buddy.core.bytes :as bytes]
    [buddy.core.codecs :as codecs]
    [buddy.core.crypto :as crypto]
+   [buddy.core.hash :as buddy-hash]
    [buddy.core.kdf :as kdf]
+   [buddy.core.mac :as mac]
    [buddy.core.nonce :as nonce]
    [clojure.string :as str]
    [environ.core :as env]
@@ -73,6 +75,17 @@
    (u/emoji (if default-secret-key "🔐" "🔓"))
    "\n"
    "For more information, see https://www.metabase.com/docs/latest/databases/encrypting-details-at-rest"))
+
+(defn maybe-keyed-digest
+  "A hex digest of `s` that can't be checked against guesses without the encryption key: HMAC-SHA256 under a key
+  derived from MB_ENCRYPTION_SECRET_KEY when it is set, else SHA-256."
+  ^String [^String s]
+  (codecs/bytes->hex
+   (if default-secret-key
+     ;; a key of its own, not the one that encrypts
+     (mac/hash s {:key (buddy-hash/sha256 (bytes/concat default-secret-key (codecs/str->bytes "keyed-digest")))
+                  :alg :hmac+sha256})
+     (buddy-hash/sha256 s))))
 
 (defn- opts->secret-key
   "The 64-byte key `opts` name, or the hashed MB_ENCRYPTION_SECRET_KEY when they name none."

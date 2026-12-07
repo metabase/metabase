@@ -45,7 +45,8 @@
 
 (defn- handle-tools-list [id _params session-id]
   (let [options {:supports-mcp-ui?        (mcp.session/supports-mcp-ui? session-id)
-                 :standard-input-schemas? (mcp.session/standard-input-schemas? session-id)}]
+                 :standard-input-schemas? (mcp.session/standard-input-schemas? session-id)
+                 :json-string-objects?    (mcp.session/classic-copilot-studio? session-id)}]
     (transport/jsonrpc-response id {:tools (registry/list-tools options)})))
 
 (defn- step-up-scopes
@@ -83,9 +84,10 @@
                             session-id
                             tool-name
                             arguments
-                            {:client-info      client-info
-                             :supports-mcp-ui? supports-mcp-ui?
-                             :request-context  request-context})]
+                            {:client-info            client-info
+                             :supports-mcp-ui?       supports-mcp-ui?
+                             :classic-copilot-studio? (mcp.session/classic-copilot-studio? session-id)
+                             :request-context        request-context})]
     (if-let [{:keys [code message insufficient-scope]} error]
       (cond-> (transport/jsonrpc-error id code message)
         insufficient-scope (with-step-up-challenge token-scopes insufficient-scope))

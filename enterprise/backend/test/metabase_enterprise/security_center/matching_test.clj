@@ -8,6 +8,7 @@
    [metabase.models.interface :as mi]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [next.jdbc]
    [toucan2.core :as t2])
   (:import
    (org.semver4j Semver)))
@@ -131,12 +132,35 @@
   (testing "query against missing table returns :error"
     (is (= :error (matching/execute-matching-query!
                    {:default {:select [1] :from [:nonexistent_table_xyz] :limit 1}}))))
-  (when-not (= :h2 (mdb/db-type))
-    (testing "write query is rejected by read-only connection"
-      (matching/execute-matching-query!
-       {:default {:delete-from :core_user}})
-      (testing "no rows were actually deleted"
-        (is (pos? (t2/count :model/User)))))))
+  (testing "write query is rejected by read-only connection"
+    (matching/execute-matching-query!
+     {:default {:delete-from :core_user}})
+    (testing "no rows were actually deleted"
+      (is (pos? (t2/count :model/User))))))
+
+(defn- app-db-table-exists? [table-name]
+  (with-open [^java.sql.Connection conn (.getConnection (mdb/data-source))
+              rs   (.getTables (.getMetaData conn) nil nil table-name nil)]
+    (.next rs)))
+
+(deftest execute-matching-query-h2-ddl-test
+  (when (= :h2 (mdb/db-type))
+    (testing "a second statement smuggled in through :raw is refused, and its DDL never runs"
+      (try
+        (is (= :error (matching/execute-matching-query!
+                       {:default {:select [[[:raw "1; CREATE TABLE SEC_1459_RAW (ID INT)"]]]}})))
+        (is (not (app-db-table-exists? "SEC_1459_RAW")))
+        (finally
+          (next.jdbc/execute! (mdb/data-source) ["DROP TABLE IF EXISTS SEC_1459_RAW"]))))
+    (testing "a built-in function that writes a file is refused"
+      (let [file (java.io.File/createTempFile "sec-1459" ".txt")]
+        (.delete file)
+        (try
+          (is (= :error (matching/execute-matching-query!
+                         {:default {:select [[[:file_write [:inline "x"] (str file)]]]}})))
+          (is (not (.exists file)))
+          (finally
+            (.delete file)))))))
 
 (deftest evaluate-advisory!-test
   (with-redefs [config/mb-version-info {:tag "v1.55.0"}]

@@ -8,8 +8,10 @@
    [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.action-test :as data-testing.models.action-test]
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
+   [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
    [metabase-enterprise.data-testing.models.measure-test :as data-testing.models.measure-test]
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
+   [metabase-enterprise.data-testing.models.test-suite-run :as data-testing.models.test-suite-run]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.impersonation.util-test :as impersonation.util-test]
@@ -341,6 +343,43 @@
       (is (nil? (t2/select-one-fn :initiated_by :model/DataTestRun :id run-id)))
       (is (= 1 (data-testing.run-tracking/finish-run! run-id :passed)))
       (is (= :passed (t2/select-one-fn :status :model/DataTestRun :id run-id))))))
+
+(deftest run-write-function-statement-counts-do-not-grow-with-rows-test
+  (let [result  {:message "The query under test failed to run." :error-code "transform-test.query-failed"}
+        counted (fn [model row write!]
+                  (fn [n]
+                    (let [ids (t2/insert-returning-pks! model (repeat n row))]
+                      (try
+                        (events.tu/statement-count! #(write! ids))
+                        (finally
+                          (t2/delete! model :id [:in ids]))))))]
+    (doseq [[description count-for]
+            {"clearing the results of runs"
+             (counted :model/DataTestRun
+                      {:test_type :transform :status :error :result result}
+                      data-testing.models.data-test-run/clear-results-of-runs!)
+
+             "deleting runs"
+             (counted :model/DataTestRun
+                      {:test_type :transform :status :error :result result}
+                      data-testing.models.data-test-run/delete-data-test-runs!)
+
+             "deleting suite runs"
+             (counted :model/TestSuiteRun
+                      {:status :failed}
+                      data-testing.models.test-suite-run/delete-test-suite-runs!)}]
+      (testing description
+        (count-for 1)
+        (is (= (count-for 2) (count-for 6)))))))
+
+(deftest result-too-large-without-rows-test
+  (let [column  {:name (apply str (repeat 1000 "X")) :database_type "VARCHAR"}
+        columns (concat (repeat 1200 column) (lazy-seq (throw (AssertionError. "read past storage limit"))))
+        result  {:status       :failed
+                 :expectations [{:name "none" :type :empty :status :failed :columns columns :sample [] :truncated 0}]
+                 :tables       {}}]
+    (mt/with-temp [:model/DataTestRun {run-id :id} {:status :failed :result result}]
+      (is (nil? (t2/select-one-fn :result :data_test_run :id run-id))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
   (mt/with-temp [:model/Transform {transform-id :id} {}]

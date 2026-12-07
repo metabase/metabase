@@ -1065,6 +1065,7 @@
            metabase.driver.common
            metabase.driver.connection
            metabase.driver.ddl.interface
+           metabase.driver.h2
            metabase.driver.impl
            metabase.driver.init
            metabase.driver.mysql
@@ -2029,6 +2030,7 @@
            settings
            startup
            task
+           task.secure-delegate
            util
            util.classloader}}
 
@@ -3244,6 +3246,7 @@
    :uses #{app-db
            global-system
            remote-sync
+           task.secure-delegate
            tracing
            util
            util.classloader}}
@@ -3741,6 +3744,7 @@
    :model-imports #{:model/Action
                     :model/CacheConfig
                     :model/Card
+                    :model/DatabaseRouter
                     :model/Field
                     :model/Measure
                     :model/Segment
@@ -4374,6 +4378,7 @@
            run-tracking
            segments.schema
            serialization
+           settings
            sql-tools
            sql-tools.parsing
            task
@@ -5248,6 +5253,7 @@
            permissions
            premium-features
            query-processor
+           request
            sample-data
            server
            settings
