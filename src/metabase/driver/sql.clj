@@ -447,7 +447,7 @@
 
 (defn validate-impersonated-query*
   "Validates a native query by parsing it and ensuring that it is a single statement: a select statement, or an
-   insert, update, or delete statement when [[driver/*impersonated-write-query?*]] is bound for a custom action.
+   insert, update, or delete statement when [[driver/*impersonated-write-query?*]] is true for a custom action.
    Registered as the `:sql` method of [[driver/validate-impersonated-query]], so every SQL driver inherits it."
   [_driver query]
   ;; Walk *every* stage, including those nested inside joins — a native query used as a join source is inlined

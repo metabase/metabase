@@ -1868,7 +1868,7 @@
         false
         (throw e)))))
 
-(def ^:dynamic ^{:added "0.58.0"} *impersonated-write-query?*
+(def ^:dynamic ^{:added "0.58.45"} *impersonated-write-query?*
   "Bound to `true` while a custom action runs a write query. Then [[validate-impersonated-query]] allows a single
   insert, update, or delete statement instead of a single select statement."
   false)
