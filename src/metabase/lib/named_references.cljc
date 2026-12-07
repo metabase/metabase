@@ -52,6 +52,7 @@
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.ref :as lib.schema.ref]
    [metabase.lib.walk :as lib.walk]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.match :as match]
@@ -134,10 +135,16 @@
   "A map that is about to be normalized or checked against a schema, so nothing else is known about it yet."
   [:map {:description "a map that is not checked yet"}])
 
+(mr/def ::schema-error
+  "One mistake that a schema found in a query or in metadata: a message, and the path to the mistake, as for `get-in`."
+  [:map
+   [:path    [:sequential [:or :keyword :string :int]]]
+   [:message :string]])
+
 (mr/def ::error-data
   "What the errors that this namespace throws can have in their `ex-data`, next to the `:type`."
   [:map
-   [:errors       {:optional true} [:fn {:error/message "humanized Malli errors"} coll?]]
+   [:errors       {:optional true} [:sequential ::schema-error]]
    [:table        {:optional true} [:ref ::table]]
    [:column       {:optional true} :string]
    [:columns      {:optional true} [:sequential :string]]
@@ -170,15 +177,55 @@
    data    :- ::error-data]
   (ex-info message (assoc data :type ::missing-metadata, :needs needs)))
 
+(mu/defn- schema-errors :- [:sequential ::schema-error]
+  "Humanized Malli errors have the shape of the value that was checked, with a list of messages wherever it has a
+  mistake. Flatten `humanized` into one entry for each message, with the path to the mistake.
+
+  A few Lib schemas have a function for an error message, so that the message is translated when it is shown and not
+  when the schema is defined. Malli leaves such a message a function, and this calls it."
+  ([humanized :- [:fn {:error/message "humanized Malli errors"} coll?]]
+   (schema-errors [] humanized))
+
+  ([path      :- [:sequential [:or :keyword :string :int]]
+    humanized :- [:fn {:error/message "humanized Malli errors"} coll?]]
+   (if (map? humanized)
+     (into []
+           (mapcat (fn [[k v]]
+                     ;; Malli puts the messages about a map that also has mistakes in its values under this key
+                     (schema-errors (cond-> path (not= k :malli/error) (conj k)) v)))
+           humanized)
+     (into []
+           (comp (map-indexed (fn [i x]
+                                (cond
+                                  ;; a message about the value at `path`
+                                  (string? x) [{:path path, :message x}]
+                                  (fn? x)     [{:path path, :message (str (x))}]
+                                  ;; the mistakes in element `i` of the value at `path`
+                                  (coll? x)   (schema-errors (conj path i) x))))
+                 cat)
+           humanized))))
+
+(mu/defn- schema-error-string :- :string
+  "A `::schema-error` as text: `{:path [:stages 0 :filters 1], :message \"oops\"}` is `stages[0].filters[1]: oops`."
+  [{:keys [path message]} :- ::schema-error]
+  (let [path-string (-> (str/join (map (fn [k]
+                                         (if (int? k)
+                                           (str "[" k "]")
+                                           (str "." (u/qualified-name k))))
+                                       path))
+                        (str/replace #"^\." ""))]
+    (cond->> message
+      (seq path-string) (str path-string ": "))))
+
 (mu/defn- check-schema
   "Throw the error that `->error` makes when `x` does not match `schema`. `what` names `x` in the message."
   [->error :- fn?
    schema  :- :keyword
    what    :- :string
    x       :- ::unchecked-map]
-  (when-let [error (mr/explain schema x)]
-    (let [errors (me/humanize error)]
-      (throw (->error (str "Invalid " what ": " (pr-str errors))
+  (when-let [explanation (mr/explain schema x)]
+    (let [errors (schema-errors (me/humanize explanation))]
+      (throw (->error (str "Invalid " what ": " (str/join "; " (map schema-error-string errors)))
                       {:errors errors})))))
 
 (mu/defn- normalize :- ::unchecked-map
@@ -227,14 +274,21 @@
                        [table (inc i)]))
         (distinct (keep :source-table (all-stages (:stages named-query))))))
 
-(mu/defn- replace-tables :- [:sequential [:map [:source-table {:optional true} ::lib.schema.id/table]]]
-  "Put the Table ID where each `[schema table]` pair was."
-  [stages    :- [:sequential ::stage]
-   table->id :- [:map-of ::table ::lib.schema.id/table]]
+(mr/def ::stages-with-any-table
+  "Stages on their way through the pre-pass, or back: a `:source-table` is a `[schema table]` pair or a Table ID."
+  [:sequential [:map [:source-table {:optional true} [:or [:ref ::table] ::lib.schema.id/table]]]])
+
+(mu/defn- replace-tables :- ::stages-with-any-table
+  "Put what `table->replacement` has for it where each `:source-table` was, in `stages` and in the stages of their
+  joins: a Table ID where a `[schema table]` pair was, or the other way around."
+  [stages             :- ::stages-with-any-table
+   table->replacement :- [:or
+                          [:map-of ::table ::lib.schema.id/table]
+                          [:map-of ::lib.schema.id/table ::table]]]
   (mapv (fn [stage]
           (cond-> stage
-            (:source-table stage) (update :source-table table->id)
-            (:joins stage)        (update :joins (partial mapv #(update % :stages replace-tables table->id)))))
+            (:source-table stage) (update :source-table table->replacement)
+            (:joins stage)        (update :joins (partial mapv #(update % :stages replace-tables table->replacement)))))
         stages))
 
 (mu/defn- stage-without-join-stages :- [:map
@@ -255,8 +309,8 @@
                                     " named references does not carry it. Write the card's query out as stages.")
                                :card
                                {:card-id card-id})))
-    (doseq [{tag-type :type, tag-name :name} (:template-tags stage)
-            :when                            (#{:card :snippet} tag-type)]
+    (when-let [{tag-type :type, tag-name :name} (m/find-first (comp #{:card :snippet} :type)
+                                                              (:template-tags stage))]
       (throw (missing-metadata (str "Template tag " (pr-str tag-name) " needs the definition of a " (name tag-type)
                                     ", and a query with named references does not carry it.")
                                tag-type
@@ -526,7 +580,8 @@
   Throws an `ex-info` whose `:type` is one of:
 
   - `:metabase.lib.named-references/invalid-query` when the query is not well formed, or when it does not agree with
-    `metadata` about a column;
+    `metadata` about a column. When the query does not match a schema, the `ex-data` has `:errors`, a list of
+    `{:path ..., :message ...}`: each mistake, with the path to it in the query;
   - `:metabase.lib.named-references/invalid-metadata` when `metadata` is not well formed;
   - `:metabase.lib.named-references/missing-metadata` when the query needs metadata that neither it nor `metadata`
     has: the minimum and maximum of a binned column, an implicit join, a field ID, or a card, metric, segment, measure
@@ -558,6 +613,21 @@
         :tables   (shim-tables (:id database) table->id metadata)
         :columns  columns})
       query))))
+
+(mu/defn query->named-references :- ::query
+  "The pre-pass, backwards. Turn `query`, which [[named-references->query]] returned, into MBQL with named references
+  again: each table is a `[schema table]` pair, and the database and the metadata provider that the pre-pass added are
+  gone. What stays is the normalization, so this is the query as Lib understood it, in the form it was written in.
+  Use it to show a query back to whoever wrote it.
+
+  The `:lib/uuid`s that normalization added stay too. [[metabase.lib.schema.util/remove-lib-uuids]] removes them."
+  [query :- ::lib.schema/query]
+  (let [id->table (into {}
+                        (map (juxt :id (juxt :schema :name)))
+                        (lib.metadata/tables query))]
+    (-> query
+        (dissoc :database :lib/metadata)
+        (update :stages replace-tables id->table))))
 
 (mu/defn- unknown-columns-ref? :- :boolean
   "Whether `clause` is a ref to the placeholder column of a shim table, by ID or by name. In a later stage the name is
@@ -601,9 +671,10 @@
   that stage, so a join that adds columns to the stage would add none."
   [stage :- ::lib.schema/stage]
   (when-not (:source-table stage)
-    (doseq [{join-alias :alias, :keys [fields]} (:joins stage)
-            :when                               (or (= fields :all)
-                                                    (and (sequential? fields) (seq fields)))]
+    (when-let [{join-alias :alias} (m/find-first (fn [{:keys [fields]}]
+                                                   (or (= fields :all)
+                                                       (and (sequential? fields) (seq fields))))
+                                                 (:joins stage))]
       (throw (missing-metadata (str "This query needs a list of columns that a query with named references does not"
                                     " carry: a stage that follows another stage has no :fields, and join "
                                     (pr-str join-alias) " adds columns to it. List the columns to select, with"

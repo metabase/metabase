@@ -1,0 +1,18 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "aggregation": [
+        ["sum", {"name": "revenue"}, ["field", {"base-type": "type/Float"}, "total"]]
+      ],
+      "breakout": [
+        ["field", {"base-type": "type/Integer"}, "product_id"]
+      ]
+    },
+    {
+      "filters": [
+        [">", {}, ["field", {"base-type": "type/Float"}, "revenue"], 1000]
+      ]
+    }
+  ]
+}

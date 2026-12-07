@@ -178,12 +178,12 @@
                 (error #(->query {:stages [{:source-table table}]})))))))
   (testing "in the stage of a join too"
     (is (=? {:type   ::lib.named-references/invalid-query
-             :errors {:stages [{:joins [{:stages [{:source-table some?}]}]}]}}
+             :errors [{:path [:stages 0 :joins 0 :stages 0 :source-table]}]}
             (error #(->query {:stages [{:source-table orders
                                         :joins        [(assoc-in products-join [:stages 0 :source-table] 2)]}]})))))
   (testing "a query needs stages"
     (is (=? {:type   ::lib.named-references/invalid-query
-             :errors {:stages some?}}
+             :errors [{:path [:stages], :message "missing required key"}]}
             (error #(->query {:source-table orders})))))
   (testing "a :base-type that is not a type: Lib throws while it normalizes the query"
     (is (=? {:type    ::lib.named-references/invalid-query
@@ -193,9 +193,30 @@
   (testing "once the tables are IDs, the query has to be valid MBQL 5"
     (is (=? {:type    ::lib.named-references/invalid-query
              :message #".*Invalid MBQL 5 query.*"
-             :errors  {:stages [{:fields some?}]}}
+             :errors  [{:path [:stages 0 :fields 0 1 :base-type], :message "missing required key"}]}
             (error #(->query {:stages [{:source-table orders
                                         :fields       [[:field {} "id"]]}]}))))))
+
+(deftest ^:parallel schema-errors-test
+  (testing "a query that does not match a schema: each mistake has the path to it, and the message lists them all"
+    (is (=? {:type    ::lib.named-references/invalid-query
+             :message (str "Invalid MBQL 5 query: stages[0].filters[0][2][1].base-type: missing required key;"
+                           " stages[0].limit: should be a non-negative int")
+             :errors  [{:path [:stages 0 :filters 0 2 1 :base-type], :message "missing required key"}
+                       {:path [:stages 0 :limit], :message "should be a non-negative int"}]}
+            (error #(->query {:stages [{:source-table orders
+                                        :filters      [[:> {} [:field {} "total"] 100]]
+                                        :limit        "ten"}]})))))
+  (testing "a clause with no options map"
+    (is (=? {:errors [{:path [:stages 0 :aggregation 0 1], :message "end of input"}]}
+            (error #(->query {:stages [{:source-table orders
+                                        :aggregation  [[:count]]}]})))))
+  (testing "every message is a string, also the ones that Lib's schemas translate when they are shown"
+    (let [{:keys [errors]} (error #(->query {:stages [{:source-table orders
+                                                       :aggregation  [[:summ {} (field :type/Float "total")]]}]}))]
+      (is (=? [{:path [:stages 0 :aggregation 0], :message "not a known MBQL clause"}
+               {:path [:stages 0 :aggregation 0], :message string?}]
+              errors)))))
 
 (deftest ^:parallel conflicting-types-test
   (testing "two refs to one column cannot disagree about its type"
@@ -220,6 +241,36 @@
                                                   (field :type/BigInteger "id" {:join-alias "p"})]
                                    :joins        [(assoc-in products-join [:conditions 0 3]
                                                             (field :type/BigInteger "id" {:join-alias "p"}))]}]})))))
+
+(deftest ^:parallel query->named-references-test
+  (let [named-query {:stages [{:source-table orders
+                               :joins        [products-join]
+                               :aggregation  [[:sum {} (field :type/Float "total")]]
+                               :breakout     [(field :type/Text "category" {:join-alias "p"})]}
+                              {:filters [[:> {} (field :type/Float "sum") 100]]}]}
+        back        (lib.named-references/query->named-references (->query named-query))]
+    (testing "the tables are [schema table] pairs again, in a stage and in the stage of a join"
+      (is (=? {:lib/type :mbql/query
+               :stages   [{:lib/type     :mbql.stage/mbql
+                           :source-table orders
+                           :joins        [{:alias "p", :stages [{:source-table products}]}]
+                           :aggregation  [[:sum {:lib/uuid string?} [:field {:base-type :type/Float} "total"]]]}
+                          {:source-table (symbol "nil #_\"key is not present.\"")}]}
+              back)))
+    (testing "the database and the metadata provider that the pre-pass added are gone"
+      (is (not (contains? back :database)))
+      (is (not (contains? back :lib/metadata))))
+    (testing "the result is MBQL with named references: the pre-pass takes it, and gives the same query again"
+      (is (= back
+             (lib.named-references/query->named-references (->query back)))))
+    (testing "a query from JSON comes back normalized"
+      (is (=? {:stages [{:source-table orders
+                         :breakout     [[:field {:base-type :type/DateTime, :temporal-unit :month} "created_at"]]}]}
+              (lib.named-references/query->named-references
+               (->query {"stages" [{"source-table" ["public" "orders"]
+                                    "breakout"     [["field"
+                                                     {"base-type" "type/DateTime", "temporal-unit" "month"}
+                                                     "created_at"]]}]})))))))
 
 (deftest ^:parallel missing-metadata-test
   (testing "a query that needs metadata it does not carry is rejected, and the error says what is missing"
@@ -346,13 +397,13 @@
 
 (deftest ^:parallel invalid-metadata-test
   (let [named-query {:stages [{:source-table orders}]}]
-    (doseq [[what metadata errors]
-            [["fields that are not a list" {:fields {:table "orders"}} {:fields some?}]
-             ["a field with no table" {:fields [{:name "id"}]} {:fields [{:table some?}]}]
-             ["a key that Lib column metadata does not have" {:fields [{:table "orders", :name "id", :bogus 1}]} {:bogus some?}]
-             ["a key that Lib table metadata does not have" {:tables [{:name "orders", :bogus 1}]} {:bogus some?}]]]
+    (doseq [[what metadata path]
+            [["fields that are not a list" {:fields {:table "orders"}} [:fields]]
+             ["a field with no table" {:fields [{:name "id"}]} [:fields 0 :table]]
+             ["a key that Lib column metadata does not have" {:fields [{:table "orders", :name "id", :bogus 1}]} [:bogus]]
+             ["a key that Lib table metadata does not have" {:tables [{:name "orders", :bogus 1}]} [:bogus]]]]
       (testing what
-        (is (=? {:type ::lib.named-references/invalid-metadata, :errors errors}
+        (is (=? {:type ::lib.named-references/invalid-metadata, :errors [{:path path}]}
                 (error #(->query named-query metadata))))))
     (testing "a :base-type that is not a type"
       (is (=? {:type    ::lib.named-references/invalid-metadata

@@ -1602,6 +1602,7 @@
   normalize-result-metadata-column]
  [lib.named-references
   named-references->query
+  query->named-references
   select-all-when-columns-unknown]
  [lib.native
   add-parameters-for-template-tags

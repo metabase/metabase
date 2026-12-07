@@ -61,4 +61,13 @@
    :output-to        "target/node-tests.js"
    :ns-regexp        "-test$"
    :compiler-options {:reader-features #{:cljs-test}
+                      :warnings        {:fn-deprecated false}}}
+
+  ;; The `mbql-compile` command-line tool, see metabase.query-processor.mbql-compile. Build it with
+  ;; `bun run build:mbql-compile`, and run it with `node target/mbql-compile.js --query q.json`.
+  :mbql-compile
+  {:target           :node-script
+   :main             metabase.query-processor.mbql-compile/-main
+   :output-to        "target/mbql-compile.js"
+   :compiler-options {:reader-features #{:cljs-release}
                       :warnings        {:fn-deprecated false}}}}}
