@@ -42,8 +42,8 @@
 (mu/defn determine-query-max-rows
   "Given a `query`, return the max rows that should be returned. This is the minimum of:
 
-  1. the output of [[metabase.legacy-mbql.util/query->max-rows-limit]] when called on the given query (for a legacy
-     MBQL query) or [[metabase.lib.core/max-rows-limit]] (for an MBQL 5 query)
+  1. the output of [[metabase.lib.core/max-rows-limit]] when called on the given query (a legacy MBQL query is
+     converted to MBQL 5 first)
 
   2. the value of [[download-row-limit]] if this is for a download
 
@@ -57,11 +57,13 @@
     ;;
     ;; TODO (Cam 2026-11-16) We can remove support for Legacy MBQL once we remove the `:mbql-5-native-query-execution`
     ;; feature in 69.
-    (recur (lib/query (qp.store/metadata-provider) (case (:type query)
-                                                     ;; sometimes this is called with a compiled query that has both
-                                                     ;; MBQL plus native.
-                                                     :query  (dissoc query :native)
-                                                     :native query)))
+    ;;
+    ;; a query that was compiled from MBQL arrives here from a driver without that feature as a legacy native query
+    ;; plus `:qp/original-stages` (see below). Those stages are already MBQL 5, and the legacy MBQL schema does not
+    ;; allow the key, so keep them out of the conversion.
+    (let [original-stages (:qp/original-stages query)]
+      (recur (cond-> (lib/query (qp.store/metadata-provider) (dissoc query :qp/original-stages))
+               original-stages (assoc :qp/original-stages original-stages))))
     (when-not (disable-max-results? query)
       (let [context             (-> query :info :context)
             download-context?   #{:csv-download :json-download :xlsx-download

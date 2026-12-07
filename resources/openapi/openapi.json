@@ -10610,7 +10610,7 @@
         "type" : "object"
       },
       "metabase.data-studio.api.table.data-authorities" : {
-        "enum" : [ "computed", "authoritative", "unconfigured", "ingested" ],
+        "enum" : [ "computed", "unconfigured", "ingested" ],
         "type" : "string"
       },
       "metabase.data-studio.api.table.data-layers" : {
@@ -16854,9 +16854,6 @@
           "qp/is-implicit-join" : {
             "type" : "boolean"
           },
-          "qp/keep-default-join-alias" : {
-            "type" : "boolean"
-          },
           "stages" : {
             "$ref" : "#/components/schemas/metabase.lib.schema.stages"
           },
@@ -22992,6 +22989,227 @@
       "metabase.measures.schema.definition" : {
         "$ref" : "#/components/schemas/metabase.lib-be.schema.maybe-legacy-query",
         "description" : "value must be a valid MBQL query with a source table."
+      },
+      "metabase.metabot.api.custom-expression.request-schema" : {
+        "additionalProperties" : false,
+        "properties" : {
+          "columns" : {
+            "items" : {
+              "additionalProperties" : false,
+              "properties" : {
+                "name" : {
+                  "allOf" : [ {
+                    "allOf" : [ {
+                      "description" : "value must be a non-blank string.",
+                      "minLength" : 1,
+                      "type" : "string"
+                    }, {
+                      "maxLength" : 256,
+                      "type" : "string"
+                    } ]
+                  }, {
+                    "description" : "Column, metric and measure names must be references like [Total], with any [ or ] escaped.",
+                    "pattern" : "\\A\\[(?:[^\\[\\]\\\\\\x08\\t\\n\\f\\r\\x0B]|\\\\[^\\n\\r])+\\]\\z",
+                    "type" : "string"
+                  } ]
+                },
+                "type" : {
+                  "anyOf" : [ {
+                    "allOf" : [ {
+                      "allOf" : [ {
+                        "description" : "value must be a non-blank string.",
+                        "minLength" : 1,
+                        "type" : "string"
+                      }, {
+                        "maxLength" : 256,
+                        "type" : "string"
+                      } ]
+                    }, {
+                      "description" : "Types can only have letters, digits, spaces and _ . / -",
+                      "pattern" : "\\A[A-Za-z0-9 _./-]+\\z",
+                      "type" : "string"
+                    } ]
+                  }, {
+                    "type" : "null"
+                  } ]
+                }
+              },
+              "required" : [ "name" ],
+              "type" : "object"
+            },
+            "maxItems" : 200,
+            "type" : "array"
+          },
+          "database_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "minimum" : 1,
+            "type" : "integer"
+          },
+          "measures" : {
+            "anyOf" : [ {
+              "items" : {
+                "additionalProperties" : false,
+                "properties" : {
+                  "name" : {
+                    "allOf" : [ {
+                      "allOf" : [ {
+                        "description" : "value must be a non-blank string.",
+                        "minLength" : 1,
+                        "type" : "string"
+                      }, {
+                        "maxLength" : 256,
+                        "type" : "string"
+                      } ]
+                    }, {
+                      "description" : "Column, metric and measure names must be references like [Total], with any [ or ] escaped.",
+                      "pattern" : "\\A\\[(?:[^\\[\\]\\\\\\x08\\t\\n\\f\\r\\x0B]|\\\\[^\\n\\r])+\\]\\z",
+                      "type" : "string"
+                    } ]
+                  },
+                  "type" : {
+                    "anyOf" : [ {
+                      "allOf" : [ {
+                        "allOf" : [ {
+                          "description" : "value must be a non-blank string.",
+                          "minLength" : 1,
+                          "type" : "string"
+                        }, {
+                          "maxLength" : 256,
+                          "type" : "string"
+                        } ]
+                      }, {
+                        "description" : "Types can only have letters, digits, spaces and _ . / -",
+                        "pattern" : "\\A[A-Za-z0-9 _./-]+\\z",
+                        "type" : "string"
+                      } ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
+                "required" : [ "name" ],
+                "type" : "object"
+              },
+              "maxItems" : 200,
+              "type" : "array"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "metabot_id" : {
+            "allOf" : [ {
+              "description" : "value must be a non-blank string.",
+              "minLength" : 1,
+              "type" : "string"
+            }, {
+              "maxLength" : 256,
+              "type" : "string"
+            } ]
+          },
+          "metrics" : {
+            "anyOf" : [ {
+              "items" : {
+                "additionalProperties" : false,
+                "properties" : {
+                  "name" : {
+                    "allOf" : [ {
+                      "allOf" : [ {
+                        "description" : "value must be a non-blank string.",
+                        "minLength" : 1,
+                        "type" : "string"
+                      }, {
+                        "maxLength" : 256,
+                        "type" : "string"
+                      } ]
+                    }, {
+                      "description" : "Column, metric and measure names must be references like [Total], with any [ or ] escaped.",
+                      "pattern" : "\\A\\[(?:[^\\[\\]\\\\\\x08\\t\\n\\f\\r\\x0B]|\\\\[^\\n\\r])+\\]\\z",
+                      "type" : "string"
+                    } ]
+                  },
+                  "type" : {
+                    "anyOf" : [ {
+                      "allOf" : [ {
+                        "allOf" : [ {
+                          "description" : "value must be a non-blank string.",
+                          "minLength" : 1,
+                          "type" : "string"
+                        }, {
+                          "maxLength" : 256,
+                          "type" : "string"
+                        } ]
+                      }, {
+                        "description" : "Types can only have letters, digits, spaces and _ . / -",
+                        "pattern" : "\\A[A-Za-z0-9 _./-]+\\z",
+                        "type" : "string"
+                      } ]
+                    }, {
+                      "type" : "null"
+                    } ]
+                  }
+                },
+                "required" : [ "name" ],
+                "type" : "object"
+              },
+              "maxItems" : 200,
+              "type" : "array"
+            }, {
+              "type" : "null"
+            } ]
+          },
+          "mode" : {
+            "enum" : [ "aggregation", "expression" ],
+            "type" : "string"
+          },
+          "prompt" : {
+            "allOf" : [ {
+              "description" : "value must be a non-blank string.",
+              "minLength" : 1,
+              "type" : "string"
+            }, {
+              "maxLength" : 500,
+              "type" : "string"
+            } ]
+          },
+          "table_name" : {
+            "anyOf" : [ {
+              "allOf" : [ {
+                "description" : "value must be a non-blank string.",
+                "minLength" : 1,
+                "type" : "string"
+              }, {
+                "maxLength" : 256,
+                "type" : "string"
+              } ]
+            }, {
+              "type" : "null"
+            } ]
+          }
+        },
+        "required" : [ "mode", "prompt", "columns", "database_id", "metabot_id" ],
+        "type" : "object"
+      },
+      "metabase.metabot.api.custom-expression.response-schema" : {
+        "additionalProperties" : false,
+        "properties" : {
+          "expression" : {
+            "description" : "value must be a non-blank string.",
+            "minLength" : 1,
+            "type" : "string"
+          },
+          "name" : {
+            "allOf" : [ {
+              "description" : "value must be a non-blank string.",
+              "minLength" : 1,
+              "type" : "string"
+            }, {
+              "maxLength" : 60,
+              "type" : "string"
+            } ]
+          }
+        },
+        "required" : [ "expression", "name" ],
+        "type" : "object"
       },
       "metabase.metabot.context.context" : {
         "additionalProperties" : false,
@@ -33848,12 +34066,12 @@
       },
       "metabase.warehouse-schema-rest.api.table.data-authority-read" : {
         "description" : "Schema for returning a table data authority type.",
-        "enum" : [ "computed", "unknown", "authoritative", "unconfigured", "ingested" ],
+        "enum" : [ "computed", "unknown", "unconfigured", "ingested" ],
         "type" : "string"
       },
       "metabase.warehouse-schema-rest.api.table.data-authority-write" : {
         "description" : "Schema for writing a valid table data authority.",
-        "enum" : [ "computed", "authoritative", "unconfigured", "ingested" ],
+        "enum" : [ "computed", "unconfigured", "ingested" ],
         "type" : "string"
       },
       "metabase.warehouse-schema-rest.api.table.data-layers" : {
@@ -48527,7 +48745,7 @@
                     "data" : {
                       "items" : {
                         "properties" : {
-                          "can_write" : {
+                          "can_write_entity" : {
                             "type" : "boolean"
                           },
                           "card_type" : {
@@ -48770,7 +48988,7 @@
                             "type" : "integer"
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "duplicate_count", "details" ],
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "duplicate_count", "details" ],
                         "type" : "object"
                       },
                       "type" : "array"
@@ -48896,7 +49114,7 @@
                     "data" : {
                       "items" : {
                         "properties" : {
-                          "can_write" : {
+                          "can_write_entity" : {
                             "type" : "boolean"
                           },
                           "card_type" : {
@@ -49100,7 +49318,7 @@
                             "type" : "integer"
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "content_count", "details" ],
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "content_count", "details" ],
                         "type" : "object"
                       },
                       "type" : "array"
@@ -49285,7 +49503,7 @@
                     "data" : {
                       "items" : {
                         "properties" : {
-                          "can_write" : {
+                          "can_write_entity" : {
                             "type" : "boolean"
                           },
                           "card_type" : {
@@ -49514,7 +49732,7 @@
                             "type" : "integer"
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "duration_ms", "details" ],
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "duration_ms", "details" ],
                         "type" : "object"
                       },
                       "type" : "array"
@@ -49633,7 +49851,7 @@
                     "data" : {
                       "items" : {
                         "properties" : {
-                          "can_write" : {
+                          "can_write_entity" : {
                             "type" : "boolean"
                           },
                           "card_type" : {
@@ -49836,7 +50054,7 @@
                             } ]
                           }
                         },
-                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write", "collection_name", "last_active_at", "details" ],
+                        "required" : [ "id", "finding_type", "entity_type", "entity_kind", "entity_id", "detected_at", "entity_display_name", "created_at", "can_write_entity", "collection_name", "last_active_at", "details" ],
                         "type" : "object"
                       },
                       "type" : "array"
@@ -64625,6 +64843,42 @@
         },
         "summary" : "GET /api/metabot/conversations/{id}/title",
         "tags" : [ "/api/metabot/conversations" ]
+      }
+    },
+    "/api/metabot/custom-expression/generate" : {
+      "post" : {
+        "description" : "Draft a custom expression from the summary sidebar's natural-language request in `body`.",
+        "operationId" : "post-api-metabot-custom-expression-generate",
+        "parameters" : [ ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/metabase.metabot.api.custom-expression.request-schema"
+              }
+            }
+          }
+        },
+        "responses" : {
+          "2XX" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/metabase.metabot.api.custom-expression.response-schema"
+                }
+              }
+            },
+            "description" : "Successful response"
+          },
+          "4XX" : {
+            "description" : "Client error response"
+          },
+          "5XX" : {
+            "description" : "Server error response"
+          }
+        },
+        "summary" : "POST /api/metabot/custom-expression/generate",
+        "tags" : [ "/api/metabot/custom-expression" ]
       }
     },
     "/api/metabot/document/generate-content" : {

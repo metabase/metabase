@@ -578,11 +578,12 @@
 
 (mu/defn- col->dim-map :- [:maybe ::internal-remapping-info]
   "Given a `:col` map from the results, return a map of information about the `internal` dimension used for remapping
-  it."
+  it, or nil when it has no values to remap or is binned, since a bin is a range that no single value's label names."
   [idx :- nat-int?
    {{:keys [values human-readable-values], remap-to :name} :lib/internal-remap
     :as                                                    col} :- ::column-with-optional-base-type]
-  (when (seq values)
+  (when (and (seq values)
+             (not (or (:lib/binning col) (:lib/original-binning col))))
     (let [remap-from       (:name col)
           ;; existing usage -- don't use going forward
           stringified-mask #_{:clj-kondo/ignore [:deprecated-var]} (qp.store/miscellaneous-value [::large-int/column-index-mask])]

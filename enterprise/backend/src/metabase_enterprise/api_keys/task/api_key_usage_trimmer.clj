@@ -34,7 +34,8 @@
 (task/defjob ApiKeyUsageTrimmer
   "Delete old API key usage log rows"
   {:saved-class "metabase_enterprise.api_keys.task.api_key_usage_trimmer.ApiKeyUsageTrimmer"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (trim-old-api-key-usage-data!))
 

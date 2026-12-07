@@ -4,14 +4,17 @@ import { t } from "ttag";
 import { getErrorMessage } from "metabase/api/utils";
 import { useToast } from "metabase/common/hooks";
 import { useSelector } from "metabase/redux";
-import { useSetting } from "metabase/settings";
 import {
   useImportChangesMutation,
   useLazyGetRemoteSyncIsDirtyQuery,
 } from "metabase-enterprise/api";
 
 import { trackPullChanges } from "../../analytics";
-import { getIsRemoteSyncVisible } from "../../selectors";
+import {
+  getCanPush,
+  getCurrentBranch,
+  getIsSyncUiVisible,
+} from "../../selectors";
 import { SyncTaskModal } from "../SyncTaskModal";
 
 import { PullModal } from "./PullModal";
@@ -25,8 +28,8 @@ type ControlsModal =
   | { type: "task"; task: SyncTask };
 
 export function AppBarControls() {
-  const isVisible = useSelector(getIsRemoteSyncVisible);
-  const branch = useSetting("remote-sync-branch");
+  const isVisible = useSelector(getIsSyncUiVisible);
+  const branch = useSelector(getCurrentBranch);
 
   if (!isVisible || !branch) {
     return null;
@@ -40,6 +43,7 @@ type ControlsProps = {
 };
 
 function Controls({ branch }: ControlsProps) {
+  const canPush = useSelector(getCanPush);
   const [modal, setModal] = useState<ControlsModal | null>(null);
   const [checkIsDirty] = useLazyGetRemoteSyncIsDirtyQuery();
   const [importChanges, { isLoading: isPulling }] = useImportChangesMutation();
@@ -52,8 +56,6 @@ function Controls({ branch }: ControlsProps) {
   const pull = async (keepChanges?: boolean) => {
     try {
       const { task_id } = await importChanges({
-        branch,
-        expected_branch: branch,
         ...(keepChanges != null && {
           merge: keepChanges,
           force: !keepChanges,
@@ -94,12 +96,12 @@ function Controls({ branch }: ControlsProps) {
     <>
       <SyncMenu
         branch={branch}
+        canPush={canPush}
         onPull={handlePull}
         onPush={() => setModal({ type: "push" })}
       />
       <PushModal
         opened={modal?.type === "push"}
-        branch={branch}
         onTaskStarted={handleTaskStarted}
         onClose={handleClose}
       />
@@ -109,11 +111,13 @@ function Controls({ branch }: ControlsProps) {
         onPull={pull}
         onClose={handleClose}
       />
-      <SyncTaskModal
-        title={modal?.type === "task" ? modal.task.title : ""}
-        taskId={modal?.type === "task" ? modal.task.id : null}
-        onClose={handleClose}
-      />
+      {modal?.type === "task" && (
+        <SyncTaskModal
+          title={modal.task.title}
+          taskId={modal.task.id}
+          onClose={handleClose}
+        />
+      )}
     </>
   );
 }

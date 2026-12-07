@@ -24,6 +24,7 @@
            "transform" :model/Transform}
     config/ee-available? (assoc "transform-test" :model/TransformTest
                                 "card-test"      :model/CardTest
+                                "action-test"    :model/ActionTest
                                 "segment-test"   :model/SegmentTest)))
 
 (def ^:private Entity
@@ -135,11 +136,12 @@
       ;; TODO -- we should be using something like `api/read-check` for this, but unfortunately the impl for Cards
       ;; doesn't actually check important stuff like this.
       ;; restoring saved content, so a reverted query may keep referencing columns marked "Do not include"
-      (query-perms/check-run-permissions-for-query (dissoc (get-in revision [:object :dataset_query]) :query-permissions/perms)
-                                                   {:allow-sensitive-fields? true}))
-    (when (contains? #{:model/TransformTest :model/CardTest :model/SegmentTest} model)
+      (query-perms/check-run-permissions-for-queries [(dissoc (get-in revision [:object :dataset_query]) :query-permissions/perms)]
+                                                     {:allow-sensitive-fields? true}))
+    (when (contains? #{:model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest} model)
       (api/check-403 (mi/can-write? (t2/hydrate (merge instance (:object revision)) :can_write))))
-    (when (contains? #{:model/Transform :model/Segment :model/Measure :model/Dashboard :model/Card} model)
+    (when (contains? #{:model/Transform :model/Segment :model/Measure :model/Dashboard :model/Card
+                       :model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest} model)
       (api/update-check instance (:object revision)))
     (when (contains? #{:model/Dashboard :model/Card} model)
       (when (api/column-will-change? (:dashboard_id instance) (get (:object revision) :dashboard_id ::api/not-provided))

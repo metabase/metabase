@@ -41,7 +41,7 @@
              :db_id           database-id
              :schema          schema
              :id              [:not= table-id]
-             :visibility_type nil
+             :data_layer [:not= :hidden]
              :active          true))
 
 (mu/defn candidate-tables-with-field-stats
@@ -55,7 +55,7 @@
                 [:>= :ts.count 2]
                 [:= :ts.count_non_pks 1]] :list-like?]]
              {:inner-join [[^:allow-subquery {:select   [:f.table_id
-                                                         [:%count.* :count]
+                                                         [[:count :*] :count]
                                                          [[:count [:case [:or [:not= :semantic_type "type/PK"]
                                                                           [:= :f.semantic_type nil]]
                                                                    [:inline 1] :else [:inline nil]]]
@@ -71,7 +71,7 @@
                             [:!= :ts.count :ts.count_pks_and_fks]]]
               :where (cond-> [:and
                               [:= :db_id database-id]
-                              [:= :visibility_type nil]
+                              [:not= :data_layer "hidden"]
                               [:= :active true]]
                        schema (conj [:= :schema schema]))}))
 
@@ -277,4 +277,4 @@
 (mu/defn model-index
   "The ModelIndex with `model-index-id`, or nil."
   [model-index-id :- ms/PositiveInt]
-  (t2/select-one :model/ModelIndex :id [:auto/param model-index-id]))
+  (t2/select-one :model/ModelIndex :id model-index-id))

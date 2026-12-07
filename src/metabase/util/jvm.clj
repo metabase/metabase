@@ -310,14 +310,14 @@
              :interval-ms 100})"
   [{:keys [thunk done? timeout-ms interval-ms]
     :or   {timeout-ms 1000 interval-ms 100}}]
-  (let [start-time (System/currentTimeMillis)]
+  ;; The monotonic clock, read directly: [[metabase.util/start-timer]] lives in a namespace that re-exports this one.
+  (let [start-nanos (System/nanoTime)]
     (loop []
       (let [response (thunk)]
         (if (done? response)
           response
-          (let [current-time (System/currentTimeMillis)
-                elapsed-time (- current-time start-time)]
-            (if (>= elapsed-time timeout-ms)
+          (let [elapsed-ms (/ (unchecked-subtract (System/nanoTime) start-nanos) 1e6)]
+            (if (>= elapsed-ms timeout-ms)
               nil ; timeout reached
               (do
                 (Thread/sleep (long interval-ms))

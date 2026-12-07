@@ -178,12 +178,23 @@
   [this]
   this)
 
+(defn- has-byte-cells? [{:keys [rows]}]
+  (boolean (some (partial some bytes?) rows)))
+
+(defn- hashable-table-definition [table-definition]
+  (cond-> table-definition
+    (has-byte-cells? table-definition)
+    (update :rows (partial mapv (partial mapv #(if (bytes? %) [:bytes (codecs/bytes->hex %)] %))))))
+
 (defn- hash-dataset*
   [^DatabaseDefinition db-def]
   (let [db-def' (get-dataset-definition db-def)
         ;; for routing tests (where hashes need to match despite content being different)
         ;; it is important to be able to override the hash key
-        hash-key (:hash-key db-def' db-def')]
+        hash-key (:hash-key db-def' db-def')
+        hash-key (cond-> hash-key
+                   (some has-byte-cells? (:table-definitions hash-key))
+                   (update :table-definitions (partial map hashable-table-definition)))]
     (codecs/bytes->hex (buddy-hash/sha1 (str (into (sorted-map) hash-key))))))
 
 (def hash-dataset
@@ -364,9 +375,9 @@
 (defmethod metabase-instance FieldDefinition
   [this table]
   (t2/select-one :model/Field
-                 :table_id    (u/the-id table)
-                 :%lower.name (u/lower-case-en (:field-name this))
-                 {:order-by [[:id :asc]]}))
+                 :table_id (u/the-id table)
+                 {:where    [:= [:lower :name] (u/lower-case-en (:field-name this))]
+                  :order-by [[:id :asc]]}))
 
 (defmethod metabase-instance TableDefinition
   [this database]
@@ -374,9 +385,9 @@
   ;; like Oracle
   (letfn [(table-with-name [table-name]
             (t2/select-one :model/Table
-                           :db_id       (:id database)
-                           :%lower.name table-name
-                           {:order-by [[:id :asc]]}))]
+                           :db_id (:id database)
+                           {:where    [:= [:lower :name] table-name]
+                            :order-by [[:id :asc]]}))]
     (or (table-with-name (u/lower-case-en (:table-name this)))
         (when-let [dataset-name (get-in database [:settings :database-source-dataset-name])]
           (table-with-name (db-qualified-table-name dataset-name (:table-name this)))))))

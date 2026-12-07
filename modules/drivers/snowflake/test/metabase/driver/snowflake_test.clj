@@ -638,7 +638,7 @@
               (let [initial-exp (get-in (pool-cache) [cache-key :password-expiry-timestamp])]
                 (is (integer? initial-exp)
                     ":password-expiry-timestamp propagated from resolve-wif-credentials to the pool spec")
-                (is (< (System/currentTimeMillis) initial-exp)
+                (is (< (u/now-epoch-ms) initial-exp)
                     "initial expiry is in the future — pool wouldn't be invalidated yet")
                 (testing "after simulating expiry + rotating file, next query rebuilds the pool with the new token"
                   ;; Sleep 1.1s so the fresh mint gets a strictly-later `exp` (GH exp is second-precision).
@@ -2484,3 +2484,19 @@
       (is (= ["https://localhost/"]
              (#'driver.snowflake/authenticator-values {k "//acct.snowflakecomputing.com/?authenticator=https://localhost/"}))
           (str "should be found in " k)))))
+
+(deftest timestamp-tz-breakout-converted-to-report-timezone-test
+  (testing "truncating a TIMESTAMP_TZ column in a breakout converts it to the report timezone first (#24400)"
+    (let [mp    (lib.tu/mock-metadata-provider
+                 {:database {:id 1 :engine :snowflake :details {:db "TEST_DB"} :features #{:basic-aggregations :set-timezone}}
+                  :tables   [{:id 1 :name "TIMESTAMP_TEST" :db-id 1}]
+                  :fields   [{:id 1 :table-id 1 :name "TS" :database-type "TIMESTAMPTZ"
+                              :base-type :type/DateTimeWithLocalTZ :effective-type :type/DateTimeWithLocalTZ}]})
+          query (-> (lib/query mp (lib.metadata/table mp 1))
+                    (lib/aggregate (lib/count))
+                    (lib/breakout (lib/with-temporal-bucket (lib.metadata/field mp 1) :minute)))
+          sql   (mt/with-empty-h2-app-db!
+                  (driver/with-driver :snowflake
+                    (mt/with-report-timezone-id! "Asia/Kolkata"
+                      (:query (qp.compile/compile query)))))]
+      (is (str/includes? (u/lower-case-en sql) "to_timestamp_ltz")))))

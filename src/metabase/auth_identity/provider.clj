@@ -62,6 +62,7 @@
    [metabase.auth-identity.session :as auth-session]
    [metabase.channel.email.messages :as messages]
    [metabase.events.core :as events]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.notification.core :as notification]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.request.schema :as request.schema]
@@ -159,19 +160,48 @@
   (throw (ex-info (str "Authentication not implemented for provider: " provider)
                   {:provider provider})))
 
+(defn- expired? [expires-at]
+  (and expires-at
+       (t/before? (t/offset-date-time expires-at) (t/offset-date-time))))
+
+(mu/defn- password-auth-identity-reset-required? :- :boolean
+  "Whether `password-auth-identity` is expired because an admin forced its user to set a new password. A password
+  only expires two ways: a forced reset, or the end of a support-access grant, whose user always holds a
+  `support-access-grant` AuthIdentity; so an expired password without one was a forced reset. Setting a new password
+  clears the expiry."
+  [{:keys [user_id expires_at]} :- [:maybe ::auth-identity.schema/auth-identity]]
+  (boolean (and user_id
+                (expired? expires_at)
+                (not (auth-identity.db/auth-identity-exists? user_id "support-access-grant")))))
+
+(mu/defn password-reset-required? :- :boolean
+  "Whether an admin has forced `user-id` to set a new password (see
+  [[metabase.auth-identity.models.auth-identity/force-password-resets!]]) and they have not yet."
+  [user-id :- ::lib.schema.id/user]
+  (password-auth-identity-reset-required? (auth-identity.db/auth-identity user-id "password")))
+
 (methodical/defmethod authenticate :after ::provider
   [_provider result]
   (if (and (:success? result)
            (:auth-identity result))
-    (let [auth-identity (:auth-identity result)
-          expires-at (:expires_at auth-identity)]
-      (if (and expires-at
-               (t/before? (t/offset-date-time expires-at)
-                          (t/offset-date-time)))
+    (let [auth-identity (:auth-identity result)]
+      (cond
+        ;; an admin forced a reset: the credential was right, but only a new one will do. Reported apart from an
+        ;; ordinary expiry so sign-in can tell the user why and send them to set a new password.
+        (and (= "password" (:provider auth-identity))
+             (password-auth-identity-reset-required? auth-identity))
+        (assoc result
+               :success? false
+               :error :password-reset-required
+               :message (deferred-tru "An administrator requires you to set a new password."))
+
+        (expired? (:expires_at auth-identity))
         (assoc result
                :success? false
                :error :authentication-expired
                :message (deferred-tru "This authentication method has expired. Please contact your administrator."))
+
+        :else
         result))
     result))
 
@@ -328,6 +358,22 @@
                :error    :non-personal-user
                :message  personal-only-message))))
 
+(mu/defn- apply-permission-preview-check
+  "Refuses a `request` for the stand-in user of a group preview, which nobody signs in as.
+
+  Remove the user from the request on refusal so the rest of the login cannot change their account."
+  [request :- [:merge
+               ::request.schema/request
+               (into [:map {:closed true}
+                      [:user {:optional true} [:maybe ::users.schema/user]]]
+                     login-pipeline-entries)]]
+  (cond-> request
+    (= :permission-preview (get-in request [:user :type]))
+    (-> (dissoc :user)
+        (assoc :success? false
+               :error    :account-disabled
+               :message  disabled-account-message))))
+
 (mu/defn- create-session!
   "Create a new session for a user, attributed to the AuthIdentity of `(:session/provider request)` when a `login!`
   method set one, otherwise to that of `provider`. Updates the last_used_at timestamp on that AuthIdentity."
@@ -414,6 +460,7 @@
                  (when-let [email (get-in $ [:user-data :email])]
                    (auth-identity.db/user-login-columns-by-email email)))))
     (apply-personal-only-check $)
+    (apply-permission-preview-check $)
     (cond-> $
       (and (:provider-id $) (:user-data $))
       (assoc-in [:user-data :provider-id] (:provider-id $)))
@@ -480,7 +527,29 @@
 (defn- create-or-update-user!
   [provider request]
   (let [existing-user (:user request)
-        user-data     (:user-data request)]
+        user-data     (:user-data request)
+        {:keys [email first_name last_name sso_source provider-id tenant_id is_active]} user-data]
+    (when-not (or (nil? user-data) (string? email))
+      (throw (ex-info "email must be a string" {:email email})))
+    (when-not (every? #(or (nil? %) (string? %)) [first_name last_name provider-id])
+      (throw (ex-info "first name, last name and provider id must be strings" {:first_name  first_name
+                                                                               :last_name   last_name
+                                                                               :provider-id provider-id})))
+    (when-not (or (nil? sso_source) (keyword? sso_source) (string? sso_source))
+      (throw (ex-info "sso_source must be a keyword or a string" {:sso_source sso_source})))
+    (when-not (or (nil? tenant_id) (pos-int? tenant_id))
+      (throw (ex-info "tenant_id must be a positive integer" {:tenant_id tenant_id})))
+    (when-not (or (nil? is_active) (boolean? is_active))
+      (throw (ex-info "is_active must be a boolean" {:is_active is_active})))
+    (doseq [k [:login_attributes :jwt_attributes]
+            :let [attributes (get user-data k)]]
+      (when-not (or (nil? attributes)
+                    (and (map? attributes)
+                         (every? (fn [[attr-key attr-value]]
+                                   (and (or (string? attr-key) (keyword? attr-key))
+                                        (or (nil? attr-value) (string? attr-value) (number? attr-value) (boolean? attr-value))))
+                                 attributes)))
+        (throw (ex-info "user attributes must map names to scalar values" {k attributes}))))
     (cond
       existing-user
       {:user              (cond-> existing-user

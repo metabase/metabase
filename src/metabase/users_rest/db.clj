@@ -30,8 +30,8 @@
   "The `:count` of distinct Users matching `filters` (see [[metabase.users.schema/user-filters]]), ignoring any
   `:sort`, `:limit`, or `:offset` in `filters`."
   [filters :- ::users.schema/user-filters]
-  (t2/query (merge {:select [[[:count [:distinct :core_user.id]] :count]]
-                    :from   :core_user}
+  (t2/query (merge {:select [[[:count [:distinct (u/qualified-key (t2/table-name :model/User) :id)]] :count]]
+                    :from   (t2/table-name :model/User)}
                    (users/filter-clauses-without-paging (user/filter-clauses filters)))))
 
 (mu/defn user-sso-source
@@ -47,8 +47,8 @@
   (t2/exists? :model/Card
               {:where (into [:and
                              [:= :archived false]
-                             (perms/visible-collections-filter-clause :report_card.collection_id user-info {:root-namespace nil})
-                             (mi/non-internal-filter-clause :model/Card :report_card)]
+                             (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Card) :collection_id) user-info {:root-namespace nil})
+                             (mi/non-internal-filter-clause :model/Card (t2/table-name :model/Card))]
                             (when card-type [[:= :type card-type]]))}))
 
 (mu/defn has-visible-dashboard?
@@ -57,8 +57,8 @@
   (t2/exists? :model/Dashboard
               {:where [:and
                        [:= :archived false]
-                       (perms/visible-collections-filter-clause :report_dashboard.collection_id user-info {:root-namespace nil})
-                       (mi/non-internal-filter-clause :model/Dashboard :report_dashboard)]}))
+                       (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Dashboard) :collection_id) user-info {:root-namespace nil})
+                       (mi/non-internal-filter-clause :model/Dashboard (t2/table-name :model/Dashboard))]}))
 
 (mu/defn first-login
   "The timestamp of the earliest LoginHistory of the User with `user-id`, or nil."
@@ -76,7 +76,7 @@
   "Whether a User other than `user-id` has an email matching `email` case-insensitively."
   [email   :- :string
    user-id :- ::lib.schema.id/user]
-  (t2/exists? :model/User, :%lower.email (u/lower-case-en email), :id [:not= user-id]))
+  (t2/exists? :model/User :id [:not= user-id] {:where [:= [:lower :email] (u/lower-case-en email)]}))
 
 (mu/defn user
   "The User with `user-id`, or nil."
@@ -99,6 +99,24 @@
   "The id, email, active flag, type, and sso_source of the User with `user-id`, or nil."
   [user-id :- ::lib.schema.id/user]
   (t2/select-one [:model/User :id :email :is_active :type :sso_source] :id user-id))
+
+(mu/defn active-personal-users-for-password-reset :- [:sequential [:map
+                                                                   [:id ::lib.schema.id/user]
+                                                                   [:email :string]
+                                                                   [:sso_source [:maybe :keyword]]]]
+  "The id, email, and SSO source of the active personal Users with `user-ids` — or of every one when `user-ids` is
+  nil — other than `exclude-id`, when given."
+  [user-ids   :- [:maybe [:sequential ::lib.schema.id/user]]
+   exclude-id :- [:maybe ::lib.schema.id/user]]
+  (if (and user-ids (empty? user-ids))
+    []
+    (t2/select [:model/User :id :email :sso_source]
+               (cond-> {:where    [:and
+                                   [:= :type "personal"]
+                                   [:= :is_active true]]
+                        :order-by [[:id :asc]]}
+                 exclude-id (update :where conj [:not= :id exclude-id])
+                 user-ids   (update :where conj [:in :id user-ids])))))
 
 (mu/defn mfa-auth-identity-id-from-hashed-key
   "Fetches the `mfa_auth_identity_id` from the session with the given hashed key"

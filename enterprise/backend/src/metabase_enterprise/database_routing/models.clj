@@ -15,6 +15,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouses.models.database :as database]
    [methodical.core :as methodical]
    [toucan2.core :as t2]
    [toucan2.tools.before-update :as t2.before-update]))
@@ -60,12 +61,13 @@
   (when-let [destination-db-id (some-> db-id driver.u/lib-database router-db->destination-db-id)]
     {:destination-db-id (when (premium-features/has-feature? :database-routing) destination-db-id)}))
 
-(defenterprise refuses-anonymous-access?
-  "Enterprise version. Whether the Database with `database-id` is a router database not granted anonymous access."
+(defenterprise anonymous-access-refusing-database-ids
+  "The ids among `database-ids` of the router databases not granted anonymous access."
   :feature :none
-  [database-id]
-  (and (database-routing.db/router-exists? database-id)
-       (not (database-routing.db/router-anonymous-access-granted? database-id))))
+  [database-ids]
+  (into #{}
+        (keep (fn [[database-id granted?]] (when-not granted? database-id)))
+        (database-routing.db/router-anonymous-access-grants-by-database database-ids)))
 
 (defenterprise-schema db-routing-enabled? :- :boolean
   "Returns whether or not the Lib metadata `db` of a Database is either a router or destination database, even while
@@ -133,6 +135,12 @@
   [database-ids]
   (when (seq database-ids)
     (delete-database-routers! (database-routing.db/router-ids-for-databases (vec database-ids)))))
+
+(defmethod database/check-stub-for-databases :model/DatabaseRouter
+  [_model databases]
+  (when (some->> (not-empty (mapv :id databases)) database-routing.db/router-ids-for-databases)
+    (throw (ex-info (tru "A database with database routing enabled cannot be turned into a stub.")
+                    {:status-code 400}))))
 
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 

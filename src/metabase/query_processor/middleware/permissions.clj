@@ -1,7 +1,7 @@
 (ns metabase.query-processor.middleware.permissions
   "Middleware for checking that the current user has permissions to run the current query."
   (:require
-   [metabase.api.common :refer [*current-user-id*]]
+   [metabase.api.common :refer [*current-user-id* *is-superuser?* *previewing-admin-id*]]
    [metabase.audit-app.core :as audit]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
@@ -84,14 +84,13 @@
         ;; if card-id is bound this means that this is not an ad hoc query and we can just
         ;; check that the user has permission to read this card
         *card-id*
-        (do (query-perms/check-card-read-perms database-id *card-id*)
+        (do (query-perms/check-cards-read-perms database-id [*card-id*])
             (query-perms/check-card-result-metadata-data-perms database-id *card-id*)
             (when-not (query-perms/has-perm-for-query? query :perms/view-data required-perms)
               (throw (query-perms/perms-exception required-perms)))
             (let [other-card-ids (remove #{*card-id*} source-card-ids)]
               (query-perms/check-cards-read-perms database-id other-card-ids)
-              (doseq [card-id other-card-ids]
-                (query-perms/check-card-result-metadata-data-perms database-id card-id))))
+              (query-perms/check-cards-result-metadata-data-perms database-id other-card-ids)))
 
         ;; set when querying for field values of dashboard filters, which only require
         ;; collection perms for the dashboard and not ad-hoc query perms
@@ -104,8 +103,7 @@
           ;; the mapped Card, so this is the only check. The result_metadata check covers tables a Card's saved
           ;; columns name but its query footprint does not.
           (query-perms/check-cards-read-perms database-id source-card-ids)
-          (doseq [card-id source-card-ids]
-            (query-perms/check-card-result-metadata-data-perms database-id card-id))
+          (query-perms/check-cards-result-metadata-data-perms database-id source-card-ids)
           (when-not (query-perms/has-perm-for-query? query :perms/view-data required-perms)
             (throw (query-perms/perms-exception required-perms))))
 
@@ -118,12 +116,27 @@
           ;; Check that we have the data permissions to run this card
           (query-perms/check-data-perms query required-perms :throw-exceptions? true)
           ;; Check that all columns from source cards result_metadata are accessible
-          (doseq [card-id source-card-ids]
-            (query-perms/check-card-result-metadata-data-perms database-id card-id))
+          (query-perms/check-cards-result-metadata-data-perms database-id source-card-ids)
           ;; Recursively check permissions for any Cards referenced by this query via template tags
           (doseq [{query :dataset-query} (lib/template-tags-referenced-cards
                                           (lib/query (qp.store/metadata-provider) query))]
             (check-query-permissions* query)))))))
+
+(defn- check-no-typed-sql-in-preview
+  "Throws a 403 when a preview runs SQL that isn't a saved Card's or a Sandbox's: typed SQL can write to the Database.
+  A saved Card's SQL runs as written, a write included, as it does when the person opens the Card. SQL run under
+  `as-admin` passes: the person is never an admin, so the server chose that SQL, such as the query that learns the
+  columns of a Sandbox's SQL question."
+  [query]
+  (when (and *previewing-admin-id*
+             (not *is-superuser?*)
+             (not *card-id*)
+             (:native? (query-perms/query->source-ids query)))
+    (throw (ex-info (tru "This preview is read-only, so only saved SQL questions can run.")
+                    {:type               qp.error-type/missing-required-permissions
+                     :permissions-error? true
+                     :status-code        403
+                     :error-code         "preview-read-only"}))))
 
 (defn check-query-permissions
   "Middleware that check that the current user has permissions to run the current query. This only applies if
@@ -132,6 +145,7 @@
   'publishing' a Card)."
   [qp]
   (fn [query rff]
+    (check-no-typed-sql-in-preview query)
     (check-query-permissions* query)
     (qp query rff)))
 
@@ -153,7 +167,7 @@
   [{database-id :database, :as query} :- ::lib.schema/query]
   (check-no-sandboxed-action-access database-id)
   (when *card-id*
-    (query-perms/check-card-read-perms database-id *card-id*))
+    (query-perms/check-cards-read-perms database-id [*card-id*]))
   (when-not (query-perms/check-data-perms
              query
              (query-perms/required-perms-for-query query :already-preprocessed? true)

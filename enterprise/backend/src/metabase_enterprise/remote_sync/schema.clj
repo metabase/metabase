@@ -13,6 +13,7 @@
    [metabase.measures.schema :as measures.schema]
    [metabase.native-query-snippets.schema :as native-query-snippets.schema]
    [metabase.queries.schema :as queries.schema]
+   [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.segments.schema :as segments.schema]
    [metabase.timeline.schema :as timeline.schema]
    [metabase.transforms.schema :as transforms.schema]
@@ -54,6 +55,7 @@
 (def ^:private item-data
   "The schema of the `:data` of an item of each model: a row of the model, with what remote sync hydrates of it."
   {"action"             ::actions.schema/action
+   "actiontest"         ::data-testing.schema/action-test
    "card"               ::queries.schema/card
    "cardtest"           ::data-testing.schema/card-test
    "collection"         ::collections.schema/collection
@@ -69,6 +71,7 @@
    "segment"            ::segments.schema/segment
    "segmenttest"        ::data-testing.schema/segment-test
    "tableusersettings"  ::warehouse-schema.schema/table-user-settings
+   "testfixture"        ::data-testing.schema/test-fixture.synced-item
    "testsuite"          ::data-testing.schema/test-suite.synced-item
    "timeline"           ::timeline.schema/timeline
    "transform"          ::transforms.schema/transform
@@ -207,3 +210,27 @@
    [:version                 {:optional true} [:maybe :string]]
    [:conflicts               {:optional true} [:maybe [:or [:sequential :string] [:set :string]]]]
    [:outcome                 {:optional true} [:maybe ::remote-sync-task.outcome]]])
+
+(mr/def ::worktree-user
+  "A user as a worktree lists them."
+  [:map {:closed true}
+   [:id          ms/PositiveInt]
+   [:email       :string]
+   [:first_name  [:maybe :string]]
+   [:last_name   [:maybe :string]]
+   [:common_name [:maybe :string]]])
+
+(mr/def ::worktree
+  "A worktree, a checkout of a remote sync branch whose content lives in the same tables as the main app, with the user
+  who created it and the users working in it when hydrated."
+  [:merge
+   ::remote-sync.schema/worktree
+   [:map {:closed true}
+    [:creator {:optional true} [:maybe ::worktree-user]]
+    [:users   {:optional true} [:sequential ::worktree-user]]]])
+
+(mr/def ::worktree.update
+  "The columns of a worktree a create or update sets."
+  [:map {:closed true}
+   [:branch     {:optional true} ms/NonBlankString]
+   [:creator_id {:optional true} [:maybe ms/PositiveInt]]])
