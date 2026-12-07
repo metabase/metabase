@@ -8,6 +8,7 @@ import type {
   GetLibraryCollectionResponse,
   LibraryCollection,
   RegularCollectionId,
+  RemoteSyncType,
   TestRemoteSyncConnectionRequest,
   UpdateRemoteSyncSettingsRequest,
 } from "metabase-types/api";
@@ -58,9 +59,10 @@ export function getInitialValues(
 }
 
 export function canChangeSyncedCollections(
-  values: SettingsFormValues,
+  syncType: RemoteSyncType,
+  protectMainBranch: boolean,
 ): boolean {
-  return values.type === "read-write" && !values.protectMainBranch;
+  return syncType === "read-write" && !protectMainBranch;
 }
 
 export function getSettingsRequest(
@@ -75,7 +77,10 @@ export function getSettingsRequest(
     "remote-sync-auto-import": values.autoImport,
     "remote-sync-branch-read-only":
       values.type === "read-write" && values.protectMainBranch,
-    collections: canChangeSyncedCollections(values)
+    collections: canChangeSyncedCollections(
+      values.type,
+      values.protectMainBranch,
+    )
       ? getCollectionChanges(values, collections, library)
       : null,
   };

@@ -7,10 +7,12 @@ import {
   within,
 } from "__support__/ui";
 import { openInBlankWindow } from "metabase/utils/dom";
-import type { Collection, RegularCollectionId } from "metabase-types/api";
+import type {
+  Collection,
+  RegularCollectionId,
+  RemoteSyncType,
+} from "metabase-types/api";
 import { createMockCollection } from "metabase-types/api/mocks";
-
-import type { SettingsFormValues } from "../../../types";
 
 import { OfficialCollectionsWarning } from "./OfficialCollectionsWarning";
 
@@ -58,35 +60,28 @@ const OFFICIAL_TENANT_COLLECTION = createMockCollection({
 });
 
 type SetupOpts = {
-  collections?: Collection[];
-  tenantCollections?: Collection[];
-  syncType?: SettingsFormValues["type"];
+  syncType?: RemoteSyncType;
   protectMainBranch?: boolean;
   syncedCollections?: Record<RegularCollectionId, boolean>;
+  collections?: Collection[];
+  tenantCollections?: Collection[];
 };
 
 function setup({
-  collections = [],
-  tenantCollections = [],
   syncType = "read-write",
   protectMainBranch = false,
   syncedCollections = {},
+  collections = [],
+  tenantCollections = [],
 }: SetupOpts) {
-  const values: SettingsFormValues = {
-    url: "",
-    token: "",
-    type: syncType,
-    branch: "",
-    autoImport: true,
-    protectMainBranch,
-    collections: syncedCollections,
-  };
   mockGetBoundingClientRect();
   renderWithProviders(
     <OfficialCollectionsWarning
+      syncType={syncType}
+      protectMainBranch={protectMainBranch}
+      syncedCollections={syncedCollections}
       collections={collections}
       tenantCollections={tenantCollections}
-      values={values}
     />,
   );
 }

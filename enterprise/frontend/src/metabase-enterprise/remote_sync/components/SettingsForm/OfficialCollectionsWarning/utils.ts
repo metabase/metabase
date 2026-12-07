@@ -1,8 +1,18 @@
 import { isRootCollection } from "metabase/common/collections/utils";
-import type { Collection, CollectionId } from "metabase-types/api";
+import type {
+  Collection,
+  CollectionId,
+  RegularCollectionId,
+  RemoteSyncType,
+} from "metabase-types/api";
 
-import type { SettingsFormValues } from "../../../types";
 import { canChangeSyncedCollections } from "../utils";
+
+type GetUnsyncedCollectionsOpts = {
+  syncType: RemoteSyncType;
+  protectMainBranch: boolean;
+  syncedCollections: Record<RegularCollectionId, boolean>;
+};
 
 function getTopLevelCollectionId(collection: Collection): CollectionId {
   const topLevelAncestor = collection.effective_ancestors?.find(
@@ -13,20 +23,26 @@ function getTopLevelCollectionId(collection: Collection): CollectionId {
 
 function isSyncedInForm(
   collection: Collection,
-  values: SettingsFormValues,
+  syncedCollections: Record<RegularCollectionId, boolean>,
 ): boolean {
   const topLevelCollectionId = getTopLevelCollectionId(collection);
   return (
     typeof topLevelCollectionId === "number" &&
-    values.collections[topLevelCollectionId] === true
+    syncedCollections[topLevelCollectionId] === true
   );
 }
 
 export function getUnsyncedCollections(
   collections: Collection[],
-  values: SettingsFormValues,
+  {
+    syncType,
+    protectMainBranch,
+    syncedCollections,
+  }: GetUnsyncedCollectionsOpts,
 ): Collection[] {
-  return canChangeSyncedCollections(values)
-    ? collections.filter((collection) => !isSyncedInForm(collection, values))
+  return canChangeSyncedCollections(syncType, protectMainBranch)
+    ? collections.filter(
+        (collection) => !isSyncedInForm(collection, syncedCollections),
+      )
     : collections.filter((collection) => !collection.is_remote_synced);
 }

@@ -320,9 +320,11 @@ function PageFormBody({
           <ConnectionSection />
         </SettingsSection>
         <OfficialCollectionsWarning
+          syncType={values.type}
+          protectMainBranch={values.protectMainBranch}
+          syncedCollections={values.collections}
           collections={officialCollections}
           tenantCollections={officialTenantCollections}
-          values={values}
         />
         <CollapsibleSettingsSection
           title={t`Advanced`}
