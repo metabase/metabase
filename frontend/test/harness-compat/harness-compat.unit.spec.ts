@@ -81,6 +81,7 @@ describe("the node:test runner", () => {
   it.each([
     {
       fixture: FIXTURE_THAT_LEAVES_REACT_STUCK,
+      status: "failed",
       tests: {
         "leaves React inside a commit": "failed",
         "is skipped, because React cannot render": "pending",
@@ -89,6 +90,7 @@ describe("the node:test runner", () => {
     },
     {
       fixture: "react-stuck-in-before-all.fixture.js",
+      status: "failed",
       tests: {
         "a block fails with its beforeAll hook": "failed",
         "a later block is skipped, because React cannot render": "pending",
@@ -96,36 +98,30 @@ describe("the node:test runner", () => {
     },
     {
       fixture: "react-stuck-in-after-all.fixture.js",
+      status: "failed",
       tests: {
         "a block passes before its afterAll hook leaves React stuck": "passed",
         "a later block is skipped, because React cannot render": "pending",
       },
     },
+    {
+      fixture: "react-stuck-in-passing-test.fixture.js",
+      status: "passed",
+      tests: {
+        "passes after it leaves React stuck": "passed",
+      },
+    },
   ])(
     "runs the next file in a new worker after $fixture leaves React stuck",
-    ({ fixture, tests }) => {
-      const files = [fixture, "after-react-stuck.fixture.js"];
-      const { results, runs } = runInGivenOrder(files);
+    ({ fixture, status, tests }) => {
+      const { results, pids } = runInGivenOrder([
+        fixture,
+        "after-react-stuck.fixture.js",
+      ]);
 
-      expect(results[fixture]).toEqual({ status: "failed", tests });
+      expect(results[fixture]).toEqual({ status, tests });
       expect(results["after-react-stuck.fixture.js"].status).toBe("passed");
-      expect(runs.map(({ file }) => file)).toEqual(files);
-      expect(runs[1].pid).not.toBe(runs[0].pid);
-    },
-    RUN_TIMEOUT_MS,
-  );
-
-  it(
-    "runs the next file in a new worker after a passing test leaves React stuck",
-    () => {
-      const fixture = "react-stuck-in-passing-test.fixture.js";
-      const files = [fixture, "after-react-stuck.fixture.js"];
-      const { results, runs } = runInGivenOrder(files);
-
-      expect(results[fixture].status).toBe("passed");
-      expect(results["after-react-stuck.fixture.js"].status).toBe("passed");
-      expect(runs.map(({ file }) => file)).toEqual(files);
-      expect(runs[1].pid).not.toBe(runs[0].pid);
+      expect(pids[1]).not.toBe(pids[0]);
     },
     RUN_TIMEOUT_MS,
   );
@@ -133,13 +129,14 @@ describe("the node:test runner", () => {
   it(
     "keeps the canvas mocks of an earlier file in the same worker through jest.resetAllMocks",
     () => {
-      const files = ["canvas-keeper.fixture.js", "canvas-reset.fixture.js"];
-      const { results, runs } = runInGivenOrder(files);
+      const { results, pids } = runInGivenOrder([
+        "canvas-keeper.fixture.js",
+        "canvas-reset.fixture.js",
+      ]);
 
       expect(results["canvas-keeper.fixture.js"].status).toBe("passed");
       expect(results["canvas-reset.fixture.js"].status).toBe("passed");
-      expect(runs.map(({ file }) => file)).toEqual(files);
-      expect(runs[1].pid).toBe(runs[0].pid);
+      expect(pids[1]).toBe(pids[0]);
     },
     RUN_TIMEOUT_MS,
   );
@@ -279,11 +276,11 @@ function runJestOutput(runner: Runner, args: string[]): string {
   return stdout + stderr;
 }
 
-// Runs dom fixtures on the node:test runner in the given order, and returns
-// their results and the process that ran each one.
+// Runs dom fixtures on the node:test runner in the given order, checks that
+// order, and returns their results and the process that ran each one.
 function runInGivenOrder(files: string[]): {
   results: Record<string, FileSummary>;
-  runs: Array<{ file: string; pid: string }>;
+  pids: string[];
 } {
   const paths = files.map((file) => path.join(DOM_FIXTURES, file));
   const runLog = path.join(
@@ -305,7 +302,8 @@ function runInGivenOrder(files: string[]): {
         const [file, pid] = line.split(" ");
         return { file, pid };
       });
-    return { results, runs };
+    expect(runs.map(({ file }) => file)).toEqual(files);
+    return { results, pids: runs.map(({ pid }) => pid) };
   } finally {
     fs.rmSync(runLog, { force: true });
   }
