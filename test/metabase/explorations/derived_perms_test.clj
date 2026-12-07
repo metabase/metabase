@@ -456,21 +456,22 @@
 
 (deftest search-documents-respect-exploration-visibility-test
   (mt/with-non-admin-groups-no-root-collection-perms
-    (let [creator (mt/user->id :lucky)
-          thread  (thread-with-snapshots! [{:creator-id creator, :table :venues, :token nil}])]
-      (mt/with-temp [:model/Collection {cid :id}      {}
-                     :model/Document   {ordinary :id} {:collection_id cid}
-                     :model/Document   {summary :id}  {:collection_id  cid
-                                                       :exploration_id (exploration-of-thread thread)
-                                                       :creator_id     creator}]
-        (perms/grant-collection-read-permissions! (perms-group/all-users) cid)
-        (let [hits [{:id ordinary, :type "document"} {:id summary, :type "document"}]]
-          (mt/with-test-user :rasta
-            (is (= [{:id ordinary, :type "document", :can_write false}]
-                   (#'search/validate-and-enrich-documents false hits))))
-          (mt/with-test-user :crowberto
-            (is (= (mapv #(assoc % :can_write true) hits)
-                   (#'search/validate-and-enrich-documents false hits)))))))))
+    (t2/with-transaction [_conn nil {:rollback-only true}]
+      (let [creator (mt/user->id :lucky)
+            thread  (thread-with-snapshots! [{:creator-id creator, :table :venues, :token nil}])]
+        (mt/with-temp [:model/Collection {cid :id}      {}
+                       :model/Document   {ordinary :id} {:collection_id cid}
+                       :model/Document   {summary :id}  {:collection_id  cid
+                                                         :exploration_id (exploration-of-thread thread)
+                                                         :creator_id     creator}]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) cid)
+          (let [hits [{:id ordinary, :type "document"} {:id summary, :type "document"}]]
+            (mt/with-test-user :rasta
+              (is (= [{:id ordinary, :type "document", :can_write false}]
+                     (#'search/validate-and-enrich-documents false hits))))
+            (mt/with-test-user :crowberto
+              (is (= (mapv #(assoc % :can_write true) hits)
+                     (#'search/validate-and-enrich-documents false hits))))))))))
 
 (deftest content-gate-answers-many-documents-as-one-by-one-test
   (testing "the gate answered for a list of Summary documents gives each the verdict it gets alone"
