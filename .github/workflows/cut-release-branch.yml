@@ -94,19 +94,6 @@ jobs:
           git push -u origin "$BRANCH"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      # CURRENT_VERSION is an org-level variable — that's the canonical one,
-      # shared across repos. A repo-level variable of the same name would
-      # shadow it (repo vars override org vars), so we deliberately update
-      # the org-level value here and rely on no repo-level override existing.
-      - name: Bump vars.CURRENT_VERSION
-        id: bump
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.METABASE_AUTOMATION_USER_TOKEN }}
-        run: |
-          gh variable set CURRENT_VERSION \
-            --body "${{ steps.preflight.outputs.next }}" \
-            --org "${{ github.repository_owner }}"
 
       # Pre-create the milestone for the version AFTER this cut, so it's
       # already open when next time's backfill needs somewhere to assign
@@ -165,6 +152,15 @@ jobs:
               }
               throw err;
             }
+
+      - name: Configure Tailscale
+        uses: tailscale/github-action@306e68a486fd2350f2bfc3b19fcd143891a4a2d8 # v4.1.2
+        with:
+          oauth-client-id: ${{ secrets.PR_ENV_TAILSCALE_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.PR_ENV_TAILSCALE_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.50.1
+          sha256sum: d9fe6b480fb5078f0aa57dace686898dda7e2a768884271159faa74846bfb576
 
       # Log the cut on stats.metabase.com so the release timeline picks it up.
       # timeline_id 14 = the major releases timeline.
