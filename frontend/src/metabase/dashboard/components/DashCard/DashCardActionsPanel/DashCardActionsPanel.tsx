@@ -28,6 +28,7 @@ import type {
   DashboardCard,
   VisualizationSettings,
 } from "metabase-types/api";
+import { isProductAnalysisCard } from "metabase-types/guards";
 import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
 import { canEditQuestion } from "../DashCardMenu/utils";
@@ -145,6 +146,11 @@ function DashCardActionsPanelInner({
     );
   }
 
+  const isAnalysis =
+    dashcard != null &&
+    isQuestionDashCard(dashcard) &&
+    isProductAnalysisCard(dashcard.card);
+
   const canAddFilter = useMemo(() => {
     if (!dashcard || !supportsInlineParameters(dashcard)) {
       return false;
@@ -185,6 +191,7 @@ function DashCardActionsPanelInner({
     if (
       (isVisualizerDashboardCard(dashcard) ||
         isVisualizerSupportedVisualization(dashcard?.card.display)) &&
+      !isAnalysis &&
       onEditVisualization
     ) {
       const label = isVisualizerDashboardCard(dashcard)
@@ -206,7 +213,8 @@ function DashCardActionsPanelInner({
     if (
       !disableSettingsConfig &&
       !isVisualizerDashboardCard(dashcard) &&
-      !isVisualizerSupportedVisualization(dashcard?.card.display)
+      (isAnalysis ||
+        !isVisualizerSupportedVisualization(dashcard?.card.display))
     ) {
       buttons.push(
         <ChartSettingsButton
@@ -226,6 +234,7 @@ function DashCardActionsPanelInner({
       !isVisualizerSupportedVisualization(dashcard?.card.display) &&
       !isVirtualDashCard(dashcard) &&
       !isDisabledForVisualizer(dashcard?.card.display) &&
+      !isAnalysis &&
       onEditVisualization
     ) {
       buttons.push(

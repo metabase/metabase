@@ -55,6 +55,8 @@ function getSuccessMessage(cardType: CardType) {
       return t`Model description updated`;
     case "metric":
       return t`Metric description updated`;
+    case "product-analysis":
+      return t`Product analysis description updated`;
   }
 }
 
@@ -66,5 +68,7 @@ function getErrorMessage(cardType: CardType) {
       return t`Failed to update model description`;
     case "metric":
       return t`Failed to update metric description`;
+    case "product-analysis":
+      return t`Failed to update product analysis description`;
   }
 }

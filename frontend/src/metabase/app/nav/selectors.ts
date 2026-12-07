@@ -1,5 +1,6 @@
 import { createSelector } from "@reduxjs/toolkit";
 
+import { cardApi } from "metabase/api";
 import { getUser } from "metabase/current-user";
 import {
   getDashboard,
@@ -51,6 +52,23 @@ export const getIsMetricsViewer = createSelector([getRouterPath], (path) => {
   return path.startsWith("/explore");
 });
 
+const PRODUCT_ANALYSIS_PATH = new RegExp(
+  `${Urls.PRODUCT_ANALYSIS_ROOT_URL}/([^/]+)`,
+);
+
+export const getProductAnalysisId = createSelector([getRouterPath], (path) => {
+  const match = path.match(PRODUCT_ANALYSIS_PATH);
+  return match != null ? Urls.extractEntityId(match[1]) : undefined;
+});
+
+/** Keep in sync with the app bar's `useGetCardQuery({ id })`. */
+const getProductAnalysis = (state: State, props?: RouterProps) => {
+  const id = getProductAnalysisId(state, props);
+  return id !== undefined
+    ? cardApi.endpoints.getCard.select({ id })(state).data
+    : undefined;
+};
+
 export const getIsLogoVisible = createSelector(
   [selectIsWithinIframe, getEmbedOptions],
   (isEmbeddingIframe, embedOptions) => {
@@ -101,6 +119,7 @@ const PATHS_WITH_COLLECTION_BREADCRUMBS = [
   /\/metric\//,
   /\/dashboard\//,
   /\/document\//,
+  new RegExp(`${Urls.PRODUCT_ANALYSIS_ROOT_URL}/`),
 ];
 
 // Paths where collection identity comes from the URL itself, so breadcrumbs
@@ -117,6 +136,7 @@ export const getIsCollectionPathVisible = createSelector(
     selectIsWithinIframe,
     getEmbedOptions,
     getCurrentExploration,
+    getProductAnalysis,
   ],
   (
     question,
@@ -126,6 +146,7 @@ export const getIsCollectionPathVisible = createSelector(
     isEmbedded,
     embedOptions,
     exploration,
+    productAnalysis,
   ) => {
     if (isEmbedded && !embedOptions.breadcrumbs) {
       return false;
@@ -148,7 +169,8 @@ export const getIsCollectionPathVisible = createSelector(
       ((question != null && question.isSaved()) ||
         dashboard != null ||
         document !== null ||
-        exploration != null) &&
+        exploration != null ||
+        productAnalysis != null) &&
       PATHS_WITH_COLLECTION_BREADCRUMBS.some((pattern) => pattern.test(path))
     );
   },
@@ -257,6 +279,7 @@ export const getCollectionId = createSelector(
     getDetailViewState,
     getRouterPath,
     getCurrentExploration,
+    getProductAnalysis,
   ],
   (
     question,
@@ -266,9 +289,14 @@ export const getCollectionId = createSelector(
     detailView,
     path,
     exploration,
+    productAnalysis,
   ) => {
     if (detailView) {
       return detailView.collectionId;
+    }
+
+    if (productAnalysis) {
+      return productAnalysis.collection_id;
     }
 
     if (document) {

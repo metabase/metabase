@@ -4,7 +4,10 @@ import _ from "underscore";
 import * as Yup from "yup";
 
 import { FormCollectionAndDashboardPicker } from "metabase/common/collections/containers/FormCollectionAndDashboardPicker";
-import { getEntityTypeFromCardType } from "metabase/common/collections/utils";
+import {
+  canSaveToDashboard,
+  getEntityTypeFromCardType,
+} from "metabase/common/collections/utils";
 import { FormDashboardTabSelect } from "metabase/common/components/FormDashboardTabSelect";
 import type { OmniPickerItem } from "metabase/common/components/Pickers";
 import { QUESTION_NAME_MAX_LENGTH } from "metabase/common/utils/card";
@@ -96,8 +99,11 @@ export const CopyCardForm = ({
     onSaved?.(newCard, { dashboardTabId });
   };
 
+  const entityType = model ? getEntityTypeFromCardType(model) : undefined;
   const models: OmniPickerItem["model"][] =
-    model === "question" ? ["collection", "dashboard"] : ["collection"];
+    entityType !== undefined && canSaveToDashboard(entityType)
+      ? ["collection", "dashboard"]
+      : ["collection"];
 
   return (
     <FormProvider
@@ -128,7 +134,7 @@ export const CopyCardForm = ({
               dashboardIdFieldName="dashboard_id"
               dashboardTabIdFieldName="dashboard_tab_id"
               title={t`Where do you want to save this?`}
-              entityType={model ? getEntityTypeFromCardType(model) : undefined}
+              entityType={entityType}
               collectionPickerModalProps={{ models }}
             />
             <FormDashboardTabSelect

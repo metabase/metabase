@@ -67,6 +67,7 @@ import {
   createMockNumericColumn,
   createMockParameter,
   createMockPlaceholderDashboardCard,
+  createMockProductAnalysis,
   createMockTextDashboardCard,
   createMockTimeline,
   createMockTimelineEvent,
@@ -980,6 +981,40 @@ describe("DashCard", () => {
         expect(getTitle()).toHaveAttribute("href", `/question/7-${slug}`);
       },
     );
+
+    it("should link an analysis title to its analysis page", async () => {
+      const card = createMockCard({
+        id: 7,
+        name: "Weekly habit",
+        display: "line",
+        type: "product-analysis",
+        product_analysis: createMockProductAnalysis(),
+        dataset_query: ORDERS_QUERY,
+      });
+      const dashcard = createMockDashboardCard({ card_id: card.id, card });
+      const dataset = createMockDataset({
+        data: createMockDatasetData({
+          cols: [createdAtColumn, countColumn],
+          rows: [["2025-01-01T00:00:00Z", 10]],
+        }),
+      });
+
+      setup({
+        dashboard: createMockDashboard({ dashcards: [dashcard] }),
+        dashcard,
+        dashcardData: { [dashcard.id]: { [card.id]: dataset } },
+        withMetadata: true,
+      });
+
+      const getTitle = () => screen.getByRole("link", { name: "Weekly habit" });
+      await waitFor(() => expect(getTitle()).toHaveAttribute("href", "#"));
+
+      act(() => getTitle().focus());
+      expect(getTitle()).toHaveAttribute(
+        "href",
+        "/product-analysis/7-weekly-habit",
+      );
+    });
 
     it("should keep the map title a placeholder link until it is hovered", async () => {
       const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });

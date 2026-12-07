@@ -226,6 +226,7 @@ export const useAnalysis = <K extends ProductAnalyticsKind>({
             {
               card: {
                 id: cardId,
+                type: "product-analysis",
                 name: build.title,
                 display: build.display,
                 visualization_settings: build.vizSettings,

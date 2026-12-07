@@ -13,6 +13,7 @@ import {
   isDashcardLoading,
   parseTabSlug,
   setDashboardHeaderParameterIndex,
+  supportsInlineParameters,
   syncParametersAndEmbeddingParams,
 } from "metabase/dashboard/utils";
 import { SERVER_ERROR_TYPES } from "metabase/utils/errors";
@@ -21,6 +22,7 @@ import { createMockUiParameter } from "metabase-lib/v1/parameters/mock";
 import type { ParameterValueOrArray } from "metabase-types/api";
 import {
   createMockActionDashboardCard,
+  createMockCard,
   createMockColumn,
   createMockDashboard,
   createMockDashboardCard,
@@ -29,6 +31,7 @@ import {
   createMockDatasetData,
   createMockHeadingDashboardCard,
   createMockParameter,
+  createMockProductAnalysis,
   createMockTextDashboardCard,
   createMockVirtualDashCard,
 } from "metabase-types/api/mocks";
@@ -874,6 +877,26 @@ describe("Dashboard utils", () => {
         ]);
       });
     });
+  });
+});
+
+describe("supportsInlineParameters", () => {
+  it("should support question and heading cards", () => {
+    expect(supportsInlineParameters(createMockDashboardCard())).toBe(true);
+    expect(supportsInlineParameters(createMockHeadingDashboardCard())).toBe(
+      true,
+    );
+  });
+
+  it("should not support product analysis cards", () => {
+    const dashcard = createMockDashboardCard({
+      card: createMockCard({
+        type: "product-analysis",
+        product_analysis: createMockProductAnalysis(),
+      }),
+    });
+
+    expect(supportsInlineParameters(dashcard)).toBe(false);
   });
 });
 

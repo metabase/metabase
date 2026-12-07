@@ -33,13 +33,19 @@ export type EntityType = CollectionItemModel;
 export function getEntityTypeFromCardType(cardType: CardType): EntityType {
   switch (cardType) {
     case "question":
-    case "product-analysis":
       return "card";
     case "model":
       return "dataset";
     case "metric":
       return "metric";
+    case "product-analysis":
+      return "product-analysis";
   }
+}
+
+/** Questions and product analyses can be saved into a dashboard, as well as a collection. */
+export function canSaveToDashboard(entityType: EntityType): boolean {
+  return entityType === "card" || entityType === "product-analysis";
 }
 
 export function nonPersonalOrArchivedCollection(
@@ -259,6 +265,7 @@ export function getItemBookmarkType(
   switch (item.model) {
     case "dataset":
     case "metric":
+    case "product-analysis":
       return "card";
     case "action":
       return undefined;
@@ -281,7 +288,12 @@ export function canBookmarkItem({ model, type, archived }: CollectionItem) {
     return false;
   }
 
-  if (type === "question" || type === "model" || type === "metric") {
+  if (
+    type === "question" ||
+    type === "model" ||
+    type === "metric" ||
+    type === "product-analysis"
+  ) {
     return true;
   }
 

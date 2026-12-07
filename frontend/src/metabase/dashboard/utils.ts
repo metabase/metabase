@@ -45,6 +45,7 @@ import type {
   VirtualCard,
   VirtualDashboardCard,
 } from "metabase-types/api";
+import { isProductAnalysisCard } from "metabase-types/guards";
 import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
 export function syncParametersAndEmbeddingParams(before: any, after: any) {
@@ -128,7 +129,11 @@ export function isIFrameDashCard(
 export function supportsInlineParameters(
   dashcard: BaseDashboardCard,
 ): dashcard is QuestionDashboardCard | VirtualDashboardCard {
-  return isQuestionDashCard(dashcard) || isHeadingDashCard(dashcard);
+  const isAnalysis =
+    isQuestionDashCard(dashcard) && isProductAnalysisCard(dashcard.card);
+  return (
+    (isQuestionDashCard(dashcard) && !isAnalysis) || isHeadingDashCard(dashcard)
+  );
 }
 
 type DashboardCardWithInlineFilters = (

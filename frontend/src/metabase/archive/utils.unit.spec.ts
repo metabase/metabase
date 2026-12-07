@@ -2,6 +2,7 @@ import {
   createMockCard,
   createMockCollectionItem,
   createMockDashboard,
+  createMockProductAnalysis,
 } from "metabase-types/api/mocks";
 
 import { getParentEntityLink } from "./utils";
@@ -32,6 +33,17 @@ describe("getParentEntityLink", () => {
       dashboard_id: 123,
     });
     const link = getParentEntityLink(updatedQuestion, undefined);
+    expect(link).toBe("/dashboard/123");
+  });
+
+  it("should generate dashboard link for an analysis saved in a dashboard", () => {
+    const updatedAnalysis = createMockCard({
+      archived: false,
+      type: "product-analysis",
+      product_analysis: createMockProductAnalysis(),
+      dashboard_id: 123,
+    });
+    const link = getParentEntityLink(updatedAnalysis, undefined);
     expect(link).toBe("/dashboard/123");
   });
 });

@@ -2,7 +2,7 @@ import { t } from "ttag";
 
 import type { SearchModel } from "metabase-types/api";
 
-type ModelNames = SearchModel | "user";
+type ModelNames = SearchModel | "product-analysis" | "user";
 
 const TRANSLATED_NAME_BY_MODEL_TYPE: Record<ModelNames, string> = {
   get action() {
@@ -31,6 +31,9 @@ const TRANSLATED_NAME_BY_MODEL_TYPE: Record<ModelNames, string> = {
   },
   get metric() {
     return t`Metric`;
+  },
+  get "product-analysis"() {
+    return t`Product analysis`;
   },
   get segment() {
     return t`Segment`;

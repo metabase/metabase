@@ -59,6 +59,7 @@ export type MovableItem =
   | Movable<"card", Card>
   | Movable<"dataset", Card>
   | Movable<"metric", Card>
+  | Movable<"product-analysis", Card>
   | Movable<"dashboard", Dashboard>
   | Movable<"collection", Collection>
   | Movable<"snippet-collection", Collection>
@@ -72,7 +73,7 @@ export type MovableItem =
 export type MovableModel = MovableItem["model"];
 
 type MovedEntity<T extends MovableItem> = T extends {
-  model: "card" | "dataset" | "metric";
+  model: "card" | "dataset" | "metric" | "product-analysis";
 }
   ? Card
   : T extends { model: "dashboard" }
@@ -95,6 +96,7 @@ const MOVABLE_MODELS = new Set<MovableModel>([
   "card",
   "dataset",
   "metric",
+  "product-analysis",
   "dashboard",
   "collection",
   "snippet-collection",
@@ -121,6 +123,7 @@ const LABELS = {
   card: () => t`question`,
   dataset: () => t`model`,
   metric: () => t`metric`,
+  "product-analysis": () => t`product analysis`,
   dashboard: () => t`dashboard`,
   collection: () => t`collection`,
   "snippet-collection": () => t`folder`,
@@ -170,6 +173,7 @@ export function useSetCollection() {
           { model: "card" },
           { model: "dataset" },
           { model: "metric" },
+          { model: "product-analysis" },
           ({ id }) => {
             const update = isCollectionDestination(destination)
               ? {
@@ -301,6 +305,7 @@ export function useSetCollection() {
           { model: "card" },
           { model: "dataset" },
           { model: "metric" },
+          { model: "product-analysis" },
           async ({ id }) => {
             const card = await dispatch(
               cardApi.endpoints.getCard.initiate({ id }),
