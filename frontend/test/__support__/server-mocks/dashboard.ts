@@ -75,7 +75,7 @@ export function setupCopyDashboardEndpoint(
   fetchMock.post(`path:/api/dashboard/${dashboardId}/copy`, copy);
 }
 
-type DashboardStoreOpts = {
+export type DashboardStoreOpts = {
   /**
    * With `cards`, PUT also stores the dashcards of the request: it drops the
    * stored dashcards that the request does not list, and gives a question
