@@ -17,39 +17,37 @@ export function isReactStuck(): boolean {
   if (!isReactDom(reactDom)) {
     return false;
   }
-  // When React is not stuck, the flush runs the work that is pending. Its
-  // console messages go to the console, and an error that it throws goes to
-  // stderr without failing a test.
+  // When React is not stuck, the first flush runs the work that is pending.
+  // Its console messages go to the console, and an error that it throws goes
+  // to stderr without failing a test. That work can call flushSync from a
+  // lifecycle and print the same warning, and a throw from it can leave React
+  // stuck, so only the second flush, with no work left, decides.
   const consoleError = console.error;
-  let isStuck = false;
+  let warned = false;
   console.error = (...args: unknown[]) => {
     if (String(args[0]).includes(FLUSH_DURING_WORK)) {
-      isStuck = true;
+      warned = true;
     } else {
       consoleError.apply(console, args);
     }
   };
   try {
-    // A throw out of React's commit is what leaves React stuck, so a flush
-    // that throws is followed by one that can find that state.
-    if (flushThrew(reactDom)) {
-      flushThrew(reactDom);
-    }
+    flushReportingErrors(reactDom);
+    warned = false;
+    flushReportingErrors(reactDom);
   } finally {
     console.error = consoleError;
   }
-  return isStuck;
+  return warned;
 }
 
-function flushThrew(reactDom: ReactDom): boolean {
+function flushReportingErrors(reactDom: ReactDom): void {
   try {
     reactDom.flushSync(() => {});
-    return false;
   } catch (error) {
     process.stderr.write(
       `[harness] Pending React work threw during the check for stuck React: ${error instanceof Error ? error.stack : String(error)}\n`,
     );
-    return true;
   }
 }
 
