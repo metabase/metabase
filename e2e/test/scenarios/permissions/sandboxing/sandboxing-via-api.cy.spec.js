@@ -72,7 +72,7 @@ describe("admin > permissions > sandboxes (tested via the API)", () => {
         expect(response.statusCode).to.eq(200);
         expect(request.body.login_attributes).to.have.property("User ID", "1");
       });
-      H.modal().button("Done").click();
+      H.modal().findByRole("button", { name: "Done" }).click();
     });
   });
 
