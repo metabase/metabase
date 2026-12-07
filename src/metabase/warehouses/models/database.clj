@@ -804,6 +804,22 @@
            [:databases {:optional true} [:sequential ::warehouses.schema/database]]
            [:context   {:optional true} [:maybe :metabase.events.schema/context]]]])
 
+(defn- publish-unlisted-connection-parameters!
+  "Report the parameters in the additional options of each of `databases` that its driver does not know (see
+  [[driver.u/publish-unlisted-connection-parameters!]]), for each details map whose options differ from those of the
+  `id->stored` Database it updates. A new Database has no stored row, so all its options are reported. Runs no
+  statement."
+  [databases id->stored]
+  (doseq [database databases
+          :let     [stored (id->stored (:id database))
+                    engine (some-> (or (:engine database) (:engine stored)) keyword)]
+          :when    (and engine (driver.impl/registered? engine))
+          k           details-keys
+          options-key (driver/additional-options-keys engine)
+          :let        [options (get-in database [k options-key])]
+          :when       (and (some? options) (not= options (get-in stored [k options-key])))]
+    (driver.u/publish-unlisted-connection-parameters! engine options (:id database))))
+
 (defn- check-new-databases
   "Throw unless every one of the new Database `rows` satisfies these rules, the routers read in one query:
 
@@ -816,11 +832,13 @@
 
 (defn- insert-databases!
   "Insert the Database `rows`, sanitized in an import, `writer` `:import`, with their client secrets stored as Secrets,
-  and return the inserted instances, with the default permissions of each and their sync triggers scheduled."
+  and return the inserted instances, with the default permissions of each, their sync triggers scheduled, and the
+  connection parameters their drivers do not know reported."
   [rows writer]
   (let [rows (cond->> rows (= :import writer) (mapv warehouses.serialization/sanitized-row))
         rows (mapv #(models.secret/handle-incoming-client-secrets! % nil) rows)]
     (u/prog1 (vec (warehouses.db/insert-databases! rows))
+      (publish-unlisted-connection-parameters! <> {})
       (set-new-databases-permissions! <>)
       (run! (comp check-and-schedule-tasks-for-db! t2.realize/realize) <>))))
 
@@ -942,8 +960,8 @@
 
 (defn- update-database-batch!
   "Check and write `updates`, one batch of a call, with `held`, the Databases the caller read, uploads disabled on every
-  other Database first when one of them enables them and the sync triggers rescheduled, and return the changes of the
-  Databases, `{id {:previous-object :object}}`."
+  other Database first when one of them enables them, the sync triggers rescheduled, and the connection parameters
+  their drivers do not know reported, and return the changes of the Databases, `{id {:previous-object :object}}`."
   [updates held writer]
   (let [id->stored (stored-databases updates held)]
     (check-database-updates updates id->stored writer)
@@ -951,6 +969,7 @@
                      (disable-uploads-changes!))
           written  (prepared-updates! updates id->stored writer)]
       (warehouses.db/update-databases! written)
+      (publish-unlisted-connection-parameters! written id->stored)
       (database-changes disabled id->stored (reschedule-databases! written) written))))
 
 (mu/defn update-databases! :- :nil

@@ -1,16 +1,19 @@
 (ns metabase.driver.util-test
   (:require
    [clj-http.client :as http]
+   [clojure.core.memoize :as memoize]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
+   [metabase.driver.events.unlisted-connection-parameter]
    [metabase.driver.h2 :as h2]
    [metabase.driver.impl :as driver.impl]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.util :as driver.u]
+   [metabase.events.core :as events]
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    ;; binds mock metadata providers via the ambient store, which the code under test reads
@@ -21,7 +24,8 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.util.snake-hating-map :as snake-hating-map])
+   [metabase.util.snake-hating-map :as snake-hating-map]
+   [methodical.core :as methodical])
   (:import
    (java.sql SQLException)
    (javax.net.ssl SSLSocketFactory)))
@@ -1011,6 +1015,10 @@
   [_driver]
   ["testSetting" "otherSetting"])
 
+(defmethod driver/connection-parameters ::denylist-driver
+  [_driver]
+  ["harmless" "other" "x"])
+
 (deftest ^:parallel disallowed-connection-parameter-normalizes-both-sides-test
   (is (= "testSetting" (driver.u/disallowed-connection-parameter ::denylist-driver "x=te%C5%BFT_setting")))
   (is (= "otherSetting" (driver.u/disallowed-connection-parameter ::denylist-driver "OTHER-setting.x")))
@@ -1038,6 +1046,149 @@
             (validation-error ::denylist-driver {:db "a?testSetting=x"}))))
   (is (nil? (validation-error ::denylist-driver {:host "db.example.com" :port 5432 :db "d" :user "u" :password "p&q;r"
                                                  :additional-options "harmless=1&other=2"}))))
+
+(driver/register! ::empty-connection-parameters-driver, :abstract? true)
+
+(defmethod driver/connection-parameters ::empty-connection-parameters-driver
+  [_driver]
+  [])
+
+(defmethod driver/host-carrying-parameters ::empty-connection-parameters-driver
+  [_driver]
+  ["proxyHost"])
+
+(defmethod driver/non-host-parameters ::empty-connection-parameters-driver
+  [_driver]
+  ["hostnameInCertificate"])
+
+(defmethod driver/disallowed-connection-parameters ::empty-connection-parameters-driver
+  [_driver]
+  ["socketFactory"])
+
+(driver/register! ::ignores-additional-options-driver, :abstract? true)
+
+(defmethod driver/connection-parameters ::ignores-additional-options-driver
+  [_driver]
+  nil)
+
+;; `publish-event!` is a methodical multimethod, so capture events with a handler on a test-only parent topic
+(def ^:private ^:dynamic *events* nil)
+
+(events/derive! ::unlisted-parameter-test-event :metabase/event)
+(events/derive! :event/unlisted-connection-parameter ::unlisted-parameter-test-event)
+
+(methodical/defmethod events/publish-event! ::unlisted-parameter-test-event
+  [_topic event]
+  (when *events*
+    (swap! *events* conj event)))
+
+(defn- captured-events
+  "The `:event/unlisted-connection-parameter` events published while running `thunk`."
+  [thunk]
+  (binding [*events* (atom [])]
+    (thunk)
+    @*events*))
+
+(defn- publish-and-capture!
+  "The unlisted parameters [[driver.u/publish-unlisted-connection-parameters!]] reports for `options`."
+  [driver options]
+  (mapv :parameter (captured-events #(driver.u/publish-unlisted-connection-parameters! driver options nil))))
+
+(driver/register! ::opts-in-driver, :parent ::denylist-driver, :abstract? true)
+
+(defmethod driver/connection-parameters ::opts-in-driver
+  [driver]
+  ((get-method driver/connection-parameters ::denylist-driver) driver))
+
+(deftest ^:parallel unlisted-connection-parameters-test
+  (testing "names that are not known are reported, in order and once each"
+    (doseq [[opts unlisted] [["harmless=1&unknown=2" ["unknown"]]
+                             ["harmless=1;unknown=2" ["unknown"]]
+                             ["?unknown=2" ["unknown"]]
+                             ["harmless=1,unknown=2" ["unknown"]]
+                             ["b=1&a=2&b=3" ["b" "a"]]
+                             ["=1" [""]]
+                             ["%75nknown=1" ["%75nknown" "unknown"]]
+                             ;; allowed once decoded, but a client that does not decode reads it as written
+                             ["%68armless=1" ["%68armless"]]
+                             ["harmlessly=1" ["harmlessly"]]
+                             ["family_anything=1" ["family_anything"]]]]
+      (testing (pr-str opts)
+        (is (= unlisted (driver.u/unlisted-connection-parameters ::denylist-driver opts))))))
+  (testing "names match case-insensitively"
+    (doseq [opts ["harmless=1" "HARMLESS=1" " harmless = 1 " "?harmless=1&other=2" ";harmless=1;other=2;"
+                  "harmless" "harmless=a%26unknown%3D1" "" nil]]
+      (testing (pr-str opts)
+        (is (= [] (driver.u/unlisted-connection-parameters ::denylist-driver opts))))))
+  (testing "only `name=value` pairs are read, the way `connection-string-parameters` reads them for the other
+            connection-string checks"
+    (doseq [opts ["harmless=a&b" "unknown" "harmless=1&unknown&other=2"]]
+      (testing (pr-str opts)
+        (is (= [] (driver.u/unlisted-connection-parameters ::denylist-driver opts))))))
+  (testing "host-carrying, non-host, and disallowed parameters are known without being repeated in the list"
+    (is (= ["a"] (driver.u/unlisted-connection-parameters ::empty-connection-parameters-driver
+                                                          "PROXYHOST=h&hostnameInCertificate=h&a=1")))
+    (testing "a disallowed name matches the way the denylist does, by normalized substring"
+      (is (= [] (driver.u/unlisted-connection-parameters ::empty-connection-parameters-driver
+                                                         "sslSocket_Factory=x"))))
+    (is (= [] (driver.u/unlisted-connection-parameters ::denylist-driver "testSetting=1&otherSetting=2"))))
+  (testing "a driver that has not declared its parameters reports nothing"
+    (is (nil? (driver/connection-parameters :h2)))
+    (is (= [] (driver.u/unlisted-connection-parameters :h2 "a=1"))))
+  (testing "a parent's list does not turn reporting on, so a derived driver stays fail-open"
+    (is (= [] (driver.u/unlisted-connection-parameters ::other-options-key-driver "unknown=1"))))
+  (testing "...unless the driver opts in by calling the parent's"
+    (is (= ["unknown"] (driver.u/unlisted-connection-parameters ::opts-in-driver "harmless=1&unknown=1"))))
+  (testing "a driver whose list is empty reports every name on none of the other lists"
+    (is (= ["a"] (driver.u/unlisted-connection-parameters ::empty-connection-parameters-driver "a=1"))))
+  (testing "a driver that ignores additional options reports none"
+    (is (= [] (driver.u/unlisted-connection-parameters ::ignores-additional-options-driver "anything=1")))))
+
+(deftest publish-unlisted-connection-parameters!-test
+  (testing "an unknown parameter is allowed, but published"
+    (is (= ["unknown" "other-unknown"]
+           (publish-and-capture! ::denylist-driver "harmless=1&unknown=2&other-unknown=3"))))
+  (testing "with the database it belongs to, when there is one"
+    (is (=? [{:driver ::denylist-driver, :parameter "unknown", :database-id 7}]
+            (captured-events #(driver.u/publish-unlisted-connection-parameters! ::denylist-driver "unknown=1" 7)))))
+  (testing "and logged as a warning, once for each driver and parameter"
+    (memoize/memo-clear! @#'metabase.driver.events.unlisted-connection-parameter/warn!)
+    (mt/with-log-messages-for-level [messages [metabase.driver.events.unlisted-connection-parameter :warn]]
+      (dotimes [_ 3]
+        (driver.u/publish-unlisted-connection-parameters! ::denylist-driver "unknown=2" nil))
+      (is (=? [{:level   :warn
+                :message #"Connection parameter \"unknown\" for driver .*denylist-driver.* allowed for now.*"}]
+              (messages)))))
+  (testing "nothing is published for allowed parameters"
+    (is (= [] (publish-and-capture! ::denylist-driver "harmless=1&other=2"))))
+  (testing "a driver that ignores additional options publishes nothing"
+    (is (= [] (publish-and-capture! ::ignores-additional-options-driver "anything=1")))))
+
+(deftest validate-connection-parameters!-publishes-nothing-test
+  (testing "validation runs several times for each save, test, and connection, so it reports nothing itself"
+    (doseq [details [{:additional-options "unknown=1"}
+                     {:additional-options "unknown=1&testSetting=x"}
+                     {:db "a?b" :additional-options "unknown=1"}]]
+      (testing (pr-str details)
+        (is (= [] (captured-events #(validation-error ::denylist-driver details))))))))
+
+(driver/register! ::other-options-key-driver, :parent ::denylist-driver, :abstract? true)
+
+(defmethod driver/additional-options-keys ::other-options-key-driver
+  [_driver]
+  [:jdbc-flags :extra-flags])
+
+(deftest ^:parallel validate-connection-parameters!-additional-options-keys-test
+  (testing "a driver whose form stores the additional options under other keys has each of them checked"
+    (doseq [k [:jdbc-flags :extra-flags]]
+      (testing k
+        (is (=? {:status-code 400 :disallowed-key "testSetting"}
+                (validation-error ::other-options-key-driver {k ";testSetting=x"})))
+        (is (nil? (validation-error ::other-options-key-driver {k ";harmless=1"})))))
+    (testing "in any one of them"
+      (is (=? {:status-code 400 :disallowed-key "testSetting"}
+              (validation-error ::other-options-key-driver {:jdbc-flags ";harmless=1"
+                                                            :extra-flags ";testSetting=x"}))))))
 
 (deftest ^:parallel validate-connection-parameters!-url-building-details-test
   (doseq [k   [:host :port :db :dbname :catalog :account]

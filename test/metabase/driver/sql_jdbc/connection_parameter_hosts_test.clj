@@ -106,6 +106,13 @@
                  " nowhere\" and lets the connection through unchecked -- but its client will substitute a host of"
                  " its own and connect. Report where it would really connect, or throw."))))))
 
+(deftest ^:parallel safe-parameters-are-not-disallowed-test
+  (testing "no driver declares a parameter safe that its own denylist refuses, so the two lists cannot disagree"
+    (mt/test-drivers (filter probe-details (tx.env/test-drivers))
+      (is (= []
+             (filterv #(driver.u/disallowed-connection-parameter driver/*driver* %)
+                      (driver/connection-parameters driver/*driver*)))))))
+
 (def ^:private dangerous-parameters
   {:mysql      ["credentialType"]
    :mongo      ["proxyHost" "authMechanism=MONGODB-OIDC"]

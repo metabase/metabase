@@ -369,6 +369,14 @@
     "string" 3  "str"
     "string" 0  ""))
 
+(deftest ^:parallel ensure-prefix-test
+  (are [s expected] (= expected
+                       (u/ensure-prefix s "?"))
+    "a=1"   "?a=1"
+    "?a=1"  "?a=1"
+    "??a=1" "??a=1"
+    ""      "?"))
+
 (deftest ^:parallel strip-bom-test
   (are [s expected] (= expected
                        (u/strip-bom s))

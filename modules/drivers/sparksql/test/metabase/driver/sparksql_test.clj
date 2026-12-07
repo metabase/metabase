@@ -192,6 +192,13 @@
                    (catch clojure.lang.ExceptionInfo e
                      (ex-data e))))))))
 
+(deftest ^:parallel jdbc-flags-are-checked-test
+  (testing "the form's additional options are stored as `:jdbc-flags`, so that is where disallowed parameters are refused"
+    (is (= [:jdbc-flags] (driver/additional-options-keys :sparksql)))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Potentially dangerous keys in additional options"
+                          (driver.u/validate-connection-parameters! :sparksql {:host "h" :jdbc-flags ";socketFactory=a.b.C"})))
+    (is (nil? (driver.u/validate-connection-parameters! :sparksql {:host "h" :jdbc-flags ";transportMode=binary"})))))
+
 (deftest describe-table-skips-partition-section-test
   (testing "partition columns listed again after `# Partition Information` are not described twice (#67965)"
     (with-redefs [sql-jdbc.execute/do-with-connection-with-options (fn [_driver _db _opts f] (f nil))

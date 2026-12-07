@@ -11,7 +11,10 @@
    [metabase.config.core :as config]
    [metabase.database-routing.core :as database-routing]
    [metabase.driver :as driver]
+   [metabase.driver.events.unlisted-connection-parameter]
    [metabase.driver.settings :as driver.settings]
+   [metabase.driver.sql-jdbc.common :as sql-jdbc.common]
+   [metabase.events.core :as events]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
@@ -28,6 +31,7 @@
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.performance :refer [mapv empty? not-empty some]]
    [metabase.warehouses.schema :as warehouses.schema]
    [ring.util.codec :as codec])
@@ -304,7 +308,8 @@
 
 (defn normalize-connection-parameter
   "Normalize `s` for matching against [[driver/disallowed-connection-parameters]]: percent escapes decoded once, case
-  folded the way `equalsIgnoreCase` does, and `_ . - +` and whitespace removed."
+  folded the way `equalsIgnoreCase` does, and `_ . - +` and whitespace removed. Drivers that strip a parameter
+  themselves rather than refuse it use this too, so that every spelling of it is stripped."
   [s]
   ;; (?U) makes \s match Unicode whitespace too
   (-> (codec/percent-decode (str s)) fold-case (str/replace #"(?U)[_.\-+\s]" "")))
@@ -316,6 +321,67 @@
   (let [s (normalize-connection-parameter s)]
     (some #(when (str/includes? s (normalize-connection-parameter %)) %)
           (driver/disallowed-connection-parameters driver))))
+
+(defn- listed-connection-parameter?
+  "Whether `parameter-name` is an entry of `listed`, compared case-insensitively."
+  [listed parameter-name]
+  (let [parameter-name (fold-case parameter-name)]
+    (some #(= parameter-name (fold-case %)) listed)))
+
+(defn- own-connection-parameters
+  "`driver`'s [[driver/connection-parameters]] if it implements that itself, or nil. The list describes one client,
+  and a driver deriving from another often talks to a different one -- a community driver whose parent is `:postgres`
+  need not use pgjdbc -- so a parent's list does not turn reporting on, and a driver that has not declared its own
+  stays fail-open. A driver that does share its parent's client opts in with a method that calls the parent's."
+  [driver]
+  (let [driver (driver/the-initialized-driver driver)]
+    (when (contains? (methods driver/connection-parameters) driver)
+      (driver/connection-parameters driver))))
+
+(defn unlisted-connection-parameters
+  "The names of the parameters in `s`, an additional options string, that `driver` does not know: named in none of
+  [[driver/connection-parameters]], [[driver/host-carrying-parameters]], [[driver/non-host-parameters]], or
+  [[driver/disallowed-connection-parameters]]. Reports nothing unless the driver implements
+  [[driver/connection-parameters]] itself and it returns a list."
+  [driver s]
+  ;; `nil` means the driver has not declared its parameters, so it stays fail-open. An empty list is different: only
+  ;; the parameters in the other lists are known.
+  (if-some [safe (own-connection-parameters driver)]
+    (let [listed     (concat safe
+                             (driver/host-carrying-parameters driver)
+                             (driver/non-host-parameters driver))
+          known?     (fn [parameter-name]
+                       (or (listed-connection-parameter? listed parameter-name)
+                           (some? (disallowed-connection-parameter driver parameter-name))))
+          parameters (sql-jdbc.common/connection-string-parameters
+                      (u/ensure-prefix (str/triml (str s)) "?"))]
+      (into []
+            (comp
+             (map first)
+             (remove known?)
+             (distinct))
+            parameters))
+    []))
+
+(mr/def :event/unlisted-connection-parameter
+  [:map {:closed true}
+   [:driver      :keyword]
+   [:parameter   :string]
+   [:database-id {:optional true} ::lib.schema.id/database]])
+
+(defn publish-unlisted-connection-parameters!
+  "Publish an `:event/unlisted-connection-parameter` for each parameter in `options`, an additional options string,
+  that [[unlisted-connection-parameters]] reports for `driver`. `database-id` is the Database they belong to, or nil
+  for one not saved yet.
+
+  Called where a user's options are introduced -- when a Database is created or its options change -- and when a
+  connection pool is created, which covers databases saved before a parameter was reported. Not called on every
+  validation, which happens several times for each of those."
+  [driver options database-id]
+  (doseq [parameter (unlisted-connection-parameters driver options)]
+    (events/publish-event! :event/unlisted-connection-parameter
+                           (cond-> {:driver (keyword driver), :parameter parameter}
+                             database-id (assoc :database-id database-id)))))
 
 (def ^:private url-separators
   "Characters that end a URL-building detail's part of a connection URL and start a client parameter."
@@ -333,8 +399,8 @@
 
 (defn validate-connection-parameters!
   "Throw a 400 if `details` set a connection parameter named in [[driver/disallowed-connection-parameters]], either in
-  `:additional-options` or as a detail key, or if a value of one of the [[driver/url-building-detail-keys]] contains a
-  URL separator. Returns nil when the details are acceptable.
+  the driver's additional options (see [[driver/additional-options-keys]]) or as a detail key, or if a value of one of
+  the [[driver/url-building-detail-keys]] contains a URL separator. Returns nil when the details are acceptable.
 
   Reads the details a user supplied rather than the connection spec built from them: the spec also carries properties
   Metabase sets itself, which are not the user's to have chosen. An auth provider's response is merged into the details
@@ -342,7 +408,8 @@
   [driver details]
   (letfn [(refuse! [where match]
             (throw (ex-info (str "Potentially dangerous keys in " where) {:status-code 400, :disallowed-key match})))]
-    (when-let [match (some->> (:additional-options details) (disallowed-connection-parameter driver))]
+    (when-let [match (some #(some->> (get details %) (disallowed-connection-parameter driver))
+                           (driver/additional-options-keys driver))]
       (refuse! "additional options" match))
     (when-let [match (some #(disallowed-connection-parameter driver (if (keyword? %) (name %) %)) (keys details))]
       (refuse! "connection details" match)))

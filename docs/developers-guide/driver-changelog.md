@@ -170,6 +170,37 @@ summary: Changes to the Metabase driver interface, listed by release.
 - A table returned by `metabase.driver/describe-database` can no longer have a `:visibility_type` key. No bundled
   driver set it. Sync hides tables that match the cruft patterns itself.
 
+- `metabase.driver/connection-parameters` `[driver]` -- new multimethod returning the names of the client
+  connection parameters that are safe for a user to write into `:additional-options`. A parameter is known when it is
+  on this list or on `host-carrying-parameters`, `non-host-parameters`, or `disallowed-connection-parameters`, so
+  those need not be repeated here. Names are compared case-insensitively. Unknown parameters are not refused yet:
+  Metabase allows them but publishes an `:event/unlisted-connection-parameter` event with the `:driver`, the
+  `:parameter`, and the `:database-id` when there is one, and logs a warning. It is published when a Database is
+  created, when its additional options change, and when a connection pool is created for it. A future version will
+  refuse unknown parameters. The default is `nil`, which leaves the driver fail-open and reports nothing; a driver
+  whose connection form offers `:additional-options` should list what its client documents. An empty list reports
+  every parameter that is not on one of the other three lists. Only a driver's own method turns reporting on: a
+  driver deriving from `:postgres` or `:mysql` stays fail-open until it implements this itself, by calling the
+  parent's method if it uses the same client.
+
+  ```clj
+  (defmethod driver/connection-parameters :my-driver
+    [_driver]
+    ["applicationName" "connectTimeout" "socketTimeout" "ssl" "sslmode"])
+  ```
+
+- `metabase.driver/additional-options-keys` `[driver]` -- new multimethod returning a vector of the connection-detail
+  keys that hold parameters a user writes as a string, such as the connection form's additional options field.
+  Defaults to `[:additional-options]`. `disallowed-connection-parameters` and `connection-parameters` are checked
+  against the parameters under each of these keys, so override it if your connection form stores that field under
+  another name, or has more than one such field.
+
+  ```clj
+  (defmethod driver/additional-options-keys :my-driver
+    [_driver]
+    [:jdbc-flags])
+  ```
+
 ## Metabase 0.65.3
 
 - `metabase.driver.sql-jdbc.execute/impl-error-in-query?` `[driver exception]` identifies query errors raised while
