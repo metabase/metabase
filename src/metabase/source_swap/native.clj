@@ -352,6 +352,28 @@
       (str/replace "\"{{" "{{")
       (str/replace "}}\"" "}}")))
 
+(defn- table-entries
+  "The `:tables` map that renames `old-spec` to `new-spec` in `placeholder-sql`.
+
+  A key without a schema matches a reference with any schema, so when `old-spec` has a schema, a reference with
+  another schema is mapped to itself to leave it alone. So is a reference whose schema is a template tag, such as
+  `{{snippet: sch}}.orders`, since what the tag names is unknown. The key without a schema is kept only while some
+  reference to the table has no schema or `old-spec`'s; it also renames the column qualifiers without one."
+  [driver placeholder-sql placeholders old-spec new-spec]
+  (let [{old-table :table old-schema :schema} old-spec
+        same?    #(= (u/lower-case-en %1) (u/lower-case-en %2))
+        base-key {:table old-table}
+        other?   (fn [{:keys [schema]}]
+                   (and schema (or (contains? placeholders schema)
+                                   (and old-schema (not (same? schema old-schema))))))
+        refs     (when (re-find (re-pattern (str "(?i)\\.\\s*[\"`\\[]?" (java.util.regex.Pattern/quote old-table)))
+                                placeholder-sql)
+                   (filter #(same? (:table %) old-table) (sql-tools/referenced-tables-raw driver placeholder-sql)))
+        others   (into {} (for [r refs :when (other? r) :let [k (select-keys r [:schema :table])]] [k k]))]
+    (cond-> others
+      (or (empty? others) (some (complement other?) refs)) (assoc base-key new-spec)
+      old-schema                                           (assoc (assoc base-key :schema old-schema) new-spec))))
+
 (defn- replace-table-in-native-sql
   "Replace table names in native SQL, preserving template tags.
    Uses sql-tools/swap-tables to write the new names over the old ones, which leaves the rest of the SQL as written.
@@ -379,12 +401,7 @@
         new-spec   (if (and old-schema (not new-schema))
                      (assoc new-spec :schema nil)
                      new-spec)
-        ;; Build replacement entries with both schema-qualified and unqualified keys
-        ;; so both `FROM orders` and `FROM public.orders` are matched.
-        base-key      {:table (:table old-spec)}
-        schema-key    (cond-> base-key old-schema (assoc :schema old-schema))
-        table-entries (cond-> {schema-key new-spec}
-                        old-schema (assoc base-key new-spec))
+        entries    (table-entries driver placeholder-sql placeholders old-spec new-spec)
         restore    (fn [renamed]
                      (-> renamed
                          ;; The SQL AST tool quotes identifiers with special chars, but card template refs
@@ -394,7 +411,7 @@
                          ;; Each optional clause has two markers, wherever they were put.
                          (check-optionals renamed (count (re-seq #"__MB_OPT_" placeholder-sql)))))]
     (or (try
-          (some-> (:sql (sql-tools/swap-tables driver placeholder-sql table-entries {:alias? false}))
+          (some-> (:sql (sql-tools/swap-tables driver placeholder-sql entries {:alias? false}))
                   restore)
           ;; The in-place rename is an optimization: any failure of it, including a parser error, falls back.
           (catch Exception _
@@ -403,7 +420,7 @@
           (-> (sql-tools/replace-names
                driver
                generated-sql
-               {:tables table-entries}
+               {:tables entries}
                ;; allow-unused? needed when new-table contains special chars
                ;; like {{#123}} which aren't valid SQL identifiers, and also when
                ;; only one of the two keys (qualified/unqualified) matches.

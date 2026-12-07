@@ -546,6 +546,42 @@
       (is (= "SELECT * FROM {{#123-my-card}}" result)
           "Card reference should not be wrapped in double quotes"))))
 
+;;; A table spec with a schema names only the references with no schema or with that schema; a reference whose
+;;; schema comes from a template tag is left alone.
+
+(deftest replace-table-in-native-sql-other-schema-test
+  (testing "A table of the same name in another schema is not renamed"
+    (doseq [backend [:sqlglot :sqlglot-java]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (is (= {:in-place    "SELECT p.title FROM other.products p JOIN public.orders o ON o.pid = p.id"
+                :regenerated "SELECT p.title FROM other.products AS p JOIN public.orders AS o ON o.pid = p.id"}
+               (renames :postgres "SELECT p.title FROM other.products p JOIN public.orders o ON o.pid = p.id"
+                        {:schema "public" :table "products"} {:schema "public" :table "products_v2"}))
+            backend)))))
+
+(deftest replace-table-in-native-sql-snippet-schema-test
+  (testing "A reference whose schema is a snippet keeps the snippet and is not renamed"
+    (doseq [backend [:sqlglot :sqlglot-java]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (is (= {:in-place    "SELECT p.title FROM {{snippet: sch}}.products p WHERE p.id = 1"
+                :regenerated "SELECT p.title FROM {{snippet: sch}}.products AS p WHERE p.id = 1"}
+               (renames :postgres "SELECT p.title FROM {{snippet: sch}}.products p WHERE p.id = 1"
+                        {:schema "public" :table "products"} {:schema "public" :table "products_v2"}))
+            backend)))))
+
+(deftest replace-table-in-native-sql-snippet-schema-in-optional-clause-test
+  (testing "A snippet-qualified reference inside an optional JOIN with another parameter is not renamed"
+    (doseq [backend [:sqlglot :sqlglot-java]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (is (= {:in-place    (str "SELECT * FROM orders\n[[LEFT JOIN {{snippet: sch}}.products p "
+                                  "ON p.id = orders.product_id AND p.category = {{cat}}]]")
+                :regenerated (str "SELECT * FROM orders [[ LEFT JOIN {{snippet: sch}}.products AS p "
+                                  "ON p.id = orders.product_id AND p.category = {{cat}} ]]")}
+               (renames :postgres
+                        "SELECT * FROM orders\n[[LEFT JOIN {{snippet: sch}}.products p ON p.id = orders.product_id AND p.category = {{cat}}]]"
+                        {:schema "public" :table "products"} {:schema "public" :table "products_v2"}))
+            backend)))))
+
 ;;; ------------------------------------------------ table→table for native queries ------------------------------------------------
 
 (deftest ^:parallel replace-table-in-native-query-test
