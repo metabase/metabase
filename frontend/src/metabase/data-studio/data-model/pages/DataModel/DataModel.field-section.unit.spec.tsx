@@ -1,10 +1,18 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
-import _ from "underscore";
 
 import { setupEnterprisePlugins } from "__support__/enterprise";
 import {
+  countDataModelDiscardFieldValuesRequests,
+  countDataModelFieldValuesRequests,
+  getDataModelDatasetRequests,
+  getDataModelFieldUpdateRequests,
+  getDataModelTableUpdateRequests,
+  getRouteRequestBodies,
   setupCollectionByIdEndpoint,
+  setupDataModelStoreEndpoints,
+  setupDatabaseListEndpoint,
+  setupGetDatabaseEndpoint,
   setupLibraryEndpoints,
   setupRecentViewsEndpoints,
   setupSearchEndpoints,
@@ -34,8 +42,6 @@ import * as Urls from "metabase/urls";
 import type { DataStudioTableMetadataTab } from "metabase/urls/data-studio";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type {
-  Database,
-  DatasetColumn,
   Field,
   FieldId,
   RowValue,
@@ -44,11 +50,9 @@ import type {
 } from "metabase-types/api";
 import {
   createMockCollection,
-  createMockColumn,
   createMockDatabase,
   createMockField,
   createMockFieldDimension,
-  createMockFieldValues,
   createMockTable,
   createMockTokenFeatures,
   createMockUser,
@@ -222,40 +226,8 @@ interface BackendOpts {
 }
 
 /**
- * The field positions that the backend computes for a field order. "smart"
- * stands in for the backend heuristic (warehouse_schema_rest table_test
- * `field-ordering-test`): the primary key, the other fields, then the foreign
- * keys, each group in database order.
- *
- * `fieldsInDatabaseOrder` are the fields in the order the table defines them.
- */
-function getFieldsInOrder(
-  fieldsInDatabaseOrder: Field[],
-  fieldOrder: Table["field_order"],
-) {
-  const fields = fieldsInDatabaseOrder;
-  switch (fieldOrder) {
-    case "alphabetical":
-      return _.sortBy(fields, (field) => field.name);
-    case "smart":
-      return _.sortBy(fields, (field) => {
-        if (field.semantic_type === "type/PK") {
-          return 0;
-        }
-        return field.semantic_type === "type/FK" ? 2 : 1;
-      });
-    case "custom":
-      return _.sortBy(fields, (field) => field.position);
-    default:
-      return fields;
-  }
-}
-
-/**
  * A fake backend for the data model pages. It answers data model requests
- * only when they carry the parameters of the pro-self-hosted edition, and it
- * keeps the fields that PUT /api/field/:id writes and the tables that
- * PUT /api/table/:id writes.
+ * only when they carry the parameters of the pro-self-hosted edition.
  */
 function setupBackend({
   fieldPatch = {},
@@ -265,198 +237,24 @@ function setupBackend({
   const tables = createInitialTables().map((table) => ({
     ...table,
     ...tablePatch[table.id],
+    fields: table.fields?.map((field, index) => ({
+      ...field,
+      position: index,
+      ...fieldPatch[Number(field.id)],
+    })),
   }));
-  const fields = new Map<FieldId, Field>();
-  tables.forEach((table) =>
-    table.fields?.forEach((field, index) => {
-      fields.set(Number(field.id), {
-        ...field,
-        position: index,
-        ...fieldPatch[Number(field.id)],
-      });
+
+  return setupDataModelStoreEndpoints({
+    database: createMockDatabase({
+      id: SAMPLE_DB_ID,
+      name: "Sample Database",
+      features: ["nested-field-columns"],
+      tables,
     }),
-  );
-
-  // in database order: Map#set keeps the place of a key that is updated
-  const getTableFields = (tableId: TableId) =>
-    Array.from(fields.values()).filter((field) => field.table_id === tableId);
-  const getTable = (tableId: TableId): Table => {
-    const table = tables.find((table) => table.id === tableId);
-    if (!table) {
-      throw new Error(`Unknown table ${tableId}`);
-    }
-    return { ...table, fields: getTableFields(tableId) };
-  };
-  const getField = (id: FieldId) => {
-    const field = fields.get(id);
-    if (!field) {
-      throw new Error(`Unknown field ${id}`);
-    }
-    return field;
-  };
-  const updateTable = (tableId: TableId, body: Partial<Table>) => {
-    const index = tables.findIndex((table) => table.id === tableId);
-    const table = { ...tables[index], ...body };
-    tables[index] = table;
-    if (body.field_order != null) {
-      getFieldsInOrder(getTableFields(tableId), body.field_order).forEach(
-        (field, position) =>
-          fields.set(Number(field.id), { ...field, position }),
-      );
-    }
-    return getTable(tableId);
-  };
-
-  const database: Database = createMockDatabase({
-    id: SAMPLE_DB_ID,
-    name: "Sample Database",
-    features: ["nested-field-columns"],
-    tables: tables.map((table) => ({ ...table, fields: undefined })),
-  });
-
-  fetchMock.get({
-    url: "path:/api/database",
+    columnValues: COLUMN_VALUES,
     query: DATA_MODEL_PARAMS,
-    response: () => ({ data: [database], total: 1 }),
-    name: "database-list",
+    isEmpty,
   });
-  fetchMock.get({
-    url: `path:/api/database/${SAMPLE_DB_ID}`,
-    query: DATA_MODEL_PARAMS,
-    response: () => database,
-    name: "database",
-  });
-  fetchMock.get({
-    url: `path:/api/database/${SAMPLE_DB_ID}/schemas`,
-    query: DATA_MODEL_PARAMS,
-    response: ["PUBLIC"],
-    name: "database-schemas",
-  });
-  fetchMock.get({
-    url: `path:/api/database/${SAMPLE_DB_ID}/schema/PUBLIC`,
-    query: DATA_MODEL_PARAMS,
-    response: () => tables.map((table) => getTable(table.id)),
-    name: "database-schema",
-  });
-  fetchMock.get({
-    url: `path:/api/database/${SAMPLE_DB_ID}/idfields`,
-    query: DATA_MODEL_PARAMS,
-    response: () =>
-      Array.from(fields.values())
-        .filter((field) => field.semantic_type === "type/PK")
-        .map((field) => ({
-          ...field,
-          table: { ...getTable(Number(field.table_id)), fields: undefined },
-        })),
-    name: "database-idfields",
-  });
-
-  tables.forEach((table) => {
-    fetchMock.get({
-      url: `path:/api/table/${table.id}/query_metadata`,
-      query: { include_sensitive_fields: "true", ...DATA_MODEL_PARAMS },
-      response: () => getTable(table.id),
-      name: `table-${table.id}-query-metadata`,
-    });
-    fetchMock.get({
-      url: `path:/api/table/${table.id}/fks`,
-      response: [],
-      name: `table-${table.id}-fks`,
-    });
-    fetchMock.put(
-      `path:/api/table/${table.id}`,
-      (call) => updateTable(table.id, JSON.parse(String(call.options.body))),
-      { name: `table-${table.id}-put` },
-    );
-  });
-
-  fields.forEach((_field, id) => {
-    fetchMock.get(`path:/api/field/${id}`, () => getField(id), {
-      name: `field-${id}-get`,
-    });
-    fetchMock.put(
-      `path:/api/field/${id}`,
-      async (call) => {
-        const body = JSON.parse(String(call.options.body));
-        const field = { ...getField(id), ...body };
-        fields.set(id, field);
-        return field;
-      },
-      { name: `field-${id}-put` },
-    );
-    fetchMock.get(
-      `path:/api/field/${id}/values`,
-      () =>
-        createMockFieldValues({
-          field_id: id,
-          // a field with a custom mapping has a display value for each value
-          values: (COLUMN_VALUES[id] ?? []).map((value) =>
-            hasCustomMapping(getField(id))
-              ? [value, `${value} remapped`]
-              : [value],
-          ),
-        }),
-      { name: `field-${id}-values` },
-    );
-    fetchMock.post(
-      `path:/api/field/${id}/values`,
-      {},
-      { name: `field-${id}-values-post` },
-    );
-    fetchMock.post(
-      `path:/api/field/${id}/discard_values`,
-      {},
-      { name: `field-${id}-discard-values` },
-    );
-    fetchMock.post(
-      `path:/api/field/${id}/rescan_values`,
-      {},
-      { name: `field-${id}-rescan-values` },
-    );
-  });
-
-  fetchMock.post(
-    "path:/api/dataset",
-    async (call) => {
-      const body = JSON.parse(String(call.options.body));
-      const fieldIds = getQueriedFieldIds(body);
-      const queriedFields = fieldIds.map(getField);
-      const cols: DatasetColumn[] = queriedFields.map((field) =>
-        createMockColumn({
-          id: Number(field.id),
-          table_id: Number(field.table_id),
-          name: field.name,
-          display_name: field.display_name,
-          base_type: field.base_type,
-          effective_type: field.effective_type,
-          semantic_type: field.semantic_type,
-          visibility_type: field.visibility_type,
-          description: field.description,
-          source: "fields",
-          field_ref: ["field", Number(field.id), null],
-        }),
-      );
-      const rowCount = isEmpty
-        ? 0
-        : Math.max(0, ...fieldIds.map((id) => COLUMN_VALUES[id]?.length ?? 0));
-      const rowsInPkOrder = Array.from({ length: rowCount }, (_, index) =>
-        fieldIds.map((id) => COLUMN_VALUES[id]?.[index] ?? null),
-      );
-      const rows = getOrderBy(body).some(
-        ({ direction }) => direction === "desc",
-      )
-        ? rowsInPkOrder.reverse()
-        : rowsInPkOrder;
-      return {
-        status: "completed",
-        row_count: rows.length,
-        data: { cols, rows, rows_truncated: 0 },
-      };
-    },
-    { name: "dataset" },
-  );
-
-  return { getField };
 }
 
 function setupRootCollectionEndpoint() {
@@ -471,39 +269,7 @@ function setupCommandPaletteEndpoints() {
   setupUserMetabotPermissionsEndpoint();
   setupRootCollectionEndpoint();
   // the palette lists databases without the data model parameters
-  fetchMock.get(
-    "path:/api/database",
-    { data: [], total: 0 },
-    { name: "palette-database-list" },
-  );
-}
-
-function hasCustomMapping(field: Field) {
-  return field.dimensions?.some((dimension) => dimension.type === "internal");
-}
-
-/**
- * The preview queries name their columns in a `fields` clause (table
- * preview) or select the whole table (object detail preview).
- */
-function getQueriedFieldIds(body: unknown): FieldId[] {
-  const text = JSON.stringify(body);
-  const sourceTable = text.match(/"source-table":(\d+)/);
-  const fieldsClause = text.match(/"fields":\[(.*?)\]\]/);
-  if (fieldsClause) {
-    return Array.from(fieldsClause[1].matchAll(/\{[^}]*\},(\d+)/g)).map(
-      (match) => Number(match[1]),
-    );
-  }
-  if (sourceTable) {
-    const table = createInitialTables().find(
-      (table) => table.id === Number(sourceTable[1]),
-    );
-    return (table?.fields ?? [])
-      .map((field) => Number(field.id))
-      .filter((id) => COLUMN_VALUES[id] != null);
-  }
-  return [];
+  setupDatabaseListEndpoint([]);
 }
 
 interface SetupOpts extends BackendOpts {
@@ -647,7 +413,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       expect(
         await findTableSectionFieldNameInput("New tax"),
       ).toBeInTheDocument();
-      expect(getFieldPutCalls(ORDERS.TAX)).toHaveLength(1);
+      expect(getDataModelFieldUpdateRequests(ORDERS.TAX)).toHaveLength(1);
     });
   });
 
@@ -661,14 +427,10 @@ describe.each(AREAS)("data model field section > %s", (area) => {
 
       await discardCachedFieldValues();
 
-      expect(
-        fetchMock.callHistory.calls(
-          `field-${PRODUCTS.CATEGORY}-discard-values`,
-        ),
-      ).toHaveLength(1);
-      expect(
-        fetchMock.callHistory.calls(`field-${PRODUCTS.CATEGORY}-values`),
-      ).toHaveLength(0);
+      expect(countDataModelDiscardFieldValuesRequests(PRODUCTS.CATEGORY)).toBe(
+        1,
+      );
+      expect(countDataModelFieldValuesRequests(PRODUCTS.CATEGORY)).toBe(0);
     });
 
     it("should re-fetch field values after they are discarded when 'Custom mapping' is used (metabase#62626)", async () => {
@@ -686,19 +448,13 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       });
       expect(await findFieldDisplayValuesInput()).toHaveValue("Custom mapping");
       await waitFor(() =>
-        expect(
-          fetchMock.callHistory.calls(`field-${ORDERS.QUANTITY}-values`),
-        ).toHaveLength(1),
+        expect(countDataModelFieldValuesRequests(ORDERS.QUANTITY)).toBe(1),
       );
 
       await discardCachedFieldValues();
 
-      expect(
-        fetchMock.callHistory.calls(`field-${ORDERS.QUANTITY}-discard-values`),
-      ).toHaveLength(1);
-      expect(
-        fetchMock.callHistory.calls(`field-${ORDERS.QUANTITY}-values`),
-      ).toHaveLength(2);
+      expect(countDataModelDiscardFieldValuesRequests(ORDERS.QUANTITY)).toBe(1);
+      expect(countDataModelFieldValuesRequests(ORDERS.QUANTITY)).toBe(2);
     });
   });
 
@@ -718,7 +474,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
           "To enable casting, please select a data type",
         ),
       ).toBeInTheDocument();
-      expect(getFieldPutCalls(ORDERS.QUANTITY)).toHaveLength(0);
+      expect(getDataModelFieldUpdateRequests(ORDERS.QUANTITY)).toHaveLength(0);
 
       // enable casting
       await selectOption(
@@ -775,7 +531,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
         }),
       );
       await assertAndCloseToast("Casting enabled for Quantity");
-      expect(getFieldPutCalls(ORDERS.QUANTITY)).toHaveLength(4);
+      expect(getDataModelFieldUpdateRequests(ORDERS.QUANTITY)).toHaveLength(4);
     });
   });
 
@@ -837,7 +593,9 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       expect(listbox).not.toHaveTextContent("People → ID");
       expect(listbox).toHaveTextContent("Products → ID");
       expect(listbox).toHaveTextContent("Reviews → ID");
-      expect(getFieldPutCalls(ORDERS.PRODUCT_ID)).toHaveLength(0);
+      expect(getDataModelFieldUpdateRequests(ORDERS.PRODUCT_ID)).toHaveLength(
+        0,
+      );
     });
 
     it("should show an error with links to other fields with the 'Entity Name' semantic type", async () => {
@@ -933,9 +691,9 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       ).not.toBeInTheDocument();
       expect(getDatasetSourceTableIds()).toEqual([ORDERS_ID]);
       expect(getDatasetFieldIds()).toEqual([[ORDERS.TAX]]);
-      expect(getDatasetBodies().map(getOrderBy)).toEqual([
-        [{ direction: "asc", fieldId: ORDERS.ID }],
-      ]);
+      expect(
+        getDataModelDatasetRequests().map(({ orderBy }) => orderBy),
+      ).toEqual([[{ direction: "asc", fieldId: ORDERS.ID }]]);
       expect(getDatasetLimits()).toEqual([50]);
 
       await userEvent.click(preview.getByLabelText("Detail"));
@@ -989,7 +747,7 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       expect(
         await preview.findByText("This field is hidden"),
       ).toBeInTheDocument();
-      expect(fetchMock.callHistory.calls("dataset")).toHaveLength(0);
+      expect(getDataModelDatasetRequests()).toHaveLength(0);
 
       await userEvent.click(preview.getByLabelText("Detail"));
       expect(await preview.findByText("2.07")).toBeInTheDocument();
@@ -1094,10 +852,8 @@ describe.each(AREAS)("data model field section > %s", (area) => {
       });
       // the display values picker loads the database without the data model
       // parameters, so this route only answers what the routes above do not
-      fetchMock.get(
-        `path:/api/database/${SAMPLE_DB_ID}`,
+      setupGetDatabaseEndpoint(
         createMockDatabase({ id: SAMPLE_DB_ID, name: "Sample Database" }),
-        { name: "database-without-data-model-params" },
       );
 
       // table picker and table
@@ -1286,7 +1042,7 @@ describe("data studio data model page", () => {
         "Hidden",
       );
       await waitFor(() =>
-        expect(getTablePutBodies(ORDERS_ID)).toEqual([
+        expect(getDataModelTableUpdateRequests(ORDERS_ID)).toEqual([
           { data_layer: "hidden" },
         ]),
       );
@@ -1360,7 +1116,7 @@ describe("data studio data model page", () => {
       );
       await assertAndCloseToast("Description of Total updated");
       expect(getTableSectionFieldDescriptionInput("Total")).toHaveValue("");
-      expect(getFieldPutCalls(ORDERS.TOTAL)).toHaveLength(1);
+      expect(getDataModelFieldUpdateRequests(ORDERS.TOTAL)).toHaveLength(1);
 
       // the cleared description is what the backend returns afterwards
       await userEvent.click(await findTablePickerItem("Products"));
@@ -1428,13 +1184,10 @@ describe("data studio data model page", () => {
         );
 
         await waitFor(() =>
-          expect(fetchMock.callHistory.calls(route)).toHaveLength(1),
+          expect(getRouteRequestBodies(route)).toEqual([
+            { table_ids: [PEOPLE_ID] },
+          ]),
         );
-        expect(
-          JSON.parse(
-            String(fetchMock.callHistory.lastCall(route)?.options.body),
-          ),
-        ).toEqual({ table_ids: [PEOPLE_ID] });
         await assertAndCloseToast(toast);
       },
     );
@@ -1462,7 +1215,7 @@ describe("data studio data model page", () => {
         within(getSortOrderInput()).getByLabelText("Alphabetical order"),
       );
       await waitFor(() =>
-        expect(getTablePutBodies(ORDERS_ID)).toEqual([
+        expect(getDataModelTableUpdateRequests(ORDERS_ID)).toEqual([
           { field_order: "alphabetical" },
         ]),
       );
@@ -1484,7 +1237,7 @@ describe("data studio data model page", () => {
         within(getSortOrderInput()).getByLabelText("Auto order"),
       );
       await waitFor(() =>
-        expect(getTablePutBodies(ORDERS_ID)).toEqual([
+        expect(getDataModelTableUpdateRequests(ORDERS_ID)).toEqual([
           { field_order: "alphabetical" },
           { field_order: "smart" },
         ]),
@@ -1525,7 +1278,7 @@ describe("data studio data model page", () => {
         within(getSortOrderInput()).getByLabelText("Database order"),
       );
       await waitFor(() =>
-        expect(getTablePutBodies(ORDERS_ID)).toEqual([
+        expect(getDataModelTableUpdateRequests(ORDERS_ID)).toEqual([
           { field_order: "database" },
         ]),
       );
@@ -1541,47 +1294,22 @@ describe("data studio data model page", () => {
   });
 });
 
-function getFieldPutCalls(fieldId: FieldId) {
-  return fetchMock.callHistory.calls(`field-${fieldId}-put`);
-}
-
 function getFieldPutBody(fieldId: FieldId): unknown {
-  const call = fetchMock.callHistory.lastCall(`field-${fieldId}-put`);
-  return call ? JSON.parse(String(call.options.body)) : undefined;
-}
-
-function getDatasetBodies(): unknown[] {
-  return fetchMock.callHistory
-    .calls("dataset")
-    .map((call) => JSON.parse(String(call.options.body)));
+  return getDataModelFieldUpdateRequests(fieldId).at(-1);
 }
 
 function getDatasetFieldIds() {
-  return getDatasetBodies().map(getQueriedFieldIds);
-}
-
-function getOrderBy(body: unknown) {
-  const orderBy = JSON.stringify(body).match(/"order-by":\[(.*?)\]\]\]/);
-  if (!orderBy) {
-    return [];
-  }
-  return Array.from(
-    orderBy[1].matchAll(/"(asc|desc)",\{[^}]*\},\["field",\{[^}]*\},(\d+)/g),
-  ).map((match) => ({ direction: match[1], fieldId: Number(match[2]) }));
+  return getDataModelDatasetRequests().map(({ fieldIds }) => fieldIds);
 }
 
 function getDatasetLimits() {
-  return getDatasetBodies().map((body) => {
-    const match = JSON.stringify(body).match(/"limit":(\d+)/);
-    return match ? Number(match[1]) : undefined;
-  });
+  return getDataModelDatasetRequests().map(({ limit }) => limit);
 }
 
 function getDatasetSourceTableIds() {
-  return getDatasetBodies().map((body) => {
-    const match = JSON.stringify(body).match(/"source-table":(\d+)/);
-    return match ? Number(match[1]) : undefined;
-  });
+  return getDataModelDatasetRequests().map(
+    ({ sourceTableId }) => sourceTableId,
+  );
 }
 
 async function selectOption(input: HTMLElement, name: string) {
@@ -1698,12 +1426,6 @@ async function findTableSectionFieldNameInput(name: string) {
 async function clickTableSectionField(name: string) {
   const field = within(getTableSection()).getByRole("listitem", { name });
   await userEvent.click(within(field).getByRole("img"));
-}
-
-function getTablePutBodies(tableId: TableId): unknown[] {
-  return fetchMock.callHistory
-    .calls(`table-${tableId}-put`)
-    .map((call) => JSON.parse(String(call.options.body)));
 }
 
 async function findTablePickerItem(name: string) {

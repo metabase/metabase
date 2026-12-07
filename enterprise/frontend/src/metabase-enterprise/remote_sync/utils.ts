@@ -30,6 +30,7 @@ export type RemoteSyncItemSection = {
 
 const MODEL_ICONS: Record<RemoteSyncItemModel, IconName> = {
   action: "bolt",
+  actiontest: "list",
   card: "table2",
   cardtest: "list",
   collection: "folder",
@@ -95,6 +96,10 @@ export function getItemCollections(
     case "action":
       return getCollectionPath(
         item.data?.model?.collection ?? item.data?.collection,
+      );
+    case "actiontest":
+      return getCollectionPath(
+        item.data?.action?.model?.collection ?? item.data?.action?.collection,
       );
     case "customvizplugin":
     case "dataapp":
@@ -168,6 +173,7 @@ export function getItemSection(
     case "glossary":
       return { key: "glossary", icon: "glossary", name: t`Glossary` };
     case "action":
+    case "actiontest":
       return { key: "actions", icon: "bolt", name: t`Actions` };
     case "dataapp":
       return { key: "data-apps", icon: "app", name: t`Data apps` };
@@ -247,6 +253,7 @@ export function getItemUrl(item: RemoteSyncItemOrDirtyItem): string | null {
         ? Urls.transformTest(item.data.transform_id, item.id)
         : null;
     case "cardtest":
+    case "actiontest":
     case "segmenttest":
       return null;
     case "action":

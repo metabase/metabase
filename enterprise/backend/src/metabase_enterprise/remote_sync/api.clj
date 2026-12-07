@@ -15,11 +15,9 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
-   [metabase.app-db.core :as mdb]
    [metabase.events.core :as events]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.serialization.core :as serialization]
-   [metabase.settings.core :as setting]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.schema :as ms]
@@ -32,27 +30,21 @@
   []
   (api/check-400 (remote-sync.settings/remote-sync-enabled) (tru "Git integration isn''t set up.")))
 
-(defn- check-branch
-  "Throws a 409 when `branch`, the branch the client believes is synced, is not the synced branch."
-  [branch]
-  (let [current (remote-sync.settings/branch)]
-    (when-not (= branch current)
-      (throw (ex-info (tru "The branch changed to {0} in another session. Refresh the page and try again." current)
-                      {:status-code     409
-                       :branch_mismatch true
-                       :current_branch  current
-                       :response/keys   #{:branch_mismatch :current_branch}})))))
-
 (defn- check-writable
-  "Throws a 400 unless this instance uses git-backed version control, which can push."
+  "Throws a 400 unless the current request can push its branch, which it can't on a read-only instance, nor when its
+  branch is the synced branch and that branch is read-only."
   []
-  (api/check-400 (not (remote-sync/read-only?))
-                 (tru "You can only push when using git-backed version control.")))
+  (api/check-400 (= :read-write (remote-sync.settings/remote-sync-type))
+                 (tru "You can only push when using git-backed version control."))
+  (let [branch (remote-sync.settings/branch)]
+    (api/check-400 (not (and (remote-sync.settings/remote-sync-branch-read-only)
+                             (= branch (remote-sync.settings/remote-sync-branch))))
+                   (tru "The branch {0} is read-only. Changes reach it only through a reviewed pull request." branch))))
 
 (defn- check-worktrees-enabled
   "Throws a 400 unless this instance uses git-backed version control, which can work in worktrees."
   []
-  (api/check-400 (remote-sync/worktrees-enabled?)
+  (api/check-400 (remote-sync.settings/worktrees-enabled?)
                  (tru "Worktrees are only available with git-backed version control.")))
 
 (defn- started
@@ -110,10 +102,10 @@
   [refs]
   (into {}
         (for [[model refs] (group-by first (distinct refs))
-              :let  [items (:synced-items (remote-sync/spec model))]
-              :when items
+              :let  [synced-items (:synced-items (remote-sync/spec model))]
+              :when synced-items
               pks   (partition-all serialization/batch-size (map second refs))
-              row   (items (vec pks))]
+              row   (synced-items (vec pks))]
           [(row-ref model row) row])))
 
 (defn- dirty-items
@@ -149,22 +141,18 @@
           dependencies)))
 
 (api.macros/defendpoint :post "/import" :- ::remote-sync.schema/import-response
-  "Pull the synced content of the remote branch, or of `branch` to switch to it, into the worktree the request works in
-  or the main app, keeping its local changes when `merge`, discarding them when `force`, and refusing when it has some
-  otherwise."
+  "Pull the synced content of the branch the request syncs into the worktree the request works in or the main app,
+  keeping its local changes when `merge`, discarding them when `force`, and refusing when it has some otherwise."
   [_route
    _query
-   {:keys [branch force merge expected_branch]}
+   {:keys [force merge]}
    :- [:map {:closed true}
-       [:branch {:optional true} ms/NonBlankString]
        [:force {:optional true} :boolean]
-       [:merge {:optional true} :boolean]
-       [:expected_branch {:optional true} ms/NonBlankString]]]
+       [:merge {:optional true} :boolean]]]
   (api/check-superuser)
   (check-configured)
-  (let [branch (or branch (remote-sync.settings/branch))
+  (let [branch (remote-sync.settings/branch)
         user   api/*current-user-id*]
-    (some-> expected_branch check-branch)
     (when-not (or force merge)
       (when (dirty?)
         (throw (ex-info (tru "You have changes that aren''t pushed yet. Pull again to keep or discard them.")
@@ -207,21 +195,22 @@
       (nil? tip) (assoc :branch_missing true))))
 
 (api.macros/defendpoint :post "/export" :- ::remote-sync.schema/export-response
-  "Push the synced content of this instance to `branch`, the synced branch, overwriting the changes of the remote since
-  the last sync when `force`, merging them in when `merge`, and stopping otherwise."
+  "Push the synced content of the worktree the request works in or the main app to the branch it syncs, overwriting the
+  changes of the remote since the last sync when `force`, merging them in when `merge`, and stopping otherwise."
   [_route
    _query
-   {:keys [message branch force merge]} :- [:map {:closed true}
-                                            [:message {:optional true} ms/NonBlankString]
-                                            [:branch ms/NonBlankString]
-                                            [:force {:optional true} :boolean]
-                                            [:merge {:optional true} :boolean]]]
+   {:keys [message force merge]} :- [:map {:closed true}
+                                     [:message {:optional true} ms/NonBlankString]
+                                     [:force {:optional true} :boolean]
+                                     [:merge {:optional true} :boolean]]]
   (api/check-superuser)
   (check-configured)
-  (let [user api/*current-user-id*]
-    (check-writable)
-    (check-branch branch)
-    (let [task (started (tasks/start! {:type "export" :branch branch :user-id user :event :event/remote-sync-export}
+  (check-writable)
+  (let [branch (remote-sync.settings/branch)
+        task   (started (tasks/start! {:type    "export"
+                                       :branch  branch
+                                       :user-id api/*current-user-id*
+                                       :event   :event/remote-sync-export}
                                       (fn [report]
                                         (with-open [repo (remote-sync.settings/repository)]
                                           (sync/push! repo branch (tasks/base-version)
@@ -229,19 +218,18 @@
                                                        :merge?  merge
                                                        :message (or message "Exported from Metabase")
                                                        :report  report})))))]
-      {:message (tru "Pushing changes") :task_id (:id task)})))
+    {:message (tru "Pushing changes") :task_id (:id task)}))
 
 (api.macros/defendpoint :get "/export-preflight" :- ::remote-sync.schema/export-preflight-response
-  "What a push to `branch`, the synced branch, would do: whether the remote changed since the last sync, and what a
+  "What a push to the branch the request syncs would do: whether the remote changed since the last sync, and what a
   merge would conflict on, merge in, and what a force push would discard."
-  [_route
-   {:keys [branch]} :- [:map {:closed true} [:branch ms/NonBlankString]]]
+  []
   (api/check-superuser)
   (check-configured)
-  (check-branch branch)
   (with-open [repo (remote-sync.settings/repository)]
     (sync/retry-when-changed
-     #(let [{:keys [base ours theirs remote-changed? history-rewritten?]} (sync/state repo branch (tasks/base-version))
+     #(let [{:keys [base ours theirs remote-changed? history-rewritten?]}
+            (sync/state repo (remote-sync.settings/branch) (tasks/base-version))
             {:keys [conflicts summary casualties]} (remote-sync.merge/merge-documents base ours theirs)]
         {:has_changes           remote-changed?
          :clean                 (empty? conflicts)
@@ -282,15 +270,18 @@
             [:remote-sync-token {:optional true} [:maybe :string]]]]
   (api/check-superuser)
   (try
-    (remote-sync.settings/check-repository! body)
+    (remote-sync.settings/check-repository body)
     {:status :success}
     (catch Exception e
       (throw (ex-info (tasks/error-message e) {:status-code 400} e)))))
 
 (defn- pull-source
-  "The repository URL, branch and type of the remote sync settings, which decide what a read-only instance pulls."
+  "The remote sync settings that decide what the main app pulls when it keeps synced content read-only."
   []
-  (mapv setting/get [:remote-sync-url :remote-sync-branch :remote-sync-type]))
+  [(remote-sync.settings/remote-sync-url)
+   (remote-sync.settings/remote-sync-branch)
+   (remote-sync.settings/remote-sync-type)
+   (remote-sync.settings/remote-sync-branch-read-only)])
 
 (api.macros/defendpoint :put "/settings" :- ::remote-sync.schema/settings-update-response
   "Update the remote sync settings, and which collections are synced."
@@ -303,13 +294,16 @@
        [:remote-sync-type {:optional true} [:maybe [:enum :read-only :read-write]]]
        [:remote-sync-branch {:optional true} [:maybe :string]]
        [:remote-sync-auto-import {:optional true} [:maybe :boolean]]
+       [:remote-sync-branch-read-only {:optional true} [:maybe :boolean]]
        [:collections {:optional true} [:maybe [:map-of pos-int? :boolean]]]]]
   (api/check-superuser)
   (api/check-400 (nil? (remote-sync.task/current-task)) (tru "A sync is already running. Try again when it finishes."))
   (let [source (pull-source)]
     (try
-      (remote-sync.settings/save! (dissoc settings :collections))
-      (remote-sync.settings/set-synced-collections! collections)
+      (let [default-branch (remote-sync.settings/default-branch settings)]
+        (t2/with-transaction [_conn]
+          (remote-sync.settings/save! (dissoc settings :collections) default-branch)
+          (remote-sync.settings/set-synced-collections! collections)))
       (catch clojure.lang.ExceptionInfo e
         (throw (ex-info (ex-message e)
                         (if-let [dependencies (:unsynced-dependencies (ex-data e))]
@@ -322,8 +316,10 @@
     (events/publish-event! :event/remote-sync-settings-update
                            {:details {:remote-sync-type (:remote-sync-type settings)}
                             :user-id api/*current-user-id*})
-    (if (and (remote-sync/read-only?) (or (nil? (tasks/base-version)) (not= source (pull-source))))
-      (let [branch (setting/get :remote-sync-branch)
+    (if (and (remote-sync.settings/remote-sync-enabled)
+             (= :read-only (remote-sync.settings/remote-sync-type))
+             (or (nil? (tasks/base-version)) (not= source (pull-source))))
+      (let [branch (remote-sync.settings/remote-sync-branch)
             task   (tasks/start! {:type "import" :branch branch :user-id api/*current-user-id*}
                                  (fn [report]
                                    (with-open [repo (remote-sync.settings/repository)]
@@ -344,8 +340,9 @@
       (throw (ex-info (tasks/error-message e) {:status-code 400} e)))))
 
 (api.macros/defendpoint :post "/stash" :- ::remote-sync.schema/stash-response
-  "Push the synced content of this instance to the new branch `new_branch`, created at the version of the last sync,
-  and sync with it."
+  "Push the synced content of the worktree the request works in, or of the main app, to `new_branch`, a new branch
+  created at the version of the last sync, or before the first sync at the tip of the synced branch; the worktree or the
+  main app still syncs the same branch, from the same version."
   [_route
    _query
    {new-branch :new_branch message :message} :- [:map {:closed true}
@@ -362,7 +359,8 @@
                                                          (do (protocol/fetch! repo)
                                                              (protocol/version repo (remote-sync.settings/branch))))]
                                             (protocol/create-branch! repo new-branch base)
-                                            (sync/push! repo new-branch base {:message message :report report}))))))]
+                                            (dissoc (sync/push! repo new-branch base {:message message :report report})
+                                                    :version))))))]
       {:status "success" :message (tru "Pushing changes to {0}" new-branch) :task_id (:id task)})))
 
 (defn- present-user
@@ -416,21 +414,21 @@
   api/generic-204-no-content)
 
 (api.macros/defendpoint :put "/checkout" :- ::api/generic-204-no-content
-  "Make the current user work in the worktree with `worktree_id`, or in the main app when it is nil."
+  "Make the current user work in the worktree with `worktree_id`, the default one when it is nil."
   [_route
    _query
    {:keys [worktree_id]} :- [:map {:closed true}
                              [:worktree_id [:maybe ms/PositiveInt]]]]
   (api/check-superuser)
-  (when worktree_id
-    (check-worktrees-enabled)
-    (api/check-404 (remote-sync.db/worktree-by-id worktree_id))
-    (api/check-400 (not= mdb/default-worktree-id worktree_id)
-                   (tru "The main app is not a worktree to check out.")))
-  (remote-sync-worktree/check-out-worktree! api/*current-user-id* worktree_id)
-  (analytics/track-event! :snowplow/simple_event (if worktree_id
-                                                   {:event "remote_sync_worktree_checked_out" :target_id worktree_id}
-                                                   {:event "remote_sync_worktree_checked_out" :event_detail "main"}))
+  (let [worktree (when worktree_id (api/check-404 (remote-sync.db/worktree-by-id worktree_id)))
+        default? (or (nil? worktree) (:is_default worktree))]
+    (when-not default?
+      (check-worktrees-enabled))
+    (remote-sync-worktree/check-out-worktree! api/*current-user-id* worktree_id)
+    (analytics/track-event! :snowplow/simple_event
+                            (if default?
+                              {:event "remote_sync_worktree_checked_out" :event_detail "main"}
+                              {:event "remote_sync_worktree_checked_out" :target_id worktree_id})))
   api/generic-204-no-content)
 
 (api.macros/defendpoint :post "/create-branch" :- [:map {:closed true}
@@ -445,7 +443,7 @@
   (check-configured)
   (with-open [repo (remote-sync.settings/repository)]
     (protocol/fetch! repo)
-    (let [base-branch (setting/get :remote-sync-branch)
+    (let [base-branch (remote-sync.settings/remote-sync-branch)
           base        (api/check-400 (protocol/version repo base-branch)
                                      (tru "The synced branch {0} doesn''t exist in the repository." base-branch))]
       (api/check-400 (nil? (protocol/version repo branch-name))

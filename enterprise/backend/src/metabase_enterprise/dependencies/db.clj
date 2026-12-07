@@ -543,6 +543,42 @@
   "The columns of a status a write resets, so that the job tries an entity it gave up on again."
   {:fail_count 0 :terminal false})
 
+(defn- upsert-stale-query
+  "The statement that inserts a status in the status `model` counting one write, with the constant columns of
+  `row`, for each of the `entity-ids` of `entity-type`, or counts one more write, with fresh attempts, in the one it
+  has, on the app DB `db-type`."
+  [db-type model entity-type row entity-ids]
+  (let [table (t2/table-name model)
+        fresh {:fail_count [:inline 0] :terminal false}]
+    (case db-type
+      :postgres
+      {:insert-into   table
+       :values        (for [id entity-ids] (merge {:entity_type entity-type :entity_id id :stale 1} row))
+       :on-conflict   [:entity_type :entity_id :worktree_id]
+       :do-update-set (assoc fresh :stale [:+ (u/qualified-key table :stale) [:inline 1]])}
+
+      :mysql
+      {:insert-into             table
+       :values                  (for [id entity-ids] (merge {:entity_type entity-type :entity_id id :stale 1} row))
+       :on-duplicate-key-update (assoc fresh :stale [:+ :stale [:inline 1]])}
+
+      :h2
+      {:merge-into              [table :t]
+       :using                   [(with-meta
+                                  {:union-all (mapv (fn [id]
+                                                      ^:allow-subquery
+                                                      {:select [[[:cast entity-type [:varchar 254]] :entity_type]
+                                                                [[:cast id :integer] :entity_id]]})
+                                                    entity-ids)}
+                                  {:allow-subquery true})
+                                 :s]
+       :on                      [:and [:= :t.entity_type :s.entity_type] [:= :t.entity_id :s.entity_id]]
+       :when-matched-update-set (assoc fresh :stale [:+ :t.stale [:inline 1]])
+       :when-not-matched-insert [(into [:entity_type :entity_id :stale] (keys row))
+                                 (into [:s.entity_type :s.entity_id [:inline 1]]
+                                       (map (fn [v] [:inline v]))
+                                       (vals row))]})))
+
 (mu/defn- mark-stale!
   "Count one more write in the statuses in the status `model` of the entities `type->ids`, with fresh attempts, so the
   job processes them until it clears a count no write raised meanwhile; an entity without a status is processed
@@ -730,13 +766,11 @@
    current-version :- ms/PositiveInt
    opts            :- ::pending-statuses-opts]
   (let [statuses (pending-statuses entity-type status-model batch-size current-version opts)
-        missing  (remove :stale statuses)]
-    (when (seq missing)
-      (t2/insert! status-model (for [{:keys [entity_id]} missing]
-                                 {:entity_type      entity-type
-                                  :entity_id        entity_id
-                                  :stale            1
-                                  :analysis_version 0})))
+        missing  (sort (keep #(when-not (:stale %) (:entity_id %)) statuses))]
+    ;; an upsert, since another node's runner can insert the status between the read and here; counting its write
+    ;; again only makes a job process the entity once more
+    (doseq [batch (partition-all mdb/create-partition-size missing)]
+      (t2/query (upsert-stale-query (mdb/db-type) status-model (name entity-type) {:analysis_version 0} batch)))
     (mapv #(update % :stale (fnil identity 1)) statuses)))
 
 (mu/defn- deleted-entity-ids-with-status :- [:sequential ms/PositiveInt]
@@ -1049,39 +1083,6 @@
 
 ;;; ------------------------------------------- Remote sync object job -------------------------------------------
 
-(defn- upsert-remote-sync-objects-stale-query
-  "The statement that inserts a RemoteSyncObject counting one write for each of the `entity-ids` of `model`, or counts
-  one more write, with fresh attempts, in the one it has, on the app DB `db-type`."
-  [db-type model entity-ids]
-  (let [table  (t2/table-name :model/RemoteSyncObject)
-        fresh  {:fail_count [:inline 0] :terminal false}]
-    (case db-type
-      :postgres
-      {:insert-into   table
-       :values        (for [id entity-ids] {:entity_type (name model) :entity_id id :stale 1})
-       :on-conflict   [:entity_type :entity_id :worktree_id]
-       :do-update-set (assoc fresh :stale [:+ (u/qualified-key table :stale) [:inline 1]])}
-
-      :mysql
-      {:insert-into             table
-       :values                  (for [id entity-ids] {:entity_type (name model) :entity_id id :stale 1})
-       :on-duplicate-key-update (assoc fresh :stale [:+ :stale [:inline 1]])}
-
-      :h2
-      {:merge-into              [table :t]
-       :using                   [(with-meta
-                                  {:union-all (mapv (fn [id]
-                                                      ^:allow-subquery
-                                                      {:select [[[:cast (name model) [:varchar 254]] :entity_type]
-                                                                [[:cast id :integer] :entity_id]]})
-                                                    entity-ids)}
-                                  {:allow-subquery true})
-                                 :s]
-       :on                      [:and [:= :t.entity_type :s.entity_type] [:= :t.entity_id :s.entity_id]]
-       :when-matched-update-set (assoc fresh :stale [:+ :t.stale [:inline 1]])
-       :when-not-matched-insert [[:entity_type :entity_id :stale]
-                                 [:s.entity_type :s.entity_id [:inline 1]]]})))
-
 (mu/defn- upsert-remote-sync-objects-stale!
   "Count one more write, with fresh attempts, in the RemoteSyncObjects of the rows of `model` with `entity-ids`,
   inserting those missing, so a write the job's first export of a row misses still counts, with one statement for each
@@ -1089,7 +1090,7 @@
   [model      :- :keyword
    entity-ids :- [:set ms/PositiveInt]]
   (doseq [batch (partition-all mdb/create-partition-size (sort entity-ids))]
-    (t2/query (upsert-remote-sync-objects-stale-query (mdb/db-type) model batch))))
+    (t2/query (upsert-stale-query (mdb/db-type) :model/RemoteSyncObject (name model) {} batch))))
 
 (mu/defn take-pending-remote-sync-objects! :- [:sequential ::dependencies.schema/pending-status]
   "The `{:entity_id :stale}` of up to `batch-size` synced rows of `model` that the job has not given up on and whose

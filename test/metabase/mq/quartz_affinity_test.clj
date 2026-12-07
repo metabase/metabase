@@ -2,18 +2,23 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
+   [metabase.app-db.quartz :as mdb.quartz]
    [metabase.classloader.core :as classloader]
-   [metabase.mq.db :as mq.db]
    [metabase.mq.listener :as listener]
    [metabase.mq.quartz-affinity :as affinity]
    [metabase.mq.queue.concurrency :as q.concurrency]
    [metabase.mq.queue.quartz :as q.quartz]
    [metabase.mq.queue.registry :as q.registry]
+   [metabase.task.secure-delegate.core :as secure-delegate]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util.deserialization-allowlist :as dal]
    [toucan2.core :as t2])
   (:import
-   (java.lang.reflect Method)
+   (java.io ByteArrayInputStream ByteArrayOutputStream ObjectOutputStream)
+   (java.lang.reflect InvocationTargetException Method)
+   (java.sql Blob ResultSet)
    (java.time Instant)
    (org.quartz TriggerKey)
    (org.quartz.impl.jdbcjobstore Util)))
@@ -74,14 +79,17 @@
                             (affinity/ensure-delegate-loadable! :postgres))))))
 
 (deftest install-delegate!-falls-back-when-the-compiled-class-will-not-load-test
-  (testing "install-delegate! catches that throw and gives Quartz the plain delegate"
-    (let [property "org.quartz.jobStore.driverDelegateClass"
+  (testing "install-delegate! catches that throw and leaves the delegate already set in place"
+    (let [property secure-delegate/driver-delegate-property
           saved    (System/getProperty property)]
       (try
+        (System/setProperty property "metabase.task.secure_delegate.SecurePostgresDelegate")
         (mt/with-dynamic-fn-redefs [affinity/class-loadable?   (constantly false)
                                     affinity/compile-delegate! (fn [_ns-sym])]
-          (is (= "org.quartz.impl.jdbcjobstore.PostgreSQLDelegate" (affinity/install-delegate! :postgres)))
-          (is (= "org.quartz.impl.jdbcjobstore.PostgreSQLDelegate" (System/getProperty property))))
+          (is (= {:installed "metabase.task.secure_delegate.SecurePostgresDelegate"
+                  :property  "metabase.task.secure_delegate.SecurePostgresDelegate"}
+                 {:installed (affinity/install-delegate! :postgres)
+                  :property  (System/getProperty property)})))
         (finally
           (if saved
             (System/setProperty property saved)
@@ -100,17 +108,17 @@
 (defn- seed! [sched rows]
   (let [now (epoch-ms)]
     (doseq [[jn jg] rows]
-      (t2/query {:insert-into (mq.db/quartz-table :QRTZ_JOB_DETAILS)
+      (t2/query {:insert-into (mdb/quartz-table :QRTZ_JOB_DETAILS)
                  :values      [{:sched_name sched :job_name jn :job_group jg :job_class_name "x.Job"
                                 :is_durable true :is_nonconcurrent false :is_update_data false :requests_recovery false}]})
-      (t2/query {:insert-into (mq.db/quartz-table :QRTZ_TRIGGERS)
+      (t2/query {:insert-into (mdb/quartz-table :QRTZ_TRIGGERS)
                  :values      [{:sched_name sched :trigger_name jn :trigger_group jg :job_name jn :job_group jg
                                 :next_fire_time (- now 60000) :priority 5 :trigger_state "WAITING" :trigger_type "SIMPLE"
                                 :start_time (- now 120000) :misfire_instr -1}]}))))
 
 (defn- cleanup! [sched]
-  (t2/query {:delete-from (mq.db/quartz-table :QRTZ_TRIGGERS) :where [:= :sched_name sched]})
-  (t2/query {:delete-from (mq.db/quartz-table :QRTZ_JOB_DETAILS) :where [:= :sched_name sched]}))
+  (t2/query {:delete-from (mdb/quartz-table :QRTZ_TRIGGERS) :where [:= :sched_name sched]})
+  (t2/query {:delete-from (mdb/quartz-table :QRTZ_JOB_DETAILS) :where [:= :sched_name sched]}))
 
 ;; Stand in for the delegate's protected `rtp`: substitute {0}=table prefix, {1}=sched-name literal for
 ;; this test's isolated sched, using Quartz's own (MessageFormat-based) helper — so the query is exactly
@@ -195,3 +203,128 @@
           (listener/unlisten! uncapped)
           (swap! q.registry/*queues* dissoc capped)
           (swap! q.registry/*queues* dissoc uncapped))))))
+
+;;; The delegate Quartz ends up with, once every registered setter has run, must read job data through the
+;;; allow-list. These tests read a blob through whichever class the property names at that point.
+
+(defn- do-with-saved-delegate-property!
+  "Call `thunk`, then put the delegate property back as it was. Each test sets the property itself."
+  [thunk]
+  (mt/with-temp-system-property! [secure-delegate/driver-delegate-property "unset"]
+    (thunk)))
+
+(defn- serialize-bytes ^bytes [obj]
+  (let [baos (ByteArrayOutputStream.)]
+    (with-open [oos (ObjectOutputStream. baos)]
+      (.writeObject oos obj))
+    (.toByteArray baos)))
+
+(defn- blob-result-set
+  "A `ResultSet` holding `bs` in the shape each delegate reads: `getBlob` for H2 and MySQL, `getBytes` for Postgres."
+  ^ResultSet [^bytes bs]
+  (reify ResultSet
+    (^Blob getBlob [_ ^String _col]
+      (reify Blob
+        (length [_] (alength bs))
+        (getBinaryStream [_] (ByteArrayInputStream. bs))
+        (getBytes [_ pos len] (java.util.Arrays/copyOfRange bs (int (dec pos)) (int (+ (dec pos) len))))))
+    (^bytes getBytes [_ ^String _col] bs)))
+
+(defn- installed-delegate-reads!
+  "Run `set-jdbc-backend-properties!` for `db-type`, then read a blob holding `obj` through the delegate it leaves.
+  Returns the class name and `:read`, or `:refused` when the allow-list refuses a class in it."
+  [db-type obj]
+  (mdb.quartz/set-jdbc-backend-properties! db-type)
+  (let [class-name (System/getProperty secure-delegate/driver-delegate-property)
+        klass      (Class/forName class-name true (classloader/the-classloader))
+        delegate   (.newInstance (.getDeclaredConstructor klass (into-array Class [])) (object-array 0))
+        ;; Metabase's overrides are public; Quartz's own method is protected, so a delegate that kept it throws here.
+        method     (.getMethod klass "getObjectFromBlob" (into-array Class [ResultSet String]))]
+    {:class  class-name
+     :result (try
+               (.invoke method delegate (object-array [(blob-result-set (serialize-bytes obj)) "data"]))
+               :read
+               (catch InvocationTargetException e
+                 (let [cause (ex-cause e)]
+                   ;; only the allow-list's own refusal counts, not a JVM-wide filter's
+                   (if (dal/refusal? cause) :refused (throw cause)))))}))
+
+(defn- unlisted-object [] (com.mchange.v2.c3p0.PoolBackedDataSource.))
+
+(deftest installed-delegate-reads-job-data-through-the-allow-list-test
+  (testing "with the affinity setter registered, Quartz gets the affinity delegate, and it refuses an unlisted class"
+    (do-with-saved-delegate-property!
+     (fn []
+       (is (= {:h2       {:class "metabase.mq.QueueAffinityStdDelegate",      :result :refused}
+               :postgres {:class "metabase.mq.QueueAffinityPostgresDelegate", :result :refused}}
+              {:h2       (installed-delegate-reads! :h2 (unlisted-object))
+               :postgres (installed-delegate-reads! :postgres (unlisted-object))}))))))
+
+(deftest installed-delegate-still-reads-allowed-job-data-test
+  (do-with-saved-delegate-property!
+   (fn []
+     (is (= {:class "metabase.mq.QueueAffinityStdDelegate", :result :read}
+            (installed-delegate-reads! :h2 {:queue "q", :attempt 1}))))))
+
+(deftest installed-delegate-when-the-affinity-class-will-not-load-test
+  (testing "when the affinity delegate can't load, Quartz keeps the secure delegate, not Quartz's own"
+    (do-with-saved-delegate-property!
+     (fn []
+       (mt/with-dynamic-fn-redefs [affinity/class-loadable?   (constantly false)
+                                   affinity/compile-delegate! (fn [_ns-sym])]
+         (is (= {:h2       {:class "metabase.task.secure_delegate.SecureStdDelegate",      :result :refused}
+                 :postgres {:class "metabase.task.secure_delegate.SecurePostgresDelegate", :result :refused}}
+                {:h2       (installed-delegate-reads! :h2 (unlisted-object))
+                 :postgres (installed-delegate-reads! :postgres (unlisted-object))})))))))
+
+(deftest installed-delegate-replaces-a-setter-that-drops-the-allow-list-test
+  (testing "a registered setter that installs Quartz's own delegate is overridden by the secure delegate"
+    (let [setters @#'mdb.quartz/jdbc-property-setters
+          saved   @setters]
+      (do-with-saved-delegate-property!
+       (fn []
+         (try
+           (swap! setters conj (fn [_db-type]
+                                 (System/setProperty secure-delegate/driver-delegate-property
+                                                     "org.quartz.impl.jdbcjobstore.StdJDBCDelegate")))
+           (is (= {:class "metabase.task.secure_delegate.SecureStdDelegate", :result :refused}
+                  (installed-delegate-reads! :h2 (unlisted-object))))
+           (finally
+             (reset! setters saved))))))))
+
+(deftest installed-delegate-replaces-a-delegate-that-cannot-link-test
+  (let [setters      @#'mdb.quartz/jdbc-property-setters
+        saved        @setters
+        broken-class "metabase.test.BrokenDelegate"
+        find-class   (mt/original-fn #'secure-delegate/find-class)]
+    (do-with-saved-delegate-property!
+     (fn []
+       (try
+         (mdb.quartz/register-jdbc-property-setter!
+          (fn [_db-type]
+            (System/setProperty secure-delegate/driver-delegate-property broken-class)))
+         (mt/with-dynamic-fn-redefs [secure-delegate/find-class
+                                     (fn [class-name]
+                                       (if (= class-name broken-class)
+                                         (throw (NoClassDefFoundError. "metabase/test/MissingSuperclass"))
+                                         (find-class class-name)))]
+           (is (= {:class "metabase.task.secure_delegate.SecureStdDelegate", :result :refused}
+                  (installed-delegate-reads! :h2 (unlisted-object)))))
+         (finally
+           (reset! setters saved)))))))
+
+(deftest installed-delegate-replaces-a-setter-that-drops-the-allow-list-with-error-logging-off-test
+  (testing "the secure delegate goes back in even when the log call that reports it is not evaluated"
+    (let [setters @#'mdb.quartz/jdbc-property-setters
+          saved   @setters]
+      (do-with-saved-delegate-property!
+       (fn []
+         (try
+           (swap! setters conj (fn [_db-type]
+                                 (System/setProperty secure-delegate/driver-delegate-property
+                                                     "org.quartz.impl.jdbcjobstore.StdJDBCDelegate")))
+           (mt/with-log-level [metabase.app-db.quartz :fatal]
+             (is (= {:class "metabase.task.secure_delegate.SecureStdDelegate", :result :refused}
+                    (installed-delegate-reads! :h2 (unlisted-object)))))
+           (finally
+             (reset! setters saved))))))))

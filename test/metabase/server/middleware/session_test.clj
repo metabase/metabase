@@ -15,8 +15,10 @@
    [metabase.server.db :as server.db]
    [metabase.server.middleware.session :as mw.session]
    [metabase.session.core :as session]
+   [metabase.session.test-util :as session.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.test.http-client :as client]
    [metabase.users.models.user :as user]
    [metabase.util.encryption :as encryption]
    [metabase.util.encryption-test :as encryption-test]
@@ -950,3 +952,111 @@
                 mfa-requirement-deadline (t/minus (t/offset-date-time)
                                                   (t/hours 16))]
                (is (session-valid? session-key))))))))))
+
+;;; ------------------------------------------------- preview token --------------------------------------------------
+
+(def ^:private preview-token-header @#'mw.session/preview-token-header)
+
+(defn- user-current
+  "The body of the response of `GET /api/user/current` with `expected-status`, to a request with these `headers` and,
+  when given, the admin's session key `cookie-key` in the session cookie."
+  [expected-status headers cookie-key]
+  (client/client :get expected-status "user/current"
+                 {:request-options (cond-> {:headers headers}
+                                     cookie-key (assoc :cookies {session-cookie {:value cookie-key}}))}))
+
+(defn- current-user-email
+  "The email `GET /api/user/current` answers to a request with these `headers` and, when given, the session cookie
+  `cookie-key`."
+  [headers cookie-key]
+  (:email (user-current 200 headers cookie-key)))
+
+(defn- do-with-found-preview!
+  "Like [[session.tu/do-with-preview!]], but `f` isn't called without the enterprise code: a preview needs the advanced
+  permissions feature, so only a build that has it finds the preview its token names."
+  [f]
+  (when config/ee-available?
+    (session.tu/do-with-preview! f)))
+
+(deftest preview-token-runs-the-request-as-the-person-test
+  (do-with-found-preview!
+   (fn [{:keys [token admin-session-key]}]
+     (testing "the token alone answers as the previewed person"
+       (is (= "rasta@metabase.com"
+              (current-user-email {preview-token-header token} nil))))
+     (testing "the admin's session cookie sent with the token doesn't win"
+       (is (= "rasta@metabase.com"
+              (current-user-email {preview-token-header token} admin-session-key))))
+     (testing "the admin's `X-Metabase-Session` header sent with the token doesn't win"
+       (is (= "rasta@metabase.com"
+              (current-user-email {preview-token-header token
+                                   session-header       admin-session-key}
+                                  nil))))
+     (testing "guard: without the header the admin's session cookie answers as the admin"
+       (is (= "crowberto@metabase.com"
+              (current-user-email {} admin-session-key)))))))
+
+(deftest invalid-preview-token-is-refused-test
+  (session.tu/do-with-preview!
+   (fn [{:keys [id token admin-session-key]}]
+     (let [refused  (fn [token-value]
+                      (user-current 401 {preview-token-header token-value} admin-session-key))
+           expected "The preview has ended or its token is invalid."]
+       (testing "an unknown token is a 401 even with the admin's session cookie, which it never falls back to"
+         (is (= expected (refused (str "mbpv_" (random-uuid))))))
+       (testing "an empty token is a 401"
+         (is (= expected (refused ""))))
+       (testing "the admin's own session key is no preview token"
+         (is (= expected (refused admin-session-key))))
+       (testing "an expired token is a 401"
+         (t2/update! :model/PermissionPreviewSession :id id
+                     {:expires_at (t/minus (t/offset-date-time) (t/seconds 1))})
+         (is (= expected (refused token))))
+       (testing "an unknown token is a 401 even with the admin's session header, which it never falls back to"
+         (is (= expected
+                (user-current 401
+                              {preview-token-header (str "mbpv_" (random-uuid))
+                               session-header       admin-session-key}
+                              nil))))))))
+
+(deftest preview-token-before-initialization-is-refused-test
+  (session.tu/do-with-preview!
+   (fn [{:keys [token admin-session-key]}]
+     (mt/with-dynamic-fn-redefs [init-status/complete? (constantly false)]
+       (testing "a live token is a 401 through the handler, with the admin's session cookie it never falls back to"
+         (is (= "The preview has ended or its token is invalid."
+                (user-current 401 {preview-token-header token} admin-session-key))))))))
+
+(deftest preview-token-user-info-test
+  (do-with-found-preview!
+   (fn [{:keys [token admin-session-key]}]
+     (let [request {:uri                   "/api/user/current"
+                    :headers               {preview-token-header token
+                                            session-header       admin-session-key}
+                    :cookies               {session-cookie {:value admin-session-key}}
+                    :metabase-session-key  admin-session-key
+                    :metabase-session-type :normal}]
+       (testing "a valid token adds the person, the admin and the \"preview\" auth method, and drops the session"
+         (let [user-info (#'mw.session/merge-current-user-info nil request)]
+           (is (=? {:metabase-user-id      (mt/user->id :rasta)
+                    :is-superuser?         false
+                    :previewing-admin-id   (mt/user->id :crowberto)
+                    :embedding/auth-method "preview"
+                    :metabase-session-key  nil
+                    :metabase-session-type nil}
+                   user-info))
+           (is (not (contains? user-info :metabase/authed-session-key-hash))
+               "no session authenticated the request, so no session activity is recorded")))))))
+
+(deftest preview-token-is-ignored-on-bearer-only-paths-test
+  (session.tu/do-with-preview!
+   (fn [{:keys [token]}]
+     (let [options  {:oauth-bearer {:extract-token     (constantly nil)
+                                    :resolve-token     (constantly nil)
+                                    :full-access-scope "full"
+                                    :mcp-scopes        #{"mcp"}
+                                    :bearer-only-paths #{"/api/mcp"}}}
+           request' (#'mw.session/merge-current-user-info
+                     options {:uri "/api/mcp", :headers {preview-token-header token}})]
+       (is (not-any? #(contains? request' %)
+                     [:metabase-user-id :previewing-admin-id :preview-token-refused?]))))))

@@ -1,6 +1,6 @@
 (ns metabase-enterprise.data-testing.suite-api
-  "`/api/ee/test-suite`: named lists of saved data tests. Every endpoint needs Data Studio access, and on an instance
-  where remote sync keeps synced content read-only, no suite can be created, changed, or deleted."
+  "`/api/ee/test-suite`: named lists of saved data tests. Every endpoint needs Data Studio access, and where synced
+  content is read-only, no suite can be created, changed, or deleted."
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
@@ -100,9 +100,9 @@
   `passed` or `failed` with its `result`; `refused` with the `error` its run endpoint would have returned; `error`
   when loading the test's subject or checking the caller's permission threw, or the run threw an exception that is not
   a refusal; `forbidden` when the caller may not run it (with no name when the caller cannot read it); `missing` when
-  this instance has no such test, or the thing the test tests is gone. One exception: a member whose card has no
-  query, or whose segment's definition is empty or cannot be read, is `refused` as one whose query cannot be compiled,
-  where its run endpoint returns 403.
+  this instance has no such test, or the thing the test tests is gone. One exception: a member that the caller may
+  read, whose card has no query or whose segment's definition is empty or cannot be read, is `refused` as one whose
+  query cannot be compiled, where its run endpoint returns 403.
 
   The suite's `status` is `timeout` when the server timed the run out while it ran, because its heartbeat stopped;
   otherwise `passed` when every member passed, and `failed` when not."

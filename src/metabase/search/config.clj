@@ -545,6 +545,10 @@
    ;; true to `SET LOCAL enable_seqscan = off` to force the planner onto the HNSW index (experiment knob;
    ;; deliberately not exposed over HTTP)
    [:vector-search-force-index?    {:optional true} [:maybe :boolean]]
+   ;; which vector hits the semantic engine keeps: `:cutoff` (the default) drops hits past its distance cutoff;
+   ;; `:floor` keeps those within it and tops them up to `:vector-k` with the nearest ones past it, marked weak.
+   [:vector-selection              {:optional true} [:maybe [:enum :cutoff :floor]]]
+   [:vector-k                      {:optional true} [:maybe pos-int?]]
    [:search-string      {:optional true} [:maybe ms/NonBlankString]]
    [:weights            {:optional true} [:maybe ::weights]]
    ;;

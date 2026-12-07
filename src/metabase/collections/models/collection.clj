@@ -378,21 +378,21 @@
   #{data-apps-ns transforms-ns snippets-ns data-actions-ns})
 
 (defn- remote-sync-writable?
-  "Whether remote sync leaves `collection` writable: any Collection unless the instance is read-only, and then one
-  that isn't synced, which one of an always-synced namespace and one flagged `is_remote_synced`, as every
+  "Whether remote sync leaves `collection` writable: any Collection unless synced content is read-only here, and then
+  one that isn't synced, which one of an always-synced namespace and one flagged `is_remote_synced`, as every
   Collection under a synced top-level one is, are."
   [{collection-namespace :namespace, :keys [is_remote_synced]}]
-  (not (and (remote-sync/read-only?)
+  (not (and (remote-sync/current-worktree-read-only?)
             (or (contains? remote-synced-namespaces (some-> collection-namespace keyword))
                 (boolean is_remote_synced)))))
 
 (defn remote-sync-writable-collection-ids
   "The ids among `collection-ids` of the Collections whose content remote sync leaves writable, a nil id, the root,
-  included: all of them unless the instance is read-only, and then, from one query, those of Collections that aren't
-  synced."
+  included: all of them unless synced content is read-only here, and then, from one query, those of Collections that
+  aren't synced."
   [collection-ids]
   (let [ids (into #{} (remove nil?) collection-ids)]
-    (cond-> (if (and (remote-sync/read-only?) (seq ids))
+    (cond-> (if (and (remote-sync/current-worktree-read-only?) (seq ids))
               (into #{}
                     (comp (filter remote-sync-writable?) (map :id))
                     (collections.db/collection-sync-columns (vec ids)))
@@ -400,11 +400,11 @@
       (some nil? collection-ids) (conj nil))))
 
 (defn remote-sync-writable-table-ids
-  "The ids of those of `tables` whose metadata remote sync leaves writable: every one unless the instance is
-  read-only, and then those that aren't published into a synced Collection."
+  "The ids of those of `tables` whose metadata remote sync leaves writable: every one unless synced content is
+  read-only here, and then those that aren't published into a synced Collection."
   [tables]
   (let [table-ids (into #{} (map :id) tables)]
-    (if (and (remote-sync/read-only?) (seq table-ids))
+    (if (and (remote-sync/current-worktree-read-only?) (seq table-ids))
       (let [published (collections.db/published-table-collection-ids table-ids)
             writable  (remote-sync-writable-collection-ids (vals published))]
         (into #{}
@@ -415,7 +415,8 @@
 
 (defn writable-table-ids
   "The ids of those of `tables` whose content the current user can write: every Table for a superuser, those a data
-  analyst has unrestricted view-data permissions on, answered together, and never one a read-only instance syncs."
+  analyst has unrestricted view-data permissions on, answered together, and never one synced where synced content is
+  read-only."
   [tables]
   (let [permitted (cond
                     (mi/superuser?)
@@ -576,8 +577,8 @@
 
 (defn content-writable-collection-ids
   "The ids among `collection-ids`, a nil id for the root Collection of the `:root-namespace` option included, of the
-  Collections whose content the current user writes, from one permission read and, on a read-only instance, one
-  more: those they write, that remote sync leaves writable and, with the `:audit-rules?` option, as for Cards and
+  Collections whose content the current user writes, from one permission read and, where synced content is read-only,
+  one more: those they write, that remote sync leaves writable and, with the `:audit-rules?` option, as for Cards and
   Dashboards, that aren't the audit Collection."
   [collection-ids {:keys [audit-rules?] :as options}]
   (let [permissions   (perms/collection-permissions-for-user (api/current-user-info) (vec collection-ids)
@@ -1044,8 +1045,9 @@
   [user-or-id :- UserOrId]
   (when (and (not (mdb/non-default-worktree?))
              (if (and (map? user-or-id) (contains? user-or-id :type))
-               (not= :api-key (:type user-or-id))
-               (contains? (collections.db/non-api-key-user-ids #{(u/the-id user-or-id)}) (u/the-id user-or-id))))
+               (not (contains? #{:api-key :permission-preview} (:type user-or-id)))
+               (contains? (collections.db/personal-collection-user-ids #{(u/the-id user-or-id)})
+                          (u/the-id user-or-id))))
     (or (user->existing-personal-collection user-or-id)
         (try
           (first (create-collections! [{:name              (user->personal-collection-name (u/the-id user-or-id) :site)
@@ -1059,7 +1061,7 @@
 (defn- create-personal-collections-batch!
   "Creates the Personal Collection of each of the `user-ids`, one batch of the Users of a call, that has none."
   [user-ids]
-  (when-let [user-ids (not-empty (collections.db/non-api-key-user-ids (set user-ids)))]
+  (when-let [user-ids (not-empty (collections.db/personal-collection-user-ids (set user-ids)))]
     (let [owned   (collections.db/personal-collection-ids-by-owner user-ids)
           missing (vec (remove #(contains? owned %) (sort user-ids)))]
       (when (seq missing)
@@ -1094,11 +1096,11 @@
 (mi/define-batched-hydration-method include-personal-collection-ids
   :personal_collection_id
   "Efficiently hydrate the `:personal_collection_id` property of a sequence of Users, creating the Personal Collections
-  that are missing, so that this property comes back as `nil` only for an API key or in a remote sync worktree other than the default
-  one."
+  that are missing, so that this property comes back as `nil` only for a User who gets none or in a remote sync
+  worktree other than the default one."
   [users]
   (when (seq users)
-    (let [non-api-user-ids       (collections.db/non-api-key-user-ids (set (map u/the-id users)))
+    (let [non-api-user-ids       (collections.db/personal-collection-user-ids (set (map u/the-id users)))
           user-id->collection-id (when (and (seq non-api-user-ids) (not (mdb/non-default-worktree?)))
                                    (personal-collection-ids-creating-missing non-api-user-ids))]
       (for [user users]
