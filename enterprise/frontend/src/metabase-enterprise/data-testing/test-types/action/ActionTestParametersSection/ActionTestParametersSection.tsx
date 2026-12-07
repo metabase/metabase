@@ -48,7 +48,7 @@ export function ActionTestParametersSection({
   return (
     <DataTestSection
       label={t`Parameters`}
-      description={t`The action runs with these values.`}
+      description={t`The action runs with these values. A parameter left out takes its default.`}
     >
       <Card withBorder p={0}>
         {entries.length > 0 ? (

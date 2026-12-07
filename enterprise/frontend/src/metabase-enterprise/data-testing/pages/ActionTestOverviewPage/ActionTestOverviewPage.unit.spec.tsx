@@ -273,6 +273,19 @@ describe("ActionTestOverviewPage", () => {
     expect(within(parameters).queryByText("7b6f2a3e")).not.toBeInTheDocument();
   });
 
+  it("says that a parameter the test leaves out takes its default", async () => {
+    setup();
+
+    const parameters = await screen.findByRole("region", {
+      name: "Parameters",
+    });
+    expect(
+      within(parameters).getByText(
+        "The action runs with these values. A parameter left out takes its default.",
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("shows why the API refused a run", async () => {
     setup({
       runError: {
