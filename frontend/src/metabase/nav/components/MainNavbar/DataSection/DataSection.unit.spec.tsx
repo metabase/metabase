@@ -26,7 +26,7 @@ import {
 
 import { DataSection } from "./DataSection";
 
-describe("BrowseNavSection", () => {
+describe("DataSection", () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });

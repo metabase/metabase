@@ -2932,7 +2932,7 @@
           (testing "The current user's own personal collection is included, with the types of the items it holds"
             (is (= ["collection"]
                    (get (ids-with-here :include-personal-collection true) (:id own-collection)))))
-          (testing "Other users' personal collections are not"
+          (testing "Other users' personal collections are not included"
             (is (not (contains? (ids-with-here :include-personal-collection true) (:id other-collection)))))
           (testing "Without the flag, no personal collection is included"
             (is (=? {(:id own-collection)   (symbol "nil #_\"key is not present.\"")
@@ -2940,7 +2940,7 @@
                     (ids-with-here)))))))))
 
 (deftest fetch-root-items-is-sample-test
-  (testing "GET /api/collection/root/items marks the collections that hold the sample content"
+  (testing "GET /api/collection/root/items marks the collections that are part of the sample content"
     (mt/with-temp [:model/Collection {sample-id :id}  {:name "Sample Collection" :is_sample true}
                    :model/Collection {regular-id :id} {:name "Regular Collection"}]
       (let [id->item (->> (:data (mt/user-http-request :crowberto :get 200 "collection/root/items" :models "collection"))

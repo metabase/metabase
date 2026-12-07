@@ -11,7 +11,7 @@ function setupWhitelabelled(opts: SetupOpts) {
   });
 }
 
-describe("nav > containers > MainNavbar (EE with token) > Getting Started section", () => {
+describe("nav > components > MainNavbar (EE with token) > Getting Started section", () => {
   it("should render if the instance has the `whitelabel` token feature but didn't change the application name", async () => {
     await setupWhitelabelled({
       user: createMockUser({ is_superuser: true }),

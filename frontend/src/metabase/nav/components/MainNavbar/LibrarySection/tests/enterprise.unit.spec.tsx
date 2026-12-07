@@ -6,7 +6,7 @@ import { createMockCollection } from "metabase-types/api/mocks";
 
 import { createChildCollection, createLibraryCollection, setup } from "./setup";
 
-describe("NavbarLibrarySection", () => {
+describe("LibrarySection", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     fetchMock.removeRoutes();
@@ -53,7 +53,7 @@ describe("NavbarLibrarySection", () => {
       expect(screen.getByLabelText("metric icon")).toBeInTheDocument();
     });
 
-    it("should not render a library without content", async () => {
+    it("should not render library without content", async () => {
       const libraryCollection = createLibraryCollection({
         below: undefined,
         children: [

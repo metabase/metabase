@@ -14,7 +14,7 @@ import { CleanupCollectionModal } from "./components/CleanupCollectionModal";
 import { canCleanUp, getDateFilterValue } from "./utils";
 
 /**
- * Initialize clean_up plugin features that depend on hasPremiumFeature.
+ * Initialize collection cleanup plugin features that depend on hasPremiumFeature.
  */
 export function initializePlugin() {
   if (hasPremiumFeature("collection_cleanup")) {

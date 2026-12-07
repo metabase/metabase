@@ -27,7 +27,7 @@ import {
   setupCollectionPage,
 } from "./setup";
 
-describe("nav > containers > MainNavbar", () => {
+describe("nav > components > MainNavbar", () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });

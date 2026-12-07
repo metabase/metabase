@@ -85,7 +85,7 @@ const getReorderRequests = () =>
     .calls("path:/api/bookmark/ordering", { method: "PUT" })
     .map(({ options }): unknown => JSON.parse(String(options.body)));
 
-describe("nav > containers > MainNavbar > bookmarks", () => {
+describe("nav > components > MainNavbar > bookmarks", () => {
   it("removes a bookmark from its sidebar item", async () => {
     const bookmark = createMockBookmark({
       id: "collection-1",

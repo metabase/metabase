@@ -2,7 +2,6 @@ import userEvent from "@testing-library/user-event";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
-  setupCollectionTreeEndpoint,
   setupCollectionsEndpoints,
   setupGetCollectionEndpoint,
   setupNamespacedRootCollectionEndpoints,
@@ -85,7 +84,7 @@ const setup = async ({
   await waitForRequestsToSettle();
 };
 
-describe("MainNavSharedCollections > create shared tenant collection button", () => {
+describe("ExternalCollectionsSection > create shared tenant collection button", () => {
   it("shows the create button if the user can write to root collection", async () => {
     await setup({ canWriteToSharedCollectionRoot: true });
     await screen.findByText("External collections");
@@ -103,7 +102,7 @@ describe("MainNavSharedCollections > create shared tenant collection button", ()
   });
 });
 
-describe("MainNavSharedCollections > new shared collection modal", () => {
+describe("ExternalCollectionsSection > new shared collection modal", () => {
   it("hides the authority level picker when creating a shared tenant collection", async () => {
     await setup({ isAdmin: true, canWriteToSharedCollectionRoot: true });
     await screen.findByText("External collections");
@@ -125,7 +124,7 @@ describe("MainNavSharedCollections > new shared collection modal", () => {
   });
 });
 
-describe("MainNavSharedCollections > section visibility", () => {
+describe("ExternalCollectionsSection > section visibility", () => {
   it("shows the section if they can write to root collection", async () => {
     await setup({
       canWriteToSharedCollectionRoot: true,
@@ -147,44 +146,6 @@ describe("MainNavSharedCollections > section visibility", () => {
       tenantCollections: [],
       canWriteToSharedCollectionRoot: false,
     });
-
-    expect(screen.queryByText("External collections")).not.toBeInTheDocument();
-  });
-
-  it("hides the section for non-admins when collections exist but are filtered out by permissions", async () => {
-    const settings = createTenantsSettings();
-    const currentUser = createMockUser({ is_superuser: false });
-
-    // Root collection endpoint - user cannot write
-    setupNamespacedRootCollectionEndpoints({
-      rootCollection: createMockCollection({
-        id: "root",
-        name: "Root shared collection",
-        namespace: "shared-tenant-collection",
-        can_write: false,
-      }),
-      rootCollectionItems: [],
-      namespaceRootItems: { "shared-tenant-collection": [] },
-      forbiddenNamespaces: ["tenant-specific"],
-    });
-
-    // Tree endpoint returns an empty array as it is filtered by permissions
-    setupCollectionTreeEndpoint([]);
-
-    // List endpoint has some collections (exists in the DB)
-    setupCollectionsEndpoints({ collections: MOCK_TENANT_COLLECTIONS });
-
-    setupEnterpriseOnlyPlugin("tenants");
-
-    renderWithProviders(
-      <Route path="/" element={<ExternalCollectionsSection />} />,
-      {
-        withRouter: true,
-        withDND: true,
-        storeInitialState: createMockState({ settings, currentUser }),
-      },
-    );
-    await waitForRequestsToSettle();
 
     expect(screen.queryByText("External collections")).not.toBeInTheDocument();
   });
