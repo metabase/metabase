@@ -15,6 +15,7 @@
    [metabase.channel.email.logo :as email.logo]
    [metabase.channel.render.core :as channel.render]
    [metabase.channel.settings :as channel.settings]
+   [metabase.channel.shared :as channel.shared]
    [metabase.channel.template.core :as channel.template]
    [metabase.channel.urls :as urls]
    [metabase.collections.models.collection :as collection]
@@ -86,24 +87,28 @@
    :siteUrl            (system/site-url)})
 
 (defn- make-message-attachment
-  "Convert a content-id/url pair to an email attachment map."
-  [[content-id url]]
+  "Convert a content-id/PNG bytes pair to an email attachment map, writing the PNG to a file in `dir`."
+  [dir [content-id png-bytes]]
   {:type         :inline
    :content-id   content-id
    :content-type "image/png"
-   :content      url})
+   :content      (channel.render/image-url! dir png-bytes)})
 
 (defn- send-email-with-logo!
   "Send an email, including the logo as an attachment if it's a data URI.
    Takes the same args as email/send-message! but handles logo attachments automatically."
   [{:keys [message] :as email-args}]
   (if-let [attachment (logo-attachment)]
-    (email/send-message!
-     (assoc email-args
-            :message-type :attachments
-            :message      (vec (cons {:type    "text/html; charset=utf-8"
-                                      :content message}
-                                     [(make-message-attachment (first attachment))]))))
+    (let [dir (channel.shared/attachment-dir)]
+      (try
+        (email/send-message!
+         (assoc email-args
+                :message-type :attachments
+                :message      (vec (cons {:type    "text/html; charset=utf-8"
+                                          :content message}
+                                         [(make-message-attachment dir (first attachment))]))))
+        (finally
+          (channel.shared/delete-attachment-dir! dir))))
     (email/send-message! email-args)))
 
 ;;; ### Public Interface

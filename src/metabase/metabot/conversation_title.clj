@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [metabase.metabot.ai :as metabot.ai]
    [metabase.metabot.persistence :as metabot.persistence]
+   [metabase.metabot.util :as metabot.u]
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
@@ -116,7 +117,7 @@
   (try
     (:title (metabot.ai/call-llm! :metabot/conversation-title
                                   {:audience        audience
-                                   :prompt          {:system    title-system-prompt
+                                   :prompt          {:system    (metabot.u/apply-application-name title-system-prompt)
                                                      :user      "Write a title for this conversation."
                                                      :untrusted {:session message}}
                                    :response        {:schema     title-schema

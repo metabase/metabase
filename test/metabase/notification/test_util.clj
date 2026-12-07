@@ -2,12 +2,15 @@
   "Define the `metabase-test` channel and notification test utilities."
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.notification.test-util]}}}}}}
   (:require
+   [clojure.java.io :as io]
    [clojure.set :as set]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [medley.core :as m]
    [metabase.app-db.core :as mdb]
    [metabase.channel.core :as channel]
    [metabase.channel.email :as email]
+   [metabase.channel.email-test :as email-test]
    [metabase.channel.render.js.svg :as js.svg]
    [metabase.channel.slack :as slack]
    [metabase.events.core :as events]
@@ -77,7 +80,8 @@
     (with-send-notification-sync
       (let [channel-messages (atom {})]
         (with-redefs [channel/send! (fn [channel message]
-                                      (swap! channel-messages update (:type channel) u/conjv message))]
+                                      (swap! channel-messages update (:type channel) u/conjv
+                                             (email-test/keep-attachment-files message)))]
           (thunk)
           @channel-messages)))))
 
@@ -234,6 +238,46 @@
         (testing (format "chanel-type = %s" channel-type)
           (assert-fn (get channel-type->captured-message channel-type)))))))
 
+(defn- tmp-dir-path
+  []
+  (.getCanonicalPath (io/file (System/getProperty "java.io.tmpdir"))))
+
+(defn- attached-files
+  "The files in the temp directory that the parts of `email`, as postal gets it, attach, each with whether it exists."
+  [email]
+  (vec (for [{:keys [content]} (:body email)
+             :when (and (instance? java.net.URL content)
+                        (= "file" (.getProtocol ^java.net.URL content)))
+             :let  [^java.io.File file (io/file content)]
+             :when (str/starts-with? (.getCanonicalPath file) (tmp-dir-path))]
+         {:file file :exists? (.exists file)})))
+
+(defn do-with-recorded-email-attachments
+  "Call `thunk` with emails recorded instead of sent, and return the [[attached-files]] of each attempt to send an
+  email, where attempt number `n` throws after it is recorded when `(fail? n)` is true."
+  [fail? thunk]
+  (let [attempts (atom [])]
+    (with-javascript-visualization-stub
+      (with-channel-fixtures [:channel/email]
+        (mt/with-dynamic-fn-redefs [email/send-email! (fn [_ email]
+                                                        (when (fail? (count (swap! attempts conj (attached-files email))))
+                                                          (throw (ex-info "Test SMTP failure" {}))))]
+          (thunk))))
+    @attempts))
+
+(defn attachment-extensions
+  "The extensions of the files of `attempt`, one of the results of [[do-with-recorded-email-attachments]]."
+  [attempt]
+  (into #{} (map #(re-find #"[a-z]+$" (.getName ^java.io.File (:file %)))) attempt))
+
+(defn left-attachment-files
+  "The files of `attempts`, as [[do-with-recorded-email-attachments]] returns them, and their directories other than
+  the temp directory, that exist."
+  [attempts]
+  (let [files (into #{} (comp cat (map :file)) attempts)
+        dirs  (remove #(= (tmp-dir-path) (.getCanonicalPath ^java.io.File %)) (map #(.getParentFile ^java.io.File %) files))]
+    (filter #(.exists ^java.io.File %) (into files dirs))))
+
 (defn slack-message->boolean [{:keys [attachments] :as result}]
   (assoc result :attachments (for [attachment-info attachments]
                                (if (:rendered-info attachment-info)
@@ -247,7 +291,7 @@
   [thunk]
   (let [emails (atom [])]
     (mt/with-dynamic-fn-redefs [email/send-email! (fn [_ email]
-                                                    (swap! emails conj email))]
+                                                    (swap! emails conj (email-test/keep-attachment-files email)))]
       (thunk)
       @emails)))
 
