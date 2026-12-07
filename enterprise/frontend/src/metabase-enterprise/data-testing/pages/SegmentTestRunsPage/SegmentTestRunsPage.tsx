@@ -32,6 +32,7 @@ export function SegmentTestRunsPage() {
         table={table}
         test={test}
         urls={urls}
+        selectedTab="runs"
       />
       <DataTestRuns testType="segment" testId={test.id} />
     </PageContainer>
