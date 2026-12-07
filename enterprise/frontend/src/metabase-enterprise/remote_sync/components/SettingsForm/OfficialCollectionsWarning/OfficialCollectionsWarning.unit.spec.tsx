@@ -60,7 +60,7 @@ describe("OfficialCollectionsWarning", () => {
     setup({ collections: [OFFICIAL_CHILD_COLLECTION] });
 
     const table = screen.getByRole("treegrid", {
-      name: "Official collections",
+      name: "Official collections to move to git",
     });
     expect(
       within(table).getByRole("row", { name: /Marketing/ }),
@@ -117,7 +117,9 @@ describe("OfficialCollectionsWarning", () => {
     });
 
     const rows = within(
-      screen.getByRole("treegrid", { name: "Official collections" }),
+      screen.getByRole("treegrid", {
+        name: "Official collections to move to git",
+      }),
     ).getAllByRole("row");
     expect(
       rows

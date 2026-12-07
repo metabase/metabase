@@ -41,7 +41,7 @@ export function OfficialCollectionsTable({
     <Card p={0} shadow="none" withBorder>
       <TreeTable
         instance={treeTableInstance}
-        ariaLabel={t`Official collections`}
+        ariaLabel={t`Official collections to move to git`}
         onRowClick={openRow}
       />
     </Card>
