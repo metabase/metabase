@@ -43,16 +43,50 @@ const FIXTURES_THAT_CRASH_JEST = [
   "immediate-rejection.fixture.js",
 ];
 
-// The node:test runner skips the remaining tests of these files on purpose.
-// React stays loaded in its worker, so the next tests could not render. It
-// fails the test that left React stuck, where jest fails the next test that
-// renders.
-const FIXTURE_THAT_LEAVES_REACT_STUCK = "react-stuck.fixture.js";
-const FIXTURES_THAT_LEAVE_REACT_STUCK = [
-  FIXTURE_THAT_LEAVES_REACT_STUCK,
-  "react-stuck-in-before-all.fixture.js",
-  "react-stuck-in-after-all.fixture.js",
-  "react-stuck-in-passing-test.fixture.js",
+// Each file leaves React stuck and fails. The node:test runner fails the test
+// or hook that left React stuck, skips the later tests of the file, and runs the
+// next file in a new worker. jest loads React again for each file, and fails
+// the next test of the file that renders.
+const REACT_STUCK_CASES = [
+  {
+    fixture: "react-stuck.fixture.js",
+    tests: {
+      "leaves React inside a commit": "failed",
+      "is skipped, because React cannot render": "pending",
+      "a later block is skipped too": "pending",
+    },
+  },
+  {
+    fixture: "react-stuck-in-before-all.fixture.js",
+    tests: {
+      "a block fails with its beforeAll hook": "failed",
+      "a later block is skipped, because React cannot render": "pending",
+    },
+  },
+  {
+    fixture: "react-stuck-in-after-all.fixture.js",
+    tests: {
+      "a block passes before its afterAll hook leaves React stuck": "passed",
+      "a later block is skipped, because React cannot render": "pending",
+    },
+  },
+  {
+    fixture: "react-stuck-at-load.fixture.js",
+    tests: {},
+  },
+  {
+    fixture: "react-stuck-after-file.fixture.js",
+    tests: {
+      "passes, and later a render leaves React stuck": "passed",
+    },
+  },
+  {
+    fixture: "react-stuck-in-passing-test.fixture.js",
+    tests: {
+      "fails, because it leaves React stuck": "failed",
+      "is skipped, because React cannot render": "pending",
+    },
+  },
 ];
 
 describe("the node:test runner", () => {
@@ -62,16 +96,17 @@ describe("the node:test runner", () => {
       const jest = summarize(runJest("jest", ["--ci"]));
       const harness = summarize(runJest("harness", ["--ci"]));
 
-      for (const file of [
-        ...FIXTURES_THAT_CRASH_JEST,
-        ...FIXTURES_THAT_LEAVE_REACT_STUCK,
-      ]) {
+      for (const file of FIXTURES_THAT_CRASH_JEST) {
         expect([jest[file].status, harness[file].status]).toEqual([
           "failed",
           "failed",
         ]);
         delete jest[file];
         delete harness[file];
+      }
+      for (const { fixture } of REACT_STUCK_CASES) {
+        delete jest[fixture];
+        delete harness[fixture];
       }
       expect(harness).toEqual(jest);
       // The fixture that runs last in the worker passes, so no error left
@@ -81,54 +116,15 @@ describe("the node:test runner", () => {
     RUN_TIMEOUT_MS,
   );
 
-  it.each([
-    {
-      fixture: FIXTURE_THAT_LEAVES_REACT_STUCK,
-      status: "failed",
-      tests: {
-        "leaves React inside a commit": "failed",
-        "is skipped, because React cannot render": "pending",
-        "a later block is skipped too": "pending",
-      },
-    },
-    {
-      fixture: "react-stuck-in-before-all.fixture.js",
-      status: "failed",
-      tests: {
-        "a block fails with its beforeAll hook": "failed",
-        "a later block is skipped, because React cannot render": "pending",
-      },
-    },
-    {
-      fixture: "react-stuck-in-after-all.fixture.js",
-      status: "failed",
-      tests: {
-        "a block passes before its afterAll hook leaves React stuck": "passed",
-        "a later block is skipped, because React cannot render": "pending",
-      },
-    },
-    {
-      fixture: "react-stuck-at-load.fixture.js",
-      status: "failed",
-      tests: {},
-    },
-    {
-      fixture: "react-stuck-in-passing-test.fixture.js",
-      status: "failed",
-      tests: {
-        "fails, because it leaves React stuck": "failed",
-        "is skipped, because React cannot render": "pending",
-      },
-    },
-  ])(
+  it.each(REACT_STUCK_CASES)(
     "runs the next file in a new worker after $fixture leaves React stuck",
-    ({ fixture, status, tests }) => {
+    ({ fixture, tests }) => {
       const { results, pids } = runInGivenOrder([
         fixture,
         "after-react-stuck.fixture.js",
       ]);
 
-      expect(results[fixture]).toEqual({ status, tests });
+      expect(results[fixture]).toEqual({ status: "failed", tests });
       expect(results["after-react-stuck.fixture.js"].status).toBe("passed");
       expect(pids[1]).not.toBe(pids[0]);
     },
@@ -287,7 +283,7 @@ function runJestOutput(runner: Runner, args: string[]): string {
 
 // Runs dom fixtures on the node:test runner in the given order, checks that
 // order, and returns their results and the process that ran each one.
-function runInGivenOrder(files: string[]): {
+function runInGivenOrder(files: readonly string[]): {
   results: Record<string, FileSummary>;
   pids: string[];
 } {

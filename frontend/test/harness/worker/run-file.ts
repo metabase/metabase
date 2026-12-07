@@ -201,22 +201,26 @@ async function runFileInScope(t: TestContext, file: string): Promise<void> {
   try {
     collect(fileSuite, () => require(file));
   } catch (error) {
-    retireWorkerIfReactIsStuck("The file", { atFileEnd: true });
+    retireWorkerIfReactIsStuck("The file", NEXT_FILE_IN_NEW_WORKER);
     throw error;
   }
   selectTests(fileSuite);
   try {
     await runFileSuite(t, fileSuite);
   } finally {
-    const stuck = retireWorkerIfReactIsStuck("The file", { atFileEnd: true });
-    if (stuck) {
-      recordSuiteError("the file", stuck);
-    }
     logFile(path.relative(root, file), startedAt);
     await resetForNextFile();
     recordLateLeaks();
     await waitForUnhandledRejections();
     recordPendingErrorOnFile();
+    // The reset gives the file's code more turns to render.
+    const stuck = retireWorkerIfReactIsStuck(
+      "The file",
+      NEXT_FILE_IN_NEW_WORKER,
+    );
+    if (stuck) {
+      recordSuiteError("the file", stuck.error);
+    }
   }
 }
 
@@ -255,11 +259,11 @@ async function runBeforeAll(hooks: TestFunction[]): Promise<Failure | null> {
     }
   }
   recordPendingErrorOnFile();
-  const stuck = retireWorkerIfReactIsStuck("A beforeAll hook");
-  if (stuck) {
-    failure ??= { error: stuck };
-  }
-  return failure;
+  const stuck = retireWorkerIfReactIsStuck(
+    "A beforeAll hook",
+    "The tests of its block fail, the later tests of its file are skipped, and a new worker runs the next file.",
+  );
+  return failure ?? stuck;
 }
 
 // jest reports the error of an afterAll hook on the file, whose tests keep
@@ -275,30 +279,30 @@ async function runAfterAll(hooks: TestFunction[]): Promise<void> {
     }
   }
   recordPendingErrorOnFile();
-  const stuck = retireWorkerIfReactIsStuck("An afterAll hook");
+  const stuck = retireWorkerIfReactIsStuck("An afterAll hook", REST_SKIPPED);
   if (stuck && !hasFailed) {
-    recordSuiteError("afterAll", stuck);
+    recordSuiteError("afterAll", stuck.error);
   }
 }
 
 // React stays loaded in the worker, so a later file could not render. The
-// remaining tests of this file are skipped, and a new worker runs the next
-// file. The error goes to the culprit, as jest's own runner would fail the
-// next test that renders.
+// error goes to the culprit, where jest's own runner would fail the next test
+// that renders.
+const REST_SKIPPED =
+  "The later tests of its file are skipped, and a new worker runs the next file.";
+const NEXT_FILE_IN_NEW_WORKER = "A new worker runs the next file.";
+
 function retireWorkerIfReactIsStuck(
   culprit: string,
-  { atFileEnd = false } = {},
-): Error | null {
+  consequence: string,
+): Failure | null {
   if (isPoisoned() || !isReactStuck()) {
     return null;
   }
   poisonWorker();
-  const consequence = atFileEnd
-    ? "A new worker runs the next file."
-    : "The remaining tests of its file are skipped, and a new worker runs the next file.";
   const message = `${culprit} left React inside a commit. ${consequence}`;
   process.stderr.write(`[harness] ${message}\n`);
-  return new Error(message);
+  return { error: new Error(message) };
 }
 
 function runHook(fn: TestFunction): Promise<unknown> {
@@ -445,10 +449,8 @@ async function runTest(test: TestNode, hooks: HookChain): Promise<void> {
 
   // After every test, passed or not, so that the error names the test that
   // left React stuck and not the next one that renders.
-  const stuck = retireWorkerIfReactIsStuck(`"${testScope.name}"`);
-  if (stuck) {
-    failure ??= { error: stuck };
-  }
+  const stuck = retireWorkerIfReactIsStuck(`"${testScope.name}"`, REST_SKIPPED);
+  failure ??= stuck;
 
   const output = takeTestOutput();
   if (!failure) {
