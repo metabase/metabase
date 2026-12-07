@@ -8,9 +8,17 @@ on:
   pull_request:
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: build-scripts.yml
+
 
   test-build-scripts:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['build-scripts - test-build-scripts'] }}
     steps:
     - uses: actions/checkout@v7
     - name: Prepare back-end environment

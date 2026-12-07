@@ -3,6 +3,11 @@ name: Frontend
 on:
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       skip:
         type: boolean
         default: false
@@ -32,9 +37,18 @@ env:
   CI_CONDUCTOR_WEBHOOK_SECRET: ${{ secrets.CI_CONDUCTOR_WEBHOOK_SECRET }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: frontend.yml
+      map: ${{ inputs.runner-map }}
+
   fe-lint:
     if: ${{ !inputs.skip-lint }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-lint'] }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -68,7 +82,8 @@ jobs:
 
   fe-type-check:
     if: ${{ !inputs.skip }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-type-check'] }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -83,7 +98,8 @@ jobs:
 
   fe-tests-unit:
     if: ${{ !inputs.skip }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-tests-unit'] }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -128,7 +144,8 @@ jobs:
 
   fe-tests-timezones:
     if: ${{ !inputs.skip }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-tests-timezones'] }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7

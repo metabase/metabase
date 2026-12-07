@@ -17,8 +17,16 @@ on:
         default: false
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: tag-for-release.yml
+
   start-message:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - start-message'] }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -47,7 +55,8 @@ jobs:
             }).catch(console.error);
 
   check-version:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - check-version'] }}
     timeout-minutes: 10
     outputs:
       ee: ${{ fromJson(steps.canonical_version.outputs.result).ee }}
@@ -97,7 +106,8 @@ jobs:
           return versions;
 
   check-commit:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - check-commit'] }}
     timeout-minutes: 10
     steps:
     - name: Check out the code to verify the release branch
@@ -126,8 +136,8 @@ jobs:
           || (echo "Commit not found in correct release branch" && exit 1)
 
   tag-uberjar-for-release:
-    needs: [check-version, check-commit]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [check-version, check-commit, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['tag-for-release - tag-uberjar-for-release'] }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -186,20 +196,22 @@ jobs:
 
   run-pre-release-tests:
     name: Run pre-release tests for ${{ inputs.version }}
-    needs: tag-uberjar-for-release
+    needs: [tag-uberjar-for-release, runners]
     uses: ./.github/workflows/pre-release.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       commit: ${{ inputs.commit }}
       version: ${{ inputs.version }}
 
   auto-publish-release:
     name: Auto-publish release ${{ inputs.version }}
     if: ${{ inputs.auto }}
-    needs: run-pre-release-tests
+    needs: [run-pre-release-tests, runners]
     uses: ./.github/workflows/release.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       version: ${{ inputs.version }}
       commit: ${{ inputs.commit }}
       auto: ${{ inputs.auto }}

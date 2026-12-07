@@ -19,6 +19,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: release-embedding-sdk.yml
+
   workflow-summary:
     name: Log inputs
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
@@ -36,8 +43,8 @@ jobs:
 
   send-slack-notification-start:
     name: "Send Slack notification: SDK release started"
-    needs: determine-sdk-version
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [determine-sdk-version, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - send-slack-notification-start'] }}
     timeout-minutes: 5
     outputs:
       slackMessageId: ${{ steps.send-slack-message-start.outputs.result }}
@@ -93,8 +100,9 @@ jobs:
         "build-sdk",
         "publish-npm",
         "git-tag",
+        runners,
       ]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - send-slack-notification-failure'] }}
     timeout-minutes: 5
     env:
       slackMessageId: ${{ needs.send-slack-notification-start.outputs.slackMessageId }}
@@ -131,8 +139,8 @@ jobs:
   send-slack-notification-successful:
     name: "Send Slack notification: SDK release successful"
     needs:
-      ["determine-sdk-version", "send-slack-notification-start", "publish-npm"]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+      ["determine-sdk-version", "send-slack-notification-start", "publish-npm", "runners"]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - send-slack-notification-successful'] }}
     timeout-minutes: 5
     env:
       slackMessageId: ${{ needs.send-slack-notification-start.outputs.slackMessageId }}
@@ -166,7 +174,8 @@ jobs:
             });
 
   determine-sdk-version:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - determine-sdk-version'] }}
     timeout-minutes: 20
     outputs:
       sdk_version: ${{ fromJson(steps.new-sdk-version.outputs.result).version }}
@@ -216,8 +225,8 @@ jobs:
           EOF
 
   check-git-tag:
-    needs: determine-sdk-version
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [determine-sdk-version, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - check-git-tag'] }}
     timeout-minutes: 20
     env:
       tag: embedding-sdk-${{ needs.determine-sdk-version.outputs.sdk_version }}
@@ -240,8 +249,8 @@ jobs:
           fi
 
   test:
-    needs: check-git-tag
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [check-git-tag, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - test'] }}
     timeout-minutes: 20
     steps:
       - name: Check out the code using the provided branch
@@ -259,8 +268,8 @@ jobs:
         run: yarn embedding-sdk:test-unit
 
   build-sdk:
-    needs: [test, determine-sdk-version]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [test, determine-sdk-version, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - build-sdk'] }}
     timeout-minutes: 20
     steps:
       - name: Check out the code using the provided branch
@@ -294,8 +303,8 @@ jobs:
           path: ./resources/embedding-sdk
 
   publish-npm:
-    needs: [build-sdk, determine-sdk-version]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [build-sdk, determine-sdk-version, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - publish-npm'] }}
     timeout-minutes: 20
     env:
       sdk_version: ${{ needs.determine-sdk-version.outputs.sdk_version }}
@@ -376,8 +385,8 @@ jobs:
           npm publish --tag 58-stable
 
   git-tag:
-    needs: [publish-npm, determine-sdk-version]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [publish-npm, determine-sdk-version, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-embedding-sdk - git-tag'] }}
     timeout-minutes: 20
     env:
       tag: embedding-sdk-${{ needs.determine-sdk-version.outputs.sdk_version }}

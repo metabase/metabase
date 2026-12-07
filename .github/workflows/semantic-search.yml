@@ -3,6 +3,11 @@ name: Semantic Search Tests
 on:
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       skip:
         type: boolean
         default: false
@@ -19,9 +24,18 @@ env:
   CI_CONDUCTOR_WEBHOOK_SECRET: ${{ secrets.CI_CONDUCTOR_WEBHOOK_SECRET }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: semantic-search.yml
+      map: ${{ inputs.runner-map }}
+
   semantic-search-tests-h2:
     if: ${{ !inputs.skip && (github.event.inputs.db == '' || github.event.inputs.db == 'h2') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-h2'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -65,7 +79,8 @@ jobs:
 
   semantic-search-tests-mariadb:
     if: ${{ !inputs.skip && (github.event.inputs.db == '' || github.event.inputs.db == 'mariadb') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-mariadb'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -130,7 +145,8 @@ jobs:
 
   semantic-search-tests-mysql:
     if: ${{ !inputs.skip && (github.event.inputs.db == '' || github.event.inputs.db == 'mysql') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-mysql'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -202,7 +218,8 @@ jobs:
 
   semantic-search-tests-postgres:
     if: ${{ !inputs.skip && (github.event.inputs.db == '' || github.event.inputs.db == 'postgres') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['semantic-search - semantic-search-tests-postgres'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false

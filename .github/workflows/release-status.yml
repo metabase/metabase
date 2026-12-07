@@ -6,10 +6,18 @@ on:
     - cron: '0 7 * * 1-5' # every weekday at 8am/9am Central European Time
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: release-status.yml
+
   check-release-status:
     # don't run this workflow on a cron for forks
     if: ${{ github.event_name != 'schedule' || github.repository == 'metabase/metabase' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-status - check-release-status'] }}
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@v7
@@ -42,7 +50,8 @@ jobs:
           });
 
   open-backport-reminder:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-status - open-backport-reminder'] }}
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@v7

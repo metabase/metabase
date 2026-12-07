@@ -17,6 +17,11 @@ on:
         default: false
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       version:
         description: 'Metabase version (e.g. v0.46.3)'
         type: string
@@ -31,8 +36,17 @@ on:
         default: false
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: release.yml
+      map: ${{ inputs.runner-map }}
+
   check-version:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - check-version'] }}
     timeout-minutes: 10
     outputs:
       ee: ${{ fromJson(steps.canonical_version.outputs.result).ee }}
@@ -86,8 +100,8 @@ jobs:
           return versions
 
   publish-start-message:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: [check-version]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - publish-start-message'] }}
+    needs: [check-version, runners]
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -114,8 +128,8 @@ jobs:
 
 
   download-uberjar:
-    needs: check-version
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [check-version, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - download-uberjar'] }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -156,8 +170,8 @@ jobs:
           ./version.properties
 
   upload-to-s3:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: download-uberjar
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - upload-to-s3'] }}
+    needs: [download-uberjar, runners]
     timeout-minutes: 15
     strategy:
       matrix:
@@ -206,8 +220,8 @@ jobs:
         --paths "/${{ steps.version_path.outputs.result }}/*"
 
   verify-s3-download:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: upload-to-s3
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - verify-s3-download'] }}
+    needs: [upload-to-s3, runners]
     timeout-minutes: 15
     strategy:
       matrix:
@@ -239,10 +253,11 @@ jobs:
       run: grep -q $(sha256sum ./metabase-downloaded.jar) SHA256.sum && echo "checksums match" || exit 1
 
   containerize-oss:
-    needs: check-version
+    needs: [check-version, runners]
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       edition: oss
       release: true
       commit: ${{ inputs.commit }}
@@ -250,10 +265,11 @@ jobs:
       tag: ${{ needs.check-version.outputs.oss }}
 
   containerize-ee:
-    needs: check-version
+    needs: [check-version, runners]
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       edition: ee
       release: true
       commit: ${{ inputs.commit }}
@@ -262,8 +278,8 @@ jobs:
 
   push-tags:
     permissions: write-all
-    needs: [verify-s3-download, containerize-oss, containerize-ee, check-version]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [verify-s3-download, containerize-oss, containerize-ee, check-version, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - push-tags'] }}
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@v7
@@ -293,8 +309,8 @@ jobs:
           });
 
   get-extra-tags:
-    needs: [ check-version ]
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [ check-version, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - get-extra-tags'] }}
     timeout-minutes: 10
     outputs:
       extra_tags: ${{ steps.taglist.outputs.extra_tags }}
@@ -321,6 +337,7 @@ jobs:
 
   add-extra-tags:
     needs:
+      - runners
       - get-extra-tags
       - push-tags
       - containerize-ee
@@ -332,6 +349,7 @@ jobs:
     uses: ./.github/workflows/release-tag.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       version: ${{ inputs.version }}
       tag_name: ${{ matrix.tag }}
       tag_ee: ${{ contains(matrix.tag, 'v1') }}
@@ -340,8 +358,8 @@ jobs:
 
   trigger-cloud-issues:
     if: ${{ !inputs.auto }}
-    needs: push-tags
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [push-tags, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - trigger-cloud-issues'] }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -389,9 +407,10 @@ jobs:
 
   trigger-ee-extra-pr:
     needs:
+      - runners
       - containerize-ee
       - verify-s3-download
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - trigger-ee-extra-pr'] }}
     timeout-minutes: 10
     steps:
       - uses: actions/github-script@v7
@@ -413,8 +432,8 @@ jobs:
 
   draft-release-notes:
     if: ${{ !inputs.auto }}
-    needs: add-extra-tags
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [add-extra-tags, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - draft-release-notes'] }}
     timeout-minutes: 15
     permissions: write-all
     env:
@@ -480,8 +499,8 @@ jobs:
             }).catch(console.warn);
 
   publish-version-info:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: [push-tags, check-version]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - publish-version-info'] }}
+    needs: [push-tags, check-version, runners]
     timeout-minutes: 15
     strategy:
       matrix:
@@ -543,8 +562,8 @@ jobs:
         --paths "/version-info.json" "/version-info-ee.json"
 
   publish-complete-message:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: [add-extra-tags]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - publish-complete-message'] }}
+    needs: [add-extra-tags, runners]
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -574,8 +593,8 @@ jobs:
   manage-milestones:
     if: ${{ !inputs.auto }}
     permissions: write-all
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
-    needs: [draft-release-notes, publish-version-info] # this will ensure that the milestone stays open until the release notes are published
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release - manage-milestones'] }}
+    needs: [draft-release-notes, publish-version-info, runners] # this will ensure that the milestone stays open until the release notes are published
     timeout-minutes: 15
     steps:
     - uses: actions/checkout@v7

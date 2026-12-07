@@ -10,6 +10,13 @@ on:
   workflow_dispatch:
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: run-tests.yml
+
   # `force-run` and `force-skip` are global overrides; `defer` means this
   # job has no opinion and every downstream gate behaves as it always has.
   should-run:
@@ -31,10 +38,10 @@ jobs:
         run: echo "verdict=$VERDICT" | tee -a "$GITHUB_OUTPUT"
 
   files-changed:
-    needs: should-run
+    needs: [should-run, runners]
     name: Check which files changed
     if: ${{ needs.should-run.outputs.verdict == 'defer' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['run-tests - files-changed'] }}
     timeout-minutes: 5
     outputs:
       e2e_all: ${{ steps.changes.outputs.e2e_all }}
@@ -72,12 +79,14 @@ jobs:
           filters: .github/file-paths.yaml
 
   uberjar:
-    needs: [should-run, files-changed]
+    needs: [should-run, files-changed, runners]
     if: |
       !cancelled() && needs.should-run.outputs.verdict != 'force-skip' &&
       (needs.should-run.outputs.verdict == 'force-run' ||
       needs.files-changed.outputs.no_source_code_changes != 'true')
     uses: ./.github/workflows/uberjar.yml
+    with:
+      runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
 
   backend-tests:
@@ -85,10 +94,11 @@ jobs:
       !cancelled() &&
       (needs.should-run.outputs.verdict == 'force-run' ||
       needs.files-changed.result == 'success')
-    needs: [should-run, files-changed]
+    needs: [should-run, files-changed, runners]
     uses: ./.github/workflows/backend.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       skip: >-
         ${{ needs.should-run.outputs.verdict != 'force-run' &&
         needs.files-changed.outputs.backend_all != 'true' }}
@@ -99,10 +109,11 @@ jobs:
       !cancelled() &&
       (needs.should-run.outputs.verdict == 'force-run' ||
       needs.files-changed.result == 'success')
-    needs: [should-run, files-changed]
+    needs: [should-run, files-changed, runners]
     uses: ./.github/workflows/semantic-search.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       skip: >-
         ${{ needs.should-run.outputs.verdict != 'force-run' &&
         needs.files-changed.outputs.backend_all != 'true' }}
@@ -112,10 +123,11 @@ jobs:
       !cancelled() &&
       (needs.should-run.outputs.verdict == 'force-run' ||
       needs.files-changed.result == 'success')
-    needs: [should-run, files-changed]
+    needs: [should-run, files-changed, runners]
     uses: ./.github/workflows/app-db.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       skip: >-
         ${{ needs.should-run.outputs.verdict != 'force-run' &&
         needs.files-changed.outputs.backend_all != 'true' }}
@@ -126,10 +138,11 @@ jobs:
       !cancelled() &&
       (needs.should-run.outputs.verdict == 'force-run' ||
       needs.files-changed.result == 'success')
-    needs: [should-run, files-changed]
+    needs: [should-run, files-changed, runners]
     uses: ./.github/workflows/drivers.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       skip: >-
         ${{ needs.should-run.outputs.verdict != 'force-run' &&
         needs.files-changed.outputs.backend_all != 'true' }}
@@ -140,10 +153,11 @@ jobs:
       !cancelled() &&
       (needs.should-run.outputs.verdict == 'force-run' ||
       needs.files-changed.result == 'success')
-    needs: [should-run, files-changed]
+    needs: [should-run, files-changed, runners]
     uses: ./.github/workflows/frontend.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       skip: >-
         ${{ needs.should-run.outputs.verdict != 'force-run' &&
         needs.files-changed.outputs.frontend_all != 'true' }}
@@ -153,13 +167,14 @@ jobs:
         needs.files-changed.outputs.e2e_specs != 'true' }}
 
   loki-tests:
-    needs: [should-run, files-changed]
+    needs: [should-run, files-changed, runners]
     if: |
       !cancelled() &&
       (needs.should-run.outputs.verdict == 'force-run' ||
       needs.files-changed.result == 'success')
     uses: ./.github/workflows/loki.yml
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       skip: >-
         ${{ needs.should-run.outputs.verdict != 'force-run' &&
         needs.files-changed.outputs.frontend_ci != 'true' &&
@@ -167,7 +182,7 @@ jobs:
         needs.files-changed.outputs.frontend_loki_ci != 'true' }}
 
   e2e-tests:
-    needs: [should-run, files-changed, uberjar]
+    needs: [should-run, files-changed, uberjar, runners]
     if: |
       always() && !cancelled() &&
       (needs.should-run.outputs.verdict == 'force-run' ||
@@ -175,6 +190,7 @@ jobs:
     uses: ./.github/workflows/e2e-tests.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       skip: >-
         ${{ needs.should-run.outputs.verdict != 'force-run' &&
         needs.files-changed.outputs.e2e_all != 'true' }}
@@ -205,13 +221,14 @@ jobs:
     secrets: inherit
 
   sdk-tests:
-    needs: [should-run, uberjar, embedding-sdk-package, files-changed]
+    needs: [should-run, uberjar, embedding-sdk-package, files-changed, runners]
     # Entered even when its upstreams were skipped: the inner `skip` input reports
     # this workflow's required checks as success, which a wholly skipped job can't.
     if: always() && !cancelled()
     uses: ./.github/workflows/embedding-sdk.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       cli-snippets-type-check: >-
         ${{ needs.should-run.outputs.verdict == 'force-run' ||
         needs.files-changed.outputs.frontend_sources == 'true' }}
@@ -232,7 +249,7 @@ jobs:
         needs.uberjar.result != 'success' }}
 
   containerize:
-    needs: [uberjar]
+    needs: [uberjar, runners]
     if: >-
       !cancelled() &&
       needs.uberjar.result == 'success' &&
@@ -247,6 +264,7 @@ jobs:
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       build-args: |
         GIT_COMMIT_SHA=${{ github.event.pull_request.head.sha || github.sha }}
       commit: ${{ github.event.pull_request.head.sha || github.sha }}

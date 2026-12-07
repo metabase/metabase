@@ -3,6 +3,11 @@ name: SDK
 on:
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       cli-snippets-type-check:
         description: "Whether to run cli snippets type check."
         required: true
@@ -33,9 +38,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: embedding-sdk.yml
+      map: ${{ inputs.runner-map }}
+
   embedding-sdk-cli-snippets-type-check:
     if: inputs.cli-snippets-type-check && !inputs.skip
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk - embedding-sdk-cli-snippets-type-check'] }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -51,7 +65,8 @@ jobs:
 
   embedding-sdk-docs-snippets-type-check:
     if: inputs.docs-snippets-type-check && !inputs.skip
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk - embedding-sdk-docs-snippets-type-check'] }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -67,7 +82,8 @@ jobs:
 
   embedding-sdk-api-documentation-generation-validation:
     if: inputs.documentation-validation && !inputs.skip
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk - embedding-sdk-api-documentation-generation-validation'] }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -115,13 +131,19 @@ jobs:
   embedding-sdk-component-tests:
     name: "SDK component tests"
     if: inputs.component-tests && !inputs.skip
+    needs: runners
     uses: ./.github/workflows/embedding-sdk-component-tests.yml
+    with:
+      runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
 
   not-required-embedding-sdk-apps-compatibility-tests:
     name: "SDK e2e tests for compatibility with (host/sample) apps"
     if: inputs.host-sample-apps-tests && !inputs.skip
+    needs: runners
     uses: ./.github/workflows/embedding-sdk-host-sample-apps-tests.yml
+    with:
+      runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
 
   embedding-sdk-tests-result:
