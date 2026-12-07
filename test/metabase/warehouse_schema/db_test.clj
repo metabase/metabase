@@ -35,17 +35,6 @@
           (is (= 5 (mt/with-partition-size 2 (warehouse-schema.db/set-fields-active! ids true))))
           (is (= #{true} (t2/select-fn-set :active :model/Field :id [:in ids]))))))))
 
-(defn- union-ids
-  "The sorted ids, duplicates kept, that a UNION ALL returns with one branch per clause of `clauses`, each over the
-  Fields of the Table with `table-id`."
-  [table-id clauses]
-  (sort (map :id (mdb/query {:union-all (mapv (fn [clause]
-                                                ^:allow-subquery
-                                                {:select [:f.id]
-                                                 :from   [[(t2/table-name :model/Field) :f]]
-                                                 :where  [:and [:= :f.table_id table-id] clause]})
-                                              clauses)}))))
-
 (deftest fk-target-lookups-in-worktree-test
   (when config/ee-available?
     (worktree.tu/with-worktree [worktree-id]
@@ -60,22 +49,37 @@
                      :model/Field    {added :id}     {:table_id table-id :name "ADDED"}
                      :model/Field    {reset :id}     {:table_id table-id :name "RESET" :fk_target_field_id target}]
         (mdb/with-worktree-scope worktree-id
-          (t2/insert! :model/FieldUserSettings [{:field_id moved-in :fk_target_field_id target :fk_target_field_id_set true}
-                                                {:field_id moved-out :fk_target_field_id other :fk_target_field_id_set true}
-                                                {:field_id unset :fk_target_field_id nil :fk_target_field_id_set true}
-                                                {:field_id added :fk_target_field_id target :fk_target_field_id_set true}
-                                                {:field_id reset :fk_target_field_id target :fk_target_field_id_set true}])
-          (testing "a worktree finds the Fields by the FK target it reads, stored or user-set"
-            (is (= #{stored moved-in added reset}
-                   (into #{} (map :id) (warehouse-schema.db/fields-targeting [target])))))
+          (t2/insert! :model/FieldUserSettings
+                      (for [[field-id target-id] [[moved-in target] [moved-out other] [unset nil] [added target]
+                                                  [reset target]]]
+                        {:field_id field-id :fk_target_field_id target-id :fk_target_field_id_set true}))
+          (testing "a worktree finds each Field by the FK target it reads, stored or user-set, once"
+            (is (= (sort [stored moved-in added reset])
+                   (sort (map :id (warehouse-schema.db/fields-targeting [target]))))))
           (testing "a worktree's Fields keep fk_target_field_id and drop the view's stored and user-set FK targets"
             (is (= #{:fk_target_field_id}
-                   (into #{} (filter #(re-find #"fk_target_field_id" (name %))) (keys (t2/select-one :model/Field :id stored))))))
-          (testing "the clauses of a worktree select each Field whose FK target meets the condition once"
-            (is (= (sort [stored moved-in added reset])
-                   (union-ids table-id (warehouse-schema.db/fk-target-clauses :f [:in [target]]))))
-            (is (= (sort [stored moved-in moved-out added reset])
-                   (union-ids table-id (warehouse-schema.db/fk-target-clauses :f [:not= nil]))))))
+                   (into #{}
+                         (filter #(re-find #"fk_target_field_id" (name %)))
+                         (keys (t2/select-one :model/Field :id stored)))))))
         (testing "the main app finds the Fields by their stored FK target"
           (is (= #{stored moved-out unset reset}
                  (into #{} (map :id) (warehouse-schema.db/fields-targeting [target])))))))))
+
+(deftest clear-user-settings-fk-targets-in-worktree-test
+  (when config/ee-available?
+    (worktree.tu/with-worktree [worktree-id]
+      (mt/with-temp [:model/Database {db-id :id}    {}
+                     :model/Table    {table-id :id} {:db_id db-id}
+                     :model/Field    {target :id}   {:table_id table-id}
+                     :model/Field    {stored :id}   {:table_id table-id :fk_target_field_id target}
+                     :model/Field    {added :id}    {:table_id table-id}]
+        (mdb/with-worktree-scope worktree-id
+          (t2/insert! :model/FieldUserSettings {:field_id stored :semantic_type :type/FK :semantic_type_set true})
+          (t2/insert! :model/FieldUserSettings
+                      {:field_id added :fk_target_field_id target :fk_target_field_id_set true})
+          (testing "a worktree clears the user-set FK targets and FK semantic types of the Fields targeting the Fields"
+            (is (= 2 (warehouse-schema.db/clear-user-settings-fk-targets-to-fields! [target])))
+            (is (= {stored [nil nil] added [nil nil]}
+                   (t2/select-fn->fn :field_id (juxt :semantic_type :fk_target_field_id)
+                                     :model/FieldUserSettings :field_id [:in [stored added]])))))))))
+

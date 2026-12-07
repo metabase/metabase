@@ -128,5 +128,5 @@
   [field-ids :- [:sequential ::lib.schema.id/field]]
   (app-db/select-batched #(t2/select :model/Field
                                      :active true
-                                     {:where (warehouse-schema/fk-target-clause (t2/table-name :model/Field) [:in %])})
+                                     :id     [:in (warehouse-schema/targeting-field-ids-query %)])
                          field-ids))

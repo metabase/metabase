@@ -5,13 +5,16 @@
 
 databaseChangeLog:
   - changeSet:
-      id: n43spb
+      id: r5vf8m
       author: ranquild
-      comment: Drop v_worktree_field, a union on Postgres and H2
+      comment: Replace v_worktree_field with one SELECT on every app DB, with the stored and the user-set FK target of each Field
       changes:
+        - sqlFile:
+            path: ../worktree_views/field/v2/worktree_field.sql
+            relativeToChangelogFile: true
+      rollback:
         - sql:
             sql: DROP VIEW v_worktree_field
-      rollback:
         - sqlFile:
             dbms: postgresql,h2
             path: ../worktree_views/field/v1/worktree_field_postgres_h2.sql
@@ -20,15 +23,3 @@ databaseChangeLog:
             dbms: mysql,mariadb
             path: ../worktree_views/field/v1/worktree_field.sql
             relativeToChangelogFile: true
-
-  - changeSet:
-      id: q7vw2k
-      author: ranquild
-      comment: Add v_worktree_field as one SELECT on every app DB, with the stored and the user-set FK target of each Field
-      changes:
-        - sqlFile:
-            path: ../worktree_views/field/v2/worktree_field.sql
-            relativeToChangelogFile: true
-      rollback:
-        - sql:
-            sql: DROP VIEW v_worktree_field
