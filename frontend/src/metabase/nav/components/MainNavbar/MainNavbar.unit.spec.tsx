@@ -29,6 +29,7 @@ const LIBRARY_COLLECTION = createMockCollectionItem({
   type: "library",
   is_library_root: true,
   here: ["collection"],
+  below: ["table"],
 });
 
 const LIBRARY_DATA_COLLECTION = createMockCollectionItem({
@@ -38,7 +39,7 @@ const LIBRARY_DATA_COLLECTION = createMockCollectionItem({
   type: "library-data",
   is_library_root: true,
   location: "/90/",
-  here: [],
+  here: ["table"],
 });
 
 const REGULAR_COLLECTION = createMockCollectionItem({
@@ -86,7 +87,7 @@ function setup({ rootItems = [], hasRootItemsError = false }: SetupOpts = {}) {
 }
 
 describe("MainNavbar", () => {
-  describe("loading state", () => {
+  describe("error state", () => {
     it("should show error view when root collections fail to load", async () => {
       setup({ hasRootItemsError: true });
 

@@ -1430,8 +1430,8 @@
    the current User. This needs to be done so we can give a User a way to navigate to nodes that they are allowed to
    access, but that are children of Collections they cannot access; in the example above, E and F are such nodes.
 
-   The query includes personal Collections; a caller that must leave them out passes a `personal_owner_id` clause in
-   `additional-honeysql-where-clauses`."
+   The query includes every personal Collection that the current user can see, which for an admin is every user's. To
+   leave them out, pass `[:= :personal_owner_id nil]` in `additional-honeysql-where-clauses`."
   [collection :- CollectionWithLocationAndIDOrRoot
    visibility-config :- CollectionVisibilityConfig
    & additional-honeysql-where-clauses :- [:* ::funnysql.schema/expr]]
@@ -1450,8 +1450,8 @@
 (mi/define-simple-hydration-method effective-children
   :effective_children
   "Get the descendant Collections of `collection` that should be presented to the current User as direct children of
-  this Collection. See documentation for [[metabase.collections.models.collection/effective-children-query]] for more
-  details."
+  this Collection, leaving out personal Collections. See documentation for
+  [[metabase.collections.models.collection/effective-children-query]] for more details."
   [collection]
   (effective-children* collection))
 

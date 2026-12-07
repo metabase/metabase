@@ -23,7 +23,7 @@ function setup({ name }: SetupOpts) {
   );
 }
 
-describe("DroppableSidebarCollectionLink", () => {
+describe("SidebarCollectionLink", () => {
   it("shows the full name of a long collection on hover", async () => {
     const name = "Fifth collection with a very long name";
     setup({ name });

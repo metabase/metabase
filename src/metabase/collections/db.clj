@@ -596,7 +596,7 @@
                          collection-ids))
 
 (defn sample-collection-ids-in
-  "The ids of the Collections with `collection-ids` that hold the sample content."
+  "The ids of the Collections with `collection-ids` that are part of the sample content (`is_sample`)."
   [collection-ids]
   (app-db/select-batched #(t2/select-pks-vec :model/Collection :id [:in %] :is_sample true)
                          collection-ids))

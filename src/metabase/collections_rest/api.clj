@@ -451,8 +451,9 @@
 
 (api.macros/defendpoint :get "/root/items/metadata" :- ::ItemsMetadata
   "Metadata about the Root Collection's items list: the models with at least one visible item plus the item count.
-  Unlike `GET /api/collection/root/items`, the result does not depend on search text; pass that endpoint's other
-  scope params so the metadata describes the list being shown."
+  Unlike `GET /api/collection/root/items`, the result does not depend on search text, and it never counts the current
+  user's personal collection, which that endpoint includes with `?include-personal-collection=true`; pass that
+  endpoint's other scope params so the metadata describes the list being shown."
   [_route-params
    {:keys [models archived namespace pinned-state collection-type include-library
            show-dashboard-questions show-exploration-documents]} :- [:map {:closed true}
