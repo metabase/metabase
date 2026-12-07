@@ -82,4 +82,3 @@
             (is (= {stored [nil nil] added [nil nil]}
                    (t2/select-fn->fn :field_id (juxt :semantic_type :fk_target_field_id)
                                      :model/FieldUserSettings :field_id [:in [stored added]])))))))))
-
