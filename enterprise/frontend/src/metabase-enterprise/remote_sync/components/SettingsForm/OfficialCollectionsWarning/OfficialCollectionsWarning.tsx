@@ -14,12 +14,12 @@ import type {
 } from "metabase-types/api";
 
 import { OfficialCollectionsTable } from "./OfficialCollectionsTable";
-import { getUnsyncedCollections } from "./utils";
+import { getUncollectionIds } from "./utils";
 
 type OfficialCollectionsWarningProps = {
   syncType: RemoteSyncType;
   protectMainBranch: boolean;
-  syncedCollections: Record<RegularCollectionId, boolean>;
+  collectionIds: Record<RegularCollectionId, boolean>;
   collections: Collection[];
   tenantCollections: Collection[];
 };
@@ -27,33 +27,30 @@ type OfficialCollectionsWarningProps = {
 export function OfficialCollectionsWarning({
   syncType,
   protectMainBranch,
-  syncedCollections,
+  collectionIds,
   collections,
   tenantCollections,
 }: OfficialCollectionsWarningProps) {
-  const unsyncedCollections = useMemo(
+  const uncollectionIds = useMemo(
     () =>
-      getUnsyncedCollections(collections, {
+      getUncollectionIds(collections, {
         syncType,
         protectMainBranch,
-        syncedCollections,
+        collectionIds,
       }),
-    [collections, syncType, protectMainBranch, syncedCollections],
+    [collections, syncType, protectMainBranch, collectionIds],
   );
   const unsyncedTenantCollections = useMemo(
     () =>
-      getUnsyncedCollections(tenantCollections, {
+      getUncollectionIds(tenantCollections, {
         syncType,
         protectMainBranch,
-        syncedCollections,
+        collectionIds,
       }),
-    [tenantCollections, syncType, protectMainBranch, syncedCollections],
+    [tenantCollections, syncType, protectMainBranch, collectionIds],
   );
 
-  if (
-    unsyncedCollections.length === 0 &&
-    unsyncedTenantCollections.length === 0
-  ) {
+  if (uncollectionIds.length === 0 && unsyncedTenantCollections.length === 0) {
     return null;
   }
 
@@ -69,10 +66,10 @@ export function OfficialCollectionsWarning({
       <Text>
         {t`To keep their content official, move your old Official collections into a synced collection. Each one goes into git with all of its contents and sub-collections. Here's every collection that was marked as official and isn't synced yet, under its parent collections.`}
       </Text>
-      {unsyncedCollections.length > 0 && (
+      {uncollectionIds.length > 0 && (
         <OfficialCollectionsTable
           title={t`Collections`}
-          collections={unsyncedCollections}
+          collections={uncollectionIds}
         />
       )}
       {unsyncedTenantCollections.length > 0 && (

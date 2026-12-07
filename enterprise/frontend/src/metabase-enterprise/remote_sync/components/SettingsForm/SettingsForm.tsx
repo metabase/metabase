@@ -322,7 +322,7 @@ function PageFormBody({
         <OfficialCollectionsWarning
           syncType={values.type}
           protectMainBranch={values.protectMainBranch}
-          syncedCollections={values.collections}
+          collectionIds={values.collectionIds}
           collections={officialCollections}
           tenantCollections={officialTenantCollections}
         />

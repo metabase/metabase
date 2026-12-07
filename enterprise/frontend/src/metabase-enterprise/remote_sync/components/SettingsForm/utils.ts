@@ -49,7 +49,7 @@ export function getInitialValues(
       ? Boolean(settings["remote-sync-auto-import"])
       : true,
     protectMainBranch: Boolean(settings["remote-sync-branch-read-only"]),
-    collections: Object.fromEntries(
+    collectionIds: Object.fromEntries(
       collections.map((collection) => [
         collection.id,
         Boolean(collection.is_remote_synced),
@@ -94,12 +94,12 @@ function getCollectionChanges(
   const changes = collections
     .filter(
       (collection) =>
-        (values.collections[collection.id] ?? false) !==
+        (values.collectionIds[collection.id] ?? false) !==
         Boolean(collection.is_remote_synced),
     )
     .map((collection): [RegularCollectionId, boolean] => [
       collection.id,
-      values.collections[collection.id] ?? false,
+      values.collectionIds[collection.id] ?? false,
     ]);
 
   return Object.fromEntries([...changes, ...getLibraryChanges(library)]);

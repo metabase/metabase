@@ -62,7 +62,7 @@ const OFFICIAL_TENANT_COLLECTION = createMockCollection({
 type SetupOpts = {
   syncType?: RemoteSyncType;
   protectMainBranch?: boolean;
-  syncedCollections?: Record<RegularCollectionId, boolean>;
+  collectionIds?: Record<RegularCollectionId, boolean>;
   collections?: Collection[];
   tenantCollections?: Collection[];
 };
@@ -70,7 +70,7 @@ type SetupOpts = {
 function setup({
   syncType = "read-write",
   protectMainBranch = false,
-  syncedCollections = {},
+  collectionIds = {},
   collections = [],
   tenantCollections = [],
 }: SetupOpts) {
@@ -79,7 +79,7 @@ function setup({
     <OfficialCollectionsWarning
       syncType={syncType}
       protectMainBranch={protectMainBranch}
-      syncedCollections={syncedCollections}
+      collectionIds={collectionIds}
       collections={collections}
       tenantCollections={tenantCollections}
     />,
@@ -136,7 +136,7 @@ describe("OfficialCollectionsWarning", () => {
   it("leaves out official collections whose top-level collection is turned on", () => {
     setup({
       collections: [OFFICIAL_COLLECTION, OFFICIAL_CHILD_COLLECTION],
-      syncedCollections: {
+      collectionIds: {
         [OFFICIAL_COLLECTION.id]: true,
         [REGULAR_COLLECTION.id]: false,
       },
@@ -154,7 +154,7 @@ describe("OfficialCollectionsWarning", () => {
   it("shows synced official collections whose top-level collection is turned off", () => {
     setup({
       collections: [SYNCED_OFFICIAL_COLLECTION],
-      syncedCollections: { [SYNCED_OFFICIAL_COLLECTION.id]: false },
+      collectionIds: { [SYNCED_OFFICIAL_COLLECTION.id]: false },
     });
 
     expect(
@@ -169,7 +169,7 @@ describe("OfficialCollectionsWarning", () => {
     setup({
       collections: [OFFICIAL_COLLECTION],
       tenantCollections: [OFFICIAL_TENANT_COLLECTION],
-      syncedCollections: {
+      collectionIds: {
         [OFFICIAL_COLLECTION.id]: true,
         [TENANT_ROOT_COLLECTION.id]: true,
       },
@@ -192,7 +192,7 @@ describe("OfficialCollectionsWarning", () => {
         collections: [OFFICIAL_COLLECTION, SYNCED_OFFICIAL_COLLECTION],
         syncType,
         protectMainBranch,
-        syncedCollections: {
+        collectionIds: {
           [OFFICIAL_COLLECTION.id]: true,
           [SYNCED_OFFICIAL_COLLECTION.id]: false,
         },

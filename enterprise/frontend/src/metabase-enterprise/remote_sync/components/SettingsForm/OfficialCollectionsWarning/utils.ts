@@ -8,10 +8,10 @@ import type {
 
 import { canChangeSyncedCollections } from "../utils";
 
-type GetUnsyncedCollectionsOpts = {
+type GetUncollectionIdsOpts = {
   syncType: RemoteSyncType;
   protectMainBranch: boolean;
-  syncedCollections: Record<RegularCollectionId, boolean>;
+  collectionIds: Record<RegularCollectionId, boolean>;
 };
 
 function getTopLevelCollectionId(collection: Collection): CollectionId {
@@ -23,26 +23,22 @@ function getTopLevelCollectionId(collection: Collection): CollectionId {
 
 function isSyncedInForm(
   collection: Collection,
-  syncedCollections: Record<RegularCollectionId, boolean>,
+  collectionIds: Record<RegularCollectionId, boolean>,
 ): boolean {
   const topLevelCollectionId = getTopLevelCollectionId(collection);
   return (
     typeof topLevelCollectionId === "number" &&
-    syncedCollections[topLevelCollectionId] === true
+    collectionIds[topLevelCollectionId] === true
   );
 }
 
-export function getUnsyncedCollections(
+export function getUncollectionIds(
   collections: Collection[],
-  {
-    syncType,
-    protectMainBranch,
-    syncedCollections,
-  }: GetUnsyncedCollectionsOpts,
+  { syncType, protectMainBranch, collectionIds }: GetUncollectionIdsOpts,
 ): Collection[] {
   return canChangeSyncedCollections(syncType, protectMainBranch)
     ? collections.filter(
-        (collection) => !isSyncedInForm(collection, syncedCollections),
+        (collection) => !isSyncedInForm(collection, collectionIds),
       )
     : collections.filter((collection) => !collection.is_remote_synced);
 }
