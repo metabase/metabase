@@ -5239,6 +5239,7 @@
            permissions
            premium-features
            query-processor
+           request
            sample-data
            server
            settings

@@ -1018,11 +1018,38 @@
             :workspace_id workspace-id
             :database_id  database-id}))
 
+(defn- get-workspace-or-404
+  "[[get-workspace]], refusing with 404 when the workspace no longer exists."
+  [workspace-id]
+  (or (get-workspace workspace-id)
+      (throw (ex-info "Workspace not found" {:status-code 404 :workspace_id workspace-id}))))
+
+(defn- provisioned-workspace-database
+  "The WorkspaceDatabase of the database `database-id` of workspace `workspace-id`, refused (404, 409) as
+  [[check-provisioned-workspace-database]] refuses it."
+  [workspace-id database-id]
+  (->> (ws.db/workspace-databases workspace-id)
+       (some #(when (= database-id (:database_id %)) %))
+       (check-provisioned-workspace-database workspace-id database-id)))
+
+(defn- checked-schema-change
+  "The [[plan-schema-change]] of a change by `adds` and `removes` of the WorkspaceDatabase `wsd`, after the checks
+  that need no warehouse: 400 from [[assert-database-allows-schema-change]] and from the plan, and 400 for a change
+  that leaves no schema on a driver with schemas. `wsd` must be one [[check-provisioned-workspace-database]] passed."
+  [wsd adds removes]
+  (let [database (ws.db/database (:database_id wsd))
+        _        (assert-database-allows-schema-change database adds)
+        synced   (set (workspace-database/database-input-schemas database))
+        plan     (plan-schema-change (:input_schemas wsd) (:output_namespace wsd) synced adds removes)]
+    (assert-input-schemas database (:input_schemas plan) "A workspace database must keep at least one input schema")
+    plan))
+
 (defn change-workspace-schemas!
   "Add the schemas `add` to the input schemas of the database `database_id` of workspace `workspace-id`, and remove
   the schemas `remove` (blocking): revoke the workspace user's read access on each schema removed, grant it on each
   schema added, then record the new list. Returns the workspace, hydrated. The endpoint
   `POST /api/ee/workspace-manager/:id/schemas` states what a caller sees, and how to repeat a request that failed.
+  [[dry-run-change-workspace-schemas]] makes the same checks and changes nothing.
 
   Refuses with:
   - 404 when the workspace does not exist or does not have the database, also when a delete removed it during the
@@ -1039,27 +1066,32 @@
   leaves."
   [workspace-id {database-id :database_id, adds :add, removes :remove}]
   (assert-workspace-exists workspace-id)
-  (let [;; checked before the lock too, so a request that a create or delete refuses does not touch the lock
-        wsd (->> (ws.db/workspace-databases workspace-id)
-                 (some #(when (= database-id (:database_id %)) %))
-                 (check-provisioned-workspace-database workspace-id database-id))]
+  ;; checked before the lock too, so a request that a create or delete refuses does not touch the lock
+  (let [wsd (provisioned-workspace-database workspace-id database-id)]
     (assert-database-allows-schema-change (ws.db/database database-id) adds)
     (provisioning/do-with-workspace-database-lock-or-busy
      (:id wsd)
      (schema-change-running-exception workspace-id database-id)
      (fn []
        ;; and under the lock, with what a create, a delete, a settings change or a sync did while this request waited
-       (let [wsd      (check-provisioned-workspace-database workspace-id database-id
-                                                            (ws.db/workspace-database (:id wsd)))
-             database (ws.db/database database-id)
-             _        (assert-database-allows-schema-change database adds)
-             synced   (set (workspace-database/database-input-schemas database))
-             {:keys [grant revoke input_schemas]} (plan-schema-change (:input_schemas wsd) (:output_namespace wsd)
-                                                                      synced adds removes)]
-         (assert-input-schemas database input_schemas "A workspace database must keep at least one input schema")
+       (let [wsd (check-provisioned-workspace-database workspace-id database-id (ws.db/workspace-database (:id wsd)))
+             {:keys [grant revoke input_schemas]} (checked-schema-change wsd adds removes)]
          (provisioning/change-input-schemas! wsd provisioning/dispatching-provisioner revoke grant input_schemas))))
-    (or (get-workspace workspace-id)
-        (throw (ex-info "Workspace not found" {:status-code 404 :workspace_id workspace-id})))))
+    (get-workspace-or-404 workspace-id)))
+
+(defn dry-run-change-workspace-schemas
+  "What [[change-workspace-schemas!]] with the same arguments would return, changing nothing: it makes the checks of
+  [[change-workspace-schemas!]] that need no warehouse, refusing as it does, and returns the workspace with the
+  database's `input_schemas` replaced by the planned list. It takes no lock and makes no warehouse call, so the
+  refusals of the warehouse call, and the 409 for another change holding the lock, come only from
+  [[change-workspace-schemas!]]: a dry run that returns does not promise that the change succeeds."
+  [workspace-id {database-id :database_id, adds :add, removes :remove}]
+  (assert-workspace-exists workspace-id)
+  (let [wsd                     (provisioned-workspace-database workspace-id database-id)
+        {:keys [input_schemas]} (checked-schema-change wsd adds removes)]
+    (update (get-workspace-or-404 workspace-id) :databases
+            (fn [databases]
+              (mapv #(cond-> % (= database-id (:database_id %)) (assoc :input_schemas input_schemas)) databases)))))
 
 (defn abandon-teardown-failed-databases!
   "Delete every `:teardown_failed` WorkspaceDatabase of workspace `id` without a

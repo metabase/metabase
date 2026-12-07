@@ -15,6 +15,7 @@
    [metabase.api.macros.scope :as scope]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
+   [metabase.request.core :as request]
    [metabase.util.i18n :refer [deferred-tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]))
@@ -188,8 +189,13 @@
   each in `remove` revoked, also when `input_schemas` already says so, so a repeat does no harm. A repeat of a remove
   that was applied is a 400 once its schema has no synced tables.
 
-  The request takes no query parameters, and its body no key but `database_id`, `add` and `remove`. There is no dry
-  run: a request that asks for one, in any spelling, is a 400 and changes nothing.
+  The request takes one query parameter, `dry_run`, and its body no key but `database_id`, `add` and `remove`.
+  `dry_run=true` makes every check below that needs no warehouse, changes nothing, and answers with the workspace as
+  the change would leave it, or with the refusal. Only the real request gives the refusals of the warehouse call: the
+  400 of a driver that cannot remove input schemas, the ClickHouse 409 `workspace_schema_in_use`, the plain-text 409
+  for a warehouse lock and the 412. A dry run takes no lock either, so it never gives the 409 for another change of
+  this database. A dry run that answers 200 does not promise that the change succeeds. `dry_run=false`, or no query parameter, is the
+  change.
 
   Refusals:
   - 400 for any of these:
@@ -201,7 +207,8 @@
     - a removed schema that `input_schemas` does not name and that has no synced tables, such as a misspelled name;
     - a removed schema that the warehouse may resolve to the workspace's output schema;
     - a change that leaves no schema on a driver with schemas;
-    - a query parameter, or a body key other than the three above;
+    - a query parameter other than `dry_run=true` or `dry_run=false`, such as a misspelled `dry_run`, or a body key
+      other than the three above;
     - a remove on a driver that cannot remove input schemas.
   - 404 when the workspace does not exist or does not have the database, also when a delete removed the workspace
     during the change.
@@ -249,12 +256,18 @@
    params :- ChangeWorkspaceSchemasParams
    request]
   (api/write-check :model/Workspace id)
-  ;; from the raw request: decoding drops undeclared keys, and a request that asks for a dry run in any spelling, or
-  ;; misspells a list, must change nothing
-  (api/check-400 (empty? (:query-params request))
-                 "This endpoint takes no query parameters and has no dry run, so nothing was changed. Send the request without query parameters to change the grants.")
-  (api/check-no-dropped-entries (:body request) params)
-  (present-workspace (ws/change-workspace-schemas! id params)))
+  ;; from the raw request: decoding drops undeclared keys, and the paging middleware takes `limit` and `offset` out of
+  ;; it. A request that misspells dry_run or a list must change nothing.
+  (let [query-params (:query-params request)
+        dry-run      (get query-params "dry_run")]
+    (api/check-400 (and (not (request/paged?))
+                        (empty? (dissoc query-params "dry_run"))
+                        (contains? #{nil "true" "false"} dry-run))
+                   "This endpoint takes one query parameter, dry_run, set to true or false. Nothing was changed.")
+    (api/check-no-dropped-entries (:body request) params)
+    (present-workspace (if (= "true" dry-run)
+                         (ws/dry-run-change-workspace-schemas id params)
+                         (ws/change-workspace-schemas! id params)))))
 
 (api.macros/defendpoint :delete "/:id" :- :nil
   "Delete a Workspace: tear down each database's warehouse isolation (blocking),
