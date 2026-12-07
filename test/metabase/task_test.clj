@@ -959,15 +959,19 @@
                    (standby [_]))
           calls  (atom [])
           record (fn [step] (fn [& _] (swap! calls conj step)))]
-      (mc/with-bindings {(task.impl/scheduler-handle) nil}
+      (global-system.tu/with-root (task.impl/scheduler-handle) nil
         (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
                                     task.impl/set-jdbc-backend-properties! (constantly nil)
                                     task.impl/delete-unreadable-jobs!      (record :delete-jobs)
                                     task.impl/check-triggers-at-startup!   (record :check-triggers)
                                     task.impl/init-tasks!                  (constantly nil)
+                                    task.impl/shut-down-scheduler!         (constantly nil)
                                     job-factory/add-to-scheduler           (constantly nil)]
-          (task/init-scheduler!)
-          (is (= [:delete-jobs :check-triggers] @calls)))))))
+          (try
+            (task/init-scheduler!)
+            (is (= [:delete-jobs :check-triggers] @calls))
+            (finally
+              (task/stop-scheduler!))))))))
 
 (deftest ^:parallel read-trigger-job-data-test
   (testing "refusals and malformed bytes are unreadable everywhere; classpath failures may read elsewhere"
