@@ -87,7 +87,12 @@ export function DataTestRuns<K extends DataTestType>({
     setIsPolling(shouldPoll);
   }
 
-  if (test == null || isLoadingTest || isLoadingReadOnly) {
+  if (
+    test == null ||
+    isLoadingTest ||
+    isLoadingReadOnly ||
+    readOnlyError != null
+  ) {
     return (
       <LoadingAndErrorWrapper
         loading={isLoadingTest || isLoadingReadOnly}

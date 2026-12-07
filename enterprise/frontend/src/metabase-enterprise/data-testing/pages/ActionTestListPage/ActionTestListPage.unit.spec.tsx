@@ -5,6 +5,7 @@ import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupActionEndpoints,
   setupCollectionByIdEndpoint,
+  setupDatabaseListEndpointError,
   setupDatabasesEndpoints,
   setupGetActionTestEndpoint,
   setupListActionTestsEndpoint,
@@ -44,21 +45,30 @@ type SetupOpts = {
   tests?: ActionTest[];
   canRunNativeQueries?: boolean;
   hasActionsEnabled?: boolean;
+  hasDatabaseListError?: boolean;
 };
 
 function setup({
   tests = [],
   canRunNativeQueries = true,
   hasActionsEnabled = true,
+  hasDatabaseListError = false,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  setupDatabasesEndpoints([
-    createMockDatabase({
-      id: 1,
-      native_permissions: canRunNativeQueries ? "write" : "none",
-      settings: { "database-enable-actions": hasActionsEnabled },
-    }),
-  ]);
+  if (hasDatabaseListError) {
+    setupDatabaseListEndpointError({
+      status: 500,
+      body: { message: "Databases are unavailable" },
+    });
+  } else {
+    setupDatabasesEndpoints([
+      createMockDatabase({
+        id: 1,
+        native_permissions: canRunNativeQueries ? "write" : "none",
+        settings: { "database-enable-actions": hasActionsEnabled },
+      }),
+    ]);
+  }
   setupActionEndpoints(
     createMockQueryAction({
       id: ACTION_ID,
@@ -228,6 +238,20 @@ describe("ActionTestListPage", () => {
     expect(
       screen.queryByText("Failed to run the test"),
     ).not.toBeInTheDocument();
+  });
+
+  it("shows the error when the databases can't be loaded", async () => {
+    setup({
+      tests: [
+        createMockActionTest({ id: 1, action_id: ACTION_ID, name: "Refunds" }),
+      ],
+      hasDatabaseListError: true,
+    });
+
+    expect(
+      await screen.findByText("Databases are unavailable"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Refunds")).not.toBeInTheDocument();
   });
 
   it("opens a test when its row is clicked", async () => {

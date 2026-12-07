@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import {
   setupActionEndpoints,
   setupCollectionByIdEndpoint,
+  setupDatabaseListEndpointError,
   setupDatabasesEndpoints,
   setupGetActionTestEndpoint,
   setupListDataTestRunsEndpoint,
@@ -29,15 +30,26 @@ import {
 
 import { ActionTestRunsPage } from "./ActionTestRunsPage";
 
-function setup() {
+type SetupOpts = {
+  hasDatabaseListError?: boolean;
+};
+
+function setup({ hasDatabaseListError = false }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  setupDatabasesEndpoints([
-    createMockDatabase({
-      id: 1,
-      native_permissions: "write",
-      settings: { "database-enable-actions": true },
-    }),
-  ]);
+  if (hasDatabaseListError) {
+    setupDatabaseListEndpointError({
+      status: 500,
+      body: { message: "Databases are unavailable" },
+    });
+  } else {
+    setupDatabasesEndpoints([
+      createMockDatabase({
+        id: 1,
+        native_permissions: "write",
+        settings: { "database-enable-actions": true },
+      }),
+    ]);
+  }
   setupCollectionByIdEndpoint({
     collections: [createMockCollection(ROOT_COLLECTION)],
   });
@@ -89,6 +101,17 @@ describe("ActionTestRunsPage", () => {
     const { searchParams } = new URL(call?.url ?? "", "http://localhost");
     expect(searchParams.get("test-type")).toBe("action");
     expect(searchParams.get("test-id")).toBe("2");
+  });
+
+  it("shows the error when the databases can't be loaded", async () => {
+    setup({ hasDatabaseListError: true });
+
+    expect(
+      await screen.findByText("Databases are unavailable"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Run now/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("links the selected run back to the action", async () => {

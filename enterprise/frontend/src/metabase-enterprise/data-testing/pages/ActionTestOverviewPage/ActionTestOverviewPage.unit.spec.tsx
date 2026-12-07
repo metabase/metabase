@@ -4,6 +4,7 @@ import fetchMock from "fetch-mock";
 import {
   setupActionEndpoints,
   setupCollectionByIdEndpoint,
+  setupDatabaseListEndpointError,
   setupDatabasesEndpoints,
   setupGetActionTestEndpoint,
   setupRunActionTestEndpoint,
@@ -37,6 +38,7 @@ type SetupOpts = {
   test?: ActionTest;
   canRunNativeQueries?: boolean;
   hasActionsEnabled?: boolean;
+  hasDatabaseListError?: boolean;
   actionParameters?: WritebackParameter[];
   runError?: { status: number; body: Record<string, unknown> };
   initialRoute?: string;
@@ -50,18 +52,26 @@ function setup({
   }),
   canRunNativeQueries = true,
   hasActionsEnabled = true,
+  hasDatabaseListError = false,
   actionParameters = [],
   runError,
   initialRoute = Urls.dataStudioActionTest(1, test.id),
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  setupDatabasesEndpoints([
-    createMockDatabase({
-      id: 1,
-      native_permissions: canRunNativeQueries ? "write" : "none",
-      settings: { "database-enable-actions": hasActionsEnabled },
-    }),
-  ]);
+  if (hasDatabaseListError) {
+    setupDatabaseListEndpointError({
+      status: 500,
+      body: { message: "Databases are unavailable" },
+    });
+  } else {
+    setupDatabasesEndpoints([
+      createMockDatabase({
+        id: 1,
+        native_permissions: canRunNativeQueries ? "write" : "none",
+        settings: { "database-enable-actions": hasActionsEnabled },
+      }),
+    ]);
+  }
   setupCollectionByIdEndpoint({
     collections: [createMockCollection(ROOT_COLLECTION)],
   });
@@ -338,6 +348,17 @@ describe("ActionTestOverviewPage", () => {
       await screen.findByText("Failed to run the test"),
     ).toBeInTheDocument();
     expect(screen.queryByText("NullPointerException")).not.toBeInTheDocument();
+  });
+
+  it("shows the error when the databases can't be loaded", async () => {
+    setup({ hasDatabaseListError: true });
+
+    expect(
+      await screen.findByText("Databases are unavailable"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Run now/ }),
+    ).not.toBeInTheDocument();
   });
 
   it("says when the test sets no parameter values", async () => {

@@ -55,7 +55,12 @@ export function DataTestList<K extends DataTestType>({
     error: readOnlyError,
   } = definition.useReadOnly({ subjectId, tests: tests ?? [] });
 
-  if (tests == null || isLoadingTests || isLoadingReadOnly) {
+  if (
+    tests == null ||
+    isLoadingTests ||
+    isLoadingReadOnly ||
+    readOnlyError != null
+  ) {
     return (
       <LoadingAndErrorWrapper
         loading={isLoadingTests || isLoadingReadOnly}
