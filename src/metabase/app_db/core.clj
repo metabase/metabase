@@ -39,6 +39,7 @@
   application-db-handle
   application-db
   call-outside-transaction
+  closed-connection-error?
   data-source
   db-type
   do-with-application-db
@@ -47,6 +48,7 @@
   do-after-commit
   do-after-rollback
   in-transaction?
+  inherited-connection-closed?
   mariadb?
   quartz-data-source
   quoting-style

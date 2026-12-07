@@ -26,37 +26,47 @@
 (mr/def ::future
   [:fn {:error/message "A future"} future?])
 
-(defn- interrupted?
-  "Whether `e`, or an exception that caused it, comes from interrupting this thread, as cancelling a future does."
-  [e]
-  (or (.isInterrupted (Thread/currentThread))
-      (some #(instance? InterruptedException %) (take-while some? (iterate ex-cause e)))))
+(defn- compute-retrying-on-closed-connection
+  "Call `compute` and return its result, calling it once more on a connection of its own when it ran on a connection
+  inherited from the caller that has closed under it.
+  Such a call throws for the closed connection or, when a lower layer swallowed that error, returns no columns."
+  [compute]
+  (let [[result error] (try
+                         [(compute) nil]
+                         (catch Throwable e
+                           [nil e]))
+        retry?         (and (mdb/inherited-connection-closed?)
+                            (if error
+                              (mdb/closed-connection-error? error)
+                              (empty? result)))]
+    (cond
+      retry? (try
+               (mdb/call-outside-transaction compute)
+               (catch Throwable e
+                 (when error
+                   (.addSuppressed e ^Throwable error))
+                 (throw e)))
+      error  (throw error)
+      :else  result)))
 
 (mu/defn- legacy-result-metadata-future :- ::future
   [query :- ::lib-be.schema/maybe-legacy-or-empty-query]
-  (let [started-in-transaction? (mdb/in-transaction?)
-        compute                 (fn []
-                                  ;; card result_metadata is persisted in legacy shape; Lib-shape migration pending
-                                  #_{:clj-kondo/ignore [:deprecated-var]}
-                                  (qp.metadata/legacy-result-metadata query api/*current-user-id*))]
-    (future
-      (try
-        (try
-          (compute)
-          (catch Throwable e
-            ;; This runs on the caller's transaction, so it sees the rows the transaction has not committed yet. When
-            ;; the transaction ends first, its connection is closed: compute again on a connection of our own, unless
-            ;; the computation was cancelled.
-            (if (and started-in-transaction? (not (mdb/in-transaction?)) (not (interrupted? e)))
-              (mdb/call-outside-transaction compute)
-              (throw e))))
-        (catch Throwable e
-          ;; a native query with a required parameter and no default can't run without a value; that's expected here
-          (if (qp.error-type/missing-required-parameter? e)
-            (log/debugf "Not calculating result metadata for Card: %s" (ex-message e))
-            (log/errorf "Error calculating result metadata for Card: %s" (ex-message e)))
-          ;; sentinel: callers distinguish this from "the query produced no columns"
-          ::recompute-failed)))))
+  (future
+    (try
+      ;; This runs on the caller's connection, so it sees the rows of a transaction the caller has not committed yet.
+      ;; That connection closes when the transaction ends, which can happen first.
+      (compute-retrying-on-closed-connection
+       (fn []
+         ;; card result_metadata is persisted in legacy shape; Lib-shape migration pending
+         #_{:clj-kondo/ignore [:deprecated-var]}
+         (qp.metadata/legacy-result-metadata query api/*current-user-id*)))
+      (catch Throwable e
+        ;; a native query with a required parameter and no default can't run without a value; that's expected here
+        (if (qp.error-type/missing-required-parameter? e)
+          (log/debugf "Not calculating result metadata for Card: %s" (ex-message e))
+          (log/errorf "Error calculating result metadata for Card: %s" (ex-message e)))
+        ;; sentinel: callers distinguish this from "the query produced no columns"
+        ::recompute-failed))))
 
 (def ^:private metadata-sync-wait-ms
   "Duration in milliseconds to wait for the metadata before saving the card without the metadata. That metadata will be

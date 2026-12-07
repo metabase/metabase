@@ -247,3 +247,39 @@
           (is (true? (deref started 10000 false)))
           (future-cancel metadata)
           (is (= ::not-retried (deref retried 1000 ::not-retried))))))))
+
+(deftest swallowed-closed-connection-is-retried-test
+  (testing "An empty result from a computation whose inherited connection closed under it is computed again"
+    (let [orig  (mt/original-fn #'qp.metadata/result-metadata*)
+          calls (atom 0)
+          gate  (promise)]
+      (mt/with-dynamic-fn-redefs [qp.metadata/result-metadata* (fn [query user-id]
+                                                                 (if (= 1 (swap! calls inc))
+                                                                   (do @gate [])
+                                                                   (orig query user-id)))]
+        (try
+          (let [metadata (t2/with-transaction [_conn]
+                           (#'card.metadata/legacy-result-metadata-future
+                            (lib/native-query (mt/metadata-provider) "SELECT 1 AS x")))]
+            (deliver gate true)
+            (is (= ["X"] (map :name (deref metadata 10000 ::timed-out)))))
+          (finally
+            (deliver gate true)))))))
+
+(deftest failure-after-transaction-ended-is-not-retried-test
+  (testing "A computation that fails for its own reason after its transaction has ended is not run again"
+    (let [calls (atom 0)
+          gate  (promise)]
+      (mt/with-dynamic-fn-redefs [qp.metadata/result-metadata* (fn [_query _user-id]
+                                                                 (swap! calls inc)
+                                                                 @gate
+                                                                 (throw (ex-info "Warehouse error" {})))]
+        (try
+          (let [metadata (t2/with-transaction [_conn]
+                           (#'card.metadata/legacy-result-metadata-future
+                            (lib/native-query (mt/metadata-provider) "SELECT 1 AS x")))]
+            (deliver gate true)
+            (is (= ::card.metadata/recompute-failed (deref metadata 10000 ::timed-out)))
+            (is (= 1 @calls)))
+          (finally
+            (deliver gate true)))))))
