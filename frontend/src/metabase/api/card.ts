@@ -30,6 +30,7 @@ import {
   provideCardQueryMetadataTags,
   provideCardQueryTags,
   provideCardTags,
+  provideCollectionTags,
   provideParameterValuesTags,
 } from "./tags";
 
@@ -165,7 +166,11 @@ export const cardApi = Api.injectEndpoints({
           url: "/api/card",
           body,
         }),
-        invalidatesTags: (_, error) => invalidateTags(error, [listTag("card")]),
+        invalidatesTags: (card, error) =>
+          invalidateTags(error, [
+            listTag("card"),
+            ...(card?.collection ? provideCollectionTags(card.collection) : []),
+          ]),
       }),
       createCardFromCsv: builder.mutation<Card, CreateCardFromCsvRequest>({
         query: ({ file, collection_id }) => {
@@ -197,7 +202,7 @@ export const cardApi = Api.injectEndpoints({
               : ""),
           body,
         }),
-        invalidatesTags: (_, error, payload) => {
+        invalidatesTags: (card, error, payload) => {
           const tags = [
             listTag("card"),
             idTag("card", payload.id),
@@ -211,8 +216,8 @@ export const cardApi = Api.injectEndpoints({
             tags.push(idTag("dashboard", payload.dashboard_id));
           }
 
-          if (payload.collection_id != null) {
-            tags.push(idTag("collection", payload.collection_id));
+          if (card?.collection) {
+            tags.push(...provideCollectionTags(card.collection));
           }
 
           return invalidateTags(error, tags);
@@ -231,7 +236,11 @@ export const cardApi = Api.injectEndpoints({
           method: "POST",
           url: `/api/card/${id}/copy`,
         }),
-        invalidatesTags: (_, error) => invalidateTags(error, [listTag("card")]),
+        invalidatesTags: (card, error) =>
+          invalidateTags(error, [
+            listTag("card"),
+            ...(card?.collection ? provideCollectionTags(card.collection) : []),
+          ]),
       }),
       persistModel: builder.mutation<void, CardId>({
         query: (id) => ({
