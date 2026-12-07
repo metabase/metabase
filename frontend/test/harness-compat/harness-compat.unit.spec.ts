@@ -44,12 +44,15 @@ const FIXTURES_THAT_CRASH_JEST = [
 ];
 
 // The node:test runner skips the remaining tests of these files on purpose.
-// React stays loaded in its worker, so the next tests could not render.
+// React stays loaded in its worker, so the next tests could not render. It
+// fails the test that left React stuck, where jest fails the next test that
+// renders.
 const FIXTURE_THAT_LEAVES_REACT_STUCK = "react-stuck.fixture.js";
 const FIXTURES_THAT_LEAVE_REACT_STUCK = [
   FIXTURE_THAT_LEAVES_REACT_STUCK,
   "react-stuck-in-before-all.fixture.js",
   "react-stuck-in-after-all.fixture.js",
+  "react-stuck-in-passing-test.fixture.js",
 ];
 
 describe("the node:test runner", () => {
@@ -111,9 +114,10 @@ describe("the node:test runner", () => {
     },
     {
       fixture: "react-stuck-in-passing-test.fixture.js",
-      status: "passed",
+      status: "failed",
       tests: {
-        "passes after it leaves React stuck": "passed",
+        "fails, because it leaves React stuck": "failed",
+        "is skipped, because React cannot render": "pending",
       },
     },
   ])(

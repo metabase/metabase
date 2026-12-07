@@ -84,13 +84,12 @@ them and the failed file with `-w 1` and
 file last. Without the sequencer, the files do not run in the order of the
 list.
 
-A failure can also leave React inside a commit. React stays loaded, so every
-later render in the worker would fail with `Should not already be working`. The
-runner checks for this after a failed test or hook, and at the end of each
-file. It then skips the remaining tests of the file, and starts a new worker for
-the next file. Inside a file, the check runs only after a failure. So when a
-test passes but leaves React stuck, the next test of the file that renders
-fails, and the log names that test.
+A test can also leave React inside a commit. React stays loaded, so every later
+render in the worker would fail with `Should not already be working`. The
+runner checks for this after each test and hook, and at the end of each file.
+It then fails the test or hook that left React stuck, also if it passed, skips
+the remaining tests of the file, and starts a new worker for the next file.
+jest's own runner fails the next test of the file that renders instead.
 
 Another case is handled: a package that a spec file's `jest.mock` reaches. When a
 package loads while a spec file mocks a module, and the package requires that
