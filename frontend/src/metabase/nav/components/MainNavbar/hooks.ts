@@ -7,7 +7,6 @@ import {
   useListCollectionItemsQuery,
   useListDatabasesQuery,
 } from "metabase/api";
-import { isLibraryCollection } from "metabase/common/collections/utils";
 import {
   canAccessSettings,
   getIsTenantUser,
@@ -21,7 +20,7 @@ import { closeNavbar, openNavbar } from "metabase/redux/app";
 import { useLocation, useParams } from "metabase/router";
 import { useSetting } from "metabase/settings";
 import { isWithinIframe } from "metabase/utils/iframe";
-import type { CollectionId, CollectionItem } from "metabase-types/api";
+import type { CollectionItem } from "metabase-types/api";
 
 import {
   ROOT_COLLECTIONS_REQUEST,
@@ -150,20 +149,6 @@ function useSelectedDashboard(): SelectedEntity | undefined {
     () => (id != null ? { id, collectionId, isArchived } : undefined),
     [id, collectionId, isArchived],
   );
-}
-
-export function useLibraryCollectionId(): CollectionId | undefined {
-  const { libraryCollectionId } = useListCollectionItemsQuery(
-    ROOT_COLLECTIONS_REQUEST,
-    {
-      selectFromResult: ({ data }) => ({
-        libraryCollectionId: data?.data.find((collection) =>
-          isLibraryCollection(collection),
-        )?.id,
-      }),
-    },
-  );
-  return libraryCollectionId;
 }
 
 export function useCanAddData(): boolean {

@@ -2,17 +2,17 @@ import { useMemo } from "react";
 
 import { skipToken, useListCollectionItemsQuery } from "metabase/api";
 import type { NavbarCollection } from "metabase/nav/types";
+import { PLUGIN_LIBRARY } from "metabase/plugins";
 
-import { useLibraryCollectionId } from "../hooks";
 import { getChildCollectionsRequest } from "../utils";
 
 import { getLibraryTree } from "./utils";
 
 export function useLibraryTree(): NavbarCollection[] {
-  const libraryCollectionId = useLibraryCollectionId();
+  const { data: libraryCollection } = PLUGIN_LIBRARY.useGetLibraryCollection();
   const { data } = useListCollectionItemsQuery(
-    libraryCollectionId != null
-      ? getChildCollectionsRequest(libraryCollectionId)
+    libraryCollection != null
+      ? getChildCollectionsRequest(libraryCollection)
       : skipToken,
   );
 
