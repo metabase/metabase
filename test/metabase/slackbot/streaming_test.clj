@@ -5,11 +5,14 @@
    [metabase.analytics.prometheus :as prometheus]
    [metabase.app-db.encryption-test-util :as encryption-tu]
    [metabase.channel.slack :as channel.slack]
+   [metabase.config.core :as config]
    [metabase.metabot.agent.core :as agent]
    [metabase.metabot.agent.memory :as memory]
+   [metabase.metabot.agent.prompt-fingerprint :as prompt-fingerprint]
    [metabase.metabot.config :as metabot.config]
    [metabase.metabot.context :as metabot.context]
    [metabase.metabot.persistence :as metabot.persistence]
+   [metabase.metabot.prompt-snapshots :as prompt-snapshots]
    [metabase.metabot.scope :as metabot.scope]
    [metabase.metabot.self :as metabot.self]
    [metabase.metabot.settings :as metabot.settings]
@@ -658,7 +661,7 @@
   The context holds a fixed time, so that two runs render the same `<context>` block.
 
   Calls `f` with `:send!`, a function of an event that returns when its turn is stored; `:requests`, an atom with
-  the system prompt, the parts and the tool names of each LLM call; `:preloads`, an atom with each SQL dialect
+  the system prompt, the parts and the canonical tool JSON of each LLM call; `:preloads`, an atom with each SQL dialect
   preload that memory kept; and `:rows`, a function that returns the message rows that the run stored."
   [{:keys [llm thread]} f]
   (let [run-agent-loop      (mt/original-fn #'agent/run-agent-loop)
@@ -687,7 +690,8 @@
                                           metabot.self/call-llm          (fn [_model system parts tools _tracking _opts]
                                                                            (swap! requests conj {:system system
                                                                                                  :parts  (vec parts)
-                                                                                                 :tools  (sort (keys tools))})
+                                                                                                 :tools  (prompt-fingerprint/canonical-tools-json
+                                                                                                          (vals tools))})
                                                                            (llm))]
                 (f {:requests requests
                     :preloads preloads
@@ -796,6 +800,37 @@
              (map #(str/replace (:content %) #"(?s)^<context>.*</context>\n" "")
                   (filter #(= :user (:role %)) (:parts with-part)))))
       (is (= with-part without-part)))))
+
+(deftest ^:synchronized slackbot-turn-prompt-reads-back-from-the-app-db-test
+  (let [instructions "Slack: answer in one line. Never mention the Q3 reorganization."]
+    (do-with-real-agent-loop!
+     {:thread (atom {:ok true :messages []})
+      :llm    #(mut/mock-llm-response [{:type :text :text "There are 18,760 orders."}])}
+     (fn [{:keys [send! requests rows]}]
+       (mt/with-model-cleanup [:model/MetabotPromptSnapshot]
+         (mt/with-premium-features #{:ai-controls}
+           (mt/with-temporary-setting-values [metabot-chat-system-prompt instructions]
+             (send! tu/base-dm-event)))
+         (let [request   (first @requests)
+               assistant (u/seek #(= :assistant (:role %)) (rows))
+               replay    (prompt-snapshots/turn-prompt assistant)
+               raw       (t2/select :metabot_prompt_snapshot :hash [:in [(:system_prompt_hash assistant)
+                                                                         (:custom_instructions_hash assistant)]])]
+           (is (= "slackbot.selmer" (:prompt_template assistant)))
+           (is (str/includes? (:system request) instructions))
+           (is (every? some? ((juxt :system_prompt_hash :tools_hash :custom_instructions_hash) assistant)))
+           (if config/ee-available?
+             (testing "the system prompt, the tools and the custom instructions of a Slack turn read back as they were sent"
+               (is (= (:system request) (:system-prompt replay)))
+               (is (= (:tools request) (:tools replay)))
+               (is (= instructions (:custom-instructions replay)))
+               (testing "the instance has an encryption key, and the table holds no plain custom instructions"
+                 (is (= #{"system_prompt" "custom_instructions"} (set (map :kind raw))))
+                 (is (not-any? #(str/includes? (str (:content %) (:encrypted_content %)) "reorganization")
+                               raw))))
+             (testing "OSS stores the hashes and no texts"
+               (is (= {:system-prompt nil :tools nil :custom-instructions nil} replay))
+               (is (empty? raw))))))))))
 
 (deftest ^:synchronized slackbot-streaming-records-streamed-error-test
   (testing "an :error part the agent loop emits instead of throwing is still recorded on the row,

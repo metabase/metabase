@@ -2270,13 +2270,15 @@
    :prompt-template-hash     (apply str (repeat 64 "a"))
    :custom-instructions-hash (apply str (repeat 64 "b"))
    :tools-hash               (apply str (repeat 64 "c"))
+   :system-prompt-hash       (apply str (repeat 64 "d"))
    :tool-names               ["search"]})
 
 (def ^:private prompt-fingerprint-columns
   {:prompt_template          "internal.selmer"
    :prompt_template_hash     (apply str (repeat 64 "a"))
    :custom_instructions_hash (apply str (repeat 64 "b"))
-   :tools_hash               (apply str (repeat 64 "c"))})
+   :tools_hash               (apply str (repeat 64 "c"))
+   :system_prompt_hash       (apply str (repeat 64 "d"))})
 
 (deftest finalize-assistant-turn-stores-prompt-fingerprint-test
   (t2/with-transaction [_conn nil {:rollback-only true}]

@@ -11,6 +11,7 @@
    [metabase.metabot.db :as metabot.db]
    [metabase.metabot.models.metabot-conversation :as metabot-conversation]
    [metabase.metabot.models.metabot-message :as metabot-message]
+   [metabase.metabot.prompt-snapshots :as prompt-snapshots]
    [metabase.metabot.schema :as metabot.schema]
    [metabase.metabot.schema.v2 :as schema.v2]
    [metabase.metabot.self.core :as self.core]
@@ -437,11 +438,12 @@
 
 (defn- prompt-fingerprint-columns
   "The `metabot_message` columns for the prompt fingerprint `fingerprint`."
-  [{:keys [prompt-template prompt-template-hash custom-instructions-hash tools-hash]}]
+  [{:keys [prompt-template prompt-template-hash custom-instructions-hash tools-hash system-prompt-hash]}]
   {:prompt_template          prompt-template
    :prompt_template_hash     prompt-template-hash
    :custom_instructions_hash custom-instructions-hash
-   :tools_hash               tools-hash})
+   :tools_hash               tools-hash
+   :system_prompt_hash       system-prompt-hash})
 
 (defn finalize-assistant-turn!
   "UPDATE the placeholder assistant row created by [[start-turn!]] with the final
@@ -492,11 +494,15 @@
   - `:prompt-fingerprint` — the turn's prompt fingerprint (see
      [[metabase.metabot.agent.prompt-fingerprint/fingerprint]]), or nil for a turn that
      failed before the agent built its prompt. Its template name and hashes are stored in
-     the `prompt_template`, `prompt_template_hash`, `custom_instructions_hash` and
-     `tools_hash` columns."
+     the `prompt_template`, `prompt_template_hash`, `custom_instructions_hash`,
+     `tools_hash` and `system_prompt_hash` columns.
+  - `:prompt-snapshots` — the texts that the hashes of `:prompt-fingerprint` name. Each is
+     stored once, in `metabot_prompt_snapshot`, before the row gets its hashes (EE only, see
+     [[metabase.metabot.prompt-snapshots/store-prompt-snapshots!]]). A text that fails to
+     store does not fail the turn: the row keeps its hash, and names no snapshot."
   [assistant-msg-id parts
    & {:keys [profile-id finished? error slack-msg-id channel-id turn-state context-window-tokens context-block
-             full-context? preload-parts finished-at prompt-fingerprint]
+             full-context? preload-parts finished-at prompt-fingerprint prompt-snapshots]
       :or   {finished? true}}]
   (let [turn-state     (not-empty turn-state)
         usage          (extract-usage parts)
@@ -514,6 +520,8 @@
     (analytics/observe! :metabase-metabot/message-persist-bytes
                         {:profile-id (or profile-id "unknown")}
                         (u/string-byte-count (json/encode content)))
+    (when (seq prompt-snapshots)
+      (prompt-snapshots/store-prompt-snapshots! prompt-snapshots))
     ;; Before the message UPDATE, so a reader that sees `finished_at` set on the message sees no open record that this
     ;; turn will still close here. A tool that is still running writes its own end later, over `aborted`.
     (call-records/abort-open-calls! assistant-msg-id finished-at)
@@ -1102,7 +1110,8 @@
   which prompt and tools produced it."
   [new-conversation-id user-id {:keys [id data data_version role profile_id ai_proxied finished error state
                                        context_tokens finish_reason context_window_full prompt_template
-                                       prompt_template_hash custom_instructions_hash tools_hash]}]
+                                       prompt_template_hash custom_instructions_hash tools_hash
+                                       system_prompt_hash]}]
   (cond-> {:conversation_id        new-conversation-id
            :data                   data
            :data_version           data_version
@@ -1123,7 +1132,8 @@
     (some? prompt_template)          (assoc :prompt_template prompt_template)
     (some? prompt_template_hash)     (assoc :prompt_template_hash prompt_template_hash)
     (some? custom_instructions_hash) (assoc :custom_instructions_hash custom_instructions_hash)
-    (some? tools_hash)               (assoc :tools_hash tools_hash)))
+    (some? tools_hash)               (assoc :tools_hash tools_hash)
+    (some? system_prompt_hash)       (assoc :system_prompt_hash system_prompt_hash)))
 
 (mu/defn fork-conversation!
   "Fork `conversation-id` at the assistant message identified by `fork-external-id`,

@@ -119,7 +119,7 @@ function setup({
   setupAdhocQueryMetadataEndpoint(
     createMockCardQueryMetadata({ databases: [database, ...extraDatabases] }),
   );
-  extraDatabases.forEach(setupGetDatabaseEndpoint);
+  extraDatabases.forEach((db) => setupGetDatabaseEndpoint(db));
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });

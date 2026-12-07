@@ -422,6 +422,7 @@
     :model/MetabotMessage
     :model/MetabotPermissions
     :model/MetabotPrompt
+    :model/MetabotPromptSnapshot
     :model/MetabotSourceFeedback
     :model/MetabotToolCall
     :model/MetabotUsedTable

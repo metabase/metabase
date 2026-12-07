@@ -57,7 +57,7 @@
   (data-testing.models/with-readable-subjects k segment-tests :segment_id
     (data-testing.db/segments-by-ids (into [] (comp (keep :segment_id) (distinct)) segment-tests))))
 
-(defn- segment-database-id
+(defn segment-database-id
   "The id of the Database of the query of `segment`."
   [segment]
   (data-testing.models/query-database-id (:definition segment)))
@@ -188,7 +188,7 @@
 (defmethod serialization/spec :model/SegmentTest [_]
   {:schema              ::data-testing.schema/external-segment-test
    :insert!             create-segment-tests!
-   :update!             #(update-segment-tests! % {:writer :import})
+   :update!             #(do (update-segment-tests! % {:writer :import}) %)
    :delete!             delete-segment-tests!
    :copy                [:entity_id :name :description :inputs :expectations]
    :transform           {:segment_id (serialization/fk-transform :model/Segment)

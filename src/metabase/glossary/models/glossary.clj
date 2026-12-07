@@ -117,7 +117,10 @@
   {:schema        ::glossary.schema/external-glossary
    :copy          [:entity_id :term :definition]
    :transform     {:creator_id serialization/user-transform}
-   :storage-paths storage-paths})
+   :storage-paths storage-paths
+   :insert!       create-glossaries!
+   :update!       #(do (update-glossaries! %) %)
+   :delete!       delete-glossaries!})
 
 (defmethod remote-sync/spec :model/Glossary
   [_model]

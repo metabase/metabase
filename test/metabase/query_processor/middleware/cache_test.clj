@@ -964,7 +964,7 @@
                                      (repeat 10000 [1]))))))
     (testing "Make sure we don't block somewhere if we decide not to save results"
       (is (= 10000 (count (transduce identity
-                                     (#'cache/save-results-xform (System/currentTimeMillis) {} (byte 0) (ttl-strategy) conj)
+                                     (#'cache/save-results-xform (u/start-timer) {} (byte 0) (ttl-strategy) conj)
                                      (repeat 10000 [1]))))))
     (testing "Make sure we properly handle situations where we abort serialization (e.g. due to result being too big)"
       (let [max-bytes (* (metabase.cache.core/query-caching-max-kb) 1024)]
