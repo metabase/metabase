@@ -13,34 +13,33 @@ import { PublishedTableBreadcrumbs } from "metabase/data-studio/common/component
 import type { Segment, SegmentTest, Table } from "metabase-types/api";
 
 import type { SegmentTestUrls } from "../../hooks/use-segment-test-urls";
+import type { DataTestTab } from "../../types";
 
 type SegmentTestHeaderProps = {
   segment: Segment;
   table: Table;
   test: SegmentTest;
   urls: SegmentTestUrls;
+  selectedTab: DataTestTab;
 };
-
-function isRunsPathname(pathname: string) {
-  return pathname.endsWith("/runs");
-}
 
 export function SegmentTestHeader({
   segment,
   table,
   test,
   urls,
+  selectedTab,
 }: SegmentTestHeaderProps) {
   const tabs: PillTab[] = [
     {
       label: t`Overview`,
       to: urls.getTestUrl(segment.id, test.id),
-      isSelected: (pathname: string) => !isRunsPathname(pathname),
+      isSelected: selectedTab === "overview",
     },
     {
       label: t`Runs`,
       to: urls.getTestRunsUrl(segment.id, test.id),
-      isSelected: isRunsPathname,
+      isSelected: selectedTab === "runs",
     },
   ];
   const Breadcrumbs =

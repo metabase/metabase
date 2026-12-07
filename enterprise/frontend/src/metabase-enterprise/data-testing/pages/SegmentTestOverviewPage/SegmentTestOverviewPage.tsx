@@ -32,6 +32,7 @@ export function SegmentTestOverviewPage() {
         table={table}
         test={test}
         urls={urls}
+        selectedTab="overview"
       />
       <DataTestOverview testType="segment" testId={test.id} />
     </PageContainer>

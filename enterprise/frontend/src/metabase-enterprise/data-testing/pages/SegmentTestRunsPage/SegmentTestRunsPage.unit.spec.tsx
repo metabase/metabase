@@ -44,9 +44,13 @@ const DATA_MODEL_PARAMS = {
 
 type SetupOpts = {
   location?: "published-table" | "data-model";
+  trailingSlash?: boolean;
 };
 
-function setup({ location = "published-table" }: SetupOpts = {}) {
+function setup({
+  location = "published-table",
+  trailingSlash = false,
+}: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   const database = createMockDatabase({
     id: DATABASE_ID,
@@ -97,6 +101,15 @@ function setup({ location = "published-table" }: SetupOpts = {}) {
     }),
   );
 
+  const runsUrl =
+    location === "data-model"
+      ? Urls.dataStudioDataModelSegmentTestRuns(DATA_MODEL_PARAMS, TEST_ID)
+      : Urls.dataStudioPublishedTableSegmentTestRuns(
+          TABLE_ID,
+          SEGMENT_ID,
+          TEST_ID,
+        );
+
   renderWithProviders(
     <>
       <Route
@@ -110,14 +123,7 @@ function setup({ location = "published-table" }: SetupOpts = {}) {
     </>,
     {
       withRouter: true,
-      initialRoute:
-        location === "data-model"
-          ? Urls.dataStudioDataModelSegmentTestRuns(DATA_MODEL_PARAMS, TEST_ID)
-          : Urls.dataStudioPublishedTableSegmentTestRuns(
-              TABLE_ID,
-              SEGMENT_ID,
-              TEST_ID,
-            ),
+      initialRoute: trailingSlash ? `${runsUrl}/` : runsUrl,
     },
   );
 }
@@ -166,6 +172,19 @@ describe("SegmentTestRunsPage", () => {
     ).toHaveAttribute(
       "href",
       Urls.dataStudioDataModelSegment(DATA_MODEL_PARAMS),
+    );
+  });
+
+  it("selects the Runs tab on a runs URL that ends in a slash", async () => {
+    setup({ trailingSlash: true });
+
+    expect(await screen.findByRole("tab", { name: "Runs" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "false",
     );
   });
 });
