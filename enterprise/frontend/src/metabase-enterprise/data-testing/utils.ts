@@ -1,5 +1,6 @@
 import { t } from "ttag";
 
+import { parseTimestampWithTimezone } from "metabase/transforms/utils";
 import type {
   DataTestId,
   DataTestRun,
@@ -54,6 +55,13 @@ export function formatDataTestRunStatus(status: DataTestRunStatus) {
     case "timeout":
       return t`Timeout`;
   }
+}
+
+export function formatDataTestRunTime(
+  time: string,
+  systemTimezone: string | undefined,
+) {
+  return parseTimestampWithTimezone(time, systemTimezone).format("lll");
 }
 
 export function isFailedDataTestRunStatus(status: DataTestRunStatus) {

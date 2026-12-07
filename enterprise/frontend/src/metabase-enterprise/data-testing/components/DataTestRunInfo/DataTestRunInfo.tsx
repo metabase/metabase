@@ -1,12 +1,13 @@
 import { t } from "ttag";
 
-import { DateTime } from "metabase/common/components/DateTime";
+import { useSetting } from "metabase/settings";
 import { SidebarInfoRow } from "metabase/transforms/components/SidebarInfoRow";
 import { Box, Card } from "metabase/ui";
 import type { DataTestRunWithUser } from "metabase-types/api";
 
 import {
   formatDataTestRunStatus,
+  formatDataTestRunTime,
   isFailedDataTestRunStatus,
 } from "../../utils";
 
@@ -15,6 +16,8 @@ type DataTestRunInfoProps = {
 };
 
 export function DataTestRunInfo({ run }: DataTestRunInfoProps) {
+  const systemTimezone = useSetting("system-timezone");
+
   return (
     <Card
       p={0}
@@ -25,11 +28,11 @@ export function DataTestRunInfo({ run }: DataTestRunInfoProps) {
       aria-label={t`Info`}
     >
       <SidebarInfoRow label={t`Started at`}>
-        <DateTime value={run.start_time} unit="minute" />
+        {formatDataTestRunTime(run.start_time, systemTimezone)}
       </SidebarInfoRow>
       {run.end_time != null && (
         <SidebarInfoRow label={t`Ended at`}>
-          <DateTime value={run.end_time} unit="minute" />
+          {formatDataTestRunTime(run.end_time, systemTimezone)}
         </SidebarInfoRow>
       )}
       <SidebarInfoRow label={t`Status`}>

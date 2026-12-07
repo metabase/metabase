@@ -1,19 +1,20 @@
-import { jt, t } from "ttag";
+import { t } from "ttag";
 
-import { DateTime } from "metabase/common/components/DateTime";
 import { Link } from "metabase/common/components/Link";
+import { useSetting } from "metabase/settings";
 import type { DataTestRun } from "metabase-types/api";
+
+import { formatDataTestRunTime } from "../../utils";
 
 type DataTestRunTitleProps = {
   run: DataTestRun;
 };
 
 export function DataTestRunTitle({ run }: DataTestRunTitleProps) {
-  return (
-    <span>
-      {jt`Run from ${<DateTime key="start" value={run.start_time} unit="minute" />}`}
-    </span>
-  );
+  const systemTimezone = useSetting("system-timezone");
+  const startTime = formatDataTestRunTime(run.start_time, systemTimezone);
+
+  return <span>{t`Run from ${startTime}`}</span>;
 }
 
 type DataTestRunBreadcrumbsOpts = {
@@ -34,6 +35,8 @@ export function getDataTestRunBreadcrumbs({
       {testName}
     </Link>,
     <Link key="runs" to={runsUrl}>{t`Runs`}</Link>,
-    <DataTestRunTitle key="run" run={run} />,
+    <span key="run">
+      <DataTestRunTitle run={run} />
+    </span>,
   ];
 }

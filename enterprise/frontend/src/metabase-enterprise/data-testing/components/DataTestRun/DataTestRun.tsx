@@ -64,12 +64,7 @@ export function DataTestRun<K extends DataTestType>({
   const { SubjectLink } = definition;
 
   return (
-    <Flex
-      gap="xl"
-      align="start"
-      wrap="wrap-reverse"
-      data-testid="data-test-run"
-    >
+    <Flex gap="xl" align="start" wrap="wrap" data-testid="data-test-run">
       <Box flex="1 1 30rem" miw={0}>
         {run.result != null ? (
           <DataTestRunResult result={run.result} testUrl={getTestUrl(test)} />
@@ -93,7 +88,7 @@ function getMissingResultMessage(run: DataTestRunDetail) {
     return t`This run is still in progress.`;
   }
   if (!run.can_read_result) {
-    return t`Only the person who started this run and admins can see its result.`;
+    return t`You don't have permission to see the result of this run.`;
   }
   return t`This run has no stored result.`;
 }

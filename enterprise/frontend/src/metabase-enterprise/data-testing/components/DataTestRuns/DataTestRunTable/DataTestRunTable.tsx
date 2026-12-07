@@ -3,10 +3,7 @@ import { t } from "ttag";
 import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { useSetting } from "metabase/settings";
 import { TimezoneIndicator } from "metabase/transforms/components/TimezoneIndicator";
-import {
-  getRunDurationMs,
-  parseTimestampWithTimezone,
-} from "metabase/transforms/utils";
+import { getRunDurationMs } from "metabase/transforms/utils";
 import type { TreeTableColumnDef } from "metabase/ui";
 import {
   Box,
@@ -23,6 +20,7 @@ import type { DataTestRunId, DataTestRunWithUser } from "metabase-types/api";
 
 import {
   formatDataTestRunStatus,
+  formatDataTestRunTime,
   isFailedDataTestRunStatus,
 } from "../../../utils";
 
@@ -66,7 +64,7 @@ function getColumns(
 ): TreeTableColumnDef<DataTestRunWithUser>[] {
   const formatTime = (time: string | null) =>
     time != null
-      ? parseTimestampWithTimezone(time, systemTimezone).format("lll")
+      ? formatDataTestRunTime(time, systemTimezone)
       : EMPTY_CELL_PLACEHOLDER;
 
   return [

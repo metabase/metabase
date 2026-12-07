@@ -2,14 +2,17 @@ import { useMemo } from "react";
 import { msgid, ngettext, t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
+import { ErrorSection } from "metabase/transforms/components/ErrorSection";
 import type { TreeTableColumnDef } from "metabase/ui";
 import {
   Anchor,
   Badge,
   Box,
   Card,
+  Divider,
   Ellipsified,
   Group,
+  Icon,
   Stack,
   Text,
   Title,
@@ -29,8 +32,6 @@ import {
   isFailedDataTestRunStatus,
 } from "../../utils";
 
-import S from "./DataTestRunResult.module.css";
-
 type DataTestRunResultProps = {
   result: DataTestRunStoredResult;
   testUrl: string;
@@ -49,7 +50,7 @@ export function DataTestRunResult({ result, testUrl }: DataTestRunResultProps) {
           />
         ))
       ) : (
-        <Text c="feedback-negative">{result.message}</Text>
+        <ErrorSection run={result} showTitle={false} />
       )}
     </Stack>
   );
@@ -64,10 +65,12 @@ function ExpectationResult({ expectation, testUrl }: ExpectationResultProps) {
   const { name, status, error, columns = [], truncated = 0 } = expectation;
   const rows = useMemo(() => getDiffRows(expectation), [expectation]);
   const rowCountLabel = getRowCountLabel(expectation);
+  const mismatchLabel = getMismatchLabel(expectation);
 
   return (
-    <Stack role="group" aria-label={name} gap="sm">
-      <Group justify="space-between" align="start" wrap="nowrap" gap="md">
+    <Card withBorder p={0} role="group" aria-label={name}>
+      <Group gap="sm" px="lg" py="md" wrap="nowrap">
+        <Icon name="list" c="core-brand" />
         <Anchor
           component={Link}
           to={`${testUrl}#${getExpectationAnchor(name)}`}
@@ -75,33 +78,47 @@ function ExpectationResult({ expectation, testUrl }: ExpectationResultProps) {
         >
           {name}
         </Anchor>
-        <Badge
-          color={isFailedDataTestRunStatus(status) ? "negative" : "positive"}
-          size="sm"
-          flex="none"
-        >
-          {formatDataTestRunStatus(status)}
-        </Badge>
-      </Group>
-      {error != null && <Text c="feedback-negative">{error.message}</Text>}
-      {rows.length > 0 && (
-        <>
-          {rowCountLabel != null && (
+        <Group gap="md" ml="auto" flex="none" wrap="nowrap">
+          {status === "failed" && rowCountLabel != null && (
             <Text c="text-secondary">{rowCountLabel}</Text>
           )}
+          <Badge
+            variant="light"
+            color={isFailedDataTestRunStatus(status) ? "negative" : "positive"}
+            size="sm"
+            flex="none"
+          >
+            {formatDataTestRunStatus(status)}
+          </Badge>
+        </Group>
+      </Group>
+      {error != null && (
+        <Box px="lg" pb="lg">
+          <ErrorSection run={error} showTitle={false} />
+        </Box>
+      )}
+      {mismatchLabel != null && (
+        <Text c="text-secondary" px="lg" pb="md">
+          {mismatchLabel}
+        </Text>
+      )}
+      {rows.length > 0 && (
+        <>
+          <Divider />
           <DiffTable name={name} columns={columns} rows={rows} />
         </>
       )}
       {truncated > 0 && (
-        <Text c="text-secondary">
-          {ngettext(
-            msgid`${truncated} more row is not shown.`,
-            `${truncated} more rows are not shown.`,
-            truncated,
-          )}
-        </Text>
+        <>
+          <Divider />
+          <Text c="text-secondary" px="lg" py="md">
+            {rows.length > 0
+              ? t`Some rows are not shown.`
+              : t`The rows were too large to store.`}
+          </Text>
+        </>
       )}
-    </Stack>
+    </Card>
   );
 }
 
@@ -152,8 +169,18 @@ function getRowCountLabel(expectation: TransformTestExpectationResult) {
   return t`${returnedLabel}, expected ${expected}`;
 }
 
+function getMismatchLabel(expectation: TransformTestExpectationResult) {
+  if (expectation.type === "empty" || !expectation["cell-mismatches"]?.length) {
+    return null;
+  }
+  const columnNames = expectation["cell-mismatches"]
+    .map((mismatch) => mismatch.column)
+    .join(", ");
+  return t`Columns that differ: ${columnNames}`;
+}
+
 function getKindLabel(kind: DiffRowKind) {
-  return kind === "unexpected" ? t`+ Unexpected` : t`− Missing`;
+  return kind === "unexpected" ? t`Unexpected` : t`Missing`;
 }
 
 type DiffTableProps = {
@@ -171,27 +198,25 @@ function DiffTable({ name, columns, rows }: DiffTableProps) {
         accessorFn: (entry) => getKindLabel(entry.kind),
         width: "auto",
         cell: ({ row, getValue }) => (
-          <Box
-            fw="bold"
-            fz="sm"
-            c={
-              row.original.kind === "unexpected"
-                ? "feedback-negative"
-                : "feedback-warning"
-            }
+          <Badge
+            variant="light"
+            color={row.original.kind === "unexpected" ? "negative" : "warning"}
+            size="sm"
           >
             {String(getValue())}
-          </Box>
+          </Badge>
         ),
       },
       ...columns.map(
-        (column): TreeTableColumnDef<DiffRow> => ({
-          id: column.name,
+        (column, index): TreeTableColumnDef<DiffRow> => ({
+          id: `column-${index}`,
           header: column.name,
           accessorFn: (entry) => formatValue(entry.row[column.name]),
           minWidth: 80,
           cell: ({ getValue }) => (
-            <Ellipsified data-row-value>{String(getValue())}</Ellipsified>
+            <Ellipsified style={{ whiteSpace: "pre" }}>
+              {String(getValue())}
+            </Ellipsified>
           ),
         }),
       ),
@@ -206,17 +231,24 @@ function DiffTable({ name, columns, rows }: DiffTableProps) {
   });
 
   return (
-    <Card className={S.rows} withBorder p={0}>
-      <TreeTable
-        instance={instance}
-        static
-        ariaLabel={t`Differences of ${name}`}
-        getRowProps={(row) => ({ "data-row-kind": row.original.kind })}
-      />
-    </Card>
+    <TreeTable
+      instance={instance}
+      static
+      ariaLabel={t`Differences of ${name}`}
+    />
   );
 }
 
 function formatValue(value: DataTestRow[string] | undefined): string {
-  return value === undefined ? "" : String(value);
+  if (value === undefined) {
+    return "";
+  }
+  return typeof value === "string" && isAmbiguousText(value)
+    ? JSON.stringify(value)
+    : String(value);
+}
+
+function isAmbiguousText(text: string) {
+  const singleSpacedText = text.trim().replace(/\s+/g, " ");
+  return text === "" || text === "null" || text !== singleSpacedText;
 }

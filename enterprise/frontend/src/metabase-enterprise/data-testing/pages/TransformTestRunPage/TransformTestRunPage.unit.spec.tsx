@@ -1,3 +1,5 @@
+import fetchMock from "fetch-mock";
+
 import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
@@ -5,19 +7,24 @@ import {
   setupGetTransformEndpoint,
   setupGetTransformTestEndpoint,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
+import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import * as Urls from "metabase/urls";
 import * as Lib from "metabase-lib";
 import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type {
   DataTestRunDetail,
   QueryTransformSource,
+  TransformTestExpectationResult,
+  User,
 } from "metabase-types/api";
 import {
   createMockCollection,
@@ -26,6 +33,7 @@ import {
   createMockDatabase,
   createMockTransform,
   createMockTransformTest,
+  createMockUser,
 } from "metabase-types/api/mocks";
 
 import { TransformTestRunPage } from "./TransformTestRunPage";
@@ -35,11 +43,27 @@ const QUERY_SOURCE: QueryTransformSource = {
   query: Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY),
 };
 
+function createFailedRun(
+  expectation: TransformTestExpectationResult,
+): DataTestRunDetail {
+  return createMockDataTestRunDetail({
+    test_id: 2,
+    status: "failed",
+    result: { status: "failed", tables: {}, expectations: [expectation] },
+  });
+}
+
 type SetupOpts = {
   run?: DataTestRunDetail;
+  currentUser?: User;
+  systemTimezone?: string;
 };
 
-function setup({ run = createMockDataTestRunDetail() }: SetupOpts = {}) {
+function setup({
+  run = createMockDataTestRunDetail(),
+  currentUser = createMockUser(),
+  systemTimezone = "UTC",
+}: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupDatabasesEndpoints([
     createMockDatabase({ id: 1, transforms_permissions: "write" }),
@@ -63,6 +87,10 @@ function setup({ run = createMockDataTestRunDetail() }: SetupOpts = {}) {
     {
       withRouter: true,
       initialRoute: Urls.dataTestRun(Urls.transformTest(1, 2), run.id),
+      storeInitialState: {
+        currentUser,
+        settings: mockSettings({ "system-timezone": systemTimezone }),
+      },
     },
   );
 }
@@ -89,7 +117,7 @@ describe("TransformTestRunPage", () => {
                 { name: "customer", database_type: "text" },
                 { name: "revenue", database_type: "integer" },
               ],
-              "row-counts": { actual: 1, expected: 1 },
+              "row-counts": { actual: 1, expected: 2 },
               "extra-rows": [{ customer: "Ada", revenue: 120 }],
               "missing-rows": [{ customer: "Ada", revenue: 150 }],
               "cell-mismatches": [
@@ -133,15 +161,13 @@ describe("TransformTestRunPage", () => {
       `${Urls.transformTest(1, 2)}#expectation-revenue%20per%20customer`,
     );
     expect(
-      within(equals).getByText("Returned 1 row, expected 1"),
+      within(equals).getByText("Returned 1 row, expected 2"),
     ).toBeInTheDocument();
     expect(within(equals).getByText("customer")).toBeInTheDocument();
     const unexpected = within(equals).getByRole("row", { name: /Unexpected/ });
-    expect(unexpected).toHaveAttribute("data-row-kind", "unexpected");
     expect(within(unexpected).getByText("Ada")).toBeInTheDocument();
     expect(within(unexpected).getByText("120")).toBeInTheDocument();
     const missing = within(equals).getByRole("row", { name: /Missing/ });
-    expect(missing).toHaveAttribute("data-row-kind", "missing");
     expect(within(missing).getByText("150")).toBeInTheDocument();
 
     const empty = within(result).getByRole("group", { name: "no refunds" });
@@ -152,13 +178,13 @@ describe("TransformTestRunPage", () => {
       ),
     ).toBeInTheDocument();
     expect(
-      within(empty).getByText("4 more rows are not shown."),
+      within(empty).getByText("Some rows are not shown."),
     ).toBeInTheDocument();
 
     const errored = within(result).getByRole("group", { name: "has a total" });
     expect(errored).toHaveTextContent("Error");
     expect(
-      within(errored).getByText('Column "total" not found'),
+      await within(errored).findByDisplayValue('Column "total" not found'),
     ).toBeInTheDocument();
 
     const passed = within(result).getByRole("group", { name: "no nulls" });
@@ -251,7 +277,7 @@ describe("TransformTestRunPage", () => {
     const result = await screen.findByRole("region", { name: "Result" });
     expect(
       within(result).getByText(
-        "Only the person who started this run and admins can see its result.",
+        "You don't have permission to see the result of this run.",
       ),
     ).toBeInTheDocument();
   });
@@ -263,5 +289,182 @@ describe("TransformTestRunPage", () => {
     expect(
       screen.queryByRole("region", { name: "Result" }),
     ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    { description: "named kind", column: "kind" },
+    { description: "with an empty name", column: "" },
+  ])("labels the rows of a result with a column $description", async (opts) => {
+    setup({
+      run: createFailedRun({
+        name: "no refunds",
+        type: "empty",
+        status: "failed",
+        columns: [{ name: opts.column, database_type: "integer" }],
+        sample: [{ [opts.column]: 31 }],
+        truncated: 0,
+      }),
+    });
+
+    const expectation = await screen.findByRole("group", {
+      name: "no refunds",
+    });
+    const row = within(expectation).getByRole("row", { name: /Unexpected/ });
+    expect(within(row).getByText("31")).toBeInTheDocument();
+  });
+
+  it.each([
+    { description: "a trailing space", actual: "paid ", shown: "paid" },
+    { description: "NULL and the text null", actual: null, shown: "null" },
+  ])(
+    "shows values that differ by $description differently",
+    async ({ actual, shown }) => {
+      setup({
+        run: createFailedRun({
+          name: "order status",
+          type: "equals",
+          status: "failed",
+          columns: [{ name: "status", database_type: "text" }],
+          "row-counts": { actual: 1, expected: 1 },
+          "extra-rows": [{ status: actual }],
+          "missing-rows": [{ status: shown }],
+          "cell-mismatches": [{ column: "status", expected: shown, actual }],
+          truncated: 0,
+        }),
+      });
+
+      expect(
+        await screen.findByRole("row", { name: /Unexpected/ }),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("row", { name: /Missing/ })).toBeInTheDocument();
+      expect(screen.queryAllByText(shown)).not.toHaveLength(2);
+    },
+  );
+
+  it("shows the row counts of a result stored without its rows", async () => {
+    setup({
+      run: createFailedRun({
+        name: "all orders",
+        type: "equals",
+        status: "failed",
+        columns: [{ name: "id", database_type: "integer" }],
+        "row-counts": { actual: 5000, expected: 1 },
+        "extra-rows": [],
+        "missing-rows": [],
+        "cell-mismatches": [],
+        truncated: 51,
+      }),
+    });
+
+    const expectation = await screen.findByRole("group", {
+      name: "all orders",
+    });
+    expect(
+      within(expectation).getByText("Returned 5000 rows, expected 1"),
+    ).toBeInTheDocument();
+  });
+
+  it("does not give the truncated count as the number of rows left out", async () => {
+    setup({
+      run: createFailedRun({
+        name: "all orders",
+        type: "equals",
+        status: "failed",
+        columns: [{ name: "id", database_type: "integer" }],
+        "row-counts": { actual: 5000, expected: 1 },
+        "extra-rows": Array.from({ length: 50 }, (_, index) => ({ id: index })),
+        "missing-rows": [],
+        "cell-mismatches": [],
+        truncated: 1,
+      }),
+    });
+
+    const expectation = await screen.findByRole("group", {
+      name: "all orders",
+    });
+    expect(
+      within(expectation).getByText("Returned 5000 rows, expected 1"),
+    ).toBeInTheDocument();
+    expect(
+      within(expectation).queryByText(/\b1 more row\b/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the times of the run in the report timezone, as the runs list does", async () => {
+    const run = createMockDataTestRunDetail({
+      test_id: 2,
+      start_time: "2026-01-01T20:00:00Z",
+      end_time: "2026-01-01T20:05:00Z",
+    });
+    setup({ run, systemTimezone: "Asia/Tokyo" });
+
+    const info = await screen.findByRole("region", { name: "Info" });
+    expect(
+      within(info).getByRole("group", { name: "Started at" }),
+    ).toHaveTextContent("Jan 2, 2026 5:00 AM");
+    expect(
+      within(info).getByRole("group", { name: "Ended at" }),
+    ).toHaveTextContent("Jan 2, 2026 5:05 AM");
+    expect(
+      within(screen.getByTestId("transform-test-header")).getAllByText(
+        "Run from Jan 2, 2026 5:00 AM",
+      ),
+    ).toHaveLength(2);
+  });
+
+  it("does not say that the person who started the run can see its result when they cannot", async () => {
+    setup({
+      currentUser: createMockUser({ id: 5 }),
+      run: createMockDataTestRunDetail({
+        test_id: 2,
+        status: "failed",
+        initiated_by: 5,
+        initiated_by_user: createMockDataTestRunUser({ id: 5 }),
+        result: null,
+        can_read_result: false,
+      }),
+    });
+
+    const result = await screen.findByRole("region", { name: "Result" });
+    expect(
+      within(result).queryByText(/Only the person who started this run/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("does not show the run of a test of another type with the same id", async () => {
+    setup({
+      run: createMockDataTestRunDetail({ test_id: 2, test_type: "card" }),
+    });
+
+    expect(await screen.findByText("Not found.")).toBeInTheDocument();
+  });
+
+  it("shows the result when a run in progress ends", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    let run = createMockDataTestRunDetail({ test_id: 2, status: "started" });
+    fetchMock.get(`path:/api/ee/data-test-run/${run.id}`, () => run);
+    setup({ run });
+    expect(
+      await screen.findByText("This run is still in progress."),
+    ).toBeInTheDocument();
+
+    run = { ...run, status: "failed" };
+    act(() => jest.advanceTimersByTime(POLLING_INTERVAL));
+
+    expect(
+      await screen.findByText("This run has no stored result."),
+    ).toBeInTheDocument();
+    jest.useRealTimers();
+  });
+
+  it("shows the error when the run can't be loaded", async () => {
+    const run = createMockDataTestRunDetail({ test_id: 2 });
+    fetchMock.get(`path:/api/ee/data-test-run/${run.id}`, {
+      status: 404,
+      body: "No such run",
+    });
+    setup({ run });
+
+    expect(await screen.findByText("No such run")).toBeInTheDocument();
   });
 });
