@@ -347,7 +347,7 @@ export function provideSegmentTestListTags(
 export function provideActionTestTags(
   test: ActionTest,
 ): TagDescription<EnterpriseTagType>[] {
-  return [idTag("action-test", test.id)];
+  return [idTag("action-test", test.id), idTag("action", test.action_id)];
 }
 
 export function provideActionTestListTags(

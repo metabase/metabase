@@ -19,7 +19,7 @@ export function ActionTestOverviewPage() {
 
   return (
     <PageContainer data-testid="action-test-overview">
-      <ActionTestHeader action={action} test={test} />
+      <ActionTestHeader action={action} test={test} selectedTab="overview" />
       <DataTestOverview testType="action" testId={test.id} />
     </PageContainer>
   );

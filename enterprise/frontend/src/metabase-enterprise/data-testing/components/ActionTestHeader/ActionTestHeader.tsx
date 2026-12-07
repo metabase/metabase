@@ -13,28 +13,29 @@ import { ActionBreadcrumbs } from "metabase/data-studio/actions/components/Actio
 import * as Urls from "metabase/urls";
 import type { ActionTest, WritebackAction } from "metabase-types/api";
 
+import type { DataTestTab } from "../../types";
+
 type ActionTestHeaderProps = {
   action: WritebackAction;
   test: ActionTest;
+  selectedTab: DataTestTab;
 };
 
-function isRunsPathname(pathname: string) {
-  return pathname.endsWith("/runs");
-}
-
-export function ActionTestHeader({ action, test }: ActionTestHeaderProps) {
-  const overviewUrl = Urls.dataStudioActionTest(action.id, test.id);
-  const runsUrl = Urls.dataStudioActionTestRuns(action.id, test.id);
+export function ActionTestHeader({
+  action,
+  test,
+  selectedTab,
+}: ActionTestHeaderProps) {
   const tabs: PillTab[] = [
     {
       label: t`Overview`,
-      to: overviewUrl,
-      isSelected: (pathname: string) => !isRunsPathname(pathname),
+      to: Urls.dataStudioActionTest(action.id, test.id),
+      isSelected: selectedTab === "overview",
     },
     {
       label: t`Runs`,
-      to: runsUrl,
-      isSelected: isRunsPathname,
+      to: Urls.dataStudioActionTestRuns(action.id, test.id),
+      isSelected: selectedTab === "runs",
     },
   ];
 

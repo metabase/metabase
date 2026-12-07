@@ -19,7 +19,7 @@ export function ActionTestRunsPage() {
 
   return (
     <PageContainer data-testid="action-test-runs">
-      <ActionTestHeader action={action} test={test} />
+      <ActionTestHeader action={action} test={test} selectedTab="runs" />
       <DataTestRuns testType="action" testId={test.id} />
     </PageContainer>
   );
