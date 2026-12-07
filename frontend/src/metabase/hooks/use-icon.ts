@@ -61,7 +61,11 @@ export const useGetIconBase = () => {
         return { name: "database" };
       }
 
-      if (item.model === "collection" && item.is_library_root === true) {
+      if (
+        item.model === "collection" &&
+        item.is_library_root === true &&
+        PLUGIN_LIBRARY.isLibraryCollectionType(item.type)
+      ) {
         switch (item.type) {
           case "library":
             return { name: "repository" };

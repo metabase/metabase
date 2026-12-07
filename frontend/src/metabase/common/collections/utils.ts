@@ -529,7 +529,10 @@ export function getCollectionIcon(
     return { name: "synced_collection" };
   }
 
-  if (collection.is_library_root) {
+  if (
+    collection.is_library_root &&
+    PLUGIN_LIBRARY.isLibraryCollectionType(collection.type)
+  ) {
     switch (collection.type) {
       case "library":
         return { name: "repository" };

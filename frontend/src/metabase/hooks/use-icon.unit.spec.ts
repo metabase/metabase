@@ -40,6 +40,13 @@ describe("useGetIcon", () => {
     expect(getIcon({ model: "collection" })).toEqual({ name: "folder" });
   });
 
+  it("should return folder icon for library collection without library feature", () => {
+    const getIcon = createGetIcon();
+    expect(
+      getIcon({ model: "collection", type: "library", is_library_root: true }),
+    ).toEqual({ name: "folder" });
+  });
+
   it("should return the correct icon for a database", () => {
     const getIcon = createGetIcon();
     expect(getIcon({ model: "database" })).toEqual({ name: "database" });
