@@ -147,7 +147,7 @@
              :user_set (field-user-set field settings))
       u/remove-nils))
 
-(defn- field-paths
+(defn field-paths
   "The name path of each of `fields`, the Fields of one Table, by Field id: the names of its parents, top-level first,
   then its own. A Field with a parent that is not in `fields` has none."
   [fields]

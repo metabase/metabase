@@ -293,3 +293,101 @@
       (merge! db-id [orders-entry])
       (is (=? [{:name "orders" :tables_hash (tables/entry-hash orders-entry) :links_hash nil :stats_hash nil}]
               (sync.db/active-merged-tables db-id))))))
+
+;;; ------------------------------------------ Which side wins ------------------------------------------
+
+(deftest settings-rows-of-a-table-that-is-not-published-follow-the-sender-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (merge! db-id [orders-entry])
+    (let [{table-id :id} (table-row db-id "orders")
+          total-id       (:id (field-row table-id "total"))]
+      (testing "a receiver's own value of a column is replaced by the sender's, and its settings row goes"
+        (t2/insert! :model/TableUserSettings {:table_id table-id :description "Mine"})
+        (t2/insert! :model/FieldUserSettings {:field_id total-id :description "Mine too" :description_set true})
+        (merge! db-id [(-> orders-entry
+                           (assoc :description "Changed")
+                           (assoc-in [:fields 1 :description] "Changed too"))])
+        (is (=? {:description "Changed"} (table-row db-id "orders")))
+        (is (=? {:description "Changed too"} (field-row table-id "total")))
+        (is (= 0 (t2/count :model/TableUserSettings :table_id table-id)))
+        (is (= 0 (t2/count :model/FieldUserSettings :field_id total-id))))
+      (testing "a column that a user set on the sender is marked as set on the receiver"
+        (merge! db-id [(-> orders-entry
+                           (assoc :description "Typed" :user_set ["description"])
+                           (update-in [:fields 1] assoc :semantic_type "type/Currency" :user_set ["semantic_type"]))])
+        (is (=? {:description "Typed" :description_set true}
+                (t2/select-one :model/TableUserSettings :table_id table-id)))
+        (is (=? {:semantic_type :type/Currency :semantic_type_set true}
+                (t2/select-one :model/FieldUserSettings :field_id total-id))))
+      (testing "and a new Field of an existing Table gets a settings row too"
+        (merge! db-id [(update orders-entry :fields conj {:path ["created"] :base_type "type/Text"
+                                                          :database_type "TEXT" :description "When"
+                                                          :user_set ["description"]})])
+        (is (=? {:description "When" :description_set true}
+                (t2/select-one :model/FieldUserSettings :field_id (:id (field-row table-id "created"))))))
+      (testing "a column that the sender no longer marks is no longer marked"
+        (merge! db-id [orders-entry])
+        (is (= 0 (t2/count :model/TableUserSettings :table_id table-id)))
+        (is (= 0 (t2/count :model/FieldUserSettings :field_id total-id)))))))
+
+(defn- publish!
+  "Publish the Table with `table-id` in a synced Collection, as a git import does."
+  [table-id collection-id]
+  (t2/insert! :model/TableUserSettings {:table_id table-id :is_published true :collection_id collection-id}))
+
+(deftest who-owns-a-column-of-a-published-table-test
+  (mt/with-temp [:model/Database   {db-id :id}  {}
+                 :model/Collection {synced :id} {:name "Synced" :is_remote_synced true :location "/"}]
+    (merge! db-id [(-> orders-entry
+                       (assoc :caveats "Old caveats")
+                       (assoc-in [:fields 0 :semantic_type] "type/PK"))])
+    (let [{table-id :id} (table-row db-id "orders")
+          total-id       (:id (field-row table-id "total"))]
+      (publish! table-id synced)
+      (t2/update! :model/TableUserSettings {:table_id table-id} {:description "Set on the receiver" :description_set true})
+      (t2/update! :model/Table :id table-id {:description "Set on the receiver"})
+      (t2/insert! :model/FieldUserSettings {:field_id total-id :description "Also set here" :description_set true})
+      (t2/update! :model/Field :id total-id {:description "Also set here"})
+      (let [settings-before (t2/select-one :model/TableUserSettings :table_id table-id)]
+        (merge! db-id [(-> orders-entry
+                           (assoc :description "Changed on the sender" :points_of_interest "New")
+                           (assoc-in [:fields 1 :description] "Changed too")
+                           (assoc-in [:fields 1 :database_type] "DECIMAL"))])
+        (testing "a column that the receiver marks as set is not written"
+          (is (=? {:description "Set on the receiver"} (table-row db-id "orders")))
+          (is (=? {:description "Also set here"} (field-row table-id "total"))))
+        (testing "a sender's change to a column that the receiver does not mark arrives"
+          (is (=? {:points_of_interest "New"} (table-row db-id "orders")))
+          (is (=? {:database_type "DECIMAL"} (field-row table-id "total"))))
+        (testing "a sender's value that became absent clears the receiver's"
+          (is (=? {:caveats nil} (table-row db-id "orders")))
+          (is (=? {:semantic_type nil} (field-row table-id "id"))))
+        (testing "a merge writes no settings row"
+          (is (= settings-before (t2/select-one :model/TableUserSettings :table_id table-id)))
+          (is (= 1 (t2/count :model/FieldUserSettings :field_id total-id))))))))
+
+(deftest a-column-only-the-sender-marks-gets-its-default-on-a-published-table-test
+  (mt/with-temp [:model/Database   {db-id :id}  {}
+                 :model/Collection {synced :id} {:name "Synced" :is_remote_synced true :location "/"}]
+    (merge! db-id [(assoc-in orders-entry [:fields 1 :description] "From an earlier load")])
+    (let [{table-id :id} (table-row db-id "orders")]
+      (publish! table-id synced)
+      (merge! db-id [(-> orders-entry
+                         (assoc :description "Typed on the sender" :user_set ["description"])
+                         (update-in [:fields 1] assoc :description "Typed on the sender" :user_set ["description"]
+                                    :semantic_type "type/Currency")
+                         (update :fields conj {:path ["created"] :base_type "type/Text" :database_type "TEXT"
+                                               :description "Typed" :user_set ["description"]}))])
+      (testing "a value a user set on the sender is not copied, and an earlier value is replaced by the default"
+        (is (=? {:description nil} (table-row db-id "orders")))
+        (is (=? {:description nil} (field-row table-id "total")))
+        (is (=? {:description nil} (field-row table-id "created"))))
+      (testing "a column that no user set is copied"
+        (is (=? {:semantic_type :type/Currency} (field-row table-id "total"))))
+      (testing "no settings row is written for the Fields"
+        (is (= 0 (t2/count :model/FieldUserSettings :field_id [:in (t2/select-pks-vec :model/Field :table_id table-id)]))))
+      (testing "a display name a user set on the sender gets the humanized name"
+        (merge! db-id [(-> orders-entry
+                           (assoc :display_name "Typed" :user_set ["display_name"])
+                           (assoc :description "Another"))])
+        (is (=? {:display_name "Orders" :description "Another"} (table-row db-id "orders")))))))

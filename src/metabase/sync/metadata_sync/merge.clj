@@ -10,7 +10,6 @@
 
   Every write goes through the models' write functions. The caller runs the merge in a transaction."
   (:require
-   [clojure.set :as set]
    [java-time.api :as t]
    [medley.core :as m]
    [metabase.driver.util :as driver.u]
@@ -184,37 +183,77 @@
             ids
             levels)))
 
-(defn- settings-values
-  "The values of a settings row for `entry`, as the settings model says which columns a user set: for each column it
-  names in `user_set`, the entry's value, which the settings row holds as a user's, and a true flag when the column
-  has one in `column->flag`; for the other columns of `column->flag`, a false flag. An entry names an FK target only
-  when a user cleared it (a target a user set is on its link), and an id in an entry would be one of the sender's, so
-  the target is always none."
-  [column->flag {:keys [user_set] :as entry}]
-  (let [named (map keyword user_set)]
-    (into (update-vals (set/map-invert column->flag) (constantly false))
-          (mapcat (fn [column]
-                    (cond-> [[column (when-not (= :fk_target_field_id column) (accept/row-value entry column))]]
-                      (column->flag column) (conj [(column->flag column) true]))))
-          named)))
+(def ^:private table-settings-spec
+  {:columns    (map keyword tables/table-user-set-columns)
+   :flags      warehouse-schema.user-settings/table-set-flags
+   :user-set   warehouse-schema.user-settings/user-set-table-columns
+   :owner      :table_id})
 
-(defn- insert-user-settings!
-  "Insert a settings row, through the models, for each of the new `tables`, each `[table-id entry]`, and each of their
-  Fields whose entry names a column that a user set on the sender, with the Fields' ids `field-ids` by `[table-id
-  path]`. This Metabase's sync then leaves that column as it is, as the sender's does."
-  [tables field-ids]
-  (let [table-rows (for [[table-id entry] tables
-                         :when            (seq (:user_set entry))]
-                     (assoc (settings-values warehouse-schema.user-settings/table-set-flags entry) :table_id table-id))
-        field-rows (for [[table-id entry] tables
-                         field-entry      (:fields entry)
-                         :when            (seq (:user_set field-entry))]
-                     (assoc (settings-values warehouse-schema.user-settings/field-set-flags field-entry)
-                            :field_id (field-ids [table-id (vec (:path field-entry))])))]
-    (when (seq table-rows)
-      (table-user-settings/create-table-user-settings! (vec table-rows)))
-    (when (seq field-rows)
-      (field-user-settings/create-field-user-settings! (vec field-rows)))))
+(def ^:private field-settings-spec
+  {:columns    (map keyword tables/field-user-set-columns)
+   :flags      warehouse-schema.user-settings/field-set-flags
+   :user-set   warehouse-schema.user-settings/user-set-field-columns
+   :owner      :field_id})
+
+(defn- followed-settings
+  "The values of the settings row of a Table or a Field, by the settings `spec`, that mark as set what the sender's
+  `entry` marks in `user_set`: for each column that an entry can name, the entry's value when it names the column, or
+  else none, and its flag. `stored` is the receiver's settings row, or nil.
+
+  An entry names an FK target only when a user cleared it: a target that a user set is on its link, and the merge of
+  links marks it. So the target here is always none, and a stored target that the entry does not name is left as it
+  is."
+  [{:keys [columns flags]} entry stored]
+  (let [named   (into #{} (map keyword) (:user_set entry))
+        managed (cond->> columns
+                  (and (not (named :fk_target_field_id)) (some? (:fk_target_field_id stored)))
+                  (remove #{:fk_target_field_id}))]
+    (into {}
+          (mapcat (fn [column]
+                    (let [set? (contains? named column)]
+                      (cond-> [[column (when (and set? (not= :fk_target_field_id column))
+                                         (accept/row-value entry column))]]
+                        (flags column) (conj [(flags column) set?])))))
+          managed)))
+
+(defn- settings-writes
+  "The settings rows to create and the changes to make to stored ones, `{:create rows :update rows}`, so that the
+  settings of each of `items` follow the sender, by the settings `spec`. Each item is `[owner-id entry stored]`: the id
+  of a Table or a Field, its entry, and its stored settings row or nil."
+  [{:keys [owner] :as spec} items]
+  (reduce (fn [writes [owner-id entry stored]]
+            (let [followed (followed-settings spec entry stored)]
+              (cond
+                stored
+                (if-let [changes (not-empty (changed-values followed stored))]
+                  (update writes :update conj (assoc changes :id (:id stored)))
+                  writes)
+
+                (seq (:user_set entry))
+                (update writes :create conj (assoc (u/remove-nils followed) owner owner-id))
+
+                :else
+                writes)))
+          {:create [] :update []}
+          items))
+
+(defn- write-settings!
+  "Write the settings rows of `table-items` and `field-items`, by [[settings-writes]], through the settings models.
+  A stored row that is left with no column a user set is deleted by the model."
+  [table-items field-items]
+  (let [tables (settings-writes table-settings-spec table-items)
+        fields (settings-writes field-settings-spec field-items)]
+    (when (seq (:create tables)) (table-user-settings/create-table-user-settings! (:create tables)))
+    (when (seq (:update tables)) (table-user-settings/update-table-user-settings! (:update tables)))
+    (when (seq (:create fields)) (field-user-settings/create-field-user-settings! (:create fields)))
+    (when (seq (:update fields)) (field-user-settings/update-field-user-settings! (:update fields)))))
+
+(defn- new-field-items
+  "The settings items, `[field-id field-entry nil]`, of the new Fields `new-fields`, each `[table-id path
+  field-entry]`, with their ids `field-ids` by `[table-id path]`."
+  [new-fields field-ids]
+  (for [[table-id path field-entry] new-fields]
+    [(field-ids [table-id path]) field-entry nil]))
 
 (defn- insert-tables!
   "Insert the Tables of `entries` into the Database with `database-id`, with their Fields and settings rows, and return
@@ -222,29 +261,19 @@
   [database-id entries]
   (if (empty? entries)
     {:ids {} :fields 0}
-    (let [inserted  (table/create-tables! (mapv #(accept/table-row database-id %) entries))
+    (let [inserted   (table/create-tables! (mapv #(accept/table-row database-id %) entries))
           ;; `create-tables!` returns the Tables in the order of the rows
-          by-id     (mapv (fn [{table-id :id} entry] [table-id entry]) inserted entries)
-          field-ids (insert-field-levels! {} (for [[table-id entry] by-id
-                                                   field-entry      (:fields entry)]
-                                               [table-id (vec (:path field-entry)) field-entry]))]
-      (insert-user-settings! by-id field-ids)
+          by-id      (mapv (fn [{table-id :id} entry] [table-id entry]) inserted entries)
+          new-fields (for [[table-id entry] by-id
+                           field-entry      (:fields entry)]
+                       [table-id (vec (:path field-entry)) field-entry])
+          field-ids  (insert-field-levels! {} new-fields)]
+      (write-settings! (for [[table-id entry] by-id] [table-id entry nil])
+                       (new-field-items new-fields field-ids))
       {:ids    (into {} (map (fn [[table-id entry]] [(pages/table-key entry) table-id])) by-id)
        :fields (count field-ids)})))
 
 ;;; ------------------------------------------------ Updates ------------------------------------------------
-
-(defn- field-paths
-  "The name path of each of `fields`, the Fields of one Table, by Field id: the names of its parents, top-level first,
-  then its own. A Field whose parent is not in `fields` has none."
-  [fields]
-  (let [by-id (m/index-by :id fields)]
-    (letfn [(path [{:keys [parent_id] field-name :name} depth]
-              (cond
-                (nil? parent_id)                    [field-name]
-                (>= depth tables/max-path-length) nil
-                :else                               (some-> (by-id parent_id) (path (inc depth)) (conj field-name))))]
-      (into {} (keep (fn [field] (some->> (path field 1) (vector (:id field))))) fields))))
 
 (defn- pick-field
   "The Field among `candidates` whose id is not in `used`: an active one, or else the newest."
@@ -260,7 +289,7 @@
   "The Field of `existing` that each of `field-entries` merges into, or nil, in the same order. A Field matches by its
   exact name path first, then by its lower-cased path, as sync matches names. Each Field matches at most once."
   [field-entries existing]
-  (let [paths      (field-paths existing)
+  (let [paths      (tables/field-paths existing)
         match-pass (fn [[matches used] index-fn key-fn]
                      (let [index (group-by (comp index-fn paths :id) existing)]
                        (reduce (fn [[matches used] i]
@@ -275,57 +304,101 @@
                         (match-pass lower-path (comp lower-path :path)))]
     matches))
 
-(defn- field-plan
-  "What a merge does with the Fields of the Table with `table-id` for its `field-entries`: the changes of the matched
-  Fields, the new Fields as `[table-id path field-entry]`, the ids of the Fields that match by `[table-id path]`, and
-  the ids of the active Fields to retire. `existing` are all of the Table's Fields."
-  [table-id field-entries existing]
-  (let [matches (match-fields field-entries existing)
-        matched (into #{} (keep :id) matches)
-        pairs   (map vector field-entries matches)]
-    {:updates (vec (for [[field-entry current] pairs
-                         :when current
-                         :let  [changes (changed-values (assoc (field-values field-entry)
-                                                               :name   (peek (vec (:path field-entry)))
-                                                               :active true)
-                                                        current)]
-                         :when (seq changes)]
-                     (assoc changes :id (:id current))))
-     :inserts (vec (for [[field-entry current] pairs
-                         :when (nil? current)]
-                     [table-id (vec (:path field-entry)) field-entry]))
-     :ids     (into {} (for [[field-entry current] pairs
-                             :when current]
-                         [[table-id (vec (:path field-entry))] (:id current)]))
-     :retired (vec (for [field existing
-                         :when (and (:active field) (not (matched (:id field))))]
-                     {:id (:id field) :active false}))}))
+(defn- published-rule
+  "What a merge writes of the `entry` of a Table, or of one of its Fields, when the Table is published on the
+  receiver: git owns the columns that a user can set. `receiver-set` are the columns that the receiver's settings row
+  marks as set. Returns `:entry`, the entry to write, in which a column that only the sender marks as set has no
+  value, so that it gets its default, and `:keep`, the columns not to write. The merge writes no settings row for
+  such a Table.
+
+  On a Table that is not published, the sender wins: the entry is written as it is, and its settings rows follow the
+  sender's."
+  [published? entry receiver-set]
+  (if published?
+    (let [sender-set (into #{} (map keyword) (:user_set entry))]
+      {:entry (-> (apply dissoc entry (remove receiver-set sender-set))
+                  (dissoc :user_set))
+       :keep  receiver-set})
+    {:entry entry :keep #{}}))
+
+(defn- written-changes
+  "The changes of `values` to the row `current`, without the columns `keep`."
+  [values keep current]
+  (changed-values (apply dissoc values keep) current))
+
+(defn- table-plan
+  "What a merge does with the Table `current`, which `entry` merges into, and its Fields `existing`: the Table's
+  changes, the changes of its matched Fields, its new Fields as `[table-id path field-entry]`, the ids of the matched
+  Fields by `[table-id path]`, the Fields to retire, and the settings items of the Table and of its matched Fields.
+  `settings` is the Table's settings row and `field-settings` the Fields', by Field id."
+  [entry current existing settings field-settings]
+  (let [table-id   (:id current)
+        published? (true? (:is_published settings))
+        rule       (fn [e stored user-set] (published-rule published? e (user-set stored)))
+        {table-entry :entry table-keep :keep} (rule entry settings warehouse-schema.user-settings/user-set-table-columns)
+        table-changes (-> (table-values table-entry)
+                          (assoc :active true)
+                          (written-changes table-keep current)
+                          (without-refused-changes current))
+        matches    (match-fields (:fields entry) existing)
+        matched    (into #{} (keep :id) matches)
+        pairs      (map vector (:fields entry) matches)
+        field-rule (fn [field-entry field]
+                     (rule field-entry (field-settings (:id field)) warehouse-schema.user-settings/user-set-field-columns))]
+    {:published?     published?
+     :table-update   (when (seq table-changes) (assoc table-changes :id table-id))
+     :table-item     [table-id entry settings]
+     :updates        (vec (for [[field-entry current] pairs
+                                :when current
+                                :let  [{e :entry k :keep} (field-rule field-entry current)
+                                       changes (written-changes (assoc (field-values e)
+                                                                       :name   (peek (vec (:path field-entry)))
+                                                                       :active true)
+                                                                k
+                                                                current)]
+                                :when (seq changes)]
+                            (assoc changes :id (:id current))))
+     :inserts        (vec (for [[field-entry current] pairs
+                                :when (nil? current)]
+                            [table-id (vec (:path field-entry)) (:entry (field-rule field-entry nil))]))
+     :ids            (into {} (for [[field-entry current] pairs
+                                    :when current]
+                                [[table-id (vec (:path field-entry))] (:id current)]))
+     :field-items    (vec (for [[field-entry current] pairs
+                                :when current]
+                            [(:id current) field-entry (field-settings (:id current))]))
+     :retired        (vec (for [field existing
+                                :when (and (:active field) (not (matched (:id field))))]
+                            {:id (:id field) :active false}))}))
 
 (defn- update-tables!
-  "Write each of `pairs`, `[entry table]`, an entry and the Table it merges into, and its Fields. Returns the counts of
-  the Fields written."
+  "Write each of `pairs`, `[entry table]`, an entry and the Table it merges into, its Fields, and, on a Table that is
+  not published, its settings rows. Returns the counts of the Fields written."
   [pairs]
   (if (empty? pairs)
     {:fields_inserted 0 :fields_updated 0 :fields_retired 0}
-    (let [table-ids (mapv (comp :id second) pairs)
-          existing  (group-by :table_id (pages/in-batches sync.db/fields-of-tables table-ids))
-          table-rows (for [[entry current] pairs
-                           :let [changes (-> (table-values entry)
-                                             (assoc :active true)
-                                             (changed-values current)
-                                             (without-refused-changes current))]
-                           :when (seq changes)]
-                       (assoc changes :id (:id current)))
-          plans     (for [[entry {table-id :id}] pairs]
-                      (field-plan table-id (:fields entry) (existing table-id [])))
-          updates   (into [] (mapcat :updates) plans)
-          retired   (into [] (mapcat :retired) plans)]
+    (let [table-ids      (mapv (comp :id second) pairs)
+          existing       (group-by :table_id (pages/in-batches sync.db/fields-of-tables table-ids))
+          all-fields     (into [] cat (vals existing))
+          settings       (m/index-by :table_id (pages/in-batches sync.db/table-user-settings-of-tables table-ids))
+          field-settings (m/index-by :field_id (pages/in-batches sync.db/field-user-settings-of-fields
+                                                                 (mapv :id all-fields)))
+          plans          (for [[entry {table-id :id :as current}] pairs]
+                           (table-plan entry current (existing table-id []) (settings table-id) field-settings))
+          followed       (remove :published? plans)
+          table-rows     (into [] (keep :table-update) plans)
+          updates        (into [] (mapcat :updates) plans)
+          retired        (into [] (mapcat :retired) plans)
+          matched-ids    (into {} (mapcat :ids) plans)]
       (when (seq table-rows)
-        (table/update-tables! (vec table-rows)))
+        (table/update-tables! table-rows))
       (when (seq (concat updates retired))
-        (field/update-fields! (into updates retired) {:fields (into [] cat (vals existing))}))
-      (let [inserted (insert-field-levels! (into {} (mapcat :ids) plans) (into [] (mapcat :inserts) plans))]
-        {:fields_inserted (- (count inserted) (count (into {} (mapcat :ids) plans)))
+        (field/update-fields! (into updates retired) {:fields all-fields}))
+      (let [field-ids (insert-field-levels! matched-ids (into [] (mapcat :inserts) plans))]
+        (write-settings! (map :table-item followed)
+                         (concat (mapcat :field-items followed)
+                                 (new-field-items (mapcat :inserts followed) field-ids)))
+        {:fields_inserted (- (count field-ids) (count matched-ids))
          :fields_updated  (count updates)
          :fields_retired  (count retired)}))))
 
