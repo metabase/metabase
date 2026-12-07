@@ -143,12 +143,24 @@ export function setupCardDataset(
 export function setupCardDatasetResponse(
   getDataset: (requestBody: string) => Dataset,
 ) {
+  replaceCardDatasetEndpoint((call) => getDataset(String(call.options.body)));
+}
+
+/**
+ * Replaces the route of `setupCardDataset` with `response`. A function gets
+ * each request, so it can answer from the request body or return a promise
+ * that the test resolves later.
+ */
+export function replaceCardDatasetEndpoint(
+  response: MockResponse<Dataset | Response>,
+) {
   fetchMock.removeRoute("dataset-post");
-  fetchMock.post(
-    "path:/api/dataset",
-    (call) => getDataset(String(call.options.body)),
-    { name: "dataset-post" },
-  );
+  fetchMock.post("path:/api/dataset", response, { name: "dataset-post" });
+}
+
+/** Answers `POST /api/dataset/:format`, the ad-hoc results download. */
+export function setupAdhocQueryDownloadEndpoint(format: string) {
+  fetchMock.post(`path:/api/dataset/${format}`, {});
 }
 
 export function setupNativeDatasetEndpoint(

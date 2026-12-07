@@ -5,14 +5,22 @@ import { setupJestCanvasMock } from "jest-canvas-mock";
 import _ from "underscore";
 
 import {
+  parseRequestBody,
+  replaceCardDatasetEndpoint,
+  setupAdhocQueryDownloadEndpoint,
+  setupAdhocQueryEndpoint,
+  setupCardQueryDownloadEndpoint,
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
+  setupCardStoreEndpoints,
   setupCardsEndpoints,
   setupCollectionItemsEndpoint,
   setupFieldValuesEndpoint,
+  setupGetDashboardEndpoint,
   setupLastDownloadFormatEndpoints,
   setupMostRecentlyViewedDashboard,
   setupSettingsEndpoints,
+  setupUpdateSettingEndpoint,
 } from "__support__/server-mocks";
 import { setupListNotificationEndpoints } from "__support__/server-mocks/notification";
 import {
@@ -93,7 +101,7 @@ registerVisualizations();
 const MISSING_FIELD_ID = 9999;
 
 function getSourceTableId(call: CallLog): unknown {
-  const body: unknown = JSON.parse(String(call.options.body));
+  const body: unknown = parseRequestBody(call);
   const stages = isObject(body) ? body.stages : undefined;
   const firstStage = Array.isArray(stages) ? stages[0] : undefined;
   return isObject(firstStage) ? firstStage["source-table"] : undefined;
@@ -401,7 +409,7 @@ describe("QueryBuilder", () => {
       ];
 
       beforeEach(() => {
-        fetchMock.put("path:/api/setting/non-table-chart-generated", 200);
+        setupUpdateSettingEndpoint({ status: 200 });
         setupSettingsEndpoints([]);
       });
 
@@ -440,10 +448,7 @@ describe("QueryBuilder", () => {
       await waitFor(() => expect(document.title).toBe("Question · Metabase"));
 
       const response = defer<Response>();
-      fetchMock.removeRoute("dataset-post");
-      fetchMock.post("path:/api/dataset", () => response.promise, {
-        name: "dataset-post",
-      });
+      replaceCardDatasetEndpoint(() => response.promise);
 
       const [runButton] = screen.getAllByTestId("run-button");
       await userEvent.click(runButton);
@@ -537,18 +542,21 @@ describe("QueryBuilder", () => {
 
     it("renders the permission error when the backend refuses an ad-hoc question with a 403", async () => {
       // Registered before `setup`, so it matches before the default dataset route.
-      fetchMock.post("path:/api/dataset", (call: CallLog) =>
+      setupAdhocQueryEndpoint((call: CallLog) =>
         getSourceTableId(call) === ORDERS_ID
-          ? {
-              status: 403,
-              body: {
+          ? new Response(
+              JSON.stringify({
                 data: { rows: [], cols: [] },
                 row_count: 0,
                 status: "failed",
                 error: "You do not have permissions to run this query.",
                 error_type: "missing-required-permissions",
+              }),
+              {
+                status: 403,
+                headers: { "Content-Type": "application/json" },
               },
-            }
+            )
           : createMockDataset(),
       );
       await setup({ card: TEST_UNSAVED_STRUCTURED_CARD });
@@ -681,7 +689,7 @@ describe("QueryBuilder", () => {
       const createCall = checkNotNull(
         fetchMock.callHistory.lastCall("card-create"),
       );
-      const createBody: unknown = JSON.parse(String(createCall.options.body));
+      const createBody: unknown = parseRequestBody(createCall);
       expect(createBody).toMatchObject({
         name: "Custom",
         collection_id: firstCollection.id,
@@ -742,7 +750,7 @@ describe("QueryBuilder", () => {
         collection: TEST_COLLECTION,
         collectionItems: [],
       });
-      fetchMock.get(`path:/api/dashboard/${dashboard.id}`, dashboard);
+      setupGetDashboardEndpoint(dashboard.id, dashboard);
       setupMostRecentlyViewedDashboard();
       const savedCard = createMockCard({
         id: 1,
@@ -782,7 +790,7 @@ describe("QueryBuilder", () => {
       const createCall = checkNotNull(
         fetchMock.callHistory.lastCall("card-create"),
       );
-      expect(JSON.parse(String(createCall.options.body))).toMatchObject({
+      expect(parseRequestBody(createCall)).toMatchObject({
         name: "Orders",
         collection_id: null,
       });
@@ -949,7 +957,7 @@ describe("QueryBuilder", () => {
     // So that case is tested in Cypress by "issue 10803" in `downloads.cy.spec.ts` instead.
 
     it("should allow downloading results for a native query", async () => {
-      fetchMock.post(`path:/api/card/${TEST_NATIVE_CARD.id}/query/csv`, {});
+      setupCardQueryDownloadEndpoint(TEST_NATIVE_CARD, "csv");
       await setup({
         card: TEST_NATIVE_CARD,
         dataset: TEST_NATIVE_CARD_DATASET,
@@ -982,7 +990,7 @@ describe("QueryBuilder", () => {
     it.each(["csv", "xlsx"])(
       "should allow downloading %s results for a native query using the current result even the query has changed but not rerun (metabase#28834)",
       async (format) => {
-        fetchMock.post(`path:/api/dataset/${format}`, {});
+        setupAdhocQueryDownloadEndpoint(format);
         await setup({
           card: TEST_NATIVE_CARD,
           dataset: TEST_NATIVE_CARD_DATASET,
@@ -1101,12 +1109,11 @@ describe("QueryBuilder", () => {
         card: CUSTOM_DATE_CARD,
         dataset: CUSTOM_DATE_DATASET,
       });
-      fetchMock.modifyRoute("dataset-post", {
-        response: (call: CallLog) =>
-          isCustomDateRangeQuery(call)
-            ? FILTERED_CUSTOM_DATE_DATASET
-            : CUSTOM_DATE_DATASET,
-      });
+      replaceCardDatasetEndpoint((call: CallLog) =>
+        isCustomDateRangeQuery(call)
+          ? FILTERED_CUSTOM_DATE_DATASET
+          : CUSTOM_DATE_DATASET,
+      );
 
       const headerCell = await screen.findByRole("columnheader", {
         name: "CustomDate",
@@ -1155,7 +1162,7 @@ describe("QueryBuilder", () => {
       const runCall = checkNotNull(
         fetchMock.callHistory.lastCall("path:/api/dataset", { method: "POST" }),
       );
-      const runBody: unknown = JSON.parse(String(runCall.options.body));
+      const runBody: unknown = parseRequestBody(runCall);
       expect(runBody).toMatchObject({
         stages: [
           {
@@ -1335,9 +1342,7 @@ describe("QueryBuilder", () => {
       ).toBeInTheDocument();
 
       const response = defer<Dataset>();
-      fetchMock.modifyRoute("dataset-post", {
-        response: () => response.promise,
-      });
+      replaceCardDatasetEndpoint(() => response.promise);
       const requestCountBeforeBack = fetchMock.callHistory.calls(
         "path:/api/dataset",
         { method: "POST" },
@@ -1362,9 +1367,7 @@ describe("QueryBuilder", () => {
         method: "POST",
       });
       expect(runCalls.length).toBe(requestCountBeforeBack + 1);
-      const runBody: unknown = JSON.parse(
-        String(runCalls[runCalls.length - 1].options.body),
-      );
+      const runBody: unknown = parseRequestBody(runCalls[runCalls.length - 1]);
       expect(runBody).toMatchObject({
         stages: [
           {
@@ -1459,7 +1462,7 @@ describe("QueryBuilder", () => {
     });
 
     function isSortedByCountQuery(call: CallLog) {
-      const body: unknown = JSON.parse(String(call.options.body));
+      const body: unknown = parseRequestBody(call);
       return JSON.stringify(body).includes('"order-by":[["asc"');
     }
 
@@ -1467,10 +1470,9 @@ describe("QueryBuilder", () => {
 
     it("keeps the line chart after sorting by a column in the data view", async () => {
       await setup({ card: LINE_CARD, dataset: DATASET });
-      fetchMock.modifyRoute("dataset-post", {
-        response: (call: CallLog) =>
-          isSortedByCountQuery(call) ? SORTED_DATASET : DATASET,
-      });
+      replaceCardDatasetEndpoint((call: CallLog) =>
+        isSortedByCountQuery(call) ? SORTED_DATASET : DATASET,
+      );
       expect(await screen.findByTestId("chart-container")).toBeInTheDocument();
 
       await userEvent.click(screen.getByLabelText("Switch to data"));
@@ -1492,7 +1494,7 @@ describe("QueryBuilder", () => {
       const runCall = checkNotNull(
         fetchMock.callHistory.lastCall("path:/api/dataset", { method: "POST" }),
       );
-      const runBody: unknown = JSON.parse(String(runCall.options.body));
+      const runBody: unknown = parseRequestBody(runCall);
       expect(runBody).toMatchObject({
         stages: [
           {
@@ -1593,7 +1595,7 @@ describe("QueryBuilder", () => {
           }),
         ),
       );
-      const runBody: unknown = JSON.parse(String(runCall.options.body));
+      const runBody: unknown = parseRequestBody(runCall);
       expect(runBody).toMatchObject({
         stages: [
           { "source-table": ORDERS_ID },
@@ -1665,9 +1667,7 @@ describe("QueryBuilder", () => {
       expect(await screen.findByText("No results")).toBeInTheDocument();
 
       const response = defer<Dataset>();
-      fetchMock.modifyRoute("dataset-post", {
-        response: () => response.promise,
-      });
+      replaceCardDatasetEndpoint(() => response.promise);
 
       const pill = screen.getByTestId("filter-pill");
       expect(pill).toHaveTextContent("Total is greater than 1000");
@@ -1739,12 +1739,7 @@ describe("QueryBuilder", () => {
     });
 
     it("should save the chart settings when the question is saved from the raw table view (metabase#41612)", async () => {
-      fetchMock.post("path:/api/card", (call: CallLog) =>
-        createMockCard({
-          ...JSON.parse(String(call.options.body)),
-          id: 41612,
-        }),
-      );
+      setupCardStoreEndpoints({ createdCardId: 41612 });
       setupCardQueryMetadataEndpoint(
         createMockCard({ id: 41612 }),
         createMockCardQueryMetadata({ databases: [createSampleDatabase()] }),
@@ -1776,7 +1771,7 @@ describe("QueryBuilder", () => {
           fetchMock.callHistory.lastCall("path:/api/card", { method: "POST" }),
         ),
       );
-      const createdCard: unknown = JSON.parse(String(createCall.options.body));
+      const createdCard = parseRequestBody(createCall);
       expect(createdCard).toMatchObject({
         display: "line",
         visualization_settings: {
@@ -1881,7 +1876,7 @@ describe("QueryBuilder", () => {
     });
 
     const isFilteredByTax = (call: CallLog) => {
-      const body = getRequestBody(call);
+      const body = parseRequestBody(call);
       const aggregations = getIn(body, ["stages", 0, "aggregation"]);
       const aggregatedFieldIds = Array.isArray(aggregations)
         ? aggregations.map((aggregation) => getIn(aggregation, [2, 2]))
@@ -1901,10 +1896,9 @@ describe("QueryBuilder", () => {
         dataset: EMPTY_DATASET,
         initialRoute: `/question/notebook#${serializeCardForUrl(AGGREGATED_CARD)}`,
       });
-      fetchMock.modifyRoute("dataset-post", {
-        response: (call: CallLog) =>
-          isFilteredByTax(call) ? FILTERED_BY_TAX_DATASET : EMPTY_DATASET,
-      });
+      replaceCardDatasetEndpoint((call: CallLog) =>
+        isFilteredByTax(call) ? FILTERED_BY_TAX_DATASET : EMPTY_DATASET,
+      );
 
       const filterStep = await screen.findByTestId("step-filter-1-0");
       expect(
@@ -2059,7 +2053,7 @@ describe("QueryBuilder", () => {
     // Matches `concat("abc_", [Count])` named "Custom String" and
     // `[Count] * 2` named "Custom Number", both on the count of stage 0
     const hasCustomColumnStage = (call: CallLog) => {
-      const expressions = getIn(getRequestBody(call), [
+      const expressions = getIn(parseRequestBody(call), [
         "stages",
         1,
         "expressions",
@@ -2111,10 +2105,9 @@ describe("QueryBuilder", () => {
         dataset: BAR_DATASET,
         database: createSampleDatabase({ auto_run_queries: true }),
       });
-      fetchMock.modifyRoute("dataset-post", {
-        response: (call: CallLog) =>
-          hasCustomColumnStage(call) ? STAGED_DATASET : BAR_DATASET,
-      });
+      replaceCardDatasetEndpoint((call: CallLog) =>
+        hasCustomColumnStage(call) ? STAGED_DATASET : BAR_DATASET,
+      );
 
       await userEvent.click(screen.getByTestId("notebook-button"));
       const actionButtons = await screen.findAllByTestId("action-buttons");
@@ -2299,7 +2292,7 @@ describe("QueryBuilder", () => {
     });
 
     const isCountByMonthQuery = (call: CallLog) => {
-      const body = getRequestBody(call);
+      const body = parseRequestBody(call);
       const stages = getIn(body, ["stages"]);
       return (
         Array.isArray(stages) &&
@@ -2325,10 +2318,9 @@ describe("QueryBuilder", () => {
         dataset: WATERFALL_DATASET,
         database: createSampleDatabase({ auto_run_queries: true }),
       });
-      fetchMock.modifyRoute("dataset-post", {
-        response: (call: CallLog) =>
-          isCountByMonthQuery(call) ? COUNT_DATASET : WATERFALL_DATASET,
-      });
+      replaceCardDatasetEndpoint((call: CallLog) =>
+        isCountByMonthQuery(call) ? COUNT_DATASET : WATERFALL_DATASET,
+      );
 
       await userEvent.click(screen.getByTestId("notebook-button"));
       await removeStep("step-summarize-1-0");
@@ -2373,10 +2365,6 @@ describe("QueryBuilder", () => {
     });
   });
 });
-
-function getRequestBody(call: CallLog): unknown {
-  return JSON.parse(String(call.options.body));
-}
 
 /** Reads a nested value of a request body, or undefined when it is missing */
 function getIn(value: unknown, path: (string | number)[]): unknown {
