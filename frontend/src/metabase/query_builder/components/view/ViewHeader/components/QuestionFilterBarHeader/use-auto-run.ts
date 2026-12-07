@@ -8,7 +8,7 @@ import type Question from "metabase-lib/v1/Question";
 import { getFirstQueryResult } from "../../../../../store/selectors";
 
 const FAST_RUN_MAX_MS = 2000;
-const AUTO_RUN_DELAY_MS = 500;
+const AUTO_RUN_DELAY_MS = 300;
 
 type UseAutoRunOpts = {
   question: Question;

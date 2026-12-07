@@ -93,15 +93,15 @@ describe("useAutoRun", () => {
     expect(updateQuestion).not.toHaveBeenCalled();
   });
 
-  it("should apply and run the latest change once 500ms after quick changes in a row", () => {
+  it("should apply and run the latest change once 300ms after quick changes in a row", () => {
     const { result, question, updateQuestion } = setup();
 
     act(() => result.current.handleChange(QUERY_1));
-    act(() => jest.advanceTimersByTime(300));
+    act(() => jest.advanceTimersByTime(200));
     act(() => result.current.handleChange(QUERY_2));
-    act(() => jest.advanceTimersByTime(300));
+    act(() => jest.advanceTimersByTime(200));
     act(() => result.current.handleChange(QUERY_3));
-    act(() => jest.advanceTimersByTime(499));
+    act(() => jest.advanceTimersByTime(299));
     expect(updateQuestion).not.toHaveBeenCalled();
 
     act(() => jest.advanceTimersByTime(1));
@@ -147,7 +147,7 @@ describe("useAutoRun", () => {
       store.dispatch(createQueryCompletedAction(2000));
     });
     act(() => result.current.handleChange(QUERY_2));
-    act(() => jest.advanceTimersByTime(500));
+    act(() => jest.advanceTimersByTime(300));
 
     expect(updateQuestion).toHaveBeenCalledTimes(1);
     expect(updateQuestion).toHaveBeenCalledWith(expect.any(Question), {
@@ -161,7 +161,7 @@ describe("useAutoRun", () => {
     const { result, store, updateQuestion } = setup();
 
     act(() => result.current.handleChange(QUERY_1));
-    act(() => jest.advanceTimersByTime(500));
+    act(() => jest.advanceTimersByTime(300));
     expect(updateQuestion).toHaveBeenLastCalledWith(expect.any(Question), {
       run: true,
     });
@@ -180,7 +180,7 @@ describe("useAutoRun", () => {
     });
     act(() => result.current.handleChange(QUERY_3));
     expect(updateQuestion).toHaveBeenCalledTimes(2);
-    act(() => jest.advanceTimersByTime(500));
+    act(() => jest.advanceTimersByTime(300));
     expect(updateQuestion).toHaveBeenCalledTimes(3);
     expect(updateQuestion).toHaveBeenLastCalledWith(expect.any(Question), {
       run: true,
