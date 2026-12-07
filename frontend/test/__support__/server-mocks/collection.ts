@@ -13,6 +13,7 @@ import type {
 import {
   createMockCard,
   createMockCollection,
+  createMockCollectionItem,
   createMockDashboard,
 } from "metabase-types/api/mocks";
 
@@ -273,6 +274,56 @@ export function setupCollectionItemsByIdEndpoints(
   );
 }
 
+function flattenCollectionTree(collections: Collection[]): Collection[] {
+  return collections.flatMap((collection) => [
+    collection,
+    ...flattenCollectionTree(collection.children ?? []),
+  ]);
+}
+
+function getParentCollectionId({ location }: Collection): CollectionId {
+  const parentId = (location ?? "/").split("/").filter(Boolean).at(-1);
+  return parentId != null ? Number(parentId) : "root";
+}
+
+function createChildCollectionItem(
+  collection: Collection,
+  hasChildCollections: boolean,
+): CollectionItem {
+  return createMockCollectionItem({
+    id: Number(collection.id),
+    name: collection.name,
+    model: "collection",
+    type: collection.type,
+    location: collection.location,
+    archived: collection.archived,
+    authority_level: collection.authority_level,
+    personal_owner_id: collection.personal_owner_id,
+    is_remote_synced: collection.is_remote_synced,
+    is_library_root: collection.is_library_root,
+    is_sample: collection.is_sample,
+    can_write: collection.can_write,
+    here: hasChildCollections ? ["collection"] : [],
+  });
+}
+
+export function setupCollectionTreeItemsEndpoints(collections: Collection[]) {
+  const allCollections = flattenCollectionTree(collections);
+  const getChildCollections = (parentId: CollectionId) =>
+    allCollections.filter(
+      (collection) => getParentCollectionId(collection) === parentId,
+    );
+
+  setupCollectionItemsByIdEndpoints((parentId) =>
+    getChildCollections(parentId).map((collection) =>
+      createChildCollectionItem(
+        collection,
+        getChildCollections(collection.id).length > 0,
+      ),
+    ),
+  );
+}
+
 export function setupTenantCollectionItemsEndpoint({
   collection,
   collectionItems = [],
@@ -361,6 +412,7 @@ export function setupNamespacedRootCollectionEndpoints({
   rootCollection,
   rootCollectionItems,
   namespaceRootItems = {},
+  forbiddenNamespaces = [],
   delay,
 }: {
   rootCollection: Collection;
@@ -368,6 +420,7 @@ export function setupNamespacedRootCollectionEndpoints({
   namespaceRootItems?: Partial<
     Record<NonNullable<CollectionNamespace>, CollectionItem[]>
   >;
+  forbiddenNamespaces?: NonNullable<CollectionNamespace>[];
   delay?: number;
 }) {
   const getNamespace = (url: string) =>
@@ -378,7 +431,15 @@ export function setupNamespacedRootCollectionEndpoints({
 
   fetchMock.get(
     "path:/api/collection/root",
-    (call) => ({ ...rootCollection, namespace: getNamespace(call.url) }),
+    (call) => {
+      const namespace = getNamespace(call.url);
+      const isForbidden = forbiddenNamespaces.some(
+        (forbiddenNamespace) => forbiddenNamespace === namespace,
+      );
+      return isForbidden
+        ? { status: 403, body: PERMISSION_ERROR }
+        : { ...rootCollection, namespace };
+    },
     { name: "namespaced-collection-root", delay },
   );
   fetchMock.get(
@@ -443,18 +504,25 @@ export function setupCollectionsWithError({
 export function setupUnauthorizedCollectionsEndpoints(
   collections: Collection[],
 ) {
-  collections.forEach(setupUnauthorizedCollectionEndpoints);
+  collections.forEach((collection) =>
+    setupUnauthorizedCollectionEndpoints(collection),
+  );
 }
 
-export function setupUnauthorizedCollectionEndpoints(collection: Collection) {
+export function setupUnauthorizedCollectionEndpoints(
+  collection: Collection,
+  { canListItems = false }: { canListItems?: boolean } = {},
+) {
   fetchMock.get(`path:/api/collection/${collection.id}`, {
     status: 403,
     body: PERMISSION_ERROR,
   });
-  fetchMock.get(`path:/api/collection/${collection.id}/items`, {
-    status: 403,
-    body: PERMISSION_ERROR,
-  });
+  if (!canListItems) {
+    fetchMock.get(`path:/api/collection/${collection.id}/items`, {
+      status: 403,
+      body: PERMISSION_ERROR,
+    });
+  }
 }
 
 export function setupCollectionByIdEndpoint({
