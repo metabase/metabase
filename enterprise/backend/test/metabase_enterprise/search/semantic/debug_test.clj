@@ -8,6 +8,7 @@
    [metabase-enterprise.search.semantic.index :as semantic.index]
    [metabase-enterprise.search.semantic.settings :as semantic.settings]
    [metabase-enterprise.search.semantic.test-util :as semantic.tu]
+   [metabase.permissions.core :as perms]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -64,6 +65,40 @@
                       (request 200 :q "Training")))))
           (is (some? (request 400 :vector_selection "other")))
           (is (some? (request 400 :vector_k 0))))))))
+
+(defn- debug-card [id q & params]
+  (apply mt/user-http-request :crowberto :get 200 "search/debug"
+         :expected_result_type "card" :expected_result_id id :search_engine "semantic" :context "metabot" :q q params))
+
+(deftest ^:synchronized semantic-debug-keyword-and-collection-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-temporary-setting-values [additional-search-engines ["semantic"]]
+      (semantic.tu/with-test-db! {:mode :mock-indexed}
+        (let [{id :id, home :collection_id} (t2/select-one [:model/Card :id :collection_id] :name "Dog Training Guide")
+              other                 (t2/select-one-pk :model/Collection :name "Cryptozoology")]
+          (testing "a keyword hit survives a distant embedding"
+            (is (=? {:type "matched", :details {:distance #(> % 0.7)}}
+                    (debug-card id "training"))))
+          (testing "the collection filter includes a hit in its own collection"
+            (is (=? {:type "matched"} (debug-card id "puppy" :collection home))))
+          (testing "the collection filter excludes an otherwise matching hit"
+            (is (=? {:type "filtered", :details {:excluded-by "collection"}}
+                    (debug-card id "puppy" :collection other)))))))))
+
+(deftest ^:synchronized semantic-debug-archived-read-only-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-temporary-setting-values [additional-search-engines ["semantic"]]
+      (semantic.tu/with-test-db! {:mode :mock-indexed}
+        (let [coll (t2/select-one :model/Collection :name "Archived Animals")
+              id   (t2/select-one-pk :model/Card :name "Cat Behavior Study")]
+          (mt/with-non-admin-groups-no-collection-perms coll
+            (mt/with-temp [:model/PermissionsGroup           group {}
+                           :model/PermissionsGroupMembership _     {:user_id  (mt/user->id :rasta)
+                                                                    :group_id (:id group)}]
+              (perms/grant-collection-read-permissions! group (:id coll))
+              (is (=? {:type "not-permitted", :details {:excluded-by "permissions"}}
+                      (debug-card id "feline" :archived true :models ["dashboard"]
+                                  :for_user_id (mt/user->id :rasta)))))))))))
 
 (deftest ^:synchronized semantic-not-permitted-test
   (testing "permissions are checked before structural filters, so an unreadable row reports :permissions even when
