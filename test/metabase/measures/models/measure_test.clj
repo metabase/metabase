@@ -414,3 +414,11 @@
                          (import-measure! (update-in entity [:definition :stages 0] dissoc :aggregation)
                                           "Imported measure without aggregation")))
             (is (not (t2/exists? :model/Measure :name "Imported measure without aggregation")))))))))
+
+(deftest hydrate-table-test
+  (testing "hydrating :table gives each Measure its whole Table, as callers such as the dependency graph read any of its columns"
+    (mt/with-temp [:model/Measure measure {}]
+      (let [table (t2/select-one :model/Table :id (:table_id measure))]
+        (is (some? (:display_name table)))
+        (is (= (into {} table)
+               (into {} (:table (t2/hydrate measure :table)))))))))
