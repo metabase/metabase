@@ -110,6 +110,18 @@
           (is (not (contains? ids regular-id)))
           (is (not (contains? ids "root"))))))))
 
+(deftest list-collections-authority-level-ancestors-test
+  (testing "GET /api/collection?authority-level=official returns the ancestors of each collection"
+    (mt/with-temp [:model/Collection parent {:name "Regular parent"}
+                   :model/Collection child  {:name            "Official child"
+                                             :authority_level "official"
+                                             :location        (collection/children-location parent)}]
+      (is (=? [{:id                  (:id child)
+                :effective_ancestors [{:id "root"}
+                                      {:id (:id parent) :name "Regular parent"}]}]
+              (filter #(= (:id child) (:id %))
+                      (mt/user-http-request :crowberto :get 200 "collection" :authority-level "official")))))))
+
 (deftest list-collections-only-personal-collections-should-be-visible-test
   (testing "GET /api/collection"
     (testing "We should only see our own Personal Collections!"

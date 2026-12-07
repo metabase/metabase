@@ -10,19 +10,16 @@ import {
 } from "metabase/settings-components";
 import { Text } from "metabase/ui";
 
+import { OfficialCollectionsTable } from "./OfficialCollectionsTable";
+
 export function OfficialCollectionsWarning() {
-  const { hasOfficialCollections } = useListCollectionsQuery(
+  const { data: collections = [] } = useListCollectionsQuery(
     PLUGIN_OFFICIAL_COLLECTIONS.isEnabled
       ? { "authority-level": OFFICIAL_COLLECTION.type }
       : skipToken,
-    {
-      selectFromResult: ({ data = [] }) => ({
-        hasOfficialCollections: data.length > 0,
-      }),
-    },
   );
 
-  if (!hasOfficialCollections) {
+  if (collections.length === 0) {
     return null;
   }
 
@@ -35,6 +32,7 @@ export function OfficialCollectionsWarning() {
       <Text>
         {t`With git integration on, synced collections are the official ones, and Official collections and content verification are hidden, including the Official and verified badges and the Verify actions. To keep content official, move it into a synced collection.`}
       </Text>
+      <OfficialCollectionsTable collections={collections} />
     </SettingsSection>
   );
 }
