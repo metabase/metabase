@@ -9,6 +9,7 @@ import {
   setupGetActionTestEndpoint,
   setupListActionTestsEndpoint,
   setupRunActionTestEndpoint,
+  setupRunActionTestEndpointError,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -93,6 +94,7 @@ function setup({
     </>,
     {
       withRouter: true,
+      withUndos: true,
       initialRoute: Urls.dataStudioActionTestList(ACTION_ID),
       storeInitialState,
     },
@@ -201,6 +203,31 @@ describe("ActionTestListPage", () => {
         }),
       ).toHaveLength(2);
     });
+  });
+
+  it("shows why the API refused a run from the row menu", async () => {
+    setup({
+      tests: [
+        createMockActionTest({ id: 1, action_id: ACTION_ID, name: "Refunds" }),
+      ],
+    });
+    setupRunActionTestEndpointError(1, 422, {
+      message: "The action's database has actions turned off.",
+      "error-code": "action-test.actions-disabled",
+    });
+
+    const row = await findRow("Refunds");
+    await userEvent.click(within(row).getByLabelText("Test options"));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Run test/ }),
+    );
+
+    expect(
+      await screen.findByText("The action's database has actions turned off."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Failed to run the test"),
+    ).not.toBeInTheDocument();
   });
 
   it("opens a test when its row is clicked", async () => {

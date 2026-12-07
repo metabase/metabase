@@ -325,8 +325,10 @@ describe("ActionTestOverviewPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("says that the run failed when the API gives no reason", async () => {
-    setup({ runError: { status: 500, body: {} } });
+  it("says only that the run failed when the server breaks", async () => {
+    setup({
+      runError: { status: 500, body: { message: "NullPointerException" } },
+    });
 
     await userEvent.click(
       await screen.findByRole("button", { name: /Run now/ }),
@@ -335,6 +337,7 @@ describe("ActionTestOverviewPage", () => {
     expect(
       await screen.findByText("Failed to run the test"),
     ).toBeInTheDocument();
+    expect(screen.queryByText("NullPointerException")).not.toBeInTheDocument();
   });
 
   it("says when the test sets no parameter values", async () => {
