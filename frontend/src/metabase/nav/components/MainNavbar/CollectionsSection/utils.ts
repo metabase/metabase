@@ -2,10 +2,10 @@ import { t } from "ttag";
 
 import {
   isExamplesCollection,
-  isLibraryCollection,
   isRootPersonalCollection,
 } from "metabase/common/collections/utils";
 import type { NavbarCollection } from "metabase/nav/types";
+import { PLUGIN_LIBRARY } from "metabase/plugins";
 import type { CollectionId } from "metabase-types/api";
 
 type GetNavbarCollectionsOpts = {
@@ -25,7 +25,8 @@ export function getNavbarCollections({
 }: GetNavbarCollectionsOpts): NavbarCollection[] {
   const regularCollections = rootCollections.filter(
     (collection) =>
-      !isExamplesCollection(collection) && !isLibraryCollection(collection),
+      !isExamplesCollection(collection) &&
+      !PLUGIN_LIBRARY.isLibraryCollectionType(collection.type),
   );
   const collections = [
     ...(rootCollection ? [rootCollection] : []),

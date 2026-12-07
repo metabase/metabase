@@ -1,5 +1,5 @@
-import { isLibraryCollection } from "metabase/common/collections/utils";
 import type { NavbarCollection } from "metabase/nav/types";
+import { PLUGIN_LIBRARY } from "metabase/plugins";
 import type { CollectionId, CollectionItemModel } from "metabase-types/api";
 
 function hasContentModel(models: CollectionItemModel[] = []): boolean {
@@ -8,14 +8,14 @@ function hasContentModel(models: CollectionItemModel[] = []): boolean {
 
 export function isVisibleCollection(collection: NavbarCollection): boolean {
   return (
-    !isLibraryCollection(collection) ||
+    !PLUGIN_LIBRARY.isLibraryCollectionType(collection.type) ||
     hasContentModel(collection.here) ||
     hasContentModel(collection.below)
   );
 }
 
 export function hasChildCollections(collection: NavbarCollection): boolean {
-  return isLibraryCollection(collection)
+  return PLUGIN_LIBRARY.isLibraryCollectionType(collection.type)
     ? hasContentModel(collection.below)
     : (collection.here?.includes("collection") ?? false);
 }

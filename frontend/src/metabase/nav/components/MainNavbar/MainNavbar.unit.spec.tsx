@@ -108,7 +108,11 @@ describe("MainNavbar", () => {
         await within(collectionTree).findByText(REGULAR_COLLECTION.name),
       ).toBeInTheDocument();
       expect(
-        within(collectionTree).getByText(LIBRARY_COLLECTION.name),
+        within(
+          within(collectionTree).getByRole("treeitem", {
+            name: LIBRARY_COLLECTION.name,
+          }),
+        ).getByLabelText("folder icon"),
       ).toBeInTheDocument();
       await fetchMock.callHistory.flush(true);
       expect(
