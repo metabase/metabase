@@ -87,11 +87,12 @@ list.
 
 A test can also leave React inside a commit. React stays loaded, so every later
 render in the worker would fail with `Should not already be working`. The
-runner checks for this after a file loads, after each test, after the
-`beforeAll` and `afterAll` hooks of each block that has them, and at the end of
-each file. It then fails the test, hooks or file that left React stuck, also if
-it passed, skips the remaining tests of the file, and starts a new worker for
-the next file. jest's own runner fails the next test of the file that renders
+runner checks for this before and after a file loads, after each test, after
+the `beforeAll` and `afterAll` hooks of each block that has them, and at the
+end of each file. It then fails the test, hooks or file that left React stuck,
+also if it passed, skips the remaining tests of the file, and starts a new
+worker for the next file. When React is stuck before a file loads, the error
+names the file that ran before it in the worker. jest's own runner fails the next test of the file that renders
 instead.
 
 Another case is handled: a package that a spec file's `jest.mock` reaches. When a

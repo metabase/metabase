@@ -159,6 +159,30 @@ describe("the node:test runner", () => {
   );
 
   it(
+    "names the earlier file when React is stuck before a file loads",
+    () => {
+      const { results, messages, pids } = runInGivenOrder([
+        "react-stuck-between-files.fixture.js",
+        "after-react-stuck.fixture.js",
+        "canvas-keeper.fixture.js",
+      ]);
+
+      expect(results["react-stuck-between-files.fixture.js"].status).toBe(
+        "passed",
+      );
+      expect(results["after-react-stuck.fixture.js"]).toEqual({
+        status: "failed",
+        tests: { "renders in a new worker": "pending" },
+      });
+      expect(messages["after-react-stuck.fixture.js"]).toContain(
+        "An earlier file in this worker, frontend/test/harness-compat/dom-fixtures/react-stuck-between-files.fixture.js, left React inside a commit",
+      );
+      expect(pids[2]).not.toBe(pids[1]);
+    },
+    RUN_TIMEOUT_MS,
+  );
+
+  it(
     "runs the next file in a new worker after a file fails to load, and lists the earlier files in CI",
     () => {
       const { results, pids, stderr } = runInGivenOrder(

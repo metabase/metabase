@@ -177,6 +177,8 @@ function recordPendingErrorOnFile(): void {
   }
 }
 
+let previousFile: string | null = null;
+
 export function runFile(t: TestContext, file: string): Promise<void> {
   return runInFileScope(file, () => runFileInScope(t, file));
 }
@@ -197,6 +199,14 @@ async function runFileInScope(t: TestContext, file: string): Promise<void> {
   runSetupFiles();
   trackAsyncWrapper();
 
+  // The scheduler of an earlier file runs on real timers, so a root that its
+  // cleanup did not unmount can still render after the last check of that file.
+  checkReactForFile(
+    previousFile
+      ? `An earlier file in this worker, ${path.relative(root, previousFile)},`
+      : "Code that ran before this file",
+    `The tests of this file are skipped. ${NEXT_FILE_IN_NEW_WORKER}`,
+  );
   const fileSuite = createSuite(file, "run");
   try {
     collect(fileSuite, () => require(file));
@@ -226,6 +236,7 @@ async function runFileInScope(t: TestContext, file: string): Promise<void> {
     recordPendingErrorOnFile();
     // The reset gives the file's code more turns to render.
     checkReactForFile("The file", NEXT_FILE_IN_NEW_WORKER);
+    previousFile = file;
   }
 }
 
