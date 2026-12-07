@@ -67,8 +67,7 @@ const NEW_METRIC_STORAGE_KEY = "metabase.prototypes.new-metric-variant";
 function readNewMetricVariant(): NewMetricVariant {
   const stored = window.localStorage.getItem(NEW_METRIC_STORAGE_KEY);
   return (
-    NEW_METRIC_VARIANTS.find(({ value }) => value === stored)?.value ??
-    "filters-in-pill"
+    NEW_METRIC_VARIANTS.find(({ value }) => value === stored)?.value ?? "v5"
   );
 }
 

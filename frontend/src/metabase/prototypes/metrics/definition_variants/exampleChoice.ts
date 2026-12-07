@@ -1,3 +1,4 @@
+import { skipToken, useGetCardQuery } from "metabase/api";
 import type {
   DefinitionVariant,
   DimensionVariant,
@@ -38,10 +39,17 @@ export function useChosenExample(
   variant: PrototypeVariant,
   cardId: string,
 ): [string | undefined, (exampleId: string | undefined) => void] {
+  const { data: card } = useGetCardQuery(
+    cardId ? { id: Number(cardId) } : skipToken,
+  );
+  // A metric named after an example, like the seeded ones, starts as it.
+  const namesake = EXAMPLES_BY_VARIANT[variant].find(
+    ({ name }) => name === card?.name,
+  );
   const [choice, setChoice] = useSessionState(
     CHOICES,
     `${variant}:${cardId}`,
-    "",
+    namesake?.id ?? "",
   );
   return [choice || undefined, (exampleId) => setChoice(exampleId ?? "")];
 }

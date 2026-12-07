@@ -17,7 +17,7 @@ import { MEASURE_COLUMNS, MEASURE_TABLES } from "./catalog";
 const STAGE = 0;
 
 /** "Sum of Payment" on Invoices, or "Count" when the measure adds up no column. */
-function buildDefinition(
+export function buildDefinition(
   provider: Lib.MetadataProvider,
   table: Table,
   columnName: string | undefined,
@@ -52,7 +52,7 @@ function buildDefinition(
 }
 
 /** Puts a table's fields in the store, for the metadata provider to read. */
-function LoadTable({ id }: { id: TableId }) {
+export function LoadTable({ id }: { id: TableId }) {
   useGetTableQueryMetadataQuery({ id });
   return null;
 }
