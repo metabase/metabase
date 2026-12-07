@@ -24,6 +24,13 @@ on:
   #   - cron: "0 3 * * *"
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: cross-version.yml
+
   # Generate matrix for scheduled/PR runs
   generate-matrix:
     if: github.event_name != 'workflow_dispatch' && github.repository == 'metabase/metabase'
@@ -50,8 +57,8 @@ jobs:
   # Matrix-based tests for scheduled/PR runs
   test-matrix:
     if: github.event_name != 'workflow_dispatch' && github.repository == 'metabase/metabase'
-    needs: generate-matrix
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [generate-matrix, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['cross-version - test-matrix'] }}
     timeout-minutes: 30
     strategy:
       matrix: ${{ fromJson(needs.generate-matrix.outputs.matrix) }}
@@ -190,7 +197,8 @@ jobs:
   # Manual test for workflow_dispatch
   test-manual:
     if: github.event_name == 'workflow_dispatch'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['cross-version - test-manual'] }}
     timeout-minutes: 30
 
     steps:

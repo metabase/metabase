@@ -2,6 +2,12 @@ name: App DB Tests
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-app-db
@@ -18,6 +24,14 @@ env:
   PROFILE_TESTS: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: app-db.yml
+      map: ${{ inputs.runner-map }}
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
@@ -130,8 +144,8 @@ jobs:
             core.setOutput('shards', JSON.stringify(shards));
 
   be-tests-mariadb:
-    needs: app-db-matrix
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [app-db-matrix, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-mariadb'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -190,8 +204,8 @@ jobs:
           test-args: ${{ matrix.job.test-args }}
 
   be-tests-mysql:
-    needs: app-db-matrix
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [app-db-matrix, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-mysql'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -248,8 +262,8 @@ jobs:
     steps: *app-db-test-steps
 
   be-tests-postgres:
-    needs: app-db-matrix
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: [app-db-matrix, runners]
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['app-db - be-tests-postgres'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false

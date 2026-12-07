@@ -3,6 +3,11 @@ name: Frontend
 on:
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       # ID of this run's test-plan.json artifact, or '' to run the full suite.
       test-plan-artifact-id:
         type: string
@@ -20,6 +25,14 @@ env:
   CI_CONDUCTOR_WEBHOOK_SECRET: ${{ secrets.CI_CONDUCTOR_WEBHOOK_SECRET }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: frontend.yml
+      map: ${{ inputs.runner-map }}
+
   # Each job below maps to its own filter, so they read `matched` rather than `run`.
   gate:
     uses: ./.github/workflows/test.gate.yml
@@ -27,12 +40,12 @@ jobs:
       filters: frontend_all e2e_all custom_viz_all ci_scripts
 
   fe-lint:
-    needs: gate
+    needs: [gate, runners]
     # Linting covers the e2e specs too.
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all')
       || contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-lint'] }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -51,9 +64,9 @@ jobs:
         run: bun run lint-css
 
   fe-type-check:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-type-check'] }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -67,9 +80,9 @@ jobs:
         name: Check types
 
   fe-tests-unit:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-tests-unit'] }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -132,9 +145,9 @@ jobs:
           enforce-quarantine: ${{ vars.QUARANTINE_ENGINE == 'ci-conductor' }}
 
   fe-tests-timezones:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'frontend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-tests-timezones'] }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
@@ -145,9 +158,9 @@ jobs:
 
   # No CLJS compile: the CI-script specs don't import app code.
   fe-tests-ci-scripts:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'ci_scripts') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-tests-ci-scripts'] }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -159,9 +172,9 @@ jobs:
   # The custom-viz package is an isolated Bun workspace under
   # enterprise/frontend/src/custom-viz
   fe-custom-viz:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'custom_viz_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['frontend - fe-custom-viz'] }}
     timeout-minutes: 10
     defaults:
       run:
