@@ -5,6 +5,7 @@
    [java-time.api :as t]
    [metabase-enterprise.metabot.call-records]
    [metabase.metabot.call-records :as call-records]
+   [metabase.metabot.db :as metabot.db]
    [metabase.metabot.persistence :as metabot.persistence]
    [metabase.metabot.self :as self]
    [metabase.metabot.self.openrouter :as openrouter]
@@ -294,18 +295,45 @@
            (is (=? [{:status "aborted" :finished_at finished-at}] (tool-calls tracking-opts))))
          (testing "a tool that ends after the turn writes its own end over aborted"
            (call-records/record-tool-call-end! tool-call-id {:result "12:00"})
-           (is (=? [{:status "ok" :output "12:00"}] (tool-calls tracking-opts))))))))
-  (testing "an open row ends at this server's time, which also gave its start, not at the message's finished_at"
+           (is (=? [{:status "ok" :output "12:00"}] (tool-calls tracking-opts)))))))))
+
+(deftest times-of-the-app-database-clock-test
+  (testing "every time of a turn's rows is the app database's time, so the rows are in order when the clock of this
+            server differs from it"
     (do-with-turn!
      (fn [{:keys [message-id] :as tracking-opts}]
-       (call-records/record-llm-call-start! (assoc tracking-opts :model model) 1)
        ;; an app database whose clock is an hour behind this server's
-       (let [created-at (t/minus (t2/select-one-fn :created_at :model/MetabotMessage :id message-id) (t/hours 1))]
-         (metabot.persistence/finalize-assistant-turn!
-          message-id [] :finished? false :created-at created-at :elapsed-ms 1000)
-         (let [[{:keys [started_at finished_at]}] (llm-calls tracking-opts)]
+       (let [app-db-now (mt/original-fn #'metabot.db/app-db-now)
+             created-at (t/minus (t2/select-one-fn :created_at :model/MetabotMessage :id message-id) (t/hours 1))]
+         (t2/update! :model/MetabotMessage :id message-id {:created_at created-at})
+         (mt/with-dynamic-fn-redefs [metabot.db/app-db-now #(t/minus (app-db-now) (t/hours 1))]
+           (call-llm! #(test-util/mock-llm-response [get-time-call usage-part])
+                      (select-keys test-util/TOOLS ["get-time"])
+                      tracking-opts)
+           ;; an attempt that ends with no time from the provider's stream
+           (call-records/record-llm-call-end!
+            (call-records/record-llm-call-start! (assoc tracking-opts :model model) 2) {:status "error"})
+           ;; an attempt and a tool call that the end of the turn closes
+           (let [open-llm-call-id (call-records/record-llm-call-start! (assoc tracking-opts :model model) 3)]
+             (call-records/record-tool-call-submit! {:llm-call-id  open-llm-call-id
+                                                     :message-id   message-id
+                                                     :tool-call-id "call-2"
+                                                     :tool-name    "get-time"
+                                                     :input        (delay {:tz "UTC"})}))
+           (metabot.persistence/finalize-assistant-turn! message-id [] :finished? false))
+         (let [{:keys [created_at finished_at]} (t2/select-one :model/MetabotMessage :id message-id)
+               times (concat (mapcat (juxt :started_at :finished_at) (llm-calls tracking-opts))
+                             (mapcat (juxt :created_at :started_at :finished_at) (tool-calls tracking-opts)))]
+           (is (= [["ok" "error" "aborted"] ["ok" "aborted"]]
+                  [(map :status (llm-calls tracking-opts)) (map :status (tool-calls tracking-opts))]))
+           ;; the tool call that never ran has no start
+           (is (= 11 (count (remove nil? times))))
            (is (some? finished_at))
-           (is (not (t/before? finished_at started_at)))))))))
+           (doseq [time (remove nil? times)]
+             (is (not (t/before? time created_at))
+                 "no time of a record is before the start of the turn")
+             (is (not (t/after? time finished_at))
+                 "no time of a record is after the end of the turn"))))))))
 
 (deftest source-with-no-message-test
   (testing "a structured call outside a conversation gets a row with no message and no conversation"

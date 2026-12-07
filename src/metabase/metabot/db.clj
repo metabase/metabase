@@ -372,6 +372,18 @@
 
 ;;; ------------------------------------------- LLM calls and tool calls -------------------------------------------
 
+(defn app-db-now
+  "The app database's time now. [[metabase.metabot.persistence/start-turn!]] lets the app database stamp the
+  `created_at` of a turn's messages, so the other times of a turn come from here: every row of the turn then has
+  its times on one clock, whatever the clock of this server reads.
+
+  On Postgres this is the time of the statement, because `now()` there is the start of the transaction."
+  []
+  (:now (t2/query-one {:select [[(case (mdb/db-type)
+                                   :postgres [:statement_timestamp]
+                                   [:current-timestamp])
+                                 :now]]})))
+
 (mu/defn abort-open-llm-calls! :- :int
   "Set the MetabotLlmCalls of the MetabotMessages with `message-ids` that have no end to `aborted`, ended at
   `finished-at`, one statement per partition of ids. Returns the number of rows updated."

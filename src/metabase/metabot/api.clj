@@ -202,9 +202,9 @@
   `start` event's `messageId` so a client that omitted one can still tell what
   was persisted. `:user-external-id` is the turn's user row `external_id`,
   emitted as the `start` event's `messageMetadata.userMessageId`.
-  `:assistant-created-at` is the `created_at` of that row and `:turn-timer` the timer that started
-  with the turn: the `finish` event's `messageMetadata.elapsedMs` is the time on the timer, and the
-  row's `finished_at` gets `created_at` plus that time, so a reload shows the client the same number.
+  `:assistant-created-at` is the `created_at` of that row, the start of the turn: the `finish`
+  event's `messageMetadata.elapsedMs` counts from it, and the row's `finished_at` gets the time
+  it counts to, so a reload shows the client the same number. The app database's clock gives both.
   `:state` is the reconstructed [[metabot.persistence/conversation-state]] —
   it seeds the agent loop as the immutable baseline for this turn's state.
   `:full-context-replayed?` is true when `:history` replays a full `<context>` block
@@ -215,7 +215,7 @@
   `:metabot-permissions` are the current user's Metabot permissions, as the profile check read them."
   [{:keys [metabot profile-id message context history conversation-id state debug?
            eval-session-id assistant-msg-id external-id user-external-id title-job full-context-replayed?
-           preloaded-skill-ids assistant-created-at metabot-permissions turn-timer]}]
+           preloaded-skill-ids assistant-created-at metabot-permissions]}]
   (let [enriched-context (metabot.context/create-context
                           ;; Server-authoritative: decided from the request's client header here, on the
                           ;; handler thread, before the agent moves to the streaming thread.
@@ -236,14 +236,21 @@
             ;; this, such turns finalize as `:finished true :error nil` — indistinguishable
             ;; from a clean success.
             thrown     (volatile! nil)
-            ;; How long the turn took, set by the first call of `elapsed-ms!`.
-            elapsed     (volatile! nil)
-            ;; How long the turn took, for the `finish` event: the time on `turn-timer`, so this server's
-            ;; clock gives both ends. The row's `finished_at` gets `created_at` plus the same number, so
-            ;; `elapsedMs` of the stored message is that number too.
+            ;; When the turn ended, set by the first call of `elapsed-ms!`.
+            finished-at (volatile! nil)
+            ;; How long the turn took, for the `finish` event. The same two times go into the row, so
+            ;; `elapsedMs` of the stored message is the same number. Both are times of the app database's
+            ;; clock: a difference between that clock and the clock of this server has no part in the
+            ;; number. Nil when the app database gave no time; the stream then goes on with no number.
             elapsed-ms! (fn []
-                          (or @elapsed
-                              (vreset! elapsed (metabot.persistence/turn-elapsed-ms turn-timer))))
+                          (metabot.persistence/elapsed-ms
+                           assistant-created-at
+                           (or @finished-at
+                               (try
+                                 (vreset! finished-at (metabot.persistence/turn-finished-at))
+                                 (catch Exception e
+                                   (log/warn e "Failed to read the end time of a turn from the app database")
+                                   nil)))))
             ;; Read once, so the stream reports the same window the row's verdict is judged against.
             window     (metabot.self/context-window-tokens (metabot.settings/llm-metabot-provider))
             xf         (comp (u/tee-xf parts-atom)
@@ -327,9 +334,7 @@
                  :prompt-fingerprint    (some-> @memory-atom memory/prompt-fingerprint)
                  :prompt-snapshots      (some-> @memory-atom memory/prompt-snapshots)
                  :context-window-tokens window
-                 :created-at            assistant-created-at
-                 ;; The number the `finish` event sent. A turn that sent none ends now.
-                 :elapsed-ms            (elapsed-ms!)))
+                 :finished-at           @finished-at))
               (catch Exception e
                 (log/error "Failed to finalize assistant turn"
                            {:conversation-id  conversation-id
@@ -382,7 +387,7 @@
                                  (out-of-sync! :external-id-taken e)
                                  (throw e))))]
               {:messages messages :message-ids message-ids :turn turn}))
-          {:keys [assistant-msg-id assistant-external-id user-external-id assistant-created-at turn-timer]} turn
+          {:keys [assistant-msg-id assistant-external-id user-external-id assistant-created-at]} turn
           deleted?  (set message-ids)
           live      (remove #(deleted? (:id %)) messages)
           history   (metabot.persistence/history live)
@@ -413,7 +418,6 @@
         :external-id            assistant-external-id
         :user-external-id       user-external-id
         :assistant-created-at   assistant-created-at
-        :turn-timer             turn-timer
         :title-job              title-job
         :metabot-permissions    perms}))))
 
