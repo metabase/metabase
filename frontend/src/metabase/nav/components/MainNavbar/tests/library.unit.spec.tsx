@@ -1,4 +1,5 @@
 import { screen, within } from "__support__/ui";
+import * as Urls from "metabase/urls";
 import { createMockCollection } from "metabase-types/api/mocks";
 
 import { TEST_COLLECTION, setup } from "./setup";
@@ -42,5 +43,34 @@ describe("nav > components > MainNavbar > library", () => {
     expect(
       within(collectionTree).queryByText(LIBRARY_COLLECTION.name),
     ).not.toBeInTheDocument();
+  });
+
+  it("should expand synthetic library section to selected collection", async () => {
+    const teamCollection = createMockCollection({
+      id: 22,
+      name: "Team metrics",
+      type: "library-metrics",
+      location: "/20/",
+      here: ["metric"],
+    });
+    await setup({
+      enterprisePlugins: ["library"],
+      collections: [
+        createMockCollection({
+          ...LIBRARY_COLLECTION,
+          below: ["metric"],
+          children: [teamCollection],
+        }),
+      ],
+      route: "/collection/:slug",
+      pathname: Urls.collection(teamCollection),
+    });
+
+    const librarySection = screen.getByRole("section", { name: "Library" });
+    expect(
+      await within(librarySection).findByRole("treeitem", {
+        name: teamCollection.name,
+      }),
+    ).toHaveAttribute("aria-selected", "true");
   });
 });
