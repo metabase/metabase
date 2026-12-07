@@ -56,6 +56,7 @@ export * from "./premium-features";
 export * from "./public";
 export * from "./public-link";
 export * from "./pulse";
+export * from "./rde";
 export * from "./replacement";
 export * from "./remote-sync";
 export * from "./revision";

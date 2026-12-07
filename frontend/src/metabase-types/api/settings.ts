@@ -788,6 +788,7 @@ export type SyncableEntity =
   | "question";
 
 export interface EnterpriseSettings extends Settings {
+  "metabase-code-handoff-enabled"?: boolean;
   "application-colors"?: ColorSettings | null;
   "application-logo-url"?: string;
   "remote-sync-enabled"?: boolean | null;

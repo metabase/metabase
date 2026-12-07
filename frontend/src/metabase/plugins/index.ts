@@ -88,6 +88,7 @@ export {
   type PublishTablesModalProps,
   type UnpublishTablesModalProps,
 } from "./oss/library";
+export { PLUGIN_METABASE_CODE } from "./oss/metabase-code";
 export {
   PLUGIN_METABOT,
   type MetabaseAIProviderSetupProps,

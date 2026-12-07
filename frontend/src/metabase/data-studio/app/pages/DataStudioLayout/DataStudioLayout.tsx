@@ -15,7 +15,11 @@ import {
   AreaTab,
   AreaTabGroup,
 } from "metabase/nav/components/AreaLayout";
-import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import {
+  PLUGIN_DATA_APPS,
+  PLUGIN_METABASE_CODE,
+  PLUGIN_REMOTE_SYNC,
+} from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
 import { useSetting } from "metabase/settings";
@@ -176,6 +180,15 @@ export function DataStudioLayout() {
           isSelected={currentTab === "git-sync"}
           showLabel={isNavbarOpened}
           isGated
+        />
+      )}
+      {isAdmin && PLUGIN_METABASE_CODE.isEnabled && (
+        <AreaTab
+          // eslint-disable-next-line metabase/no-literal-metabase-strings -- Metabase Code is the name of the companion app.
+          label={t`Open in Metabase Code`}
+          icon="code_block"
+          to="/admin/settings/metabase-code"
+          showLabel={isNavbarOpened}
         />
       )}
       {settings.length > 0 && (

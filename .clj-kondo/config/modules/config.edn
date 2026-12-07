@@ -4830,6 +4830,23 @@
    :ns-prefix "metabase-enterprise.dashboard-subscription-filters"
    :uses #{premium-features}}
 
+  enterprise/rde
+  {:team "Data Apps"
+   :api  #{metabase-enterprise.rde.api}
+   :uses #{api
+           api-keys
+           appearance
+           driver
+           global-system
+           metabot.llm
+           permissions
+           premium-features
+           request
+           settings
+           system
+           util}
+   :model-imports #{:model/ApiKey :model/Database :model/User}}
+
   enterprise/remote-sync
   {:team       "Data Apps"
    :codeowners true

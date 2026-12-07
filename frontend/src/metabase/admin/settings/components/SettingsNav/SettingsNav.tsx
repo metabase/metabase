@@ -3,7 +3,11 @@ import { t } from "ttag";
 import { AdminNavWrapper } from "metabase/admin/components/AdminNav";
 import { UpsellGem } from "metabase/common/components/upsells/components/UpsellGem";
 import { useHasTokenFeature } from "metabase/common/hooks";
-import { PLUGIN_REMOTE_SYNC, PLUGIN_SECURITY_CENTER } from "metabase/plugins";
+import {
+  PLUGIN_METABASE_CODE,
+  PLUGIN_REMOTE_SYNC,
+  PLUGIN_SECURITY_CENTER,
+} from "metabase/plugins";
 import { getPlan, isProPlan, useSetting } from "metabase/settings";
 import { Box, Divider, Flex } from "metabase/ui";
 
@@ -64,6 +68,13 @@ export function SettingsNav() {
           icon="git_branch"
         />
       ) : null}
+      {PLUGIN_METABASE_CODE.isEnabled && (
+        <SettingsNavItem
+          path="metabase-code"
+          label={t`Metabase Code`}
+          icon="bolt"
+        />
+      )}
       <NavDivider />
       <SettingsNavItem path="email" label={t`Email`} icon="mail" />
       <SettingsNavItem path="slack" label={t`Slack`} icon="slack" />

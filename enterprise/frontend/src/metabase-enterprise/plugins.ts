@@ -40,6 +40,7 @@ import { initializePlugin as initializeMonitorSessionManagement } from "./monito
 import { initializePlugin as initializeTools } from "./monitor/tools";
 import { initializePlugin as initializeMultiFactorAuth } from "./multi_factor_auth";
 import { initializePlugin as initializePermissionPreview } from "./permission_preview";
+import { initializePlugin as initializeMetabaseCode } from "./rde";
 import { initializePlugin as initializeRemoteSync } from "./remote_sync";
 import { initializePlugin as initializeReplacement } from "./replacement";
 import { initializePlugin as initializeResourceDownloads } from "./resource_downloads";
@@ -90,6 +91,7 @@ export function initializePlugins() {
   initializeFeatureLevelPermissions();
   initializeGroupManagers();
   initializeLibrary();
+  initializeMetabaseCode();
   initializeMetabot();
   initializeModelPersistence();
   initializeModeration();

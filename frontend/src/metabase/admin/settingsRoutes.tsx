@@ -3,6 +3,7 @@ import type { Store } from "@reduxjs/toolkit";
 import { NotFound } from "metabase/common/components/ErrorPages";
 import {
   PLUGIN_AUTH_PROVIDERS,
+  PLUGIN_METABASE_CODE,
   PLUGIN_MULTI_FACTOR_AUTH,
   PLUGIN_TRANSFORMS_PYTHON,
 } from "metabase/plugins";
@@ -220,6 +221,12 @@ export const getSettingsRoutes = (store: Store<State>) => {
         />
         <Route path="domains" lazy={domainsSettings} />
         <Route path="remote-sync" lazy={remoteSyncSettings} />
+        {PLUGIN_METABASE_CODE.isEnabled && (
+          <Route
+            path="metabase-code"
+            lazy={PLUGIN_METABASE_CODE.settingsPage}
+          />
+        )}
         <Route path="maps" lazy={mapsSettings} />
         <Route path="localization" lazy={localizationSettings} />
         <Route path="custom-visualizations">
