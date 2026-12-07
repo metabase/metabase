@@ -20,10 +20,13 @@ describe("useGetIcon (enterprise)", () => {
     setupEnterprisePlugins();
   });
 
-  const createGetIcon = () => {
+  const createGetIcon = ({ isRemoteSyncEnabled = false } = {}) => {
     const { result } = renderHookWithProviders(() => useGetIcon(), {
       storeInitialState: createMockState({
-        settings: mockSettings({ "token-features": TOKEN_FEATURES }),
+        settings: mockSettings({
+          "token-features": TOKEN_FEATURES,
+          "remote-sync-enabled": isRemoteSyncEnabled,
+        }),
       }),
     });
     return result.current;
@@ -94,6 +97,20 @@ describe("useGetIcon (enterprise)", () => {
       expect(
         getIcon({ model: "dataset", moderated_status: "verified" }),
       ).toEqual({ name: "model_with_badge" });
+    });
+
+    it("should return regular icon for official collection when remote sync is enabled", () => {
+      const getIcon = createGetIcon({ isRemoteSyncEnabled: true });
+      expect(
+        getIcon({ model: "collection", authority_level: "official" }),
+      ).toEqual({ name: "folder" });
+    });
+
+    it("should return regular icon for verified model when remote sync is enabled", () => {
+      const getIcon = createGetIcon({ isRemoteSyncEnabled: true });
+      expect(
+        getIcon({ model: "dataset", moderated_status: "verified" }),
+      ).toEqual({ name: "model" });
     });
   });
 });

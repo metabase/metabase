@@ -12,6 +12,7 @@ import {
   PLUGIN_REMOTE_SYNC,
 } from "metabase/plugins";
 import type { State } from "metabase/redux/store";
+import type { RemoteSyncOpts } from "metabase/settings";
 import type { IconProps } from "metabase/ui";
 import type { ColorName } from "metabase/ui/colors/types";
 import {
@@ -156,35 +157,41 @@ export function filterOutItemsFromInstanceAnalytics<
   });
 }
 
-export function isOfficialCollection({
-  authority_level,
-}: {
-  authority_level?: CollectionAuthorityLevel;
-}): boolean {
+export function isOfficialCollection(
+  { authority_level }: { authority_level?: CollectionAuthorityLevel },
+  { isRemoteSyncEnabled }: RemoteSyncOpts,
+): boolean {
   return (
     PLUGIN_OFFICIAL_COLLECTIONS.isEnabled &&
+    !isRemoteSyncEnabled &&
     authority_level === OFFICIAL_COLLECTION.type
   );
 }
 
-export function isRegularCollection(collection: {
-  authority_level?: CollectionAuthorityLevel;
-  type?: CollectionItem["type"];
-}): boolean {
+export function isRegularCollection(
+  collection: {
+    authority_level?: CollectionAuthorityLevel;
+    type?: CollectionItem["type"];
+  },
+  opts: RemoteSyncOpts,
+): boolean {
   return (
-    !isOfficialCollection(collection) &&
+    !isOfficialCollection(collection, opts) &&
     !isInstanceAnalyticsCollection(collection)
   );
 }
 
-export function getCollectionTypeConfig(collection: {
-  authority_level?: CollectionAuthorityLevel;
-  type?: CollectionItem["type"];
-}): CollectionAuthorityLevelConfig | CollectionInstanceAnaltyicsConfig {
+export function getCollectionTypeConfig(
+  collection: {
+    authority_level?: CollectionAuthorityLevel;
+    type?: CollectionItem["type"];
+  },
+  opts: RemoteSyncOpts,
+): CollectionAuthorityLevelConfig | CollectionInstanceAnaltyicsConfig {
   if (isInstanceAnalyticsCollection(collection)) {
     return INSTANCE_ANALYTICS_COLLECTION;
   }
-  if (isOfficialCollection(collection)) {
+  if (isOfficialCollection(collection, opts)) {
     return OFFICIAL_COLLECTION;
   }
   return REGULAR_COLLECTION;
@@ -513,11 +520,16 @@ function isRootPersonalCollectionIconSource(
 type GetCollectionIconOpts = {
   tooltip?: "default" | "belonging";
   isTenantUser?: boolean;
+  isRemoteSyncEnabled: boolean;
 };
 
 export function getCollectionIcon(
   collection: CollectionIconSource,
-  { tooltip = "default", isTenantUser = false }: GetCollectionIconOpts = {},
+  {
+    tooltip = "default",
+    isTenantUser = false,
+    isRemoteSyncEnabled,
+  }: GetCollectionIconOpts,
 ): {
   name: IconName;
   color?: ColorName;
@@ -560,7 +572,7 @@ export function getCollectionIcon(
     }
   }
 
-  const type = getCollectionTypeConfig(collection);
+  const type = getCollectionTypeConfig(collection, { isRemoteSyncEnabled });
   return {
     name: type.icon,
     color: type.color,
@@ -593,10 +605,12 @@ export function buildCollectionTree(
   {
     modelFilter,
     isTenantUser = false,
+    isRemoteSyncEnabled,
   }: {
     modelFilter?: (model: CollectionContentModel) => boolean;
     isTenantUser?: boolean;
-  } = {},
+    isRemoteSyncEnabled: boolean;
+  },
 ): CollectionTreeItem[] {
   return collections.flatMap((collection) => {
     const isPersonalRoot = collection.id === PERSONAL_COLLECTIONS.id;
@@ -613,7 +627,7 @@ export function buildCollectionTree(
     const children = !isRootTrashCollection(collection)
       ? buildCollectionTree(
           collection.children?.filter((child) => !child.archived) || [],
-          { modelFilter, isTenantUser },
+          { modelFilter, isTenantUser, isRemoteSyncEnabled },
         )
       : [];
 
@@ -624,7 +638,10 @@ export function buildCollectionTree(
     return {
       ...collection,
       schemaName: collection.originalName || collection.name,
-      icon: getCollectionIcon(collection, { isTenantUser }),
+      icon: getCollectionIcon(collection, {
+        isTenantUser,
+        isRemoteSyncEnabled,
+      }),
       children,
     };
   });

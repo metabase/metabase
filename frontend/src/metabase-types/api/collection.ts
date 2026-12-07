@@ -235,7 +235,7 @@ export type ListCollectionsRequest = {
   namespace?: CollectionNamespace;
   "personal-only"?: boolean;
   "exclude-other-user-collections"?: boolean;
-  collection_type?: CollectionType;
+  "authority-level"?: CollectionAuthorityLevel;
 };
 export type ListCollectionsTreeRequest = {
   "exclude-archived"?: boolean;
@@ -245,7 +245,6 @@ export type ListCollectionsTreeRequest = {
   namespaces?: string[];
   shallow?: boolean;
   "collection-id"?: RegularCollectionId | null;
-  collection_type?: CollectionType;
   "include-tenant-collections"?: boolean;
 };
 

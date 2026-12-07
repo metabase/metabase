@@ -37,42 +37,81 @@ describe("Collections > utils (enterprise)", () => {
   describe("isRegularCollection", () => {
     it("returns 'true' if collection is missing an authority level", () => {
       const collection = COLLECTION.NO_AUTHORITY_LEVEL;
-      expect(isRegularCollection(collection)).toBe(true);
+      expect(
+        isRegularCollection(collection, { isRemoteSyncEnabled: false }),
+      ).toBe(true);
     });
 
     it("returns 'true' for regular collections", () => {
       const collection = COLLECTION.REGULAR;
-      expect(isRegularCollection(collection)).toBe(true);
+      expect(
+        isRegularCollection(collection, { isRemoteSyncEnabled: false }),
+      ).toBe(true);
     });
 
     it("returns 'false' for official collections", () => {
       const collection = COLLECTION.OFFICIAL;
-      expect(isRegularCollection(collection)).toBe(false);
+      expect(
+        isRegularCollection(collection, { isRemoteSyncEnabled: false }),
+      ).toBe(false);
+    });
+
+    it("returns 'true' for official collections when remote sync is enabled", () => {
+      const collection = COLLECTION.OFFICIAL;
+      expect(
+        isRegularCollection(collection, { isRemoteSyncEnabled: true }),
+      ).toBe(true);
     });
   });
 
   describe("getCollectionTypeConfig", () => {
     it("regular collection", () => {
       const collection = createMockCollection();
-      expect(getCollectionTypeConfig(collection).icon).toBe("folder");
+      expect(
+        getCollectionTypeConfig(collection, { isRemoteSyncEnabled: false })
+          .icon,
+      ).toBe("folder");
     });
 
     it("official collection", () => {
       const collection = createMockCollection({ authority_level: "official" });
-      expect(getCollectionTypeConfig(collection).icon).toBe(
-        "official_collection",
-      );
+      expect(
+        getCollectionTypeConfig(collection, { isRemoteSyncEnabled: false })
+          .icon,
+      ).toBe("official_collection");
+    });
+
+    it("official collection when remote sync is enabled", () => {
+      const collection = createMockCollection({ authority_level: "official" });
+      expect(
+        getCollectionTypeConfig(collection, { isRemoteSyncEnabled: true }).icon,
+      ).toBe("folder");
+    });
+
+    it("instance analytics collection when remote sync is enabled", () => {
+      const collection = createMockCollection({ type: "instance-analytics" });
+      expect(
+        getCollectionTypeConfig(collection, { isRemoteSyncEnabled: true }).icon,
+      ).toBe("audit");
     });
 
     it("instance analytics collection", () => {
       const collection = createMockCollection({ type: "instance-analytics" });
-      expect(getCollectionTypeConfig(collection).icon).toBe("audit");
+      expect(
+        getCollectionTypeConfig(collection, { isRemoteSyncEnabled: false })
+          .icon,
+      ).toBe("audit");
     });
 
     it("root collection", () => {
       const collection = createMockCollection();
-      expect(getCollectionTypeConfig(collection).type).toBe(null);
-      expect(getCollectionTypeConfig({}).type).toBe(null);
+      expect(
+        getCollectionTypeConfig(collection, { isRemoteSyncEnabled: false })
+          .type,
+      ).toBe(null);
+      expect(
+        getCollectionTypeConfig({}, { isRemoteSyncEnabled: false }).type,
+      ).toBe(null);
     });
   });
 

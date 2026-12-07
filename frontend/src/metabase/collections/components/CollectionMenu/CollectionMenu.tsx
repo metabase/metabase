@@ -21,6 +21,8 @@ import {
   PLUGIN_OFFICIAL_COLLECTIONS,
   PLUGIN_TENANTS,
 } from "metabase/plugins";
+import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { ActionIcon, Icon, Indicator, Menu, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { Collection } from "metabase-types/api";
@@ -48,6 +50,7 @@ export const CollectionMenu = ({
   const [menuOpen, setMenuOpen] = useState(false);
 
   const hasDqCandidates = useHasDashboardQuestionCandidates(collection.id);
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
 
   const url = Urls.collection(collection);
   const isRoot = isRootCollection(collection);
@@ -79,9 +82,10 @@ export const CollectionMenu = ({
     !isRoot &&
     canWrite &&
     PLUGIN_OFFICIAL_COLLECTIONS.isEnabled &&
+    !isRemoteSyncEnabled &&
     !isSharedTenantCollection
   ) {
-    if (isOfficialCollection(collection)) {
+    if (isOfficialCollection(collection, { isRemoteSyncEnabled })) {
       editItems.push(
         <Menu.Item
           key="collection-remove-official"

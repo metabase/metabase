@@ -10,6 +10,7 @@ import type {
   ModerationReviewTextForQuestionProps,
 } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { FixedSizeIcon, Flex, Text } from "metabase/ui";
 import { getRelativeTime } from "metabase/utils/time-dayjs";
 import type { ModerationReview } from "metabase-types/api";
@@ -49,8 +50,9 @@ const ModerationReviewText = ({
     latestModerationReview?.moderator_id ?? skipToken,
   );
   const currentUser = useSelector(getUser);
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
 
-  if (!latestModerationReview) {
+  if (!latestModerationReview || isRemoteSyncEnabled) {
     return null;
   }
 

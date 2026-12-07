@@ -2,6 +2,7 @@ import userEvent from "@testing-library/user-event";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
 import {
   createMockCollection,
@@ -61,6 +62,20 @@ describe("CollectionAuthorityLevelIcon", () => {
     it(`renders correctly`, () => {
       renderOfficialCollection();
       expect(queryOfficialIcon()).toBeInTheDocument();
+    });
+
+    it("doesn't render when remote sync is enabled", () => {
+      renderWithProviders(
+        <CollectionAuthorityLevelIcon collection={OFFICIAL_COLLECTION} />,
+        {
+          storeInitialState: createMockState({
+            settings: mockSettings({ "remote-sync-enabled": true }),
+          }),
+        },
+      );
+      expect(
+        screen.queryByLabelText("official_collection icon"),
+      ).not.toBeInTheDocument();
     });
 
     it(`displays a tooltip by default`, async () => {

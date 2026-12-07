@@ -9,7 +9,7 @@ import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { useDocsUrl } from "metabase/common/hooks";
-import { isContentVerificationEnabled } from "metabase/common/moderation/utils";
+import { getIsContentVerificationEnabled } from "metabase/common/moderation/selectors";
 import {
   canUserCreateNativeQueries,
   canUserCreateQueries,
@@ -177,7 +177,9 @@ function useModelFilterSettings() {
 }
 
 function useHasVerifiedModels() {
-  const contentVerificationEnabled = isContentVerificationEnabled();
+  const contentVerificationEnabled = useSelector(
+    getIsContentVerificationEnabled,
+  );
   const result = useFetchModels(
     contentVerificationEnabled
       ? {

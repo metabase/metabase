@@ -11,7 +11,7 @@ import { ForwardRefLink, Link } from "metabase/common/components/Link";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
 import { trackMetricCreateStarted } from "metabase/common/data-studio/analytics";
 import { useDocsUrl } from "metabase/common/hooks";
-import { isContentVerificationEnabled } from "metabase/common/moderation/utils";
+import { getIsContentVerificationEnabled } from "metabase/common/moderation/selectors";
 import { canUserCreateQueries } from "metabase/current-user";
 import {
   type MetricFilterSettings,
@@ -198,7 +198,9 @@ function useMetricFilterSettings() {
 }
 
 function useHasVerifiedMetrics() {
-  const contentVerificationEnabled = isContentVerificationEnabled();
+  const contentVerificationEnabled = useSelector(
+    getIsContentVerificationEnabled,
+  );
   const result = useFetchMetrics(
     contentVerificationEnabled
       ? {

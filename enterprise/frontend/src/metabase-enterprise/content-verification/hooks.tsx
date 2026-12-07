@@ -8,6 +8,7 @@ import {
 } from "metabase/common/moderation/utils";
 import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Icon, Menu } from "metabase/ui";
 import type { Card, Dashboard, ModerationReview } from "metabase-types/api";
 
@@ -60,13 +61,14 @@ const useMenuItems = ({
   latestModerationReview?: ModerationReview;
 }) => {
   const isModerator = useSelector(getUserIsAdmin);
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
   const [editItemVerification] = useEditItemVerificationMutation();
 
   const { name: verifiedIconName } = getStatusIcon(MODERATION_STATUS.verified);
 
   const isVerified = isItemVerified(latestModerationReview);
 
-  if (isModerator) {
+  if (isModerator && !isRemoteSyncEnabled) {
     const testId = isVerified
       ? "moderation-remove-verification-action"
       : "moderation-verify-action";
