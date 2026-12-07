@@ -202,18 +202,22 @@ async function runFileInScope(t: TestContext, file: string): Promise<void> {
     collect(fileSuite, () => require(file));
   } catch (error) {
     retireWorkerIfReactIsStuck("Loading the file", NEXT_FILE_IN_NEW_WORKER);
+    // The reset between files does not run for a file that did not load, so
+    // the next file needs a new worker in any case.
+    poisonWorker();
     throw error;
   }
-  const stuckAtLoad = retireWorkerIfReactIsStuck(
+  const isStuckAtLoad = recordOnFileIfReactIsStuck(
     "Loading the file",
-    FILE_SKIPPED,
+    `The tests of the file are skipped. ${NEXT_FILE_IN_NEW_WORKER}`,
   );
-  if (stuckAtLoad) {
-    recordSuiteError("the file", stuckAtLoad.error);
-  }
   selectTests(fileSuite);
   try {
-    await runFileSuite(t, fileSuite);
+    if (isStuckAtLoad) {
+      recordNotRun(fileSuite);
+    } else {
+      await runFileSuite(t, fileSuite);
+    }
   } finally {
     logFile(path.relative(root, file), startedAt);
     await resetForNextFile();
@@ -221,13 +225,7 @@ async function runFileInScope(t: TestContext, file: string): Promise<void> {
     await waitForUnhandledRejections();
     recordPendingErrorOnFile();
     // The reset gives the file's code more turns to render.
-    const stuck = retireWorkerIfReactIsStuck(
-      "The file",
-      NEXT_FILE_IN_NEW_WORKER,
-    );
-    if (stuck) {
-      recordSuiteError("the file", stuck.error);
-    }
+    recordOnFileIfReactIsStuck("The file", NEXT_FILE_IN_NEW_WORKER);
   }
 }
 
@@ -269,7 +267,10 @@ async function runBeforeAll(hooks: TestFunction[]): Promise<Failure | null> {
   // With no hook, the next check finds the state and names its culprit.
   const stuck =
     hooks.length > 0
-      ? retireWorkerIfReactIsStuck("A beforeAll hook", BLOCK_FAILS)
+      ? retireWorkerIfReactIsStuck(
+          "A beforeAll hook",
+          `The tests of its block fail. ${REST_SKIPPED}`,
+        )
       : null;
   return failure ?? stuck;
 }
@@ -300,9 +301,18 @@ async function runAfterAll(hooks: TestFunction[]): Promise<void> {
 // error goes to the culprit, where jest's own runner would fail the next test
 // of the file that renders.
 const NEXT_FILE_IN_NEW_WORKER = "A new worker runs the next file.";
-const FILE_SKIPPED = `The tests of the file are skipped. ${NEXT_FILE_IN_NEW_WORKER}`;
 const REST_SKIPPED = `The later tests of its file are skipped. ${NEXT_FILE_IN_NEW_WORKER}`;
-const BLOCK_FAILS = `The tests of its block fail. ${REST_SKIPPED}`;
+
+function recordOnFileIfReactIsStuck(
+  culprit: string,
+  consequence: string,
+): boolean {
+  const stuck = retireWorkerIfReactIsStuck(culprit, consequence);
+  if (stuck) {
+    recordSuiteError("the file", stuck.error);
+  }
+  return stuck !== null;
+}
 
 function retireWorkerIfReactIsStuck(
   culprit: string,
