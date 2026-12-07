@@ -1,5 +1,5 @@
 // Slow mode for master CI, used by .github/workflows/test.gate.yml. On a first-attempt push,
-// only every Nth master commit runs the suites. A skipped run gets a `CI Throttled` check and
+// CI runs when the push passes a commit count that is a multiple of N. A skipped run gets a `CI Throttled` check and
 // is cancelled, so its commit does not look tested. "Re-run all jobs" runs CI in full.
 
 import { appendFileSync } from "node:fs";
@@ -14,15 +14,26 @@ export function parseThrottleInterval(raw: string | undefined): number | null {
   return Number.isSafeInteger(interval) && interval >= 2 ? interval : null;
 }
 
-/** True unless the commit is one of every `interval` commits on the branch. */
+/**
+ * True when the push from `beforeCount` to `headCount` commits passes no multiple of `interval`.
+ * A push of several commits that passes a multiple runs CI on its head. Without a usable
+ * `beforeCount` (a new branch, or a force push), CI runs.
+ */
 export function shouldThrottle({
   interval,
-  commitCount,
+  headCount,
+  beforeCount,
 }: {
   interval: number;
-  commitCount: number;
+  headCount: number;
+  beforeCount: number | null;
 }): boolean {
-  return commitCount % interval !== 0;
+  if (beforeCount === null || beforeCount >= headCount) {
+    return false;
+  }
+  return (
+    Math.floor(headCount / interval) === Math.floor(beforeCount / interval)
+  );
 }
 
 function requireEnv(name: string): string {
@@ -58,44 +69,65 @@ async function githubRequest(
   return response.status === 204 ? null : response.json();
 }
 
-/** The number of commits reachable from `sha`, the commit included. */
-export function readCommitCount(response: unknown): number {
+type CommitCounts = { headCount: number; beforeCount: number | null };
+
+function readHistoryCount(commit: unknown): number | null {
   const count =
-    isRecord(response) &&
-    isRecord(response.data) &&
-    isRecord(response.data.repository) &&
-    isRecord(response.data.repository.object) &&
-    isRecord(response.data.repository.object.history)
-      ? response.data.repository.object.history.totalCount
+    isRecord(commit) && isRecord(commit.history)
+      ? commit.history.totalCount
       : undefined;
-  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 1) {
+  return typeof count === "number" && Number.isSafeInteger(count) && count >= 1
+    ? count
+    : null;
+}
+
+/**
+ * The number of commits reachable from the head and the `before` commit, each included.
+ * `beforeCount` is null when the response has no `before` commit.
+ */
+export function readCommitCounts(response: unknown): CommitCounts {
+  const repository =
+    isRecord(response) && isRecord(response.data)
+      ? response.data.repository
+      : undefined;
+  const headCount = isRecord(repository)
+    ? readHistoryCount(repository.head)
+    : null;
+  if (!isRecord(repository) || headCount === null) {
     throw new Error(
       `Unexpected commit history response: ${JSON.stringify(response)}`,
     );
   }
-  return count;
+  return { headCount, beforeCount: readHistoryCount(repository.before) };
 }
 
-async function fetchCommitCount({
+const ZERO_SHA = /^0+$/;
+
+async function fetchCommitCounts({
   repository,
   sha,
+  beforeSha,
 }: {
   repository: string;
   sha: string;
-}): Promise<number> {
+  beforeSha: string | undefined;
+}): Promise<CommitCounts> {
   const [owner, name] = repository.split("/");
+  const hasBefore = beforeSha !== undefined && !ZERO_SHA.test(beforeSha);
+  const history = "... on Commit { history { totalCount } }";
   const response = await githubRequest("graphql", {
     method: "POST",
     body: {
-      query: `query($owner: String!, $name: String!, $sha: GitObjectID!) {
+      query: `query($owner: String!, $name: String!, $sha: GitObjectID!${hasBefore ? ", $before: GitObjectID!" : ""}) {
         repository(owner: $owner, name: $name) {
-          object(oid: $sha) { ... on Commit { history { totalCount } } }
+          head: object(oid: $sha) { ${history} }
+          ${hasBefore ? `before: object(oid: $before) { ${history} }` : ""}
         }
       }`,
-      variables: { owner, name, sha },
+      variables: { owner, name, sha, ...(hasBefore && { before: beforeSha }) },
     },
   });
-  return readCommitCount(response);
+  return readCommitCounts(response);
 }
 
 async function main() {
@@ -108,14 +140,19 @@ async function main() {
   const repository = requireEnv("GITHUB_REPOSITORY");
   const sha = requireEnv("GITHUB_SHA");
   const runId = requireEnv("GITHUB_RUN_ID");
-  const commitCount = await fetchCommitCount({ repository, sha });
+  const { headCount, beforeCount } = await fetchCommitCounts({
+    repository,
+    sha,
+    beforeSha: process.env.BEFORE_SHA,
+  });
+  const push = `Push to commit #${headCount} (from #${beforeCount ?? "?"})`;
 
-  if (!shouldThrottle({ interval, commitCount })) {
-    console.log(`Commit #${commitCount} runs CI (1 of every ${interval}).`);
+  if (!shouldThrottle({ interval, headCount, beforeCount })) {
+    console.log(`${push} runs CI (every ${interval} commits).`);
     return;
   }
 
-  console.log(`Commit #${commitCount} is throttled (1 of every ${interval}).`);
+  console.log(`${push} is throttled (every ${interval} commits).`);
   await githubRequest(`repos/${repository}/check-runs`, {
     method: "POST",
     body: {
@@ -126,7 +163,7 @@ async function main() {
       // CI Conductor reruns this workflow run to test the commit.
       external_id: runId,
       output: {
-        title: `CI skipped by slow mode (1 of every ${interval} commits)`,
+        title: `CI skipped by slow mode (CI runs every ${interval} commits)`,
         summary:
           "To run CI on this commit, click **Re-run all jobs** on the workflow run, or **Run CI** in CI Conductor.",
       },

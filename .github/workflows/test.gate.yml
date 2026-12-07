@@ -9,8 +9,8 @@ name: Test gate
 # result job reports the required check.
 #
 # With `throttle` set and `vars.CI_THROTTLE_INTERVAL` at N >= 2, a first-attempt
-# push to master runs CI on one of every N commits. The others get `force-skip`
-# and their run is cancelled (see .github/scripts/ci-throttle.ts).
+# push to master runs CI when it passes a commit count that is a multiple of N.
+# The others get `force-skip` and their run is cancelled (see .github/scripts/ci-throttle.ts).
 #
 # In a stack of PRs, only the ends run CI: the lowest unmerged PR (the one whose
 # base ref is the stack base) and the top PR (the one at the last position).
@@ -111,6 +111,7 @@ jobs:
         if: *throttle
         env:
           CI_THROTTLE_INTERVAL: ${{ vars.CI_THROTTLE_INTERVAL }}
+          BEFORE_SHA: ${{ github.event.before }}
           GITHUB_TOKEN: ${{ github.token }}
         run: bun .github/scripts/ci-throttle.ts
       # A stacked PR that defers is the bottom or the top, and only the top has a base ref other
