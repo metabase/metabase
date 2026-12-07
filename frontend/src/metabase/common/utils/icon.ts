@@ -2,6 +2,7 @@ import type { ColorName } from "metabase/ui/colors";
 import type {
   CardType,
   Collection,
+  CollectionAuthorityLevel,
   CollectionItemModel,
   CollectionType,
   IconName,
@@ -27,8 +28,8 @@ export type IconModel =
 export type ObjectWithModel = {
   id?: unknown;
   model: IconModel;
-  authority_level?: "official" | string | null;
-  collection_authority_level?: "official" | string | null;
+  authority_level?: CollectionAuthorityLevel;
+  collection_authority_level?: CollectionAuthorityLevel;
   moderated_status?: "verified" | string | null;
   display?: VisualizationDisplay | null;
   type?: CollectionType | CardType;
