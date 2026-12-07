@@ -95,9 +95,7 @@ describe("DataAppsNavbarSection", () => {
     expect(gizmoLink).toHaveAttribute("href", "/apps/gizmo");
     expect(gizmoLink).toHaveAttribute("target", "_blank");
 
-    expect(
-      within(gizmoLink).getByRole("img", { name: "app icon" }),
-    ).toBeInTheDocument();
+    expect(within(gizmoLink).getByLabelText("app icon")).toBeInTheDocument();
 
     expect(screen.getByRole("link", { name: /Gadget/ })).toHaveAttribute(
       "href",

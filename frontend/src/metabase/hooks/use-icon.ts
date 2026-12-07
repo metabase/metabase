@@ -1,13 +1,21 @@
 import { useCallback } from "react";
 
-import { PERSONAL_COLLECTIONS } from "metabase/common/collections/constants";
+import {
+  INSTANCE_ANALYTICS_COLLECTION,
+  OFFICIAL_COLLECTION,
+  PERSONAL_COLLECTIONS,
+} from "metabase/common/collections/constants";
+import {
+  isInstanceAnalyticsCollection,
+  isOfficialCollection,
+  isSyncedCollection,
+} from "metabase/common/collections/utils";
+import { isContentVerificationEnabled } from "metabase/common/moderation/utils";
 import type { IconData, ObjectWithModel } from "metabase/common/utils/icon";
 import { modelIconMap } from "metabase/common/utils/icon";
-import { PLUGIN_CUSTOM_VIZ } from "metabase/plugins";
+import { PLUGIN_CUSTOM_VIZ, PLUGIN_LIBRARY } from "metabase/plugins";
 import { getIconForVisualizationType } from "metabase/viz-core";
 import type { VisualizationDisplay } from "metabase-types/api";
-
-import { PLUGIN_ENTITY_ICON } from "./plugins";
 
 export const useGetIconForVisualizationType = () => {
   const getCustomVizIcon = PLUGIN_CUSTOM_VIZ.useCustomVizPluginsIcon();
@@ -32,7 +40,7 @@ export const useGetIconBase = () => {
 
   return useCallback(
     /** get an Icon for any entity object, doesn't depend on the entity system */
-    (item: ObjectWithModel, _opts?: { isTenantUser?: boolean }): IconData => {
+    (item: ObjectWithModel): IconData => {
       if (item.model === "card" && item.display) {
         return getIconForVizType(item.display);
       }
@@ -72,8 +80,55 @@ export const useGetIconBase = () => {
   );
 };
 
-/**
- * relies mainly on the `model` property to determine the icon to return
- * also handle special collection icons and visualization types for cards
- */
-export const useGetIcon = () => PLUGIN_ENTITY_ICON.useGetIcon();
+export const useGetIcon = () => {
+  const getIconBase = useGetIconBase();
+
+  return useCallback(
+    (
+      item: ObjectWithModel,
+      { isTenantUser = false }: { isTenantUser?: boolean } = {},
+    ): IconData => {
+      if (
+        isInstanceAnalyticsCollection({
+          type: item.type || item.collection_type,
+        })
+      ) {
+        return { name: INSTANCE_ANALYTICS_COLLECTION.icon };
+      }
+
+      if (item.model === "collection") {
+        if (PLUGIN_LIBRARY.isLibraryCollectionType(item.type)) {
+          return getIconBase(item);
+        }
+
+        if (!isTenantUser && isSyncedCollection(item)) {
+          return { name: "synced_collection" };
+        }
+
+        if (
+          isOfficialCollection({
+            authority_level:
+              item.authority_level ?? item.collection_authority_level,
+          })
+        ) {
+          return {
+            name: OFFICIAL_COLLECTION.icon,
+            color: OFFICIAL_COLLECTION.color,
+            tooltip: OFFICIAL_COLLECTION.tooltips?.default,
+          };
+        }
+      }
+
+      if (
+        isContentVerificationEnabled() &&
+        item.model === "dataset" &&
+        item.moderated_status === "verified"
+      ) {
+        return { name: "model_with_badge" };
+      }
+
+      return getIconBase(item);
+    },
+    [getIconBase],
+  );
+};

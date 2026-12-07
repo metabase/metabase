@@ -36,7 +36,7 @@ describe("CollectionMenu", () => {
       setup({
         collection: createMockCollection({ can_write: true }),
         isAdmin: true,
-        enterprisePlugins: ["collections"],
+        enterprisePlugins: ["official_collections"],
       });
 
       await userEvent.click(getIcon("ellipsis"));
@@ -53,7 +53,7 @@ describe("CollectionMenu", () => {
           authority_level: "official",
         }),
         isAdmin: true,
-        enterprisePlugins: ["collections"],
+        enterprisePlugins: ["official_collections"],
       });
 
       await userEvent.click(getIcon("ellipsis"));

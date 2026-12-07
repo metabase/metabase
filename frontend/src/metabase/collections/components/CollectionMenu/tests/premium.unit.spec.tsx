@@ -18,7 +18,7 @@ const setupPremium = (opts?: SetupOpts) => {
       official_collections: true,
       collection_cleanup: true,
     }),
-    enterprisePlugins: ["collections", "clean_up"],
+    enterprisePlugins: ["official_collections", "collection_cleanup"],
   });
 };
 
@@ -311,7 +311,11 @@ describe("CollectionMenu", () => {
           official_collections: true,
           collection_cleanup: true,
         }),
-        enterprisePlugins: ["collections", "clean_up"],
+        enterprisePlugins: [
+          "official_collections",
+          "collection_cleanup",
+          "audit_app",
+        ],
       });
 
       await userEvent.click(getIcon("ellipsis"));

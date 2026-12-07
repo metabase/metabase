@@ -6,8 +6,8 @@ import { getUserIsAdmin } from "metabase/current-user";
 import {
   SidebarHeading,
   SidebarSection,
-} from "metabase/nav/containers/MainNavbar/Sidebar";
-import { SidebarLink } from "metabase/nav/containers/MainNavbar/SidebarItems";
+} from "metabase/nav/components/Sidebar";
+import { SidebarLink } from "metabase/nav/components/SidebarItems";
 import { useSelector } from "metabase/redux";
 import { matchPath, useLocation } from "metabase/router";
 import { Box } from "metabase/ui";
