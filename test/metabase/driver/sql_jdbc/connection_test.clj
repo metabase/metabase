@@ -96,8 +96,8 @@
                  ::reached))))))))
 
 (deftest disallowed-connection-parameters-not-checked-for-config-file-databases-test
-  ;; a Database whose details were written from the config file carries what whoever runs Metabase put there, until
-  ;; anything else changes them
+  ;; a Database whose details were written from the config file carries what whoever runs Metabase put there; only
+  ;; what anything else changes is checked
   (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
     (let [id           (dec Integer/MAX_VALUE)
           config-file  {:host "db.example.com" :port 5432 :dbname "db" :additional-options "socketFactory=a.b.C"}
@@ -117,6 +117,13 @@
           (driver.operator-supplied/mark-operator-supplied-database! id config-file)
           (testing "the details the config file wrote are not checked"
             (is (some? (:datasource (create-pool! config-file)))))
+          (testing "what a workspace swap or write/admin overlay changes on top of them is checked, but not the rest"
+            (driver.conn/with-swapped-connection-details id {:user "workspace-user"}
+              (is (some? (:datasource (create-pool! config-file)))))
+            (driver.conn/with-swapped-connection-details id {:sslfactory "a.b.C"}
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"dangerous" (create-pool! config-file))))
+            (driver.conn/with-swapped-connection-details id {:additional-options "socketFactory=x.y.Z"}
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"dangerous" (create-pool! config-file)))))
           (testing "details edited since -- here an auth provider whose response sets a disallowed parameter -- are"
             (mt/with-dynamic-fn-redefs [auth-provider/fetch-auth (constantly {:sslfactory "a.b.C"})]
               (is (thrown-with-msg?

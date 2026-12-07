@@ -6,6 +6,10 @@
   (like configuration files and environment variables) to mark those details such that we skip disallowed parameter
   checks and similar safeguards that will apply only to admin users.
 
+  Details are recognized by their content, not by who is asking: sync, health checks and connection pools all read a
+  saved Database's details long after the config file was loaded, and they still count as the operator's for as long
+  as they are exactly what the operator wrote.
+
   Community drivers should not rely on this namespace directly."
   (:require
    [buddy.core.codecs :as codecs]
@@ -19,15 +23,8 @@
   "When bound to true, the connection details being validated come from an operator supplied source -- the config file,
   including values its `{{env ...}}` templates read from environment variables -- so
   [[metabase.driver/disallowed-connection-parameters]] do not apply to them. Needed only while those details are first
-  loaded: a new Database has no id yet, and its details are validated deep inside each driver's `can-connect?` and the
-  Database model's hooks. A connection to a saved Database asks [[operator-supplied-database-details?]] instead."
+  loaded, before they are saved and marked (see [[mark-operator-supplied-database!]])."
   false)
-
-(defn operator-supplied-details?
-  "Whether the connection details being validated right now come from an operator supplied source (see
-  [[with-operator-supplied-details]])."
-  []
-  *operator-supplied-details*)
 
 (defn do-with-operator-supplied-details
   "Impl for [[with-operator-supplied-details]]."
@@ -47,17 +44,24 @@
   operator-supplied-details-hashes
   (atom {}))
 
+(defn- unqualified
+  "`details` without the namespaced keys Metabase adds itself, such as the pool type
+  [[metabase.driver.connection/effective-details]] tags them with."
+  [details]
+  (into {} (remove (comp qualified-keyword? key)) details))
+
 (defn- details-hash
   "Canonicalized hash of connection details."
   ^String [details]
-  (-> (into {} (remove (comp qualified-keyword? key)) details)
+  (-> (unqualified details)
       (lib.schema.util/sorted-maps lib.schema.common/unfussy-sorted-map)
       json/encode
       buddy-hash/sha256
       codecs/bytes->hex))
 
 (defn mark-operator-supplied-database!
-  "Mark that the given database id was configured from an operator supplied source"
+  "Mark `details` as what an operator supplied source just wrote to the Database with `database-id`, replacing whatever
+  it wrote there before."
   [database-id details]
   (swap! operator-supplied-details-hashes assoc database-id (details-hash details)))
 
@@ -66,12 +70,27 @@
   [database-ids]
   (swap! operator-supplied-details-hashes #(apply dissoc % database-ids)))
 
-(defn operator-supplied-database-details?
-  "Whether `details` are exactly the details an operator supplied source last wrote to `database` (see
-  [[mark-operator-supplied-database!]]), so [[metabase.driver/disallowed-connection-parameters]] need not be checked on
-  them. Anything else -- the same Database edited since, another Database, a workspace swap or a write/admin overlay --
-  is not."
-  [database details]
-  (boolean
-   (when-let [expected (get @operator-supplied-details-hashes (:id database))]
-     (= expected (details-hash details)))))
+(defn operator-supplied-details?
+  "Whether `details` come from an operator supplied source, so [[metabase.driver/disallowed-connection-parameters]]
+  need not be checked on them: either they are being loaded from one right now (see
+  [[with-operator-supplied-details]]), or they are exactly the details one wrote to a Database (see
+  [[mark-operator-supplied-database!]]). Any change at all -- an admin's edit, a write/admin overlay, a workspace swap --
+  makes them someone else's."
+  [details]
+  (or *operator-supplied-details*
+      (let [hashes @operator-supplied-details-hashes]
+        (and (seq hashes)
+             (map? details)
+             (contains? (set (vals hashes)) (details-hash details))))))
+
+(defn user-supplied-details
+  "The part of `details` that did not come from an operator supplied source, given they were resolved from the saved
+  `base` details by merging something over them (a write/admin overlay, a workspace swap, an SSH tunnel or auth
+  provider). When `base` is operator supplied, that is the entries of `details` that differ from it, which are all
+  that still need checking; otherwise it is all of `details`."
+  [base details]
+  (if (operator-supplied-details? base)
+    (into {}
+          (remove (fn [[k v]] (= v (get base k ::missing))))
+          (unqualified details))
+    details))

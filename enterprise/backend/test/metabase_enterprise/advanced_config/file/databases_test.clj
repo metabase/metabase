@@ -8,6 +8,7 @@
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.connection.operator-supplied :as driver.operator-supplied]
    [metabase.driver.settings :as driver.settings]
+   [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.sample-data.core :as sample-data]
@@ -143,13 +144,21 @@
                           (t2/select-one :model/Database :name test-db-name)))
             (testing "nor are the saved details when a connection pool is later built from them"
               (let [lib-db (lib.metadata/database (lib-be/application-database-metadata-provider (stored-id)))]
-                (is (true? (driver.operator-supplied/operator-supplied-database-details?
-                            lib-db (driver.conn/effective-details lib-db))))))
+                (is (true? (driver.operator-supplied/operator-supplied-details?
+                            (driver.conn/effective-details lib-db))))))
+            (testing "nor when sync or a health check tests a connection with them, outside the config-file load"
+              (is (nil? (driver.u/validate-connection-parameters!
+                         :postgres (:details (t2/select-one :model/Database :id (stored-id)))))))
+            (testing "an admin may add a write/admin overlay, which is checked on its own"
+              (t2/update! :model/Database :id (stored-id) {:write_data_details {:user "writer"}})
+              (is (thrown-with-msg?
+                   ExceptionInfo #"dangerous"
+                   (t2/update! :model/Database :id (stored-id) {:write_data_details {:sslfactory "a.b.C"}}))))
             (testing "but once anything else edits the details, they are checked again"
               (t2/update! :model/Database :id (stored-id) {:details (dissoc details :additional-options)})
               (let [lib-db (lib.metadata/database (lib-be/application-database-metadata-provider (stored-id)))]
-                (is (false? (driver.operator-supplied/operator-supplied-database-details?
-                             lib-db (driver.conn/effective-details lib-db))))))
+                (is (false? (driver.operator-supplied/operator-supplied-details?
+                             (driver.conn/effective-details lib-db))))))
             (finally
               (some-> (stored-id) vector driver.operator-supplied/unmark-operator-supplied-databases!)
               (t2/delete! :model/Database :name test-db-name))))

@@ -349,9 +349,9 @@
 
 (deftest ^:parallel reject-inherited-disallowed-parameters-in-host-test
   (mt/test-driver :sqlserver
-    (testing "parameters every SQL-JDBC driver disallows are refused in `host` too"
+    (testing "parameters every SQL-JDBC driver disallows are refused in `host` too, since it may not contain a `;`"
       (are [bad-option] (thrown-with-msg? clojure.lang.ExceptionInfo
-                                          #"Potentially dangerous keys in connection details"
+                                          #"Connection detail host may not contain"
                                           (driver/validate-db-details! :sqlserver {:host (str "sql.example.com;" bad-option)
                                                                                    :db   "db"}))
         "hostnameverifier=bad.Verifier"
@@ -368,7 +368,7 @@
                                                   #"Potentially dangerous keys in additional options"
                                                   (driver/can-connect? :sqlserver bad-opts-details)))
                             (is (thrown-with-msg? java.lang.Exception
-                                                  #"Potentially dangerous keys in connection details"
+                                                  #"Connection detail host may not contain"
                                                   (driver/can-connect? :sqlserver bad-host-details))))
           "socketFactoryClass=bad.Factory"
           "socketFactoryConstructorArg=bad"

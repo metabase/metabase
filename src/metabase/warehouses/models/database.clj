@@ -11,6 +11,7 @@
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
+   [metabase.driver.connection.operator-supplied :as driver.operator-supplied]
    [metabase.driver.impl :as driver.impl]
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
@@ -243,7 +244,9 @@
 
   `keys-to-check` names which of [[details-keys]] to look at. An overlay is checked the way
   [[metabase.driver.connection/effective-details]] resolves it -- merged onto `:details` -- since that, and not the
-  overlay by itself, is what a connection is opened with: one holding nothing but credentials repoints nothing.
+  overlay by itself, is what a connection is opened with: one holding nothing but credentials repoints nothing. When
+  `:details` came from the config file, only what the overlay changes is checked for disallowed parameters (see
+  [[driver.operator-supplied/user-supplied-details]]).
 
   An empty details map configures no connection, so it is not checked."
   [engine database keys-to-check]
@@ -256,7 +259,10 @@
                         (not= k :details) (merge (:details database)))]
           (driver.u/validate-connection-hosts! engine details)
           (when (driver.impl/registered? engine)
-            (driver.u/validate-connection-parameters! engine details)))))))
+            (driver.u/validate-connection-parameters!
+             engine
+             (cond->> details
+               (not= k :details) (driver.operator-supplied/user-supplied-details (:details database))))))))))
 
 (defn- driver-supports-feature?
   "Whether the driver of `database` supports `feature`, for `database` itself once it has an id."

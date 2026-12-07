@@ -1048,26 +1048,55 @@
         (is (=? {:status-code 400 :detail :db}
                 (validation-error ::denylist-driver {:db "a?b=c"})))))))
 
-(deftest operator-supplied-database-details?-test
-  (testing "a saved Database counts as operator-supplied only while its details are exactly those the config file wrote"
-    (let [id          Integer/MIN_VALUE
-          details     {:additional-options "testSetting=x", :host "h", :tags ["a" "b"]}
-          supplied?   driver.operator-supplied/operator-supplied-database-details?]
+(deftest operator-supplied-details?-test
+  (testing "saved details count as operator-supplied only while they are exactly those the config file wrote"
+    (let [id        Integer/MIN_VALUE
+          details   {:additional-options "testSetting=x", :host "h", :tags ["a" "b"]}
+          supplied? driver.operator-supplied/operator-supplied-details?]
       (try
-        (is (not (supplied? {:id id} details)))
+        (is (not (supplied? details)))
         (driver.operator-supplied/mark-operator-supplied-database! id details)
-        (is (supplied? {:id id} details))
+        (is (supplied? details))
         (testing "key order does not matter"
-          (is (supplied? {:id id} (into (sorted-map-by #(compare (str %2) (str %1))) details))))
+          (is (supplied? (into (sorted-map-by #(compare (str %2) (str %1))) details))))
+        (testing "nor do the namespaced keys Metabase tags details with"
+          (is (supplied? (assoc details :metabase.driver.connection/database-id id))))
         (testing "any other details do not count"
-          (is (not (supplied? {:id id} (assoc details :host "h2"))))
-          (is (not (supplied? {:id id} (assoc details :tags ["b" "a"]))))
-          (is (not (supplied? {:id id} (dissoc details :host)))))
-        (testing "nor does another Database with the same details"
-          (is (not (supplied? {:id (inc id)} details))))
+          (is (not (supplied? (assoc details :host "h2"))))
+          (is (not (supplied? (assoc details :tags ["b" "a"]))))
+          (is (not (supplied? (dissoc details :host)))))
+        (testing "so they are not checked wherever they are validated, e.g. by sync testing the connection"
+          (is (nil? (validation-error ::denylist-driver details)))
+          (is (some? (validation-error ::denylist-driver (assoc details :host "h2")))))
+        (testing "a later load replaces what the Database was marked with"
+          (driver.operator-supplied/mark-operator-supplied-database! id (assoc details :host "h2"))
+          (is (not (supplied? details)))
+          (is (supplied? (assoc details :host "h2"))))
         (finally
           (driver.operator-supplied/unmark-operator-supplied-databases! [id])))
-      (is (not (supplied? {:id id} details))))))
+      (is (not (supplied? details))))))
+
+(deftest user-supplied-details-test
+  (let [id   Integer/MIN_VALUE
+        base {:additional-options "testSetting=x", :host "h", :user "u"}]
+    (testing "when the base details are not the operator's, all of the details are the user's"
+      (is (= (assoc base :user "w")
+             (driver.operator-supplied/user-supplied-details base (assoc base :user "w")))))
+    (try
+      (driver.operator-supplied/mark-operator-supplied-database! id base)
+      (testing "when they are, only what was merged over them is"
+        (is (= {} (driver.operator-supplied/user-supplied-details
+                   base (assoc base :metabase.driver.connection/database-id id))))
+        (is (= {:user "w", :otherSetting "y"}
+               (driver.operator-supplied/user-supplied-details base (assoc base :user "w", :otherSetting "y"))))
+        (testing "so an overlay is checked, but not the operator's parameters under it"
+          (is (nil? (validation-error ::denylist-driver
+                                      (driver.operator-supplied/user-supplied-details base (assoc base :user "w")))))
+          (is (some? (validation-error ::denylist-driver
+                                       (driver.operator-supplied/user-supplied-details
+                                        base (assoc base :additional-options "testSetting=y")))))))
+      (finally
+        (driver.operator-supplied/unmark-operator-supplied-databases! [id])))))
 
 (deftest ^:parallel validate-connection-parameters!-url-building-details-test
   (doseq [k   [:host :port :db :dbname :catalog :account]

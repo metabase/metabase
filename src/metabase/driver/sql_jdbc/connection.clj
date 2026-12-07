@@ -463,11 +463,11 @@
         ;; went through a connection test (serialization import, config files).
         _                   (driver.u/with-database-network-policy database
                               (driver.u/validate-connection-hosts! driver details))
-        ;; likewise for parameters that were disallowed after the database was saved, unless these are exactly the
-        ;; details the config file wrote to it
-        operator-supplied?  (driver.operator-supplied/operator-supplied-database-details? database details)
-        _                   (when-not operator-supplied?
-                              (driver.u/validate-connection-parameters! driver details))
+        ;; likewise for parameters that were disallowed after the database was saved. When the saved details came from
+        ;; the config file, only what a write/admin overlay or workspace swap changed on top of them is checked
+        base                (:details (driver.conn/connection-database database))
+        user-supplied       (driver.operator-supplied/user-supplied-details base details)
+        _                   (driver.u/validate-connection-parameters! driver user-supplied)
         details-with-tunnel (driver/incorporate-ssh-tunnel-details ;; If the tunnel is disabled this returned unchanged
                              driver
                              (update details :port #(or % (default-ssh-tunnel-target-port driver))))
@@ -476,10 +476,12 @@
                              id
                              details-with-tunnel)
         ;; the auth provider's response is merged into the details, so it can set parameters too
-        ;; exempt by `details`, not `details-with-auth`: when the details are the operator's, so is the auth provider
-        ;; they name, and so is its response
-        _                   (when-not operator-supplied?
-                              (driver.u/validate-connection-parameters! driver details-with-auth))
+        ;; when the details are exactly the operator's, so is the auth provider they name, and so is its response.
+        ;; Once anything else changed them, the response is checked along with that change
+        _                   (when (seq user-supplied)
+                              (driver.u/validate-connection-parameters!
+                               driver
+                               (driver.operator-supplied/user-supplied-details base details-with-auth)))
         spec                (connection-details->spec driver details-with-auth)
         properties          (assoc (data-warehouse-connection-pool-properties driver database)
                                    "connectionCustomizerClassName" (.getName WarehouseConnectionCustomizer))

@@ -337,7 +337,7 @@
   `:additional-options` or as a detail key, or if a value of one of the [[driver/url-building-detail-keys]] contains a
   URL separator. Returns nil when the details are acceptable. Details from the config file or an environment variable
   are exempt from the disallowed-parameter check, though not from the URL-separator one (see
-  [[driver.operator-supplied/with-operator-supplied-details]]).
+  [[driver.operator-supplied/operator-supplied-details?]]).
 
   Reads the details a user supplied rather than the connection spec built from them: the spec also carries properties
   Metabase sets itself, which are not the user's to have chosen. An auth provider's response is merged into the details
@@ -345,7 +345,7 @@
   [driver details]
   (letfn [(refuse! [where match]
             (throw (ex-info (str "Potentially dangerous keys in " where) {:status-code 400, :disallowed-key match})))]
-    (when-not (driver.operator-supplied/operator-supplied-details?)
+    (when-not (driver.operator-supplied/operator-supplied-details? details)
       (when-let [match (some->> (:additional-options details) (disallowed-connection-parameter driver))]
         (refuse! "additional options" match))
       (when-let [match (some #(disallowed-connection-parameter driver (if (keyword? %) (name %) %)) (keys details))]
