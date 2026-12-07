@@ -274,7 +274,8 @@
   "Throws a 400 if a plugin already holds one of the new `identifiers`, ignoring case, or if two of them differ only in
   case. Only new identifiers are checked: plugins registered before this rule may already differ only in case."
   [identifiers]
-  (let [by-lower (group-by u/lower-case-en identifiers)]
+  ;; distinct, so an identifier listed twice isn't reported as differing in case from itself
+  (let [by-lower (group-by u/lower-case-en (distinct identifiers))]
     (when-let [[identifier other] (some #(when (next %) %) (vals by-lower))]
       (throw (ex-info (format "Custom viz plugins \"%s\" and \"%s\" differ only in case" identifier other)
                       {:status-code 400})))
@@ -282,10 +283,18 @@
                                 custom-viz-plugin.db/plugin-identifiers-ignoring-case
                                 first)]
       (let [[identifier] (get by-lower (u/lower-case-en existing))]
-        (throw (ex-info (if (= existing identifier)
+        (throw (ex-info (cond
+                          (= existing identifier)
                           (format "A custom visualization with identifier \"%s\" already exists." identifier)
+
+                          identifier
                           (format "Custom viz plugin \"%s\" differs only in case from the existing plugin \"%s\""
-                                  identifier existing))
+                                  identifier existing)
+
+                          ;; the app DB's collation matched more loosely than case, as MySQL's ignores trailing spaces
+                          :else
+                          (format "A new custom viz plugin identifier can't be told apart from the existing plugin \"%s\""
+                                  existing))
                         {:status-code 400}))))))
 
 (defn derived-columns

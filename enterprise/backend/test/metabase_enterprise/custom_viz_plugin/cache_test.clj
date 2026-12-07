@@ -3,6 +3,7 @@
    [clj-http.client :as http]
    [clojure.test :refer :all]
    [metabase-enterprise.custom-viz-plugin.cache :as cache]
+   [metabase-enterprise.custom-viz-plugin.db :as custom-viz-plugin.db]
    [metabase-enterprise.custom-viz-plugin.models.custom-viz-plugin :as custom-viz-plugin]
    [metabase-enterprise.custom-viz-plugin.settings :as custom-viz.settings]
    [metabase-enterprise.custom-viz-plugin.test-util :as cvp.tu]
@@ -363,3 +364,13 @@
                 (is (true? @dev-called?) "dev bundle fetch should be called")
                 (is (false? @fs-called?) "filesystem bundle should not be called when dev URL is set")
                 (is (= "dev-js" (:content result)))))))))))
+
+(deftest check-new-identifiers-free-test
+  (testing "an identifier listed twice isn't reported as differing in case from itself"
+    (mt/with-dynamic-fn-redefs [custom-viz-plugin.db/plugin-identifiers-ignoring-case (constantly [])]
+      (is (nil? (cache/check-new-identifiers-free! ["thumbs" "thumbs"])))))
+  (testing "an existing plugin the app DB matches more loosely than case is named without a missing identifier"
+    (mt/with-dynamic-fn-redefs [custom-viz-plugin.db/plugin-identifiers-ignoring-case (constantly ["thumbs"])]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                            #"^A new custom viz plugin identifier can't be told apart from the existing plugin \"thumbs\"$"
+                            (cache/check-new-identifiers-free! ["thumbs "]))))))
