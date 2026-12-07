@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { match } from "ts-pattern";
 import { t } from "ttag";
 
@@ -8,6 +9,7 @@ import {
   EVENT_TABLE_ENTITY_TYPE,
   type EditableColumnRole,
   OPTIONAL_COLUMN_ROLES,
+  PeopleTablePrompt,
   REQUIRED_COLUMN_ROLES,
   getAnalysisKinds,
   getColumnRoleKey,
@@ -146,15 +148,25 @@ function ColumnRoleSection({
     <TableSectionGroup title={title}>
       <div className={S.container}>
         {roles.map((role) => (
-          <ColumnRoleInput
-            key={role}
-            table={table}
-            role={role}
-            label={getColumnRoleLabel(role)}
-            isRequired={isRequired}
-            disabled={disabled}
-            onChange={onChange}
-          />
+          <Fragment key={role}>
+            <ColumnRoleInput
+              table={table}
+              role={role}
+              label={getColumnRoleLabel(role)}
+              isRequired={isRequired}
+              disabled={disabled}
+              onChange={onChange}
+            />
+            {role === "person" && (
+              <PeopleTablePrompt
+                table={table}
+                size="sm"
+                className={S.underInput}
+                setUpMessage={t`Link a people table to filter or break out by their properties.`}
+                askAdminMessage={t`Ask an admin to link a people table to filter or break out by their properties.`}
+              />
+            )}
+          </Fragment>
         ))}
       </div>
     </TableSectionGroup>
