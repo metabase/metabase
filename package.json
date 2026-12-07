@@ -445,6 +445,7 @@
     "build:cljs": "bun install && bun run build-pure:cljs",
     "build:custom-viz-fixtures": "node enterprise/frontend/src/custom-viz/fixtures/build-example-custom-viz.mjs",
     "build:js": "bun install && rspack build",
+    "build:mbql-compile": "bun install && shadow-cljs release mbql-compile",
     "chromatic": "bun run build:cljs && NODE_OPTIONS=--max-old-space-size=8192 chromatic",
     "ci": "bun run ci-frontend && bun run ci-backend",
     "ci-backend": "clojure -M:ee:drivers:load-namespaces && clojure -X:dev:test",

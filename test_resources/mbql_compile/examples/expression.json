@@ -1,0 +1,14 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "expressions": [
+        ["*", {"lib/expression-name": "total_with_tax"}, ["field", {"base-type": "type/Float"}, "total"], 1.2]
+      ],
+      "fields": [
+        ["field", {"base-type": "type/Integer"}, "id"],
+        ["expression", {"base-type": "type/Float"}, "total_with_tax"]
+      ]
+    }
+  ]
+}

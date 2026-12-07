@@ -1,0 +1,14 @@
+{
+  "stages": [
+    {
+      "source-table": ["public", "orders"],
+      "filters": [
+        [">", {}, ["field", {"base-type": "type/Float"}, "total"], 100]
+      ],
+      "order-by": [
+        ["desc", {}, ["field", {"base-type": "type/DateTime"}, "created_at"]]
+      ],
+      "limit": 10
+    }
+  ]
+}
