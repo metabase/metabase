@@ -13,7 +13,7 @@ export function ActionTestOverviewPage() {
     action === undefined ||
     test === undefined ||
     isLoading ||
-    error != null
+    error !== undefined
   ) {
     return (
       <Center h="100%">

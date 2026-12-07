@@ -16,12 +16,12 @@ export function ActionTestRunPage() {
   } = useRouteDataTestRun();
 
   if (
-    action == null ||
-    test == null ||
-    run == null ||
+    action === undefined ||
+    test === undefined ||
+    run === undefined ||
     isLoading ||
     isLoadingRun ||
-    error != null
+    error !== undefined
   ) {
     return (
       <Center h="100%">

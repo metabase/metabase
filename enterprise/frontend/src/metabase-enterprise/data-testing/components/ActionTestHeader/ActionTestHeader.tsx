@@ -27,7 +27,7 @@ type ActionTestHeaderProps = {
   readonly action: WritebackAction;
   readonly test: ActionTest;
   readonly selectedTab: DataTestTab;
-  run?: DataTestRun;
+  readonly run?: DataTestRun;
 };
 
 export function ActionTestHeader({
@@ -55,17 +55,17 @@ export function ActionTestHeader({
     <PaneHeader
       title={
         <PanelHeaderTitle>
-          {run != null ? <DataTestRunTitle run={run} /> : test.name}
+          {run !== undefined ? <DataTestRunTitle run={run} /> : test.name}
         </PanelHeaderTitle>
       }
       icon="test_tube"
-      tabs={run == null ? <PillTabNavigation tabs={tabs} /> : undefined}
+      tabs={run === undefined ? <PillTabNavigation tabs={tabs} /> : undefined}
       breadcrumbs={
         <ActionBreadcrumbs action={action}>
           <Link to={Urls.dataStudioActionTestList(action.id)}>
             {action.name}
           </Link>
-          {run != null
+          {run !== undefined
             ? getDataTestRunBreadcrumbs({
                 testName: test.name,
                 testUrl: overviewUrl,

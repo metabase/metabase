@@ -8,7 +8,7 @@ import { DataTestOutputSection } from "../../../components/DataTestOutputSection
 import { ActionTestParametersSection } from "../ActionTestParametersSection";
 
 type ActionTestDefinitionProps = {
-  test: ActionTest;
+  readonly test: ActionTest;
 };
 
 export function ActionTestDefinition({ test }: ActionTestDefinitionProps) {

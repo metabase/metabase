@@ -6,6 +6,7 @@ import {
   setupCollectionByIdEndpoint,
   setupDatabaseListEndpointError,
   setupDatabasesEndpoints,
+  setupGetActionEndpointError,
   setupGetActionTestEndpoint,
   setupGetActionTestEndpointError,
   setupRunActionTestEndpoint,
@@ -91,6 +92,7 @@ function setup({
   setupActionEndpoints(action);
   setupGetActionTestEndpoint(test);
   setupGetActionTestEndpointError(99, 404, "No such test");
+  setupGetActionEndpointError(5, 403, "You can't see this action");
   if (runError) {
     setupRunActionTestEndpointError(test.id, runError.status, runError.body);
   } else {
@@ -170,6 +172,14 @@ describe("ActionTestOverviewPage", () => {
     expect(
       await screen.findByRole("button", { name: /Run now/ }),
     ).toBeDisabled();
+  });
+
+  it("shows the error when the action can't be loaded", async () => {
+    setup({ initialRoute: Urls.dataStudioActionTest(5, 2) });
+
+    expect(
+      await screen.findByText("You can't see this action"),
+    ).toBeInTheDocument();
   });
 
   it("shows the error when the test can't be loaded", async () => {

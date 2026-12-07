@@ -171,7 +171,7 @@ function escapeText(text: string) {
     .join("");
 }
 
-export function isAmbiguousText(text: string) {
+function isAmbiguousText(text: string) {
   const singleSpacedText = text.trim().replace(/\s+/g, " ");
   return text === "" || text === "null" || text !== singleSpacedText;
 }
