@@ -184,18 +184,20 @@ export class TestTimeoutError extends Error {}
 let poisoned = false;
 
 /**
- * Whether the worker is spent: a test outlived its deadline or its heap limit,
- * or React is stuck inside a commit. A test body cannot be cancelled, and in a
- * shared process it keeps registering routes and timers for later tests to
- * trip over. Stuck React fails every later render in the worker.
+ * Whether the worker is spent: a test or hook outlived its deadline or its heap
+ * limit, React is stuck inside a commit, or a file failed to load. A test body
+ * cannot be cancelled, and in a shared process it keeps registering routes and
+ * timers for later tests to trip over. Stuck React fails every later render in
+ * the worker, and a file that failed to load skipped the reset between files.
  */
 export function isPoisoned(): boolean {
   return poisoned;
 }
 
 /**
- * Marks the worker as spent. The runner then skips the rest of the file, and
- * replaces the worker after it.
+ * Marks the worker as spent. The runner then skips the later tests and blocks
+ * of the file, and replaces the worker after it. The afterAll hooks of the
+ * enclosing blocks still run.
  */
 export function poisonWorker(): void {
   poisoned = true;
