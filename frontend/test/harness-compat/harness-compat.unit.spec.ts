@@ -136,6 +136,7 @@ describe("the node:test runner", () => {
       const files = ["canvas-keeper.fixture.js", "canvas-reset.fixture.js"];
       const { results, runs } = runInGivenOrder(files);
 
+      expect(results["canvas-keeper.fixture.js"].status).toBe("passed");
       expect(results["canvas-reset.fixture.js"].status).toBe("passed");
       expect(runs.map(({ file }) => file)).toEqual(files);
       expect(runs[1].pid).toBe(runs[0].pid);
