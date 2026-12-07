@@ -783,6 +783,16 @@
     (let [qry (scoring/with-scores ctx (scoring/base-scorers ctx {}) {:select [:legacy_input]})]
       (is (not-any? #(str/includes? (pr-str %) "_bookmark") (:left-join qry))))))
 
+(deftest ^:parallel bookmark-subqueries-follow-requested-models-test
+  (let [bookmark-score (fn [models]
+                         (:bookmarked (scoring/base-scorers {:current-user-id 1, :models models} {})))]
+    (testing "A card search reads only the card bookmark table"
+      (let [score (bookmark-score #{"card"})]
+        (is (= [[(t2/table-name :model/CardBookmark)]]
+               (into [] (keep :from) (tree-seq coll? seq score))))))
+    (testing "Tables have no bookmark score or bookmark lookup"
+      (is (= [:inline 0] (bookmark-score #{"table"}))))))
+
 (deftest count-only-skips-ranking-lookups-test
   (with-index-contents [{:model "card", :id 1, :name "countonlybenchmark one", :collection_id nil}
                         {:model "card", :id 2, :name "countonlybenchmark two", :collection_id nil}]
