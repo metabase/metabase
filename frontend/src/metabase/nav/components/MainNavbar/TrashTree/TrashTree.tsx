@@ -15,7 +15,10 @@ export function TrashTree() {
   );
 
   const collections = useMemo<NavbarCollection[]>(
-    () => (trashCollection ? [{ ...trashCollection, id: "trash" }] : []),
+    () =>
+      trashCollection
+        ? [{ ...trashCollection, id: "trash", children: [] }]
+        : [],
     [trashCollection],
   );
 
