@@ -44,6 +44,7 @@
    [metabase.request.core :as request]
    [metabase.revisions.core :as revisions]
    [metabase.util :as u]
+   [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli.schema :as ms]
    [metabase.xrays.core :as xrays]
@@ -502,6 +503,10 @@
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/write-check :model/Dashboard id)
+  (when-let [{card-name :name} (first (queries/sandbox-protected-cards (dashboard/questions-of-dashboards [id])))]
+    (throw (ex-info (tru "This dashboard contains a question used for row and column security: {0}. Ask an admin to delete it."
+                         card-name)
+                    {:status-code 403})))
   (dashboard/delete-dashboards! [id])
   api/generic-204-no-content)
 

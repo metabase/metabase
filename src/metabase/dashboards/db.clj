@@ -178,6 +178,11 @@
   [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select-pks-set :model/Card :dashboard_id dashboard-id))
 
+(mu/defn questions-of-dashboards
+  "The `:id` and `:name` of the Cards internal to the Dashboards with `dashboard-ids`."
+  [dashboard-ids :- [:sequential ::lib.schema.id/dashboard]]
+  (mdb/select-batched #(t2/select [:model/Card :id :name] :dashboard_id [:in %]) dashboard-ids))
+
 (mu/defn cards-to-set-archived
   "The Cards with `card-ids` whose `archived` flag differs from `archived?`, which setting it changes."
   [card-ids  :- [:sequential ::lib.schema.id/card]

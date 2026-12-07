@@ -13,12 +13,15 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.models.interface :as mi]
+   [metabase.notification.task.send :as task.notification]
+   [metabase.notification.test-util :as notification.tu]
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.serialization.core :as serialization]
    [metabase.stale-test :as stale-test]
    [metabase.staleness.core :as staleness]
+   [metabase.task.core :as task]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.test.util :as tu]
@@ -856,6 +859,40 @@
             (statements 1 #(document/delete-documents! (mapv :id %)))
             (is (= (statements 2 #(document/delete-documents! (mapv :id %)))
                    (statements 6 #(document/delete-documents! (mapv :id %)))))))))))
+
+(deftest delete-document-deletes-its-cards-through-the-card-model-test
+  (testing "hard deleting a Document deletes the revisions and alert triggers of the cards saved in it"
+    (mt/with-temp-scheduler!
+      (task/init! ::task.notification/SendNotifications)
+      (mt/with-temp [:model/Document {doc-id :id} {:archived true}]
+        (notification.tu/with-card-notification
+          [notification {:card          {:document_id doc-id}
+                         :subscriptions [{:type            :notification-subscription/cron
+                                          :cron_schedule   "0 0 8 * * ? *"
+                                          :ui_display_type :cron/builder}]}]
+          (let [card-id (-> notification :payload :card_id)]
+            (mt/with-temp [:model/Revision _ {:model "Card", :model_id card-id, :user_id (mt/user->id :crowberto)
+                                              :object {}}]
+              (is (= 1 (count (notification.tu/notification-triggers (:id notification)))))
+              (document/delete-documents! [doc-id])
+              (is (not (t2/exists? :model/Card :id card-id)))
+              (is (not (t2/exists? :model/Revision :model "Card" :model_id card-id)))
+              (is (not (t2/exists? :model/Notification :id (:id notification))))
+              (is (empty? (notification.tu/notification-triggers (:id notification)))))))))))
+
+(deftest delete-document-statement-count-does-not-grow-with-its-cards-test
+  (testing "hard deleting a Document runs as many statements for 6 cards as for 2"
+    (mt/with-model-cleanup [:model/Document :model/Card]
+      (let [counted (fn [n]
+                      (let [[{doc-id :id}] (document/create-documents!
+                                            [{:name "Cards" :creator_id (mt/user->id :rasta)
+                                              :document (documents.tu/text->prose-mirror-ast "text")
+                                              :content_type "application/json+vnd.prose-mirror"}])]
+                        (dotimes [_ n]
+                          (t2/insert! :model/Card (assoc (mt/with-temp-defaults :model/Card) :document_id doc-id)))
+                        (events.tu/statement-count! #(document/delete-documents! [doc-id]))))]
+        (counted 1)
+        (is (= (counted 2) (counted 6)))))))
 
 (deftest create-documents-with-different-columns-test
   (mt/with-model-cleanup [:model/Document]
