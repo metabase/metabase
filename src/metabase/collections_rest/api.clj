@@ -76,7 +76,7 @@
   If personal-only is `true`, then return only personal collections where `personal_owner_id` is not `nil`.
 
   If `authority-level` is given, return only the Collections with that authority level, each with its
-  `effective_ancestors`, and without the Root Collection."
+  `effective_ancestors`; the list then leaves out the Root Collection."
   {:scope api-scope/data-app}
   [_route-params
    {:keys [archived authority-level exclude-other-user-collections namespace personal-only]}

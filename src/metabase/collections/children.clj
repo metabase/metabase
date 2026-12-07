@@ -49,10 +49,9 @@
   the root, if `collection-id` is `nil`) and its immediate children, to avoid reading the entire collection tree when it
   is not necessary.
 
-  For archived, we can either include only archived items (when archived is truthy) or exclude archived items (when
-  archived is falsey).
-
-  The Trash Collection itself (the container for archived items) is left out when `archived` is false.
+  With `archived` true, this selects only archived collections and the Trash Collection (the container for archived
+  items); with `archived` false, it leaves out both; with `archived` nil, it leaves out archived collections and keeps
+  the Trash Collection.
 
   If `personal-only` is true, this selects only personal collections, those whose `personal_owner_id` is not `nil`.
 

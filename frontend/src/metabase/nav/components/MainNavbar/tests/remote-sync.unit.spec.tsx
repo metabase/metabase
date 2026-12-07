@@ -47,8 +47,8 @@ function setupRemoteSync({
   });
 }
 
-describe("nav > containers > MainNavbar > remote sync", () => {
-  it("should show library section and synced collections in official collections section while remote sync is enabled", async () => {
+describe("nav > components > MainNavbar > remote sync", () => {
+  it("should show synced collections in official collections section and keep library section while remote sync is enabled", async () => {
     await setupRemoteSync({ isRemoteSyncEnabled: true });
 
     const librarySection = screen.getByRole("section", { name: "Library" });
@@ -107,7 +107,7 @@ describe("nav > containers > MainNavbar > remote sync", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("should show library section and synced collections in collections section while remote sync is disabled", async () => {
+  it("should show synced collections in collections section and keep library section while remote sync is disabled", async () => {
     await setupRemoteSync({ isRemoteSyncEnabled: false });
 
     expect(

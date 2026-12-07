@@ -28,10 +28,10 @@ export function OfficialCollectionsWarning({
       stackProps={SETTINGS_CARD_STACK_PROPS}
     >
       <Text>
-        {t`Git integration replaces the old Official collections and content verification features. Synced content is what's official now. When git integration is enabled, the old features are hidden, including their badges.`}
+        {t`Git integration replaces the old Official collections and content verification features. Synced content is what's official now. When git integration is enabled, the old features are hidden, including their badges. Metabot's "Only use verified or curated content" setting stays while it's on.`}
       </Text>
       <Text>
-        {t`To keep their content official, move your old Official collections into a synced collection. Each one goes into git with all of its contents and sub-collections. Here's every collection that was marked as official.`}
+        {t`To keep their content official, move your old Official collections into a synced collection. Each one goes into git with all of its contents and sub-collections. Here's every collection that was marked as official, under its parent collections.`}
       </Text>
       <OfficialCollectionsTable collections={collections} />
     </SettingsSection>
