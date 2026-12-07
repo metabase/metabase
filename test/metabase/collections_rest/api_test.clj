@@ -830,6 +830,21 @@
                            (cc))))]
       (is (= (call-count 2) (call-count 6))))))
 
+(deftest root-collection-items-query-count-test
+  (testing "listing more root Collections, sample ones among them, issues no more statements"
+    (let [items!     #(mt/user-http-request :crowberto :get 200 "collection/root/items" :models "collection")
+          call-count (fn [n]
+                       (mt/with-model-cleanup [:model/Collection]
+                         (t2/insert! :model/Collection (for [i (range n)]
+                                                         {:name      (str "Root items " i)
+                                                          :location  "/"
+                                                          :is_sample (even? i)}))
+                         (items!)
+                         (t2/with-call-count [cc]
+                           (items!)
+                           (cc))))]
+      (is (= (call-count 2) (call-count 6))))))
+
 (deftest collection-items-metadata-query-count-test
   (testing "GET /api/collection/:id/items/metadata builds each type of item once per query it needs, for a non-admin too"
     (mt/when-ee-evailable
