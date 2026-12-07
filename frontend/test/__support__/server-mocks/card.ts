@@ -413,10 +413,13 @@ type CardQueryRequest = {
 
 /**
  * Answers `POST /api/card/:id/query` for every card with the dataset, or the
- * status code, that `getResponse` returns for the request.
+ * status code, that `getResponse` returns for the request. A promise holds
+ * the response until the test resolves it.
  */
 export function setupCardQueriesEndpoint(
-  getResponse: (request: CardQueryRequest) => Dataset | number,
+  getResponse: (
+    request: CardQueryRequest,
+  ) => Dataset | number | Promise<Dataset>,
 ) {
   const routeName = "card-queries";
   fetchMock.post(

@@ -16,8 +16,14 @@ import { isObject } from "metabase-types/guards";
 import type { MockResponse } from "./types";
 import { parseRequestBody } from "./util";
 
+/**
+ * Answers `POST /api/dataset` with `response`. A status code, or a status with
+ * a body, makes the request fail.
+ */
 export function setupAdhocQueryEndpoint(
-  response: MockResponse<Dataset | Response>,
+  response: MockResponse<
+    Dataset | Response | number | { status: number; body: unknown }
+  >,
   options?: UserRouteConfig,
 ) {
   fetchMock.post("path:/api/dataset", response, options);
