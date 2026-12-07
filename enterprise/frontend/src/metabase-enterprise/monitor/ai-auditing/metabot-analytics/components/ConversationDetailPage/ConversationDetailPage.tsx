@@ -472,7 +472,7 @@ function SqlGeneratedQueryCard({ query }: { query: GeneratedQuery }) {
           {runUrl && (
             <Button
               component="a"
-              href={runUrl}
+              href={Urls.getSubpathSafeUrl(runUrl)}
               target="_blank"
               rel="noreferrer"
               variant="filled"
@@ -567,7 +567,7 @@ function NotebookGeneratedQueryCard({
           </Text>
           <Button
             component="a"
-            href={runUrl}
+            href={Urls.getSubpathSafeUrl(runUrl)}
             target="_blank"
             rel="noreferrer"
             variant="filled"
