@@ -75,7 +75,7 @@
 (methodical/defmethod t2/batched-hydrate [:model/CustomVizPlugin :can_write]
   "Whether the current user can write each of `plugins`, the bundle hashes of those read without one loaded once."
   [_model k plugins]
-  (let [read-only? (remote-sync/read-only?)
+  (let [read-only? (remote-sync/current-worktree-read-only?)
         id->hash   (when (and api/*is-superuser?* read-only?)
                      (some->> plugins
                               (keep #(when (and % (not (contains? % :bundle_hash))) (:id %)))
@@ -93,13 +93,13 @@
 (defmethod mi/can-create? :model/CustomVizPlugin
   [_model _plugin]
   (and api/*is-superuser?*
-       (not (remote-sync/read-only?))))
+       (not (remote-sync/current-worktree-read-only?))))
 
 (defmethod mi/can-update? :model/CustomVizPlugin
   [plugin changes]
   (cond
     (not api/*is-superuser?*)         false
-    (not (remote-sync/read-only?))    true
+    (not (remote-sync/current-worktree-read-only?))    true
     ;; a read-only instance runs only the repository's code: a plugin can be taken off a dev server, not put on one
     (some? (:dev_bundle_url changes)) false
     :else                             (not (remote-sync/synced-changes? :model/CustomVizPlugin plugin changes))))
