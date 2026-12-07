@@ -1,7 +1,7 @@
 (ns metabase.query-processor.middleware.permissions
   "Middleware for checking that the current user has permissions to run the current query."
   (:require
-   [metabase.api.common :refer [*current-user-id*]]
+   [metabase.api.common :refer [*current-user-id* *is-superuser?* *previewing-admin-id*]]
    [metabase.audit-app.core :as audit]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata.protocols :as lib.metadata.protocols]
@@ -122,6 +122,22 @@
                                           (lib/query (qp.store/metadata-provider) query))]
             (check-query-permissions* query)))))))
 
+(defn- check-no-typed-sql-in-preview
+  "Throws a 403 when a preview runs SQL that isn't a saved Card's or a Sandbox's: typed SQL can write to the Database.
+  A saved Card's SQL runs as written, a write included, as it does when the person opens the Card. SQL run under
+  `as-admin` passes: the person is never an admin, so the server chose that SQL, such as the query that learns the
+  columns of a Sandbox's SQL question."
+  [query]
+  (when (and *previewing-admin-id*
+             (not *is-superuser?*)
+             (not *card-id*)
+             (:native? (query-perms/query->source-ids query)))
+    (throw (ex-info (tru "This preview is read-only, so only saved SQL questions can run.")
+                    {:type               qp.error-type/missing-required-permissions
+                     :permissions-error? true
+                     :status-code        403
+                     :error-code         "preview-read-only"}))))
+
 (defn check-query-permissions
   "Middleware that check that the current user has permissions to run the current query. This only applies if
   `*current-user-id*` is bound. In other cases, like when running public Cards or sending pulses, permissions need to
@@ -129,6 +145,7 @@
   'publishing' a Card)."
   [qp]
   (fn [query rff]
+    (check-no-typed-sql-in-preview query)
     (check-query-permissions* query)
     (qp query rff)))
 

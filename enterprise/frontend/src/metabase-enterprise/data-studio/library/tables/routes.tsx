@@ -1,5 +1,3 @@
-import type { ComponentType } from "react";
-
 import { PLUGIN_DEPENDENCIES } from "metabase/plugins";
 import { Route } from "metabase/router";
 
@@ -11,9 +9,6 @@ import { Route } from "metabase/router";
  * The core data model routes load their own measure and segment pages from the
  * same two directories, under a chunk name of their own. See the note there for
  * why the two names stay apart.
- *
- * The admin guard stays eager: it has to decide before there is anything to
- * show.
  */
 const tableOverviewPage = () =>
   import(
@@ -96,16 +91,14 @@ const measureDependenciesPage = () =>
     Component: PublishedTableMeasureDependenciesPage,
   }));
 
-export function getDataStudioTableRoutes(IsAdmin: ComponentType) {
+export function getDataStudioTableRoutes() {
   return (
     <Route path="tables">
       <Route path=":tableId" lazy={tableOverviewPage} />
       <Route path=":tableId/fields" lazy={tableFieldsPage} />
       <Route path=":tableId/fields/:fieldId" lazy={tableFieldsPage} />
       <Route path=":tableId/segments" lazy={tableSegmentsPage} />
-      <Route path=":tableId/segments/new" element={<IsAdmin />}>
-        <Route index lazy={newSegmentPage} />
-      </Route>
+      <Route path=":tableId/segments/new" lazy={newSegmentPage} />
       <Route path=":tableId/segments/:segmentId" lazy={segmentDetailPage} />
       <Route
         path=":tableId/segments/:segmentId/revisions"
@@ -120,9 +113,7 @@ export function getDataStudioTableRoutes(IsAdmin: ComponentType) {
         </Route>
       )}
       <Route path=":tableId/measures" lazy={tableMeasuresPage} />
-      <Route path=":tableId/measures/new" element={<IsAdmin />}>
-        <Route index lazy={newMeasurePage} />
-      </Route>
+      <Route path=":tableId/measures/new" lazy={newMeasurePage} />
       <Route path=":tableId/measures/:measureId" lazy={measureDetailPage} />
       <Route
         path=":tableId/measures/:measureId/revisions"

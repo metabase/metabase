@@ -6,6 +6,8 @@
    [metabase-enterprise.serialization.test-util :as ts]
    [metabase-enterprise.serialization.v2.extract :as extract]
    [metabase-enterprise.serialization.v2.select :as select]
+   [metabase-enterprise.serialization.v2.storage :as storage]
+   [metabase-enterprise.serialization.v2.storage.files :as storage.files]
    [metabase.audit-app.core :as audit]
    [metabase.collections.test-utils :refer [personal-collection]]
    [metabase.core.core :as mbc]
@@ -16,7 +18,8 @@
    [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.util.json :as json]
-   [toucan2.core :as t2]))
+   [toucan2.core :as t2]
+   [toucan2.pipeline :as t2.pipeline]))
 
 (set! *warn-on-reflection* true)
 
@@ -503,6 +506,15 @@
         (is (= #{(:entity_id c)}
                (ids-by-model "Collection" ser)))))))
 
+(deftest prefixed-entity-id-in-targets-test
+  (mt/with-temp [:model/Collection c {:name "Top-Level Collection"}]
+    (testing "Extracting by `eid:`-prefixed entity id, as CLI export --collection passes it, works"
+      (let [ser (extract/extract {:targets       (extract/make-targets-of-type :model/Collection
+                                                                               [(str "eid:" (:entity_id c))])
+                                  :no-settings   true
+                                  :no-data-model true})]
+        (is (contains? (ids-by-model "Collection" ser) (:entity_id c)))))))
+
 (deftest extract-single-collection-test
   (mt/with-empty-h2-app-db!
     (ts/with-temp-dpc
@@ -963,6 +975,98 @@
                                                     ["Collection" "abcdefghijklmnopqrstu"]
                                                     [:model/Collection (:id b)]]))
                               [:status-code :model :id]))))))))
+
+(defn- insert-export-content!
+  "Inserts `n` top-level Collections, each with a child holding two Cards, a Dashboard with a tab, a filter fed by one of
+  the Cards and a dashcard with a series, a Timeline with an event, and a Document, and returns the top-level ids."
+  [n]
+  (let [mp      (mt/metadata-provider)
+        query   (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+        user-id (mt/user->id :crowberto)
+        roots   (t2/insert-returning-pks! :model/Collection (for [i (range n)] {:name (str "Export " i) :location "/"}))]
+    (doseq [root-id roots]
+      (let [coll-id           (t2/insert-returning-pk! :model/Collection {:name     (str "Export child " root-id)
+                                                                          :location (str "/" root-id "/")})
+            [card-id series-id] (t2/insert-returning-pks! :model/Card
+                                                          (for [card-name ["Export card" "Export series card"]]
+                                                            {:name                   card-name
+                                                             :collection_id          coll-id
+                                                             :creator_id             user-id
+                                                             :database_id            (mt/id)
+                                                             :table_id               (mt/id :venues)
+                                                             :display                :table
+                                                             :dataset_query          query
+                                                             :visualization_settings {}}))
+            dash-id           (t2/insert-returning-pk!
+                               :model/Dashboard
+                               {:name          "Export dashboard"
+                                :collection_id coll-id
+                                :creator_id    user-id
+                                :parameters    [{:id                   "venue"
+                                                 :name                 "Venue"
+                                                 :slug                 "venue"
+                                                 :type                 "category"
+                                                 :values_source_type   "card"
+                                                 :values_source_config {:card_id     card-id
+                                                                        :value_field (lib/->legacy-MBQL-ref
+                                                                                      (lib/ref (lib.metadata/field mp (mt/id :venues :name))))}}]})
+            tab-id            (t2/insert-returning-pk! :model/DashboardTab {:dashboard_id dash-id :name "Tab" :position 0})
+            dashcard-id       (t2/insert-returning-pk! :model/DashboardCard {:dashboard_id     dash-id
+                                                                             :dashboard_tab_id tab-id
+                                                                             :card_id          card-id
+                                                                             :row 0 :col 0 :size_x 4 :size_y 4})
+            timeline-id       (t2/insert-returning-pk! :model/Timeline {:name          "Export timeline"
+                                                                        :collection_id coll-id
+                                                                        :creator_id    user-id})]
+        (t2/insert! :model/DashboardCardSeries {:dashboardcard_id dashcard-id :card_id series-id :position 0})
+        (t2/insert! :model/TimelineEvent {:timeline_id  timeline-id
+                                          :name         "Export event"
+                                          :timestamp    #t "2026-01-01T00:00:00Z"
+                                          :timezone     "UTC"
+                                          :time_matters false
+                                          :creator_id   user-id})
+        (t2/insert! :model/Document {:name          "Export document"
+                                     :collection_id coll-id
+                                     :creator_id    user-id
+                                     :content_type  "application/json+vnd.prose-mirror"
+                                     :document      {:type "doc" :content []}})))
+    roots))
+
+(defn- measure-bound-parameters
+  "What `thunk` returns, paired with the most parameters one app-DB statement bound while it ran."
+  [thunk]
+  (let [most (atom 0)]
+    (binding [t2.pipeline/*compile* (fn [query-type model query]
+                                      (let [compiled (t2.pipeline/compile query-type model query)]
+                                        (when (vector? compiled)
+                                          (swap! most max (dec (count compiled))))
+                                        compiled))]
+      [(thunk) @most])))
+
+(deftest export-statement-parameter-count-test
+  (testing "no statement of a Collection export binds more parameters when the export takes more content (#62033)"
+    (mt/with-partition-size 2
+      (let [export! (fn [n]
+                      (t2/with-transaction [_conn nil {:rollback-only true}]
+                        (let [roots (insert-export-content! n)]
+                          (ts/with-random-dump-dir [dump-dir "serdes-parameters"]
+                            (measure-bound-parameters
+                             #(-> (serialization/with-export-transaction
+                                    (storage/store! (extract/extract {:targets       (mapv (fn [id] [:model/Collection id]) roots)
+                                                                      :no-settings   true
+                                                                      :no-data-model true
+                                                                      :no-transforms true})
+                                                    (storage.files/file-writer dump-dir)))
+                                  :entity-counts
+                                  (select-keys ["Card" "Collection" "Dashboard" "Document" "Timeline"])))))))]
+        (export! 1)
+        (let [[small-counts small-most] (export! 3)
+              [large-counts large-most] (export! 9)]
+          (testing "the exports take all the content"
+            (is (= [{"Card" 6 "Collection" 6 "Dashboard" 3 "Document" 3 "Timeline" 3}
+                    {"Card" 18 "Collection" 18 "Dashboard" 9 "Document" 9 "Timeline" 9}]
+                   [small-counts large-counts])))
+          (is (= small-most large-most)))))))
 
 (deftest exploration-content-left-out-test
   (testing "exploration Documents and Cards their Summary document materializes are not exported"

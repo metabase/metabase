@@ -325,6 +325,7 @@ describe("scenarios > question > summarize sidebar > pivot and other visualizati
     cy.button("Pivot into rows and columns").click();
     H.addSummaryRow("Category");
     cy.wait("@pivotQuery");
+    H.summaryWell("columns").findByLabelText("Add a grouping by name").click();
     H.clickSummaryField("Created At", { section: "Orders" });
     cy.wait("@pivotQuery");
     assertPivotWells();
@@ -489,9 +490,7 @@ function formulaEditor() {
 }
 
 function formulaChip(name: string) {
-  return H.summarySidebar().findByRole("button", {
-    name: `Edit the formula of ${name}`,
-  });
+  return H.summarySidebar().findByRole("group", { name });
 }
 
 function getResult(body: {
@@ -541,6 +540,7 @@ describe("scenarios > question > summarize sidebar > pivot round trip", () => {
     cy.wait("@pivotQuery");
     H.addSummaryRow("Category");
     cy.wait("@pivotQuery");
+    H.summaryWell("columns").findByLabelText("Add a grouping by name").click();
     H.clickSummaryField("Created At", { section: "Orders" });
     cy.wait("@pivotQuery");
     H.changeSummaryGroupingBucket("Created At: Month", "Year");

@@ -1,4 +1,5 @@
-import type { Card, RawSeries } from "metabase-types/api";
+import type { Card, CardDisplayType, RawSeries } from "metabase-types/api";
+import type { ColorSettings } from "metabase-types/api/color-settings";
 import { createMockCard } from "metabase-types/api/mocks/card";
 import {
   createMockColumn,
@@ -132,5 +133,70 @@ describe("static viz remapped row charts", () => {
     expect(content).toContain("Type A");
     expect(content).toContain("Type B");
     expect(content).toContain("Team A");
+  });
+});
+
+const CUSTOM_COLORS: ColorSettings = {
+  brand: "#8A2BE2",
+  filter: "#D2691E",
+  summarize: "#228B22",
+};
+
+const CSS_ONLY_COLOR = /color-mix|var\(/;
+
+const DISPLAYS: CardDisplayType[] = [
+  "bar",
+  "line",
+  "area",
+  "combo",
+  "row",
+  "scatter",
+  "waterfall",
+  "pie",
+  "funnel",
+  "treemap",
+  "boxplot",
+  "progress",
+];
+
+const makeDisplayRawSeries = (display: CardDisplayType): RawSeries<Card> =>
+  makeRawSeries().map(({ data }) => ({
+    card: createMockCard({ display }),
+    data,
+  }));
+
+describe("static viz with custom brand, filter and summarize colors", () => {
+  it.each(DISPLAYS)("renders %s chart in colors Batik can parse", (display) => {
+    const { type, content } = renderChart({
+      rawSeries: makeDisplayRawSeries(display),
+      dashcardSettings: {},
+      options: { ...makeOptions(), applicationColors: CUSTOM_COLORS },
+    });
+
+    expect(type).toBe("svg");
+    expect(content).not.toMatch(CSS_ONLY_COLOR);
+  });
+
+  it("renders gauge in colors Batik can parse", () => {
+    const { type, content } = renderChart({
+      kind: "gauge",
+      card: {
+        visualization_settings: {
+          "gauge.segments": [
+            { min: 0, max: 50, color: "#ED6E6E", label: "" },
+            { min: 50, max: 70, color: "#F9CF48", label: "" },
+            { min: 70, max: 100, color: "#84BB4C", label: "" },
+          ],
+        },
+      },
+      data: {
+        cols: [createMockColumn({ name: "75", base_type: "type/Integer" })],
+        rows: [[75]],
+      },
+      tokenFeatures: makeOptions().tokenFeatures,
+    });
+
+    expect(type).toBe("svg");
+    expect(content).not.toMatch(CSS_ONLY_COLOR);
   });
 });

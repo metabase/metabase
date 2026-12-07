@@ -146,12 +146,38 @@ MB_DB_TYPE=h2 ./bin/test-agent :only '[metabase.app-db.schema-migrations-test/gl
 
 ## The app DB snapshot
 
-Test app DBs, and migration tests that start after the snapshot boundary, load a checked-in dump of a migrated app DB
-from `test_resources/app_db_snapshots/` instead of replaying the whole changelog. A new changeset needs no extra step,
-since it runs after the snapshot loads wherever it sits in the changelog, before the boundary included. Editing a
-changeset, or the code of a custom migration, that the snapshot already records changes what the snapshot should
-hold, and the drift test in `metabase.app-db.snapshot-test` then fails. Regenerating and moving the boundary are
-described in the namespace docstring of `metabase.app-db.snapshot-test-util.generate`.
+Test app DBs load the newest snapshot. Migration tests load the newest snapshot with a boundary before their start.
+Tests fetch the SQL from S3 through the translation CDN. They verify the SQL against
+`test_resources/app_db_snapshots/SHA256SUMS` and reuse it from `~/.cache/metabase/app-db-snapshots/`, which every
+worktree shares. `MB_APP_DB_SNAPSHOT_CACHE` moves it. Without network, a download stops after 10 seconds, the test
+JVM stops trying, and tests migrate from scratch. Any other fetch failure, such as a checksum mismatch or an error
+response from the CDN, is logged as an error, and tests that need that file migrate from scratch.
+
+A new changeset runs after the snapshot loads. If the drift test fails for a new changeset, check that an existing
+installation can apply it late. Fix the changeset, not the snapshot.
+
+To add a version, choose the last changeset to include. It must have a `vNN.` id. Create
+`test_resources/app_db_snapshots/<version>/meta.edn` with that id and the date of that changeset, for example:
+
+```edn
+{:through-changeset-id "v67.2027-01-15T00:00:00"
+ :executed-at          "2027-01-15T00:00:00Z"}
+```
+
+`:executed-at` is the `dateexecuted` of every changelog row in the snapshot. The workflow never changes it, so
+regenerating an unchanged schema writes the same file.
+
+Merge it to `master`. A push to `master` that changes a `meta.edn` starts the Publish App DB Snapshots workflow. It
+generates all five database variants of each version whose `meta.edn` has no `:generated-at`, and publishes the SQL
+to `s3://metabase-ci-infra/app-db-snapshots/`. It writes `:generated-at` (the time it generated the files) and the
+new `SHA256SUMS`, and opens a PR that merges automatically when CI passes. Tests ignore a version until it has a
+`:generated-at`, and the newest version with one is the one test app DBs load.
+
+To move a boundary, change `:through-changeset-id` and `:executed-at`, and remove `:generated-at`, in the same PR. Tests ignore that
+version until the workflow regenerates it after the merge.
+
+To retry a failed run, rerun it: it reuses the branch and PR an earlier attempt pushed. To regenerate every version,
+run `gh workflow run publish-app-db-snapshots.yml -f all=true`.
 
 ## Running and rolling back in development
 

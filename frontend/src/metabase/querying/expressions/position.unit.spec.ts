@@ -1,6 +1,6 @@
 import expression from "ts-dedent";
 
-import { enclosingFunction } from "./position";
+import { enclosingFunction, tokenAtPos } from "./position";
 
 describe("enclosingFunction", () => {
   function setup(doc: string) {
@@ -176,4 +176,18 @@ describe("enclosingFunction", () => {
       },
     });
   });
+});
+
+describe("tokenAtPos", () => {
+  it.each(["[Profit and loss", "[Address line 2", "[Product → Vend"])(
+    "includes the opening bracket when completing %s",
+    (text) => {
+      const source = `sum(${text}`;
+      expect(tokenAtPos(source, source.length)).toMatchObject({
+        text,
+        start: 4,
+        end: source.length,
+      });
+    },
+  );
 });

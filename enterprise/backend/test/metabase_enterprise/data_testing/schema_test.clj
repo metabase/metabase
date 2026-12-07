@@ -225,7 +225,7 @@
            (explained ::data-testing.schema/expectations
                       (normalized [(empty-sql "dup") (empty-sql "dup")])))))
   (testing "and an input's format, which is the same kind of dispatch"
-    (is (= #{"unknown format :nope, must be one of: rows, sql"}
+    (is (= #{"unknown format :nope, must be one of: fixture, rows, sql"}
            (explained ::data-testing.schema/inputs [{:table {:name "PEOPLE"} :format :nope}])))))
 
 ;;; ---------------------------------- One test shape, one subject key per type ----------------------------------
@@ -257,6 +257,17 @@
         (is (not (mr/validate (schema "") (merge saved definition {other-key 1}))))))))
 
 ;;; ---------------------------------------------- now ----------------------------------------------
+
+(deftest only-the-listed-test-types-take-now-test
+  (let [with-now   #'data-testing.schema/with-now
+        takes-now? (fn [subject-key]
+                     (mr/validate (with-now [:map {:closed true}] subject-key ::data-testing.schema/now)
+                                  {:now nil}))]
+    (testing "control: card, transform and segment tests take `now`"
+      (is (= {:card_id true :transform_id true :segment_id true}
+             (into {} (map (juxt identity takes-now?)) [:card_id :transform_id :segment_id]))))
+    (testing "a test type that is not listed takes none, so a new test type has no `now` until it is listed"
+      (is (false? (takes-now? :action_id))))))
 
 (defn- now-valid?
   "Whether `value`, as a client sends it, decodes to a valid `now`."

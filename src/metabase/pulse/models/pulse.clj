@@ -95,6 +95,7 @@
 
 (t2/define-before-insert :model/Pulse
   [pulse]
+  (mdb/check-default-worktree (tru "Subscriptions and alerts can only be created in the default worktree."))
   (cond-> (new-pulse pulse)
     (:dashboard_id pulse) (assoc :collection_id (pulse.db/dashboard-collection-clause (:dashboard_id pulse)))))
 
@@ -1085,10 +1086,6 @@
                          with-cards)]
     (into (replace-pulse-cards! changed (or existing {}))
           (replace-pulse-channels! (into {} (comp (filter #(contains? % :channels)) (map (juxt :id :channels))) rows)))))
-
-(defmethod collection/shift-positions-in-collection! :model/Pulse
-  [_model collection-id positions direction]
-  (pulse.db/shift-pulse-positions! collection-id positions direction))
 
 (defmethod collection/positioned-rows-in-collections :model/Pulse
   [_model collection-ids]
