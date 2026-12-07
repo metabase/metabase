@@ -30,6 +30,10 @@
 (def blob-allowed-prefixes
   "Classes job data serializes to: the EDN value space plus Quartz's own wrappers (`org.quartz.*`,
   e.g. `JobDataMap`)."
+  ;; Widening this list needs care in a cluster. A node that refuses a class fails trigger acquisition on job data
+  ;; holding it, and at startup ([[metabase.task.impl]]) deletes jobs and sets triggers to ERROR over it. Ship the
+  ;; wider reader in one release before anything writes the new class. The same goes for the reader's array-length and
+  ;; depth limits: raise a limit in one release, and write job data past the old limit only in a later one.
   (conj deserialization-allowlist/clojure-data-prefixes "org.quartz."))
 
 (defn object-from-blob-std
@@ -38,7 +42,8 @@
   [^ResultSet rs ^String col]
   (let [^Blob blob (.getBlob rs col)]
     (when (and blob (pos? (.length blob)))
-      (deserialization-allowlist/read-object (.getBinaryStream blob) blob-allowed-prefixes))))
+      ;; Read the bytes first, so a database failure is a `SQLException` and every `IOException` comes from the bytes.
+      (deserialization-allowlist/read-object-bytes (.getBytes blob 1 (int (.length blob))) blob-allowed-prefixes))))
 
 (defn object-from-blob-postgres
   "`getObjectFromBlob` for `PostgreSQLDelegate` — reads via `getBytes` like the base class, but through
