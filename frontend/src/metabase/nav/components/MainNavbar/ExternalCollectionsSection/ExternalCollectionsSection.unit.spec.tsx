@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionsEndpoints,
+  setupCreateCollectionEndpointWithError,
   setupGetCollectionEndpoint,
   setupNamespacedRootCollectionEndpoints,
 } from "__support__/server-mocks";
@@ -121,6 +122,25 @@ describe("ExternalCollectionsSection > new shared collection modal", () => {
     expect(screen.queryByText(/Collection type/i)).not.toBeInTheDocument();
     expect(screen.queryByText("Regular")).not.toBeInTheDocument();
     expect(screen.queryByText("Official")).not.toBeInTheDocument();
+  });
+
+  it("keeps modal open and shows error when collection fails to be created", async () => {
+    await setup({ isAdmin: true, canWriteToSharedCollectionRoot: true });
+    await screen.findByText("External collections");
+    setupGetCollectionEndpoint(MOCK_TENANT_COLLECTIONS[0]);
+    setupCreateCollectionEndpointWithError({ error: "Name is already taken" });
+
+    await userEvent.click(screen.getByRole("button", { name: /add/i }));
+    await userEvent.type(
+      await screen.findByLabelText("Name"),
+      "Shared collection",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Create" }));
+
+    expect(
+      await screen.findByText("Name is already taken"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("New shared collection")).toBeInTheDocument();
   });
 });
 
