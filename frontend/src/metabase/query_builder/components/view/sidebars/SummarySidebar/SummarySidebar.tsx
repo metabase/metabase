@@ -1,5 +1,5 @@
 import { DndContext } from "@dnd-kit/core";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { t } from "ttag";
 
 import { useTranslateContent } from "metabase/content-translation/hooks";
@@ -22,6 +22,10 @@ import {
 import { useSummaryFormulaGenerator } from "./SummaryFormulaGenerator";
 import S from "./SummarySidebar.module.css";
 import { SummaryWells } from "./SummaryWells";
+import {
+  type SummaryFieldAddedEventDetail,
+  trackSummaryFieldAdded,
+} from "./analytics";
 import type {
   SummaryField,
   SummaryFieldSection,
@@ -37,6 +41,7 @@ import {
   areQueriesEqual,
   clearWell,
   getFieldSections,
+  hasNewSummaryClause,
   replaceWellWithField,
 } from "./utils";
 
@@ -51,8 +56,35 @@ function translateSections(
   }));
 }
 
-function getFieldWellId(field: SummaryField): SummaryWellId {
-  return field.kind === "column" ? "columns" : "values";
+/**
+ * The well for a field that is clicked in the field list. In pivot mode, a column goes to the
+ * focused dimension well. When no dimension well has the focus, it goes to the first empty
+ * dimension well, or to `columns` when both have items.
+ */
+function getTargetFieldWellId(
+  field: SummaryField,
+  {
+    isPivotMode,
+    focusedWellId,
+    hasColumnItems,
+    hasRowItems,
+  }: {
+    isPivotMode: boolean;
+    focusedWellId: SummaryWellId | null;
+    hasColumnItems: boolean;
+    hasRowItems: boolean;
+  },
+): SummaryWellId {
+  if (field.kind !== "column") {
+    return "values";
+  }
+  if (!isPivotMode) {
+    return "columns";
+  }
+  if (focusedWellId === "columns" || focusedWellId === "rows") {
+    return focusedWellId;
+  }
+  return hasColumnItems && !hasRowItems ? "rows" : "columns";
 }
 
 type SummarySidebarProps = Omit<UpdateQueryHookProps, "onQueryChange"> & {
@@ -61,6 +93,7 @@ type SummarySidebarProps = Omit<UpdateQueryHookProps, "onQueryChange"> & {
   onQueryChange: (
     nextQuery: Lib.Query,
     pivotChange?: SummaryPivotChange,
+    isInPlaceColumnChange?: boolean,
   ) => void;
 };
 
@@ -107,7 +140,11 @@ export function SummarySidebar({
         summaryGeneratedExpressions: result.generatedExpressions,
       }),
     );
-    onQueryChange(result.query, syncLayoutWithQuery(result.query, addedWellId));
+    onQueryChange(
+      result.query,
+      syncLayoutWithQuery(result.query, addedWellId),
+      options?.isInPlaceColumnChange,
+    );
   };
   const tc = useTranslateContent();
   const sections = useMemo(
@@ -129,8 +166,20 @@ export function SummarySidebar({
     const nextSummary = isGroupingWithoutValues
       ? Lib.aggregateByCount(nextQuery, stageIndex)
       : nextQuery;
-    if (!areQueriesEqual(query, nextSummary)) {
+    const isChanged = !areQueriesEqual(query, nextSummary);
+    if (isChanged) {
       handleQueryChange(nextSummary, { isFormulaCreated }, wellId);
+    }
+    return isChanged;
+  };
+
+  const handleFieldAdd = (
+    nextQuery: Lib.Query,
+    wellId: SummaryWellId,
+    detail: SummaryFieldAddedEventDetail,
+  ) => {
+    if (handleWellAdd(nextQuery, wellId)) {
+      trackSummaryFieldAdded(wellId, detail);
     }
   };
 
@@ -157,15 +206,40 @@ export function SummarySidebar({
       handleWellAdd(nextQuery, wellId, wellId !== "values"),
   });
 
-  const handleAdd = (wellId: SummaryWellId, field: SummaryField) =>
-    handleWellAdd(addField(query, stageIndex, wellId, field), wellId);
+  const handleAdd = (
+    wellId: SummaryWellId,
+    field: SummaryField,
+    detail: SummaryFieldAddedEventDetail,
+  ) =>
+    handleFieldAdd(addField(query, stageIndex, wellId, field), wellId, detail);
+
+  const focusedWellIdRef = useRef<SummaryWellId | null>(null);
+  const fieldListDrawerRef = useRef<HTMLDivElement>(null);
+  const isInFieldList = (target: EventTarget | null) =>
+    target instanceof Node && fieldListDrawerRef.current?.contains(target);
+  const getFieldListWellId = (field: SummaryField) =>
+    getTargetFieldWellId(field, {
+      isPivotMode,
+      focusedWellId: focusedWellIdRef.current,
+      hasColumnItems: columnItems.length > 0,
+      hasRowItems: rowItems.length > 0,
+    });
 
   const handleFieldSelect = (field: SummaryField) => {
-    const wellId = getFieldWellId(field);
-    handleWellAdd(
-      replaceWellWithField(query, stageIndex, wellId, field, layout.rows),
+    const wellId = getFieldListWellId(field);
+    const nextQuery = replaceWellWithField(
+      query,
+      stageIndex,
       wellId,
+      field,
+      layout.rows,
     );
+    const isFieldAdded =
+      handleWellAdd(nextQuery, wellId) &&
+      hasNewSummaryClause(query, nextQuery, stageIndex, wellId);
+    if (isFieldAdded) {
+      trackSummaryFieldAdded(wellId, "field_list_click");
+    }
   };
 
   const handleClearAll = () =>
@@ -179,6 +253,8 @@ export function SummarySidebar({
     layout,
     onLayoutChange: changeLayout,
     onWellAdd: handleWellAdd,
+    onFieldAdd: (nextQuery, wellId) =>
+      handleFieldAdd(nextQuery, wellId, "drag_and_drop"),
   });
 
   const [isFieldListOpen, setIsFieldListOpen] = useState(true);
@@ -207,8 +283,14 @@ export function SummarySidebar({
             columnItems={columnItems}
             rowItems={rowItems}
             onPivotToggle={togglePivotMode}
-            onPick={handleAdd}
+            onPick={(wellId, field) => handleAdd(wellId, field, "typeahead")}
             onChange={handleQueryChange}
+            onFocusedWellChange={(wellId, nextFocus) => {
+              // the well keeps the focus for the field list, for example while it is searched
+              if (wellId !== null || !isInFieldList(nextFocus)) {
+                focusedWellIdRef.current = wellId;
+              }
+            }}
           />
           <Flex
             className={S.wellsFooter}
@@ -239,17 +321,29 @@ export function SummarySidebar({
           </Flex>
         </Box>
         <Box
+          ref={fieldListDrawerRef}
           id={fieldListDrawerId}
           className={S.fieldListDrawer}
           data-open={isFieldListOpen || undefined}
           data-testid="summary-field-list-drawer"
+          onBlur={(event) => {
+            if (!isInFieldList(event.relatedTarget)) {
+              focusedWellIdRef.current = null;
+            }
+          }}
         >
           <SummaryFieldList
             query={query}
             stageIndex={stageIndex}
             sections={sections}
             onSelect={handleFieldSelect}
-            onAdd={(field) => handleAdd(getFieldWellId(field), field)}
+            onAdd={(field) =>
+              handleAdd(
+                getFieldListWellId(field),
+                field,
+                "field_list_alt_click",
+              )
+            }
           />
         </Box>
       </Box>

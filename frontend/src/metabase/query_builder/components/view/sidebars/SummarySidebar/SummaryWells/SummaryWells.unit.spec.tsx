@@ -75,6 +75,7 @@ function setup({
       onPivotToggle={jest.fn<void, []>()}
       onPick={onPick}
       onChange={onChange}
+      onFocusedWellChange={jest.fn<void, [SummaryWellId | null]>()}
     />,
   );
 
@@ -304,6 +305,22 @@ describe("SummaryWells", () => {
       );
 
       expect(getLastChange().dimensions).toEqual(["Created At"]);
+    });
+
+    it("moves the focus to the first unit that More shows", async () => {
+      setup();
+
+      await openBucketMenu("Created At: Month");
+      (await screen.findByRole("menuitem", { name: "More…" })).focus();
+      await userEvent.keyboard("{Enter}");
+
+      expect(
+        screen.getByRole("menuitem", { name: "Minute of hour" }),
+      ).toHaveFocus();
+      await userEvent.keyboard("{ArrowDown}");
+      expect(
+        screen.getByRole("menuitem", { name: "Hour of day" }),
+      ).toHaveFocus();
     });
 
     it("opens with every unit when the one in use is a less common one", async () => {
@@ -690,6 +707,9 @@ describe("SummaryWells", () => {
       expect(getValuesField()).toHaveFocus();
 
       await renameChip("Revenue", "Revenue", "{Enter}");
+      expect(onChange.mock.calls[0][1]).toEqual({
+        isInPlaceColumnChange: true,
+      });
       expect(getLastChange().values).toEqual(["Count", "New Revenue"]);
       expect(getValuesField()).toHaveFocus();
     });
@@ -744,6 +764,7 @@ describe("SummaryWells", () => {
         "New Next day: Month",
       ]);
       expect(onChange.mock.calls[0][1]).toEqual({
+        isInPlaceColumnChange: true,
         renamedFormula: { name: "Next day", nextName: "New Next day" },
       });
     });

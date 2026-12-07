@@ -217,7 +217,7 @@
 
 (defn set-time-zone-if-supported!
   "Execute `set-timezone-sql`, if implemented by driver, to set the session time zone. This way of setting the time zone
-  should be considered deprecated in favor of implementing `connection-with-timezone` directly."
+  should be considered deprecated in favor of implementing [[do-with-connection-with-options]] directly."
   {:deprecated "0.35.0"}
   [driver ^Connection conn ^String timezone-id]
   (when timezone-id
@@ -275,7 +275,7 @@
   {:added "0.47.0", :arglists '(^javax.sql.DataSource [driver db-or-id-or-spec options])}
   [driver           :- :keyword
    db-or-id-or-spec :- DbOrIdOrSpec
-   {:keys [^String session-timezone], :as _options} :- ConnectionOptions]
+   _options         :- ConnectionOptions]
   (if-not (u/id db-or-id-or-spec)
     ;; not a Database or Database ID... this is a raw `clojure.java.jdbc` spec, use that
     ;; directly.
@@ -290,19 +290,7 @@
                (= :metadata/database (:lib/type db-or-id-or-spec)) db-or-id-or-spec
                :else (throw (ex-info (tru "Pass a Database ID or the Lib metadata of a Database, not a Database instance.")
                                      {:database-id (u/id db-or-id-or-spec)})))]
-      (if-let [old-method-impl (get-method
-                                ;; honor drivers still implementing the old connection-with-timezone
-                                #_{:clj-kondo/ignore [:deprecated-var]} sql-jdbc.execute.old/connection-with-timezone
-                                driver)]
-        ;; use the deprecated impl for `connection-with-timezone` if one exists.
-        (do
-          (log/warnf "%s is deprecated in Metabase 0.47.0. Implement %s instead."
-                     'connection-with-timezone
-                     'do-with-connection-with-options)
-          (reify DataSource
-            (getConnection [_this]
-              (old-method-impl driver db session-timezone))))
-        (datasource-with-diagnostic-info! driver db)))))
+      (datasource-with-diagnostic-info! driver db))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:private ^:dynamic ^{:added "0.47.0"} *connection-recursion-depth*
@@ -366,8 +354,7 @@
     (f ^java.sql.Connection conn)
 
   with a resolved JDBC connection. Part of the default implementation for [[do-with-connection-with-options]].
-  Generally does not set any `options`, but may set session-timezone if `driver` implements the
-  deprecated [[sql-jdbc.execute.old/connection-with-timezone]] method."
+  Does not set any `options`."
   {:added "0.47.0"}
   [driver           :- :keyword
    db-or-id-or-spec :- [:or ::lib.schema.id/database driver-api/schema.metadata.database :metabase.lib.schema.common/database-details]
@@ -855,7 +842,7 @@
   (let [download-contexts #{:csv-download :xlsx-download :json-download
                             :public-csv-download :public-xlsx-download :public-json-download
                             :embedded-csv-download :embedded-xlsx-download :embedded-json-download
-                            :pulse}]
+                            :pulse :dashboard-subscription}]
     (boolean (download-contexts context))))
 
 (def ^:private drivers-exempt-from-cancelation
@@ -1149,7 +1136,6 @@
 #_{:clj-kondo/ignore [:deprecated-var]}
 (p/import-vars
  [sql-jdbc.execute.old
-  connection-with-timezone
   set-timezone-sql])
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}

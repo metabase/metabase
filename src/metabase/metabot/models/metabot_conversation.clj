@@ -91,16 +91,18 @@
 
 (mu/defn set-metabot-conversation-title-if-missing! :- :int
   "Set the title of the MetabotConversation with `conversation-id` when it has none, returning the number of rows
-  updated."
+  updated.
+  It returns 0 when the conversation has a title, including one a concurrent writer set."
   [conversation-id :- :string
    title           :- :string]
   (t2/with-transaction [_conn]
     (if-let [previous (metabot.db/titleless-conversation conversation-id)]
-      (let [changes {:title title}]
-        (metabot.db/update-conversation! conversation-id changes)
-        (events/publish-event! :event/metabot-conversation-update
-                               (events/update-event {(:id previous) previous} [(assoc changes :id (:id previous))]))
-        1)
+      ;; The title job of a turn and the backfill task can run on different nodes, and the first title written must win.
+      (let [updated (metabot.db/set-missing-conversation-title! conversation-id title)]
+        (when (pos? updated)
+          (events/publish-event! :event/metabot-conversation-update
+                                 (events/update-event {(:id previous) previous} [{:id (:id previous), :title title}])))
+        updated)
       0)))
 
 (mu/defn seed-metabot-conversation!

@@ -19,15 +19,17 @@
   (:require
    [clojure.data :as data]
    [metabase.analyze.core :as analyze]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.metadata.fingerprint :as lib.schema.metadata.fingerprint]
    [metabase.models.interface :as mi]
    [metabase.sync.analyze.table-chunks :as table-chunks]
-   [metabase.sync.interface :as i]
+   [metabase.sync.interface :as sync.interface]
    [metabase.sync.updates :as sync.updates]
    [metabase.sync.util :as sync-util]
    [metabase.tracing.core :as tracing]
    [metabase.util.log :as log]
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
 
 (set! *warn-on-reflection* true)
 
@@ -44,8 +46,8 @@
 
 (def ^:private FieldOrTableInstance
   [:or
-   i/FieldInstance
-   i/TableInstance])
+   ::warehouse-schema.schema/field
+   ::warehouse-schema.schema/table])
 
 (mu/defn- model-updates :- [:maybe :map]
   "The values `updated-model` (a `Field` or a `Table`) sets on `original-model`, throwing for a column classifiers may
@@ -71,7 +73,7 @@
 (mu/defn- classify!
   "Run various classifiers on `field` and its `fingerprint`, returning the updated `field`, with the values to save as
   `::updates` in its metadata."
-  [field                 :- i/FieldInstance
+  [field                 :- ::warehouse-schema.schema/field
    {:keys [exists-name]} :- ClassifyOpts
    fingerprint           :- [:maybe ::lib.schema.metadata.fingerprint/fingerprint]]
   (sync-util/with-error-handling (format "Error classifying %s" (sync-util/name-for-logging field))
@@ -109,32 +111,32 @@
 (mu/defn- classify-fields-of-tables! :- [:map {:closed true} [:fields-classified :int] [:fields-failed :int]]
   "Run various classifiers on the Fields of `tables` that have not been previously analyzed, reading and saving them a
   page at a time, and return how many were classified and how many failed."
-  [tables :- [:sequential i/TableInstance]]
+  [tables :- [:sequential ::warehouse-schema.schema/table]]
   (tracing/with-span :sync "sync.classify.fields" {:sync/table-count (count tables)}
     (let [table-ids (mapv :id tables)]
       (loop [after-id 0
              state    {:fields-classified 0
                        :fields-failed     0
                        :tables-with-name  (set (keys (analyze/name-field-counts table-ids)))}]
-        (if-let [fields (not-empty (analyze/incomplete-analysis-fields table-ids i/*latest-fingerprint-version*
+        (if-let [fields (not-empty (analyze/incomplete-analysis-fields table-ids sync.interface/*latest-fingerprint-version*
                                                                        after-id table-chunks/fields-per-read))]
           (let [state (reduce classify-field (assoc state :updates []) fields)]
             (when (seq (:updates state))
               (save-field-updates! tables (:updates state)))
-            (recur (:id (last fields)) (dissoc state :updates)))
+            (recur (long (:id (last fields))) (dissoc state :updates)))
           (select-keys state [:fields-classified :fields-failed]))))))
 
 (mu/defn classify-fields!
   "Run various classifiers on the appropriate `fields` in a `table` that have not been previously analyzed. These do
   things like inferring (and setting) the semantic types and preview display status for Fields belonging to `table`."
-  [table :- i/TableInstance]
+  [table :- ::warehouse-schema.schema/table]
   (let [stats (classify-fields-of-tables! [table])]
     (when (pos? (:fields-classified stats))
       stats)))
 
 (mu/defn- table-classification
   "The values classifiers set on `table`, nil when they set none, or `::failed` when they throw."
-  [table :- i/TableInstance]
+  [table :- ::warehouse-schema.schema/table]
   (let [updated-table (sync-util/with-error-handling (format "Error running classifier on %s"
                                                              (sync-util/name-for-logging table))
                         (analyze/infer-entity-type-by-name table))]
@@ -144,7 +146,7 @@
 
 (mu/defn ^:always-validate classify-table!
   "Run various classifiers on the `table`. These do things like inferring (and setting) entity type of `table`."
-  [table :- i/TableInstance]
+  [table :- ::warehouse-schema.schema/table]
   (let [values (table-classification table)]
     (cond
       (= ::failed values) table
@@ -154,7 +156,7 @@
 (mu/defn- classify-tables-of-chunk! :- :int
   "Run various classifiers on `tables` and save the values they set with one call, returning the number of Tables they
   set values on or failed on."
-  [tables :- [:sequential i/TableInstance]]
+  [tables :- [:sequential ::warehouse-schema.schema/table]]
   (let [outcomes (mapv (juxt identity table-classification) tables)
         updates  (filterv (comp map? second) outcomes)]
     (when (seq updates)
@@ -163,11 +165,11 @@
     (count (filter second outcomes))))
 
 (def ^:private LogProgressFn
-  [:=> [:cat :string [:schema i/TableInstance]] :nil])
+  [:=> [:cat :string [:schema ::warehouse-schema.schema/table]] :nil])
 
 (mu/defn classify-tables-for-db!
   "Classify all tables found in a given database"
-  [database        :- i/DatabaseInstance
+  [database        :- ::lib.schema.metadata/database
    log-progress-fn :- LogProgressFn]
   (reduce (fn [acc tables]
             (let [classified (classify-tables-of-chunk! tables)]
@@ -180,7 +182,7 @@
 
 (mu/defn classify-fields-for-db!
   "Classify all fields found in a given database"
-  [database        :- i/DatabaseInstance
+  [database        :- ::lib.schema.metadata/database
    log-progress-fn :- LogProgressFn]
   (reduce (fn [acc tables]
             (let [stats (classify-fields-of-tables! tables)]

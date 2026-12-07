@@ -22,6 +22,11 @@
     (mt/with-temporary-setting-values [site-url "https://mb.example.com/my%20bi/"]
       (is (= "/my%20bi" (system.settings/site-path))))))
 
+(deftest site-path-keeps-the-case-test
+  (testing "`site-path` keeps the case of the path, which a reverse proxy can match case-sensitively (#82893)"
+    (mt/with-temporary-setting-values [site-url "https://mb.example.com/CAPITALS.Analytics"]
+      (is (= "/CAPITALS.Analytics" (system.settings/site-path))))))
+
 (deftest site-url-settings-prepend-http
   (testing "double-check that setting the `site-url` setting will prepend `http://` if no protocol was specified"
     (mt/discard-setting-changes [site-url]

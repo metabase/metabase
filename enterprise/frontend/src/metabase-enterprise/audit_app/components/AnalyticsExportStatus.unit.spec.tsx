@@ -1,6 +1,10 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import {
+  setupAnalyticsExportEndpoint,
+  setupAnalyticsExportEndpointWithError,
+} from "__support__/server-mocks";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { openSaveDialog } from "metabase/utils/dom";
 import { defer } from "metabase/utils/promise";
@@ -37,7 +41,7 @@ describe("AnalyticsExportStatus", () => {
 
   it("disables the export button while an export is in progress", async () => {
     const request = defer<string>();
-    fetchMock.post(EXPORT_URL, () => request.promise);
+    setupAnalyticsExportEndpoint({ body: request.promise });
     setup();
 
     await userEvent.click(
@@ -62,12 +66,7 @@ describe("AnalyticsExportStatus", () => {
   });
 
   it("downloads the export using the filename from the response", async () => {
-    fetchMock.post(EXPORT_URL, {
-      headers: {
-        "Content-Disposition": 'attachment; filename="analytics.tar.gz"',
-      },
-      body: "tarball",
-    });
+    setupAnalyticsExportEndpoint({ filename: "analytics.tar.gz" });
     setup();
 
     await userEvent.click(
@@ -84,7 +83,7 @@ describe("AnalyticsExportStatus", () => {
   });
 
   it("shows an error when the export fails", async () => {
-    fetchMock.post(EXPORT_URL, 500);
+    setupAnalyticsExportEndpointWithError();
     setup();
 
     await userEvent.click(
@@ -99,7 +98,7 @@ describe("AnalyticsExportStatus", () => {
 
   it("preserves an in-progress export when the controls remount", async () => {
     const request = defer<string>();
-    fetchMock.post(EXPORT_URL, () => request.promise);
+    setupAnalyticsExportEndpoint({ body: request.promise });
     const { rerender } = setup();
 
     await userEvent.click(
@@ -128,7 +127,7 @@ describe("AnalyticsExportStatus", () => {
   });
 
   it("allows another export after dismissing the result", async () => {
-    fetchMock.post(EXPORT_URL, { body: "tarball" });
+    setupAnalyticsExportEndpoint();
     setup();
 
     await userEvent.click(

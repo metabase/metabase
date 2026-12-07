@@ -6,9 +6,12 @@
    [metabase.app-db.core :as mdb]
    [metabase.driver :as driver]
    [metabase.driver.settings :as driver.settings]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
    [metabase.sample-data.core :as sample-data]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.test :as mt]
+   [metabase.transforms.models.transform :as transform]
    [metabase.util :as u]
    [metabase.util.quick-task :as quick-task]
    [toucan2.core :as t2])
@@ -285,7 +288,7 @@
         (u/deref-with-timeout sync-future (u/seconds->ms 30))
         (is (= 1 (t2/count :model/Database :name test-db-name)))
         (let [db (t2/select-one :model/Database :name test-db-name)
-              vis-types (t2/select-fn-vec :visibility_type :model/Table :db_id (u/the-id db))]
+              vis-types (t2/select-fn-vec :data_layer :model/Table :db_id (u/the-id db))]
           (is (= freq (frequencies vis-types))
               message)))
       (finally
@@ -293,9 +296,9 @@
 
 (deftest sync-cruft-tables-test
   (testing "tables marked crufty should be marked as such in the database"
-    (test-cruft-tables! []           {nil 8}          "No tables marked crufty")
-    (test-cruft-tables! ["^venues$"] {:cruft 1 nil 7} "VENUES table is marked crufty")
-    (test-cruft-tables! ["."]        {:cruft 8}       "All tables marked crufty")))
+    (test-cruft-tables! []           {:internal 8}          "No tables marked crufty")
+    (test-cruft-tables! ["^venues$"] {:hidden 1 :internal 7} "VENUES table is marked crufty")
+    (test-cruft-tables! ["."]        {:hidden 8}            "All tables marked crufty")))
 
 (deftest cruft-hidden-tables-test
   (mt/with-temporary-setting-values [config-from-file-sync-databases nil]
@@ -309,14 +312,14 @@
         (u/deref-with-timeout sync-future (u/seconds->ms 30))
         (is (= 1 (t2/count :model/Database :name test-db-name)))
         (let [db (t2/select-one :model/Database :name test-db-name)
-              _hide_tables-> (t2/update! :model/Table :db_id (u/the-id db) {:visibility_type :hidden})
-              vis-types (t2/select-fn-vec :visibility_type :model/Table :db_id (u/the-id db))]
+              _hide_tables-> (t2/update! :model/Table :db_id (u/the-id db) {:data_layer :hidden})
+              vis-types (t2/select-fn-vec :data_layer :model/Table :db_id (u/the-id db))]
           ;; Now, all the tables are hidden, so do another sync with empty auto-cruft-tables setting
           ;; and make sure they are still hidden:
           (is (= {:hidden 8} (frequencies vis-types)))
           (sync-metadata/sync-db-metadata! (:id db))
           (testing "Hidden tables stay hidden"
-            (let [vis-types (t2/select-fn-vec :visibility_type :model/Table :db_id (u/the-id db))]
+            (let [vis-types (t2/select-fn-vec :data_layer :model/Table :db_id (u/the-id db))]
               (is (= {:hidden 8} (frequencies vis-types)))))))
       (finally
         (t2/delete! :model/Database :name test-db-name)))))
@@ -401,3 +404,28 @@
         (is (t2/exists? :model/Database :name test-db-name))
         (finally
           (t2/delete! :model/Database :name test-db-name))))))
+
+(deftest delete-database-with-transforms-test
+  (testing "Deleting a Database from the config file deletes the Transforms that read from it through their delete function (#71657)"
+    (mt/with-temp [:model/Database  {db-id :id}        {:name   test-db-name
+                                                        :engine "h2"}
+                   :model/Transform {transform-id :id} {:source {:type  :query
+                                                                 :query (lib/native-query
+                                                                         (lib-be/application-database-metadata-provider db-id)
+                                                                         "SELECT 1")}}]
+      (let [deleted  (atom nil)
+            original (mt/original-fn #'transform/delete-transforms!)]
+        (mt/with-dynamic-fn-redefs [transform/delete-transforms! (fn [ids]
+                                                                   (reset! deleted ids)
+                                                                   (original ids))]
+          (is (= :ok
+                 (advanced-config.file/initialize!
+                  {:version 1
+                   :config  {:settings  {:config-from-file-sync-databases false}
+                             :databases [{:name    test-db-name
+                                          :engine  "h2"
+                                          :details {}
+                                          :delete  (format "DELETE_WITH_DEPENDENTS:%s" test-db-name)}]}}))))
+        (is (not (t2/exists? :model/Database :id db-id)))
+        (is (= [transform-id] @deleted))
+        (is (not (t2/exists? :model/Transform :id transform-id)))))))

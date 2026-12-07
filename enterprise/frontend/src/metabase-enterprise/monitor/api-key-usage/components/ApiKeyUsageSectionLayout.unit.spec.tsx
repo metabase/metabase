@@ -21,7 +21,7 @@ import { PLUGIN_MONITOR, reinitialize } from "metabase/plugins";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import { registerVisualizations } from "metabase/visualizations/register";
-import { AUDIT_DB_ID } from "metabase-enterprise/monitor/api-key-usage/constants";
+import { AUDIT_DB_ID } from "metabase-enterprise/monitor/constants";
 import type {
   ApiKey,
   Database,
@@ -441,10 +441,10 @@ describe("ApiKeyUsageSectionLayout", () => {
 
     await eventsTable();
     expect(
-      screen.getByTestId("conversation-filters-group-select"),
+      screen.getByTestId("monitor-filters-group-select"),
     ).toBeInTheDocument();
     expect(
-      screen.queryByTestId("conversation-filters-user-select"),
+      screen.queryByTestId("monitor-filters-user-select"),
     ).not.toBeInTheDocument();
   });
 
@@ -492,9 +492,7 @@ describe("ApiKeyUsageSectionLayout", () => {
       includeCurrent: true,
     });
 
-    await userEvent.click(
-      screen.getByTestId("conversation-filters-date-select"),
-    );
+    await userEvent.click(screen.getByTestId("monitor-filters-date-select"));
     await userEvent.click(
       await screen.findByRole("option", { name: "Last 7 days" }),
     );

@@ -7,7 +7,6 @@
    [metabase.change-log.core :as change-log]
    [metabase.collections.listing :as collections.listing]
    [metabase.collections.models.collection :as collection]
-   [metabase.collections.schema :as collections.schema]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.pulse.schema :as pulse.schema]
    [metabase.util :as u]
@@ -312,7 +311,7 @@
   [pulse-ids :- [:sequential {:min 1} ::lib.schema.id/pulse]]
   (into {}
         (map (juxt :pulse_id :max))
-        (app-db/select-batched #(app-db/query {:select   [:pulse_id [:%max.position :max]]
+        (app-db/select-batched #(app-db/query {:select   [:pulse_id [[:max :position] :max]]
                                                :from     [(t2/table-name :model/PulseCard)]
                                                :where    [:in :pulse_id %]
                                                :group-by [:pulse_id]})
@@ -502,7 +501,7 @@
   [channel-ids :- [:sequential ms/PositiveInt]]
   (into {}
         (map (juxt :pulse_channel_id :count))
-        (app-db/select-batched #(t2/select [:model/PulseChannelRecipient :pulse_channel_id [:%count.* :count]]
+        (app-db/select-batched #(t2/select [:model/PulseChannelRecipient :pulse_channel_id [[:count :*] :count]]
                                            :pulse_channel_id [:in %]
                                            {:group-by [:pulse_channel_id]})
                                channel-ids)))
@@ -599,13 +598,3 @@
     (if (seq collection-ids)
       (app-db/select-batched select-positioned collection-ids)
       (select-positioned []))))
-
-(mu/defn shift-pulse-positions! :- :int
-  "Add or subtract one from the `collection_position` of the Pulses in the Collection with `collection-id` whose position is
-  in `positions`, `{:from n :to m}` with either bound left out, as `direction` says, returning the number updated."
-  [collection-id :- [:maybe ::lib.schema.id/collection]
-   positions     :- ::collections.schema/positions
-   direction     :- ::collections.schema/position-direction]
-  (t2/update! :model/Pulse {:collection_id       collection-id
-                            :collection_position (collection/position-clause positions)}
-              {:collection_position [direction :collection_position 1]}))

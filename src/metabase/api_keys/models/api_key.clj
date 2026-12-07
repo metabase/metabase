@@ -237,13 +237,13 @@
        (into []
              (comp (mapcat (fn [{id :id group-id ::api-keys/group-id}]
                              (for [{leaving :group-id} (key-groups id)
-                                   :when (not (#{all-users-id group-id} leaving))]
+                                   :when (not (contains? (hash-set all-users-id group-id) leaving))]
                                [(:user_id (id->stored id)) leaving])))
                    (distinct))
              moving)
        nil)
       (perms-group-membership/add-users-to-groups! (for [{id :id group-id ::api-keys/group-id} moving
-                                                         new-id [all-users-id group-id]]
+                                                         new-id (distinct [all-users-id group-id])]
                                                      {:user (:user_id (id->stored id)) :group new-id})))))
 
 (defn- move-and-rename-key-users!

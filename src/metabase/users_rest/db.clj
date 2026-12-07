@@ -76,7 +76,7 @@
   "Whether a User other than `user-id` has an email matching `email` case-insensitively."
   [email   :- :string
    user-id :- ::lib.schema.id/user]
-  (t2/exists? :model/User, :%lower.email (u/lower-case-en email), :id [:not= user-id]))
+  (t2/exists? :model/User :id [:not= user-id] {:where [:= [:lower :email] (u/lower-case-en email)]}))
 
 (mu/defn user
   "The User with `user-id`, or nil."
@@ -99,6 +99,24 @@
   "The id, email, active flag, type, and sso_source of the User with `user-id`, or nil."
   [user-id :- ::lib.schema.id/user]
   (t2/select-one [:model/User :id :email :is_active :type :sso_source] :id user-id))
+
+(mu/defn active-personal-users-for-password-reset :- [:sequential [:map
+                                                                   [:id ::lib.schema.id/user]
+                                                                   [:email :string]
+                                                                   [:sso_source [:maybe :keyword]]]]
+  "The id, email, and SSO source of the active personal Users with `user-ids` — or of every one when `user-ids` is
+  nil — other than `exclude-id`, when given."
+  [user-ids   :- [:maybe [:sequential ::lib.schema.id/user]]
+   exclude-id :- [:maybe ::lib.schema.id/user]]
+  (if (and user-ids (empty? user-ids))
+    []
+    (t2/select [:model/User :id :email :sso_source]
+               (cond-> {:where    [:and
+                                   [:= :type "personal"]
+                                   [:= :is_active true]]
+                        :order-by [[:id :asc]]}
+                 exclude-id (update :where conj [:not= :id exclude-id])
+                 user-ids   (update :where conj [:in :id user-ids])))))
 
 (mu/defn mfa-auth-identity-id-from-hashed-key
   "Fetches the `mfa_auth_identity_id` from the session with the given hashed key"

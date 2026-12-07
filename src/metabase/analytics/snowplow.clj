@@ -226,8 +226,14 @@
       ["repairs"     {:optional true} [:sequential :string]]]
      ;; agent_turn_finished
      [:map {:closed true}
-      ["finish_reason" {:optional true} :string]
-      ["steps"         {:optional true} :int]]]]])
+      ["finish_reason"           {:optional true} :string]
+      ["steps"                   {:optional true} :int]
+      ;; the turn's prompt fingerprint: names and hashes, never a prompt text
+      ["prompt_template"         {:optional true} :string]
+      ["prompt_template_hash"    {:optional true} :string]
+      ["tools_hash"              {:optional true} :string]
+      ["tool_names"              {:optional true} [:sequential :string]]
+      ["has_custom_instructions" {:optional true} :boolean]]]]])
 
 (def SnowplowEventData
   "Closed shape of the `data` payload accepted by [[track-event!]], as a union of the shapes each `SnowplowSchema`

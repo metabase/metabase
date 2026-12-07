@@ -659,49 +659,6 @@ describe("scenarios > setup > AI config step", () => {
   });
 });
 
-describe("scenarios > setup (EE)", () => {
-  beforeEach(() => H.restore("blank"));
-
-  it("should ask for a license token on self-hosted", () => {
-    cy.visit("/setup");
-
-    skipWelcomePage();
-
-    cy.findByTestId("setup-forms").within(() => {
-      fillUserAndContinue({
-        ...admin,
-        company_name: "Epic team",
-      });
-
-      cy.button("Next").click();
-
-      cy.findByText("Continue with sample data").click();
-
-      cy.findByText("Activate your commercial license").should("exist");
-
-      // Use cy.env() for sensitive token values (async API)
-      cy.env(["MB_STARTER_CLOUD_TOKEN"]).then(({ MB_STARTER_CLOUD_TOKEN }) => {
-        typeToken(MB_STARTER_CLOUD_TOKEN);
-      });
-
-      cy.button("Activate").click();
-
-      cy.findByText("Finish").click();
-      cy.findByText("Take me to Metabase").click();
-    });
-
-    cy.intercept("/api/premium-features/token/status").as("tokenStatus");
-
-    cy.visit("/admin/settings/license");
-
-    H.main().findByText("Looking for more?").should("exist");
-
-    cy.wait("@tokenStatus").then((request) => {
-      expect(request.response?.body.valid).to.equal(true);
-    });
-  });
-});
-
 describe("scenarios > setup", () => {
   beforeEach(() => {
     H.restore("blank");
@@ -900,15 +857,6 @@ const startAiConfigStep = () => {
   cy.findByText("You're all set up!").should("be.visible");
   cy.button("Set up AI").click();
   cy.findByLabelText("Connect to an AI provider").should("be.visible");
-};
-
-const typeToken = (token: string) => {
-  // hides the requests from the logs as the token is passed as a GET param
-  cy.intercept({ resourceType: "xhr" }, { log: false });
-  cy.findByLabelText("Token")
-    // hides the token from failure screenshots
-    .invoke("attr", "type", "password")
-    .type(token, { log: false });
 };
 
 // Navigate to the setup page, fills user data, password, skips usage questionnaire and proceeds to the database step

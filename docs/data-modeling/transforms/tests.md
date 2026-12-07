@@ -15,9 +15,16 @@ Use transform tests to verify that your transforms work as expected, and to catc
 
 ## Prerequisites and permissions
 
-Transform tests are supported on a subset of [databases that support transforms](./transforms-overview.md#databases-that-support-transforms): ClickHouse, MySQL/MariaDB, PostgreSQL, Redshift, and SQL Server. You can test [query-based transforms](query.md), but not currently [Python transforms](python.md).
+Transform tests are supported on a subset of [databases that support transforms](./transforms-overview.md#databases-that-support-transforms): ClickHouse, MotherDuck, MySQL/MariaDB, PostgreSQL, Redshift, and SQL Server. You can test [query-based transforms](query.md), but not currently [Python transforms](python.md).
 
-Transform tests follow the permissions of the transform they belong to. To see a transform's tests, you need to be able to see the transform. To run a test, you need to be able to run the transform. See [Permissions for transforms](transforms-overview.md#permissions-for-transforms) for more.
+Transform tests follow the permissions of the transform they belong to. To see a transform's tests, you need to be able to see the transform. See [Permissions for transforms](transforms-overview.md#permissions-for-transforms) for more.
+
+Tests send their inputs and checks to the transform's database as SQL, so running, creating, and editing tests also needs native query permission on that database (the [Query builder and native](../../permissions/data.md#query-builder-and-native-create-queries-permission) create queries permission):
+
+- **To run or create a test**, you need to be able to run the transform, and have native query permission on its database.
+- **To change a test's inputs or checks**, you need to be able to edit the transform, and have native query permission on its database.
+
+You can't run tests on a database where your group has [Impersonated](../../permissions/impersonation.md) view data permission.
 
 ## Write transform tests
 
@@ -61,6 +68,8 @@ The **Output** section lists the checks, along with the rows or queries each che
 Each test has a name, an optional description, inputs, and checks.
 
 **Inputs** are the test data that stands in for the tables the transform reads. You can specify the data values, or use the results of a SQL query that runs against the transform's source database. An input is required for every table the transform reads, or the test won't run.
+
+If you specify the data values, the input must include every column that the transform's query reads from the table that the input replaces. Metabase won't save or run a test whose input is missing one of those columns, and the error names the table and the missing columns. Metabase only checks columns that it can trace to a single table. For example, Metabase doesn't check columns that the query reads only with `SELECT *` or a column in a join when more than one of the joined tables has a column with that name.
 
 For example, the input for the discount test shown above is a short list of orders with a range of **Discount** values, including zero, negative, and empty ones.
 

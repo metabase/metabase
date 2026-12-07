@@ -12,6 +12,13 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: release-tests.yml
+
   files-changed:
     name: Check which files changed
     runs-on: ${{ vars.SLIM_RUNNER_KEY }}
@@ -28,9 +35,9 @@ jobs:
           filters: .github/file-paths.yaml
 
   release-type-check:
-    needs: files-changed
+    needs: [files-changed, runners]
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tests - release-type-check'] }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
@@ -47,9 +54,9 @@ jobs:
         run: bun run --cwd release type-check
 
   release-tests-unit:
-    needs: files-changed
+    needs: [files-changed, runners]
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tests - release-tests-unit'] }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -66,9 +73,9 @@ jobs:
         run: bun run --cwd release test:unit
 
   ci-conductor-tests:
-    needs: files-changed
+    needs: [files-changed, runners]
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tests - ci-conductor-tests'] }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -87,9 +94,9 @@ jobs:
         run: bun run --cwd release/ci-conductor test
 
   release-test-build:
-    needs: files-changed
+    needs: [files-changed, runners]
     if: needs.files-changed.outputs.release_source == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['release-tests - release-test-build'] }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7

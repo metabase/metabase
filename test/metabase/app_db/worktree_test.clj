@@ -53,9 +53,11 @@
     :model/AnalysisFindingStatus
     :model/Dependency
     :model/DependencyStatus
+    :model/RemoteSyncObject
     :model/ResultMetadataStatus
     ;; They are usage metadata and source replacement records keyed by entity ids.
     :model/ReplacementRun
+    :model/StoredResult
     :model/SourceDimensionDaily
     :model/SourceDimensionProfileDaily
     :model/SourceMetricDaily
@@ -113,9 +115,12 @@
     :model/MetabotFeedback
     :model/MetabotGroupLimit
     :model/MetabotInstanceLimit
+    :model/MetabotLlmCall
     :model/MetabotMessage
     :model/MetabotPermissions
+    :model/MetabotPromptSnapshot
     :model/MetabotSourceFeedback
+    :model/MetabotToolCall
     :model/MetabotUsedTable
     :model/OAuthAccessToken
     :model/OAuthAuthorizationCode
@@ -123,6 +128,7 @@
     :model/OAuthClientEvent
     :model/OAuthRefreshToken
     :model/OsiAiContext
+    :model/PermissionPreviewSession
     :model/PermissionsGroup
     :model/PermissionsGroupMembership
     :model/PermissionsRevision
@@ -137,7 +143,6 @@
     :model/Setting
     :model/SqlParsingShadowDifference
     :model/SsoRelayState
-    :model/StoredResult
     :model/SupportAccessGrantLog
     :model/TableRemapping
     :model/TransformJob
@@ -273,8 +278,8 @@
 (defn- visible-ids
   "The ids among `ids` of the rows of `model` that a thread working in `scope` reads."
   [scope model ids]
-  (mdb/with-worktree-scope scope
-    (set (t2/select-pks-set model :id [:in ids]))))
+  (mdb/do-with-worktree-scope scope (fn []
+                                      (set (t2/select-pks-set model :id [:in ids])))))
 
 (deftest content-is-isolated-per-worktree-test
   (when config/ee-available?
@@ -285,7 +290,7 @@
                    :model/Dashboard          {main-dashboard-id :id}  {:collection_id main-collection-id}]
       (let [worktree-scope       {:type :worktree :worktree-id worktree-id}
             other-worktree-scope {:type :worktree :worktree-id other-worktree-id}]
-        (mdb/with-worktree-scope worktree-scope
+        (mdb/with-worktree-scope worktree-id
           (mt/with-temp [:model/Collection {collection-id :id} {}
                          :model/Card       {card-id :id}       {:collection_id collection-id}
                          :model/Dashboard  {dashboard-id :id}  {:collection_id collection-id}]
@@ -308,12 +313,12 @@
     (let [entity-id "worktreetestentityid1"]
       (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "test-branch"}
                      :model/Card               {main-card-id :id} {:entity_id entity-id}]
-        (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+        (mdb/with-worktree-scope worktree-id
           (mt/with-temp [:model/Card {card-id :id} {:entity_id entity-id}]
             (testing "worktree copy is its own row"
               (is (not= main-card-id card-id)))
             (testing "entity id names worktree copy in worktree"
               (is (= card-id (t2/select-one-pk :model/Card :entity_id entity-id))))
             (testing "entity id names default worktree row in default worktree"
-              (is (= main-card-id (mdb/with-worktree-scope mdb/default-worktree-scope
+              (is (= main-card-id (mdb/with-default-worktree-scope
                                     (t2/select-one-pk :model/Card :entity_id entity-id)))))))))))
