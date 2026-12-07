@@ -9,12 +9,13 @@ import {
   TreeTable,
   useTreeTableInstance,
 } from "metabase/ui";
-import type { ActionTest } from "metabase-types/api";
+import type { ActionTest, WritebackParameter } from "metabase-types/api";
 
 import { DataTestSection } from "../../../components/DataTestSection";
 
 type ActionTestParametersSectionProps = {
   parameters: NonNullable<ActionTest["parameters"]>;
+  actionParameters?: WritebackParameter[];
 };
 
 type ParameterEntry = {
@@ -23,17 +24,25 @@ type ParameterEntry = {
   value: string;
 };
 
+function getParameterName(key: string, actionParameters: WritebackParameter[]) {
+  const parameter = actionParameters.find(
+    (parameter) => parameter.id === key || parameter.slug === key,
+  );
+  return parameter?.name ?? key;
+}
+
 export function ActionTestParametersSection({
   parameters,
+  actionParameters = [],
 }: ActionTestParametersSectionProps) {
   const entries = useMemo(
     () =>
-      Object.entries(parameters).map(([name, value]) => ({
-        id: name,
-        name,
+      Object.entries(parameters).map(([key, value]) => ({
+        id: key,
+        name: getParameterName(key, actionParameters),
         value: String(value),
       })),
-    [parameters],
+    [parameters, actionParameters],
   );
 
   return (

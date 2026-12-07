@@ -21,6 +21,7 @@ import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type { ActionTest, WritebackParameter } from "metabase-types/api";
 import {
+  createMockActionParameter,
   createMockActionTest,
   createMockCollection,
   createMockDataTestEmptyExpectation,
@@ -231,6 +232,45 @@ describe("ActionTestOverviewPage", () => {
     expect(within(reason).getByText("damaged")).toBeInTheDocument();
     const notify = within(parameters).getByRole("row", { name: /notify/ });
     expect(within(notify).getByText("null")).toBeInTheDocument();
+  });
+
+  it("names a value by the action's parameter when its key is the parameter's id or slug", async () => {
+    setup({
+      test: createMockActionTest({
+        id: 2,
+        action_id: 1,
+        parameters: { "7b6f2a3e": 1, reason: "damaged", unknown_key: true },
+      }),
+      actionParameters: [
+        createMockActionParameter({
+          id: "7b6f2a3e",
+          name: "Order ID",
+          slug: "order_id",
+        }),
+        createMockActionParameter({
+          id: "c41d8f02",
+          name: "Refund reason",
+          slug: "reason",
+        }),
+      ],
+    });
+
+    const parameters = await screen.findByRole("region", {
+      name: "Parameters",
+    });
+    const orderId = await within(parameters).findByRole("row", {
+      name: /Order ID/,
+    });
+    expect(within(orderId).getByText("1")).toBeInTheDocument();
+    const reason = within(parameters).getByRole("row", {
+      name: /Refund reason/,
+    });
+    expect(within(reason).getByText("damaged")).toBeInTheDocument();
+    const unknown = within(parameters).getByRole("row", {
+      name: /unknown_key/,
+    });
+    expect(within(unknown).getByText("true")).toBeInTheDocument();
+    expect(within(parameters).queryByText("7b6f2a3e")).not.toBeInTheDocument();
   });
 
   it("shows why the API refused a run", async () => {
