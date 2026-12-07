@@ -90,32 +90,32 @@
     [:collate [:cast column :char] "utf8mb4_unicode_ci"]
     [:cast column :text]))
 
+(def ^:private recent-view-model
+  [:case
+   [:= :search_index.model "dataset"] "card"
+   [:= :search_index.model "metric"] "card"
+   :else :search_index.model])
+
+(defn- last-viewed-at [timestamp-expr]
+  ;; Transforms have no recent views. Score them as if viewed yesterday.
+  [:case
+   [:= :search_index.model "transform"] [:date-add [:now] -1 :day]
+   :else timestamp-expr])
+
 (defn user-recency-expr
   "Expression for the current user's latest view, or yesterday for transforms.
   The optional timestamp expression replaces the correlated lookup."
   ([{:keys [current-user-id]}]
-   (let [one-day-ago [:date-add [:now] -1 :day]]
+   (let [views (t2/table-name :model/RecentViews)]
      ^:allow-subquery
-     {:select [[[:case
-                 ;; Transforms get a hardcoded 1-day last_viewed_at because we don't track views on them
-                 [:= :search_index.model "transform"]
-                 one-day-ago
-                 :else
-                 [:max (u/qualified-key (t2/table-name :model/RecentViews) :timestamp)]]
-                :last_viewed_at]]
-      :from   [(t2/table-name :model/RecentViews)]
+     {:select [[(last-viewed-at [:max (u/qualified-key views :timestamp)]) :last_viewed_at]]
+      :from   [views]
       :where  [:and
-               [:= (u/qualified-key (t2/table-name :model/RecentViews) :user_id) current-user-id]
-               [:= (cast-to-text (u/qualified-key (t2/table-name :model/RecentViews) :model_id)) :search_index.model_id]
-               [:= (u/qualified-key (t2/table-name :model/RecentViews) :model)
-                [:case
-                 [:= :search_index.model "dataset"] "card"
-                 [:= :search_index.model "metric"] "card"
-                 :else :search_index.model]]]}))
+               [:= (u/qualified-key views :user_id) current-user-id]
+               [:= (cast-to-text (u/qualified-key views :model_id)) :search_index.model_id]
+               [:= (u/qualified-key views :model) recent-view-model]]}))
   ([_search-ctx timestamp-expr]
-   [:case
-    [:= :search_index.model "transform"] [:date-add [:now] -1 :day]
-    :else timestamp-expr]))
+   (last-viewed-at timestamp-expr)))
 
 (defn join-user-recency
   "Join each candidate to its latest view by `user-id`, across view contexts."
@@ -130,11 +130,7 @@
     :user_recency]
    [:and
     [:= :user_recency.model_id :search_index.model_id]
-    [:= :user_recency.model
-     [:case
-      [:= :search_index.model "dataset"] "card"
-      [:= :search_index.model "metric"] "card"
-      :else :search_index.model]]]))
+    [:= :user_recency.model recent-view-model]]))
 
 (defn library-score-expr
   "Score expression: 1 when `:root_collection_type` is one of the library collection types, else 0."
