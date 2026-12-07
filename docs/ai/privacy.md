@@ -44,6 +44,10 @@ Metabot runs queries as you, with your data permissions, including [row and colu
 
 Metabase stores the query results that Metabot reads as part of the conversation, in your Metabase application database.
 
+If an admin turns off [Allow Metabot to read query results](./settings.md#allow-metabot-to-read-query-results), Metabase stops sending stored query results to the AI provider: when someone continues an existing conversation, Metabase replaces each query result that Metabot read earlier with a note that the results are hidden. Metabase keeps the stored results, so if an admin turns the setting back on, Metabot can read those results again.
+
+Turning off the setting doesn't hide everything from earlier in a conversation. Metabot's earlier replies, and the error messages from queries that failed earlier, are still sent as they are, so any values in them still reach the AI provider.
+
 On Pro and Enterprise plans, admins can review stored conversations, including query results, in [AI usage auditing](./usage-auditing.md).
 
 By default, your Metabase instance keeps stored conversations for a limited time. On self-hosted Metabase, you can change how long with [`MB_AI_USAGE_MAX_RETENTION_DAYS`](../configuring-metabase/environment-variables.md#mb_ai_usage_max_retention_days).
