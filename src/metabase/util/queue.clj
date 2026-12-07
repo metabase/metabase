@@ -6,6 +6,8 @@
   See `bounded-transfer-queue` for more details.
 
   Listeners that process a queue in batches are in `metabase.queue-listener.core`."
+  (:require
+   [metabase.util :as u])
   (:import
    (java.time Duration Instant)
    (java.util.concurrent
