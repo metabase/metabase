@@ -683,16 +683,23 @@
   are the [[search-restrictions]] that explain an empty result."
   [results limit restrictions]
   (let [results-xml                    (llm-shape/search-results->xml results)
-        {:keys [strong-total failed-queries]} (meta results)
+        {:keys [total strong-total failed-queries]} (meta results)
         weak-count                     (count (filter :weak_match results))]
     (te/lines
      "<result>"
      results-xml
      ""
      ;; Search caps each ranked pool, so the total is a lower bound.
-     (if (and strong-total (< limit strong-total))
+     (cond
+       (and strong-total (< limit strong-total))
        (str "Showing " (count results) " of at least " strong-total " results. "
             "To see more, raise `limit` (max " max-search-limit ") or make the queries more specific.")
+
+       (and total strong-total (< (count results) total))
+       (str "Showing " (count results) " of " total " retrieved results ("
+            strong-total (if (= 1 strong-total) " close match)." " close matches)."))
+
+       :else
        (str "Total results: " (count results)))
      (when (seq failed-queries)
        (str "The search failed for " (str/join ", " (map #(str "\"" (llm-shape/escape-xml %) "\"") failed-queries))

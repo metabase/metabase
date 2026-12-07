@@ -211,6 +211,11 @@
          (testing "weak hits page with the others, but don't count towards the total that promises more results"
            (is (=? {:total 3 :strong-total 1}
                    (meta (search/search {:semantic-queries ["sales pipeline"] :limit 1})))))
+         (testing "a truncated page gives the retrieved count when all remaining hits are weak"
+           (doseq [limit [1 2]]
+             (let [notes (result-notes (:output (invoke-search [#'search/search-tool]
+                                                               {:semantic_queries ["sales pipeline"], :limit limit})))]
+               (is (= (str "Showing " limit " of 3 retrieved results (1 close match).") (first notes))))))
          (testing "a page of only weak hits says that nothing is a close match"
            (let [notes (result-notes (:output (invoke-search [#'search/search-tool]
                                                              {:semantic_queries ["far away"]})))]
