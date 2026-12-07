@@ -3,7 +3,6 @@
    [clojure.math.combinatorics :as math.combo]
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
-   [metabase.collections.models.collection :as collection]
    [metabase.collections.test-utils :as collections.tu]
    [metabase.config.core :as config]
    [metabase.lib-be.core :as lib-be]
@@ -175,8 +174,8 @@
              (-> (search.filter/with-filters kitchen-sink-filter-context {:select [:some :stuff], :from :somewhere})
                  (update :where set)))))))
 
-(deftest personal-collections-where-clause-set-based-test
-  (testing "personal-root membership is a constant-size, uncorrelated subquery"
+(deftest ^:parallel personal-collections-where-clause-set-based-test
+  (testing "the personal-root subquery does not reference the outer collection location"
     (let [ctx {:current-user-id 1}
           only-clause (search.filter/personal-collections-where-clause
                        (assoc ctx :filter-items-in-personal-collection "only") :search_index.collection_id)
@@ -185,15 +184,14 @@
       (is (=? [:or any? [:coalesce [:in any? map?] false]] only-clause))
       (is (=? [:or any? [:and any? [:not [:coalesce [:in any? map?] false]]]] exclude-clause))
       (let [roots (get-in only-clause [2 1 2])]
-        (is (map? roots))
         (is (not-any? #{:collection.location} (tree-seq coll? seq roots)))))))
 
 (deftest personal-collection-path-membership-test
   (mt/initialize-if-needed! :test-users)
   (let [user-id (mt/user->id :rasta)
         other-id (mt/user->id :crowberto)
-        own-root (:id (collection/user->personal-collection user-id))
-        other-root (:id (collection/user->personal-collection other-id))
+        own-root (collections.tu/personal-collection-id user-id)
+        other-root (collections.tu/personal-collection-id other-id)
         rows {:own-root         {:location "/", :personal_owner_id user-id, :collection_id own-root}
               :own-child        {:location (str "/" own-root "/"), :personal_owner_id nil, :collection_id 800001}
               :own-grandchild   {:location (str "/" own-root "/800001/"), :personal_owner_id nil, :collection_id 800002}
@@ -209,7 +207,13 @@
         own #{:own-root :own-child :own-grandchild}
         personal (into own [:other-root :other-child])
         public (apply disj (set (keys rows)) personal)
-        id-type (if (= :mysql (mdb/db-type)) :signed :integer)]
+        id-type (if (= :mysql (mdb/db-type)) :signed :integer)
+        column (fn [[k v]]
+                 [(cond
+                    (string? v)                       [:literal v]
+                    (and (nil? v) (not= k :location)) [:cast nil id-type]
+                    :else                             v)
+                  k])]
     (doseq [[mode expected] [["all" (set (keys rows))]
                              ["only" personal]
                              ["only-mine" own]
@@ -220,14 +224,7 @@
         (is (= (contains? expected label)
                (boolean
                 (seq (t2/query {:select [[[:inline 1] :matched]]
-                                :from   [[^:allow-subquery {:select (mapv (fn [[k v]]
-                                                                            [(cond
-                                                                               (string? v) [:literal v]
-                                                                               (and (nil? v) (not= k :location))
-                                                                               [:cast nil id-type]
-                                                                               :else v)
-                                                                             k])
-                                                                          row)} :collection]]
+                                :from   [[^:allow-subquery {:select (mapv column row)} :collection]]
                                 :where  (search.filter/personal-collections-where-clause
                                          {:current-user-id user-id, :filter-items-in-personal-collection mode}
                                          :collection.collection_id)})))))))))

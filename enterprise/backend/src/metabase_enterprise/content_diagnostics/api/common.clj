@@ -13,6 +13,7 @@
    [metabase-enterprise.content-diagnostics.common :as common]
    [metabase-enterprise.content-diagnostics.db :as cd.db]
    [metabase.api.common :as api]
+   [metabase.collections.db :as collections.db]
    [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
@@ -103,18 +104,6 @@
                     :from   [(t2/table-name :model/Collection)]
                     :where  [:not= :personal_owner_id nil]})
 
-(def ^:private first-location-segment
-  "`/<first segment>/` of a collection's `location`: `/3/` for `/3/14/`, and `/` for a root-level collection,
-  which no personal prefix can match (a personal root is caught by its own `personal_owner_id` instead).
-
-  Standard SQL, because H2, Postgres and MySQL agree on `SUBSTRING`, `POSITION` and `CONCAT` but not on
-  `SPLIT_PART`, `LOCATE`, `STRPOS` or `CAST(… AS INTEGER)`. Funny SQL compiles `:position` to the standard
-  `POSITION(… IN …)` form; the `/` is spliced as a literal rather than bound. Comparing strings rather than ints
-  avoids a dialect-specific cast."
-  [:substring :location [:inline 1]
-   [:+ [:position [:literal "/"] [:substring :location [:inline 2]]]
-    [:inline 1]]])
-
 (defn- personal-collection-clause
   "WHERE fragment: the collection `coll-col` points at is, or is nested under, a personal collection.
 
@@ -129,7 +118,7 @@
     :from   [(t2/table-name :model/Collection)]
     :where  [:or
              [:not= :personal_owner_id nil]
-             [:in first-location-segment (personal-root-prefixes)]]}])
+             [:in (collections.db/first-location-segment-expr :location) (personal-root-prefixes)]]}])
 
 (defn name-search-clause
   "Case-insensitive substring match on the denormalized `entity_name`. Nil for a blank/absent query.
