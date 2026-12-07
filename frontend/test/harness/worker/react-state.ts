@@ -34,15 +34,27 @@ export function isReactStuck(): boolean {
     }
   };
   try {
-    reactDom.flushSync(() => {});
-  } catch (error) {
-    process.stderr.write(
-      `[harness] Pending React work threw during the check for stuck React: ${error instanceof Error ? error.stack : String(error)}\n`,
-    );
+    // A throw out of React's commit is what leaves React stuck, so a flush
+    // that throws is followed by one that can find that state.
+    if (flushThrew(reactDom)) {
+      flushThrew(reactDom);
+    }
   } finally {
     console.error = consoleError;
   }
   return isStuck;
+}
+
+function flushThrew(reactDom: ReactDom): boolean {
+  try {
+    reactDom.flushSync(() => {});
+    return false;
+  } catch (error) {
+    process.stderr.write(
+      `[harness] Pending React work threw during the check for stuck React: ${error instanceof Error ? error.stack : String(error)}\n`,
+    );
+    return true;
+  }
 }
 
 function isReactDom(value: unknown): value is ReactDom {
