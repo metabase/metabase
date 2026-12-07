@@ -23,7 +23,7 @@ export const useIsV5 = () => useContext(V5Context);
 export type DefinitionVariant = (typeof DEFINITION_VARIANTS)[number]["value"];
 
 const STORAGE_KEY = "metabase.prototypes.metric-definition-variant";
-const DEFAULT_VARIANT: DefinitionVariant = "extended-mapping";
+const DEFAULT_VARIANT: DefinitionVariant = "v5";
 
 const listeners = new Set<() => void>();
 

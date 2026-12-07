@@ -173,7 +173,7 @@ function ExamplePicker({
           <Group gap="xs" wrap="nowrap">
             <FixedSizeIcon name="metric" c="text-secondary" />
             <Text size="sm" fw={700} truncate maw="14rem">
-              {chosen?.name ?? emptyLabel}
+              Examples: {chosen?.name ?? emptyLabel}
             </Text>
             <FixedSizeIcon name="chevronup" c="text-secondary" />
           </Group>
