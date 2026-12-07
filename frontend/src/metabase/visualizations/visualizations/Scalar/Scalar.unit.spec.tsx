@@ -86,6 +86,32 @@ describe("Scalar", () => {
     expect(screen.getByText("12.3k")).toBeInTheDocument();
   });
 
+  // A 5-column dashcard is about 180px wide on a tablet and about 215px on a
+  // fixed-width desktop dashboard. On mobile every dashcard spans the full
+  // screen width, so a 600px wide phone gives the card about 570px.
+  it.each([
+    { size: "tablet", width: 180, value: /^1\.5T$/ },
+    { size: "desktop", width: 215, value: /^1\.5T$/ },
+    { size: "hd", width: 245, value: /^1\.5T$/ },
+    { size: "mobile", width: 570, value: /^1,510,621,683,050\.63$/ },
+  ])(
+    "should render a human readable number on the $size card size (metabase#12629)",
+    ({ width, value }) => {
+      renderWithProviders(
+        <Scalar
+          {...mockedProps}
+          series={series(1510621683050.63)}
+          rawSeries={series(1510621683050.63)}
+          settings={settings}
+          visualizationIsClickable={() => false}
+          width={width}
+          height={160}
+        />,
+      );
+      expect(screen.getByTestId("scalar-value")).toHaveTextContent(value);
+    },
+  );
+
   it.each([82, 126, 170, 214])(
     "should keep the title visible on a short card of width %s (#84334)",
     async (width) => {
@@ -211,18 +237,69 @@ describe("Scalar", () => {
     expect(onChangeCardAndRun).not.toHaveBeenCalled();
   });
 
-  describe("title tooltip", () => {
-    interface TitleTooltipSetupOpts {
+  describe("title lines", () => {
+    interface TitleLinesSetupOpts {
+      width: number;
+      height: number;
+    }
+
+    const setupTitleLines = ({ width, height }: TitleLinesSetupOpts) => {
+      renderWithProviders(
+        <Scalar
+          {...mockedProps}
+          showTitle
+          series={series(12345)}
+          rawSeries={series(12345)}
+          settings={settings}
+          visualizationIsClickable={() => false}
+          width={width}
+          height={height}
+        />,
+      );
+      return screen.getByText("Scalar Title");
+    };
+
+    it.each([
+      { width: 160, height: 120 },
+      { width: 345, height: 170 },
+      { width: 609, height: 345 },
+    ])(
+      "should clamp the title at two lines on a $width x $height card",
+      (size) => {
+        const title = setupTitleLines(size);
+
+        expect(title).toHaveAttribute("data-line-clamp", "true");
+        expect(title.style.getPropertyValue("--text-line-clamp")).toBe("2");
+      },
+    );
+
+    it.each([
+      { width: 82, height: 82 },
+      { width: 126, height: 82 },
+      { width: 400, height: 82 },
+    ])(
+      "should keep the title on one line on a compact $width x $height card",
+      (size) => {
+        const title = setupTitleLines(size);
+
+        expect(title).toHaveAttribute("data-truncate", "end");
+        expect(title).not.toHaveAttribute("data-line-clamp");
+      },
+    );
+  });
+
+  describe("title and description tooltips", () => {
+    interface TooltipSetupOpts {
       width?: number;
       description?: string;
       isEditingDashboard?: boolean;
     }
 
-    const setupTitle = ({
+    const setupTooltips = ({
       width = 230,
       description,
       isEditingDashboard = false,
-    }: TitleTooltipSetupOpts = {}) => {
+    }: TooltipSetupOpts = {}) => {
       renderWithProviders(
         <Scalar
           {...mockedProps}
@@ -244,32 +321,45 @@ describe("Scalar", () => {
     });
 
     it.each([82, 126, 230])(
-      "should show only the description on title hover when the title fits at %i pixels wide",
+      "should show the description on card hover at %i pixels wide",
       async (width) => {
-        setupTitle({ width, description: "Scalar description" });
+        setupTooltips({ width, description: "Scalar description" });
 
-        await userEvent.hover(screen.getByText("Scalar Title"));
+        await userEvent.hover(screen.getByTestId("scalar-root"));
 
-        const tooltip = await screen.findByRole("tooltip");
-        expect(tooltip).toHaveTextContent("Scalar description");
-        expect(tooltip).not.toHaveTextContent("Scalar Title");
+        expect(await screen.findByRole("tooltip")).toHaveTextContent(
+          /^Scalar description$/,
+        );
       },
     );
 
-    it("should show the full title and then the description when the title is truncated", async () => {
-      mockTextOverflow();
-      setupTitle({ description: "Scalar description" });
+    it("should show only the description when hovering a title that fits", async () => {
+      setupTooltips({ description: "Scalar description" });
 
       await userEvent.hover(screen.getByText("Scalar Title"));
 
       expect(await screen.findByRole("tooltip")).toHaveTextContent(
-        /^Scalar Title\s*Scalar description$/,
+        /^Scalar description$/,
       );
+    });
+
+    it("should show the full title instead of the description when hovering a truncated title", async () => {
+      mockTextOverflow();
+      setupTooltips({ description: "Scalar description" });
+
+      await userEvent.hover(screen.getByText("Scalar Title"));
+
+      expect(
+        await screen.findByRole("tooltip", { name: "Scalar Title" }),
+      ).not.toHaveAttribute("data-replaced");
+      expect(
+        screen.getByRole("tooltip", { name: "Scalar description" }),
+      ).toHaveAttribute("data-replaced");
     });
 
     it("should show only the full title when a truncated title has no description", async () => {
       mockTextOverflow();
-      setupTitle();
+      setupTooltips();
 
       await userEvent.hover(screen.getByText("Scalar Title"));
 
@@ -279,7 +369,7 @@ describe("Scalar", () => {
     });
 
     it("should not show a tooltip when the title fits and has no description", async () => {
-      setupTitle();
+      setupTooltips();
 
       await userEvent.hover(screen.getByText("Scalar Title"));
 
@@ -287,7 +377,7 @@ describe("Scalar", () => {
     });
 
     it("should not show an info icon for the description", () => {
-      setupTitle({ description: "Scalar description" });
+      setupTooltips({ description: "Scalar description" });
 
       expect(screen.queryByLabelText("info icon")).not.toBeInTheDocument();
     });
@@ -295,24 +385,32 @@ describe("Scalar", () => {
     it.each([82, 126, 230])(
       "should open the description tooltip with keyboard navigation at %i pixels wide",
       async (width) => {
-        setupTitle({ width, description: "Scalar description" });
+        setupTooltips({ width, description: "Scalar description" });
 
-        // without a link, the title itself is the first tabbable element
         await userEvent.tab();
 
+        expect(screen.getByTestId("scalar-root")).toHaveFocus();
         expect(
           await screen.findByText("Scalar description"),
         ).toBeInTheDocument();
       },
     );
 
+    it("should not make the card a tab stop without a description", async () => {
+      setupTooltips();
+
+      await userEvent.tab();
+
+      expect(screen.getByTestId("scalar-root")).not.toHaveFocus();
+    });
+
     it("should not show the description while editing a dashboard", async () => {
-      setupTitle({
+      setupTooltips({
         description: "Scalar description",
         isEditingDashboard: true,
       });
 
-      await userEvent.hover(screen.getByText("Scalar Title"));
+      await userEvent.hover(screen.getByTestId("scalar-root"));
 
       expect(screen.queryByText("Scalar description")).not.toBeInTheDocument();
     });
@@ -767,6 +865,11 @@ describe("Scalar value font size (#85061)", () => {
     name: "count",
     base_type: "type/Text",
   });
+  const DATE_TIME_COLUMN = createMockColumn({
+    name: "last_updated",
+    base_type: "type/DateTime",
+    effective_type: "type/DateTime",
+  });
 
   interface SetupOpts {
     column: DatasetColumn;
@@ -812,6 +915,15 @@ describe("Scalar value font size (#85061)", () => {
       getValueFontSize({
         column: TEXT_COLUMN,
         value: `12,345${LONG_SUFFIX}`,
+      }),
+    ).not.toBe(getValueFontSize({ column: NUMBER_COLUMN, value: 12345 }));
+  });
+
+  it("shrinks font size for date-time value that does not fit card (#86266)", () => {
+    expect(
+      getValueFontSize({
+        column: DATE_TIME_COLUMN,
+        value: "2029-04-19T14:07:00",
       }),
     ).not.toBe(getValueFontSize({ column: NUMBER_COLUMN, value: 12345 }));
   });

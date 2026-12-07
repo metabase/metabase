@@ -46,8 +46,7 @@
 
 (def ^:private function-topics
   "The topics that the functions in the `:topics` of the specs return, which cannot be enumerated from the specs."
-  #{:card-update
-    :document-create :document-update :document-delete
+  #{:document-create :document-update :document-delete
     :comment-update
     :user-update
     :api-key-update :api-key-regenerate
@@ -67,8 +66,10 @@
   #{:custom-viz-plugin-create :custom-viz-plugin-update :custom-viz-plugin-delete
     :transform-test-create :transform-test-update :transform-test-delete
     :card-test-create :card-test-update :card-test-delete
+    :action-test-create :action-test-update :action-test-delete
     :segment-test-create :segment-test-update :segment-test-delete
-    :test-suite-create :test-suite-update :test-suite-delete})
+    :test-suite-create :test-suite-update :test-suite-delete
+    :test-fixture-create :test-fixture-update :test-fixture-delete})
 
 (defn- data-topics
   "The topics that the specs of `models` store by data: the names of the events of the models that have no `:topics`,
@@ -104,10 +105,12 @@
 
 (def ^:private ee-topics
   "The topics that the audit specs of the models of the enterprise edition store."
-  #{:card-test-create :card-test-delete :card-test-update
+  #{:action-test-create :action-test-delete :action-test-update
+    :card-test-create :card-test-delete :card-test-update
     :custom-viz-plugin-create :custom-viz-plugin-delete :custom-viz-plugin-update
     :segment-test-create :segment-test-delete :segment-test-update
     :tenant-create :tenant-update
+    :test-fixture-create :test-fixture-delete :test-fixture-update
     :test-suite-create :test-suite-delete :test-suite-update
     :transform-test-create :transform-test-delete :transform-test-update})
 

@@ -9,6 +9,7 @@ import { SDK_SCRIPT_ADDED_AT_DATASET_KEY } from "embedding-sdk-shared/constants/
 import { SDK_BUNDLE_SCRIPT_DATA_ATTRIBUTE_DASH_CASED } from "embedding-sdk-shared/constants/sdk-bundle-script-data-attribute-name";
 import { getSdkPackageVersion } from "embedding-sdk-shared/lib/get-build-info";
 import { isHostAppInDevMode } from "embedding-sdk-shared/lib/is-host-app-in-dev-mode";
+import type { SdkInitMarks } from "embedding-sdk-shared/lib/with-sdk-timing-marks";
 import { isLoopbackHostname } from "metabase/utils/dom";
 import { getCollectorHostUrl } from "metabase/utils/metaplow";
 import Settings from "metabase/utils/settings";
@@ -27,10 +28,11 @@ type SdkPageMarkName =
   | "init_start"
   /** SDK init ends */
   | "init_end"
-  /** The `ComponentProvider` of the first SDK component renders, once the bundle is loaded */
-  | "first_component_provider_render";
+  | keyof SdkInitMarks;
 
 type SdkComponentMarkName =
+  /** The `ComponentProvider` of the component renders, once the bundle is loaded */
+  | "first_component_provider_render"
   /** The component from the bundle renders (not the package one), after init and plugin setup */
   | "first_component_render"
   /** The card or the dashboard is loaded */
@@ -126,6 +128,10 @@ export function recordSdkPageMark(
 export function recordSdkSsoLogin(login: SdkSsoLogin): void {
   // Token refreshes call this again, but we want the first login
   ssoLogin ??= login;
+}
+
+export function recordSdkInitMarks(initMarks: SdkInitMarks): void {
+  pageMarks = { ...initMarks, ...pageMarks };
 }
 
 export function recordSdkBundleLoaded(): void {

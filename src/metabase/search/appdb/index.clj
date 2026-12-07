@@ -155,6 +155,70 @@
   (when table
     (search.db/table-exists? (table-name table))))
 
+(defn- index-not-found!
+  "Throw because no search index can serve queries. `index-state` is the tracking state before the last sync, and
+  `cause` is the query failure that showed the index was gone, if any. In prod, also start to build the index."
+  [index-state cause]
+  (when config/is-prod?
+    (log/warn "Triggering a late initialization of the appdb search index.")
+    (future
+      (try
+        (search.engine/init! :search.engine/appdb {:force-reset? false})
+        (catch Exception e
+          (log/error e "The late initialization of the appdb search index failed")))))
+  (throw (ex-info "Search Index not found."
+                  {:search/index-not-found? true
+                   :search-engine           :search.engine/appdb
+                   :db-type                 (mdb/db-type)
+                   :version                 (search.spec/index-version-hash)
+                   :lang_code               (i18n/site-locale-string)
+                   :forced-init?            config/is-prod?
+                   :index-state-before      index-state
+                   :index-state-after       @indexes-component
+                   :index-metadata          (search.db/index-metadata-for-engine :appdb)}
+                  cause)))
+
+(defn- synced-active-table!
+  "The active table after a sync of the tracking state. Throws [[index-not-found!]] with `cause` when there is none."
+  [cause]
+  (let [index-state @indexes-component]
+    (or (:active (sync-tracking-atoms!))
+        (index-not-found! index-state cause))))
+
+(defn do-with-active-table
+  "Call `f` with the active index table and return its result.
+
+  The tracking state syncs only every few minutes, so it can track no table after another node built the index, or a
+  table that is gone. Then this syncs the tracking state and uses the table that the sync finds. When there is no
+  index, it throws an ex-info with `:search/index-not-found?` in its ex-data."
+  [f]
+  (let [table (or (active-table)
+                  (u/prog1 (synced-active-table! nil)
+                    (log/warn "The appdb search index was found only after a sync of the tracking state.")))]
+    (try
+      (f table)
+      (catch Exception e
+        ;; Rule out the error coming from stale index metadata. The sync keeps only tables that exist.
+        (let [index-state @indexes-component
+              active      (try
+                            (:active (sync-tracking-atoms!))
+                            (catch Exception sync-e
+                              (.addSuppressed e sync-e)
+                              (throw e)))]
+          (cond
+            (not (sql-errors/table-not-found? e))
+            (throw e)
+
+            (nil? active)
+            (index-not-found! index-state e)
+
+            (not= active table)
+            (do (log/warnf "The appdb search index %s is gone; querying the new index %s." table active)
+                (f active))
+
+            :else
+            (throw e)))))))
+
 (defn- drop-table! [table]
   (boolean
    (when table
@@ -318,7 +382,7 @@
         (set/rename-keys {:id :model_id
                           :created_at :model_created_at
                           :updated_at :model_updated_at})
-        (assoc :updated_at :%now)
+        (assoc :updated_at [:now])
         (update :display_data json/encode)
         ;; legacy_input is already JSON-encoded in ->document; encode only if it's still a map (e.g., in tests)
         (update :legacy_input #(if (string? %) % (json/encode %)))
@@ -526,19 +590,20 @@
     (let [table-name (gen-table-name "_temp")
           version    (str (string/random-string 8) "-temp")]
       (binding [*mocking-tables* true]
-        (mc/binding indexes-component {:active table-name}
-                    (fn []
-                      (try
-                        (search-index-metadata/create-search-index-metadata! {:engine     :appdb
-                                                                              :version    version
-                                                                              :lang_code  (i18n/site-locale-string)
-                                                                              :status     :pending
-                                                                              :index_name (name table-name)})
-                        (create-table! table-name)
-                        (thunk)
-                        (finally
-                          (drop-table! table-name)
-                          (search-index-metadata/delete-search-index-metadata-for-version! version)))))))))
+        ;; test support: only this thread, and threads that inherit its bindings, see the temporary table as the index
+        #_{:clj-kondo/ignore [:discouraged-var]}
+        (mc/with-bindings {indexes-component {:active table-name}}
+          (try
+            (search-index-metadata/create-search-index-metadata! {:engine     :appdb
+                                                                  :version    version
+                                                                  :lang_code  (i18n/site-locale-string)
+                                                                  :status     :pending
+                                                                  :index_name (name table-name)})
+            (create-table! table-name)
+            (thunk)
+            (finally
+              (drop-table! table-name)
+              (search-index-metadata/delete-search-index-metadata-for-version! version))))))))
 
 (defmacro with-temp-index-table
   "Create a temporary index table for the duration of the body. Uses the existing index if we're already mocking."

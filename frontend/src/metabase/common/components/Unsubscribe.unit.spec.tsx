@@ -10,10 +10,16 @@ import {
   setupUndoUnsubscribeFromNotificationByEmailEndpoint,
   setupUnsubscribeFromNotificationByEmailEndpoint,
 } from "__support__/server-mocks/notification";
+import type { MockResponse } from "__support__/server-mocks/types";
 import { mockSettings } from "__support__/settings";
-import { renderWithProviders, screen } from "__support__/ui";
+import { act, renderWithProviders, screen } from "__support__/ui";
 import { Route } from "metabase/router";
-import type { IllustrationSettingValue } from "metabase-types/api";
+import { defer } from "metabase/utils/promise";
+import type {
+  IllustrationSettingValue,
+  UndoUnsubscribeResponse,
+  UnsubscribeResponse,
+} from "metabase-types/api";
 import { createMockTokenFeatures } from "metabase-types/api/mocks";
 
 import { UnsubscribePage } from "./Unsubscribe";
@@ -25,11 +31,24 @@ jest.mock("metabase/common/components/LighthouseIllustration", () => ({
 const ILLUSTRATION_URL =
   "api/session/illustration/login-page-illustration-custom?v=0123456789abcdef";
 
+const UNDO_RESPONSE = {
+  status: "success",
+  title: "Orders alert",
+} satisfies UndoUnsubscribeResponse;
+
+const UNSUBSCRIBE_RESPONSE = {
+  ...UNDO_RESPONSE,
+  undo_token: "undo-token",
+} satisfies UnsubscribeResponse;
+
 interface SetupOpts {
   loginPageIllustration?: IllustrationSettingValue;
   subscriptionType?: "pulse" | "notification";
   query?: string;
   status?: number;
+  unsubscribeResponse?: MockResponse<UnsubscribeResponse>;
+  undoResponse?: MockResponse<UndoUnsubscribeResponse | string>;
+  undoStatus?: number;
 }
 
 const setup = ({
@@ -39,6 +58,9 @@ const setup = ({
     ? "hash=hash&email=recipient%40example.com&pulse-id=1"
     : "hash=hash&email=recipient%40example.com&notification-handler-id=1",
   status = 200,
+  unsubscribeResponse = UNSUBSCRIBE_RESPONSE,
+  undoResponse = UNDO_RESPONSE,
+  undoStatus = 200,
 }: SetupOpts = {}) => {
   const settings = mockSettings({
     // A non-SVG data URI renders without a fetch of the whitelabel logo
@@ -48,13 +70,16 @@ const setup = ({
     "token-features": createMockTokenFeatures({ whitelabel: true }),
   });
   setupEnterpriseOnlyPlugin("whitelabel");
-  const response = { title: "Orders alert" };
   if (subscriptionType === "pulse") {
-    setupUnsubscribeFromPulseEndpoint(response, { status });
-    setupUndoUnsubscribeFromPulseEndpoint(response);
+    setupUnsubscribeFromPulseEndpoint(unsubscribeResponse, { status });
+    setupUndoUnsubscribeFromPulseEndpoint(undoResponse, { status: undoStatus });
   } else {
-    setupUnsubscribeFromNotificationByEmailEndpoint(response, { status });
-    setupUndoUnsubscribeFromNotificationByEmailEndpoint(response);
+    setupUnsubscribeFromNotificationByEmailEndpoint(unsubscribeResponse, {
+      status,
+    });
+    setupUndoUnsubscribeFromNotificationByEmailEndpoint(undoResponse, {
+      status: undoStatus,
+    });
   }
 
   renderWithProviders(
@@ -109,7 +134,15 @@ describe.each(["pulse", "notification"] as const)(
     const endpoint = `/api/${subscriptionType}/unsubscribe`;
 
     it("requires confirmation before unsubscribing (metabase#83690)", async () => {
-      setup({ subscriptionType });
+      const unsubscribeResponse = jest
+        .fn(
+          (): UnsubscribeResponse => ({
+            ...UNSUBSCRIBE_RESPONSE,
+            undo_token: "second-undo-token",
+          }),
+        )
+        .mockReturnValueOnce(UNSUBSCRIBE_RESPONSE);
+      setup({ subscriptionType, unsubscribeResponse });
 
       await screen.findByRole("button", { name: "Confirm unsubscribe" });
       expect(
@@ -145,6 +178,10 @@ describe.each(["pulse", "notification"] as const)(
       expect(fetchMock.callHistory.calls(`path:${endpoint}/undo`)).toHaveLength(
         1,
       );
+      const undoBody: unknown = await fetchMock.callHistory
+        .lastCall(`path:${endpoint}/undo`)
+        ?.request?.json();
+      expect(undoBody).toEqual({ undo_token: "undo-token" });
 
       await userEvent.click(
         screen.getByRole("button", { name: "Unsubscribe" }),
@@ -153,6 +190,119 @@ describe.each(["pulse", "notification"] as const)(
         await screen.findByText(/You've unsubscribed/),
       ).toBeInTheDocument();
       expect(fetchMock.callHistory.calls(`path:${endpoint}`)).toHaveLength(2);
+
+      await userEvent.click(screen.getByRole("button", { name: "Undo" }));
+      expect(
+        await screen.findByText('You\'re subscribed to "Orders alert" again.'),
+      ).toBeInTheDocument();
+      expect(fetchMock.callHistory.calls(`path:${endpoint}/undo`)).toHaveLength(
+        2,
+      );
+      const secondUndoBody: unknown = await fetchMock.callHistory
+        .lastCall(`path:${endpoint}/undo`)
+        ?.request?.json();
+      expect(secondUndoBody).toEqual({ undo_token: "second-undo-token" });
+    });
+
+    it("hides subscription actions while unsubscribe is pending", async () => {
+      const response = defer<UnsubscribeResponse>();
+      setup({
+        subscriptionType,
+        unsubscribeResponse: () => response.promise,
+      });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Confirm unsubscribe" }),
+      );
+
+      expect(await screen.findByText("Loading...")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", {
+          name: /^(Confirm unsubscribe|Undo|Unsubscribe)$/,
+        }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(/You've unsubscribed/)).not.toBeInTheDocument();
+      expect(fetchMock.callHistory.calls(`path:${endpoint}`)).toHaveLength(1);
+      expect(fetchMock.callHistory.calls(`path:${endpoint}/undo`)).toHaveLength(
+        0,
+      );
+
+      act(() => response.resolve(UNSUBSCRIBE_RESPONSE));
+
+      expect(
+        await screen.findByText('You\'ve unsubscribed from "Orders alert".'),
+      ).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+      expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+      expect(fetchMock.callHistory.calls(`path:${endpoint}`)).toHaveLength(1);
+    });
+
+    it("hides subscription actions while Undo is pending", async () => {
+      const response = defer<UndoUnsubscribeResponse>();
+      setup({ subscriptionType, undoResponse: () => response.promise });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Confirm unsubscribe" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Undo" }),
+      );
+
+      expect(await screen.findByText("Loading...")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", {
+          name: /^(Confirm unsubscribe|Undo|Unsubscribe)$/,
+        }),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText(/You've unsubscribed/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/You're subscribed/)).not.toBeInTheDocument();
+      expect(fetchMock.callHistory.calls(`path:${endpoint}`)).toHaveLength(1);
+      expect(fetchMock.callHistory.calls(`path:${endpoint}/undo`)).toHaveLength(
+        1,
+      );
+
+      act(() => response.resolve(UNDO_RESPONSE));
+
+      expect(
+        await screen.findByText('You\'re subscribed to "Orders alert" again.'),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByRole("button", { name: "Unsubscribe" }),
+      ).toBeInTheDocument();
+      expect(screen.queryByText("Loading...")).not.toBeInTheDocument();
+      expect(fetchMock.callHistory.calls(`path:${endpoint}/undo`)).toHaveLength(
+        1,
+      );
+    });
+
+    it.each([
+      {
+        reason: "the Undo token has expired",
+        status: 400,
+        error: "Invalid undo token.",
+      },
+      {
+        reason: "the Undo request fails",
+        status: 500,
+        error: "Internal server error.",
+      },
+    ])("shows an error when $reason", async ({ status, error }) => {
+      setup({ subscriptionType, undoStatus: status, undoResponse: error });
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Confirm unsubscribe" }),
+      );
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Undo" }),
+      );
+
+      expect(await screen.findByLabelText("error message")).toBeInTheDocument();
+      expect(screen.queryByText(/You're subscribed/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/You've unsubscribed/)).not.toBeInTheDocument();
+      expect(fetchMock.callHistory.calls(`path:${endpoint}`)).toHaveLength(1);
+      expect(fetchMock.callHistory.calls(`path:${endpoint}/undo`)).toHaveLength(
+        1,
+      );
     });
 
     it("shows an error if the confirmed unsubscribe fails", async () => {

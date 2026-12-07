@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import { createMockMetadata } from "__support__/metadata";
-import { fireEvent, screen, within } from "__support__/ui";
+import { fireEvent, screen, waitFor, within } from "__support__/ui";
 import { format } from "metabase/querying/expressions";
 import * as Lib from "metabase-lib";
 import {
@@ -299,6 +299,64 @@ describe("SummarySidebar", () => {
     expect(getLastQuery().values).toEqual(["Sum of Total"]);
   });
 
+  it("keeps the values of a summary of a saved SQL question when another value is added (metabase#15725)", async () => {
+    const card = createMockCard({
+      id: 4,
+      name: "15725",
+      dataset_query: Lib.createTestJsNativeQuery(SAMPLE_PROVIDER, {
+        query: "select 'A' as cat, 5 as val",
+      }),
+      result_metadata: [
+        createMockColumn({
+          id: undefined,
+          table_id: undefined,
+          name: "CAT",
+          display_name: "CAT",
+          base_type: "type/Text",
+          effective_type: "type/Text",
+          field_ref: ["field", "CAT", { "base-type": "type/Text" }],
+        }),
+        createMockColumn({
+          id: undefined,
+          table_id: undefined,
+          name: "VAL",
+          display_name: "VAL",
+          base_type: "type/Integer",
+          effective_type: "type/Integer",
+          field_ref: ["field", "VAL", { "base-type": "type/Integer" }],
+        }),
+      ],
+    });
+    const provider = createMetadataProvider({
+      metadata: createMockMetadata({
+        databases: [createSampleDatabase()],
+        questions: [card],
+      }),
+    });
+    const { onQueryChange, getLastQuery } = setup({
+      query: Lib.createTestQuery(provider, {
+        stages: [
+          {
+            source: { type: "card", id: card.id },
+            aggregations: [{ type: "operator", operator: "count" }],
+            breakouts: [{ type: "column", name: "CAT" }],
+          },
+        ],
+      }),
+    });
+    expect(getChipLabels("values")).toEqual(["Count"]);
+
+    await pickValueOption("VAL", "VAL");
+
+    expect(onQueryChange).toHaveBeenCalledTimes(1);
+    expect(getLastQuery()).toEqual({
+      values: ["Count", "Sum of VAL"],
+      dimensions: ["CAT"],
+    });
+    expect(getChipLabels("values")).toEqual(["Count", "Sum of VAL"]);
+    expect(getChipLabels("columns")).toEqual(["CAT"]);
+  });
+
   it("runs once Count of rows is picked", async () => {
     const { onQueryChange, getLastQuery } = setup();
 
@@ -528,6 +586,19 @@ describe("SummarySidebar", () => {
         await screen.findByRole("menuitem", { name: "Year" }),
       ).getByLabelText("check icon"),
     ).toBeInTheDocument();
+  });
+
+  it("moves the focus to the well's field when a chip is removed with its remove button", async () => {
+    setup({ query: SUMMARIZED_QUERY });
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove Created At: Month" }),
+    );
+
+    expect(getChipLabels("columns")).toEqual([]);
+    await waitFor(() =>
+      expect(screen.getByLabelText("Add a grouping by name")).toHaveFocus(),
+    );
   });
 
   it("keeps the sort of a grouping, with its direction, when its unit changes (metabase#16770)", async () => {

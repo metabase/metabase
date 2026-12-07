@@ -278,6 +278,7 @@
    [:publish-events? {:optional true} :boolean]
    [:message-log {:optional true} [:maybe ::atom]]
    [:cancel-chan {:optional true} [:maybe ::chan]]
+   [:on-python-logs {:optional true} [:maybe ifn?]]
    [:source-range-params {:optional true} [:maybe ::source-range-params]]])
 
 ;;; ------------------------------------------------- Result -------------------------------------------------

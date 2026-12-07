@@ -77,7 +77,7 @@
   "Set `last_used_at` of the AuthIdentity with `id` to now, returning the number updated. `id` may be nil (no
   matching AuthIdentity), which updates nothing."
   [id :- [:maybe ms/PositiveInt]]
-  (t2/update! :model/AuthIdentity :id id {:last_used_at :%now}))
+  (t2/update! :model/AuthIdentity :id id {:last_used_at [:now]}))
 
 (mu/defn auth-identity-ids :- [:sequential ms/PositiveInt]
   "The ids of every AuthIdentity of the User with `user-id` at `provider`."
@@ -86,6 +86,20 @@
   (when-not (string? provider)
     (throw (ex-info "provider must be a string" {:provider provider})))
   (vec (t2/select-pks-vec :model/AuthIdentity :user_id (long user-id) :provider provider)))
+
+(mu/defn auth-identities-for-users :- [:sequential [:map {:closed true}
+                                                    [:id      ms/PositiveInt]
+                                                    [:user_id ::lib.schema.id/user]]]
+  "The `:id` and `:user_id` of every AuthIdentity at `provider` of the Users with `user-ids`, one statement per
+  partition of the ids."
+  [user-ids :- [:sequential ::lib.schema.id/user]
+   provider :- :string]
+  (when-not (string? provider)
+    (throw (ex-info "provider must be a string" {:provider provider})))
+  (mdb/select-batched #(t2/select [:model/AuthIdentity :id :user_id]
+                                  :user_id  [:in %]
+                                  :provider provider)
+                      user-ids))
 
 (mu/defn user
   "The User with `user-id`, or nil."
@@ -97,7 +111,7 @@
   [email :- :string]
   (when-not (string? email)
     (throw (ex-info "email must be a string" {:email email})))
-  (t2/select-one :model/User :%lower.email (u/lower-case-en email)))
+  (t2/select-one :model/User {:where [:= [:lower :email] (u/lower-case-en email)]}))
 
 (mu/defn user-login-columns
   "Return login details for the user with `user-id`, or nil.
@@ -113,7 +127,7 @@
   [email :- :string]
   (when-not (string? email)
     (throw (ex-info "email must be a string" {:email email})))
-  (t2/select-one [:model/User :id :is_active :last_login :tenant_id :type] :%lower.email (u/lower-case-en email)))
+  (t2/select-one [:model/User :id :is_active :last_login :tenant_id :type] {:where [:= [:lower :email] (u/lower-case-en email)]}))
 
 (mu/defn user-login-status
   "The id, active flag, and last login of the User with `user-id`, or nil."

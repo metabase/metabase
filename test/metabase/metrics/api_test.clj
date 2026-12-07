@@ -493,3 +493,31 @@
               (is (= (inc before) (count rows))
                   "exactly one new QueryExecution row")
               (is (= :metric (:context (first rows)))))))))))
+
+(deftest get-metric-keeps-updated-at-test
+  (testing "GET /api/metric/:id seeds the dimensions of a metric without changing its updated_at"
+    (let [mp (mt/metadata-provider)
+          q  (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                 (lib/aggregate (lib/count)))]
+      (mt/with-temp [:model/Card {metric-id :id} {:type :metric, :dataset_query q}]
+        (let [before (t2/select-one :model/Card :id metric-id)]
+          (is (nil? (:dimensions before)))
+          (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id))
+          (let [after (t2/select-one :model/Card :id metric-id)]
+            (is (seq (:dimensions after)))
+            (is (= (:updated_at before) (:updated_at after)))))))))
+
+(deftest remove-metric-dimension-changes-updated-at-test
+  (testing "POST /api/metric/:id/dimension/remove changes updated_at of metric"
+    (let [mp (mt/metadata-provider)
+          q  (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                 (lib/aggregate (lib/count)))]
+      (mt/with-temp [:model/Card {metric-id :id} {:type :metric, :dataset_query q}]
+        (mt/user-http-request :crowberto :get 200 (str "metric/" metric-id))
+        (t2/update! :model/Card :id metric-id {:updated_at #t "2000-01-01T00:00:00Z"})
+        (let [before (t2/select-one :model/Card :id metric-id)]
+          (mt/user-http-request :crowberto :post 200 (str "metric/" metric-id "/dimension/remove")
+                                {:dimension_ids [(:id (first (:dimensions before)))]})
+          (let [after (t2/select-one :model/Card :id metric-id)]
+            (is (< (count (:dimensions after)) (count (:dimensions before))))
+            (is (not= (:updated_at before) (:updated_at after)))))))))

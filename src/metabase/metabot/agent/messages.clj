@@ -68,6 +68,7 @@
     {:role :assistant, :content [{:type \"tool_use\" ...}]}
     {:role :tool,      :tool_call_id \"...\", :content \"...\"}
     {:role :tool,      :tool_call_id \"...\", :content \"...\", :is_error true}
+    {:role :tool,      :tool_call_id \"...\", :content \"...\", :is_error true, :error {:class ... :code ...}}
 
   Returns a sequence of AISDK parts (may be >1 for messages with tool calls)."
   [{:keys [content tool_calls] :as msg}]
@@ -128,10 +129,11 @@
         :id     (:tool_call_id msg)
         :result (cond-> {:output (tool-result-content content)}
                   ;; The Claude and Gemini adapters mark a result with `:error` as failed. The OpenAI
-                  ;; Responses and Chat Completions adapters send only its text. History keeps only that
-                  ;; the call failed, not the class and code of the failure. In a later turn the model can
-                  ;; try again, so the failure is recoverable.
-                  (:is_error msg) (assoc :error {:class :recoverable :code ::replayed-failure}))}]
+                  ;; Responses and Chat Completions adapters send only its text. A message with no
+                  ;; `:error` comes from a row with no valid class and code of the failure, such as an
+                  ;; older row. In a later turn the model can try again, so that failure is recoverable.
+                  (:is_error msg) (assoc :error (or (:error msg)
+                                                    {:class :recoverable :code ::replayed-failure})))}]
 
       ;; system — pass through as-is (not really an AISDK part, but adapters
       ;; handle it separately via the :system option anyway)
@@ -192,9 +194,9 @@
   When `full?` is false, the block holds only the date lines (see [[user-context/time-context]]) and what the user is
   viewing. When the user views no item, or no viewed item can be described, it says so.
 
-  Only the web chat stores and replays the block. It sends a full block on each turn where
+  The web chat stores and replays the block. It sends a full block on each turn where
   `metabase.metabot.persistence/replays-full-context?` is false, for example on the first turn of a conversation.
-  Slack Metabot sends a full block on every turn."
+  Slack Metabot stores the block, does not replay it, and sends a full block on every turn."
   ([context memory]
    (render-context-block context memory true))
   ([context memory full?]
@@ -284,6 +286,21 @@
 ;;; System message
 ;;; ──────────────────────────────────────────────────────────────────
 
+(defn system-prompt-inputs
+  "The inputs of the system prompt for `context`, `profile` and `tools`, see [[prompts/system-prompt-inputs]]. The
+  agent builds them once per turn: [[system-message]] renders the prompt from them, and the prompt fingerprint
+  renders its own variants from the same values."
+  [context profile tools]
+  (let [profile-context (when-let [ctx-fn (:system-prompt-context profile)]
+                          (ctx-fn context))]
+    (prompts/system-prompt-inputs profile profile-context tools (:capabilities context))))
+
+(defn system-message
+  "The system message `{:role \"system\" :content \"...\"}` for the `inputs` that [[system-prompt-inputs]] returns."
+  [inputs]
+  {:role    "system"
+   :content (prompts/render-system-prompt-inputs inputs)})
+
 (defn build-system-message
   "Build system message with templated prompt.
 
@@ -296,12 +313,4 @@
 
   Returns message map with {:role \"system\" :content \"...\"}."
   [context profile tools]
-  (let [profile-context (when-let [ctx-fn (:system-prompt-context profile)]
-                          (ctx-fn context))
-        content         (prompts/build-system-message-content
-                         profile
-                         profile-context
-                         tools
-                         (:capabilities context))]
-    {:role    "system"
-     :content content}))
+  (system-message (system-prompt-inputs context profile tools)))

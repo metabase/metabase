@@ -66,7 +66,7 @@ function SmartScalarComponent(
     }
   }, [error, onRenderError]);
 
-  const { tier, rootFontScale, availableWidth, titleElement } =
+  const { tier, rootFontScale, availableWidth, titleElement, description } =
     useScalarCardShell(props);
 
   if (trend == null) {
@@ -222,7 +222,11 @@ function SmartScalarComponent(
   }
 
   return (
-    <ScalarCardShell tier={tier} actionButtons={actionButtons}>
+    <ScalarCardShell
+      tier={tier}
+      actionButtons={actionButtons}
+      description={description}
+    >
       <Box {...valueBoxProps}>
         {valueElement}
         {symbolElement}

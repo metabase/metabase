@@ -1,28 +1,17 @@
 import { type ReactNode, useCallback, useState } from "react";
 
-import { Markdown } from "metabase/common/components/Markdown";
-import {
-  Box,
-  Ellipsified,
-  Flex,
-  Icon,
-  type IconProps,
-  Tooltip,
-} from "metabase/ui";
-import { useIsTruncated } from "metabase/ui/hooks/use-is-truncated";
+import { Box, Ellipsified, Flex, Icon, type IconProps, rem } from "metabase/ui";
 
 import { LegendLabel } from "../legend/LegendLabel";
 
 import S from "./ScalarValue.module.css";
 
-const DESCRIPTION_TOOLTIP_MAX_WIDTH = "22em";
-// The line height of the description's Markdown paragraphs.
-const DESCRIPTION_LINE_HEIGHT = "1.57em";
+const WRAPPING_TITLE_LINE_HEIGHT = rem(20);
 
 interface ScalarTitleProps {
   size?: "sm" | "md";
+  maxLines?: 1 | 2;
   children: ReactNode;
-  description?: string | null;
   icon?: IconProps | null;
   getHref?: () => string | undefined;
   onSelectTitle?: () => void;
@@ -30,8 +19,8 @@ interface ScalarTitleProps {
 
 export const ScalarTitle = ({
   size = "md",
+  maxLines = 1,
   children,
-  description,
   icon,
   getHref,
   onSelectTitle,
@@ -43,25 +32,27 @@ export const ScalarTitle = ({
     }
   }, [getHref]);
 
-  const { isTruncated, ref } = useIsTruncated<HTMLDivElement>({
-    ignoreHeightTruncation: true,
-  });
-  const hasTooltip = isTruncated || Boolean(description);
-  // Without a link the title has no tab stop to open the description from.
-  const needsTabStop = Boolean(description) && !onSelectTitle;
-
-  // A title above a description takes its line height, and a blank line apart.
-  const tooltipTitleSpacing = description ? DESCRIPTION_LINE_HEIGHT : undefined;
-
-  const title = <Ellipsified showTooltip={false}>{children}</Ellipsified>;
+  const canWrap = maxLines > 1;
+  const title = (
+    <Ellipsified
+      lines={maxLines}
+      tooltip={children}
+      style={canWrap ? { overflowWrap: "anywhere" } : undefined}
+    >
+      {children}
+    </Ellipsified>
+  );
 
   return (
     <Flex
-      align="center"
+      align={canWrap ? "flex-start" : "center"}
       justify="center"
       gap="xxs"
       maw="100%"
       miw={0}
+      // Only the first line takes up space, so a second line hangs below it
+      // without moving what the card centers.
+      h={canWrap ? WRAPPING_TITLE_LINE_HEIGHT : undefined}
       data-testid="scalar-title"
     >
       {icon && (
@@ -73,52 +64,30 @@ export const ScalarTitle = ({
           tooltip={icon.tooltip}
         />
       )}
-      <Tooltip
-        disabled={!hasTooltip}
-        maw={description ? DESCRIPTION_TOOLTIP_MAX_WIDTH : undefined}
-        label={
-          <>
-            {isTruncated && (
-              <Box lh={tooltipTitleSpacing} mb={tooltipTitleSpacing}>
-                {children}
-              </Box>
-            )}
-            {description && (
-              <Markdown dark compact disallowHeading unstyleLinks lineClamp={8}>
-                {description}
-              </Markdown>
-            )}
-          </>
-        }
+      <Box
+        fz={size}
+        lh={canWrap ? WRAPPING_TITLE_LINE_HEIGHT : size}
+        fw={700}
+        c="text-primary"
+        ta="center"
+        miw={0}
       >
-        <Box
-          ref={ref}
-          className={S.titleText}
-          fz={size}
-          lh={size}
-          fw={700}
-          c="text-primary"
-          ta="center"
-          miw={0}
-          tabIndex={needsTabStop ? 0 : undefined}
-        >
-          {onSelectTitle ? (
-            <LegendLabel
-              className={S.titleLink}
-              href={href}
-              onClick={onSelectTitle}
-              onFocus={computeHref}
-              onMouseEnter={computeHref}
-              onMouseDown={computeHref}
-              onTouchStart={computeHref}
-            >
-              {title}
-            </LegendLabel>
-          ) : (
-            title
-          )}
-        </Box>
-      </Tooltip>
+        {onSelectTitle ? (
+          <LegendLabel
+            className={S.titleLink}
+            href={href}
+            onClick={onSelectTitle}
+            onFocus={computeHref}
+            onMouseEnter={computeHref}
+            onMouseDown={computeHref}
+            onTouchStart={computeHref}
+          >
+            {title}
+          </LegendLabel>
+        ) : (
+          title
+        )}
+      </Box>
     </Flex>
   );
 };

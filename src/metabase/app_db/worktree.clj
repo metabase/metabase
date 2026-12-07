@@ -23,14 +23,9 @@
    [:worktree [:map {:closed true} [:type [:= :worktree]] [:worktree-id pos-int?]]]
    [:all      [:map {:closed true} [:type [:= :all]]]]])
 
-(defn worktree-id->scope
-  "The [[::scope]] of the worktree with `worktree-id`."
-  [worktree-id]
-  {:type :worktree :worktree-id worktree-id})
-
 (def default-worktree-scope
   "The [[::scope]] of the default worktree."
-  (worktree-id->scope default-worktree-id))
+  {:type :worktree :worktree-id default-worktree-id})
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *scope*
@@ -53,24 +48,38 @@
   (some-> (worktree-id) (not= default-worktree-id)))
 
 (defn check-default-worktree
-  "Throws a 400 with `message` when this thread works in one worktree other than the default one, for a write of rows
-  that every worktree shares."
+  "Throws a 400 with `message` when this thread works in one worktree other than the default one, for a write that only
+  the default worktree can make."
   [message]
   (when (non-default-worktree?)
     (throw (ex-info message {:status-code 400}))))
 
+(def all-worktrees-scope
+  "The [[::scope]] of every worktree at once."
+  {:type :all})
+
 (mu/defn do-with-worktree-scope
-  "Impl for [[with-worktree-scope]]."
+  "Calls `thunk` in `scope`, a [[::scope]]."
   [scope :- ::scope
    thunk :- ifn?]
   (binding [*scope* scope]
     (thunk)))
 
 (defmacro with-worktree-scope
-  "Runs `body` in `scope`, a [[::scope]]: `{:type :worktree :worktree-id id}` or `{:type :all}`."
+  "Runs `body` in the remote sync worktree with `worktree-id`."
   {:style/indent 1}
-  [scope & body]
-  `(do-with-worktree-scope ~scope (^:once fn* [] ~@body)))
+  [worktree-id & body]
+  `(do-with-worktree-scope {:type :worktree :worktree-id ~worktree-id} (^:once fn* [] ~@body)))
+
+(defmacro with-default-worktree-scope
+  "Runs `body` in the default remote sync worktree, the main app."
+  [& body]
+  `(do-with-worktree-scope default-worktree-scope (^:once fn* [] ~@body)))
+
+(defmacro with-all-worktrees-scope
+  "Runs `body` in every remote sync worktree at once."
+  [& body]
+  `(do-with-worktree-scope all-worktrees-scope (^:once fn* [] ~@body)))
 
 (def ^:private worktree-tables
   "The tables of the models with `:hook/worktree-id`, nil until [[init-worktree-tables!]] has loaded every model."

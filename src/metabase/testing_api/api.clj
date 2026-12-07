@@ -608,6 +608,21 @@
   "The arguments of a retrieval tool, passed through as they arrived: the selected tool's own schema validates them."
   [:map {:closed false, :description "retrieval tool arguments"}])
 
+(api.macros/defendpoint :get "/metabot/search-config"
+  :- [:map {:closed true}
+      [:vector_selection [:enum :cutoff :floor]]
+      [:vector_k [:maybe ms/PositiveInt]]]
+  "Return the effective vector-selection rule for Metabot and MCP general search, for eval capture provenance.
+  Admins only, because the testing routes are not behind the authentication middleware."
+  [_route-params _query-params _body _request]
+  (api/check-superuser)
+  (let [rule (if (setting/registered? :metabot-search-vector-selection)
+               (setting/get :metabot-search-vector-selection)
+               :cutoff)]
+    {:vector_selection rule
+     :vector_k         (when (= rule :floor)
+                         (setting/get :metabot-search-vector-k))}))
+
 (api.macros/defendpoint :post "/metabot/retrieve" :- [:map {:closed true} [:output :string]]
   "Run one of Metabot's read-only retrieval tools with fixed arguments and no model, for search evals.
   Admins only, because the testing routes are not behind the authentication middleware.

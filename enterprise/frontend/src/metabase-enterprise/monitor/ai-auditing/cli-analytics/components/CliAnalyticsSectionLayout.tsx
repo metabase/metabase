@@ -7,20 +7,18 @@ import { useUrlState } from "metabase/common/hooks/use-url-state";
 import { Outlet, useLocation } from "metabase/router";
 import { useSetting } from "metabase/settings";
 import * as Urls from "metabase/urls";
-import {
-  VIEW_AGENT_API_CALLS,
-  VIEW_GROUP_MEMBERS,
-} from "metabase-enterprise/monitor/ai-auditing/cli-analytics/constants";
+import { VIEW_AGENT_API_CALLS } from "metabase-enterprise/monitor/ai-auditing/cli-analytics/constants";
 import { useCliHasData } from "metabase-enterprise/monitor/ai-auditing/cli-analytics/hooks/useCliHasData";
 import { cliUrlStateConfig } from "metabase-enterprise/monitor/ai-auditing/cli-analytics/url-state";
 import { AiAnalyticsSectionLayout } from "metabase-enterprise/monitor/ai-auditing/components/AiAnalyticsSectionLayout";
 import { NewQuestionButton } from "metabase-enterprise/monitor/ai-auditing/components/NewQuestionButton";
 import { useAuditRowCount } from "metabase-enterprise/monitor/ai-auditing/hooks/useAuditRowCount";
 import {
-  ConversationFilters as CliCallsFilter,
+  MonitorFilters,
   useFilterOptions,
-} from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/components/ConversationFilters";
-import { useAuditTable } from "metabase-enterprise/monitor/ai-auditing/metabot-analytics/hooks/useAuditTable";
+} from "metabase-enterprise/monitor/components/MonitorFilters";
+import { VIEW_GROUP_MEMBERS } from "metabase-enterprise/monitor/constants";
+import { useAuditTable } from "metabase-enterprise/monitor/hooks/useAuditTable";
 
 import {
   CliAnalyticsContextProvider,
@@ -132,7 +130,7 @@ export function CliAnalyticsSectionLayout() {
       filtersAction={<NewQuestionButton viewName={VIEW_AGENT_API_CALLS} />}
       tabs={tabs}
       filters={
-        <CliCallsFilter
+        <MonitorFilters
           date={date}
           onDateChange={(val) => patchUrlState({ date: val, page: 0 })}
           userFilter={{

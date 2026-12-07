@@ -20,7 +20,7 @@ export function UnarchiveCollectionButton({
   const [updateCollection] = useUpdateCollectionMutation();
   const invalidateCollectionItems = useInvalidateCollectionItems();
   const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
   );
 
   const handleUnarchive = async () => {

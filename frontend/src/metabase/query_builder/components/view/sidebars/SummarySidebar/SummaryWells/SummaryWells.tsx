@@ -11,6 +11,10 @@ import type {
 } from "../SummaryFormulaBar";
 import type { SummaryFormulaGenerator } from "../SummaryFormulaGenerator";
 import S from "../SummarySidebar.module.css";
+import {
+  type SummaryItemRemovedEventDetail,
+  trackSummaryItemRemoved,
+} from "../analytics";
 import type {
   SummaryDimensionItem,
   SummaryDragItem,
@@ -52,6 +56,10 @@ type SummaryWellsProps = {
   onPivotToggle: () => void;
   onPick: (wellId: SummaryWellId, field: SummaryField) => void;
   onChange: (nextQuery: Lib.Query, options?: SummaryQueryChangeOptions) => void;
+  onFocusedWellChange: (
+    wellId: SummaryWellId | null,
+    nextFocus: EventTarget | null,
+  ) => void;
 };
 
 export function SummaryWells({
@@ -71,7 +79,13 @@ export function SummaryWells({
   onPivotToggle,
   onPick,
   onChange,
+  onFocusedWellChange,
 }: SummaryWellsProps) {
+  const handleFocusChange = (
+    wellId: SummaryWellId,
+    isFocused: boolean,
+    nextFocus: EventTarget | null,
+  ) => onFocusedWellChange(isFocused ? wellId : null, nextFocus);
   const isEditing = (clause?: SummaryFormulaClause) =>
     !isEmpty(clause) &&
     !isEmpty(editingFormulaClause) &&
@@ -85,8 +99,14 @@ export function SummaryWells({
     [sections],
   );
 
-  const handleRemove = (clause: Lib.AggregationClause | Lib.BreakoutClause) =>
+  const handleRemove = (
+    wellId: SummaryWellId,
+    clause: Lib.AggregationClause | Lib.BreakoutClause,
+    detail: SummaryItemRemovedEventDetail,
+  ) => {
+    trackSummaryItemRemoved(wellId, detail);
     onChange(Lib.removeClause(query, stageIndex, clause));
+  };
 
   const dropStates = useMemo(() => {
     if (draggedItem == null) {
@@ -118,10 +138,13 @@ export function SummaryWells({
           hasItems={valueItems.length > 0}
           autoFocus
           onPick={(field) => onPick("values", field)}
+          onFocusChange={(isFocused, nextFocus) =>
+            handleFocusChange("values", isFocused, nextFocus)
+          }
           onRemoveLast={() => {
             const lastItem = valueItems.at(-1);
             if (lastItem) {
-              handleRemove(lastItem.clause);
+              handleRemove("values", lastItem.clause, "backspace");
             }
           }}
         >
@@ -134,7 +157,9 @@ export function SummaryWells({
               isEditing={isEditing(item.clause)}
               formulaInput={formulaInputs?.values}
               onChange={onChange}
-              onRemove={() => handleRemove(item.clause)}
+              onRemove={() =>
+                handleRemove("values", item.clause, "remove_button")
+              }
             />
           ))}
           {draftFormula?.wellId === "values" && (
@@ -159,10 +184,13 @@ export function SummaryWells({
           sections={dimensionSections}
           hasItems={columnItems.length > 0}
           onPick={(field) => onPick("columns", field)}
+          onFocusChange={(isFocused, nextFocus) =>
+            handleFocusChange("columns", isFocused, nextFocus)
+          }
           onRemoveLast={() => {
             const lastItem = columnItems.at(-1);
             if (lastItem) {
-              handleRemove(lastItem.clause);
+              handleRemove("columns", lastItem.clause, "backspace");
             }
           }}
         >
@@ -176,7 +204,9 @@ export function SummaryWells({
               isEditing={isEditing(item.expression)}
               formulaInput={formulaInputs?.columns}
               onChange={onChange}
-              onRemove={() => handleRemove(item.clause)}
+              onRemove={() =>
+                handleRemove("columns", item.clause, "remove_button")
+              }
             />
           ))}
           {draftFormula?.wellId === "columns" && (
@@ -197,10 +227,13 @@ export function SummaryWells({
             sections={dimensionSections}
             hasItems={rowItems.length > 0}
             onPick={(field) => onPick("rows", field)}
+            onFocusChange={(isFocused, nextFocus) =>
+              handleFocusChange("rows", isFocused, nextFocus)
+            }
             onRemoveLast={() => {
               const lastItem = rowItems.at(-1);
               if (lastItem) {
-                handleRemove(lastItem.clause);
+                handleRemove("rows", lastItem.clause, "backspace");
               }
             }}
           >
@@ -214,7 +247,9 @@ export function SummaryWells({
                 isEditing={isEditing(item.expression)}
                 formulaInput={formulaInputs?.rows}
                 onChange={onChange}
-                onRemove={() => handleRemove(item.clause)}
+                onRemove={() =>
+                  handleRemove("rows", item.clause, "remove_button")
+                }
               />
             ))}
             {draftFormula?.wellId === "rows" && (

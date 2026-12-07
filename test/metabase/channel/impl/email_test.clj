@@ -127,6 +127,7 @@
                         :payload {:dashboard {:id dashboard-id
                                               :name "Test Dashboard"}
                                   :parameters dashboard-params
+                                  :top_level_parameters dashboard-params
                                   :dashboard_parts [{:type :card
                                                      :card {:id card-id
                                                             :name "Test Card"}
@@ -204,7 +205,7 @@
                       {:type :notification-recipient/raw-value
                        :details {:value "ops@metabase.com"}}]]
       (is (= ["alice@metabase.com" "ops@metabase.com"]
-             (#'email.impl/notification-recipients->emails recipients {}))))))
+             (email/notification-recipients->emails recipients {}))))))
 
 (deftest render-body-logging-test
   (testing "rendering a user-provided template logs a debug message, without leaking the template body"
