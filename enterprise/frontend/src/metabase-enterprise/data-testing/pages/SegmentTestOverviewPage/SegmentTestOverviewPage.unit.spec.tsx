@@ -7,16 +7,18 @@ import {
   setupGetSegmentTestEndpoint,
   setupRunSegmentTestEndpoint,
   setupSchemaEndpoints,
-  setupSegmentEndpoint,
+  setupSegmentStoreEndpoints,
   setupTableEndpoints,
 } from "__support__/server-mocks";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
   within,
 } from "__support__/ui";
+import { segmentApi } from "metabase/api";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type { SegmentTest } from "metabase-types/api";
@@ -36,6 +38,7 @@ import { SegmentTestOverviewPage } from "./SegmentTestOverviewPage";
 
 const DATABASE_ID = 1;
 const TABLE_ID = 42;
+const OTHER_TABLE_ID = 99;
 const SEGMENT_ID = 7;
 const TEST_ID = 2;
 const DATA_MODEL_PARAMS = {
@@ -49,6 +52,7 @@ type SetupOpts = {
   test?: SegmentTest;
   canRunNativeQueries?: boolean;
   location?: "published-table" | "data-model";
+  urlTableId?: number;
 };
 
 function setup({
@@ -59,6 +63,7 @@ function setup({
   }),
   canRunNativeQueries = true,
   location = "published-table",
+  urlTableId = TABLE_ID,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   const database = createMockDatabase({
@@ -80,13 +85,22 @@ function setup({
       display_name: "Orders",
     }),
   );
-  setupSegmentEndpoint(
+  setupTableEndpoints(
+    createMockTable({
+      id: OTHER_TABLE_ID,
+      db_id: DATABASE_ID,
+      db: database,
+      schema: "PUBLIC",
+      display_name: "People",
+    }),
+  );
+  setupSegmentStoreEndpoints([
     createMockSegment({
       id: SEGMENT_ID,
       name: "Paid orders",
       table_id: TABLE_ID,
     }),
-  );
+  ]);
   setupGetSegmentTestEndpoint(test);
   setupRunSegmentTestEndpoint(test.id, {
     status: "passed",
@@ -94,7 +108,7 @@ function setup({
     tables: {},
   });
 
-  renderWithProviders(
+  return renderWithProviders(
     <>
       <Route
         path="/data-studio/library/tables/:tableId/segments/:segmentId/tests/:testId"
@@ -111,7 +125,7 @@ function setup({
         location === "data-model"
           ? Urls.dataStudioDataModelSegmentTest(DATA_MODEL_PARAMS, test.id)
           : Urls.dataStudioPublishedTableSegmentTest(
-              TABLE_ID,
+              urlTableId,
               SEGMENT_ID,
               test.id,
             ),
@@ -164,6 +178,38 @@ describe("SegmentTestOverviewPage", () => {
     expect(
       screen.queryByRole("heading", { name: "Run this test" }),
     ).not.toBeInTheDocument();
+  });
+
+  it("says not found when the URL names another table than the segment's", async () => {
+    setup({ urlTableId: OTHER_TABLE_ID });
+
+    expect(await screen.findByText("Not found.")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Run this test" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reloads the test when its segment is updated", async () => {
+    const { store } = setup();
+    await screen.findByRole("button", { name: /Run now/ });
+
+    await act(async () => {
+      await store.dispatch(
+        segmentApi.endpoints.updateSegment.initiate({
+          id: SEGMENT_ID,
+          name: "Paid",
+          revision_message: "Rename",
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls(`path:/api/ee/segment-test/${TEST_ID}`, {
+          method: "GET",
+        }),
+      ).toHaveLength(2);
+    });
   });
 
   it("says when the test has never run", async () => {

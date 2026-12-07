@@ -9,12 +9,14 @@ import { useGetSegmentTestQuery } from "metabase-enterprise/api";
 import { useSegmentTestUrls } from "../use-segment-test-urls";
 
 type SegmentTestRouteParams = {
+  tableId: string;
   segmentId: string;
   testId: string;
 };
 
 export function useRouteSegmentTest() {
   const params = useParams<SegmentTestRouteParams>();
+  const tableId = Urls.extractEntityId(params.tableId);
   const segmentId = Urls.extractEntityId(params.segmentId);
   const testId = Urls.extractEntityId(params.testId);
   const urls = useSegmentTestUrls();
@@ -38,6 +40,7 @@ export function useRouteSegmentTest() {
   const isMissing =
     segmentId == null ||
     testId == null ||
+    (segment != null && segment.table_id !== tableId) ||
     (test != null && test.segment_id !== segmentId);
   const notFoundError = !isLoading && isMissing ? t`Not found.` : undefined;
 

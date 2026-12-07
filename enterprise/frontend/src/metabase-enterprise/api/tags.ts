@@ -333,7 +333,7 @@ export function provideCardTestListTags(
 export function provideSegmentTestTags(
   test: SegmentTest,
 ): TagDescription<EnterpriseTagType>[] {
-  return [idTag("segment-test", test.id)];
+  return [idTag("segment-test", test.id), idTag("segment", test.segment_id)];
 }
 
 export function provideSegmentTestListTags(
