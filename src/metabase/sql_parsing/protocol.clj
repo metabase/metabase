@@ -41,6 +41,10 @@
     to one and SQL to the other, as a string, or nil when the SQL holds none: `\"lone-carriage-return\"` and
     `\"nested-comment\"` in every dialect, and `\"executable-comment\"` and `\"bare-dash-comment\"` in the MySQL
     family. A form inside a string literal or a quoted name does not count.")
+  (unparsed-commands [parser dialect sql]
+    "The command word of each unparsed command in the SQL, in order, as a vector of strings; empty when the SQL holds
+    none. An unparsed command is a statement, or a part of one, that sqlglot keeps as text and lists no table for,
+    such as `CALL`, MySQL's `REPLACE INTO` or Postgres's `VACUUM`. The word is as sqlglot gives it, in upper case.")
   (single-stmt-of-type [parser dialect sql stmt-type check-rebuild?]
     "Whether the SQL is a single statement of `stmt-type`, as a keywordized map that includes the SQL
     reconstructed from the parsed AST. With `check-rebuild?`, a boolean, the reconstruction of a statement of the

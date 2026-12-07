@@ -8,8 +8,8 @@
   (:import
    (com.metabase.sqlglot.expressions Expressions$Alias Expressions$Column Expressions$CTE Expressions$Dot
                                      Expressions$Final Expressions$From Expressions$Identifier Expressions$Join
-                                     Expressions$Query Expressions$Select Expressions$SetOperation
-                                     Expressions$Subquery Expressions$Table)
+                                     Expressions$Lock Expressions$Query Expressions$Select Expressions$SetOperation
+                                     Expressions$Subquery Expressions$Table Expressions$TableAlias)
    (com.metabase.sqlglot.optimizer Scope)
    (java.util Collections IdentityHashMap Set)))
 
@@ -252,7 +252,8 @@
         ;; A CTE name shadows a real table of the same name, so an unqualified reference to one declared in an
         ;; enclosing query names the CTE and is left alone.
         (when-not (and (nil? db) (empty? schema)
-                       (contains? (references/shadowing-cte-names table) (ast/lower table-name)))
+                       (contains? (references/shadowing-cte-names table dialect)
+                                  (references/resolved-name table dialect)))
           ;; The schema is "" when the reference has none, as in sqlglot, so it only matches a key without one
           ;; through the bare-table shape.
           (when-let [replacement (usable (find-table-replacement table-map db schema table-name
@@ -393,16 +394,20 @@
     (or (instance? Expressions$From parent) (instance? Expressions$Join parent)
         (instance? Expressions$Subquery parent))))
 
-(defn- swapped-reference
-  "The name the table reference `table` takes under `replacement`, as SQL in `dialect`."
-  [table replacement dialect]
+(defn- swapped-name
+  "The name that `node`, a table reference or a column whose qualifier names a table, takes under `replacement`, as
+  SQL in `dialect`. `node` keeps the table's name under `table-arg`. Port of `_swapped_name`."
+  [node table-arg replacement dialect]
   (let [swapped (ast/create "Table" (into {}
-                                          (for [arg  ["catalog" "db" "this"]
-                                                :let [part (ast/arg table arg)]
-                                                :when part]
-                                            [arg (ast/identifier (ast/node-name part) (ast/quoted? part))])))]
+                                          (for [[arg to] [["catalog" "catalog"] ["db" "db"] [table-arg "this"]]
+                                                :let     [part (ast/arg node arg)]
+                                                :when    (instance? Expressions$Identifier part)]
+                                            [to (ast/identifier (ast/node-name part) (ast/quoted? part))])))]
     (replace-table! swapped replacement "this" dialect)
     (ast/sql swapped dialect)))
+
+(defn- refusal [reason detail]
+  {:refusal {:reason reason :reason_detail detail}})
 
 (def ^:private pg-reserved-words
   "The words Postgres takes as a table name after a schema's dot and not as a table alias: its reserved key words, and
@@ -447,42 +452,124 @@
       (if (= alias folded) written alias))))
 
 (defn- not-located [label]
-  {:reason "reference-not-located" :reason_detail label})
+  (refusal "reference-not-located" label))
 
 (defn- table-edit
   "For the table reference `table`, which `replacement` replaces: `{:edit [start end text]}`, with
   `:alias [name replacement]`, the name lower-cased, when the reference takes its table name as its alias, or
-  `{:refusal result}`. `suffix-end` gives, for the offset after a table name, the offset after what follows the name
-  and comes before an alias."
-  [table replacement ^String sql token-spans inserts dialect suffix-end]
+  `{:refusal result}`. `renamed` holds the table names whose references take no alias. `suffix-end` gives, for the
+  offset after a table name, the offset after what follows the name and comes before an alias."
+  [table replacement renamed ^String sql token-spans inserts dialect suffix-end]
   (let [spans (when (empty? (references/temp-table-prefix table))
                 (located-parts table ["catalog" "db" "this"] sql token-spans inserts))]
     (if-not spans
-      {:refusal (not-located (str/join "." (remove nil? (references/table-parts table))))}
+      (not-located (str/join "." (remove nil? (references/table-parts table))))
       (let [[name-start name-end] (peek spans)
-            aliased?              (and (nil? (ast/arg table "alias")) (query-source? table))
+            table-name            (ast/lower (ast/node-name table))
+            aliased?              (and (nil? (ast/arg table "alias")) (not (contains? renamed table-name)))
             end                   (if aliased? (suffix-end name-end) name-end)]
         (cond-> {:edit [(ffirst spans)
                         end
-                        (cond-> (swapped-reference table replacement dialect)
+                        (cond-> (swapped-name table "this" replacement dialect)
                           ;; Oracle takes no AS before a table alias.
                           aliased? (str (subs sql name-end end)
                                         (if (= dialect "oracle") " " " AS ")
                                         (table-alias (ast/this table) (subs sql name-start name-end) dialect)))]}
-          aliased? (assoc :alias [(ast/lower (ast/node-name table)) replacement]))))))
+          aliased? (assoc :alias [table-name replacement]))))))
 
 (defn- qualifier-edit
-  "For `column`, whose qualifier names a replaced table with its schema: `{:edit [start end text]}`, which removes the
-  schema and writes the table name as [[table-alias]] writes it, or `{:refusal result}`."
-  [column ^String sql token-spans inserts dialect]
+  "For `column`, whose qualifier names a table that `replacement` replaces: `{:edit [start end text]}`, or
+  `{:refusal result}`. When `renamed?`, the qualifier becomes the replacement's name; otherwise it loses its schema,
+  for the alias its table took, and the table name is written as [[table-alias]] writes it."
+  [column replacement renamed? ^String sql token-spans inserts dialect]
   (if-let [spans (located-parts column ["catalog" "db" "table"] sql token-spans inserts)]
-    (let [[name-start name-end] (peek spans)
-          written               (subs sql name-start name-end)
-          alias                 (table-alias (ast/arg column "table") written dialect)]
-      {:edit (if (= alias written)
-               [(ffirst spans) name-start ""]
-               [(ffirst spans) name-end alias])})
-    {:refusal (not-located (str/join "." (filter seq (map #(ast/text column %) ["catalog" "db" "table"]))))}))
+    (let [[name-start name-end] (peek spans)]
+      {:edit (if renamed?
+               [(ffirst spans) name-end (swapped-name column "table" replacement dialect)]
+               (let [written (subs sql name-start name-end)
+                     alias   (table-alias (ast/arg column "table") written dialect)]
+                 (if (= alias written)
+                   [(ffirst spans) name-start ""]
+                   [(ffirst spans) name-end alias])))})
+    (not-located (str/join "." (filter seq (map #(ast/text column %) ["catalog" "db" "table"]))))))
+
+(defn- statement-edits
+  "The [[table-edit]] and [[qualifier-edit]] results for the statement `stmt` of `sql`, and an edit or a refusal for
+  each lock target with a renamed name. `suffix-end` is as for [[table-edit]]."
+  [stmt table-map ^String sql token-spans inserts dialect suffix-end]
+  (let [replaced    (vec (for [table (references/table-references stmt dialect)
+                               :let  [replacement (usable (find-table-replacement
+                                                           table-map
+                                                           (not-empty (ast/text table "catalog"))
+                                                           (ast/text table "db")
+                                                           (ast/node-name table)
+                                                           (quoted-parts table "this")))]
+                               :when replacement]
+                           [table replacement]))
+        table-name  #(ast/lower (ast/node-name %))
+        unaliased   (filterv (fn [[table _]] (nil? (ast/arg table "alias"))) replaced)
+        ;; The table names, lower-cased, of the references that are given no alias. An alias on another reference of
+        ;; that name would take over the qualifiers that name this one.
+        renamed     (into #{} (comp (remove (comp query-source? first)) (map (comp table-name first))) unaliased)
+        ;; What else a qualifier with a renamed name could name: an alias, a CTE, or a table that is not replaced.
+        other-names (delay
+                      (into (into #{} (map table-name) (ast/find-all stmt Expressions$TableAlias))
+                            (comp (filter #(nil? (ast/arg % "alias")))
+                                  (remove (fn [table] (some #(identical? table (first %)) replaced)))
+                                  (remove #(instance? Expressions$Lock (ast/parent %)))
+                                  (map table-name))
+                            (ast/find-all stmt Expressions$Table)))
+        ;; For a renamed name that stands alone as a column qualifier or a lock target: `edit` of its replacement, or
+        ;; a refusal.
+        renamed-edit (fn [renamed-name edit]
+                       (if (contains? @other-names renamed-name)
+                         (refusal "unaliased-name-reused" renamed-name)
+                         (let [candidates (distinct (for [[table replacement] unaliased
+                                                          :when (= renamed-name (table-name table))]
+                                                      replacement))]
+                           (if (next candidates)
+                             (refusal "ambiguous-table-name" renamed-name)
+                             (edit (first candidates))))))]
+    (concat
+     (for [[table replacement] replaced]
+       (table-edit table replacement renamed sql token-spans inserts dialect suffix-end))
+     (for [column (ast/find-all stmt Expressions$Column)
+           :let   [qualifier (ast/lower (ast/text column "table"))
+                   renamed?  (contains? renamed qualifier)
+                   result    (cond
+                               (empty? qualifier)
+                               nil
+
+                               (seq (ast/text column "db"))
+                               (when-let [replacement (usable (find-table-replacement
+                                                               table-map
+                                                               (not-empty (ast/text column "catalog"))
+                                                               (ast/text column "db")
+                                                               (ast/text column "table")
+                                                               (quoted-parts column "table")))]
+                                 (qualifier-edit column replacement renamed? sql token-spans inserts dialect))
+
+                               ;; A qualifier without a schema that names an aliased table names it as the alias
+                               ;; does, and stays as written.
+                               (not renamed?)
+                               nil
+
+                               :else
+                               (renamed-edit qualifier
+                                             #(qualifier-edit column % true sql token-spans inserts dialect)))]
+           :when  result]
+       result)
+     ;; A lock target names a table as its query's FROM shows it. A renamed table has no alias there.
+     (for [lock   (ast/find-all stmt Expressions$Lock)
+           target (ast/expressions lock)
+           :when  (and (instance? Expressions$Table target)
+                       (empty? (ast/text target "db"))
+                       (contains? renamed (table-name target)))]
+       (renamed-edit (table-name target)
+                     (fn [replacement]
+                       (if-let [[[start end]] (located-parts target ["this"] sql token-spans inserts)]
+                         {:edit [start end (swapped-name target "this" replacement dialect)]}
+                         (not-located (ast/node-name target)))))))))
 
 (defn swap-tables
   "`sql` with each table reference that [[replace-names]] would replace under the `tables` of `replacements` written
@@ -497,14 +584,22 @@
   - A column qualifier that names a replaced table with its schema loses the schema.
   - An unquoted table name that the dialect reserves is quoted where it becomes an alias or loses its schema, in the
     case the database folds it to.
+  - A replaced reference that has no alias and is not in FROM or a JOIN, such as the table an INSERT, UPDATE or
+    DELETE writes, becomes the replacement's name with no alias, since not every dialect takes one there. Its table
+    name is then called renamed. In that statement, no other unaliased reference to a table of that name takes an
+    alias, and each column qualifier that names it becomes the replacement's name, unquoted even for a reserved word.
 
   A name after a lock's `OF`, as in `FOR UPDATE OF orders`, stays as written: it names the table as FROM shows it.
+  A renamed name there becomes the replacement's name, as a column qualifier does.
 
   Reasons: `\"reference-not-located\"`, detail the table, or nil when two replaced spans overlap (the parser recorded
   no position for a name part, the text there is not that name, something other than a dot stands between two parts,
-  or the reference is a T-SQL `#` temp table) and `\"ambiguous-table-name\"`, detail the table name (two references
-  in FROM or a JOIN without an alias have the same table name and different replacements). A `replacements` holding
-  `schemas` or `columns` is a ValueError. Port of `swap_tables`."
+  or the reference is a T-SQL `#` temp table); `\"ambiguous-table-name\"`, detail the table name (two references in
+  FROM or a JOIN without an alias have the same table name and different replacements, or a column qualifier without
+  a schema has a renamed name that two replaced tables with different replacements have); and
+  `\"unaliased-name-reused\"`, detail the table name (a column qualifier without a schema, or a lock target, has a
+  renamed name that the statement also gives to an alias, a CTE or a table that is not replaced). A `replacements`
+  holding `schemas` or `columns` is a ValueError. Port of `swap_tables`."
   [dialect ^String sql replacements]
   (when (or (seq (get replacements "schemas")) (seq (get replacements "columns")))
     (throw (ast/python-error "ValueError" "swap_tables replaces tables only")))
@@ -526,27 +621,7 @@
         parsed-sql  (blanked sql (mapcat identity only-parens))
         results     (vec
                      (for [stmt   (references/statements (statements/split-placeholder-casts parsed-sql dialect) dialect)
-                           result (concat
-                                   (for [table (references/table-references stmt)
-                                         :let  [replacement (usable (find-table-replacement
-                                                                     table-map
-                                                                     (not-empty (ast/text table "catalog"))
-                                                                     (ast/text table "db")
-                                                                     (ast/node-name table)
-                                                                     (quoted-parts table "this")))]
-                                         :when replacement]
-                                     (table-edit table replacement sql token-spans inserts dialect suffix-end))
-                                   ;; A qualifier without a schema names the table as the reference's alias does,
-                                   ;; and stays as written.
-                                   (for [column (ast/find-all stmt Expressions$Column)
-                                         :when  (and (seq (ast/text column "table")) (seq (ast/text column "db")))
-                                         :when  (usable (find-table-replacement
-                                                         table-map
-                                                         (not-empty (ast/text column "catalog"))
-                                                         (ast/text column "db")
-                                                         (ast/text column "table")
-                                                         (quoted-parts column "table")))]
-                                     (qualifier-edit column sql token-spans inserts dialect)))]
+                           result (statement-edits stmt table-map sql token-spans inserts dialect suffix-end)]
                        result))
         ambiguous   (first (sort (for [[table-name aliases] (group-by first (keep :alias results))
                                        :when (< 1 (count (distinct (map second aliases))))]
@@ -566,4 +641,4 @@
                                edits)]
           (if last-end
             {:sql (str (.append sb sql (int last-end) (int (count sql))))}
-            (not-located nil))))))
+            (:refusal (not-located nil)))))))

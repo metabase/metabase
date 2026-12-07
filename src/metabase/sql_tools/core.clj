@@ -301,6 +301,13 @@
    sql    :- :string]
   (sql-parsing/ambiguous-comment (sqlglot-parser) (sqlglot/driver->dialect driver) sql))
 
+(mu/defn unparsed-commands :- [:sequential :string]
+  "The command word of each statement, or part of one, in `sql` that the SQL parser keeps as text and lists no table
+  for, in order; empty when `sql` holds none. See [[metabase.sql-parsing.core/unparsed-commands]]."
+  [driver :- :keyword
+   sql    :- :string]
+  (sql-parsing/unparsed-commands (sqlglot-parser) (sqlglot/driver->dialect driver) sql))
+
 (mu/defn referenced-tables-raw-with-catalog :- [:sequential ::table-spec]
   "The table references in `sql-str`, each with the catalog written before its schema under `:db`, nil when none is
   written. Names are as written, as [[referenced-tables-raw]] gives them. Parses with sqlglot whatever the parser
