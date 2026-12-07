@@ -9,7 +9,11 @@ import { Box } from "metabase/ui";
 
 import { getChildCollectionsRequest } from "../../utils";
 import type { CollectionTreeSelection } from "../types";
-import { hasChildCollections, isVisibleCollection } from "../utils";
+import {
+  hasChildCollections,
+  isCollectionOnSelectedPath,
+  isVisibleCollection,
+} from "../utils";
 
 type CollectionTreeNodeListProps = {
   collections: NavbarCollection[];
@@ -66,8 +70,7 @@ function CollectionTreeNode({
   const handleSelect = useCloseNavbarOnSmallScreen();
   const selectedRef = useScrollOnMount<HTMLLIElement>();
   const isSelected = collection.id === selection.selectedId;
-  const isOnSelectedPath =
-    isSelected || selection.ancestorIds.includes(collection.id);
+  const isOnSelectedPath = isCollectionOnSelectedPath(collection, selection);
   const [isExpanded, setIsExpanded] = useState(isOnSelectedPath);
   const hasChildren =
     collection.children != null
