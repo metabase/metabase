@@ -41,7 +41,10 @@ import {
 import { resolveForMock } from "./module-hooks.ts";
 import { findFile, resolveProjectFile } from "./resolve.ts";
 import { recordSnapshots } from "./results.ts";
-import { resetAllMocksKeepingUnusedCanvasContexts } from "./shared-packages.ts";
+import {
+  noteCanvasContextsUsedInFile,
+  resetAllMocksKeepingUnusedCanvasContexts,
+} from "./shared-packages.ts";
 import {
   type FakeTimersConfig,
   fakeClock,
@@ -212,7 +215,10 @@ function createJestObject() {
     spyOn: moduleMocker.spyOn.bind(moduleMocker),
     mocked: <T>(value: T) => value,
     isMockFunction: moduleMocker.isMockFunction.bind(moduleMocker),
-    clearAllMocks: () => moduleMocker.clearAllMocks(),
+    clearAllMocks: () => {
+      noteCanvasContextsUsedInFile();
+      moduleMocker.clearAllMocks();
+    },
     resetAllMocks: () =>
       resetAllMocksKeepingUnusedCanvasContexts(() =>
         moduleMocker.resetAllMocks(),

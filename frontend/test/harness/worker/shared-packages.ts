@@ -18,8 +18,9 @@ type GetContext = HTMLCanvasElement["getContext"] & {
 
 // The chart library keeps one canvas context for measuring text. Its methods
 // are mocks from jest-canvas-mock, and a spec's resetAllMocks strips their
-// implementations for good. Each context's mocks are remembered as it is
-// handed out, and their implementations go back between files.
+// implementations. Each context's mocks are remembered as it is handed out.
+// Their implementations go back between files, and right after a reset for a
+// context of an earlier file that the running file has not used.
 type CanvasMock = {
   mock: WeakRef<MockFunction>;
   implementation: (...args: unknown[]) => unknown;
@@ -79,14 +80,9 @@ export function restoreCanvasMocks(): void {
 export function resetAllMocksKeepingUnusedCanvasContexts(
   resetAllMocks: () => void,
 ): void {
-  const earlierFileMocks = canvasMocks.slice(0, earlierFileCanvasMockCount);
-  for (const { mock, context } of earlierFileMocks) {
-    const contextObject = context.deref();
-    if (contextObject && (mock.deref()?.mock?.calls.length ?? 0) > 0) {
-      contextsUsedInFile.add(contextObject);
-    }
-  }
+  noteCanvasContextsUsedInFile();
   resetAllMocks();
+  const earlierFileMocks = canvasMocks.slice(0, earlierFileCanvasMockCount);
   for (const { mock, implementation, context } of earlierFileMocks) {
     const contextObject = context.deref();
     if (contextObject && !contextsUsedInFile.has(contextObject)) {
@@ -119,6 +115,22 @@ export function resetClipboard(): void {
   const descriptor = Object.getOwnPropertyDescriptor(navigator, "clipboard");
   if (descriptor && (descriptor.get || descriptor.writable === false)) {
     tryTo(() => Reflect.deleteProperty(navigator, "clipboard"));
+  }
+}
+
+/**
+ * The calls of a mock tell whether the file used its context, and
+ * jest.clearAllMocks empties them, so the use is noted first.
+ */
+export function noteCanvasContextsUsedInFile(): void {
+  for (const { mock, context } of canvasMocks.slice(
+    0,
+    earlierFileCanvasMockCount,
+  )) {
+    const contextObject = context.deref();
+    if (contextObject && (mock.deref()?.mock?.calls.length ?? 0) > 0) {
+      contextsUsedInFile.add(contextObject);
+    }
   }
 }
 
