@@ -53,6 +53,10 @@ type SetupOpts = {
   canRunNativeQueries?: boolean;
   location?: "published-table" | "data-model";
   urlTableId?: number;
+  runError?: {
+    status: number;
+    body: { message: string; "error-code": string };
+  };
 };
 
 function setup({
@@ -64,6 +68,7 @@ function setup({
   canRunNativeQueries = true,
   location = "published-table",
   urlTableId = TABLE_ID,
+  runError,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   const database = createMockDatabase({
@@ -102,11 +107,15 @@ function setup({
     }),
   ]);
   setupGetSegmentTestEndpoint(test);
-  setupRunSegmentTestEndpoint(test.id, {
-    status: "passed",
-    expectations: [],
-    tables: {},
-  });
+  if (runError != null) {
+    fetchMock.post(`path:/api/ee/segment-test/${test.id}/run`, runError);
+  } else {
+    setupRunSegmentTestEndpoint(test.id, {
+      status: "passed",
+      expectations: [],
+      tables: {},
+    });
+  }
 
   return renderWithProviders(
     <>
@@ -266,6 +275,30 @@ describe("SegmentTestOverviewPage", () => {
     await waitFor(() => {
       expect(
         fetchMock.callHistory.calls(`path:/api/ee/segment-test/${TEST_ID}`),
+      ).toHaveLength(2);
+    });
+  });
+
+  it("reloads the test after a run that ends in an error", async () => {
+    setup({
+      runError: {
+        status: 422,
+        body: {
+          message: "A test input could not be created.",
+          "error-code": "segment-test.setup-failed",
+        },
+      },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Run now/ }),
+    );
+
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls(`path:/api/ee/segment-test/${TEST_ID}`, {
+          method: "GET",
+        }),
       ).toHaveLength(2);
     });
   });
