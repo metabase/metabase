@@ -892,7 +892,7 @@
   ;; dealt with once the Statement and ResultSet are closed, so it is carried out past both
   (let [canceled? (volatile! false)]
     (try
-      (with-open [stmt          (open-statement)
+      (with-open [^Statement stmt (open-statement)
                   ^ResultSet rs (execute! stmt)]
         (let [exhausted? (volatile! false)]
           (try
