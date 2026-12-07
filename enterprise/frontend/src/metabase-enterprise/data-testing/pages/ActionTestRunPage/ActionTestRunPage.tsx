@@ -13,16 +13,17 @@ export function ActionTestRunPage() {
     run,
     isLoading: isLoadingRun,
     error: runError,
-  } = useRouteDataTestRun();
+  } = useRouteDataTestRun("action", test?.id);
 
-  if (
-    action === undefined ||
-    test === undefined ||
-    run === undefined ||
-    isLoading ||
-    isLoadingRun ||
-    error !== undefined
-  ) {
+  const isReady =
+    action !== undefined &&
+    test !== undefined &&
+    run !== undefined &&
+    !isLoading &&
+    !isLoadingRun &&
+    !error;
+
+  if (!isReady) {
     return (
       <Center h="100%">
         <LoadingAndErrorWrapper
@@ -41,7 +42,7 @@ export function ActionTestRunPage() {
         selectedTab="runs"
         run={run}
       />
-      <DataTestRun testType="action" testId={test.id} runId={run.id} />
+      <DataTestRun testType="action" test={test} run={run} />
     </PageContainer>
   );
 }
