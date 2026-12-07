@@ -166,10 +166,13 @@
      {"orders"  (for [id [1 2 3]] {:id id :model "card" :name (str "Orders " id)})
       "reports" (for [id (range 1 1001)] {:id id :model "card" :name (str "Report " id)})}
      (fn []
-       (testing "a page cut short gives the total as a lower bound, since search caps the ranked pool"
-         (is (= ["Showing 1 of at least 1000 results. To see more, raise `limit` (max 50) or make the queries more specific."]
-                (result-notes (:output (invoke-search [#'search/search-tool]
-                                                      {:keyword_queries ["reports"] :limit 1}))))))
+       (testing "pagination advice respects the maximum limit"
+         (doseq [[limit hint] [[1 "Raise `limit` (max 50) to check more close candidates."]
+                               [50 (str "More close candidates were retrieved. "
+                                        "Use a more specific query to narrow the search.")]]]
+           (is (= [(str "Results on this page: " limit) hint]
+                  (result-notes (:output (invoke-search [#'search/search-tool]
+                                                        {:keyword_queries ["reports"], :limit limit})))))))
        (testing "a page that holds every match gives the total"
          (is (= ["Total results: 3"]
                 (result-notes (:output (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}))))))
@@ -232,17 +235,26 @@
             weak    {:id 1, :model "card", :name "Forecast", :weak_match true}]
         (do-with-search-stub!
          [:search.engine/semantic]
-         {"mixed" [deleted weak], "stale" [deleted], "truncated" [deleted (dissoc weak :weak_match)]}
+         {"mixed"      [deleted weak]
+          "stale"      [deleted]
+          "truncated"  [deleted (dissoc weak :weak_match)]
+          "stale tail" [(dissoc weak :weak_match) deleted (update deleted :id dec)]}
          (fn []
            (doseq [[query summary note] [["mixed" "Results on this page: 1" "<no-close-matches>"]
                                          ["stale" "Results on this page: 0" "<no-results>"]]]
              (let [notes (result-notes (:output (invoke-search [#'search/search-tool] {:semantic_queries [query]})))]
                (is (= [summary note] (take 2 notes)))))
+           (testing "a full first page can be followed entirely by stale candidates"
+             (let [page (fn [limit] (invoke-search [#'search/search-tool]
+                                                   {:semantic_queries ["stale tail"], :limit limit}))]
+               (is (= ["Results on this page: 1" "Raise `limit` (max 50) to check more close candidates."]
+                      (result-notes (:output (page 1)))))
+               (is (= ["Forecast"] (mapv :name (get-in (page 3) [:structured-output :data]))))))
            (testing "a larger page can recover a close hit after a stale first hit"
              (let [page (fn [limit] (invoke-search [#'search/search-tool]
                                                    {:semantic_queries ["truncated"], :limit limit}))]
                (is (= ["Results on this page: 0" "<no-results>"
-                       "Raise `limit` (max 50) to check more candidates." "</no-results>"]
+                       "Raise `limit` (max 50) to check more close candidates." "</no-results>"]
                       (result-notes (:output (page 1)))))
                (is (= ["Forecast"] (mapv :name (get-in (page 2) [:structured-output :data]))))))))))))
 

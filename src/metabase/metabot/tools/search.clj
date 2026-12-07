@@ -683,24 +683,22 @@
   are the [[search-restrictions]] that explain an empty result."
   [results limit restrictions]
   (let [{:keys [total strong-total failed-queries]} (meta results)
-        results-xml (llm-shape/search-results->xml results)
-        shown       (count results)
-        weak-count  (count (filter :weak_match results))
+        results-xml    (llm-shape/search-results->xml results)
+        shown          (count results)
+        weak-count     (count (filter :weak_match results))
         ;; Live validation can drop rows after pagination. The ranked counts still include them.
-        shortened?  (and total (< shown (min limit total)))
-        expand-hint (when (and shortened? strong-total (< limit strong-total) (< limit max-search-limit))
-                      (str "Raise `limit` (max " max-search-limit ") to check more candidates."))]
+        shortened?     (and total (< shown (min limit total)))
+        candidate-hint (when (and strong-total (< limit strong-total))
+                         (if (< limit max-search-limit)
+                           (str "Raise `limit` (max " max-search-limit ") to check more close candidates.")
+                           "More close candidates were retrieved. Use a more specific query to narrow the search."))]
     (te/lines
      "<result>"
      results-xml
      ""
      (cond
-       shortened?
+       (or shortened? candidate-hint)
        (str "Results on this page: " shown)
-
-       (and strong-total (< limit strong-total))
-       (str "Showing " shown " of at least " strong-total " results. "
-            "To see more, raise `limit` (max " max-search-limit ") or make the queries more specific.")
 
        (and total strong-total (< shown total))
        (str "Showing " shown " of " total " retrieved results ("
@@ -708,7 +706,7 @@
 
        :else
        (str "Total results: " shown))
-     (when (pos? shown) expand-hint)
+     (when (pos? shown) candidate-hint)
      (when (seq failed-queries)
        (str "The search failed for " (str/join ", " (map #(str "\"" (llm-shape/escape-xml %) "\"") failed-queries))
             ", so these results may be incomplete. "
@@ -727,7 +725,7 @@
      (when (empty? results)
        ["<no-results>"
         restrictions
-        (or expand-hint
+        (or candidate-hint
             (str "Retry once with shorter `keyword_queries`: one or two words each, with synonyms as separate entries. "
                  "If that also finds nothing, tell the user instead of searching again."))
         "</no-results>"])
