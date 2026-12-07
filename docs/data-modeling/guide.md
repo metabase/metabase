@@ -17,7 +17,7 @@ Here's how we'd build a semantic layer in Metabase:
 2. [Describe your tables](#step-2-describe-your-tables) with metadata.
 3. [Define your business logic](#step-3-define-your-business-logic) with segments, measures, metrics, and glossary terms.
 4. [Curate trusted content](#step-4-curate-trusted-content) by publishing tables and metrics.
-5. [Govern access and changes](#step-5-govern-access-and-changes) with permissions, dependency checks, and remote sync.
+5. [Govern access and changes](#step-5-govern-access-and-changes) with permissions, dependency checks, and git integration.
 
 Each step builds on the ones before it (a metric is only as good as the table metadata behind it), but you can skip any step you don't need.
 
@@ -41,12 +41,12 @@ Available on Pro and Enterprise plans:
 - [Published tables](semantic-layer/published-tables.md) and [published metrics](semantic-layer/library.md#metrics).
 - [Official collections](../exploration-and-organization/collections.md#official-collections)
 - The [dependency graph](tools/graph.md)
-- [Remote sync](semantic-layer/remote-sync.md)
+- [Git integration](semantic-layer/remote-sync.md)
 - Metabot's [Verified or curated content](../ai/settings.md#verified-or-curated-content) setting
 - The [Data Analysts](../people-and-groups/managing.md#data-analysts) group
 - [Advanced permission controls](../permissions/data.md)
 
-For remote sync, you'll also need to have a git repository where your synced Metabase content will live.
+For git integration, you'll also need to have a git repository where your synced Metabase content will live.
 
 You don't have to build everything at once. Start with one metric, like revenue, and set up the tables it uses. Your next metrics will use many of the same tables.
 
@@ -229,11 +229,11 @@ Running the transform won't rerun the transforms that read its output. To update
 
 ### Review changes in Git
 
-{% include plans-blockquote.html feature="Remote sync" %}
+{% include plans-blockquote.html feature="Git integration" %}
 
-[Remote sync](semantic-layer/remote-sync.md) syncs published tables and metrics, transforms, the glossary, SQL snippets, and any collections you pick to a Git repository. That way, you can make changes in a development Metabase (set to **Use git-backed version control**), review them in pull requests, and have your production Metabase (set to **Publish from Git**) pull in the approved changes.
+[Git integration](semantic-layer/remote-sync.md) syncs published tables and metrics, transforms, the glossary, SQL snippets, and any collections you pick to a Git repository. That way, you can make changes in a development Metabase (set to **Use git-backed version control**), review them in pull requests, and have your production Metabase (set to **Publish from Git**) pull in the approved changes.
 
-Remote sync includes metadata for published tables, like descriptions and visibility layers, but not permissions. See [What Metabase syncs](semantic-layer/remote-sync.md#what-metabase-syncs).
+Git integration includes metadata for published tables, like descriptions and visibility layers, but not permissions. See [What Metabase syncs](semantic-layer/remote-sync.md#what-metabase-syncs).
 
 ## Further reading
 
@@ -246,5 +246,5 @@ Remote sync includes metadata for published tables, like descriptions and visibi
 - [Glossary](semantic-layer/glossary.md)
 - [Library](semantic-layer/library.md)
 - [Dependency graph](tools/graph.md)
-- [Remote sync](semantic-layer/remote-sync.md)
+- [Git integration](semantic-layer/remote-sync.md)
 - [Configure Metabot's context](../ai/configure-metabot-context.md)
