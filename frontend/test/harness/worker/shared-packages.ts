@@ -22,7 +22,7 @@ const canvasMocks: Array<
   [WeakRef<MockFunction>, (...args: unknown[]) => unknown]
 > = [];
 const rememberedContexts = new WeakSet<object>();
-let canvasMocksOfEarlierFiles = 0;
+let earlierFileCanvasMockCount = 0;
 
 export function rememberCanvasMocks(): void {
   const prototype = currentWindow().HTMLCanvasElement.prototype;
@@ -57,7 +57,7 @@ export function restoreCanvasMocks(): void {
     kept += 1;
   }
   canvasMocks.length = kept;
-  canvasMocksOfEarlierFiles = kept;
+  earlierFileCanvasMockCount = kept;
 }
 
 /**
@@ -68,7 +68,7 @@ export function restoreCanvasMocks(): void {
 export function restoreCanvasMocksOfEarlierFiles(): void {
   for (const [reference, implementation] of canvasMocks.slice(
     0,
-    canvasMocksOfEarlierFiles,
+    earlierFileCanvasMockCount,
   )) {
     reference.deref()?.mockImplementation?.(implementation);
   }
