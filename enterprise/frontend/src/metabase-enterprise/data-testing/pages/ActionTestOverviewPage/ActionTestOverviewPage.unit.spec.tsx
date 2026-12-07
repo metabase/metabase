@@ -361,6 +361,29 @@ describe("ActionTestOverviewPage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("tells a value that is null from the text null", async () => {
+    setup({
+      test: createMockActionTest({
+        id: 2,
+        action_id: 1,
+        parameters: { notify: null, reason: "null" },
+      }),
+    });
+
+    const parameters = await screen.findByRole("region", {
+      name: "Parameters",
+    });
+    const notify = within(parameters).getByRole("row", { name: /notify/ });
+    expect(
+      within(notify).getByTestId("null-parameter-value"),
+    ).toHaveTextContent("null");
+    const reason = within(parameters).getByRole("row", { name: /reason/ });
+    expect(within(reason).getByText("null")).toBeInTheDocument();
+    expect(
+      within(reason).queryByTestId("null-parameter-value"),
+    ).not.toBeInTheDocument();
+  });
+
   it("says when the test sets no parameter values", async () => {
     setup({
       test: createMockActionTest({ id: 2, action_id: 1, parameters: null }),

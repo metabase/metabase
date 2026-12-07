@@ -18,10 +18,12 @@ type ActionTestParametersSectionProps = {
   actionParameters?: WritebackParameter[];
 };
 
+type ParameterValue = NonNullable<ActionTest["parameters"]>[string];
+
 type ParameterEntry = {
   id: string;
   name: string;
-  value: string;
+  value: ParameterValue;
 };
 
 function getParameterName(key: string, actionParameters: WritebackParameter[]) {
@@ -40,7 +42,7 @@ export function ActionTestParametersSection({
       Object.entries(parameters).map(([key, value]) => ({
         id: key,
         name: getParameterName(key, actionParameters),
-        value: String(value),
+        value,
       })),
     [parameters, actionParameters],
   );
@@ -63,6 +65,21 @@ export function ActionTestParametersSection({
   );
 }
 
+type ParameterValueCellProps = {
+  value: ParameterValue;
+};
+
+function ParameterValueCell({ value }: ParameterValueCellProps) {
+  if (value === null) {
+    return (
+      <Text c="text-secondary" fs="italic" data-testid="null-parameter-value">
+        {String(value)}
+      </Text>
+    );
+  }
+  return <Ellipsified>{String(value)}</Ellipsified>;
+}
+
 type ParametersTableProps = {
   entries: ParameterEntry[];
 };
@@ -82,7 +99,7 @@ function ParametersTable({ entries }: ParametersTableProps) {
         accessorKey: "value",
         header: t`Value`,
         minWidth: 120,
-        cell: ({ row }) => <Ellipsified>{row.original.value}</Ellipsified>,
+        cell: ({ row }) => <ParameterValueCell value={row.original.value} />,
       },
     ],
     [],
