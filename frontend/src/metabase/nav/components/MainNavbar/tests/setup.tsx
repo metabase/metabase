@@ -8,6 +8,7 @@ import {
   setupCollectionTreeItemsEndpoints,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
+  setupLibraryEndpoints,
   setupSearchEndpoints,
   setupSettingEndpoint,
   setupStatefulBookmarksEndpoints,
@@ -73,6 +74,8 @@ export type SetupOpts = {
   /** Top-level collections of the tree, with their descendants in `children` */
   collections?: Collection[];
   failingCollectionIds?: CollectionId[];
+  libraryCollection?: Collection;
+  isRemoteSyncEnabled?: boolean;
 };
 
 export const PERSONAL_COLLECTION_BASE = createMockCollection({
@@ -141,6 +144,8 @@ export async function setup({
   extraCollections = [],
   collections: topLevelCollections = [TEST_COLLECTION],
   failingCollectionIds = [],
+  libraryCollection,
+  isRemoteSyncEnabled = false,
 }: SetupOpts = {}) {
   if (isEmbeddingIframe) {
     jest.spyOn(iframeUtils, "isWithinIframe").mockReturnValue(true);
@@ -214,6 +219,19 @@ export async function setup({
 
   setupStatefulBookmarksEndpoints(bookmarks);
 
+  if (libraryCollection) {
+    setupLibraryEndpoints({
+      hasLibrary: true,
+      library: {
+        id: Number(libraryCollection.id),
+        name: libraryCollection.name,
+        here: libraryCollection.here,
+        below: libraryCollection.below,
+        is_remote_synced: libraryCollection.is_remote_synced,
+      },
+    });
+  }
+
   if (openQuestionCard) {
     setupCardsEndpoints([openQuestionCard]);
   }
@@ -250,7 +268,9 @@ export async function setup({
         whitelabel: hasWhitelabelToken,
         embedding: hasEmbeddingFeature,
         library: enterprisePlugins?.includes("library"),
+        remote_sync: enterprisePlugins?.includes("remote_sync"),
       }),
+      "remote-sync-enabled": isRemoteSyncEnabled,
       "show-google-sheets-integration": true,
       "active-users-count": activeUsersCount,
     }),
