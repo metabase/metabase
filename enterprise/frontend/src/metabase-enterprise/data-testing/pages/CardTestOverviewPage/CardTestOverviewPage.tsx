@@ -19,7 +19,7 @@ export function CardTestOverviewPage() {
 
   return (
     <PageContainer data-testid="card-test-overview">
-      <CardTestHeader card={card} test={test} />
+      <CardTestHeader card={card} test={test} selectedTab="overview" />
       <DataTestOverview testType="card" testId={test.id} />
     </PageContainer>
   );

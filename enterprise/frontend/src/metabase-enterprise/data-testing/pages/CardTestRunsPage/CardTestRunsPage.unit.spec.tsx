@@ -28,7 +28,13 @@ import {
 
 import { CardTestRunsPage } from "./CardTestRunsPage";
 
-function setup() {
+type SetupOpts = {
+  initialRoute?: string;
+};
+
+function setup({
+  initialRoute = Urls.dataStudioMetricTestRuns(1, 2),
+}: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupDatabasesEndpoints([
     createMockDatabase({ id: 1, native_permissions: "write" }),
@@ -66,7 +72,7 @@ function setup() {
     />,
     {
       withRouter: true,
-      initialRoute: Urls.dataStudioMetricTestRuns(1, 2),
+      initialRoute,
     },
   );
 }
@@ -97,5 +103,18 @@ describe("CardTestRunsPage", () => {
     expect(
       await within(sidebar).findByRole("link", { name: "Revenue" }),
     ).toHaveAttribute("href", Urls.dataStudioMetric(1));
+  });
+
+  it("selects the Runs tab on a runs URL that ends in a slash", async () => {
+    setup({ initialRoute: `${Urls.dataStudioMetricTestRuns(1, 2)}/` });
+
+    expect(await screen.findByRole("tab", { name: "Runs" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByRole("tab", { name: "Overview" })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
   });
 });

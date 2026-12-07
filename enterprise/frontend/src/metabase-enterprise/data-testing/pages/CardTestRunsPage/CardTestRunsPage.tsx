@@ -19,7 +19,7 @@ export function CardTestRunsPage() {
 
   return (
     <PageContainer data-testid="card-test-runs">
-      <CardTestHeader card={card} test={test} />
+      <CardTestHeader card={card} test={test} selectedTab="runs" />
       <DataTestRuns testType="card" testId={test.id} />
     </PageContainer>
   );
