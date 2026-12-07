@@ -1136,7 +1136,8 @@
              {:order-by [[[:lower :name] :asc]]}))
 
 (mu/defn documents-in-archived-state
-  "The document, collection, and exploration IDs for permission checks on search hits matching `archived?`."
+  "Documents in `document-ids` whose live archived state matches `archived?`.
+  Select only the ID, collection ID and exploration ID used for permission checks."
   [document-ids :- [:set ms/PositiveInt]
    archived?    :- :boolean]
   (mdb/select-batched #(t2/select [:model/Document :id :collection_id :exploration_id]
