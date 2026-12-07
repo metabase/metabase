@@ -312,3 +312,49 @@
         (is (not (contains? (field-named orders-entry "user_id") :user_set))))
       (testing "an FK that a user cleared is named on its Field: it has no link, and the receiver's sync must not set it"
         (is (= ["fk_target_field_id"] (:user_set (field-named orders-entry "cleared_id"))))))))
+
+(def ^:private field-entry
+  {:path          ["id"]
+   :base_type     "type/Integer"
+   :database_type "INTEGER"
+   :position      0
+   :last_analyzed "2026-01-01T00:00:00Z"
+   :fingerprint   {:global {:distinct-count 3}}})
+
+(def ^:private table-entry
+  {:schema "public" :name "orders" :fields [field-entry]})
+
+(deftest ^:parallel entry-hash-is-a-function-of-content-test
+  (testing "the order of keys does not matter"
+    (is (= (tables/entry-hash table-entry)
+           (tables/entry-hash (array-map :fields [(into (sorted-map-by #(compare %2 %1)) field-entry)]
+                                         :name "orders"
+                                         :schema "public")))))
+  (testing "keyword keys and string keys are the same, as after a round trip through JSON"
+    (is (= (tables/entry-hash table-entry)
+           (tables/entry-hash (assoc-in table-entry [:fields 0 :fingerprint] {"global" {"distinct-count" 3}})))))
+  (testing "last_analyzed is carried but not hashed: it moves when nothing else does"
+    (is (= (tables/entry-hash table-entry)
+           (tables/entry-hash (assoc-in table-entry [:fields 0 :last_analyzed] "2027-06-30T12:00:00Z")))))
+  (testing "a change of a carried value changes the hash"
+    (is (not= (tables/entry-hash table-entry)
+              (tables/entry-hash (assoc-in table-entry [:fields 0 :database_type] "BIGINT"))))
+    (is (not= (tables/entry-hash table-entry)
+              (tables/entry-hash (assoc table-entry :description "Orders")))))
+  (testing "a change of what a user set changes the hash"
+    (is (not= (tables/entry-hash (assoc table-entry :description "Orders"))
+              (tables/entry-hash (assoc table-entry :description "Orders" :user_set ["description"]))))))
+
+(deftest same-content-gives-the-same-hash-on-two-databases-test
+  (mt/with-temp [:model/Database {db-1 :id} {}
+                 :model/Database {db-2 :id} {}
+                 :model/Table    {t-1 :id}  {:db_id db-1 :schema "public" :name "orders" :description "Orders"}
+                 :model/Table    {t-2 :id}  {:db_id db-2 :schema "public" :name "orders" :description "Orders"}
+                 :model/Field    _          {:table_id t-1 :name "id" :base_type :type/Integer :database_type "INT"}
+                 :model/Field    _          {:table_id t-2 :name "id" :base_type :type/Integer :database_type "INT"}]
+    (let [hash-of (fn [db-id] (tables/entry-hash (get (entries db-id) ["public" "orders"])))]
+      (testing "two instances with different ids describe the same table with the same hash"
+        (is (= (hash-of db-1) (hash-of db-2))))
+      (testing "and a different column gives a different hash"
+        (t2/update! :model/Table :id t-2 {:description "Other"})
+        (is (not= (hash-of db-1) (hash-of db-2)))))))

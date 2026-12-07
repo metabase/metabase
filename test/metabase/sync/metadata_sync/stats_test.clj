@@ -105,3 +105,13 @@
     (testing "a hidden Table, which sync does not keep up to date, sends no values"
       (is (= [] (get-in (stats/table-stats (tables db-id)) [orders :field_values] [])))
       (is (= [] (sync.db/described-full-field-values-counts db-id))))))
+
+(deftest ^:parallel stats-hash-test
+  (let [entry {:estimated_row_count 10 :field_values [{:field ["state"] :values ["CA" "NY"] :has_more_values false}]}]
+    (testing "the hash of a Table's stats depends on their content only"
+      (is (= (stats/stats-hash entry) (stats/stats-hash (into (sorted-map-by (fn [a b] (compare b a))) entry)))))
+    (testing "another row count, or other values, change the hash"
+      (is (not= (stats/stats-hash entry) (stats/stats-hash (assoc entry :estimated_row_count 11))))
+      (is (not= (stats/stats-hash entry) (stats/stats-hash (assoc-in entry [:field_values 0 :values] ["CA"])))))
+    (testing "the hash is a lowercase hex SHA-256"
+      (is (re-matches #"[0-9a-f]{64}" (stats/stats-hash entry))))))

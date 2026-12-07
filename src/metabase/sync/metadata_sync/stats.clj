@@ -7,6 +7,7 @@
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
+   [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.pages :as pages]
    [metabase.util.json :as json]
    [metabase.util.malli :as mu]
@@ -61,3 +62,8 @@
   "The size of the stats `entry` in bytes, as JSON."
   [entry]
   (count (.getBytes ^String (json/encode entry) "UTF-8")))
+
+(mu/defn stats-hash :- ::blocks/hash
+  "The hash of a Table's stats `entry`, made like the hash of an entry."
+  [entry :- ::entry]
+  (blocks/content-hash entry))

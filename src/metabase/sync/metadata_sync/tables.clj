@@ -10,6 +10,7 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
+   [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.pages :as pages]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
@@ -216,6 +217,16 @@
          (filter #(sent-schema? incl excl (:schema %)))
          (sort-by pages/table-key)
          vec)))
+
+(def ^:private unhashed-field-keys
+  "The Field keys an entry carries that are not part of its hash: they move when nothing else does."
+  [:last_analyzed])
+
+(mu/defn entry-hash :- ::blocks/hash
+  "The hash of the content of the Table entry `entry`, as lowercase hex. Two entries with the same content have the
+  same hash, on any instance."
+  [entry :- ::table]
+  (blocks/content-hash (update entry :fields (fn [fields] (mapv #(apply dissoc % unhashed-field-keys) fields)))))
 
 (mu/defn entries :- [:sequential ::table]
   "The entries of `tables`, which are rows from [[selection]], in the same order."

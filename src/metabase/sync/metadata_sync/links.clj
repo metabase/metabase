@@ -7,6 +7,7 @@
   (:require
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
+   [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.pages :as pages]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
@@ -66,3 +67,8 @@
     (update-vals (group-by first (fk-links table-ids tables-by-id))
                  (fn [entries]
                    (vec (sort-by (juxt :field :kind) (map second entries)))))))
+
+(mu/defn links-hash :- ::blocks/hash
+  "The hash of a Table's `links`, in the order of [[table-links]], made like the hash of an entry."
+  [links :- [:sequential {:min 1} ::link]]
+  (blocks/content-hash links))
