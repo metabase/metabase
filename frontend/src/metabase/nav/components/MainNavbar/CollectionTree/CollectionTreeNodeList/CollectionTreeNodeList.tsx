@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 
-import { collectionApi, useListCollectionItemsQuery } from "metabase/api";
+import { useListCollectionItemsQuery } from "metabase/api";
 import { useScrollOnMount } from "metabase/common/hooks/use-scroll-on-mount";
 import { SidebarCollectionLink } from "metabase/nav/components/SidebarItems";
 import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
@@ -30,18 +30,6 @@ export function CollectionTreeNodeList({
   role,
   "aria-label": ariaLabel,
 }: CollectionTreeNodeListProps) {
-  const prefetchChildCollections = collectionApi.usePrefetch(
-    "listCollectionItems",
-  );
-
-  useEffect(() => {
-    collections
-      .filter(hasChildCollections)
-      .forEach((collection) =>
-        prefetchChildCollections(getChildCollectionsRequest(collection)),
-      );
-  }, [collections, prefetchChildCollections]);
-
   return (
     <Box component="ul" role={role} aria-label={ariaLabel}>
       {collections.map((collection) => (
