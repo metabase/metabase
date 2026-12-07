@@ -5,12 +5,18 @@
    [metabase.analytics.prometheus :as prometheus]
    [metabase.app-db.encryption-test-util :as encryption-tu]
    [metabase.channel.slack :as channel.slack]
+   [metabase.config.core :as config]
    [metabase.metabot.agent.core :as agent]
+   [metabase.metabot.agent.memory :as memory]
+   [metabase.metabot.agent.prompt-fingerprint :as prompt-fingerprint]
    [metabase.metabot.config :as metabot.config]
+   [metabase.metabot.context :as metabot.context]
    [metabase.metabot.persistence :as metabot.persistence]
+   [metabase.metabot.prompt-snapshots :as prompt-snapshots]
    [metabase.metabot.scope :as metabot.scope]
    [metabase.metabot.self :as metabot.self]
    [metabase.metabot.settings :as metabot.settings]
+   [metabase.metabot.test-util :as mut]
    [metabase.premium-features.core :as premium-features]
    [metabase.slackbot.client :as slackbot.client]
    [metabase.slackbot.events :as slackbot.events]
@@ -502,6 +508,30 @@
           (is (= (t2/select-one :model/Metabot :entity_id metabot.config/internal-metabot-id)
                  (:metabot (last @ai-request-calls)))))))))
 
+(deftest ^:synchronized slackbot-streaming-passes-assistant-message-id-test
+  (testing "a turn passes the pk of its assistant message to the agent loop, for the turn's LLM call and tool call records"
+    (tu/with-slackbot-setup
+      (let [event-body tu/base-dm-event]
+        (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+          (tu/with-slackbot-mocks
+            {:ai-text "Hello!"}
+            (fn [{:keys [ai-request-calls stop-stream-calls]}]
+              (mt/client :post 200 "metabot/slack/events"
+                         (tu/slack-request-options event-body)
+                         event-body)
+              (u/poll {:thunk      #(pos? (count @stop-stream-calls))
+                       :done?      true?
+                       :timeout-ms 5000})
+              (let [{:keys [conversation-id tracking-opts]} (last @ai-request-calls)
+                    assistant-msg-id (t2/select-one-pk :model/MetabotMessage
+                                                       :conversation_id conversation-id
+                                                       :role "assistant")]
+                (is (some? assistant-msg-id))
+                (is (= {:source     "slackbot"
+                        :session-id conversation-id
+                        :message-id assistant-msg-id}
+                       tracking-opts))))))))))
+
 (deftest ^:synchronized slackbot-streaming-seeds-state-from-db-test
   (testing "a turn seeds the agent loop with the state earlier turns in the thread persisted (BOT-522)"
     (tu/with-slackbot-setup
@@ -539,6 +569,268 @@
                 (testing "the next turn in the same thread picks it up instead of {}"
                   (is (= {:queries {"q1" {:database 1}}}
                          (:state (last @ai-request-calls)))))))))))))
+
+(deftest ^:synchronized slackbot-later-turn-sends-the-full-context-block-test
+  (testing "a later turn in a Slack thread still sends the user information: Slack does not replay the full block"
+    (let [run-agent-loop (mt/original-fn #'agent/run-agent-loop)
+          first-event    (assoc-in tu/base-dm-event [:event :text] "How many orders do we have?")
+          second-event   (update tu/base-dm-event :event assoc
+                                 :text      "And last month?"
+                                 :ts        "1234567890.000003"
+                                 :event_ts  "1234567890.000003"
+                                 :thread_ts "1234567890.000001")
+          ;; What Slack holds once the first turn is answered: the first message and the bot's reply.
+          earlier-thread {:ok       true
+                          :messages [(:event first-event)
+                                     {:ts "1234567890.000002" :bot_id "B123" :text "There are 18,760 orders."}]}
+          thread         (atom {:ok true :messages []})
+          requests       (atom [])]
+      (tu/with-slackbot-setup
+        (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+          (tu/with-slackbot-mocks
+            {}
+            (fn [{:keys [stop-stream-calls]}]
+              (mt/with-dynamic-fn-redefs [agent/run-agent-loop         run-agent-loop
+                                          slackbot.client/fetch-thread (fn [_ _] @thread)
+                                          metabot.self/call-llm        (fn [_model _system parts _tools _tracking _opts]
+                                                                         (swap! requests conj parts)
+                                                                         (mut/mock-llm-response
+                                                                          [{:type :text :text "There are 18,760 orders."}]))]
+                (letfn [(send! [event n]
+                          (mt/client :post 200 "metabot/slack/events" (tu/slack-request-options event) event)
+                          (u/poll {:thunk      #(>= (count @stop-stream-calls) n)
+                                   :done?      true?
+                                   :timeout-ms 5000}))
+                        (last-user-message [parts]
+                          (:content (last (filter #(= :user (:role %)) parts))))]
+                  (send! first-event 1)
+                  (reset! thread earlier-thread)
+                  (send! second-event 2)
+                  (is (= 2 (count @requests)))
+                  (let [[first-parts second-parts] @requests]
+                    (testing "the first turn sends the full block"
+                      (is (re-find #"(?s)^<context>\n.*information about the user.*</context>\nHow many orders do we have\?$"
+                                   (last-user-message first-parts))))
+                    (testing "the second turn replays the first message and sends the full block again"
+                      (is (= ["How many orders do we have?" "And last month?"]
+                             (map #(str/replace (:content %) #"(?s)^<context>.*</context>\n" "")
+                                  (filter #(= :user (:role %)) second-parts))))
+                      (is (re-find #"(?s)^<context>\n.*information about the user.*</context>\nAnd last month\?$"
+                                   (last-user-message second-parts))))))))))))))
+
+(deftest ^:synchronized slackbot-turn-stores-prompt-fingerprint-test
+  (testing "a finished Slack turn holds the four prompt fingerprint values on its assistant row"
+    (let [run-agent-loop (mt/original-fn #'agent/run-agent-loop)]
+      (tu/with-slackbot-setup
+        (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+          (tu/with-slackbot-mocks
+            {}
+            (fn [{:keys [stop-stream-calls]}]
+              (mt/with-dynamic-fn-redefs [agent/run-agent-loop         run-agent-loop
+                                          slackbot.client/fetch-thread (fn [_ _] {:ok true :messages []})
+                                          metabot.self/call-llm        (fn [_model _system _parts _tools _tracking _opts]
+                                                                         (mut/mock-llm-response
+                                                                          [{:type :text :text "There are 18,760 orders."}]))]
+                (let [before (or (t2/select-one-fn :id :model/MetabotMessage {:order-by [[:id :desc]]}) 0)]
+                  (mt/client :post 200 "metabot/slack/events"
+                             (tu/slack-request-options tu/base-dm-event) tu/base-dm-event)
+                  (u/poll {:thunk      #(>= (count @stop-stream-calls) 1)
+                           :done?      true?
+                           :timeout-ms 5000})
+                  (let [rows      #(t2/select :model/MetabotMessage :id [:> before] {:order-by [[:id :asc]]})
+                        _         (u/poll {:thunk      #(some :finished (rows))
+                                           :done?      some?
+                                           :timeout-ms 5000})
+                        user      (u/seek #(= :user (:role %)) (rows))
+                        assistant (u/seek #(= :assistant (:role %)) (rows))
+                        columns   [:prompt_template :prompt_template_hash :custom_instructions_hash :tools_hash]]
+                    (is (=? {:profile_id               "slackbot"
+                             :finished                 true
+                             :prompt_template          "slackbot.selmer"
+                             :prompt_template_hash     #"[0-9a-f]{64}"
+                             :custom_instructions_hash nil
+                             :tools_hash               #"[0-9a-f]{64}"}
+                            assistant))
+                    (testing "the user row holds NULL"
+                      (is (some? user))
+                      (is (every? nil? (vals (select-keys user columns)))))))))))))))
+
+(defn- do-with-real-agent-loop!
+  "Run `f` with the real agent loop behind the Slack mocks, against an LLM that `llm` stands in for: a function of
+  no arguments that returns the response of one call. `thread` is an atom with what Slack returns for the thread.
+  The context holds a fixed time, so that two runs render the same `<context>` block.
+
+  Calls `f` with `:send!`, a function of an event that returns when its turn is stored; `:requests`, an atom with
+  the system prompt, the parts and the canonical tool JSON of each LLM call; `:preloads`, an atom with each SQL dialect
+  preload that memory kept; and `:rows`, a function that returns the message rows that the run stored."
+  [{:keys [llm thread]} f]
+  (let [run-agent-loop      (mt/original-fn #'agent/run-agent-loop)
+        create-context      (mt/original-fn #'metabot.context/create-context)
+        set-dialect-preload (mt/original-fn #'memory/set-dialect-preload)
+        requests            (atom [])
+        preloads            (atom [])
+        turns               (atom 0)]
+    (tu/with-slackbot-setup
+      (mt/with-model-cleanup [:model/MetabotMessage [:model/MetabotConversation :created_at]]
+        (tu/with-slackbot-mocks
+          {}
+          (fn [_]
+            (let [before (or (t2/select-one-fn :id :model/MetabotMessage {:order-by [[:id :desc]]}) 0)
+                  rows   #(t2/select :model/MetabotMessage :id [:> before] {:order-by [[:id :asc]]})]
+              (mt/with-dynamic-fn-redefs [agent/run-agent-loop           run-agent-loop
+                                          slackbot.client/fetch-thread   (fn [_ _] @thread)
+                                          metabot.context/create-context (fn [context opts]
+                                                                           (create-context
+                                                                            (assoc context :current_time_with_timezone
+                                                                                   "2026-01-05T10:00:00+01:00")
+                                                                            opts))
+                                          memory/set-dialect-preload     (fn [memory parts]
+                                                                           (swap! preloads conj (vec parts))
+                                                                           (set-dialect-preload memory parts))
+                                          metabot.self/call-llm          (fn [_model system parts tools _tracking _opts]
+                                                                           (swap! requests conj {:system system
+                                                                                                 :parts  (vec parts)
+                                                                                                 :tools  (prompt-fingerprint/canonical-tools-json
+                                                                                                          (vals tools))})
+                                                                           (llm))]
+                (f {:requests requests
+                    :preloads preloads
+                    :rows     rows
+                    :send!    (fn [event]
+                                (let [n (swap! turns inc)]
+                                  (try
+                                    (mt/client :post 200 "metabot/slack/events" (tu/slack-request-options event) event)
+                                    (catch Throwable _ nil))
+                                  ;; the turn is stored once its assistant row is no longer a placeholder
+                                  (u/poll {:thunk      #(count (filter (fn [row]
+                                                                         (and (= :assistant (:role row))
+                                                                              (some? (:finished row))))
+                                                                       (rows)))
+                                           :done?      #(>= % n)
+                                           :timeout-ms 5000})))})))))))))
+
+(defn- context-part
+  "The `data-context` part of the stored `row`, when it is the first part of its data."
+  [row]
+  (let [part (first (:data row))]
+    (when (= "data-context" (:type part))
+      part)))
+
+(defn- sent-context-block
+  "The `<context>` block at the start of the last user message of the LLM `request`."
+  [request]
+  (second (re-find #"(?s)^(<context>.*</context>\n)"
+                   (:content (last (filter #(= :user (:role %)) (:parts request)))))))
+
+(deftest ^:synchronized slackbot-turn-stores-context-block-test
+  (testing "a finished Slack turn stores the <context> block it sent as the first part of its assistant row"
+    (do-with-real-agent-loop!
+     {:thread (atom {:ok true :messages []})
+      :llm    #(mut/mock-llm-response [{:type :text :text "There are 18,760 orders."}])}
+     (fn [{:keys [send! requests preloads rows]}]
+       (send! (assoc-in tu/base-dm-event [:event :text] "How many orders do we have?"))
+       (let [assistant (u/seek #(= :assistant (:role %)) (rows))
+             sent      (sent-context-block (first @requests))]
+         (is (= 1 (count @requests)))
+         (is (re-find #"information about the user" sent))
+         (is (= {:type "data-context" :data {:block sent :full true}}
+                (context-part assistant)))
+         (testing "the user row holds no block"
+           (is (= ["text"] (map :type (:data (u/seek #(= :user (:role %)) (rows)))))))
+         (testing "a Slack turn sends no SQL dialect preload, so there is none to store"
+           (is (= [[]] @preloads))))))))
+
+(deftest ^:synchronized slackbot-turn-that-throws-stores-context-block-test
+  (testing "a Slack turn whose loop throws still stores the <context> block, and the row keeps its error"
+    (do-with-real-agent-loop!
+     {:thread (atom {:ok true :messages []})
+      ;; an Error, which the loop's own `catch Exception` lets through to the Slack handler
+      :llm    #(throw (Error. "the loop broke"))}
+     (fn [{:keys [send! requests rows]}]
+       (mt/with-log-level [metabase.slackbot :fatal]
+         (send! tu/base-dm-event))
+       (let [assistant (u/seek #(= :assistant (:role %)) (rows))]
+         (is (= 1 (count @requests)))
+         (is (=? {:type "data-context" :data {:block (sent-context-block (first @requests)) :full true}}
+                 (context-part assistant)))
+         (is (re-find #"the loop broke" (str (:error assistant)))))))))
+
+(deftest ^:synchronized slackbot-request-ignores-stored-context-block-test
+  (testing "the request of a thread's second turn is the same with and without the stored data-context part"
+    (let [first-event  (assoc-in tu/base-dm-event [:event :text] "How many orders do we have?")
+          second-event (update tu/base-dm-event :event assoc
+                               :text      "And last month?"
+                               :ts        "1234567890.000003"
+                               :event_ts  "1234567890.000003"
+                               :thread_ts "1234567890.000001")
+          ;; A stored tool call, so that the second turn has something to replay from the first turn's row.
+          tool-part    {:type "tool-search" :toolCallId "stored-call" :state "output-available"
+                        :input {} :output {:output "18,760"}}
+          second-turn  (fn [strip-part?]
+                         (let [thread (atom {:ok true :messages []})
+                               result (atom nil)]
+                           (do-with-real-agent-loop!
+                            {:thread thread
+                             :llm    #(mut/mock-llm-response [{:type :text :text "There are 18,760 orders."}])}
+                            (fn [{:keys [send! requests rows]}]
+                              (send! first-event)
+                              (let [assistant (u/seek #(= :assistant (:role %)) (rows))
+                                    data      (conj (vec (:data assistant)) tool-part)]
+                                (is (some? (context-part assistant)))
+                                (t2/update! :model/MetabotMessage :id (:id assistant)
+                                            {:data (cond-> data strip-part? (-> rest vec))})
+                                (is (= (not strip-part?)
+                                       (some? (context-part (t2/select-one :model/MetabotMessage :id (:id assistant))))))
+                                ;; The thread names the bot's message by the id its row holds, as Slack does: the
+                                ;; second turn finds the row by it.
+                                (reset! thread {:ok       true
+                                                :messages [(:event first-event)
+                                                           {:ts (:slack_msg_id assistant) :bot_id "B123"
+                                                            :text "There are 18,760 orders."}]}))
+                              (send! second-event)
+                              (is (= 2 (count @requests)))
+                              (reset! result (second @requests))))
+                           @result))
+          with-part    (second-turn false)
+          without-part (second-turn true)]
+      (is (some? with-part))
+      (testing "the second turn read the first turn's row: its request replays the stored tool call"
+        (is (str/includes? (pr-str (:parts with-part)) "stored-call")))
+      (is (= ["How many orders do we have?" "And last month?"]
+             (map #(str/replace (:content %) #"(?s)^<context>.*</context>\n" "")
+                  (filter #(= :user (:role %)) (:parts with-part)))))
+      (is (= with-part without-part)))))
+
+(deftest ^:synchronized slackbot-turn-prompt-reads-back-from-the-app-db-test
+  (let [instructions "Slack: answer in one line. Never mention the Q3 reorganization."]
+    (do-with-real-agent-loop!
+     {:thread (atom {:ok true :messages []})
+      :llm    #(mut/mock-llm-response [{:type :text :text "There are 18,760 orders."}])}
+     (fn [{:keys [send! requests rows]}]
+       (mt/with-model-cleanup [:model/MetabotPromptSnapshot]
+         (mt/with-premium-features #{:ai-controls}
+           (mt/with-temporary-setting-values [metabot-chat-system-prompt instructions]
+             (send! tu/base-dm-event)))
+         (let [request   (first @requests)
+               assistant (u/seek #(= :assistant (:role %)) (rows))
+               replay    (prompt-snapshots/turn-prompt assistant)
+               raw       (t2/select :metabot_prompt_snapshot :hash [:in [(:system_prompt_hash assistant)
+                                                                         (:custom_instructions_hash assistant)]])]
+           (is (= "slackbot.selmer" (:prompt_template assistant)))
+           (is (str/includes? (:system request) instructions))
+           (is (every? some? ((juxt :system_prompt_hash :tools_hash :custom_instructions_hash) assistant)))
+           (if config/ee-available?
+             (testing "the system prompt, the tools and the custom instructions of a Slack turn read back as they were sent"
+               (is (= (:system request) (:system-prompt replay)))
+               (is (= (:tools request) (:tools replay)))
+               (is (= instructions (:custom-instructions replay)))
+               (testing "the instance has an encryption key, and the table holds no plain custom instructions"
+                 (is (= #{"system_prompt" "custom_instructions"} (set (map :kind raw))))
+                 (is (not-any? #(str/includes? (str (:content %) (:encrypted_content %)) "reorganization")
+                               raw))))
+             (testing "OSS stores the hashes and no texts"
+               (is (= {:system-prompt nil :tools nil :custom-instructions nil} replay))
+               (is (empty? raw))))))))))
 
 (deftest ^:synchronized slackbot-streaming-records-streamed-error-test
   (testing "an :error part the agent loop emits instead of throwing is still recorded on the row,
@@ -648,10 +940,10 @@
 (defn- dm-turn-with-parts!
   "Run a DM turn whose agent loop emits `parts`, with the turn's own persistence stubbed out.
 
-  Returns what the Slack client saw: `:appended` (every chunk of streamed text, joined),
-  `:task-updates` (every non-text chunk appended to the stream), `:blocks` (the finalized
-  `stop-stream` blocks), `:deleted` (the ts of every deleted message) and `:posts` (the text of
-  every posted message)."
+  Returns what the Slack client saw: `:appended` (every chunk of streamed text, joined with newlines),
+  `:chunks` (every chunk of streamed text, as sent), `:task-updates` (every non-text chunk appended to
+  the stream), `:blocks` (the finalized `stop-stream` blocks), `:deleted` (the ts of every deleted
+  message) and `:posts` (the text of every posted message)."
   [parts]
   (tu/with-slackbot-setup
     (let [event-body   tu/base-dm-event
@@ -681,10 +973,239 @@
                      :done?      true?
                      :timeout-ms 5000})
             {:appended     (str/join "\n" @append-text-calls)
+             :chunks       @append-text-calls
              :task-updates @task-updates
              :blocks       (:blocks (first @stop-stream-calls))
              :deleted      (mapv :ts @delete-calls)
              :posts        (mapv :text @post-calls)}))))))
+
+(deftest ^:synchronized slackbot-dm-separates-text-blocks-test
+  (testing "two text blocks of one response show as two paragraphs, and the deltas of one block join with nothing"
+    (let [{:keys [appended]} (dm-turn-with-parts! [{:type :text :id "t1" :text "First "}
+                                                   {:type :text :id "t1" :text "point."}
+                                                   {:type :text :id "t2" :text "Second point."}])]
+      (is (= "First point.\n\nSecond point." appended))))
+  (testing "an adapter that gives text no ids gets no separator"
+    (let [{:keys [appended]} (dm-turn-with-parts! [{:type :text :text "First "}
+                                                   {:type :text :text "point."}])]
+      (is (= "First point." appended)))))
+
+(deftest ^:synchronized slackbot-channel-separates-text-blocks-test
+  (testing "the channel reply shows two text blocks of one response as two paragraphs"
+    (tu/with-slackbot-setup
+      (let [event-body tu/base-mention-event]
+        (tu/with-slackbot-mocks
+          {}
+          (fn [{:keys [post-calls]}]
+            (mt/with-dynamic-fn-redefs [agent/run-agent-loop
+                                        (fn [_opts]
+                                          (reify clojure.lang.IReduceInit
+                                            (reduce [_ rf init]
+                                              (reduce rf init [{:type :text :id "t1" :text "First point."}
+                                                               {:type :reasoning :id "r1" :text "Next."}
+                                                               {:type :text :id "t2" :text "Second point."}]))))
+                                        metabot.persistence/start-turn!
+                                        (fn [& _] {:assistant-msg-id 1 :assistant-external-id "ext"})
+                                        metabot.persistence/finalize-assistant-turn!
+                                        (fn [& _] nil)]
+              (mt/client :post 200 "metabot/slack/events"
+                         (tu/slack-request-options event-body)
+                         event-body)
+              (u/poll {:thunk      #(pos? (count @post-calls))
+                       :done?      true?
+                       :timeout-ms 5000})
+              (is (some #{"First point.\n\nSecond point."} (keep :text @post-calls))))))))))
+
+(deftest ^:synchronized slackbot-channel-separates-text-blocks-across-tool-test
+  (testing "the channel reply shows text before and after a tool call as two paragraphs"
+    (tu/with-slackbot-setup
+      (let [event-body tu/base-mention-event]
+        (tu/with-slackbot-mocks
+          {}
+          (fn [{:keys [post-calls]}]
+            (mt/with-dynamic-fn-redefs [agent/run-agent-loop
+                                        (fn [_opts]
+                                          (reify clojure.lang.IReduceInit
+                                            (reduce [_ rf init]
+                                              (reduce rf init [{:type :text :id "t1" :text "Let me check."}
+                                                               {:type :tool-input :id "call-1" :function "search"
+                                                                :arguments {:term_queries ["orders"]}}
+                                                               {:type :tool-output :id "call-1"
+                                                                :result {:output "No results."}}
+                                                               {:type :text :id "t2" :text "Done."}]))))
+                                        metabot.persistence/start-turn!
+                                        (fn [& _] {:assistant-msg-id 1 :assistant-external-id "ext"})
+                                        metabot.persistence/finalize-assistant-turn!
+                                        (fn [& _] nil)]
+              (mt/client :post 200 "metabot/slack/events"
+                         (tu/slack-request-options event-body)
+                         event-body)
+              (u/poll {:thunk      #(pos? (count @post-calls))
+                       :done?      true?
+                       :timeout-ms 5000})
+              (is (= ["Let me check.\n\nDone."] (keep :text @post-calls))
+                  "one message, with a paragraph break where the tool ran"))))))))
+
+(defn- tool-call
+  "The input and output parts of one successful `search` call with the id `id`."
+  [id]
+  [{:type :tool-input :id id :function "search" :arguments {:term_queries ["orders"]}}
+   {:type :tool-output :id id :result {:output "No results."}}])
+
+(defn- channel-reply-texts!
+  "The text of each message that a channel reply posts when the agent loop yields `parts`."
+  [parts]
+  (let [texts (atom nil)]
+    (tu/with-slackbot-setup
+      (let [event-body tu/base-mention-event]
+        (tu/with-slackbot-mocks
+          {}
+          (fn [{:keys [post-calls]}]
+            (mt/with-dynamic-fn-redefs [agent/run-agent-loop
+                                        (fn [_opts]
+                                          (reify clojure.lang.IReduceInit
+                                            (reduce [_ rf init]
+                                              (reduce rf init parts))))
+                                        metabot.persistence/start-turn!
+                                        (fn [& _] {:assistant-msg-id 1 :assistant-external-id "ext"})
+                                        metabot.persistence/finalize-assistant-turn!
+                                        (fn [& _] nil)]
+              (mt/client :post 200 "metabot/slack/events"
+                         (tu/slack-request-options event-body)
+                         event-body)
+              (u/poll {:thunk      #(pos? (count @post-calls))
+                       :done?      true?
+                       :timeout-ms 5000})
+              (reset! texts (vec (keep :text @post-calls))))))))
+    @texts))
+
+(deftest ^:synchronized slackbot-channel-break-around-tool-calls-test
+  (testing "a tool call before any text adds no break"
+    (is (= ["Done."]
+           (channel-reply-texts! (concat (tool-call "c1")
+                                         [{:type :text :id "t1" :text "Done."}])))))
+  (testing "text that already ends with a break gets no second one"
+    (is (= ["Let me check.\n\nDone."]
+           (channel-reply-texts! (concat [{:type :text :id "t1" :text "Let me check.\n\n"}]
+                                         (tool-call "c1")
+                                         [{:type :text :id "t2" :text "Done."}])))))
+  (testing "two tool calls in a row add one break"
+    (is (= ["A.\n\nB."]
+           (channel-reply-texts! (concat [{:type :text :id "t1" :text "A."}]
+                                         (tool-call "c1")
+                                         (tool-call "c2")
+                                         [{:type :text :id "t2" :text "B."}]))))
+    (testing "also when both calls are in one step"
+      (is (= ["A.\n\nB."]
+             (channel-reply-texts! [{:type :text :id "t1" :text "A."}
+                                    (first (tool-call "c1"))
+                                    (first (tool-call "c2"))
+                                    (second (tool-call "c1"))
+                                    (second (tool-call "c2"))
+                                    {:type :text :id "t2" :text "B."}])))))
+  (testing "text that ends with whitespace gets one clean break"
+    (is (= ["A.\n\nB."]
+           (channel-reply-texts! (concat [{:type :text :id "t1" :text "A.\n"}]
+                                         (tool-call "c1")
+                                         [{:type :text :id "t2" :text "B."}]))))
+    (is (= ["A.\n\nB."]
+           (channel-reply-texts! (concat [{:type :text :id "t1" :text "A.  "}]
+                                         (tool-call "c1")
+                                         [{:type :text :id "t2" :text "B."}])))))
+  (testing "a tool call with no text after it leaves no trailing break"
+    (is (= ["A."]
+           (channel-reply-texts! (concat [{:type :text :id "t1" :text "A."}]
+                                         (tool-call "c1")))))))
+
+(defn- separated-texts
+  "The text of each text part that [[slackbot.streaming/separate-text-blocks-xf]] gives for `parts`, joined."
+  [parts]
+  (->> (into [] (#'slackbot.streaming/separate-text-blocks-xf) parts)
+       (filter #(= :text (:type %)))
+       (map :text)
+       str/join))
+
+(deftest ^:parallel separate-text-blocks-xf-drops-blank-lines-at-block-start-test
+  (testing "a block that starts with blank lines gets one separator, not two"
+    (is (= "Answer.\n\nMore."
+           (separated-texts [{:type :text :id "t1" :text "Answer."}
+                             {:type :text :id "t2" :text "\n\nMore."}])))
+    (testing "also when the blank lines are a part of their own"
+      (is (= "Answer.\n\nMore."
+             (separated-texts [{:type :text :id "t1" :text "Answer."}
+                               {:type :text :id "t2" :text "\n\n"}
+                               {:type :text :id "t2" :text "More."}])))))
+  (testing "text after a tool call keeps its blank lines, because the DM break there can come after it"
+    (is (= "A.\n\nB."
+           (separated-texts (concat [{:type :text :id "t1" :text "A."}]
+                                    (tool-call "c1")
+                                    [{:type :text :id "t2" :text "\n\nB."}])))))
+  (testing "an indent on the first line of a block stays"
+    (is (= "A.\n\n    code"
+           (separated-texts [{:type :text :id "t1" :text "A."}
+                             {:type :text :id "t2" :text "\n    code"}]))))
+  (testing "an indent that comes as a part of its own stays"
+    (is (= "A.\n\n    code"
+           (separated-texts [{:type :text :id "t1" :text "A."}
+                             {:type :text :id "t2" :text "    "}
+                             {:type :text :id "t2" :text "code"}]))))
+  (testing "a part of only spaces, then a newline, leaves no blank line"
+    (is (= "A.\n\nMore."
+           (separated-texts [{:type :text :id "t1" :text "A."}
+                             {:type :text :id "t2" :text "  "}
+                             {:type :text :id "t2" :text "\nMore."}]))))
+  (testing "a break inside one block stays"
+    (is (= "A.\n\nB."
+           (separated-texts [{:type :text :id "t1" :text "A."}
+                             {:type :text :id "t1" :text "\n\nB."}])))
+    (testing "also when it comes as a part of its own"
+      (is (= "A.\n\nB."
+             (separated-texts [{:type :text :id "t1" :text "A."}
+                               {:type :text :id "t1" :text "\n\n"}
+                               {:type :text :id "t1" :text "B."}]))))))
+
+(deftest ^:parallel separate-text-blocks-xf-drops-blank-lines-at-block-end-test
+  (testing "a block that ends with blank lines gets one separator, not two"
+    (is (= "Answer.\n\nMore."
+           (separated-texts [{:type :text :id "t1" :text "Answer.\n\n"}
+                             {:type :text :id "t2" :text "More."}])))
+    (testing "also when the blank lines are a part of their own"
+      (is (= "Answer.\n\nMore."
+             (separated-texts [{:type :text :id "t1" :text "Answer."}
+                               {:type :text :id "t1" :text "\n"}
+                               {:type :text :id "t1" :text "\n"}
+                               {:type :text :id "t2" :text "More."}]))))
+    (testing "also when the new block starts with blank lines too"
+      (is (= "Answer.\n\nMore."
+             (separated-texts [{:type :text :id "t1" :text "Answer.\n\n"}
+                               {:type :text :id "t2" :text "\n\nMore."}]))))
+    (testing "also with reasoning between the blocks"
+      (is (= "Answer.\n\nMore."
+             (separated-texts [{:type :text :id "t1" :text "Answer.\n\n"}
+                               {:type :reasoning :id "r1" :text "Next."}
+                               {:type :text :id "t2" :text "More."}])))))
+  (testing "blank lines that no new block follows are sent unchanged"
+    (testing "at the end of the stream"
+      (is (= "Answer.\n\n"
+             (separated-texts [{:type :text :id "t1" :text "Answer.\n\n"}]))))
+    (testing "before a tool call, in front of it"
+      (is (= [{:type :text :id "t1" :text "A."}
+              {:type :text :id "t1" :text "\n\n"}
+              {:type :tool-input :id "c1"}]
+             (into [] (#'slackbot.streaming/separate-text-blocks-xf)
+                   [{:type :text :id "t1" :text "A.\n\n"}
+                    {:type :tool-input :id "c1"}])))))
+  (testing "an early stop sends nothing after it"
+    (is (= [{:type :text :id "t1" :text "A."}]
+           (into [] (comp (#'slackbot.streaming/separate-text-blocks-xf) (take 1))
+                 [{:type :text :id "t1" :text "A.\n\n"}
+                  {:type :text :id "t2" :text "B."}])))))
+
+(deftest ^:synchronized slackbot-channel-drops-blank-lines-at-block-end-test
+  (testing "the channel reply shows a block that ends with blank lines, and the next block, with one break"
+    (is (= ["Answer.\n\nMore."]
+           (channel-reply-texts! [{:type :text :id "t1" :text "Answer.\n\n"}
+                                  {:type :text :id "t2" :text "More."}])))))
 
 (defn- context-texts
   "The mrkdwn text of every `context` block in `blocks`."
@@ -790,6 +1311,33 @@
   "A tool call and its result, which the DM path shows as a task update."
   [{:type :tool-input :id "call-1" :function "search" :arguments {:term_queries ["orders"]}}
    {:type :tool-output :id "call-1" :result {:output "No results."}}])
+
+(deftest ^:synchronized slackbot-dm-tool-outcome-status-test
+  (doseq [[outcome status] [[{:output "OK"} "complete"]
+                            [{:output "OK" :error nil} "complete"]
+                            [{:output "Invalid arguments: private detail"
+                              :error  {:class :validation :code :invalid-arguments}} "error"]
+                            [{:output "Card 123 not found: private detail"
+                              :error  {:class :recoverable :code :test/not-found}} "error"]
+                            [{:output "This call failed (:internal)"
+                              :error  {:class :unrecoverable :code :internal
+                                       :user-message "Private detail"}} "error"]]]
+    (testing (pr-str outcome)
+      (let [{:keys [appended task-updates]}
+            (dm-turn-with-parts! [{:type :tool-input :id "call-1" :function "static_viz"
+                                   :arguments {:entity_id 123}}
+                                  {:type :tool-output :id "call-1" :result outcome}])]
+        (is (= [{:type "task_update" :id "call-1" :title "Running query" :status "in_progress"}
+                {:type "task_update" :id "call-1" :title "Running query" :status status}]
+               task-updates))
+        (is (= "\n\n" appended))))))
+
+(deftest ^:synchronized slackbot-dm-drops-blank-lines-at-block-end-test
+  (testing "the DM stream shows a block that ends with blank lines, and the next block, with one break"
+    (let [{:keys [chunks]} (dm-turn-with-parts! [{:type :text :id "t1" :text "Answer.\n\n"}
+                                                 {:type :text :id "t2" :text "More."}])]
+      (is (= "Answer.\n\nMore." (str/join chunks))
+          (pr-str chunks)))))
 
 (deftest ^:synchronized slackbot-dm-textless-reply-with-tool-progress-has-no-fallback-test
   (testing "a reply that showed tool progress is not an empty reply -- no fallback copy"

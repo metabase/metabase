@@ -13,8 +13,9 @@
   reports its parameters again. The cache is bounded, so past that many pairs the least recently seen may warn again."
   (memoize/lru
    (fn [driver parameter]
-     (log/warnf (str "Connection parameter %s for driver %s is in neither its allowed nor its disallowed connection"
-                     " parameters. It is allowed for now, but may be refused in a future version.")
+     (log/warnf (str "Connection parameter %s for driver %s is in none of its connection, host-carrying, non-host,"
+                     " or disallowed connection parameters. It is allowed for now, but may be refused in a future"
+                     " version.")
                 (pr-str parameter) driver))
    :lru/threshold 1000))
 

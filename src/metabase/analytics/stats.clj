@@ -28,6 +28,7 @@
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.util.match :as match]
    [metabase.version.core :as version]))
 
 (set! *warn-on-reflection* true)
@@ -453,7 +454,7 @@
 (def ^:private activation-days 3)
 
 (defn- sufficient-users?
-  "Returns a Boolean indicating whether the number of non-internal users created within `activation-days` is greater
+  "Returns a Boolean indicating whether the number of personal users created within `activation-days` is greater
   than or equal to `num-users`"
   [num-users]
   (let [users-in-activation-period
@@ -531,9 +532,8 @@
 (defn- deep-string-keywords
   "Snowplow data will not work if you pass in keywords, but this will let use use keywords all over."
   [data]
-  (walk/postwalk
-   (fn [x] (if (keyword? x) (-> x u/->snake_case_en name) x))
-   data))
+  (match/replace-all data
+    #'keyword? (-> &match u/->snake_case_en name)))
 
 (defn- get-query-exeuction-counts
   [executions]
@@ -880,7 +880,7 @@
 
 (defn- ee-snowplow-features-data'
   []
-  (let [features [:sso-jwt :sso-saml :scim :multi-factor-auth :sandboxes :email-allow-list :semantic-search]]
+  (let [features [:sso-jwt :sso-saml :scim :multi-factor-auth :sandboxes :email-allow-list :semantic-search :workspaces]]
     (map
      (fn [feature]
        {:name      feature
@@ -1130,10 +1130,9 @@
   "Collect usage stats and phone them home"
   []
   (when (analytics.settings/anon-tracking-enabled)
-    (let [start-time-ms                  (System/currentTimeMillis)
+    (let [timer                          (u/start-timer)
           {:keys [stats snowplow-stats]} (generate-instance-stats!)
-          end-time-ms                    (System/currentTimeMillis)
-          elapsed-secs                   (quot (- end-time-ms start-time-ms) 1000)
+          elapsed-secs                   (quot (long (u/since-ms timer)) 1000)
           snowplow-data                  (-> snowplow-stats
                                              (assoc "metadata" [{"key"   "stats_export_time_seconds"
                                                                  "value" elapsed-secs}])

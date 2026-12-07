@@ -19,13 +19,13 @@
    [clojure.data :refer [diff]]
    [clojure.set :as set]
    [clojure.string :as str]
-   [clojure.walk :as walk]
    [flatland.ordered.map :refer [ordered-map]]
    [medley.core :as m]
    [metabase.util.format :as u.format]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
+   [metabase.util.match :as match]
    [metabase.util.memoize :as memoize]
    [metabase.util.namespaces :as u.ns]
    [metabase.util.number :as u.number]
@@ -105,6 +105,19 @@
                          :clj  'Throwable)
                       ~'_)))
 
+(defn run-each!
+  "Call each thunk in `steps`, a sequence of `[label thunk]` pairs, in order, whether or not an earlier one throws.
+  Returns the `[label exception]` pairs of the thunks that threw, in order, or an empty vector."
+  [steps]
+  (into []
+        (keep (fn [[label thunk]]
+                (try
+                  (thunk)
+                  nil
+                  (catch #?(:clj Throwable :cljs :default) e
+                    [label e]))))
+        steps))
+
 (defn strip-error
   "Transforms the error in a list of strings to log"
   ([e]
@@ -179,11 +192,8 @@
 (defn recursive-map-keys
   "Recursively replace the keys in a map with the value of `(f key)`."
   [f m]
-  (walk/postwalk
-   #(if (map? %)
-      (m/map-keys f %)
-      %)
-   m))
+  (match/replace-all m
+    #'map? (m/map-keys f &match)))
 
 (defn trimmed-string
   "`value` trimmed of surrounding whitespace, or nil when it is not a string or has nothing left once trimmed."
@@ -234,11 +244,6 @@
   "Truncate a string to `n` characters."
   [s n]
   (subs s 0 (min (count s) n)))
-
-(defn drop-last-char
-  "`s` without its last character, or `\"\"` when `s` is empty."
-  [s]
-  (truncate s (max 0 (dec (count s)))))
 
 (defn ensure-prefix
   "Ensures `s` starts with the given prefix, adding it if not."
@@ -610,8 +615,18 @@
       (throw (error (tru "Not something with an ID: {0}" (pr-str object-or-id))))))
 
 (def ^java.util.regex.Pattern uuid-regex
-  "A regular expression for matching canonical string representations of UUIDs."
+  "A regular expression for matching canonical lowercase string representations of UUIDs."
   #"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}")
+
+(defn uuid-string?
+  "True if `s` is a string in the canonical 8-4-4-4-12 hex form of a UUID, in either case."
+  [s]
+  ;; On the JVM, `parse-uuid` and `UUID/fromString` accept any five dash-separated groups of hex digits.
+  ;; Case is ignored because some callers check values that users type, such as ClickHouse filter values.
+  ;; Checking the length first avoids lower-casing long input.
+  (boolean (and (string? s)
+                (= 36 (count s))
+                (re-matches uuid-regex (lower-case-en s)))))
 
 (defn one-or-many
   "Wraps a single element in a sequence; returns sequences as-is. In lots of situations we'd like to accept either a
@@ -675,9 +690,13 @@
      (select-non-nil-keys {:a 100, :b nil} #{:a :b :c})
      ;; -> {:a 100}"
   [m ks]
-  (into {} (for [k     ks
-                 :when (some? (get m k))]
-             {k (get m k)})))
+  (persistent!
+   (reduce (fn [acc k]
+             (let [v (get m k)]
+               (cond-> acc
+                 (some? v) (assoc! k v))))
+           (transient {})
+           ks)))
 
 (defn select-keys-when
   "Returns a map that only contains keys that are either `:present` or `:non-nil`. Combines behavior of `select-keys`
@@ -1191,11 +1210,13 @@
            result (.encodeInto (js/TextEncoder.) s buf)] ;; JS obj {read: chars_converted, write: bytes_written}
        (subs s 0 (.-read result)))))
 
-;; The next two helpers exist to squelch the anti-pattern of using `System/currentTimeMillis` for computing durations.
+;; The helpers below replace `System/currentTimeMillis`.
+;; Timers measure how long something took; deadlines decide whether a timeout or cooldown is over.
 ;; Unlike its better known sibling, `System/nanoTime` avoids a costly system call to fetch the wall clock time,
 ;; instead using a relative counter which is unaffected by system clock corrections, and guaranteed to be increasing.
 ;;
-;; Our linter won't force you to use these helpers, but they're convenient if you're thinking in milliseconds.
+;; Kondo flags every `System/currentTimeMillis` call; timestamps that are stored or sent elsewhere go through
+;; [[now-epoch-ms]].
 
 #?(:clj
    (defn start-timer
@@ -1207,16 +1228,79 @@
    (defn since-ms
      "Return how many milliseconds have elapsed since the given timer was started."
      [timer]
-     (/ (- (System/nanoTime) timer) 1e6)))
+     ;; unchecked, like the deadline helpers: a `System/nanoTime` difference is right even across its overflow
+     (/ (unchecked-subtract (System/nanoTime) (long timer)) 1e6)))
+
+#?(:clj
+   (defn deadline-in
+     "Return a deadline `ms` milliseconds from now, for [[deadline-passed?]].
+     Treat the deadline as an opaque object, the implementation may change.
+     Throws if `ms` is nil or NaN.
+     A zero or negative `ms` has already passed.
+     A span beyond about 292 years, including positive infinity, is capped there and never passes in practice."
+     [ms]
+     (when (nil? ms)
+       (throw (ex-info "deadline-in needs a number of milliseconds, not nil" {:ms ms})))
+     (when (NaN? ms)
+       (throw (ex-info "deadline-in needs a number of milliseconds, not NaN" {:ms ms})))
+     ;; A `System/nanoTime` reading can overflow, so the deadline and the check below use unchecked arithmetic and
+     ;; compare differences, as the `System/nanoTime` docs prescribe; that is exact for any span below 2^63 nanoseconds.
+     (let [nanos (cond
+                   (<= ms 0)                      0
+                   (>= ms (/ Long/MAX_VALUE 1e6)) Long/MAX_VALUE
+                   :else                          (long (* 1e6 ms)))]
+       (unchecked-add (System/nanoTime) nanos))))
+
+#?(:clj
+   (defn deadline-passed?
+     "Whether deadline `d`, from [[deadline-in]], has passed.
+     True from the deadline on.
+     A nil `d` counts as passed: a deadline that was never set is due.
+     That is the opposite of a nil timeout, which elsewhere means no limit."
+     [d]
+     (or (nil? d)
+         (>= (unchecked-subtract (System/nanoTime) (long d)) 0))))
+
+;; The wall-clock helpers below have no `^long` return hint: a primitive fn's compiled callers throw when a test
+;; redefines it.
+#?(:clj
+   (defn now-epoch-ms
+     "Return the current wall-clock time in epoch milliseconds.
+     Use it for timestamps that are stored, sent elsewhere, or compared with a wall-clock time from outside the
+     process, such as a stored expiry; [[now-epoch-seconds]] gives whole seconds, as JWT claims use.
+     For an in-process duration or timeout use [[start-timer]] or [[deadline-in]]: the wall clock can jump.
+     For a duration since a wall-clock time from outside the process use [[since-ms-wall-clock]]."
+     []
+     ;; the one sanctioned read of the wall clock in epoch millis; only mage, which runs on babashka without
+     ;; `metabase.util`, reads it directly
+     #_{:clj-kondo/ignore [:discouraged-java-method]}
+     (System/currentTimeMillis)))
+
+#?(:clj
+   (defn now-epoch-seconds
+     "Return the current wall-clock time in whole epoch seconds, as JWT claims, TOTP and request signatures use.
+     The same rules as [[now-epoch-ms]] apply."
+     []
+     (quot (now-epoch-ms) 1000)))
 
 #?(:clj
    (defn since-ms-wall-clock
      "Return how many milliseconds have elapsed since the given system millisecond time.
      For cases where you can't use u/start-timer, e.g., external time sources or process boundaries."
      [start-ms]
-     ;; the sanctioned wall-clock helper: nanoTime timers can't cross process or external-source boundaries
-     #_{:clj-kondo/ignore [:metabase/discourage-millis-duration]}
-     (- (System/currentTimeMillis) start-ms)))
+     ;; one of the two helpers that do arithmetic on a wall-clock reading, so callers don't
+     #_{:clj-kondo/ignore [:metabase/discourage-wall-clock-arithmetic]}
+     (- (now-epoch-ms) start-ms)))
+
+#?(:clj
+   (defn wallclock-ms-in
+     "Return the wall-clock time `ms` milliseconds from now, in epoch milliseconds.
+     Use it for a time that leaves the process, such as a token expiry that is stored or sent, or a Quartz fire time.
+     For a timeout or cooldown that only this process checks use [[deadline-in]]: the wall clock can jump."
+     [ms]
+     ;; one of the two helpers that do arithmetic on a wall-clock reading, so callers don't
+     #_{:clj-kondo/ignore [:metabase/discourage-wall-clock-arithmetic]}
+     (+ (now-epoch-ms) (long ms))))
 
 (defn group-by
   "(group-by first                  [[1 3]   [1 4]   [2 5]])   => {1 [[1 3] [1 4]], 2 [[2 5]]}
@@ -1317,6 +1401,15 @@
     (run! (fn [item] (vswap! cnt inc) (proc item)) reducible)
     @cnt))
 
+(defn reduce!
+  "Reduce `reducible` with `f` from `init` for the side effects of `f`, each step getting the value of the last.
+  Returns nil, as `run!` does, and stops at a `reduced` value, as `reduce` does.
+  Use it over `run!` when a step needs earlier state, and over `reduce` when the final value is unwanted."
+  [f init reducible]
+  ;; bound rather than dropped: Eastwood's `unused-ret-vals` flags a `reduce` whose value is discarded
+  (let [_ (reduce f init reducible)]
+    nil))
+
 (defn generate-nano-id
   "Generates a random NanoID string. Usually these are used for the entity_id field of various models.
 
@@ -1389,3 +1482,15 @@
   "Transducer that collects items into an atom while passing them through unchanged."
   [atom]
   (map (fn [x] (swap! atom conj x) x)))
+
+(defn map-by-key-set
+  "Call `f` with each group of the map `rows` that have the same keys, and return what the calls return, one result per
+  row, in the order of `rows`. An insert of rows with different keys puts NULL in the columns that a row leaves out,
+  which a NOT NULL column with a default refuses."
+  [f rows]
+  (->> (map-indexed vector rows)
+       (group-by (comp set keys second))
+       vals
+       (mapcat (fn [group] (map vector (map first group) (f (mapv second group)))))
+       (sort-by first)
+       (mapv second)))

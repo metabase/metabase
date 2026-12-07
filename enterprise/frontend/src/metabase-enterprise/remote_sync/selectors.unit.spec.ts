@@ -1,57 +1,95 @@
+import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import type { RemoteSyncTask } from "metabase-types/api";
+import type { RemoteSyncType, RemoteSyncWorktree } from "metabase-types/api";
+import {
+  createMockRemoteSyncWorktree,
+  createMockSettings,
+  createMockUser,
+} from "metabase-types/api/mocks";
 
-import { getInitiatedByUser, getIsCancelled, getStartedAt } from "./selectors";
-import { initialState } from "./sync-task-slice";
-import type { RemoteSyncStoreState } from "./types";
+import {
+  getCanPush,
+  getCurrentBranch,
+  getIsCurrentWorktreeReadOnly,
+} from "./selectors";
 
-const task: RemoteSyncTask = {
-  id: 2080,
-  sync_task_type: "import",
-  status: "cancelled",
-  progress: 0.21,
-  started_at: "2026-09-15T22:06:23Z",
-  ended_at: "2026-09-15T22:40:00Z",
-  last_progress_report_at: "2026-09-15T22:08:39Z",
-  error_message: "Task cancelled",
-  initiated_by: 231,
-  initiated_by_user: {
-    id: 231,
-    first_name: "Cynthia",
-    last_name: "Balusek",
-    email: "cynthia@example.com",
-  },
-};
-
-const stateWith = (
-  currentTask: RemoteSyncTask | null,
-): RemoteSyncStoreState => ({
-  ...createMockState(),
-  plugins: { remoteSyncPlugin: { ...initialState, currentTask } },
+const DEFAULT_WORKTREE = createMockRemoteSyncWorktree({
+  id: 1,
+  branch: "",
+  is_default: true,
+  creator_id: null,
 });
 
-describe("remote_sync selectors", () => {
-  it("getIsCancelled is true only for a cancelled task", () => {
-    expect(getIsCancelled(stateWith(task))).toBe(true);
-    expect(getIsCancelled(stateWith({ ...task, status: "successful" }))).toBe(
-      false,
-    );
-    expect(getIsCancelled(stateWith(null))).toBe(false);
-  });
+type SetupOpts = {
+  type: RemoteSyncType;
+  isBranchReadOnly: boolean;
+  worktree: RemoteSyncWorktree;
+};
 
-  it("getStartedAt returns the start time or null", () => {
-    expect(getStartedAt(stateWith(task))).toBe("2026-09-15T22:06:23Z");
-    expect(getStartedAt(stateWith(null))).toBeNull();
+function setup({ type, isBranchReadOnly, worktree }: SetupOpts) {
+  return createMockState({
+    currentUser: createMockUser({ is_superuser: true, worktree }),
+    settings: mockSettings(
+      createMockSettings({
+        "remote-sync-enabled": true,
+        "remote-sync-branch": "main",
+        "remote-sync-type": type,
+        "remote-sync-branch-read-only": isBranchReadOnly,
+      }),
+    ),
   });
+}
 
-  it("getInitiatedByUser returns the trimmed user, or null when the task has none", () => {
-    expect(getInitiatedByUser(stateWith(task))).toEqual(task.initiated_by_user);
-    expect(
-      getInitiatedByUser(stateWith({ ...task, initiated_by_user: null })),
-    ).toBeNull();
-    expect(
-      getInitiatedByUser(stateWith({ ...task, initiated_by_user: undefined })),
-    ).toBeNull();
-    expect(getInitiatedByUser(stateWith(null))).toBeNull();
-  });
+describe("remote sync selectors", () => {
+  it.each([
+    {
+      type: "read-only" as const,
+      isBranchReadOnly: false,
+      worktree: DEFAULT_WORKTREE,
+      branch: "main",
+      isReadOnly: true,
+      canPush: false,
+    },
+    {
+      type: "read-write" as const,
+      isBranchReadOnly: false,
+      worktree: DEFAULT_WORKTREE,
+      branch: "main",
+      isReadOnly: false,
+      canPush: true,
+    },
+    {
+      type: "read-write" as const,
+      isBranchReadOnly: true,
+      worktree: DEFAULT_WORKTREE,
+      branch: "main",
+      isReadOnly: true,
+      canPush: false,
+    },
+    {
+      type: "read-write" as const,
+      isBranchReadOnly: true,
+      worktree: createMockRemoteSyncWorktree({ branch: "feature" }),
+      branch: "feature",
+      isReadOnly: false,
+      canPush: true,
+    },
+    {
+      type: "read-write" as const,
+      isBranchReadOnly: true,
+      worktree: createMockRemoteSyncWorktree({ branch: "main" }),
+      branch: "main",
+      isReadOnly: false,
+      canPush: false,
+    },
+  ])(
+    "reads $type instance with read-only branch $isBranchReadOnly in worktree of $worktree.branch",
+    ({ type, isBranchReadOnly, worktree, branch, isReadOnly, canPush }) => {
+      const state = setup({ type, isBranchReadOnly, worktree });
+
+      expect(getCurrentBranch(state)).toBe(branch);
+      expect(getIsCurrentWorktreeReadOnly(state)).toBe(isReadOnly);
+      expect(getCanPush(state)).toBe(canPush);
+    },
+  );
 });

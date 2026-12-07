@@ -4,7 +4,7 @@
    [clojure.data :as data]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.collections.core :as collections]
+   [metabase.collections.models.collection :as collection]
    [metabase.models.interface :as mi]
    [metabase.native-query-snippets.db :as native-query-snippets.db]
    [metabase.native-query-snippets.models.native-query-snippet :as native-query-snippet]
@@ -22,7 +22,7 @@
    (list-native-query-snippets false))
   ([archived :- ms/BooleanValue]
    (let [snippets (native-query-snippets.db/snippets-by-archived archived)]
-     (t2/hydrate (filter mi/can-read? snippets) :can_write :creator :is_remote_synced))))
+     (t2/hydrate (mi/readable snippets) :can_write :creator :is_remote_synced))))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
@@ -79,7 +79,8 @@
                  :name          name
                  :collection_id collection_id}]
     (api/create-check :model/NativeQuerySnippet snippet)
-    (api/check-500 (native-query-snippets.db/insert-snippet! snippet))))
+    (collection/content-parent collection_id)
+    (first (native-query-snippet/create-snippets! [snippet]))))
 
 (defn- check-perms-and-update-snippet!
   "Check whether current user has write permissions, then update NativeQuerySnippet with values in `body`.  Returns
@@ -92,11 +93,11 @@
         [changes]   (data/diff body-fields snippet)]
     (when (seq changes)
       (api/update-check snippet changes)
+      (when (contains? changes :collection_id)
+        (collection/content-parent (:collection_id changes)))
       (when-let [new-name (:name changes)]
         (check-snippet-name-is-unique new-name))
-      (t2/with-transaction [_conn]
-        (native-query-snippets.db/update-snippet! id changes)
-        (collections/check-for-remote-sync-update snippet)))
+      (native-query-snippet/update-snippets! [(assoc changes :id id)] nil))
     (get-native-query-snippet id)))
 
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to

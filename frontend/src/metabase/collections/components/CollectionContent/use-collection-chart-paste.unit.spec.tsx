@@ -5,13 +5,14 @@ import { setupCardCreateEndpoint } from "__support__/server-mocks";
 import { renderWithProviders, waitFor } from "__support__/ui";
 import { serializeChartClipboard } from "metabase/common/utils/chart-clipboard";
 import * as Urls from "metabase/urls";
+import * as Lib from "metabase-lib";
+import { DEFAULT_TEST_QUERY, SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
 import type { Collection } from "metabase-types/api";
 import { createMockCard, createMockCollection } from "metabase-types/api/mocks";
-import { createMockStructuredDatasetQuery } from "metabase-types/api/mocks/query";
 
 import { useCollectionChartPaste } from "./use-collection-chart-paste";
 
-const datasetQuery = createMockStructuredDatasetQuery();
+const datasetQuery = Lib.createTestJsQuery(SAMPLE_PROVIDER, DEFAULT_TEST_QUERY);
 
 const chartText = serializeChartClipboard(
   {
@@ -110,6 +111,46 @@ describe("useCollectionChartPaste", () => {
       });
     },
   );
+
+  it("keeps display and visualization settings of pasted unsaved question", async () => {
+    const visualizationSettings = {
+      "graph.show_values": true,
+      "graph.x_axis.title_text": "Month",
+    };
+    const adHocQuestionUrl = `https://metabase.example${Urls.card(
+      {
+        type: "question",
+        display: "area",
+        displayIsLocked: true,
+        dataset_query: datasetQuery,
+        visualization_settings: visualizationSettings,
+      },
+      { includeDisplayIsLocked: true },
+    )}`;
+    setupCardCreateEndpoint();
+
+    const { store } = setup({ canWrite: true });
+    act(() => {
+      paste(adHocQuestionUrl);
+    });
+
+    await waitFor(() => {
+      expect(store.getState().undo).toContainEqual(
+        expect.objectContaining({ message: "Chart saved to My Collection" }),
+      );
+    });
+    const body: unknown = JSON.parse(
+      String(fetchMock.callHistory.lastCall("card-create")?.options.body),
+    );
+    expect(body).toEqual({
+      name: "Untitled question",
+      description: null,
+      display: "area",
+      dataset_query: datasetQuery,
+      visualization_settings: visualizationSettings,
+      collection_id: 10,
+    });
+  });
 
   it("shows an in-progress toast and ignores repeated pastes while saving", async () => {
     fetchMock.post("path:/api/card", createMockCard({ id: 5 }), {

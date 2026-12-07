@@ -6,7 +6,6 @@
    [metabase.api-scope.data-app :as api-scope]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
-   [metabase.data-apps.core :as data-apps]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.util :as u]
@@ -51,17 +50,14 @@
       user can edit the data model of (default false)"
   :feature :sandboxes
   [ids opts]
-  (for [table (schema.table/batch-fetch-query-metadatas* ids opts)]
-    (if (only-sandboxed-perms? table)
-      (filter-fields-for-sandboxing
-       table
-       ;; if the user has sandboxed perms, temporarily upgrade their perms to read perms for the Table so they can
-       ;; fetch the metadata
-       (perms/with-additional-table-permission :perms/view-data (:db_id table) (u/the-id table) :unrestricted
-         (perms/with-additional-table-permission :perms/create-queries (:db_id table) (u/the-id table) :query-builder
-           table)))
-      ;; Not sandboxed, so user can fetch full metadata
-      table)))
+  (let [tables          (vec (schema.table/batch-fetch-query-metadatas* ids opts))
+        sandboxed-ids   (into #{} (map :table_id) (sandbox.api.util/enforced-sandboxes-for-tables (map :id tables)))
+        fields-by-table (col-filter/batch-filter-fields-by-table
+                         (into {} (comp (filter (comp sandboxed-ids :id)) (map (juxt :id :fields))) tables))]
+    (mapv (fn [{:keys [id] :as table}]
+            (cond-> table
+              (contains? fields-by-table id) (assoc :fields (get fields-by-table id))))
+          tables)))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint route to use kebab-case for consistency with the rest of our REST API
 ;;
@@ -86,10 +82,7 @@
    :- [:map {:closed true}
        [:include_sensitive_fields    {:default false} [:maybe ms/BooleanValue]]
        [:include_hidden_fields       {:default false} [:maybe ms/BooleanValue]]
-       [:include_editable_data_model {:default false} [:maybe ms/BooleanValue]]]
-   _body
-   request]
-  (some-> (data-apps/request-data-app request) (data-apps/check-table id))
+       [:include_editable_data_model {:default false} [:maybe ms/BooleanValue]]]]
   (fetch-table-query-metadata id {:include-sensitive-fields?    include_sensitive_fields
                                   :include-hidden-fields?       include_hidden_fields
                                   :include-editable-data-model? include_editable_data_model}))

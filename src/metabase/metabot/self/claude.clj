@@ -257,8 +257,7 @@
                        :tool-output {:role    "user"
                                      :content [(cond-> {:type        "tool_result"
                                                         :tool_use_id (:id part)
-                                                        :content     (or (get-in part [:result :output])
-                                                                         (pr-str (:result part)))}
+                                                        :content     (core/tool-result-text (:result part))}
                                                  ;; A failed call is marked as one. Without this the
                                                  ;; model reads the failure text as an ordinary
                                                  ;; result, and the thinking panel shows the step as
@@ -545,7 +544,8 @@
       (and all-tools tool_choice)
       (assoc :tool_choice (case (name tool_choice)
                             "auto"     {:type "auto"}
-                            "required" (if forced? {:type "any"} {:type "auto"})))
+                            "required" (if forced? {:type "any"} {:type "auto"})
+                            "none"     {:type "none"}))
 
       thinking          (assoc :thinking thinking)
 
@@ -571,12 +571,12 @@
   (* 5 60 1000))
 
 (def ^:private fast-mode-cooldown-until
-  "Epoch millis until which fast mode is skipped. Process-local, resets on restart."
-  (atom 0))
+  "The [[u/deadline-in]] deadline until which fast mode is skipped, or nil. Process-local, resets on restart."
+  (atom nil))
 
 (defn- fast-mode-cooling-down?
   []
-  (< (System/currentTimeMillis) @fast-mode-cooldown-until))
+  (not (u/deadline-passed? @fast-mode-cooldown-until)))
 
 (defn- fast-mode-retry-or-throw!
   "The `:on-request-error` handler for [[claude-raw]]. Retries the request at standard speed when Anthropic
@@ -593,7 +593,7 @@
                     (core/decode-error-body e))
         rejected? (and res (or (not= 400 status) (fast-mode-rejection? res)))]
     (when rejected?
-      (reset! fast-mode-cooldown-until (+ (System/currentTimeMillis) fast-mode-cooldown-ms))
+      (reset! fast-mode-cooldown-until (u/deadline-in fast-mode-cooldown-ms))
       (log/warn "Anthropic rejected the fast-mode request; falling back to standard speed" {:status status}))
     (if (and rejected? (not= 529 status))
       (retry!)

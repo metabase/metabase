@@ -10,6 +10,7 @@
    [iapetos.collector :as collector]
    [iapetos.collector.ring :as collector.ring]
    [iapetos.core :as prometheus]
+   [iapetos.registry :as registry]
    [iapetos.registry.collectors :as collectors]
    [jvm-alloc-rate-meter.core :as alloc-rate-meter]
    [jvm-hiccup-meter.core :as hiccup-meter]
@@ -22,13 +23,16 @@
    [ring.adapter.jetty :as ring-jetty])
   (:import
    (com.mchange.v2.c3p0 C3P0Registry PoolBackedDataSource WrapperConnectionPoolDataSource)
-   (io.prometheus.client Collector GaugeMetricFamily SimpleCollector)
+   (io.prometheus.client Collector Collector$MetricFamilySamples Collector$MetricFamilySamples$Sample CollectorRegistry
+                         GaugeMetricFamily SimpleCollector)
+   (io.prometheus.client.exporter.common TextFormat)
    (io.prometheus.client.hotspot
     GarbageCollectorExports
     MemoryPoolsExports
     StandardExports
     ThreadExports)
-   (java.util ArrayList List)
+   (java.io StringWriter)
+   (java.util ArrayList Collections List)
    (org.eclipse.jetty.server Server)))
 
 (set! *warn-on-reflection* true)
@@ -196,23 +200,22 @@
   {:arglists '([id])}
   identity)
 
-(defonce ^:private pull-collector-last-runs
-  ;; id -> epoch-ms the collector's function last ran, used to enforce its :min-interval-s
+(defonce ^:private pull-collector-next-runs
+  ;; id -> when the collector's function may run next, a [[u/deadline-in]] deadline set from its :min-interval-s
   (atom {}))
 
 (def ^:private product-pull-collectors
   "Registered collector that runs the [[pull-collector]] implementations at scrape time, each throttled to
   its own `:min-interval-s`. A throwing function is skipped without failing the scrape."
   (letfn [(run-all! []
-            (let [now (System/currentTimeMillis)]
-              (doseq [id (keys (methods pull-collector))]
-                (try
-                  (let [{:keys [min-interval-s f]} (pull-collector id)]
-                    (when (>= (- now (get @pull-collector-last-runs id 0)) (long (* 1000 min-interval-s)))
-                      (swap! pull-collector-last-runs assoc id now)
-                      (f)))
-                  (catch Throwable e
-                    (log/warn "Error running pull collector" id (ex-message e))))))
+            (doseq [id (keys (methods pull-collector))]
+              (try
+                (let [{:keys [min-interval-s f]} (pull-collector id)]
+                  (when (u/deadline-passed? (get @pull-collector-next-runs id))
+                    (swap! pull-collector-next-runs assoc id (u/deadline-in (* 1000 min-interval-s)))
+                    (f)))
+                (catch Throwable e
+                  (log/warn "Error running pull collector" id (ex-message e)))))
             [])]
     (delay
       (collector/named
@@ -316,8 +319,6 @@
                        {:description "Number of queries cached in lib.computed/weak-map."})
    (prometheus/gauge   :metabase-card/unique-cards-failed-conversion
                        {:description "Number of distinct cards which have :dataset_query {}, meaning MBQL 4 to 5 conversion failed."})
-   (prometheus/counter :metabase-card/conversions-requiring-cleaning
-                       {:description "Number of times this instance converted a card's MBQL 4 to 5 and `clean` made a real change"})
    (prometheus/gauge :metabase-database/status
                      {:description "Does a given database using driver pass a health check."
                       :labels [:driver :healthy :reason :connection-type]})
@@ -415,6 +416,10 @@
                        {:description (str "Number of tokens consumed by the given embedding model and provider. "
                                           "Not all providers track token use.")
                         :labels [:model :provider]})
+   (prometheus/counter :metabase-search/semantic-token-tracking-failures
+                       {:description (str "Number of embedding calls whose token-tracking row failed to save, "
+                                          "so semantic_search_token_tracking undercounts their tokens.")
+                        :labels [:model]})
    (prometheus/counter :metabase-search/semantic-permission-filter-ms
                        {:description "Total number of ms spent filtering readable docs"})
    (prometheus/counter :metabase-search/semantic-collection-filter-ms
@@ -731,12 +736,24 @@
    ;; SQL parsing metrics
    (prometheus/counter :metabase-sql-parsing/context-timeouts
                        {:description "Number of Python/GraalVM SQL parsing execution timeouts."})
+   (prometheus/counter :metabase-sql-parsing/sqlglot-java-timeouts
+                       {:description "Number of SQL parsing calls to the Java port of sqlglot that timed out."})
    (prometheus/counter :metabase-sql-parsing/context-acquisitions
                        {:description "Number of Python contexts acquired from the pool."})
    (prometheus/counter :metabase-sql-parsing/context-creations
                        {:description "Number of new Python contexts created."})
    (prometheus/counter :metabase-sql-parsing/context-disposals-expired
-                       {:description "Number of Python contexts disposed due to TTL expiry."})
+                       {:description "Number of Python contexts disposed, after idling or a timeout."})
+   (prometheus/counter :metabase-sql-parsing/shadow-comparisons
+                       {:description "Comparisons of the primary and shadow SQL parsers, by outcome."
+                        :labels [:method :dialect :outcome]})
+   (prometheus/histogram :metabase-sql-parsing/shadow-duration-ms
+                         {:description "Duration in milliseconds of each parser's call in a shadow comparison."
+                          :labels [:parser :method]
+                          :buckets [1 5 10 25 50 100 250 500 1000 2500 5000 10000 30000]})
+   (prometheus/gauge :metabase-sql-parsing/shadow-in-flight
+                     {:description "Shadow SQL parser comparisons running or waiting to run, by shadow parser."
+                      :labels [:parser]})
    ;; SQL tools operation metrics
    (prometheus/counter :metabase-sql-tools/operations-total
                        {:description "Total number of sql-tools operations started."
@@ -751,6 +768,16 @@
                          {:description "Duration in milliseconds of sql-tools operations."
                           :labels [:parser :operation]
                           :buckets [1 5 10 25 50 100 250 500 1000 2500 5000 10000 30000]})
+   ;; Pivot query processor metrics
+   (prometheus/counter :metabase-query-processor-pivot/queries-finished
+                       {:description "Pivot queries that reached a terminal state, by path and outcome."
+                        :labels [:path :outcome]})
+   (prometheus/histogram :metabase-query-processor-pivot/query-duration-ms
+                         {:description "Duration in milliseconds of pivot queries, by path and outcome."
+                          :labels [:path :outcome]
+                          :buckets [500 2500 10000 60000 300000 600000]})
+   (prometheus/gauge :metabase-query-processor-pivot/setting-enabled
+                     {:description "Whether use-native-pivot-tables is enabled on this instance (0 or 1)."})
    ;; slackbot metrics
    (prometheus/counter :metabase-slackbot/responses-generated
                        {:description "Number of responses generated by the Slack bot."
@@ -831,6 +858,12 @@
    (prometheus/counter :metabase-metabot/turn-started
                        {:description "A metabot turn was started (user row + assistant placeholder inserted)"
                         :labels [:profile-id]})
+   (prometheus/counter :metabase-metabot/custom-expression-generate-requests
+                       {:description "Custom expression generation requests"
+                        :labels [:mode]})
+   (prometheus/counter :metabase-metabot/custom-expression-generate-errors
+                       {:description "Custom expression generation requests that returned an error"
+                        :labels [:mode :reason]})
    (prometheus/counter :metabase-metabot/used-tables-extraction-total
                        {:description "Number of used-tables extractions attempted."})
    (prometheus/counter :metabase-metabot/used-tables-extraction-errors
@@ -846,6 +879,27 @@
                          {:description "Duration in milliseconds of used-tables extraction."
                           ;; 1ms -> 30s
                           :buckets [1 5 10 25 50 100 250 500 1000 2500 5000 10000 30000]})
+   ;; Tool executor: one fixed pool of 20 virtual threads, shared by every metabot conversation on the instance.
+   ;; The gauges are refreshed at scrape time by the `pull-collector` in `metabase.metabot.self.core`. They sample
+   ;; the pool, so they miss a burst between two scrapes. The wait histogram records every call.
+   (prometheus/gauge :metabase-metabot/tool-executor-pool-size
+                     {:description "Size of the metabot tool executor pool: the most tool calls that run at once."})
+   (prometheus/gauge :metabase-metabot/tool-executor-active
+                     {:description "Metabot tool calls running now."})
+   (prometheus/gauge :metabase-metabot/tool-executor-queued
+                     {:description "Metabot tool calls waiting for a free tool executor thread."})
+   (prometheus/histogram :metabase-metabot/tool-executor-wait-ms
+                         {:description (str "Time in milliseconds a metabot tool call waits for a free tool executor "
+                                            "thread, from reaching the pool to start. Excludes the wait on earlier "
+                                            "calls.")
+                          ;; 10ms -> 1 minute. Every edge is one time series per instance, so the list is short.
+                          :buckets [10 100 1000 10000 60000]})
+   (prometheus/counter :metabase-metabot/sql-reference-checks
+                       {:description (str "Reference checks of Metabot SQL, by outcome: `ran`, `skipped` (no table check "
+                                          "ran: the caller turned it off, the dialect has none, a table tag, or SQL "
+                                          "that does not compile; the card and snippet check can still have run), "
+                                          "or `failed` (the check threw).")
+                        :labels [:status]})
    ;; messaging metrics
    (prometheus/gauge :metabase-mq/queue-depth
                      {:description "Batch count per queue by status, across all queue backends."
@@ -885,6 +939,20 @@
    (prometheus/counter :metabase-sync/failures
                        {:description "Number of sync operation failures."
                         :labels [:driver]})
+   (prometheus/counter :metabase-sync/step-query-rows
+                       {:description "Number of rows that the warehouse queries of sync steps returned."
+                        :labels [:driver :step]})
+   ;; its `_count` is the number of queries, so there is no counter of its own for them
+   (prometheus/histogram :metabase-sync/step-query-duration-ms
+                         {:description "Duration in milliseconds of each warehouse query of a sync step, to the end of its rows."
+                          :labels [:driver :step]
+                          :buckets [1000 30000 300000]})
+   (prometheus/counter :metabase-sync/catalog-reads
+                       {:description "Number of catalog reads (tables, fields, indexes, nested fields) that sync made."
+                        :labels [:driver :read]})
+   (prometheus/counter :metabase-sync/catalog-read-ms
+                       {:description "Total duration in milliseconds of the catalog reads that sync made."
+                        :labels [:driver :read]})
    (prometheus/counter :metabase-api/unhandled-errors
                        {:description "Number of unhandled API errors (500s without explicit status code)."})
    (prometheus/counter :metabase-frontend/errors
@@ -923,6 +991,11 @@
    (prometheus/gauge :metabase-security-center/vulnerable-advisories
                      {:description "Number of advisories where this Metabase instance is potentially affected."
                       :labels [:severity :acknowledged]})
+   (prometheus/gauge :metabase-security-center/health-checks
+                     {:description "1 when the Security Center health check last had this status, else 0."
+                      :labels [:check_id :severity :status]})
+   (prometheus/gauge :metabase-security-center/health-checks-last-run-timestamp-seconds
+                     {:description "Unix timestamp (seconds since epoch) of the last background run of the Security Center health checks."})
    ;; metaplow analytics metrics
    (prometheus/counter :metabase-metaplow/errors
                        {:description "Metaplow event pipeline errors by stage."
@@ -998,6 +1071,39 @@
              #(some-> (:registry system) (prometheus/observe :metabase_application/jvm_allocation_rate %))))
     registry))
 
+(defn- without-created-sample
+  "`family` without its `<name>_created` sample. The Prometheus client adds one to each counter, histogram and summary
+  series, holding the time the series started; we don't use it, and it would add one stored series for each of them."
+  ^Collector$MetricFamilySamples [^Collector$MetricFamilySamples family]
+  (let [created (str (.name family) "_created")]
+    (Collector$MetricFamilySamples. (.name family)
+                                    (.unit family)
+                                    (.type family)
+                                    (.help family)
+                                    ^List (into [] (remove #(= created (.name ^Collector$MetricFamilySamples$Sample %)))
+                                                (.samples family)))))
+
+(defn- metrics-text
+  "The metrics of `registry` in the Prometheus text format (version 0.0.4), without `_created` samples."
+  ^String [registry]
+  (let [families (->> (.metricFamilySamples ^CollectorRegistry (registry/raw registry))
+                      enumeration-seq
+                      (mapv without-created-sample))]
+    (with-open [out (StringWriter.)]
+      (TextFormat/write004 out (Collections/enumeration families))
+      (str out))))
+
+(defn- wrap-metrics-endpoint
+  "Serve the metrics of `registry` at `/metrics`, and pass other requests to `handler`."
+  [handler registry]
+  (fn [{:keys [uri request-method] :as request}]
+    (cond
+      (not= uri "/metrics")       (handler request)
+      (not= request-method :get) {:status 405}
+      :else                      {:status  200
+                                  :headers {"Content-Type" TextFormat/CONTENT_TYPE_004}
+                                  :body    (metrics-text registry)})))
+
 (defn- start-web-server!
   "Start the prometheus web-server. If [[prometheus-server-port]] is not set it will throw."
   [port registry]
@@ -1006,7 +1112,8 @@
     (throw (ex-info (trs "Attempting to set up prometheus metrics web-server with no web-server port provided")
                     {})))
   (ring-jetty/run-jetty (-> (constantly {:status 200})
-                            (collector.ring/wrap-metrics registry {:path "/metrics"}))
+                            (collector.ring/wrap-instrumentation registry)
+                            (wrap-metrics-endpoint registry))
                         {:join?       false
                          :port        port
                          :max-threads 8}))

@@ -24,7 +24,7 @@
 #   TEST_JVMS_PER_RUNNER   concurrent JVMs per runner (default 1)
 #   TEST_HEAP_PER_JVM      -Xmx per JVM, applied only when running more than one
 #
-# Exits non-zero if any JVM fails.
+# Exits nonzero if any JVM fails or never reports its exit status.
 
 set -uo pipefail
 
@@ -77,8 +77,8 @@ STATUS_DIR="$JVM_DIRS_ROOT/status"
 
 # Merge every JVM's results into the workspace the rest of the job reads from.
 #
-# Each partition's junit XML goes into its own subdirectory: `mb_hawk_var_less_errors.xml`
-# has a fixed name, so a flat copy would silently overwrite it. Nesting is safe because
+# Each partition's junit output goes into its own subdirectory: `mb_hawk_errors_outside_tests.xml`
+# and `mb_hawk_summary.json` have fixed names, so a flat copy would silently overwrite them. Nesting is safe because
 # both consumers (dorny/test-reporter and ci-conductor's backend adapter) walk
 # `target/junit` recursively and match on filename suffix.
 #
@@ -155,10 +155,9 @@ for idx in "${INDEXES[@]}"; do
   prepare_jvm_dir "$JVM_DIRS_ROOT/partition-$idx"
 done
 
-# run_partition below can have a race where two `clojure` launchers both check if a file exists
-# and try to copy it at the same time, and one fails and exits before the tests start. We avoid
-# that by running this to ensure that the file exists.
-clojure -Sdescribe >/dev/null || die "clojure -Sdescribe failed"
+# Prepare dependencies before concurrent JVMs can race to clone or check out the same Git library.
+# This also initializes the Clojure launcher before the partitions start.
+clojure -P -X:"$CLOJURE_ALIASES" >/dev/null || die "preparing Clojure dependencies failed"
 
 for idx in "${INDEXES[@]}"; do
   run_partition "$idx" "$JVM_DIRS_ROOT/partition-$idx" &
@@ -167,8 +166,8 @@ wait
 
 overall=0
 for idx in "${INDEXES[@]}"; do
-  rc="$(cat "$STATUS_DIR/p$idx" 2>/dev/null || echo 1)"
-  echo "partition $idx exited $rc"
-  [ "$rc" -eq 0 ] || overall=1
+  rc="$(cat "$STATUS_DIR/p$idx" 2>/dev/null)"
+  echo "partition $idx exit status: ${rc:-missing}"
+  [ "$rc" = 0 ] || overall=1
 done
 exit "$overall"

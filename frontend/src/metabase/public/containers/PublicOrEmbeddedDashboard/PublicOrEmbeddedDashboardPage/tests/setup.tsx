@@ -3,16 +3,24 @@ import _ from "underscore";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { setupDatabasesEndpoints } from "__support__/server-mocks";
-import { setupEmbedDashboardEndpoints } from "__support__/server-mocks/embed";
+import {
+  setupEmbedDashboardEndpoints,
+  setupPublicDashboardEndpoint,
+} from "__support__/server-mocks/embed";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderWithProviders, screen } from "__support__/ui";
+import { registerDashboardVisualizations } from "metabase/dashboard/visualizations/register";
+import PublicApp from "metabase/public/containers/PublicApp";
 import { Route } from "metabase/router";
 import { registerStaticVisualizations } from "metabase/static-viz/register";
 import { defer } from "metabase/utils/promise";
 import type {
+  Dashboard,
   DashboardCard,
   DashboardTab,
+  EnterpriseSettings,
+  QuestionDashboardCard,
   TokenFeatures,
 } from "metabase-types/api";
 import {
@@ -21,18 +29,23 @@ import {
   createMockDashboardCard,
   createMockDashboardTab,
   createMockDatabase,
+  createMockDataset,
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
 
 import { PublicOrEmbeddedDashboardPage } from "../PublicOrEmbeddedDashboardPage";
 
+export const MOCK_UUID = "00000000-0000-4000-8000-000000000000";
+
 const MOCK_TOKEN =
   "eyJhbGciOiJIUzI1NiJ9.eyJyZXNvdXJjZSI6eyJkYXNoYm9hcmQiOjExfSwicGFyYW1zIjp7fSwiaWF0IjoxNzEyNjg0NTA1LCJfZW1iZWRkaW5nX3BhcmFtcyI6e319.WbZTB-cQYh4gjh61ZzoLOcFbJ6j6RlOY3GS4fwzv3W4";
 
 registerStaticVisualizations();
+registerDashboardVisualizations();
 
 export type SetupOpts = {
-  hash?: Record<string, string>;
+  /** A record is encoded with `URLSearchParams`; a string is used as the raw hash, as a browser keeps it. */
+  hash?: Record<string, string> | string;
   queryString?: string;
   numberOfTabs?: number;
   tokenFeatures?: TokenFeatures;
@@ -40,6 +53,22 @@ export type SetupOpts = {
   enterprisePlugins?: Parameters<typeof setupEnterpriseOnlyPlugin>[0][];
   /** Holds the dashboard request until `releaseDashboardRequest` is called. */
   holdDashboardRequest?: boolean;
+  /** Dashcards added to the first tab, next to its question card. */
+  extraDashcards?: DashboardCard[];
+  /** Renders the static embed (`/embed/dashboard/:token`) or the public link (`/public/dashboard/:uuid`). */
+  accessType?: "embed" | "public";
+  /** Shows the "Powered by Metabase" footer. The mock settings hide it by default. */
+  hasEmbedBranding?: boolean;
+  /** Also serves the static embed endpoints under `/api/preview_embed`, as the embed preview requests them. */
+  embedPreview?: boolean;
+  /** Overrides of the dashboard the endpoint returns, such as its parameters. */
+  dashboard?: Partial<Omit<Dashboard, "dashcards" | "tabs">>;
+  /** Overrides of the question dashcard generated for each tab. */
+  getTabDashcard?: (tabId: number) => Partial<QuestionDashboardCard>;
+  /** Extra settings, on top of the token features. */
+  settings?: Partial<EnterpriseSettings>;
+  /** Renders the page inside `PublicApp`, as the public routes do. */
+  withPublicApp?: boolean;
 };
 
 export async function setup(
@@ -51,10 +80,22 @@ export async function setup(
     dashboardTitle,
     enterprisePlugins,
     holdDashboardRequest = false,
+    extraDashcards = [],
+    accessType = "embed",
+    hasEmbedBranding,
+    embedPreview = false,
+    dashboard: dashboardOverrides = {},
+    getTabDashcard,
+    settings: extraSettings,
+    withPublicApp = false,
   }: SetupOpts = { dashboardTitle: "" },
 ) {
-  mockSettings({
+  const settings = mockSettings({
     "token-features": tokenFeatures,
+    ...extraSettings,
+    ...(hasEmbedBranding !== undefined && {
+      "hide-embed-branding?": !hasEmbedBranding,
+    }),
   });
   setupDatabasesEndpoints([createMockDatabase()]);
 
@@ -80,14 +121,23 @@ export async function setup(
           can_write: false,
         }),
         dashboard_tab_id: tabId,
+        ...getTabDashcard?.(tabId),
       }),
     );
   });
+
+  dashcards.push(
+    ...extraDashcards.map((dashcard) => ({
+      ...dashcard,
+      dashboard_tab_id: tabs[0]?.id,
+    })),
+  );
 
   const dashboard = createMockDashboard({
     id: 1,
     name: dashboardTitle,
     parameters: [],
+    ...dashboardOverrides,
     dashcards,
     tabs,
   });
@@ -101,22 +151,50 @@ export async function setup(
     );
   }
   setupEmbedDashboardEndpoints(MOCK_TOKEN, dashboard, dashcards);
+  if (embedPreview) {
+    setupEmbedDashboardEndpoints(MOCK_TOKEN, dashboard, dashcards, {
+      basePath: "/api/preview_embed",
+    });
+  }
+  setupPublicDashboardEndpoint(MOCK_UUID, dashboard);
+  dashcards.forEach(({ id, card_id }) => {
+    fetchMock.get(
+      `path:/api/public/dashboard/${MOCK_UUID}/dashcard/${id}/card/${card_id}`,
+      createMockDataset(),
+    );
+  });
 
-  const pathname = `/embed/dashboard/${MOCK_TOKEN}`;
-  const hashString = _.isEmpty(hash) ? "" : `#${new URLSearchParams(hash)}`;
+  const pathname =
+    accessType === "public"
+      ? `/public/dashboard/${MOCK_UUID}`
+      : `/embed/dashboard/${MOCK_TOKEN}`;
+  const encodedHash =
+    typeof hash === "string" ? hash : new URLSearchParams(hash).toString();
+  const hashString = encodedHash === "" ? "" : `#${encodedHash}`;
   const href = `${pathname}${queryString}${hashString}`;
 
   // Setting initial window.location state,
   // so it can be used by getInitialSelectedTabId
   window.history.replaceState({}, "", href);
 
+  const routes = (
+    <>
+      <Route
+        path="embed/dashboard/:token"
+        element={<PublicOrEmbeddedDashboardPage />}
+      />
+      <Route
+        path="public/dashboard/:uuid"
+        element={<PublicOrEmbeddedDashboardPage />}
+      />
+    </>
+  );
+
   const view = renderWithProviders(
-    <Route
-      path="embed/dashboard/:token"
-      element={<PublicOrEmbeddedDashboardPage />}
-    />,
+    withPublicApp ? <Route element={<PublicApp />}>{routes}</Route> : routes,
     {
-      storeInitialState: createMockState(),
+      // Public links and static embeds have no signed-in user.
+      storeInitialState: createMockState({ settings, currentUser: null }),
       withRouter: true,
       initialRoute: href,
     },

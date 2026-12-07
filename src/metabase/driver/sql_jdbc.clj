@@ -2,7 +2,6 @@
   "Shared code for drivers for SQL databases using their respective JDBC drivers under the hood."
   (:refer-clojure :exclude [mapv not-empty select-keys])
   (:require
-   [clojure.core.memoize :as memoize]
    [clojure.java.jdbc :as jdbc]
    [honey.sql :as sql]
    [medley.core :as m]
@@ -102,8 +101,13 @@
   [driver _feature _db]
   (boolean (seq (sql-jdbc.execute/set-timezone-sql driver))))
 
-(defmethod driver/database-supports? [:sql-jdbc :jdbc/statements] [_driver _feature _db] true)
-(defmethod driver/database-supports? [:sql-jdbc :jdbc/set-query-timeout] [_driver _feature _db] true)
+(doseq [feature [:jdbc/statements
+                 :jdbc/set-query-timeout
+                 :jdbc/set-max-rows
+                 :mbql-5-native-query-execution]]
+  (defmethod driver/database-supports? [:sql-jdbc feature]
+    [_driver _feature _db]
+    true))
 
 (defmethod driver/db-default-timezone :sql-jdbc
   [driver database]
@@ -120,8 +124,7 @@
 
 (defmethod driver/notify-database-updated :sql-jdbc
   [_ database]
-  (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id database))
-  (memoize/memo-clear! driver-api/secret-value-as-file!))
+  (sql-jdbc.conn/invalidate-pool-for-db! (u/the-id database)))
 
 (defmethod driver/dbms-version :sql-jdbc
   [driver database]
@@ -328,7 +331,7 @@
 #_{:clj-kondo/ignore [:deprecated-var]}
 (defmethod driver/alter-columns! :sql-jdbc
   [driver db-id table-name column-definitions]
-  (driver-api/execute-write-sql! db-id (sql-jdbc.sync/alter-columns-sql driver table-name column-definitions)))
+  (driver-api/execute-write-sql! db-id (sql-jdbc.sync/alter-table-columns-sql driver table-name column-definitions)))
 
 ;; back-compat: honors driver overrides of the old alter-columns! method until drivers migrate
 #_{:clj-kondo/ignore [:deprecated-var]}
@@ -372,10 +375,8 @@
   :hierarchy #'driver/hierarchy)
 
 (defmethod set-role-statement :default
-  [driver _connection role]
-  ;; fall back to implementations of the deprecated `:sql` driver method
-  #_{:clj-kondo/ignore [:deprecated-var]}
-  (driver.sql/set-role-statement driver role))
+  [_driver _connection _role]
+  nil)
 
 (defmethod driver/set-role! :sql-jdbc
   [driver ^Connection conn role]
@@ -455,3 +456,9 @@
      (->> (.getMetaData conn)
           sql-jdbc.describe-database/all-schemas
           (m/find-first #(= % schema))))))
+
+(defmethod driver/workspace-isolation-details :sql-jdbc
+  [_driver _database workspace]
+  {:schema           (driver.u/workspace-isolation-namespace-name workspace)
+   :database_details {:user     (driver.u/workspace-isolation-user-name workspace)
+                      :password (driver.u/random-workspace-password)}})

@@ -59,7 +59,7 @@
   ["KerberosUseCanonicalHostname" "externalAuthenticationRedirectHandlers" "hostnameInCertificate"
    "followRedirects" "validateNextUriSource"])
 
-(defmethod driver/allowed-connection-parameters :presto-jdbc
+(defmethod driver/connection-parameters :presto-jdbc
   [_driver]
   ["accessToken" "applicationNamePrefix" "clientTags" "customHeaders" "disableCompression" "extraCredentials"
    "followRedirects" "password" "protocols" "sessionProperties" "SSL" "SSLKeyStorePassword" "SSLKeyStoreType"
@@ -77,6 +77,7 @@
                               :now                              true
                               :regex/lookaheads-and-lookbehinds false
                               :set-timezone                     true
+                              :stage-ctes                       true
                               :standard-deviation-aggregations  true}]
   (defmethod driver/database-supports? [:presto-jdbc feature] [_driver _feature _db] supported?))
 
@@ -118,10 +119,6 @@
     (cond-> [:date_add (h2x/literal unit) amount expr]
       (h2x/database-type expr)
       (h2x/with-database-type-info (h2x/database-type expr)))))
-
-(defmethod sql.qp/use-ctes-for-stages? :presto-jdbc
-  [_driver]
-  true)
 
 (defmethod sql.qp/add-interval-honeysql-form :presto-jdbc
   [_driver expr amount unit]

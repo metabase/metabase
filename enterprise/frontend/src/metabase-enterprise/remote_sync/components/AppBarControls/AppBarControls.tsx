@@ -1,0 +1,123 @@
+import { useState } from "react";
+import { t } from "ttag";
+
+import { getErrorMessage } from "metabase/api/utils";
+import { useToast } from "metabase/common/hooks";
+import { useSelector } from "metabase/redux";
+import {
+  useImportChangesMutation,
+  useLazyGetRemoteSyncIsDirtyQuery,
+} from "metabase-enterprise/api";
+
+import { trackPullChanges } from "../../analytics";
+import {
+  getCanPush,
+  getCurrentBranch,
+  getIsSyncUiVisible,
+} from "../../selectors";
+import { SyncTaskModal } from "../SyncTaskModal";
+
+import { PullModal } from "./PullModal";
+import { PushModal } from "./PushModal";
+import { SyncMenu } from "./SyncMenu";
+import type { SyncTask } from "./types";
+
+type ControlsModal =
+  | { type: "push" }
+  | { type: "pull" }
+  | { type: "task"; task: SyncTask };
+
+export function AppBarControls() {
+  const isVisible = useSelector(getIsSyncUiVisible);
+  const branch = useSelector(getCurrentBranch);
+
+  if (!isVisible || !branch) {
+    return null;
+  }
+
+  return <Controls branch={branch} />;
+}
+
+type ControlsProps = {
+  branch: string;
+};
+
+function Controls({ branch }: ControlsProps) {
+  const canPush = useSelector(getCanPush);
+  const [modal, setModal] = useState<ControlsModal | null>(null);
+  const [checkIsDirty] = useLazyGetRemoteSyncIsDirtyQuery();
+  const [importChanges, { isLoading: isPulling }] = useImportChangesMutation();
+  const [sendToast] = useToast();
+
+  const handleTaskStarted = (task: SyncTask) =>
+    setModal({ type: "task", task });
+  const handleClose = () => setModal(null);
+
+  const pull = async (keepChanges?: boolean) => {
+    try {
+      const { task_id } = await importChanges({
+        ...(keepChanges != null && {
+          merge: keepChanges,
+          force: !keepChanges,
+        }),
+      }).unwrap();
+      trackPullChanges({
+        triggeredFrom: "app-bar",
+        force: keepChanges === false,
+      });
+      if (task_id != null) {
+        handleTaskStarted({ id: task_id, title: t`Pulling changes` });
+      } else {
+        handleClose();
+      }
+    } catch (error) {
+      sendToast({
+        message: getErrorMessage(error, t`Couldn't pull changes`),
+        variant: "negative",
+      });
+    }
+  };
+
+  const handlePull = async () => {
+    const { data, error } = await checkIsDirty();
+    if (data?.is_dirty) {
+      setModal({ type: "pull" });
+    } else if (error) {
+      sendToast({
+        message: getErrorMessage(error, t`Couldn't pull changes`),
+        variant: "negative",
+      });
+    } else {
+      await pull();
+    }
+  };
+
+  return (
+    <>
+      <SyncMenu
+        branch={branch}
+        canPush={canPush}
+        onPull={handlePull}
+        onPush={() => setModal({ type: "push" })}
+      />
+      <PushModal
+        opened={modal?.type === "push"}
+        onTaskStarted={handleTaskStarted}
+        onClose={handleClose}
+      />
+      <PullModal
+        opened={modal?.type === "pull"}
+        isPulling={isPulling}
+        onPull={pull}
+        onClose={handleClose}
+      />
+      {modal?.type === "task" && (
+        <SyncTaskModal
+          title={modal.task.title}
+          taskId={modal.task.id}
+          onClose={handleClose}
+        />
+      )}
+    </>
+  );
+}

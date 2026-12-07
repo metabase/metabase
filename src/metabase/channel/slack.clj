@@ -182,14 +182,10 @@
   "Calls Slack API `users.list` endpoint and returns the list of available users with their @ prefix. Note the call
   to [[paged-list-request]] will only fetch the first [[max-list-results]] items."
   [& {:as query-parameters}]
-  (->> (paged-list-request "users.list"
-                           ;; response -> user names
-                           #(->> % :members (map user-transform))
-                           query-parameters)
-       ;; remove deleted users and bots. At the time of this writing there's no way to do this in the Slack API
-       ;; itself so we need to do it after the fact.
+  (->> (paged-list-request "users.list" :members query-parameters)
        (remove :deleted)
-       (remove :is_bot)))
+       (remove :is_bot)
+       (map user-transform)))
 
 (defonce ^:private refresh-lock (Object.))
 
@@ -210,9 +206,12 @@
   []
   (when (channel.settings/slack-configured?)
     (log/info "Refreshing slack channels and usernames.")
-    (let [users (future (vec (users-list)))
-          private-channels? #(contains? (oauth-scopes) "groups:read")
-          conversations (future (vec (conversations-list :private-channels (private-channels?))))]
+    (let [scopes        (oauth-scopes)
+          users         (future (if (contains? scopes "users:read")
+                                  (vec (users-list))
+                                  (do (log/info "Skipping Slack users: the token lacks the users:read scope.")
+                                      [])))
+          conversations (future (vec (conversations-list :private-channels (contains? scopes "groups:read"))))]
       (channel.settings/slack-cached-channels-and-usernames! {:channels (concat @conversations @users)})
       (channel.settings/slack-channels-and-usernames-last-updated! (t/zoned-date-time)))))
 
@@ -244,22 +243,6 @@
   [:and
    (ms/InstanceOfClass (Class/forName "[B"))
    [:fn not-empty]])
-
-(defn- poll
-  "Returns `(thunk)` if the result satisfies the `done?` predicate within the timeout and nil otherwise."
-  [{:keys [thunk done? timeout-ms ^long interval-ms]}]
-  (let [start-time (System/currentTimeMillis)]
-    (loop []
-      (let [response (thunk)]
-        (if (done? response)
-          response
-          (let [current-time (System/currentTimeMillis)
-                elapsed-time (- current-time start-time)]
-            (if (>= elapsed-time timeout-ms)
-              nil ; timeout reached
-              (do
-                (Thread/sleep interval-ms)
-                (recur)))))))))
 
 (defn complete!
   "Completes the file upload by calling the `files.completeUploadExternal` endpoint, and polls the same endpoint until
@@ -368,7 +351,7 @@
 
 (mr/def ::slack-block
   "A Slack Block Kit block or legacy `attachments` entry, whose keys are Slack's (see https://api.slack.com/block-kit)."
-  [:map {:closed false, ::mr/deliberately-open true, :description "Slack Block Kit block"}])
+  [:map {:closed false, :description "Slack Block Kit block"}])
 
 (mu/defn post-chat-message!
   "Calls Slack API `chat.postMessage` endpoint and posts a message to a channel.

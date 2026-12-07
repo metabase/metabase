@@ -522,10 +522,9 @@
   (testing (str "a fast query is not cached when a stored `:ttl` config sets `min_duration_ms` above its runtime "
                 "(regression for #78340)")
     (mt/with-model-cleanup [:model/CacheConfig]
-      (cache-config/store! (mt/user->id :crowberto)
-                           {:model    "root"
-                            :model_id 0
-                            :strategy {:type :ttl :multiplier 60 :min_duration_ms 20000}})
+      (cache-config/save-cache-config! {:model    "root"
+                                        :model_id 0
+                                        :strategy {:type :ttl :multiplier 60 :min_duration_ms 20000}})
       (with-mock-cache! [save-chan]
         (let [strategy (-> (cache-config/root-strategy)
                            cache-config/row->config
@@ -965,7 +964,7 @@
                                      (repeat 10000 [1]))))))
     (testing "Make sure we don't block somewhere if we decide not to save results"
       (is (= 10000 (count (transduce identity
-                                     (#'cache/save-results-xform (System/currentTimeMillis) {} (byte 0) (ttl-strategy) conj)
+                                     (#'cache/save-results-xform (u/start-timer) {} (byte 0) (ttl-strategy) conj)
                                      (repeat 10000 [1]))))))
     (testing "Make sure we properly handle situations where we abort serialization (e.g. due to result being too big)"
       (let [max-bytes (* (metabase.cache.core/query-caching-max-kb) 1024)]

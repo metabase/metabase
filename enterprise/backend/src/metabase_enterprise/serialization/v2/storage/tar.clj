@@ -2,10 +2,9 @@
   "Streaming tar.gz storage backend — writes entries directly to a TarArchiveOutputStream."
   (:require
    [clojure.string :as str]
-   [metabase-enterprise.serialization.dump :refer [yaml-content]]
    [metabase-enterprise.serialization.v2.protocols :as protocols]
-   [metabase-enterprise.serialization.v2.storage.util :as storage.util]
-   [metabase.models.serialization :as serdes]
+   [metabase.serialization.core :as serialization]
+   [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
    [java.io OutputStream]
@@ -27,28 +26,26 @@
   "Create a streaming tar.gz storage backend writing to `output`."
   [^OutputStream output ^String dirname]
   (let [gzip (GzipCompressorOutputStream. output (doto (GzipParameters.)
-                                                   (.setModificationTime (System/currentTimeMillis))))
-        tar  (TarArchiveOutputStream. gzip 512 "UTF-8")
-        ctx  (serdes/storage-base-context)]
+                                                   (.setModificationTime (u/now-epoch-ms))))
+        tar  (TarArchiveOutputStream. gzip 512 "UTF-8")]
     (.setLongFileMode tar TarArchiveOutputStream/LONGFILE_POSIX)
     (.setBigNumberMode tar TarArchiveOutputStream/BIGNUMBER_POSIX)
     (reify protocols/ExportWriter
-      (store-entity! [_ entity]
-        (let [resolved   (storage.util/resolve-storage-path ctx entity)
-              path       (str dirname "/" (storage.util/yaml-file-path resolved))
-              content    (.getBytes ^String (storage.util/entity-yaml entity) "UTF-8")]
-          (log/trace "Storing" {:path (serdes/log-path-str (:serdes/meta entity))})
+      (store-entities! [_ batch]
+        (doseq [[resolved entity] batch
+                :let [path    (str dirname "/" (serialization/yaml-file-path resolved))
+                      content (.getBytes ^String (serialization/entity-yaml entity) "UTF-8")]]
+          (log/trace "Storing" {:path (serialization/log-str entity)})
           (put-entry! tar path content)
-          (doseq [[segments ^String resource] (storage.util/resource-files resolved entity)]
-            (put-entry! tar (str dirname "/" (str/join "/" segments)) (.getBytes resource "UTF-8")))
-          (:serdes/meta entity)))
+          (doseq [[segments ^String resource] (serialization/resource-files resolved entity)]
+            (put-entry! tar (str dirname "/" (str/join "/" segments)) (.getBytes resource "UTF-8")))))
 
       (store-settings! [_ settings]
         (when (seq settings)
           (let [as-map  (into (sorted-map)
                               (for [{:keys [key value]} settings]
-                                [key value]))
-                content (.getBytes ^String (yaml-content as-map) "UTF-8")]
+                                [(keyword key) value]))
+                content (.getBytes ^String (serialization/yaml-content as-map) "UTF-8")]
             (put-entry! tar (str dirname "/settings.yaml") content))))
 
       (store-log! [_ content]

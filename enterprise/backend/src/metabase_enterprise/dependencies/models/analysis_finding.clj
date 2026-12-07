@@ -2,6 +2,7 @@
   (:require
    [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.models.analysis-finding-error :as deps.analysis-finding-error]
+   [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.lib.schema.validate :as lib.schema.validate]
    [metabase.models.interface :as mi]
    [metabase.util :as u]
@@ -13,6 +14,7 @@
 (methodical/defmethod t2/table-name :model/AnalysisFinding [_model] :analysis_finding)
 
 (derive :model/AnalysisFinding :metabase/model)
+(derive :model/AnalysisFinding :hook/worktree-id)
 
 (t2/deftransforms :model/AnalysisFinding
   {:entity_type mi/transform-keyword})
@@ -42,8 +44,12 @@
   - 5: Added source entity tracking in analysis_finding_error table
   - 6: Removed validate prefix from error_type in analysis_finding_error
   - 7: Only mark inactive (not missing) field refs in :fields as soft (GHY-3157)
-  - 8: Flag MBQL queries whose source-table is missing/inactive (e.g. dropped during sync)"
-  8)
+  - 8: Flag MBQL queries whose source-table is missing/inactive (e.g. dropped during sync)
+  - 9: Native SQL: a join in parentheses yields its tables' columns, `FROM (a)` reads `a`, and the name after a lock's
+       `OF` is not a table
+  - 10: Native SQL: the table an INSERT, UPDATE, DELETE or MERGE writes is not taken for a CTE of its name, except in
+        T-SQL and MySQL, and CTE names are matched as the dialect matches them"
+  10)
 
 (mu/defn- error->finding-error-row :- ::deps.analysis-finding-error/error-input
   "Convert an error from lib/find-bad-refs-with-source to a row for analysis_finding_error table.
@@ -62,6 +68,21 @@
   "The errors an analysis found, as `lib/find-bad-refs-with-source` returns them."
   [:maybe [:set ::lib.schema.validate/error-with-source]])
 
+;;; ---------------------------------------------------- Writes ------------------------------------------------------
+
+(mu/defn upsert-analyses!
+  "Given the `result` and `finding-details` that `id->analysis` maps the ids of entities of `entity-type` to, upsert
+  the AnalysisFindings and replace their errors, for all of them together."
+  [entity-type  :- :keyword
+   id->analysis :- [:map-of ms/PositiveInt [:map {:closed true}
+                                            [:result          :boolean]
+                                            [:finding-details FindingDetails]]]]
+  (t2/with-transaction [_conn]
+    (dependencies.db/upsert-findings! entity-type (update-vals id->analysis :result))
+    (deps.analysis-finding-error/replace-errors-for-entities!
+     entity-type
+     (update-vals id->analysis #(mapv error->finding-error-row (:finding-details %))))))
+
 (mu/defn upsert-analysis!
   "Given the details of an AnalysisFinding row, upsert the data into the actual db.
    Also writes individual errors to the analysis_finding_error table with source information."
@@ -69,9 +90,9 @@
    entity-id       :- ms/PositiveInt
    result          :- :boolean
    finding-details :- FindingDetails]
-  (t2/with-transaction [_conn]
-    (dependencies.db/upsert-finding! entity-type entity-id result)
-    (deps.analysis-finding-error/replace-errors-for-entity!
-     entity-type
-     entity-id
-     (map error->finding-error-row finding-details))))
+  (upsert-analyses! entity-type {entity-id {:result result :finding-details finding-details}}))
+
+;;; ----------------------------------------------------- Specs ------------------------------------------------------
+
+(defmethod app-db-copy/spec :model/AnalysisFinding [_model]
+  {:skip? true})

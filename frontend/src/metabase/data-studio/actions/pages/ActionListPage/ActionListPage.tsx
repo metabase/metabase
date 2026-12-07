@@ -38,7 +38,7 @@ export function ActionListPage() {
   const [collectionModal, setCollectionModal] =
     useState<CollectionRowModalState>();
   const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
   );
   const {
     databases,
@@ -141,7 +141,7 @@ function ActionsCreateMenu() {
     <>
       <Menu position="bottom-end">
         <Menu.Target>
-          <Button size="lg" leftSection={<Icon name="add" />}>{t`New`}</Button>
+          <Button leftSection={<Icon name="add" />}>{t`New`}</Button>
         </Menu.Target>
         <Menu.Dropdown>
           <Menu.Label>{t`Create your action with…`}</Menu.Label>

@@ -50,7 +50,7 @@
         [;; Names OAuth token and discovery URLs inside a JSON value, where they cannot be checked as hosts
          "OAuthJsonConfig"]))
 
-(defmethod driver/allowed-connection-parameters :vertica
+(defmethod driver/connection-parameters :vertica
   [_driver]
   ["AddTZToTimestampParameters" "AutoCommit" "BatchInsertDirect" "BatchInsertString" "BinaryTransfer" "conn_settings"
    "ConnectionLoadBalance" "ConnectSQL" "ConnSettings" "DefaultAutoCommit" "DirectBatchInsert"
@@ -67,6 +67,14 @@
    "StrictCatalogFiltering" "StringBatchInsert" "ThreePartNaming" "TLSmode" "TransactionIsolation"
    "TrustStorePassword" "Workload"])
 
+(defmethod driver/disallowed-connection-parameters :vertica
+  [driver]
+  (into ((get-method driver/disallowed-connection-parameters :sql-jdbc) driver)
+        [;; Names OAuth token and discovery URLs inside a JSON value, where they cannot be checked as hosts
+         "OAuthJsonConfig"
+         ;; Writes the driver log to a chosen local directory
+         "LogPath"]))
+
 (doseq [[feature supported?] {:convert-timezone                 true
                               :database-routing                 false
                               :datetime-diff                    true
@@ -78,6 +86,7 @@
                               :now                              true
                               :percentile-aggregations          false
                               :regex/lookaheads-and-lookbehinds false
+                              :stage-ctes                       true
                               :test/jvm-timezone-setting        false
                               :uuid-type                        true}]
   (defmethod driver/database-supports? [:vertica feature] [_driver _feature _db] supported?))
@@ -140,10 +149,6 @@
 (defmethod sql.qp/current-datetime-honeysql-form :vertica
   [_driver]
   (h2x/with-database-type-info [:current_timestamp [:inline 6]] "timestamptz"))
-
-(defmethod sql.qp/use-ctes-for-stages? :vertica
-  [_driver]
-  true)
 
 ;; Vertica's `GROUPING()` is single-arg only. `GROUPING_ID(a, b, ...)` is its multi-arg counterpart.
 (defmethod sql.pivot/pivot-grouping-hsql :vertica

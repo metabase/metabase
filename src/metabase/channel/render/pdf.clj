@@ -34,10 +34,8 @@
   Link and iframe virtual cards render as clickable links; placeholder (empty section slots) and action cards are
   skipped and just appear blank in the PDF. A card taller than a full page is scaled down to fit."
   (:require
-   [better-cond.core :as b]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [clojure.walk :as walk]
    [medley.core :as m]
    [metabase.channel.db :as channel.db]
    [metabase.channel.render.body :as body]
@@ -57,9 +55,12 @@
    [metabase.premium-features.core :as premium-features]
    [metabase.request.core :as request]
    [metabase.system.core :as system]
+   [metabase.util.cond :as util.cond]
    [metabase.util.i18n :refer [tru trun]]
    [metabase.util.log :as log]
+   [metabase.util.match :as match]
    [metabase.util.memoize :as memo]
+   [metabase.visualization-settings.dynamic-goals :as dynamic-goals]
    [toucan2.core :as t2])
   (:import
    (java.awt Color)
@@ -462,44 +463,46 @@
 
   Returns nil for dashcard kinds we don't render (placeholder/action), or for a card with no part -- a card whose
   query failed or was hidden while empty (`card.hide_empty`), which `execute-dashboard` omits."
-  [dashcard parameters parts-by-dashcard-id]
-  (let [inline (resolve-inline-params dashcard parameters)
-        geom   (cond-> (select-keys dashcard [:row :col :size_x :size_y])
-                 (seq inline) (assoc :inline-params inline))]
-    (cond
-      (:card_id dashcard)
-      ;; Reuse the pre-executed part. Large results stay disk-backed (a StreamingTempFileStorage handle, see
-      ;; [[metabase.notification.payload.temp-storage]]) here and are realized lazily at draw time in
-      ;; [[render-card-cell!]] -- so only the card being drawn is resident in memory, exactly as the email channel
-      ;; walks its parts one at a time to keep its memory watermark low.
-      (when-let [part (get parts-by-dashcard-id (:id dashcard))]
-        (assoc geom
-               :kind :card
-               :part (cond-> part
-                       (seq inline) (assoc :inline-params inline))))
+  ([dashcard parameters parts-by-dashcard-id]
+   (dashcard->cell dashcard parameters parts-by-dashcard-id (notification.payload/link-card-entities [dashcard])))
+  ([dashcard parameters parts-by-dashcard-id link-card-entities]
+   (let [inline (resolve-inline-params dashcard parameters)
+         geom   (cond-> (select-keys dashcard [:row :col :size_x :size_y])
+                  (seq inline) (assoc :inline-params inline))]
+     (cond
+       (:card_id dashcard)
+       ;; Reuse the pre-executed part. Large results stay disk-backed (a StreamingTempFileStorage handle, see
+       ;; [[metabase.notification.payload.temp-storage]]) here and are realized lazily at draw time in
+       ;; [[render-card-cell!]] -- so only the card being drawn is resident in memory, exactly as the email channel
+       ;; walks its parts one at a time to keep its memory watermark low.
+       (when-let [part (get parts-by-dashcard-id (:id dashcard))]
+         (assoc geom
+                :kind :card
+                :part (cond-> part
+                        (seq inline) (assoc :inline-params inline))))
 
-      (notification.payload/virtual-card-of-type? dashcard "heading")
-      (assoc geom :kind :heading, :text (virtual-dashcard->text dashcard parameters))
+       (notification.payload/virtual-card-of-type? dashcard "heading")
+       (assoc geom :kind :heading, :text (virtual-dashcard->text dashcard parameters))
 
-      (notification.payload/virtual-card-of-type? dashcard "text")
-      (assoc geom :kind :text
-             :text    (virtual-dashcard->text dashcard parameters)
-             :align-h (text-card-align-h dashcard)
-             :align-v (text-card-align-v dashcard))
+       (notification.payload/virtual-card-of-type? dashcard "text")
+       (assoc geom :kind :text
+              :text    (virtual-dashcard->text dashcard parameters)
+              :align-h (text-card-align-h dashcard)
+              :align-v (text-card-align-v dashcard))
 
-      ;; link cards render as a markdown `### [name](url)` text cell (clickable like any md link);
-      ;; reuse the email conversion so they match, and so entity links are permission-checked.
-      (notification.payload/virtual-card-of-type? dashcard "link")
-      (when-let [part (notification.payload/dashcard-link-card->part dashcard)]
-        (assoc geom :kind :text, :text (:text part)))
+       ;; link cards render as a markdown `### [name](url)` text cell (clickable like any md link);
+       ;; reuse the email conversion so they match, and so entity links are permission-checked.
+       (notification.payload/virtual-card-of-type? dashcard "link")
+       (when-let [part (notification.payload/dashcard-link-card->part dashcard link-card-entities)]
+         (assoc geom :kind :text, :text (:text part)))
 
-      ;; iframe cards (embedded video/web players) can't render in a PDF -- show the target as a
-      ;; clickable link instead (autolinked bare URL).
-      (notification.payload/virtual-card-of-type? dashcard "iframe")
-      (when-let [url (iframe-url (get-in dashcard [:visualization_settings :iframe]))]
-        (assoc geom :kind :text, :text url))
+       ;; iframe cards (embedded video/web players) can't render in a PDF -- show the target as a
+       ;; clickable link instead (autolinked bare URL).
+       (notification.payload/virtual-card-of-type? dashcard "iframe")
+       (when-let [url (iframe-url (get-in dashcard [:visualization_settings :iframe]))]
+         (assoc geom :kind :text, :text url))
 
-      :else nil)))
+       :else nil))))
 
 (defn- build-cells
   "Order a tab's (or the untabbed dashboard's) dashcards and build cells, normalizing row numbers so the first
@@ -508,8 +511,9 @@
   (let [sorted  (sort dashboard-card/dashcard-comparator dashcards)
         min-row (if (seq sorted)
                   (apply min (map :row sorted))
-                  0)]
-    (into [] (comp (keep #(dashcard->cell % parameters parts-by-dashcard-id))
+                  0)
+        link-card-entities (notification.payload/link-card-entities sorted)]
+    (into [] (comp (keep #(dashcard->cell % parameters parts-by-dashcard-id link-card-entities))
                    (map  #(update % :row - min-row)))
           sorted)))
 
@@ -606,10 +610,11 @@
   Used for card types that can't fill an arbitrary box (gauge, funnel, progress, scalar, table, ...), which
   [[draw-image-in-cell!]] fits into the `cell-w` x `cell-h` point box preserving aspect. They lay out at their
   intrinsic size, so they're supersampled by the magnification that fit will apply -- see [[fixed-body-scale]]."
-  ^bytes [timezone {:keys [card dashcard result]} cell-w cell-h]
+  ^bytes [timezone {:keys [card dashcard result goal-values]} cell-w cell-h]
   (-> (render.card/render-pulse-card :inline timezone card dashcard result
                                      {:channel.render/include-title?       false
-                                      :channel.render/include-description? false})
+                                      :channel.render/include-description? false
+                                      :channel.render/goal-values          goal-values})
       ;; the px width is CSSBox's layout viewport, not the output size -- the scale fn decides that
       (render.card/png-from-render-info (-> cell-w pt->px (min 2200) (max 240) long)
                                         {:channel.render/scale (partial fixed-body-scale cell-w cell-h)})))
@@ -619,8 +624,7 @@
   (e.g. a smartscalar card shown as a `bar`), so prefer the visualizer display when present. This is the same
   logic as `render.card/visualizer-display-type`."
   [card dashcard]
-  (or (when (render.util/is-visualizer-dashcard? dashcard)
-        (some-> dashcard :visualization_settings :visualization :display keyword))
+  (or (render.util/visualizer-display-type dashcard)
       (keyword (:display card))))
 
 (defn- cards-with-data
@@ -642,18 +646,23 @@
 
   Used for rectangular charts and for square/wide pies (which then place their legend to the side).
 
+  Goals are resolved against `goal-values` here, so the JS renders plain numbers.
+
   Returns nil if the chart doesn't produce an SVG."
-  ^bytes [card dashcard data w-px h-px]
+  ^bytes [card dashcard data goal-values w-px h-px]
   (binding [js.svg/*chart-size* {:width       w-px
                                  :height      h-px
                                  :scale       common/chart-supersample
                                  :fit-within? true
                                  :grid-size   (when (and (:size_x dashcard) (:size_y dashcard))
                                                 {:width (:size_x dashcard) :height (:size_y dashcard)})}]
-    (let [viz                    (or (:visualization_settings dashcard)
-                                     (:visualization_settings card))
-          {:keys [content type]} (js.svg/*javascript-visualization* (cards-with-data card dashcard data) viz)]
+    (let [[card' dashcard' data'] (dynamic-goals/resolve-drawn-goals card dashcard data goal-values)
+          viz                    (or (:visualization_settings dashcard')
+                                     (:visualization_settings card'))
+          {:keys [content type]} (js.svg/*javascript-visualization* (cards-with-data card' dashcard' data') viz)]
       (when (= :svg type)
+        ;; without an SVG the card-body fallback warns instead
+        (render.card/log-unresolved-goals! card dashcard data goal-values)
         (js.svg/svg-string->bytes content)))))
 
 (defn- param-entries
@@ -862,27 +871,16 @@
                            (append-style header-divider-css))))
           items)))
 
-(defn- restyle-form
-  "Restyle one walked Hiccup form: the `<table>` gets [[table-css]] (fill the frame, drop its own
-  border/radius/margin); with `add-dividers?` header rows also get per-cell dividers. Everything else passes
-  through."
-  [add-dividers? form]
-  (cond
-    (and (element? form :table) (map? (second form)))
-    (append-style form table-css)
-
-    (and add-dividers? (element? form :tr) (header-row? form))
-    (add-header-dividers form)
-
-    :else form))
-
 (defn- restyle-table
   "Restyle the inner `<table>` to fill the card frame: `width:100%`, dropping its own border/radius/margin (the
   native frame and per-cell dividers remain). In the fixed-width clip box this fills the cell when the content
   is narrower (columns stretch, like the dashboard) and overflows-then-clips when it's wider. `add-dividers?`
   adds header dividers to match the body (native `:table` only -- pivots and object-detail border their cells)."
   [content add-dividers?]
-  (walk/postwalk #(restyle-form add-dividers? %) content))
+  (match/replace-all content
+    [:table #'map? & _] (append-style &match table-css)
+    (:and [:tr & _] #'header-row?) (cond-> &match
+                                     add-dividers? add-header-dividers)))
 
 (def ^:private footer-text-css
   "Font size and color shared by the card footers -- the native table's row-count footer and object-detail's
@@ -1118,7 +1116,7 @@
         ;; time). A result too large for memory comes back marked `:render/too-large?` instead of loaded. Once this
         ;; function returns, the realized rows are unreferenced and become garbage before the next card is drawn --
         ;; so peak memory is one card's rows, not the whole dashboard's.
-        {:keys [card dashcard inline-params]
+        {:keys [card dashcard inline-params goal-values]
          {:keys [data]} :result
          :as part}      (channel.shared/maybe-realize-data-rows part)
         title      (render.util/dashcard-title card dashcard)
@@ -1161,7 +1159,7 @@
       ;; whitespace ECharts/visx leave inside the image.
       (binding [js.svg/*svg-background-color* (when-not *debug-boxes*
                                                 js.svg/*svg-background-color*)]
-        (b/cond
+        (util.cond/cond
           ;; result too large to load: show its explanatory message rather than attempting (and failing) to draw a chart
           too-large?
           (draw-too-large! cs x body-top cell-w body-h
@@ -1173,7 +1171,7 @@
           (draw-no-results! doc cs x body-top cell-w body-h)
 
           :let [png (when fill?
-                      (sized-chart-png card dashcard data (pt->px cell-w) (pt->px body-h)))]
+                      (sized-chart-png card dashcard data goal-values (pt->px cell-w) (pt->px body-h)))]
 
           ;; rectangular charts and pies: fill the body area exactly
           png

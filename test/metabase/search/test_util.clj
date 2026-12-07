@@ -4,6 +4,7 @@
    [metabase.permissions.util :as perms-util]
    [metabase.request.core :as request] ;; For now, this is specialized to the appdb engine, but we should be able to generalize it to all engines.
    [metabase.search.appdb.index :as search.index]
+   [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.config :as search.config]
    [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
@@ -51,6 +52,16 @@
        ;; We need ingestion to happen on the same thread so that it uses the right search index.
        (with-sync-search-indexing
          ~@body))))
+
+(defn index-labelled-documents!
+  "Insert `docs`, a map from a label to card attributes, into the active app-db search index.
+  Each document becomes a card, with the id that `label->id` gives its label."
+  [docs label->id]
+  (#'specialization/batch-upsert!
+   (search.index/active-table)
+   (for [[label attrs] docs]
+     (#'search.index/document->entry
+      (#'search.ingestion/->document (merge {:model "card", :id (label->id label)} attrs))))))
 
 (defmacro with-temp-index-table-if-supported
   "Like [[with-temp-index-table]], but always runs `body`, even when the app DB cannot support an index.
@@ -126,13 +137,11 @@
        (if (t2/exists? :model/User user-id#)
          (request/with-current-user user-id# ~@body)
          (binding [*user-ctx* (merge {:current-user-id       user-id#
-                                      :current-user-perms    #{"/"}
                                       :is-superuser?         true
                                       :is-sandboxed-user?    false
                                       :is-impersonated-user? false
                                       :is-routed-user?       false}
-                                     (select-keys raw-ctx# [:current-user-perms
-                                                            :is-superuser?
+                                     (select-keys raw-ctx# [:is-superuser?
                                                             :is-sandboxed-user?
                                                             :is-impersonated-user?
                                                             :is-routed-user?]))]
@@ -149,7 +158,6 @@
                        (merge
                         (or *user-ctx*
                             {:current-user-id       api/*current-user-id*
-                             :current-user-perms    @api/*current-user-permissions-set*
                              :is-superuser?         api/*is-superuser?*
                              :is-impersonated-user? (perms-util/impersonated-user?)
                              :is-sandboxed-user?    (perms-util/sandboxed-user?)
