@@ -10,11 +10,8 @@ import {
 import type { SegmentId, SegmentTest } from "metabase-types/api";
 
 import { useSegmentTestUrls } from "../../hooks/use-segment-test-urls";
-import type {
-  DataTestReadOnlyResult,
-  DataTestTypeDefinition,
-  DataTestUrls,
-} from "../../types";
+import type { DataTestTypeDefinition, DataTestUrls } from "../../types";
+import { useCanRunReadOnly } from "../use-can-run-read-only";
 
 import { SegmentLink } from "./SegmentLink";
 import { SegmentTestDefinition } from "./SegmentTestDefinition";
@@ -27,14 +24,6 @@ function useListSegmentTestsBySubjectQuery(
       ? skipToken
       : { "segment-id": segmentId, "include-archived": true },
   );
-}
-
-function useSegmentReadOnly({
-  tests,
-}: {
-  tests: readonly SegmentTest[];
-}): DataTestReadOnlyResult {
-  return { readOnly: !tests.some((test) => test.can_run) };
 }
 
 const UNROUTED_SEGMENT_TEST_URLS: DataTestUrls<SegmentTest> = {
@@ -61,7 +50,7 @@ export const segmentTestDefinition: DataTestTypeDefinition<SegmentTest> = {
   useGetTestQuery: useGetSegmentTestQuery,
   useListTestsQuery: useListSegmentTestsBySubjectQuery,
   useRunTestMutation: useRunSegmentTestMutation,
-  useReadOnly: useSegmentReadOnly,
+  useReadOnly: useCanRunReadOnly,
   getSubjectId: (test) => test.segment_id,
   useTestUrls: useSegmentTestUrlsByTest,
   testType: "segment",

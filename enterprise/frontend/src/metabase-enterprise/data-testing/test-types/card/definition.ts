@@ -9,11 +9,8 @@ import {
 } from "metabase-enterprise/api";
 import type { CardId, CardTest } from "metabase-types/api";
 
-import type {
-  DataTestReadOnlyResult,
-  DataTestTypeDefinition,
-  DataTestUrls,
-} from "../../types";
+import type { DataTestTypeDefinition, DataTestUrls } from "../../types";
+import { useCanRunReadOnly } from "../use-can-run-read-only";
 
 import { CardLink } from "./CardLink";
 import { CardTestDefinition } from "./CardTestDefinition";
@@ -26,14 +23,6 @@ function useListCardTestsBySubjectQuery(cardId: CardId | typeof skipToken) {
   );
 }
 
-function useCardReadOnly({
-  tests,
-}: {
-  tests: readonly CardTest[];
-}): DataTestReadOnlyResult {
-  return { readOnly: !tests.some((test) => test.can_run) };
-}
-
 const CARD_TEST_URLS: DataTestUrls<CardTest> = {
   getTestUrl: (test) => Urls.dataStudioMetricTest(test.card_id, test.id),
   getTestRunsUrl: (test, params) =>
@@ -44,7 +33,7 @@ export const cardTestDefinition: DataTestTypeDefinition<CardTest> = {
   useGetTestQuery: useGetCardTestQuery,
   useListTestsQuery: useListCardTestsBySubjectQuery,
   useRunTestMutation: useRunCardTestMutation,
-  useReadOnly: useCardReadOnly,
+  useReadOnly: useCanRunReadOnly,
   getSubjectId: (test) => test.card_id,
   useTestUrls: () => CARD_TEST_URLS,
   testType: "card",

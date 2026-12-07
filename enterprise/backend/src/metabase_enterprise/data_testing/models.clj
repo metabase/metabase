@@ -226,8 +226,8 @@
 (defmulti saved-test-spec
   "The `::saved-test-spec` of the saved-test `model`. Every saved-test model derives from `::saved-test` and gives its
   spec once. The methods on `::saved-test` (the `:last_run`, `:can_read`, `:can_write`, `:can_query` and `:can_run`
-  hydrations, `mi/can-create?` and `mi/can-update?`) and the functions [[check-edit]] and [[check-revert]] read from it what
-  differs between the models. A model whose rule is not the shared one defines its own method for that rule."
+  hydrations, `mi/can-create?` and `mi/can-update?`) and the functions [[check-edit]] and [[check-revert]] read from
+  it what differs between the models. A model whose rule is not the shared one defines its own method for that rule."
   {:arglists '([model])}
   keyword)
 
@@ -271,8 +271,6 @@
                            :subject->db-id database-id}))))
 
 (methodical/defmethod t2/batched-hydrate [::saved-test :can_run]
-  "Add whether a run of each saved test by the current user is accepted: its `:can_query` holds, its subject is not
-  archived, and the user may read test fixtures when an input names one."
   [model k saved-tests]
   (let [{:keys [subject-key]} (saved-test-spec model)
         archived-subject?     (into #{} (comp (filter :archived) (map :id)) (subjects-of model saved-tests))

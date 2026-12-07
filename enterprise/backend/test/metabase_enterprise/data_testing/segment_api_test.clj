@@ -317,8 +317,6 @@
                 (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id)))))))))
 
 (defn- can-run-flags
-  "The `can_run` of the segment test `test-id` as `user` gets it, and as `user` lists it among the tests of
-  `segment-id`."
   [user segment-id test-id]
   {:get  (:can_run (mt/user-http-request user :get 200 (str "ee/segment-test/" test-id)))
    :list (:can_run (m/find-first #(= test-id (:id %))
@@ -333,16 +331,19 @@
                        :model/SegmentTest _                (body segment-id)]
           (mt/with-model-cleanup [:model/DataTestRun]
             (mt/with-data-analyst-role! (mt/user->id :lucky)
-              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                            :perms/create-queries :query-builder-and-native}
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id)
+                {:perms/view-data      :unrestricted
+                 :perms/create-queries :query-builder-and-native}
                 (testing "a user who may read the segment and write native queries: true, and the run is accepted"
                   (is (= {:get true :list true} (can-run-flags :lucky segment-id test-id)))
                   (is (= [true true] (map :can_run (mt/user-http-request :lucky :get 200 "ee/segment-test"
                                                                          :segment-id segment-id))))
                   (mt/user-http-request :lucky :post 200 (str "ee/segment-test/" test-id "/run"))))
-              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                            :perms/create-queries :query-builder}
-                (testing "a user who may not write native queries on the segment's database: false, and the run is refused"
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id)
+                {:perms/view-data      :unrestricted
+                 :perms/create-queries :query-builder}
+                (testing (str "a user who may not write native queries on the segment's database: false, "
+                              "and the run is refused")
                   (is (= {:get false :list false} (can-run-flags :lucky segment-id test-id)))
                   (mt/user-http-request :lucky :post 403 (str "ee/segment-test/" test-id "/run")))))))))))
 
@@ -430,11 +431,12 @@
       (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                      :model/SegmentTest {test-id :id}    (body segment-id)]
         (let [path    (str "ee/segment-test/" test-id)
+              listed  (fn []
+                        (mt/user-http-request :crowberto :get 200 "ee/segment-test"
+                                              :segment-id segment-id :include-archived true))
               can-run (fn []
                         {:get  (:can_run (mt/user-http-request :crowberto :get 200 path))
-                         :list (:can_run (m/find-first #(= test-id (:id %))
-                                                       (mt/user-http-request :crowberto :get 200 "ee/segment-test"
-                                                                             :segment-id segment-id :include-archived true)))})]
+                         :list (:can_run (m/find-first #(= test-id (:id %)) (listed)))})]
           (mt/with-model-cleanup [:model/DataTestRun]
             (testing "before the segment is archived: true, and the run is accepted"
               (is (= {:get true :list true} (can-run)))

@@ -55,8 +55,8 @@ export function DataTestRuns<K extends DataTestType>({
     isLoading: isLoadingReadOnly,
     error: readOnlyError,
   } = definition.useReadOnly({
-    subjectId: test != null ? definition.getSubjectId(test) : skipToken,
-    tests: test != null ? [test] : [],
+    subjectId: test !== undefined ? definition.getSubjectId(test) : skipToken,
+    tests: test !== undefined ? [test] : [],
   });
   const { getTestRunsUrl } = definition.useTestUrls();
   const [, { isLoading: isRunning }] = definition.useRunTestMutation({

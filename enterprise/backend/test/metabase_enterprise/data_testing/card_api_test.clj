@@ -392,7 +392,6 @@
                   (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id))))))))))
 
 (defn- can-run-flags
-  "The `can_run` of the card test `test-id` as `user` gets it, and as `user` lists it among the tests of `card-id`."
   [user card-id test-id]
   {:get  (:can_run (mt/user-http-request user :get 200 (str "ee/card-test/" test-id)))
    :list (:can_run (m/find-first #(= test-id (:id %))
@@ -407,37 +406,48 @@
                          :model/Collection {hidden-coll-id :id} {}
                          :model/Card       {hidden-id :id}      (card hidden-coll-id)
                          :model/Card       {card-id :id}        (card coll-id)
-                         :model/CardTest   {test-id :id}        {:card_id card-id :inputs inputs :expectations expectations}
-                         :model/CardTest   _                    {:card_id card-id :inputs inputs :expectations expectations}]
-            (let [tag (str "#" hidden-id "-people")]
+                         :model/CardTest   {test-id :id}        {:card_id      card-id
+                                                                 :inputs       inputs
+                                                                 :expectations expectations}
+                         :model/CardTest   _                    {:card_id      card-id
+                                                                 :inputs       inputs
+                                                                 :expectations expectations}]
+            (let [tag         (str "#" hidden-id "-people")
+                  outer-query (-> (lib/native-query (mt/metadata-provider) (str "SELECT * FROM {{" tag "}}"))
+                                  (lib/with-template-tags {tag {:type         :card
+                                                                :name         tag
+                                                                :display-name tag
+                                                                :id           (str (random-uuid))
+                                                                :card-id      hidden-id}}))
+                  native      {:perms/view-data      :unrestricted
+                               :perms/create-queries :query-builder-and-native}
+                  no-native   {:perms/view-data      :unrestricted
+                               :perms/create-queries :query-builder}]
               (mt/with-temp [:model/Card     {outer-id :id}      {:name          "Outer"
                                                                   :collection_id coll-id
-                                                                  :dataset_query (-> (lib/native-query (mt/metadata-provider)
-                                                                                                       (str "SELECT * FROM {{" tag "}}"))
-                                                                                     (lib/with-template-tags
-                                                                                       {tag {:type         :card
-                                                                                             :name         tag
-                                                                                             :display-name tag
-                                                                                             :id           (str (random-uuid))
-                                                                                             :card-id      hidden-id}}))}
-                             :model/CardTest {outer-test-id :id} {:card_id outer-id :inputs inputs :expectations expectations}]
+                                                                  :dataset_query outer-query}
+                             :model/CardTest {outer-test-id :id} {:card_id      outer-id
+                                                                  :inputs       inputs
+                                                                  :expectations expectations}]
                 (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
                 (mt/with-data-analyst-role! (mt/user->id :lucky)
                   (mt/with-model-cleanup [:model/DataTestRun]
-                    (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                                  :perms/create-queries :query-builder-and-native}
-                      (testing "a user who may read the card, run its query and write native queries: true, and the run is accepted"
+                    (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) native
+                      (testing (str "a user who may read the card, run its query and write native queries: true, "
+                                    "and the run is accepted")
                         (is (= {:get true :list true} (can-run-flags :lucky card-id test-id)))
                         (mt/user-http-request :lucky :post 200 (str "ee/card-test/" test-id "/run")))
-                      (testing "a user who may not run the card's query, which reads a card they cannot read: false, and the run is refused"
+                      (testing (str "a user who may not run the card's query, which reads a card they cannot read: "
+                                    "false, and the run is refused")
                         (is (= {:get false :list false} (can-run-flags :lucky outer-id outer-test-id)))
                         (mt/user-http-request :lucky :post 403 (str "ee/card-test/" outer-test-id "/run")))
                       (testing "every listed test carries the flag"
                         (is (= [true true]
-                               (map :can_run (mt/user-http-request :lucky :get 200 "ee/card-test" :card-id card-id))))))
-                    (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
-                                                                                  :perms/create-queries :query-builder}
-                      (testing "a user who may not write native queries on the card's database: false, and the run is refused"
+                               (map :can_run
+                                    (mt/user-http-request :lucky :get 200 "ee/card-test" :card-id card-id))))))
+                    (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) no-native
+                      (testing (str "a user who may not write native queries on the card's database: false, "
+                                    "and the run is refused")
                         (is (= {:get false :list false} (can-run-flags :lucky card-id test-id)))
                         (mt/user-http-request :lucky :post 403 (str "ee/card-test/" test-id "/run"))))))))))))))
 
@@ -658,12 +668,13 @@
     (mt/with-premium-features #{:transforms-testing}
       (mt/with-temp [:model/Card     {card-id :id} (card)
                      :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
-        (let [path      (str "ee/card-test/" test-id)
-              can-run   (fn []
-                          {:get  (:can_run (mt/user-http-request :crowberto :get 200 path))
-                           :list (:can_run (m/find-first #(= test-id (:id %))
-                                                         (mt/user-http-request :crowberto :get 200 "ee/card-test"
-                                                                               :card-id card-id :include-archived true)))})]
+        (let [path    (str "ee/card-test/" test-id)
+              listed  (fn []
+                        (mt/user-http-request :crowberto :get 200 "ee/card-test"
+                                              :card-id card-id :include-archived true))
+              can-run (fn []
+                        {:get  (:can_run (mt/user-http-request :crowberto :get 200 path))
+                         :list (:can_run (m/find-first #(= test-id (:id %)) (listed)))})]
           (mt/with-model-cleanup [:model/DataTestRun]
             (testing "before the card is archived: true, and the run is accepted"
               (is (= {:get true :list true} (can-run)))
@@ -681,9 +692,12 @@
                      :model/TestFixture {fixture-eid :entity_id} {:name         "people"
                                                                   :columns      (data-testing.test-util/id+name)
                                                                   :fixture_rows [{"id" 1 "name" "abc"}]}
-                     :model/CardTest    {rows-test-id :id}       {:card_id card-id :inputs inputs :expectations expectations}
+                     :model/CardTest    {rows-test-id :id}       {:card_id      card-id
+                                                                  :inputs       inputs
+                                                                  :expectations expectations}
                      :model/CardTest    {fixture-test-id :id}    {:card_id      card-id
-                                                                  :inputs       [{:table      {:schema "public" :name "people"}
+                                                                  :inputs       [{:table      {:schema "public"
+                                                                                               :name   "people"}
                                                                                   :format     "fixture"
                                                                                   :fixture_id fixture-eid}]
                                                                   :expectations expectations}]
@@ -692,13 +706,15 @@
               run     (fn [user status test-id]
                         (mt/user-http-request user :post status (str "ee/card-test/" test-id "/run")))]
           (mt/with-model-cleanup [:model/DataTestRun]
-            (testing "a user without Data Studio access runs a test whose inputs are rows: true, and the run is accepted"
+            (testing (str "a user without Data Studio access runs a test whose inputs are rows: true, "
+                          "and the run is accepted")
               (is (true? (can-run :rasta rows-test-id)))
               (run :rasta 200 rows-test-id))
             (testing "an admin runs the test whose input names a fixture: true, and the run is accepted"
               (is (true? (can-run :crowberto fixture-test-id)))
               (run :crowberto 200 fixture-test-id))
-            (testing "a user without Data Studio access may not read test fixtures, so the run is refused and can_run is false"
+            (testing (str "a user without Data Studio access may not read test fixtures, "
+                          "so the run is refused and can_run is false")
               (is (=? {:error-code "card-test.unreadable-fixture"}
                       (run :rasta 403 fixture-test-id)))
               (is (false? (can-run :rasta fixture-test-id))))))))))
