@@ -34,10 +34,10 @@
 ;;; -------------------------------------------------- Permissions ---------------------------------------------------
 
 (defn- glossary-writable?
-  "Whether the current user can write glossary entries: a superuser or an entitled data analyst, on an instance that is
-  not remote-sync read-only."
+  "Whether the current user can write glossary entries: a superuser or an entitled data analyst, unless synced
+  content is read-only here."
   []
-  (boolean (and (api/entitled-data-analyst?) (not (remote-sync/read-only?)))))
+  (boolean (and (api/entitled-data-analyst?) (not (remote-sync/current-worktree-read-only?)))))
 
 (methodical/defmethod t2/batched-hydrate [:model/Glossary :can_read]
   "Whether the current user can read each of `entries`, which every user can."
@@ -118,7 +118,10 @@
   {:schema        ::glossary.schema/external-glossary
    :copy          [:entity_id :term :definition]
    :transform     {:creator_id serialization/user-transform}
-   :storage-paths storage-paths})
+   :storage-paths storage-paths
+   :insert!       create-glossaries!
+   :update!       #(do (update-glossaries! %) %)
+   :delete!       delete-glossaries!})
 
 (defmethod remote-sync/spec :model/Glossary
   [_model]

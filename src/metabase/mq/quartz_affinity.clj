@@ -7,14 +7,18 @@
   can't currently handle — they stay `WAITING` in the shared store until a capable node's acquire
   loop takes them.
 
-  The hook is a `DriverDelegate` subclass that overrides just `selectTriggerToAcquire`
+  The hook is a `DriverDelegate` subclass that overrides `selectTriggerToAcquire`
   ([[select-trigger-to-acquire]]): it re-issues Quartz's own acquire query with this node's capability
   predicate spliced into the `WHERE` clause, so uncapable queue triggers are never selected. Only the
   queue job-group ([[queue-job-group]]) is gated; every other Quartz job (sync, pulses, …) is acquired
-  exactly as before."
+  exactly as before.
+
+  The subclass replaces Metabase's secure delegate, so it also overrides `getObjectFromBlob` to read job data
+  through the same allow-list, with the read functions in [[metabase.task.secure-delegate.core]]."
   (:require
    [clojure.string :as str]
    [metabase.classloader.core :as classloader]
+   [metabase.task.secure-delegate.core :as secure-delegate]
    [metabase.util.log :as log])
   (:import
    (java.math BigDecimal)
@@ -108,23 +112,14 @@
 
 (def ^:private default-delegate-class-name "metabase.mq.QueueAffinityStdDelegate")
 
-(def ^:private base-delegate-class-name
-  "The plain Quartz delegate to fall back to (no affinity) if the affinity subclass can't be
-  loaded/compiled — so the scheduler always starts. Mirrors Metabase's normal per-DB choice."
-  {:postgres "org.quartz.impl.jdbcjobstore.PostgreSQLDelegate"})
-
-(def ^:private default-base-delegate-class-name "org.quartz.impl.jdbcjobstore.StdJDBCDelegate")
-
 (def ^:private delegate-ns
   {"metabase.mq.QueueAffinityPostgresDelegate" 'metabase.mq.quartz-affinity-delegate-postgres
    "metabase.mq.QueueAffinityStdDelegate"      'metabase.mq.quartz-affinity-delegate-std})
 
-(def ^:private driver-delegate-property "org.quartz.jobStore.driverDelegateClass")
-
-(defn- class-loadable? [^String class-name]
-  (try
-    (boolean (Class/forName class-name false (classloader/the-classloader)))
-    (catch ClassNotFoundException _ false)))
+(defn- class-loadable?
+  ;; A var of its own, so tests can redefine it apart from the secure delegate's.
+  [^String class-name]
+  (secure-delegate/class-loadable? class-name))
 
 (defn- compile-delegate! [ns-sym]
   (classloader/compile-to-temp-dir! "mb-quartz-delegate" ns-sym))
@@ -144,17 +139,18 @@
     class-name))
 
 (defn install-delegate!
-  "Ensure the affinity `DriverDelegate` for `db-type` is loadable and set it as Quartz's
-  `driverDelegateClass`. Must run before the scheduler initializes. If the affinity delegate can't be
-  loaded/compiled for any reason, falls back to the plain per-DB delegate (node affinity disabled) so
-  the scheduler still starts. Returns the installed class name."
+  "Ensure the affinity `DriverDelegate` for `db-type` is loadable and set it as Quartz's `driverDelegateClass`.
+  Must run before the scheduler initializes.
+  If the affinity delegate can't be loaded or compiled, leaves the delegate already set (at startup, Metabase's secure
+  per-DB delegate) in place, with node affinity disabled, so the scheduler still starts.
+  Returns the class name it leaves set, which a later check in [[metabase.app-db.quartz]] may still replace."
   [db-type]
-  (let [class-name (try
-                     (ensure-delegate-loadable! db-type)
-                     (catch Throwable t
-                       (let [fallback (get base-delegate-class-name db-type default-base-delegate-class-name)]
-                         (log/warn (str "Could not install Quartz queue-affinity delegate; falling back to "
-                                        fallback " (queue node-affinity disabled): " (ex-message t)))
-                         fallback)))]
-    (System/setProperty driver-delegate-property class-name)
-    class-name))
+  (try
+    (let [class-name (ensure-delegate-loadable! db-type)]
+      (System/setProperty secure-delegate/driver-delegate-property class-name)
+      class-name)
+    (catch Throwable t
+      (let [current (System/getProperty secure-delegate/driver-delegate-property)]
+        (log/warnf t "Could not install Quartz queue-affinity delegate; keeping %s (queue node-affinity disabled)"
+                   current)
+        current))))

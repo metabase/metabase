@@ -17,7 +17,8 @@
 
 (def ^:private not-translated-models
   "The models with entity ids whose entity ids the API does not translate."
-  #{:model/DataApp
+  #{:model/ActionTest
+    :model/DataApp
     :model/EmbeddingTheme
     :model/ExplorationPage
     :model/ExplorationQuery
@@ -26,6 +27,7 @@
     :model/MetabotPrompt
     :model/OsiAiContext
     :model/PythonLibrary
+    :model/TestFixture
     :model/TransformJob
     :model/TransformJobTransformTag
     :model/TransformTransformTag})

@@ -5,14 +5,18 @@
    [malli.util :as mut]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.test-type :as data-testing.test-type]
+   [metabase.actions.core :as actions]
+   [metabase.actions.schema :as actions.schema]
    [metabase.app-db.core :as app-db]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.models.interface :as mi]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.remote-sync.schema :as remote-sync.schema]
    [metabase.run-tracking.core :as rt]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
+   [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
    [toucan2.core :as t2]))
 
@@ -33,6 +37,93 @@
   [alias :- :keyword
    opts  :- ::remote-sync.schema/synced-filter-opts]
   (remote-sync/synced-fk-clause alias :segment_id :model/Segment opts))
+
+(mr/def ::untested-subject
+  [:map {:closed true}
+   [:id            ms/PositiveInt]
+   [:entity_id     :string]
+   [:name          :string]
+   [:kind          :string]
+   [:collection_id [:maybe ::lib.schema.id/collection]]])
+
+(mr/def ::untested-opts
+  [:map {:closed true}
+   [:database-ids [:sequential {:min 1} ::lib.schema.id/database]]
+   [:synced-only? :boolean]])
+
+(mu/defn- untested :- [:sequential ::untested-subject]
+  "The rows of `subject-model`, aliased `subject`, that `testable` selects and no row of `test-model` names in
+  `subject-key`, by id, each with the `kind` of entity it is for people: `kind` itself, or the value of the column
+  `kind` names. `collection?` says whether the table has a `collection_id`; without one it reads as nil."
+  [subject-model :- :keyword
+   kind          :- [:or :string :keyword]
+   collection?   :- :boolean
+   test-model    :- :keyword
+   subject-key   :- :keyword
+   testable      :- [:fn vector?]
+   synced-only?  :- :boolean]
+  (mapv #(merge {:collection_id nil :kind kind} %)
+        (t2/query {:select   (cond-> [:subject.id :subject.entity_id :subject.name]
+                               (keyword? kind) (conj [kind :kind])
+                               collection?     (conj :subject.collection_id))
+                   :from     [[(t2/table-name subject-model) :subject]]
+                   :where    (cond-> [:and
+                                      testable
+                                      [:not [:exists ^:allow-subquery
+                                             {:select [1]
+                                              :from   [[(t2/table-name test-model) :saved_test]]
+                                              :where  [:= (u/qualified-key :saved_test subject-key) :subject.id]}]]]
+                               synced-only? (conj (remote-sync/synced-filter-clause subject-model :subject nil)))
+                   :order-by [[:subject.id :asc]]})))
+
+(mu/defn untested-transforms :- [:sequential ::untested-subject]
+  "The query transforms on the Databases with `database-ids` that have no TransformTest; with `synced-only?`, only the
+  ones remote sync syncs."
+  [{:keys [database-ids synced-only?]} :- ::untested-opts]
+  (untested :model/Transform "transform" true :model/TransformTest :transform_id
+            [:and
+             [:in :subject.source_type ["native" "mbql"]]
+             [:in :subject.source_database_id database-ids]]
+            synced-only?))
+
+(mu/defn untested-cards :- [:sequential ::untested-subject]
+  "The models and metrics with a query on the Databases with `database-ids` that have no CardTest, leaving out archived
+  and internal ones; with `synced-only?`, only the ones remote sync syncs."
+  [{:keys [database-ids synced-only?]} :- ::untested-opts]
+  (untested :model/Card :subject.type true :model/CardTest :card_id
+            [:and
+             [:in :subject.type ["model" "metric"]]
+             [:= :subject.archived false]
+             (mi/non-internal-filter-clause :model/Card :subject)
+             [:not= :subject.dataset_query nil]
+             [:not= :subject.dataset_query "{}"]
+             [:in :subject.database_id database-ids]]
+            synced-only?))
+
+(mu/defn untested-segments :- [:sequential ::untested-subject]
+  "The segments of the active Tables of the Databases with `database-ids` that have no SegmentTest, leaving out archived
+  ones; with `synced-only?`, only the ones remote sync syncs."
+  [{:keys [database-ids synced-only?]} :- ::untested-opts]
+  (untested :model/Segment "segment" false :model/SegmentTest :segment_id
+            [:and
+             [:= :subject.archived false]
+             [:not= :subject.definition "{}"]
+             [:exists ^:allow-subquery {:select [1]
+                                        :from   [[(t2/table-name :model/Table) :segment_table]]
+                                        :where  [:and
+                                                 [:= :segment_table.id :subject.table_id]
+                                                 [:= :segment_table.active true]
+                                                 [:in :segment_table.db_id database-ids]]}]]
+            synced-only?))
+
+(mu/defn databases :- [:sequential [:map
+                                    [:id       ::lib.schema.id/database]
+                                    [:engine   :keyword]
+                                    [:features {:optional true} [:set :keyword]]]]
+  "The id and engine of every Database, with the features its driver supports when that driver is loaded: the model
+  adds them to a row read with its id and engine."
+  []
+  (t2/select [:model/Database :id :engine]))
 
 (mu/defn transform-tests :- [:sequential ::data-testing.schema/transform-test]
   "The TransformTests in name order, only those of the Transform with `:transform-id` when it is given."
@@ -67,6 +158,36 @@
   "Insert the TestSuite `suites` and return the inserted instances."
   [suites :- [:sequential {:min 1} ::data-testing.schema/test-suite.create]]
   (app-db/insert-returning-instances! :model/TestSuite suites))
+
+(mu/defn test-fixtures :- [:sequential :map]
+  "Every TestFixture, in name order, as rows of the table."
+  []
+  (t2/select :model/TestFixture {:order-by [[:name :asc] [:id :asc]]}))
+
+(mu/defn test-fixture :- [:maybe :map]
+  "The TestFixture with `id`, as a row of the table, or nil."
+  [id :- ms/PositiveInt]
+  (t2/select-one :model/TestFixture :id id))
+
+(mu/defn test-fixture-ids-named :- [:sequential ms/PositiveInt]
+  "The ids of the TestFixtures named `fixture-name`."
+  [fixture-name :- :string]
+  ;; `t2/select-pks-vec` returns nil, not [], when nothing matches.
+  (vec (t2/select-pks-vec :model/TestFixture :name fixture-name)))
+
+(mu/defn test-fixtures-by-entity-ids :- [:sequential :map]
+  "The TestFixtures with `entity-ids`, as rows of the table: whole rows, or only the `columns` given."
+  ([entity-ids :- [:sequential :string]]
+   (test-fixtures-by-entity-ids entity-ids nil))
+  ([entity-ids :- [:sequential :string]
+    columns    :- [:maybe [:sequential :keyword]]]
+   (let [model (if columns (into [:model/TestFixture] columns) :model/TestFixture)]
+     (app-db/select-batched #(t2/select model :entity_id [:in %]) entity-ids))))
+
+(mu/defn synced-test-fixture-items :- [:sequential ::data-testing.schema/test-fixture.synced-item]
+  "The TestFixtures with `ids`, as remote sync lists them."
+  [ids :- [:sequential pos-int?]]
+  (app-db/select-batched #(t2/select [:model/TestFixture :id :name] :id [:in %]) ids))
 
 (mu/defn test-suites-by-ids :- [:sequential ::data-testing.schema/test-suite]
   "The TestSuites with `ids`."
@@ -181,7 +302,7 @@
 
 (def ^:private saved-test-model
   "The models of the saved tests."
-  [:enum :model/TransformTest :model/CardTest :model/SegmentTest])
+  [:enum :model/TransformTest :model/CardTest :model/ActionTest :model/SegmentTest])
 
 (mu/defn saved-test-ids-of-subjects :- [:sequential ms/PositiveInt]
   "The ids of the tests of `model` whose `subject-column` holds one of `subject-ids`."
@@ -189,6 +310,18 @@
    subject-column :- :keyword
    subject-ids    :- [:sequential ms/PositiveInt]]
   (app-db/select-batched #(t2/select-pks-vec model subject-column [:in %]) subject-ids))
+
+(mu/defn saved-tests-with-inputs-containing :- [:sequential [:map
+                                                             [:id ms/PositiveInt]
+                                                             [:name :string]
+                                                             [:inputs ::data-testing.schema/inputs]]]
+  "Each saved test of `model` whose stored inputs contain the text `text`, and possibly more: a `_` in `text` matches
+  any one character, and on an app DB whose collation ignores case, a letter also matches the same letter in the
+  other case."
+  [model :- saved-test-model
+   text  :- :string]
+  ;; A `:where` map, since Toucan would read a `:inputs` key-value condition's value as inputs to encode.
+  (t2/select model {:where [:like :inputs (str "%" text "%")]}))
 
 (mu/defn delete-suite-members-of-tests! :- :nil
   "Remove the `test-type` tests with `entity-ids` from every TestSuite."
@@ -357,6 +490,47 @@
                                            [:card-id           {:optional true} [:maybe ::lib.schema.id/card]]
                                            [:include-archived? {:optional true} [:maybe :boolean]]]]
   (tests-of-subjects :model/CardTest :card_id :model/Card card-id include-archived?))
+
+(mu/defn synced-action-tests-clause :- [:fn vector?]
+  "The clause over the ActionTest table aliased `alias` selecting the tests of the actions remote sync syncs."
+  [alias :- :keyword
+   opts  :- ::remote-sync.schema/synced-filter-opts]
+  (remote-sync/synced-fk-clause alias :action_id :model/Action opts))
+
+(mu/defn action :- [:maybe ::actions.schema/action]
+  "The Action with `action-id`, with the columns of its type, or nil."
+  [action-id :- ::lib.schema.id/action]
+  (actions/select-action :id action-id))
+
+(mu/defn actions-by-ids :- [:sequential ::actions.schema/action]
+  "The Actions with `action-ids`, each with the columns of its type."
+  [action-ids :- [:sequential ::lib.schema.id/action]]
+  (if (seq action-ids)
+    (vec (actions/select-actions-for-ids action-ids))
+    []))
+
+(mu/defn action-test :- [:maybe ::data-testing.schema/action-test]
+  "The ActionTest with `id`, or nil."
+  [id :- ms/PositiveInt]
+  (t2/select-one :model/ActionTest :id id))
+
+(mu/defn action-tests :- [:sequential ::data-testing.schema/action-test]
+  "The ActionTests in name order: only those of the Action with `:action-id` when it is given, and those of archived
+  Actions only when `:include-archived?`."
+  [{:keys [action-id include-archived?]} :- [:map {:closed true}
+                                             [:action-id         {:optional true} [:maybe ::lib.schema.id/action]]
+                                             [:include-archived? {:optional true} [:maybe :boolean]]]]
+  (tests-of-subjects :model/ActionTest :action_id :model/Action action-id include-archived?))
+
+(mu/defn synced-action-test-items :- [:sequential ::data-testing.schema/action-test]
+  "The ActionTests with `ids`, as remote sync lists them: each with its Action, in the shape remote sync lists Actions
+  in."
+  [ids :- [:sequential pos-int?]]
+  (let [rows    (app-db/select-batched #(t2/select [:model/ActionTest :id :name :action_id] :id [:in %]) ids)
+        actions (when (seq rows)
+                  (u/index-by :id ((:synced-items (remote-sync/spec :model/Action))
+                                   (into [] (comp (map :action_id) (distinct)) rows))))]
+    (mapv (fn [row] (assoc row :action (get actions (:action_id row)))) rows)))
 
 (mu/defn segment
   "The Segment with `segment-id`, or nil."

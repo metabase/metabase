@@ -119,7 +119,19 @@
   "The last result of each background health check, keyed by check id: what its refresh returned, and when."
   :type               :json
   :default            nil
-  ;; holds statuses and database ids and names only, no secrets
+  :encryption         :when-encryption-key-set
+  :feature            :admin-security-center
+  :visibility         :internal
+  :export?            false
+  :doc                false
+  :audit              :never
+  :include-in-list?   false
+  :can-read-from-env? false)
+
+(defsetting security-center-health-check-refresh-started-at
+  "When the running refresh of the background health checks started, on any node; nil while none runs."
+  :type               :timestamp
+  :default            nil
   :encryption         :no
   :feature            :admin-security-center
   :visibility         :internal

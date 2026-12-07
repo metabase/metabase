@@ -7,7 +7,7 @@ import { definePluginSlot } from "../slot";
 
 export type DataAppsPlugin = {
   isEnabled: boolean;
-  getRoutes: () => ReactNode | null;
+  getRoutes: (IsAdmin: ComponentType) => ReactNode | null;
   getDataStudioRoutes: (IsAdmin: ComponentType) => ReactNode | null;
   EmbedDataAppPicker: ComponentType<{
     value: string | null;

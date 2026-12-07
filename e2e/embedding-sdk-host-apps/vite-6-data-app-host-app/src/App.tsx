@@ -1,9 +1,10 @@
 import { StaticQuestion } from "@metabase/embedding-sdk-react";
 import {
   defineQuery,
+  exportToPdf,
   useMetabaseQueryObject,
 } from "@metabase/embedding-sdk-react/data-app";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const ORDERS_TABLE_ID = 5;
 
@@ -36,10 +37,31 @@ function SandboxProbe() {
 
 export default function App() {
   const { query } = useMetabaseQueryObject(OrdersQuery);
+  const reportRef = useRef<HTMLDivElement>(null);
+  const [pdfExportError, setPdfExportError] = useState("");
+
+  const handleSaveAsPdf = async () => {
+    try {
+      if (!reportRef.current) {
+        throw new Error("The report isn't rendered");
+      }
+
+      await exportToPdf(reportRef.current, { fileName: "dev-app-report.pdf" });
+    } catch (error) {
+      setPdfExportError(String(error));
+    }
+  };
 
   return (
     <div data-testid="dev-app-content" style={{ padding: 24 }}>
       <h1 style={{ margin: "0 0 16px" }}>Vite 6 data app</h1>
+
+      <div ref={reportRef}>
+        <h2>Orders report</h2>
+        <p>Orders doubled since last year.</p>
+      </div>
+      <button onClick={handleSaveAsPdf}>Save as PDF</button>
+      <div data-testid="dev-app-pdf-export-error">{pdfExportError}</div>
 
       <div data-testid="dev-app-question" style={{ height: 400 }}>
         {query ? (
