@@ -286,6 +286,19 @@ describe("ActionTestOverviewPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("warns that a run can change real data", async () => {
+    setup();
+
+    expect(
+      await screen.findByText(
+        "Runs the action on the test data and checks the tables afterwards. The run is rolled back, but SQL that a rollback can't undo can still change real data.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText(/The real tables aren't touched/),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows why the API refused a run", async () => {
     setup({
       runError: {
