@@ -35,6 +35,12 @@ const OFFICIAL_CHILD_COLLECTION = createMockCollection({
   authority_level: "official",
   effective_ancestors: [REGULAR_COLLECTION],
 });
+const SYNCED_OFFICIAL_COLLECTION = createMockCollection({
+  id: 7,
+  name: "Finance",
+  authority_level: "official",
+  is_remote_synced: true,
+});
 
 type SetupOpts = {
   collections: Collection[];
@@ -90,6 +96,26 @@ describe("OfficialCollectionsWarning", () => {
 
   it("hides warning without official collections", () => {
     setup({ collections: [] });
+
+    expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
+  });
+
+  it("leaves out official collections that are already synced", () => {
+    setup({ collections: [OFFICIAL_COLLECTION, SYNCED_OFFICIAL_COLLECTION] });
+
+    const table = screen.getByRole("treegrid", {
+      name: "Official collections to move to git",
+    });
+    expect(
+      within(table).getByRole("row", { name: /Sales/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(table).queryByRole("row", { name: /Finance/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides warning when every official collection is synced", () => {
+    setup({ collections: [SYNCED_OFFICIAL_COLLECTION] });
 
     expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
   });
