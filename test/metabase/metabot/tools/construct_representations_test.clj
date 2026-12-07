@@ -4905,6 +4905,44 @@
                           (ex-data e))))))
             (is (= 3 @calls) "the model, the metric alone, and the metric on the model")))))))
 
+(deftest metric-as-source-card-with-view-data-test
+  (testing "a user with view-data but no create-queries access gets the answers that an admin gets for a metric source"
+    (let [mp (mt/metadata-provider)]
+      (mt/with-temp [:model/Card {metric-id :id metric-eid :entity_id}
+                     {:name          "Venues count"
+                      :type          :metric
+                      :database_id   (mt/id)
+                      :table_id      (mt/id :venues)
+                      :dataset_query (lib/aggregate (lib/query mp (lib.metadata/table mp (mt/id :venues))) (lib/count))}]
+        (let [mp              (lib-be/application-database-metadata-provider (mt/id))
+              plain           (lib/query mp {:lib/type :mbql.stage/mbql :source-card metric-id})
+              self-aggregated (lib/aggregate plain (lib.metadata/metric mp metric-id))
+              plain-data      (card-source-data metric-eid)
+              self-agg-data   (card-source-data metric-eid {"aggregation" [["metric" {} metric-eid]]})]
+          (testing "an admin builds the self-aggregating form, and gets the shape rule for the plain form"
+            (mt/with-test-user :crowberto
+              (is (nil? (build-error-data self-agg-data)))
+              (is (=? {:error :metric-as-source-card} (build-error-data plain-data)))))
+          (mt/with-no-data-perms-for-all-users!
+            (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+            (mt/with-test-user :rasta
+              (is (not (can-query-table? :venues)) "precondition")
+              (testing "the query processor runs both forms"
+                (is (= [[100]] (mt/rows (qp/process-query self-aggregated))))
+                (is (= [[100]] (mt/rows (qp/process-query plain)))))
+              (testing "the build gives the admin's answers"
+                (is (nil? (build-error-data self-agg-data)))
+                (is (=? {:error :metric-as-source-card} (build-error-data plain-data))))))
+          (doseq [view-data [:blocked :legacy-no-self-service]]
+            (testing (str "view-data " view-data " still refuses both forms")
+              (mt/with-no-data-perms-for-all-users!
+                (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data view-data)
+                (mt/with-test-user :rasta
+                  (is (some? (qp-refusal self-aggregated)) "precondition")
+                  (is (some? (qp-refusal plain)) "precondition")
+                  (is (=? {:error :card-source-not-runnable :status-code 403} (build-error-data self-agg-data)))
+                  (is (=? {:error :card-source-not-runnable :status-code 403} (build-error-data plain-data))))))))))))
+
 (deftest blocked-metric-on-a-model-is-refused-test
   (testing "a metric on a blocked table is refused on a model that the user can run"
     (mt/with-temp [:model/Card {model-eid :entity_id}  {:name          "Orders model"

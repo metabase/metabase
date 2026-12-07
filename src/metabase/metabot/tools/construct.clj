@@ -1081,15 +1081,26 @@
          (some #(or (= class-name %) (str/starts-with? class-name (str % "$")))
                permanent-failure-throwers))))))
 
-(defn- card-runnable?
-  "Whether the query processor lets the current user run a query on `card`.
+(defn- card-query
+  "The query that uses `card` in `role`, `:source` or `:metric`.
 
-  Throws [[card-preprocessing-failed!]] when the query processor rejects the query of `card`. Rethrows a failure
-  that is neither that rejection nor a permission refusal."
-  [card]
+  `:source` reads `card` as the `source-card` of its stage, and `:metric` runs `card` alone. For a metric, `lib/query`
+  on the card gives the second shape: the metric's own query on its table. The query processor can refuse that shape
+  to a user that it lets run a stage on the metric, which the card read authorizes."
+  [mp card role]
+  (case role
+    :source (lib/query mp {:lib/type :mbql.stage/mbql :source-card (:id card)})
+    :metric (lib/query mp (lib.metadata/card mp (:id card)))))
+
+(defn- card-runnable?
+  "Whether the query processor lets the current user run the query that uses `card` in `role`.
+
+  [[card-query]] builds that query. Throws [[card-preprocessing-failed!]] when the query processor rejects the query
+  of `card`. Rethrows a failure that is neither that rejection nor a permission refusal."
+  [card role]
   (let [mp (lib-be/application-database-metadata-provider (:database_id card))]
     (try
-      (shared.content-store/card-sources-accessible? (lib/query mp (lib.metadata/card mp (:id card))))
+      (shared.content-store/card-sources-accessible? (card-query mp card role))
       (catch Exception e
         ;; Fail closed: nothing here lets the build go on. An app-DB failure stays an internal error, and a
         ;; permission failure is a denial. Only a rejection that `check-query-preprocessing!` also knows says that the
@@ -1114,7 +1125,7 @@
     (when-let [metric-metadata (lib.metadata/metric mp (:id metric))]
       (try
         (shared.content-store/card-sources-accessible?
-         (lib/aggregate (lib/query mp (lib.metadata/card mp (:id card))) metric-metadata))
+         (lib/aggregate (card-query mp card :source) metric-metadata))
         (catch Exception e
           ;; The metric already failed alone, so any other failure, such as an incompatible metric, keeps that refusal.
           (if (database-error? e) (throw e) false))))))
@@ -1138,16 +1149,24 @@
   The query processor refuses such a query, and repair's errors would name the Card's columns. A Card that is missing
   or that the user cannot read is left to resolve's own answer.
 
-  A metric that the user cannot run alone passes when it runs on the source Card of every stage that references it:
-  the query processor lets a view-data user apply a table metric to a model on that table."
+  A Card in `source-card:` is checked as the source of a stage, also when it is a metric. A metric
+  that the user cannot run alone passes when it runs on the source Card of every stage that references it: the query
+  processor lets a view-data user apply a table metric to a model on that table, or to the metric itself."
   [parsed-query]
-  (let [refs           (distinct (concat (source-card-refs parsed-query) (portable-metric-refs parsed-query)))
+  (let [source-refs    (source-card-refs parsed-query)
+        metric-refs    (portable-metric-refs parsed-query)
+        source-ref?    (set source-refs)
+        metric-ref?    (set metric-refs)
+        refs           (distinct (concat source-refs metric-refs))
         card-by-ref    (readable-cards-by-ref refs)
         metric-sources (stage-source-refs-by-metric-ref parsed-query)
-        runnable?      (fn [ref card]
-                         (or (card-runnable? card)
+        metric-ok?     (fn [ref card]
+                         (or (card-runnable? card :metric)
                              (when-let [sources (seq (get metric-sources ref))]
-                               (every? #(some-> % card-by-ref (metric-runnable-on-card? card)) sources))))]
+                               (every? #(some-> % card-by-ref (metric-runnable-on-card? card)) sources))))
+        runnable?      (fn [ref card]
+                         (and (or (not (source-ref? ref)) (card-runnable? card :source))
+                              (or (not (metric-ref? ref)) (metric-ok? ref card))))]
     (when-let [card (some (fn [ref]
                             (when-let [card (card-by-ref ref)]
                               (when-not (runnable? ref card) card)))
