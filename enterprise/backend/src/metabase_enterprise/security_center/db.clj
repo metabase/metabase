@@ -75,10 +75,14 @@
    changes :- (mut/select-keys ::security-center.schema/security-advisory.update [:match_status :acknowledged_by :acknowledged_at])]
   (t2/update! :model/SecurityAdvisory :id id (assoc changes :last_evaluated_at [:now])))
 
-(mu/defn record-advisory-notification!
-  "Set `last_notified_at` of the SecurityAdvisory with `id` to now, returning the number updated."
-  [id :- ms/PositiveInt]
-  (t2/update! :model/SecurityAdvisory :id id {:last_notified_at [:now]}))
+(mu/defn record-advisory-deliveries!
+  "Set `notification_deliveries` of the SecurityAdvisory with `id` to the `failed` channels, and `last_notified_at` to
+  now when `notified?`, returning the number updated."
+  [id         :- ms/PositiveInt
+   failed     :- ::security-center.schema/notification-deliveries
+   notified?  :- :boolean]
+  (t2/update! :model/SecurityAdvisory :id id (cond-> {:notification_deliveries failed}
+                                               notified? (assoc :last_notified_at [:now]))))
 
 (mu/defn upsert-advisory!
   "Insert or update a SecurityAdvisory by `:advisory_id`. On insert, `:match_status` starts as `:unknown` until the
@@ -110,27 +114,6 @@
     ;; every group can query the Sample Database by default, and it holds only sample data
     (t2/select [:model/Database :id :name] :id [:in db-ids] :is_sample false {:order-by [:name]})
     []))
-
-(mu/defn databases-with-details :- [:sequential [:map
-                                                 [:id      ms/PositiveInt]
-                                                 [:name    :string]
-                                                 [:engine  :keyword]
-                                                 [:details :map]
-                                                 [:dbms_version [:maybe :map]]
-                                                 [:is_attached_dwh [:maybe :boolean]]
-                                                 [:router_database_id [:maybe ms/PositiveInt]]]]
-  "The id, name, engine, connection details, synced server version, attached-DWH flag and router, in name order, of
-  every database that Admin → Databases shows: every database except the audit database, routing destinations
-  included."
-  []
-  (t2/select [:model/Database :id :name :engine :details :dbms_version :is_attached_dwh :router_database_id]
-             :is_audit false
-             {:order-by [:name]}))
-
-(mu/defn impersonation-exists-for-database? :- :boolean
-  "Whether a connection impersonation policy exists on the Database with `database-id`."
-  [database-id :- ::lib.schema.id/database]
-  (t2/exists? :model/ConnectionImpersonation :db_id database-id))
 
 (mu/defn delete-all-advisories!
   "Delete every SecurityAdvisory."

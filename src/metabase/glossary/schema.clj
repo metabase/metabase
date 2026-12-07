@@ -26,9 +26,9 @@
 
 (mr/def ::glossary.create
   "What creating a Glossary takes: the columns of an update without the `:id` and the columns the product sets, and its
-  term, definition and creator."
+  term, definition and creator, and for an import its entity id."
   [:merge
-   (reduce mut/dissoc ::glossary.update [:id :entity_id :created_at :updated_at])
+   (reduce mut/dissoc ::glossary.update [:id :created_at :updated_at])
    [:map {:closed true}
     [:term       ::glossary.term]
     [:definition ::glossary.definition]

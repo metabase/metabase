@@ -37,11 +37,21 @@
    ::errors/unused-inputs              400
    ::errors/duplicate-input-table      400
    ::errors/unparseable-source         400
+   ::errors/ambiguous-comment          400
+   ::errors/unreadable-statement       400
+   ::errors/ambiguous-catalog          400
    ::errors/unremapped-reference       400
+   ::errors/unreplaceable-reference    400
    ::errors/no-expectations            400
    ::errors/unknown-placeholder        400
    ::errors/missing-input-columns      400
    ::errors/colliding-columns          400
+   ::errors/missing-fixture            400
+   ::errors/no-output                  400
+   ::errors/invalid-parameters         400
+   ::errors/parameters-not-taken       400
+   ::errors/impersonated-user          403
+   ::errors/unreadable-fixture         403
    ::errors/unsupported-transform      422
    ::errors/unsupported-driver         422
    ::errors/uncompilable-subject       422
@@ -50,6 +60,9 @@
    ::errors/duplicate-output-columns   422
    ::errors/setup-failed               422
    ::errors/expectation-failed         422
+   ::errors/unsupported-action         422
+   ::errors/actions-disabled           422
+   ::errors/shared-write-login         422
    ::errors/unsupported-format         501
    ::errors/now-on-native-sql          501})
 
@@ -73,12 +86,24 @@
              ::errors/unused-inputs
              ::errors/duplicate-input-table
              ::errors/unparseable-source
+             ::errors/ambiguous-comment
+             ::errors/unreadable-statement
+             ::errors/ambiguous-catalog
              ::errors/unremapped-reference
+             ::errors/unreplaceable-reference
              ::errors/no-expectations
              ::errors/unknown-placeholder
              ::errors/missing-input-columns
-             ::errors/colliding-columns}
+             ::errors/colliding-columns
+             ::errors/missing-fixture
+             ::errors/no-output
+             ::errors/invalid-parameters
+             ::errors/parameters-not-taken}
            (types-with-status 400))))
+  (testing "permission refusals — the current user may not save or run the test, or read what it reads — are 403"
+    (is (= #{::errors/impersonated-user
+             ::errors/unreadable-fixture}
+           (types-with-status 403))))
   (testing "environment errors — the subject or its database prevents a run here — are 422"
     (is (= #{::errors/unsupported-transform
              ::errors/unsupported-driver
@@ -87,7 +112,10 @@
              ::errors/query-failed
              ::errors/duplicate-output-columns
              ::errors/setup-failed
-             ::errors/expectation-failed}
+             ::errors/expectation-failed
+             ::errors/unsupported-action
+             ::errors/actions-disabled
+             ::errors/shared-write-login}
            (types-with-status 422))))
   (testing "what is not built yet is 501"
     (is (= #{::errors/unsupported-format ::errors/now-on-native-sql}
@@ -115,11 +143,24 @@
    ::errors/unused-inputs              "transform-test.unused-inputs"
    ::errors/duplicate-input-table      "transform-test.duplicate-input-table"
    ::errors/unparseable-source         "transform-test.unparseable-source"
+   ::errors/ambiguous-comment          "transform-test.ambiguous-comment"
+   ::errors/unreadable-statement       "transform-test.unreadable-statement"
+   ::errors/ambiguous-catalog          "transform-test.ambiguous-catalog"
    ::errors/unremapped-reference       "transform-test.unremapped-reference"
+   ::errors/unreplaceable-reference    "transform-test.unreplaceable-reference"
    ::errors/no-expectations            "transform-test.no-expectations"
    ::errors/unknown-placeholder        "transform-test.unknown-placeholder"
    ::errors/missing-input-columns      "transform-test.missing-input-columns"
    ::errors/colliding-columns          "transform-test.colliding-columns"
+   ::errors/missing-fixture            "transform-test.missing-fixture"
+   ::errors/unreadable-fixture         "transform-test.unreadable-fixture"
+   ::errors/no-output                  "transform-test.no-output"
+   ::errors/parameters-not-taken       "transform-test.parameters-not-taken"
+   ::errors/invalid-parameters         "transform-test.invalid-parameters"
+   ::errors/unsupported-action         "transform-test.unsupported-action"
+   ::errors/actions-disabled           "transform-test.actions-disabled"
+   ::errors/shared-write-login         "transform-test.shared-write-login"
+   ::errors/impersonated-user          "transform-test.impersonated-user"
    ::errors/archived-subject           "transform-test.archived-subject"
    ::errors/unsupported-transform      "transform-test.unsupported-transform"
    ::errors/unsupported-driver         "transform-test.unsupported-driver"

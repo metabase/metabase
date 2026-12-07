@@ -8,9 +8,9 @@
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.analyze.table-chunks :as table-chunks]
    [metabase.sync.db :as sync.db]
-   [metabase.sync.interface :as i]
    [metabase.sync.settings :as sync.settings]
    [metabase.sync.updates :as sync.updates]
    [metabase.sync.util :as sync-util]
@@ -20,7 +20,8 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.warehouse-schema.field-values.distinct-batch :as distinct-batch]
-   [metabase.warehouse-schema.models.field-values :as field-values]))
+   [metabase.warehouse-schema.models.field-values :as field-values]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]))
 
 (defn- result->delta [result]
   (cond
@@ -28,6 +29,14 @@
     (= ::field-values/fv-created result) {:created 1}
     (= ::field-values/fv-updated result) {:updated 1}
     (= ::field-values/fv-deleted result) {:deleted 1}))
+
+(defn- too-large-delta
+  "The count for `change`, what [[field-values/field-values-change]] returned for a Field, with `result`, its outcome
+  or the Throwable writing it threw, when the Field has more values than its list holds."
+  [change result]
+  (when (and (:too-large? change)
+             (not (instance? Throwable result)))
+    {:too-large 1}))
 
 (defn- fields-to-scan
   "Up to `limit` active, normal-visibility Fields of each of `tables`, by Table id, ordered by id so that the
@@ -65,8 +74,10 @@
   "Initial counter map for a sync run.
   - `:probed`  fields we attempted to fetch distinct values for (active list-eligible fields)
   - `:queries` warehouse queries actually issued (1 per UNION batch on SQL, 1 per field on non-SQL)
-  - `:created`/`:updated`/`:deleted`/`:errors` per-field outcomes (`::fv-skipped` is not counted)"
-  {:errors 0, :created 0, :updated 0, :deleted 0, :probed 0, :queries 0})
+  - `:created`/`:updated`/`:deleted`/`:errors` per-field outcomes (`::fv-skipped` is not counted)
+  - `:too-large` fields with more values than their list holds, whatever the outcome. Which values the warehouse
+    returns for such a field is arbitrary, so an `:updated` outcome for one can be a rewrite with no change in the data"
+  {:errors 0, :created 0, :updated 0, :deleted 0, :probed 0, :queries 0, :too-large 0})
 
 (defn- fetch-distinct-for-table
   "Run all UNION batches for `fields` from `table` of a Database of `driver`. Returns
@@ -175,10 +186,11 @@
                                                    (:result change))))
         outcomes (mapv outcome pairs)]
     (record-scan-times! (map vector (map first pairs) outcomes) scanned-at)
-    (transduce (map result->delta)
+    (transduce (map (fn [[[_field change] result]]
+                      (merge (result->delta result) (too-large-delta change result))))
                (partial merge-with +)
                (assoc empty-counts :probed (count pairs))
-               outcomes)))
+               (map vector pairs outcomes))))
 
 (defn- sync-fields-of-tables!
   "Fetch distinct values for the Fields of each of `tables`, by `table-id->fields`, each Table's Database by
@@ -256,8 +268,8 @@
   "Update the FieldValues of the Fields of `tables` that need it, reading their Fields and FieldValues together, with
   one UNION ALL query per Table on SQL drivers and one DISTINCT query per Field elsewhere, with the ::scan-options
   `opts`."
-  [database :- i/DatabaseInstance
-   tables   :- [:sequential i/TableInstance]
+  [database :- ::lib.schema.metadata/database
+   tables   :- [:sequential ::warehouse-schema.schema/table]
    opts     :- ::scan-options]
   (let [limit             (sync.settings/scan-max-fields-per-table)
         table-id->scanned (fields-to-scan tables (inc limit))
@@ -281,20 +293,20 @@
   "Update the FieldValues for all Fields (as needed) for `table`.
   SQL drivers use a single UNION ALL query covering every list-eligible field with an active
   FieldValues row. Non-SQL drivers fall back to sequential per-field DISTINCT queries."
-  ([table :- i/TableInstance]
+  ([table :- ::warehouse-schema.schema/table]
    (update-field-values-for-table! (driver.u/lib-database (:db_id table)) table))
 
-  ([database :- i/DatabaseInstance
-    table    :- i/TableInstance]
+  ([database :- ::lib.schema.metadata/database
+    table    :- ::warehouse-schema.schema/table]
    (update-field-values-for-tables! database [table] {:rescan? false})))
 
 (mu/defn rescan-field-values-for-table!
   "[[update-field-values-for-table!]] for a rescan a user asked for."
-  [table :- i/TableInstance]
+  [table :- ::warehouse-schema.schema/table]
   (update-field-values-for-tables! (driver.u/lib-database (:db_id table)) [table] {:rescan? true}))
 
 (mu/defn- update-field-values-for-database!
-  [database :- i/DatabaseInstance
+  [database :- ::lib.schema.metadata/database
    opts     :- ::scan-options]
   (tracing/with-span :sync "field-values.update" {:db/id (:id database)}
     (let [groups (table-chunks/groups (sync-util/reducible-sync-tables database)
@@ -302,9 +314,9 @@
                                       (inc (sync.settings/scan-max-fields-per-table)))]
       (transduce (map #(update-field-values-for-tables! database % opts)) (partial merge-with +) groups))))
 
-(defn- update-field-values-summary [{:keys [created updated deleted errors probed queries]}]
-  (format "Updated %d field value sets, created %d, deleted %d with %d errors (probed %d fields in %d queries)"
-          updated created deleted errors probed queries))
+(defn- update-field-values-summary [{:keys [created updated deleted errors probed queries too-large]}]
+  (format "Updated %d field value sets, created %d, deleted %d with %d errors (probed %d fields in %d queries, %d too large)"
+          updated created deleted errors probed queries (or too-large 0)))
 
 (defn- delete-expired-advanced-field-values-summary [{:keys [deleted]}]
   (format "Deleted %d expired advanced fieldvalues" deleted))
@@ -347,7 +359,7 @@
         (sync-fields-grouped-by-table! on-demand-fields)))))
 
 (mu/defn- delete-expired-advanced-field-values-for-database!
-  [database :- i/DatabaseInstance]
+  [database :- ::lib.schema.metadata/database]
   (tracing/with-span :sync "field-values.delete-expired-advanced" {:db/id (:id database)}
     (let [ids (field-values/expired-advanced-ids-of-database (u/the-id database))]
       (when (seq ids)

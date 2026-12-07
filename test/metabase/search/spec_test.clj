@@ -105,8 +105,8 @@
                                {:search-model "table",
                                 :fields
                                 #{:active :description :schema :name :id :db_id :initial_sync_status :display_name
-                                  :visibility_type :view_count :created_at :updated_at
-                                  :data_layer :data_authority}
+                                  :view_count :created_at :updated_at
+                                  :data_layer}
                                 :where        [:= :updated.id :this.id]}},
                  :TableUserSettings #{{:search-model "segment"
                                        :fields       #{:collection_id :is_published}
@@ -118,7 +118,7 @@
                                 :fields #{:name :router_database_id}
                                 :where [:= :updated.id :this.db_id]}}
                  :Segment    #{{:search-model "segment"
-                                :fields       #{:description :archived :table_id :name :id :updated_at}
+                                :fields       #{:description :archived :table_id :name :id :updated_at :creator_id}
                                 :where        [:= :updated.id :this.id]}}
                  :Collection #{{:search-model "collection"
                                 :fields       #{:authority_level :archived :description :name :type :id

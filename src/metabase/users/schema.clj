@@ -25,7 +25,7 @@
 
 (mr/def ::user.type
   "The `:type` column of a User."
-  (ms/enum-keywords-and-strings :internal :personal :api-key))
+  (ms/enum-keywords-and-strings :internal :personal :api-key :permission-preview))
 
 (def NewUser
   "Required/optionals parameters needed to create a new user (for any backend)"
@@ -143,7 +143,7 @@
    [:can-access-data-studio? {:optional true} [:maybe :boolean]]
    [:tenant-filter           {:optional true} [:maybe [:or ms/PositiveInt [:enum :all :external]]]]
    [:sort                    {:optional true} [:maybe [:enum :first-name :last-name]]]
-   [:limit                   {:optional true} [:maybe ms/PositiveInt]]
+   [:limit                   {:optional true} [:maybe ms/IntGreaterThanOrEqualToZero]]
    [:offset                  {:optional true} [:maybe ms/IntGreaterThanOrEqualToZero]]])
 
 (mr/def ::user-parameter-value.value

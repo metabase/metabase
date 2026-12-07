@@ -369,6 +369,38 @@
   [rows :- [:sequential ::metabot.schema/metabot-used-table.create]]
   (t2/insert! :model/MetabotUsedTable rows))
 
+;;; ------------------------------------------- LLM calls and tool calls -------------------------------------------
+
+(mu/defn abort-open-llm-calls! :- :int
+  "Set the MetabotLlmCalls of the MetabotMessages with `message-ids` that have no end to `aborted`, ended at
+  `finished-at`, one statement per partition of ids. Returns the number of rows updated."
+  [message-ids :- [:sequential ms/PositiveInt]
+   finished-at :- ms/TemporalInstant]
+  (mdb/sum-batched mdb/update-partition-size
+                   #(t2/update! :model/MetabotLlmCall :message_id [:in %] :finished_at nil
+                                {:status "aborted" :finished_at finished-at})
+                   message-ids))
+
+(mu/defn abort-open-tool-calls! :- :int
+  "Set the MetabotToolCalls of the MetabotMessages with `message-ids` that have no end to `aborted`, ended at
+  `finished-at`, one statement per partition of ids. Returns the number of rows updated."
+  [message-ids :- [:sequential ms/PositiveInt]
+   finished-at :- ms/TemporalInstant]
+  (mdb/sum-batched mdb/update-partition-size
+                   #(t2/update! :model/MetabotToolCall :message_id [:in %] :finished_at nil
+                                {:status "aborted" :finished_at finished-at})
+                   message-ids))
+
+(mu/defn llm-call-ids-started-before :- [:sequential ms/PositiveInt]
+  "The ids of the MetabotLlmCalls started before `cutoff`."
+  [cutoff :- ms/TemporalInstant]
+  (vec (t2/select-pks-vec :model/MetabotLlmCall {:where [:< :started_at cutoff]})))
+
+(mu/defn tool-call-ids-created-before :- [:sequential ms/PositiveInt]
+  "The ids of the MetabotToolCalls submitted before `cutoff`."
+  [cutoff :- ms/TemporalInstant]
+  (vec (t2/select-pks-vec :model/MetabotToolCall {:where [:< :created_at cutoff]})))
+
 ;;; -------------------------------------------------- AI usage --------------------------------------------------
 
 (mu/defn usage-log-ids-created-before :- [:sequential ms/PositiveInt]
@@ -474,7 +506,7 @@
                                   :db_id database-id
                                   :name [:in %]
                                   :active true
-                                  :visibility_type nil)
+                                  :data_layer [:not= :hidden])
                       table-names))
 
 (mu/defn active-table-with-columns
@@ -520,11 +552,11 @@
   (mdb/select-batched #(t2/select [:model/Table :id :name :schema :db_id] :id [:in %]) table-ids))
 
 (mu/defn table-curation-rows
-  "The ID, Database ID, active flag, visibility type, data layer, data authority, and published flag (nil when not set)
-  of the Tables with `table-ids`."
+  "The ID, Database ID, active flag, data layer, and published flag (nil when not set) of the Tables with
+  `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (mdb/select-batched
-   #(t2/select [:model/Table :t.id :t.db_id :t.active :t.visibility_type :t.data_layer :t.data_authority :s.is_published]
+   #(t2/select [:model/Table :t.id :t.db_id :t.active :t.data_layer :s.is_published]
                {:from      [[(t2/table-name :model/Table) :t]]
                 :left-join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]]
                 :where     [:in :t.id %]})
@@ -539,7 +571,7 @@
                                   :db_id database-id
                                   :id [:in %]
                                   :active true
-                                  :visibility_type nil)
+                                  :data_layer [:not= :hidden])
                       table-ids))
 
 (defn- current-user-visible-table-clause
@@ -561,7 +593,7 @@
                                     :db_id database-id
                                     :id [:in %]
                                     :active true
-                                    :visibility_type nil
+                                    :data_layer [:not= :hidden]
                                     visible-clause)
                         table-ids)))
 
@@ -578,7 +610,7 @@
                         (t2/reducible-select [:model/Table :id :name :schema :description]
                                              :db_id database-id
                                              :active true
-                                             :visibility_type nil
+                                             :data_layer [:not= :hidden]
                                              clause))
         clause        (current-user-visible-table-clause)]
     (if (> (count excluded-table-ids) mdb/select-partition-size)
@@ -601,7 +633,7 @@
   (t2/select [:model/Table :id :db_id :name :schema :description]
              :db_id database-id
              :active true
-             :visibility_type nil
+             :data_layer [:not= :hidden]
              (assoc (current-user-visible-table-clause)
                     :order-by [[:view_count :desc]]
                     :limit    limit)))
@@ -613,7 +645,7 @@
   (t2/select [:model/Table :id :name :schema]
              :db_id database-id
              :active true
-             :visibility_type nil
+             :data_layer [:not= :hidden]
              {:limit limit}))
 
 (mu/defn active-tables-for-database
@@ -1042,6 +1074,17 @@
   [dashboard-id :- ::lib.schema.id/dashboard]
   (t2/select [:model/DashboardTab :id :name] :dashboard_id dashboard-id {:order-by [[:position :asc] [:id :asc]]}))
 
+(mu/defn dashcard
+  "The DashboardCard with `dashcard-id` on the Dashboard with `dashboard-id`, or nil."
+  [dashboard-id :- ::lib.schema.id/dashboard
+   dashcard-id  :- ::lib.schema.id/dashcard]
+  (t2/select-one :model/DashboardCard :id dashcard-id :dashboard_id dashboard-id))
+
+(mu/defn dashcard-has-series?
+  "Whether the DashboardCard with `dashcard-id` shows other Cards as series beside its own."
+  [dashcard-id :- ::lib.schema.id/dashcard]
+  (t2/exists? :model/DashboardCardSeries :dashboardcard_id dashcard-id))
+
 (mu/defn dashcards
   "The ID, Card, action, tab, position, size, filter mappings, and settings of the DashboardCards of the Dashboard
   with `dashboard-id`, in grid order."
@@ -1307,3 +1350,44 @@
   (let [collection-ids (distinct collection-ids)]
     (= (count collection-ids)
        (t2/count :model/Collection :id [:in collection-ids] :worktree_id mdb/default-worktree-id))))
+
+;;; ----------------------------------------------- Prompt snapshots -----------------------------------------------
+
+(mu/defn prompt-snapshot-exists? :- :boolean
+  "Whether a MetabotPromptSnapshot with `kind` and `hash` exists."
+  [kind  :- ::metabot.schema/metabot-prompt-snapshot.kind
+   hash  :- :string]
+  (t2/exists? :model/MetabotPromptSnapshot :kind kind :hash hash))
+
+(mu/defn prompt-snapshots :- [:sequential ::metabot.schema/metabot-prompt-snapshot]
+  "The MetabotPromptSnapshots with one of `kind+hashes`, a collection of `[kind hash]` pairs, in one statement."
+  [kind+hashes :- [:sequential [:tuple ::metabot.schema/metabot-prompt-snapshot.kind :string]]]
+  (if (empty? kind+hashes)
+    []
+    (t2/select :model/MetabotPromptSnapshot
+               {:where (into [:or]
+                             (map (fn [[kind hash]] [:and [:= :kind kind] [:= :hash hash]]))
+                             kind+hashes)})))
+
+(def ^:private prompt-snapshot-kind->message-column
+  "The `metabot_message` column that names the MetabotPromptSnapshots of each kind."
+  {"system_prompt"       :system_prompt_hash
+   "custom_instructions" :custom_instructions_hash
+   "tools"               :tools_hash})
+
+(mu/defn delete-unreferenced-prompt-snapshots! :- :int
+  "Delete the MetabotPromptSnapshots created before `cutoff` that no MetabotMessage names by the hash column of
+  their kind, one statement per kind. Returns the number of rows deleted."
+  [cutoff :- ms/TemporalInstant]
+  (transduce
+   (map (fn [[kind column]]
+          (t2/delete! :model/MetabotPromptSnapshot
+                      {:where [:and
+                               [:= :kind kind]
+                               [:< :created_at cutoff]
+                               [:not [:exists ^:allow-subquery {:select [[[:inline 1]]]
+                                                                :from   [[:metabot_message :m]]
+                                                                :where  [:= (keyword (str "m." (name column)))
+                                                                         :metabot_prompt_snapshot.hash]}]]]})))
+   + 0
+   prompt-snapshot-kind->message-column))

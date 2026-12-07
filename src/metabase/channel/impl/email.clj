@@ -14,7 +14,6 @@
    [metabase.channel.email.logo :as email.logo]
    [metabase.channel.email.messages :as messages]
    [metabase.channel.email.result-attachment :as email.result-attachment]
-   [metabase.channel.impl.util :as impl.util]
    [metabase.channel.models.channel :as models.channel]
    [metabase.channel.params :as channel.params]
    [metabase.channel.render.core :as channel.render]
@@ -250,14 +249,16 @@
                                                ;; UI only allow one subscription per card notification
                                                :alert_schedule  (some-> subscriptions first :cron_schedule channel.shared/friendly-cron-description)
                                                :goal_value      goal
-                                               :management_text (if (nil? non-user-email)
-                                                                  "Manage your subscriptions"
-                                                                  "Unsubscribe")
-                                               :management_url  (if (nil? non-user-email)
-                                                                  (urls/notification-management-url)
-                                                                  (let [email-handler-id (:notification_handler_id
-                                                                                          (m/find-first #(= non-user-email (-> % :details :value)) recipients))]
-                                                                    (notification-unsubscribe-url-for-non-user email-handler-id non-user-email)))}))]
+                                               :management_text (when (:id notification_card)
+                                                                  (if (nil? non-user-email)
+                                                                    "Manage your subscriptions"
+                                                                    "Unsubscribe"))
+                                               :management_url  (when (:id notification_card)
+                                                                  (if (nil? non-user-email)
+                                                                    (urls/notification-management-url)
+                                                                    (let [email-handler-id (:notification_handler_id
+                                                                                            (m/find-first #(= non-user-email (-> % :details :value)) recipients))]
+                                                                      (notification-unsubscribe-url-for-non-user email-handler-id non-user-email))))}))]
     (construct-emails template message-context-fn attachments recipients)))
 
 ;; ------------------------------------------------------------------------------------------------;;
@@ -293,6 +294,7 @@
   (let [{:keys [dashboard_parts
                 dashboard_subscription
                 parameters
+                top_level_parameters
                 dashboard]} payload
         template            (or template (payload-type->default-template payload_type))
         timezone            (or (:timezone payload)
@@ -354,8 +356,7 @@
                                                                           (urls/notification-management-url)
                                                                           (pulse-unsubscribe-url-for-non-user (:id dashboard_subscription) non-user-email))
                                                     :filters            (when-not attachment_only
-                                                                          (some-> (seq parameters)
-                                                                                  (impl.util/remove-inline-parameters dashboard_parts)
+                                                                          (some-> (seq top_level_parameters)
                                                                                   (render.util/render-parameters)))})
                                   (m/update-existing-in [:payload :dashboard :description] #(markdown/process-markdown % :html (system/site-url)))))]
     (construct-emails template message-context-fn attachments recipients)))
@@ -363,27 +364,6 @@
 ;; ------------------------------------------------------------------------------------------------;;
 ;;                                         System Events                                           ;;
 ;; ------------------------------------------------------------------------------------------------;;
-
-(defn- notification-recipients->emails
-  [recipients notification-payload]
-  (into [] cat (for [recipient recipients
-                     :let [details (:details recipient)
-                           emails (case (:type recipient)
-                                    :notification-recipient/user
-                                    (when (not= :api-key (-> recipient :user :type))
-                                      [(-> recipient :user :email)])
-                                    :notification-recipient/group
-                                    (->> recipient :permissions_group :members
-                                         (remove #(= :api-key (:type %)))
-                                         (map :email))
-                                    :notification-recipient/raw-value
-                                    [(:value details)]
-                                    :notification-recipient/template
-                                    [(not-empty (channel.params/substitute-params (:pattern details) notification-payload :ignore-missing? (:is_optional details)))]
-                                    nil)]
-                     :let  [emails (filter some? emails)]
-                     :when (seq emails)]
-                 emails)))
 
 (mu/defmethod channel/render-notification
   [:channel/email :notification/system-event]
@@ -403,6 +383,6 @@
                                 [(make-message-attachment (first (:attachment logo)))])
         attachments           logo-attachment]
     [(construct-email (channel.params/substitute-params (-> template :details :subject) updated-payload)
-                      (notification-recipients->emails recipients updated-payload)
+                      (email/notification-recipients->emails recipients updated-payload)
                       (render-message-body template updated-payload attachments)
                       (-> template :details :recipient-type keyword))]))

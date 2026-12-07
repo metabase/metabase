@@ -24,7 +24,8 @@
 (task/defjob OsiAiContextSync
   "Reconciles the library entity index (pgvector) with the appdb."
   {:saved-class "metabase_enterprise.entity_retrieval.task.sync.OsiAiContextSync"
-   :concurrent? false}
+   :concurrent? false
+   :worktree-scope :main}
   [_ctx]
   (when (entity-retrieval.core/available?)
     (try

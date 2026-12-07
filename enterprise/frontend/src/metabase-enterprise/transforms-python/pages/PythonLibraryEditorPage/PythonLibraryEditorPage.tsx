@@ -14,7 +14,7 @@ import {
   useGetPythonLibraryQuery,
   useUpdatePythonLibraryMutation,
 } from "metabase-enterprise/api/python-transform-library";
-import { getIsRemoteSyncReadOnly } from "metabase-enterprise/remote_sync/selectors";
+import { getIsCurrentWorktreeReadOnly } from "metabase-enterprise/remote_sync/selectors";
 
 import { PythonEditor } from "../../components/PythonEditor";
 
@@ -39,7 +39,7 @@ type PythonLibraryEditorProps = {
 
 function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
   const [source, setSource] = useState(EMPTY_LIBRARY_SOURCE);
-  const isRemoteSyncReadOnly = useSelector(getIsRemoteSyncReadOnly);
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const {
     data: library,
@@ -109,7 +109,7 @@ function PythonLibraryEditor({ path }: PythonLibraryEditorProps) {
               size="compact"
               className={S.flexStart}
               color="warning"
-              title={t`The Python library is not editable because Remote Sync is in read-only mode.`}
+              title={t`The Python library is not editable because synced content is read-only here.`}
               w="auto"
             />
           )}

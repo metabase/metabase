@@ -8,6 +8,7 @@
    [clojure.test :refer :all]
    [metabase.api.response :as api.response]
    [metabase.collections.core :as collections]
+   [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.sql-jdbc.connection :as sql-jdbc.conn]
    [metabase.driver.util :as driver.u]
@@ -18,6 +19,7 @@
    [metabase.permissions.core :as perms]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.sync.core :as sync]
    [metabase.test :as mt]
    [metabase.test.http-client :as client]
@@ -487,7 +489,6 @@
               {:description     "What a nice table!"
                :entity_type     nil
                :schema          ""
-               :visibility_type "hidden"
                :display_name    "Userz"
                :is_writable     nil
                :data_source      "transform"
@@ -510,12 +511,12 @@
 
 (deftest ^:parallel update-table-test-3
   (testing "PUT /api/table/:id"
-    (testing "Don't change visibility_type when updating properties (#22287)"
+    (testing "Don't change data_layer when updating properties (#22287)"
       (doseq [property [:caveats :points_of_interest :description :display_name]]
-        (mt/with-temp [:model/Table table {:visibility_type "hidden"}]
+        (mt/with-temp [:model/Table table {:data_layer :hidden}]
           (mt/user-http-request :crowberto :put 200 (format "table/%d" (u/the-id table))
                                 {property (mt/random-name)})
-          (is (= :hidden (user-table-fn :visibility_type (:id table)))))))))
+          (is (= :hidden (user-table-fn :data_layer (:id table)))))))))
 
 (deftest ^:parallel update-table-test-4
   (testing "PUT /api/table/:id"
@@ -533,15 +534,11 @@
           (mt/user-http-request :crowberto :put 200 (format "table/%d" (u/the-id table))
                                 {:active false, :data_authority "unconfigured"})
           (is (= :unconfigured (user-table-fn :data_authority (u/the-id table)))))
-        (testing "Can set data_authority to authoritative"
-          (mt/user-http-request :crowberto :put 200 (format "table/%d" (u/the-id table))
-                                {:data_authority "authoritative"})
-          (is (= :authoritative (user-table-fn :data_authority (u/the-id table)))))
-        (testing "Can set data_authority between different values"
+        (testing "Can set data_authority to computed"
           (mt/user-http-request :crowberto :put 200 (format "table/%d" (u/the-id table))
                                 {:data_authority "computed"})
           (is (= :computed (user-table-fn :data_authority (u/the-id table)))))
-        (testing "Can set data_authority to ingested"
+        (testing "Can set data_authority between different values"
           (mt/user-http-request :crowberto :put 200 (format "table/%d" (u/the-id table))
                                 {:data_authority "ingested"})
           (is (= :ingested (user-table-fn :data_authority (u/the-id table)))))
@@ -549,10 +546,11 @@
           (is (= "Cannot set data_authority back to unconfigured once it has been configured"
                  (mt/user-http-request :crowberto :put 400 (format "table/%d" (u/the-id table))
                                        {:data_authority "unconfigured"}))))
-        (testing "Cannot set data_authority to unknown via API"
-          (is (= [:data_authority]
-                 (keys (:errors (mt/user-http-request :crowberto :put 400 (format "table/%d" (u/the-id table))
-                                                      {:data_authority "unknown"}))))))))))
+        (testing "Cannot set data_authority to unknown or the retired authoritative via API (BOT-2735)"
+          (doseq [value ["unknown" "authoritative"]]
+            (is (= [:data_authority]
+                   (keys (:errors (mt/user-http-request :crowberto :put 400 (format "table/%d" (u/the-id table))
+                                                        {:data_authority value})))))))))))
 
 (deftest ^:parallel unknown-data-authority-value-test
   (testing "Tables with unknown data_authority values from database are read as :unknown"
@@ -592,25 +590,23 @@
             (letfn [(set-visibility! [state]
                       (testing (format "Set state => %s" (pr-str state))
                         (mt/user-http-request :crowberto :put 200 (format "table/%d" (:id table))
-                                              {:display_name    "Userz"
-                                               :visibility_type state
-                                               :description     "What a nice table!"})))
+                                              {:display_name "Userz"
+                                               :data_layer   state
+                                               :description  "What a nice table!"})))
                     (set-name! []
                       (testing "set display name"
                         (mt/user-http-request :crowberto :put 200 (format "table/%d" (:id table))
                                               {:display_name (mt/random-name)
                                                :description  "What a nice table!"})))]
               (set-visibility! "hidden")
-              (set-visibility! nil)     ; <- should get synced
+              (set-visibility! "internal") ; <- should get synced
               (is (= 1
                      @called))
               (set-visibility! "hidden")
-              (set-visibility! "cruft")
-              (set-visibility! "technical")
-              (set-visibility! nil)     ; <- should get synced again
+              (set-visibility! "final")    ; <- should get synced again
               (is (= 2
                      @called))
-              (set-visibility! "technical")
+              (set-visibility! "hidden")
               (is (= 2
                      @called))
               (testing "Update table's properties shouldn't trigger sync"
@@ -622,21 +618,35 @@
   (testing "Bulk updating visibility"
     (let [unhidden-ids (atom #{})]
       (mt/with-temp [:model/Table {id-1 :id} {}
-                     :model/Table {id-2 :id} {:visibility_type "hidden"}]
+                     :model/Table {id-2 :id} {:data_layer :hidden}]
         (mt/with-dynamic-fn-redefs [sync/sync-tables-in-background! (fn [unhidden] (reset! unhidden-ids (set (map :id unhidden))))]
           (letfn [(set-many-vis! [ids state]
                     (reset! unhidden-ids #{})
-                    (testing (format "Set visibility type => %s" (pr-str state))
+                    (testing (format "Set data layer => %s" (pr-str state))
                       (mt/user-http-request :crowberto :put 200 "table/"
-                                            {:ids ids :visibility_type state})))]
-            (set-many-vis! [id-1 id-2] nil) ;; unhides only 2
+                                            {:ids ids :data_layer state})))]
+            (set-many-vis! [id-1 id-2] "internal") ;; unhides only 2
             (is (= @unhidden-ids #{id-2}))
             (set-many-vis! [id-1 id-2] "hidden")
             (is (= #{}
                    @unhidden-ids)) ;; no syncing when they are hidden
 
-            (set-many-vis! [id-1 id-2] nil) ;; both are made unhidden so both synced
+            (set-many-vis! [id-1 id-2] "internal") ;; both are made unhidden so both synced
             (is (= @unhidden-ids #{id-1 id-2}))))))))
+
+(deftest unhide-through-data-layer-syncs-table-test
+  (let [unhidden-ids (atom #{})]
+    (mt/with-temp [:model/Table {id-1 :id} {}
+                   :model/Table {id-2 :id} {:data_layer :hidden}
+                   :model/Table {id-3 :id} {:data_layer :hidden}]
+      (mt/with-dynamic-fn-redefs [sync/sync-tables-in-background! (fn [unhidden] (reset! unhidden-ids (set (map :id unhidden))))]
+        (testing "PUT /api/table/:id with non-hidden data_layer syncs hidden table"
+          (mt/user-http-request :crowberto :put 200 (format "table/%d" id-2) {:data_layer "internal"})
+          (is (= #{id-2} @unhidden-ids)))
+        (testing "PUT /api/table/ with non-hidden data_layer syncs only hidden tables"
+          (reset! unhidden-ids #{})
+          (mt/user-http-request :crowberto :put 200 "table/" {:ids [id-1 id-3] :data_layer "internal"})
+          (is (= #{id-3} @unhidden-ids)))))))
 
 (deftest ^:parallel get-fks-test
   (testing "GET /api/table/:id/fks"
@@ -1225,24 +1235,17 @@
                  {:display_name "Products"}]
                 (list-tables :term "P" :data-layer "internal")))))))
 
-(deftest ^:parallel update-table-visibility-sync-test
-  (testing "PUT /api/table/:id visibility field synchronization"
+(deftest ^:parallel update-table-data-layer-test
+  (testing "PUT /api/table/:id data_layer"
     (mt/with-temp [:model/Table table {}]
-      (testing "updating visibility_type syncs to data_layer"
+      (testing "updating data_layer to hidden hides table"
         (mt/user-http-request :crowberto :put 200 (format "table/%d" (u/the-id table))
-                              {:visibility_type "hidden"})
-        (is (= :hidden (user-table-fn :data_layer (u/the-id table))))
-        (is (= :hidden (user-table-fn :visibility_type (u/the-id table)))))
-      (testing "updating data_layer syncs to visibility_type"
+                              {:data_layer "hidden"})
+        (is (= :hidden (user-table-fn :data_layer (u/the-id table)))))
+      (testing "updating data_layer to internal unhides table"
         (mt/user-http-request :crowberto :put 200 (format "table/%d" (u/the-id table))
                               {:data_layer "internal"})
-        (is (= :internal (user-table-fn :data_layer (u/the-id table))))
-        (is (= nil (user-table-fn :visibility_type (u/the-id table)))))
-      (testing "cannot update both visibility_type and data_layer at once"
-        (is (= "Cannot update both visibility_type and data_layer"
-               (mt/user-http-request :crowberto :put 400 (format "table/%d" (u/the-id table))
-                                     {:visibility_type  "hidden"
-                                      :data_layer "hidden"})))))))
+        (is (= :internal (user-table-fn :data_layer (u/the-id table))))))))
 
 (deftest orphan-only-filter-test
   (testing "GET /api/table?orphan-only=true"
@@ -1403,17 +1406,6 @@
       (is (= #{by-email} (listed-table-ids db-id :owner-email "table-owner@example.com")))
       (is (= #{by-other-email} (listed-table-ids db-id :owner-email "other-table-owner@example.com"))))))
 
-(deftest visibility-type-filter-test
-  (testing "GET /api/table?visibility-type="
-    (mt/with-temp [:model/Database {db-id :id} {}
-                   :model/Table {hidden :id} {:db_id db-id :name "table_1" :active true :visibility_type :hidden}
-                   :model/Table {technical :id} {:db_id db-id :name "table_2" :active true
-                                                 :visibility_type :technical}
-                   :model/Table {visible :id} {:db_id db-id :name "table_3" :active true}]
-      (is (= #{hidden technical visible} (listed-table-ids db-id)))
-      (is (= #{hidden} (listed-table-ids db-id :visibility-type "hidden")))
-      (is (= #{technical} (listed-table-ids db-id :visibility-type "technical"))))))
-
 (deftest data-source-filter-test
   (testing "GET /api/table?data-source="
     (mt/with-temp [:model/Database {db-id :id} {}
@@ -1516,17 +1508,17 @@
             (is (map? response))))))))
 
 (deftest bulk-update-tables-visibility-persists-test
-  (testing "PUT /api/table with an ids vector flips visibility_type on every listed table"
-    (mt/with-temp [:model/Table {t1 :id} {:db_id (mt/id) :visibility_type nil}
-                   :model/Table {t2 :id} {:db_id (mt/id) :visibility_type nil}]
+  (testing "PUT /api/table with an ids vector flips data_layer on every listed table"
+    (mt/with-temp [:model/Table {t1 :id} {:db_id (mt/id)}
+                   :model/Table {t2 :id} {:db_id (mt/id)}]
       (mt/user-http-request :crowberto :put 200 "table"
-                            {:ids [t1 t2] :visibility_type "hidden"})
+                            {:ids [t1 t2] :data_layer "hidden"})
       (is (= [:hidden :hidden]
-             (map #(user-table-fn :visibility_type %) [t1 t2])))
+             (map #(user-table-fn :data_layer %) [t1 t2])))
       (mt/user-http-request :crowberto :put 200 "table"
-                            {:ids [t1 t2] :visibility_type nil})
-      (is (= [nil nil]
-             (map #(user-table-fn :visibility_type %) [t1 t2]))))))
+                            {:ids [t1 t2] :data_layer "internal"})
+      (is (= [:internal :internal]
+             (map #(user-table-fn :data_layer %) [t1 t2]))))))
 
 (deftest bulk-update-tables-collection-id-persists-test
   (testing "PUT /api/table with an ids vector moves every listed published table to collection_id"
@@ -1735,3 +1727,22 @@
         (let [small (request-statement-count :get 200 "table")]
           (dotimes [_ 4] (insert-fk-star! 0 group-id))
           (is (= small (request-statement-count :get 200 "table"))))))))
+
+(deftest update-table-in-worktree-test
+  (when config/ee-available?
+    (mt/test-driver :h2
+      (worktree.tu/with-worktree [worktree-id]
+        (mt/with-temp [:model/Database {db-id :id}    {}
+                       :model/Table    {table-id :id} {:db_id db-id :display_name "Main name" :description "Main description"}]
+          (let [opts (worktree.tu/worktree-request-options worktree-id)
+                path (str "table/" table-id)]
+            (testing "worktree edit is what worktree reads"
+              (is (=? {:display_name "Worktree name" :description "Worktree description"}
+                      (mt/user-http-request :crowberto :put 200 path opts
+                                            {:display_name "Worktree name" :description "Worktree description"})))
+              (is (=? {:display_name "Worktree name" :description "Worktree description"}
+                      (mt/user-http-request :crowberto :get 200 path opts))))
+            (testing "main app keeps its Table as it was"
+              (is (=? {:display_name "Main name" :description "Main description"}
+                      (mt/user-http-request :crowberto :get 200 path)))
+              (is (= "Main name" (user-table-fn :display_name table-id))))))))))

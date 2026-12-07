@@ -33,14 +33,14 @@
 
 (defenterprise request-data-app
   "What a data-app `request` is checked as: the app its slug names by [[data-apps/data-app-slug]], checked by
-  [[live-app-by-slug]], so a missing or disabled app is a 404 and an unreadable one a 403, or, for a dev preview's
-  request, a preview of the app its slug names, whether the app exists or not; nil for a request that is not a data
-  app's."
+  [[live-app-by-slug]], so a missing or disabled app is a 404 and an unreadable one a 403, or, for a superuser's dev
+  preview request, a preview of the app its slug names, whether the app exists or not; nil for a request that is not
+  a data app's."
   :feature :data-apps
   [request]
   (when (data-apps/data-app-request? request)
     (let [slug (data-apps/data-app-slug request)]
-      (if (data-apps/data-app-dev-request? request)
+      (if (and api/*is-superuser?* (data-apps/data-app-dev-request? request))
         {:slug (api/check-404 slug)}
         (live-app-by-slug slug)))))
 

@@ -1037,7 +1037,7 @@
 (deftest display-values-are-not-changed-in-worktree-test
   (when config/ee-available?
     (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
-      (mdb/with-worktree-scope {:type :worktree :worktree-id worktree-id}
+      (mdb/with-worktree-scope worktree-id
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Display values can only be changed in the default worktree"
                               (mt/with-temp [:model/FieldValues _ {:field_id              (mt/id :venues :price)
                                                                    :type                  :full

@@ -44,8 +44,10 @@
 ;;; ------------------------------------------------ Method dispatch -----------------------------------------------
 
 (defn- handle-tools-list [id _params session-id]
-  (let [supports-mcp-ui? (mcp.session/supports-mcp-ui? session-id)]
-    (transport/jsonrpc-response id {:tools (registry/list-tools {:supports-mcp-ui? supports-mcp-ui?})})))
+  (let [options {:supports-mcp-ui?        (mcp.session/supports-mcp-ui? session-id)
+                 :standard-input-schemas? (mcp.session/standard-input-schemas? session-id)
+                 :json-string-objects?    (mcp.session/classic-copilot-studio? session-id)}]
+    (transport/jsonrpc-response id {:tools (registry/list-tools options)})))
 
 (defn- step-up-scopes
   "The `scope` an `insufficient_scope` challenge asks for: the `surface-scopes` that are `required` or that
@@ -82,9 +84,10 @@
                             session-id
                             tool-name
                             arguments
-                            {:client-info      client-info
-                             :supports-mcp-ui? supports-mcp-ui?
-                             :request-context  request-context})]
+                            {:client-info            client-info
+                             :supports-mcp-ui?       supports-mcp-ui?
+                             :classic-copilot-studio? (mcp.session/classic-copilot-studio? session-id)
+                             :request-context        request-context})]
     (if-let [{:keys [code message insufficient-scope]} error]
       (cond-> (transport/jsonrpc-error id code message)
         insufficient-scope (with-step-up-challenge token-scopes insufficient-scope))
