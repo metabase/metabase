@@ -1,0 +1,295 @@
+(ns metabase.sync.metadata-sync.merge-test
+  (:require
+   [clojure.test :refer :all]
+   [metabase.sync.db :as sync.db]
+   [metabase.sync.metadata-sync.merge :as merge]
+   [metabase.sync.metadata-sync.pages :as pages]
+   [metabase.sync.metadata-sync.tables :as tables]
+   [metabase.test :as mt]
+   [metabase.test.fixtures :as fixtures]
+   [metabase.warehouse-schema.models.field :as field]
+   [toucan2.core :as t2]
+   [toucan2.pipeline :as t2.pipeline]))
+
+(use-fixtures :once (fixtures/initialize :db))
+
+(def ^:private everything
+  "A covered range that holds every Table."
+  [{:from nil :to nil}])
+
+(defn- with-hash [entry]
+  (assoc entry :hash (tables/entry-hash entry)))
+
+(defn- entries
+  "The entries of the Database with `db-id`, each with its hash, in `[schema name]` order."
+  [db-id]
+  (mapv with-hash (tables/entries (tables/selection db-id nil))))
+
+(defn- merge!
+  ([db-id table-entries]
+   (merge! db-id everything table-entries))
+  ([db-id covers table-entries]
+   (merge/merge-tables! db-id {:covers covers :tables (mapv with-hash table-entries)})))
+
+(defn- merged-hashes
+  "The tables hashes stored for the Tables of the Database with `db-id`, by name."
+  [db-id]
+  (into {}
+        (map (fn [{table-id :id table-name :name}]
+               [table-name (t2/select-one-fn :tables_hash :model/MetadataSyncMergedHash :table_id table-id)]))
+        (t2/select :model/Table :db_id db-id)))
+
+(deftest round-trip-test
+  (testing "entries from one Database merged into another with other ids give the same entries back"
+    (mt/with-temp [:model/Database {sender :id}   {}
+                   :model/Database {receiver :id} {}
+                   :model/Table    {orders :id}   {:db_id sender :schema "public" :name "orders"
+                                                   :description "All orders" :entity_type :entity/TransactionTable
+                                                   :data_layer :hidden}
+                   :model/Table    {people :id}   {:db_id sender :schema nil :name "people"}
+                   :model/Field    _              {:table_id orders :name "id" :base_type :type/Integer
+                                                   :database_type "INT4" :database_is_pk true :position 0
+                                                   :database_position 0 :semantic_type :type/PK}
+                   :model/Field    _              {:table_id orders :name "total" :base_type :type/Decimal
+                                                   :database_type "NUMERIC" :position 1 :database_position 1
+                                                   :semantic_type :type/Currency :has_field_values :list
+                                                   :fingerprint {:global {:distinct-count 10 :nil% 0.0}
+                                                                 :type   {:type/Number {:min 1.0 :max 9.5}}}
+                                                   :fingerprint_version 5
+                                                   :last_analyzed #t "2026-01-02T03:04:05Z"
+                                                   :dimension_interestingness 0.25
+                                                   :data_sensitivity :PUBLIC}
+                   :model/Field    _              {:table_id orders :name "created" :base_type :type/Text
+                                                   :effective_type :type/DateTime
+                                                   :coercion_strategy :Coercion/ISO8601->DateTime
+                                                   :database_type "TEXT" :position 2 :database_position 2
+                                                   :settings {:time_style "HH:mm"}}
+                   :model/Field    {payload :id}  {:table_id orders :name "payload" :base_type :type/Dictionary
+                                                   :database_type "JSON" :position 3 :database_position 3}
+                   :model/Field    _              {:table_id orders :name "kind" :base_type :type/Text
+                                                   :database_type "TEXT" :parent_id payload :position 4
+                                                   :database_position 4}
+                   :model/Field    _              {:table_id people :name "name" :base_type :type/Text
+                                                   :database_type "VARCHAR" :description "A name"}]
+      (let [sent (entries sender)]
+        (is (=? {:tables_inserted 2 :fields_inserted 6}
+                (merge/merge-tables! receiver {:covers everything :tables sent})))
+        (is (= sent (entries receiver)))
+        (testing "each Table stores the hash it was merged with"
+          (is (= {"orders" (:hash (first (filter (comp #{"orders"} :name) sent)))
+                  "people" (:hash (first (filter (comp #{"people"} :name) sent)))}
+                 (merged-hashes receiver))))))))
+
+(defn- counting-statements
+  "Call `thunk` and return `[result statements]`, where `statements` are the queries it ran."
+  [thunk]
+  (let [statements (atom [])
+        execute    t2.pipeline/*transduce-execute*]
+    (binding [t2.pipeline/*transduce-execute* (fn [rf query-type model query]
+                                                (swap! statements conj query)
+                                                (execute rf query-type model query))]
+      [(thunk) @statements])))
+
+(defn- statement-params
+  "The number of params `statement` binds."
+  [statement]
+  (if (vector? statement) (dec (count statement)) 0))
+
+(defn- writes [statements]
+  (filter (fn [statement]
+            (let [sql (str (if (vector? statement) (first statement) statement))]
+              (and (re-find #"(?i)^\s*(insert|update|delete)" sql)
+                   ;; a long-lived REPL has an active search index, which a write keeps up to date
+                   (not (re-find #"(?i)search_index" sql)))))
+          statements))
+
+(def ^:private orders-entry
+  {:schema "public" :name "orders" :description "All orders"
+   :fields [{:path ["id"] :base_type "type/Integer" :database_type "INT4" :position 0 :database_position 0}
+            {:path ["total"] :base_type "type/Decimal" :database_type "NUMERIC" :position 1 :database_position 1
+             :description "The total"}]})
+
+(defn- table-row [db-id table-name]
+  (t2/select-one :model/Table :db_id db-id :name table-name))
+
+(defn- field-row [table-id field-name]
+  (t2/select-one :model/Field :table_id table-id :name field-name))
+
+(deftest second-merge-of-the-same-entries-does-no-writes-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (merge! db-id [orders-entry])
+    (let [[counts statements] (counting-statements #(merge! db-id [orders-entry]))]
+      (is (=? {:tables_inserted 0 :tables_updated 0 :tables_unchanged 1 :fields_inserted 0 :fields_updated 0}
+              counts))
+      (is (= [] (writes statements))))))
+
+(deftest a-changed-entry-updates-its-table-in-place-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (merge! db-id [orders-entry])
+    (let [{table-id :id} (table-row db-id "orders")
+          total-id       (:id (field-row table-id "total"))
+          changed        (-> orders-entry
+                             (assoc :description "Changed" :caveats "New")
+                             (assoc-in [:fields 1 :database_type] "DECIMAL")
+                             (update :fields conj {:path ["created"] :base_type "type/Text" :database_type "TEXT"}))]
+      (is (=? {:tables_updated 1 :fields_updated 1 :fields_inserted 1} (merge! db-id [changed])))
+      (testing "the Table and its Fields keep their ids"
+        (is (=? {:id table-id :description "Changed" :caveats "New"} (table-row db-id "orders")))
+        (is (=? {:id total-id :database_type "DECIMAL"} (field-row table-id "total"))))
+      (testing "the stored hash is the new one"
+        (is (= {"orders" (tables/entry-hash changed)} (merged-hashes db-id))))
+      (testing "a value that the sender no longer has gets its default"
+        (merge! db-id [(dissoc changed :caveats)])
+        (is (=? {:caveats nil} (table-row db-id "orders")))))))
+
+(deftest placeholder-is-taken-in-place-test
+  (testing "an inactive Table, and its inactive Field, that a content import made take the entry with the same ids"
+    (mt/with-temp [:model/Database {db-id :id}    {}
+                   :model/Table    {table-id :id} {:db_id db-id :schema "public" :name "orders" :active false}
+                   :model/Field    {field-id :id} {:table_id table-id :name "total" :base_type :type/*
+                                                   :active false}]
+      (is (=? {:tables_updated 1 :fields_updated 1 :fields_inserted 1} (merge! db-id [orders-entry])))
+      (is (=? {:id table-id :active true :description "All orders"} (table-row db-id "orders")))
+      (is (=? {:id field-id :active true :base_type :type/Decimal :description "The total"}
+              (field-row table-id "total"))))))
+
+(deftest tables-with-no-hash-are-made-equal-to-the-sender-test
+  (mt/with-temp [:model/Database {db-id :id} {}
+                 :model/Table    {same :id}  {:db_id db-id :schema "public" :name "orders" :description "Mine"}
+                 :model/Field    {mine :id}  {:table_id same :name "mine" :base_type :type/Text}
+                 :model/Field    {total :id} {:table_id same :name "total" :base_type :type/Text}
+                 :model/Table    {other :id} {:db_id db-id :schema "public" :name "scratch"}]
+    (is (=? {:tables_updated 1 :tables_retired 1} (merge! db-id [orders-entry])))
+    (testing "an active Table with no hash that matches an entry is written in place, keeping its id"
+      (is (=? {:id same :active true :description "All orders"} (t2/select-one :model/Table :id same)))
+      (is (=? {:id total :active true :base_type :type/Decimal} (field-row same "total")))
+      (testing "and its Fields that the entry does not have are retired"
+        (is (=? {:id mine :active false} (t2/select-one :model/Field :id mine)))))
+    (testing "an active Table that no entry matches, inside a covered range, is retired"
+      (is (=? {:active false} (t2/select-one :model/Table :id other))))))
+
+(deftest retire-tables-inside-covered-ranges-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (merge! db-id [(assoc orders-entry :schema "a" :name "inside")
+                   (assoc orders-entry :schema "z" :name "outside")
+                   (-> orders-entry (dissoc :schema) (assoc :name "no_schema"))])
+    (let [covers [{:from nil :to ["m" ""]}]]
+      (is (=? {:tables_retired 2} (merge! db-id covers [])))
+      (is (= {"inside" false "outside" true "no_schema" false}
+             (t2/select-fn->fn :name :active :model/Table :db_id db-id))))
+    (testing "a range's end is exclusive"
+      (is (=? {:tables_retired 0} (merge! db-id [{:from nil :to ["z" "outside"]}] []))))
+    (testing "a range's start is inclusive"
+      (is (=? {:tables_retired 1} (merge! db-id [{:from ["z" "outside"] :to nil}] []))))
+    (testing "a retired Table that the sender has again is made active again"
+      (is (=? {:tables_updated 1} (merge! db-id [(assoc orders-entry :schema "a" :name "inside")])))
+      (is (true? (:active (table-row db-id "inside")))))))
+
+(deftest workspace-schema-tables-are-not-retired-test
+  (mt/with-temp [:model/Database {db-id :id}   {}
+                 :model/Table    {scratch :id} {:db_id db-id :schema "mb__isolation_abc_1" :name "public__orders"}]
+    (testing "the sender never sends a workspace's own schema, so a merge never retires a Table in it"
+      (is (=? {:tables_retired 0} (merge! db-id [])))
+      (is (=? {:active true} (t2/select-one :model/Table :id scratch))))))
+
+(deftest field-matching-test
+  (mt/with-temp [:model/Database {db-id :id}    {}
+                 :model/Table    {table-id :id} {:db_id db-id :schema "public" :name "orders" :active false}
+                 :model/Field    {upper :id}    {:table_id table-id :name "ID" :base_type :type/Integer}
+                 :model/Field    {gone :id}     {:table_id table-id :name "total" :base_type :type/Decimal
+                                                 :active false}
+                 :model/Field    {extra :id}    {:table_id table-id :name "extra" :base_type :type/Text}
+                 :model/Field    {address :id}  {:table_id table-id :name "address" :base_type :type/Dictionary}
+                 :model/Field    {city :id}     {:table_id table-id :name "city" :base_type :type/Text
+                                                 :parent_id address}
+                 :model/Field    {zip :id}      {:table_id table-id :name "zip" :base_type :type/Text
+                                                 :parent_id address}]
+    (merge! db-id [(update orders-entry :fields into [{:path ["address"] :base_type "type/Dictionary"
+                                                       :database_type "JSON"}
+                                                      {:path ["address" "city"] :base_type "type/Text"
+                                                       :database_type "TEXT"}
+                                                      {:path ["address" "street"] :base_type "type/Text"
+                                                       :database_type "TEXT"}])])
+    (testing "a Field renamed only by case matches the existing row, and takes the sender's name"
+      (is (=? {:name "id" :active true} (t2/select-one :model/Field :id upper))))
+    (testing "an inactive Field with the same name is made active again"
+      (is (=? {:active true :base_type :type/Decimal} (t2/select-one :model/Field :id gone))))
+    (testing "a Field the entry does not have is retired"
+      (is (=? {:active false} (t2/select-one :model/Field :id extra))))
+    (testing "a nested Field matches by its path"
+      (is (=? {:active true :parent_id address} (t2/select-one :model/Field :id city)))
+      (is (=? {:active false} (t2/select-one :model/Field :id zip))))
+    (testing "a new nested Field is inserted under its parent"
+      (is (=? {:active true :parent_id address} (field-row table-id "street"))))
+    ;; `with-temp` deletes its own rows only, and a nested Field must go before its parent
+    (t2/delete! :model/Field :table_id table-id :name "street")))
+
+(defn- wide-entry
+  "A one-Table entry with `n-fields` Fields, each with the columns a real one has."
+  [n-fields]
+  {:schema "s" :name "wide" :display_name "Wide"
+   :fields (vec (for [i (range n-fields)]
+                  {:path [(str "c" i)] :display_name (str "C " i) :base_type "type/Integer"
+                   :database_type "int4" :position i :database_position i :visibility_type "normal"
+                   :description "A description" :semantic_type "type/Category"
+                   :has_field_values "auto-list" :preview_display true
+                   :fingerprint {:global {:distinct-count 1 :nil% 0.0}}
+                   :fingerprint_version 5
+                   :last_analyzed "2026-01-01T00:00:00Z"}))})
+
+(deftest merge-scales-with-field-count-test
+  (testing "a Table above the 65,535 params a Postgres statement allows merges, with few statements per Field"
+    (mt/with-temp [:model/Database {db-id :id} {}]
+      (let [[counts statements] (counting-statements #(merge! db-id [(wide-entry 3000)]))]
+        (is (=? {:tables_inserted 1 :fields_inserted 3000} counts))
+        (is (<= (apply max (map statement-params statements)) 32767))
+        (is (< (count statements) 200) "the statement count doesn't grow by the Field"))
+      (testing "and an update of every Field of it too"
+        (let [changed             (update (wide-entry 3000) :fields (partial mapv #(assoc % :description "New")))
+              [counts statements] (counting-statements #(merge! db-id [changed]))]
+          (is (=? {:tables_updated 1 :fields_updated 3000} counts))
+          (is (<= (apply max (map statement-params statements)) 32767))
+          (is (< (count statements) 200)))))))
+
+(deftest many-tables-are-looked-up-in-batches-test
+  (testing "a batch of many Tables looks their names up in batches, so one name per Table stays under the params limit"
+    (mt/with-temp [:model/Database {db-id :id} {}]
+      (let [table-entries       (for [i (range 25)]
+                                  {:schema "s" :name (format "t%02d" i)
+                                   :fields [{:path ["id"] :base_type "type/Integer" :database_type "INT4"}]})
+            [counts statements] (with-redefs [pages/query-batch-size 10]
+                                  (counting-statements #(merge! db-id table-entries)))]
+        (is (=? {:tables_inserted 25} counts))
+        (let [lookups (filter #(re-find #"(?i)\"name\" in \(" (str (first %))) statements)]
+          (is (= 3 (count lookups)))
+          (is (every? #(<= (statement-params %) 11) lookups)))))))
+
+(deftest a-failure-rolls-back-the-whole-batch-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (let [calls (atom 0)
+          real  (mt/original-fn #'field/create-fields!)]
+      (mt/with-dynamic-fn-redefs [field/create-fields! (fn [rows]
+                                                         (when (= 2 (swap! calls inc))
+                                                           (throw (ex-info "boom" {})))
+                                                         (real rows))]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"boom"
+                              (merge! db-id [(update orders-entry :fields conj
+                                                     {:path ["id" "nested"] :base_type "type/Text"
+                                                      :database_type "TEXT"})])))))
+    (is (= 0 (t2/count :model/Table :db_id db-id)))))
+
+(deftest an-update-keeps-the-row-count-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (merge! db-id [orders-entry])
+    (t2/update! :model/Table :id (:id (table-row db-id "orders")) {:estimated_row_count 7})
+    (merge! db-id [(assoc orders-entry :description "Changed")])
+    (testing "the row count is in the stats: a merge of tables that updates a Table does not clear it"
+      (is (=? {:description "Changed" :estimated_row_count 7} (table-row db-id "orders"))))))
+
+(deftest only-active-tables-are-listed-with-their-hashes-test
+  (testing "the receiver's blocks are built from the hashes of active Tables only"
+    (mt/with-temp [:model/Database {db-id :id} {}]
+      (merge! db-id [orders-entry (assoc orders-entry :name "gone")])
+      (merge! db-id [orders-entry])
+      (is (=? [{:name "orders" :tables_hash (tables/entry-hash orders-entry) :links_hash nil :stats_hash nil}]
+              (sync.db/active-merged-tables db-id))))))

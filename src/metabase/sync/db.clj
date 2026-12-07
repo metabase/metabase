@@ -914,3 +914,50 @@
                    :from            [[(t2/table-name :model/FieldValues) :v]]
                    :join            [[(t2/table-name :model/Field) :f] [:= :f.id :v.field_id]]
                    :where           [:in :f.table_id table-ids]})))
+
+;;; ------------------------------------- Metadata sync: the receiver's hashes -------------------------------------
+
+(mr/def ::merged-hash-row
+  [:map {:closed true}
+   [:table_id    ::lib.schema.id/table]
+   [:tables_hash [:maybe :string]]
+   [:links_hash  [:maybe :string]]
+   [:stats_hash  [:maybe :string]]])
+
+(mu/defn merged-hash-rows :- [:sequential ::merged-hash-row]
+  "The stored merged hash rows of the Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (map #(into {} %) (t2/select :model/MetadataSyncMergedHash :table_id [:in table-ids])))
+
+(mu/defn delete-merged-hash-rows!
+  "Delete the stored merged hash rows of the Tables with `table-ids`."
+  [table-ids :- [:sequential {:min 1} ::lib.schema.id/table]]
+  (t2/delete! :model/MetadataSyncMergedHash :table_id [:in table-ids]))
+
+(mu/defn insert-merged-hash-rows!
+  "Insert the merged hash `rows`."
+  [rows :- [:sequential ::merged-hash-row]]
+  (t2/insert! :model/MetadataSyncMergedHash rows))
+
+(mu/defn active-merged-tables :- [:sequential [:map {:closed true}
+                                               [:id          ::lib.schema.id/table]
+                                               [:schema      [:maybe :string]]
+                                               [:name        :string]
+                                               [:tables_hash [:maybe :string]]
+                                               [:links_hash  [:maybe :string]]
+                                               [:stats_hash  [:maybe :string]]]]
+  "The `id`, `schema` and `name` of the active Tables of the Database with `database-id`, except the defective
+  duplicates, each with its stored merged hashes, which are nil when it has none."
+  [database-id :- ::lib.schema.id/database]
+  (t2/query {:select    [:t.id :t.schema :t.name :h.tables_hash :h.links_hash :h.stats_hash]
+             :from      [[(t2/table-name :model/Table) :t]]
+             :left-join [[(t2/table-name :model/MetadataSyncMergedHash) :h] [:= :h.table_id :t.id]]
+             :where     [:and
+                         [:= :t.db_id database-id]
+                         [:= :t.active true]
+                         [:= :t.is_defective_duplicate false]]}))
+
+(mu/defn fields-of-tables :- [:sequential ::warehouse-schema.schema/field]
+  "Every Field of the Tables with `table-ids`, active or not, nested ones too."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (t2/select :model/Field :table_id [:in table-ids]))
