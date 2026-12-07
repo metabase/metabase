@@ -125,6 +125,15 @@
       (is (= #{["finance" "ledger"] [nil "loose"]}
              (set (keys (entries db-id {:type "exclusion" :patterns "sal*"}))))))))
 
+(deftest a-table-whose-key-no-receiver-holds-is-left-out-test
+  (let [of-length (fn [prefix n] (apply str prefix (repeat (- n (count prefix)) "x")))]
+    (mt/with-temp [:model/Database {db-id :id} {}
+                   :model/Table    _           {:db_id db-id :schema "public" :name (of-length "fits_" 254)}
+                   :model/Table    _           {:db_id db-id :schema "public" :name (of-length "long_" 255)}]
+      (testing "a table whose name is longer than a receiver's app DB holds is left out"
+        (is (= [["public" (of-length "fits_" 254)]]
+               (map (juxt :schema :name) (tables/selection db-id nil))))))))
+
 (deftest entries-of-some-tables-test
   (mt/with-temp [:model/Database {db-id :id}  {}
                  :model/Table    {orders :id} {:db_id db-id :schema "sales" :name "orders"}

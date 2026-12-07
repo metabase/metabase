@@ -78,6 +78,11 @@
   "The most names a Field's path has: a Field nested deeper is not sent."
   50)
 
+(def max-table-name-length
+  "The most characters of a Table name that every app DB holds: 256 on H2 and Postgres, and 254 on MySQL. A Table
+  with a longer name is not sent, since no receiver can store it, and so no receiver could store its hash either."
+  254)
+
 (mr/def ::field
   [:map {:description "a Field's entry: its name path, and each of `field-columns` that has a value"}
    [:path          [:sequential {:min 1 :max max-path-length} ms/NonBlankString]]
@@ -206,8 +211,9 @@
 (mu/defn selection :- [:sequential ::sync.db/described-table]
   "The Tables of the Database with `database-id` that are sent, as `id`, `schema`, `name` and `estimated_row_count`:
   the active ones in the schemas `schema-filter` allows, or in every schema when it is nil, and never one in a
-  workspace's own schema. A Database whose driver has no schemas ignores the filter. They are in key order: by schema,
-  nil first, then by name, compared in Clojure and not by the app DB's collation."
+  workspace's own schema or with a name longer than [[max-table-name-length]]. A Database whose driver has no schemas
+  ignores the filter. They are in key order: by schema, nil first, then by name, compared in Clojure and not by the
+  app DB's collation."
   [database-id   :- ::lib.schema.id/database
    schema-filter :- [:maybe ::schema-filter]]
   (let [database    (sync.db/database database-id)
@@ -215,6 +221,7 @@
                       (filter-patterns schema-filter))]
     (->> (sync.db/described-tables database-id)
          (filter #(sent-schema? incl excl (:schema %)))
+         (filter #(<= (count (:name %)) max-table-name-length))
          (sort-by pages/table-key)
          vec)))
 

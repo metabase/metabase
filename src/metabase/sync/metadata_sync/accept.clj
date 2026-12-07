@@ -112,7 +112,7 @@
   model, on every kind of app DB: a Table name holds 256 on H2 and Postgres, and 254 on MySQL. A newer version can
   have a wider column."
   {:model/Database {:timezone 254}
-   :model/Table    {:schema 254 :name 254 :display_name 256 :entity_type 254 :data_layer 254
+   :model/Table    {:schema 254 :name tables/max-table-name-length :display_name 256 :entity_type 254 :data_layer 254
                     :data_source 254 :data_authority 20 :field_order 254}
    :model/Field    {:name 254 :display_name 254 :base_type 255 :effective_type 255 :semantic_type 255
                     :coercion_strategy 255 :visibility_type 32 :data_sensitivity 32 :nfc_path 254}})
