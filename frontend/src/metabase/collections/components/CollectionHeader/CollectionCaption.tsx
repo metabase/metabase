@@ -48,7 +48,7 @@ export const CollectionCaption = ({
   );
 
   return (
-    <Box className={S.root} data-testid="collection-caption">
+    <Box className={S.root} miw={0} data-testid="collection-caption">
       <Flex align="center" gap="sm">
         <CollectionCaptionIcon collection={collection} />
         <EditableText
@@ -62,6 +62,7 @@ export const CollectionCaption = ({
           maxLength={100}
           fz={rem(28)}
           fw={900}
+          miw={0}
         />
       </Flex>
       {(isEditable || hasDescription) && (
