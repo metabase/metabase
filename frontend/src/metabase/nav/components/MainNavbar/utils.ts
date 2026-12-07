@@ -1,4 +1,8 @@
-import { coerceCollectionId } from "metabase/common/collections/utils";
+import {
+  coerceCollectionId,
+  isLibraryCollection,
+} from "metabase/common/collections/utils";
+import type { NavbarCollection } from "metabase/nav/types";
 import {
   isCollectionPath,
   isDashboardPath,
@@ -7,10 +11,7 @@ import {
   isQuestionPath,
 } from "metabase/nav/utils";
 import * as Urls from "metabase/urls";
-import type {
-  CollectionId,
-  ListCollectionItemsRequest,
-} from "metabase-types/api";
+import type { ListCollectionItemsRequest } from "metabase-types/api";
 
 import type { SelectedEntity, SelectedItems } from "./types";
 
@@ -100,7 +101,9 @@ export function getSelectedItems({
 }
 
 export function getChildCollectionsRequest(
-  parentId: CollectionId,
+  parent: NavbarCollection,
 ): ListCollectionItemsRequest {
-  return { id: parentId, models: ["collection"], "include-library": true };
+  return isLibraryCollection(parent)
+    ? { id: parent.id, models: ["collection"], "include-library": true }
+    : { id: parent.id, models: ["collection"] };
 }

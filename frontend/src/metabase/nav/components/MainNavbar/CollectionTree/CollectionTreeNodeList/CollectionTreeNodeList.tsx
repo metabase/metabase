@@ -6,7 +6,6 @@ import { SidebarCollectionLink } from "metabase/nav/components/SidebarItems";
 import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import type { NavbarCollection } from "metabase/nav/types";
 import { Box } from "metabase/ui";
-import type { CollectionId } from "metabase-types/api";
 
 import { getChildCollectionsRequest } from "../../utils";
 import type { CollectionTreeSelection } from "../types";
@@ -35,7 +34,7 @@ export function CollectionTreeNodeList({
     collections
       .filter(hasChildCollections)
       .forEach((collection) =>
-        prefetchChildCollections(getChildCollectionsRequest(collection.id)),
+        prefetchChildCollections(getChildCollectionsRequest(collection)),
       );
   }, [collections, prefetchChildCollections]);
 
@@ -107,7 +106,7 @@ function CollectionTreeNode({
           />
         ) : (
           <CollectionTreeChildList
-            parentId={collection.id}
+            parent={collection}
             depth={depth + 1}
             selection={selection}
           />
@@ -117,18 +116,18 @@ function CollectionTreeNode({
 }
 
 type CollectionTreeChildListProps = {
-  parentId: CollectionId;
+  parent: NavbarCollection;
   depth: number;
   selection: CollectionTreeSelection;
 };
 
 function CollectionTreeChildList({
-  parentId,
+  parent,
   depth,
   selection,
 }: CollectionTreeChildListProps) {
   const { data } = useListCollectionItemsQuery(
-    getChildCollectionsRequest(parentId),
+    getChildCollectionsRequest(parent),
   );
 
   if (!data) {

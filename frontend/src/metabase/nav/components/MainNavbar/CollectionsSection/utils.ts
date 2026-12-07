@@ -2,7 +2,6 @@ import { t } from "ttag";
 
 import {
   isExamplesCollection,
-  isLibraryCollection,
   isRootPersonalCollection,
 } from "metabase/common/collections/utils";
 import type { NavbarCollection } from "metabase/nav/types";
@@ -24,8 +23,7 @@ export function getNavbarCollections({
   isTenantUser,
 }: GetNavbarCollectionsOpts): NavbarCollection[] {
   const regularCollections = rootCollections.filter(
-    (collection) =>
-      !isExamplesCollection(collection) && !isLibraryCollection(collection),
+    (collection) => !isExamplesCollection(collection),
   );
   const collections = [
     ...(rootCollection ? [rootCollection] : []),
