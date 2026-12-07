@@ -39,12 +39,12 @@ export function PublishedTableBreadcrumbs({
         </Link>
       ))}
       <Link to={tableListUrl}>{table.display_name}</Link>
-      {entityUrl != null ? (
+      {entityUrl !== undefined ? (
         <Link to={entityUrl}>{entityName ?? newEntityLabel}</Link>
       ) : (
         <span>{entityName ?? newEntityLabel}</span>
       )}
-      {entityChildName != null && <span>{entityChildName}</span>}
+      {entityChildName !== undefined && <span>{entityChildName}</span>}
     </DataStudioBreadcrumbs>
   );
 }

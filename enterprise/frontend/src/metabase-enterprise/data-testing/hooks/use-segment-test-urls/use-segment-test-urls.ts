@@ -30,11 +30,11 @@ function getSegmentTestUrls({
   tableId: tableIdParam,
 }: Partial<SegmentTestRouteParams>): SegmentTestUrls | null {
   const tableId = Urls.extractEntityId(tableIdParam);
-  if (tableId == null) {
+  if (tableId === undefined) {
     return null;
   }
 
-  if (databaseIdParam == null) {
+  if (databaseIdParam === undefined) {
     return {
       location: "published-table",
       segmentListUrl: Urls.dataStudioTableSegments(tableId),
@@ -55,7 +55,7 @@ function getSegmentTestUrls({
   }
 
   const databaseId = Urls.extractEntityId(databaseIdParam);
-  if (databaseId == null) {
+  if (databaseId === undefined) {
     return null;
   }
   const tableParams = {

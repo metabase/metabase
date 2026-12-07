@@ -38,10 +38,10 @@ export function useRouteSegmentTest() {
 
   const isLoading = isLoadingSegment || isLoadingTable || isLoadingTest;
   const isMissing =
-    segmentId == null ||
-    testId == null ||
-    (segment != null && segment.table_id !== tableId) ||
-    (test != null && test.segment_id !== segmentId);
+    segmentId === undefined ||
+    testId === undefined ||
+    (segment !== undefined && segment.table_id !== tableId) ||
+    (test !== undefined && test.segment_id !== segmentId);
   const notFoundError = !isLoading && isMissing ? t`Not found.` : undefined;
 
   return {

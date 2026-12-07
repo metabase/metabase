@@ -14,7 +14,7 @@ export function SegmentLink({ test }: SegmentLinkProps) {
   const { data: segment } = useGetSegmentQuery(test.segment_id);
   const urls = useSegmentTestUrls();
 
-  if (segment == null || urls == null) {
+  if (!segment || !urls) {
     return null;
   }
 

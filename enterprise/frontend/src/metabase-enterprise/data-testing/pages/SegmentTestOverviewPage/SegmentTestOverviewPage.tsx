@@ -10,14 +10,15 @@ export function SegmentTestOverviewPage() {
   const { segment, table, test, urls, isLoading, error } =
     useRouteSegmentTest();
 
-  if (
-    segment == null ||
-    table == null ||
-    test == null ||
-    urls == null ||
-    isLoading ||
-    error != null
-  ) {
+  const isReady =
+    segment !== undefined &&
+    table !== undefined &&
+    test !== undefined &&
+    urls !== null &&
+    !isLoading &&
+    !error;
+
+  if (!isReady) {
     return (
       <Center h="100%">
         <LoadingAndErrorWrapper loading={isLoading} error={error} />

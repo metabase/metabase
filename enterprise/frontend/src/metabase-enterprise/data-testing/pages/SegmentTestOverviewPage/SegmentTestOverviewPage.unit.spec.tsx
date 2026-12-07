@@ -122,7 +122,7 @@ function setup({
     createMockSegmentTest({ id: SLOW_TEST_ID, segment_id: SEGMENT_ID }),
     { delay: SLOW_RESPONSE_DELAY },
   );
-  if (runError != null) {
+  if (runError) {
     fetchMock.post(`path:/api/ee/segment-test/${test.id}/run`, runError);
   } else {
     setupRunSegmentTestEndpoint(test.id, {
