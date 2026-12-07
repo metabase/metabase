@@ -715,39 +715,6 @@
                       (top-level-field-clause :f)
                       (top-level-field-clause :tf)]}))
 
-(mu/defn described-fk-counts :- [:sequential [:map {:closed true}
-                                              [:table_id ::lib.schema.id/table]
-                                              [:fk_count :int]]]
-  "The count of the FK targets of the described top-level Fields (active, not retired) of each Table of the Database
-  with `database-id` whose target is a described Field too, for the Tables that have any."
-  [database-id :- ::lib.schema.id/database]
-  (t2/query {:select   [:f.table_id [[:count :*] :fk_count]]
-             :from     [[(t2/table-name :model/Field) :f]]
-             :join     [[(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]
-                        [(t2/table-name :model/Field) :tf] [:= :tf.id :f.fk_target_field_id]]
-             :where    [:and
-                        [:= :t.db_id database-id]
-                        (top-level-field-clause :f)
-                        (top-level-field-clause :tf)]
-             :group-by [:f.table_id]}))
-
-(mu/defn described-full-field-values-counts :- [:sequential [:map {:closed true}
-                                                             [:table_id           ::lib.schema.id/table]
-                                                             [:field_values_count :int]]]
-  "The count of the FieldValues rows of type `:full` of the Fields whose values are sent (see
-  [[field-values-field-clause]]) of each Table of the Database with `database-id`, for the Tables that have any. It
-  reads no values."
-  [database-id :- ::lib.schema.id/database]
-  (t2/query {:select   [:f.table_id [[:count :*] :field_values_count]]
-             :from     [[(t2/table-name :model/FieldValues) :v]]
-             :join     [[(t2/table-name :model/Field) :f] [:= :f.id :v.field_id]
-                        [(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]]
-             :where    [:and
-                        [:= :t.db_id database-id]
-                        (field-values-field-clause :f :t)
-                        [:= :v.type "full"]]
-             :group-by [:f.table_id]}))
-
 (mu/defn full-field-values-of-tables :- [:sequential [:map {:closed true}
                                                       [:id                    pos-int?]
                                                       [:table_id              ::lib.schema.id/table]
@@ -904,18 +871,6 @@
   "The FieldUserSettings of the Fields with `field-ids` that have one."
   [field-ids :- [:sequential ::lib.schema.id/field]]
   (t2/select :model/FieldUserSettings :field_id [:in field-ids]))
-
-(mu/defn field-ids-with-field-values :- [:set ::lib.schema.id/field]
-  "The ids of the Fields of the Tables with `table-ids` that have FieldValues of any type."
-  [table-ids :- [:sequential ::lib.schema.id/table]]
-  (into #{}
-        (map :field_id)
-        (t2/query {:select-distinct [:v.field_id]
-                   :from            [[(t2/table-name :model/FieldValues) :v]]
-                   :join            [[(t2/table-name :model/Field) :f] [:= :f.id :v.field_id]]
-                   :where           [:in :f.table_id table-ids]})))
-
-;;; ------------------------------------- Metadata sync: the receiver's hashes -------------------------------------
 
 (mr/def ::merged-hash-row
   [:map {:closed true}

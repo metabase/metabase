@@ -2,13 +2,17 @@
   "`/api/warehouse/metadata/*` endpoints, which an app calls to copy the warehouse metadata of a Database from one
   Metabase, the sender, to another, the receiver. No Metabase calls another: the app carries each request and answer.
 
-  - On the sender: `POST /metadata/changes` answers a request with the next page of the metadata.
+  - On the sender: `POST /metadata/changes` answers a request with the next part of what differs.
   - On the receiver: `POST /metadata/request` builds the next request, and `POST /metadata/apply` applies an answer.
 
-  The app repeats `request`, `changes` and `apply` while the result of `apply` has a `next` cursor."
+  The app repeats `request`, `changes` and `apply` while the result of `apply` has `more`, and stops with an error
+  when it has `more` and no `progress`.
+
+  The routes read and write the metadata of the default remote sync worktree, as sync does."
   (:require
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
+   [metabase.app-db.core :as mdb]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.metadata-sync.receive :as receive]
    [metabase.sync.metadata-sync.send :as send]
@@ -18,18 +22,18 @@
 (set! *warn-on-reflection* true)
 
 (api.macros/defendpoint :post "/metadata/changes" :- ::wire/response
-  "The next page of the warehouse metadata of the Database named `database`, with the engine `engine`, from the
-  cursor `after`, or from the start without one, in a format version that `format_versions` names (version 1 when it
-  names none). The first answer holds the database values, then the tables (each
-  Table with its Fields), the links (FK targets) and the stats (row counts and field values) follow, in that order, a
-  page at a time. Every answer names the `database` and `engine` of its request. Ask again with the answer's `next`
-  while it has one. Needs a superuser.
+  "What differs between the warehouse metadata of the Database named `database`, with the engine `engine`, and the
+  receiver's blocks in `known`, in a format version that `format_versions` names. A request with no `known` gets
+  everything. The answer holds the database values when they differ, then the tables (each Table with its Fields)
+  while a tables block differs, then the links (FK targets), then the stats (row counts and field values), up to a
+  soft limit. Each batch names the key ranges it describes in full (`covers`), and each entry has a `hash`. `more` says
+  whether to ask again. Every answer names the `database` and `engine` of its request. Needs a superuser.
 
   Errors, each with an `error-code` in the body, so that a caller can tell them from a 404 of a Metabase without this
   endpoint:
 
-  - 400 `metadata-sync-format-version-not-read`: `format_versions` does not name the version this Metabase writes.
-  - 400 `metadata-sync-bad-cursor`: `after` is not a cursor this Metabase writes, such as one of another version.
+  - 400 `metadata-sync-format-version-not-read`: `format_versions` does not name the version this Metabase writes, or
+    names none, as a receiver of version 1 does.
   - 404 `metadata-sync-database-not-found`: no Database has exactly this name and engine. Stub Databases, the audit
     Database and the destination Databases of database routing are left out.
   - 409 `metadata-sync-database-ambiguous`: several Databases have this name and engine.
@@ -38,12 +42,13 @@
    _query-params
    body :- ::wire/request]
   (api/check-superuser)
-  (send/changes-response body))
+  (mdb/with-default-worktree-scope
+    (send/changes-response body)))
 
 (api.macros/defendpoint :post "/metadata/request" :- ::wire/request
   "The request to send to the other Metabase's `POST /api/warehouse/metadata/changes` for the metadata of the Database
-  with `database_id`, from the cursor `after`. Needs a superuser. No sync of the Database may run until the seed
-  ends: the caller sees to that, for example with `disable-auto-sync` on.
+  with `database_id`, with what this Metabase has of it, as blocks of hashes. Needs a superuser. No sync of the
+  Database may run until the copy ends: the caller sees to that, for example with `disable-auto-sync` on.
 
   Errors, each with an `error-code` in the body:
 
@@ -52,11 +57,11 @@
     database routing."
   [_route-params
    _query-params
-   {:keys [database_id after]} :- [:map {:closed true}
-                                   [:database_id ::lib.schema.id/database]
-                                   [:after       {:optional true} [:maybe ::wire/cursor]]]]
+   {:keys [database_id]} :- [:map {:closed true}
+                             [:database_id ::lib.schema.id/database]]]
   (api/check-superuser)
-  (receive/request database_id after))
+  (mdb/with-default-worktree-scope
+    (receive/request database_id)))
 
 (mr/def ::answer
   "The other Metabase's answer, open so that the receiver sees every key it has: an answer of another version is then
@@ -65,10 +70,12 @@
 
 (api.macros/defendpoint :post "/metadata/apply" :- ::receive/result
   "Apply `response`, the other Metabase's answer to a request from `POST /api/warehouse/metadata/request`, to the
-  Database with `database_id`, which has no Tables before the seed. It inserts the Tables the Database has no row
-  for, with their Fields, and fills FK targets, row counts and field values that are empty. Returns the cursor of the
-  next request, `next`, when there is one, and counts of what it did. Each inserted Table counts as synced at once,
-  and after the last answer the Database does too, also when that answer has no batches. Needs a superuser.
+  Database with `database_id`. It makes the Tables and Fields in the ranges the answer covers equal to the sender's:
+  it inserts the Tables it does not have, updates the ones it has in place, retires the ones the sender no longer
+  has, and replaces FK targets, row counts and the field values the sender sends. On a Table that is published here,
+  the columns a user can set follow this Metabase's settings, not the sender's. Returns `more`, whether to ask again,
+  `progress`, whether the answer changed what the next request is built from, and counts of what it did. Each
+  inserted Table counts as synced at once, and after the last answer the Database does too. Needs a superuser.
 
   An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. An answer
   applied again writes nothing.
@@ -93,4 +100,5 @@
                                       [:database_id ::lib.schema.id/database]
                                       [:response    ::answer]]]
   (api/check-superuser)
-  (receive/apply-response! database_id response))
+  (mdb/with-default-worktree-scope
+    (receive/apply-response! database_id response)))

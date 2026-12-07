@@ -66,15 +66,21 @@
 
   On a published Table the published rule of [[merge/published-rule]] applies to the FK target as a column. On
   another Table the sender wins, and the settings row marks the FK target as set when the sender's link does. A
-  target that the sender's user cleared is marked by the merge of tables, so a marked target that is none here is
-  left marked."
+  target that the sender's user cleared is marked, with no target, by the merge of tables: it stays so, also when a
+  newer sender sends a link for it that no user set."
   [field wanted settings published?]
   (let [receiver-set (warehouse-schema.user-settings/user-set-field-columns settings)
+        cleared?     (and (not published?)
+                          (not (:user-set? wanted))
+                          (contains? receiver-set :fk_target_field_id)
+                          (nil? (:fk_target_field_id settings)))
         {entry :entry keep :keep} (merge/published-rule published?
                                                         {:fk_target_field_id (:target wanted)
                                                          :user_set           (when (:user-set? wanted)
                                                                                ["fk_target_field_id"])}
-                                                        receiver-set)
+                                                        (cond-> receiver-set
+                                                          cleared? (conj :fk_target_field_id)))
+        keep         (cond-> keep cleared? (conj :fk_target_field_id))
         target       (when-not (keep :fk_target_field_id) (:fk_target_field_id entry))
         followed     (cond
                        published?          nil

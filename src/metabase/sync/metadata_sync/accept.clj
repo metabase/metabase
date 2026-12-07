@@ -10,6 +10,7 @@
    [malli.util :as mut]
    [medley.core :as m]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.links :as links]
    [metabase.sync.metadata-sync.tables :as tables]
    [metabase.sync.metadata-sync.wire :as wire]
@@ -236,13 +237,18 @@
 ;;; ------------------------------------------------ Entries ------------------------------------------------
 
 (mr/def ::entries-batch
-  [:map [:tables [:sequential :any]]])
+  "A tables, links or stats batch as the receiver first checks it: the ranges it covers, and its entries, each of
+  which is then checked by itself. A batch without ranges it cannot apply: it would not know which Tables are gone."
+  [:map
+   [:covers [:sequential ::blocks/range]]
+   [:tables [:sequential :any]]])
 
 (mr/def ::links-entry
   "A links entry as the receiver first checks it: each of its links is then checked by itself."
   [:map
    [:schema {:optional true} [:maybe :string]]
    [:name   ms/NonBlankString]
+   [:hash   ::blocks/hash]
    [:links  {:optional true} [:maybe [:sequential :any]]]])
 
 (defn- broken-field-paths?
@@ -254,17 +260,18 @@
         (some #(and (next %) (not (known (pop %)))) paths))))
 
 (defn- table-entry? [entry]
-  (and (mr/validate ::tables/table entry)
+  (and (mr/validate [:merge ::tables/table ::wire/hashed] entry)
        (not (broken-field-paths? entry))))
 
 (defn- accepted-links
   "`[entries left-out]`: the links entries `entries` with only the FK links of the right shape, and how many entries
-  and links it left out."
+  and links it left out. An entry keeps its hash when it is left with no link, so that the receiver stores it and
+  does not ask for it again."
   [entries]
   (let [readable (filterv #(mr/validate ::links-entry %) entries)
         kept     (for [entry readable]
                    (assoc entry :links (filterv #(mr/validate ::links/fk-link %) (:links entry))))]
-    [(filterv (comp seq :links) kept)
+    [(vec kept)
      (+ (- (count entries) (count readable))
         (- (transduce (map (comp count :links)) + 0 readable)
            (transduce (map (comp count :links)) + 0 kept)))]))

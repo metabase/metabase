@@ -3,13 +3,16 @@
   `[schema-or-nil name]` arrays, and string values. The sender and the receiver both use these schemas. A response
   decoded from JSON with keyword keys is in the form the receiver applies.
 
+  A request names what the receiver has, as blocks of hashes (`known`). An answer holds what differs, as batches,
+  each with the key ranges it describes in full (`covers`) and an entry with a `hash` for each Table, and says whether
+  there is more (`more`). Nothing else carries state between two requests.
+
   A sender and a receiver can be of different versions, so the maps are open: a receiver leaves out a key, a batch
   type or a link kind that it does not know, and a sender ignores a key of the request that it does not know. An
   optional key can also be null. A receiver checks each entry of an answer by itself, against these schemas, and
-  leaves out one it cannot read. A receiver does not read a cursor: it passes on the one of the answer, which only
-  the sender reads."
+  leaves out one it cannot read."
   (:require
-   [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.links :as links]
    [metabase.sync.metadata-sync.stats :as stats]
    [metabase.sync.metadata-sync.tables :as tables]
@@ -20,9 +23,9 @@
 
 (def format-version
   "The version of the shape of what one Metabase sends another. A request names the versions its receiver reads, and a
-  sender answers in one of them; a request that names none is from a receiver that reads version 1. A receiver
-  refuses an answer of a version it does not read."
-  1)
+  sender answers in one of them; a request that names none is from a receiver that reads version 1, which no
+  sender writes any more. A receiver refuses an answer of a version it does not read."
+  2)
 
 (def first-format-version
   "The version that a receiver reads when its request names none: the first one."
@@ -43,11 +46,19 @@
   [database :- [:map {:description "a Database row"}]]
   (u/remove-nils (select-keys database database-columns)))
 
-(mr/def ::cursor
-  "A cursor as it travels: the sender wrote it and reads it, and a receiver passes it on as it is, whatever its shape,
-  so that a newer sender can write another one. Only the sender checks it."
-  [:schema {:description "the cursor of an answer, which only the sender that wrote it reads"}
-   ::lib.schema.common/open-json])
+(mu/defn database-hash :- ::blocks/hash
+  "The hash of the database values `values`, as [[database-values]] gives them. A receiver computes it from its own
+  Database, which holds the values of the last database batch it applied."
+  [values :- ::database]
+  (blocks/content-hash values))
+
+(mr/def ::known
+  "What a receiver has: its blocks of each kind, and the hash of its database values."
+  [:map
+   [:tables   {:optional true} [:maybe [:sequential ::blocks/block]]]
+   [:links    {:optional true} [:maybe [:sequential ::blocks/block]]]
+   [:stats    {:optional true} [:maybe [:sequential ::blocks/block]]]
+   [:database {:optional true} [:maybe :string]]])
 
 (mr/def ::request
   [:map {:description (str "a request for the metadata of one Database; a key that this version does not "
@@ -56,40 +67,49 @@
    [:engine          ms/NonBlankString]
    [:format_versions {:optional true} [:sequential {:min 1} :int]]
    [:schema_filters  {:optional true} [:maybe ::tables/schema-filter]]
-   [:after           {:optional true} [:maybe ::cursor]]])
+   [:known           {:optional true} [:maybe ::known]]])
 
 (mr/def ::database-batch
   [:merge
    [:map
-    [:type [:= "database"]]]
+    [:type [:= "database"]]
+    [:hash {:optional true} [:maybe :string]]]
    ::database])
+
+(mr/def ::hashed
+  [:map [:hash ::blocks/hash]])
 
 (mr/def ::tables-batch
   [:map
    [:type   [:= "tables"]]
-   [:tables [:sequential ::tables/table]]])
+   [:covers [:sequential ::blocks/range]]
+   [:tables [:sequential [:merge ::tables/table ::hashed]]]])
 
 (mr/def ::links-table
   [:map
    [:schema {:optional true} [:maybe :string]]
    [:name   ms/NonBlankString]
+   [:hash   ::blocks/hash]
    [:links  {:optional true} [:maybe [:sequential ::links/link]]]])
 
 (mr/def ::links-batch
   [:map
    [:type   [:= "links"]]
+   [:covers [:sequential ::blocks/range]]
    [:tables [:sequential ::links-table]]])
 
 (mr/def ::stats-table
   [:merge
    [:map
     [:schema {:optional true} [:maybe :string]]
-    [:name   ms/NonBlankString]]
+    [:name   ms/NonBlankString]
+    [:hash   ::blocks/hash]]
    ::stats/entry])
 
 (mr/def ::stats-batch
   [:map
    [:type   [:= "stats"]]
+   [:covers [:sequential ::blocks/range]]
    [:tables [:sequential ::stats-table]]])
 
 (mr/def ::batch
@@ -103,13 +123,13 @@
 
 (mr/def ::envelope
   "What a receiver needs of an answer before it reads its entries: the format version, the Database it is for, a type
-  for each batch, and the cursor. It refuses an answer without them."
+  for each batch, and whether there is more. It refuses an answer without them."
   [:map
    [:format_version :int]
    [:database       ms/NonBlankString]
    [:engine         ms/NonBlankString]
    [:batches        [:sequential [:map [:type ms/NonBlankString]]]]
-   [:next           {:optional true} [:maybe ::cursor]]])
+   [:more           :boolean]])
 
 (mr/def ::response
   "An answer. It names the Database of its request, by `database` and `engine`, so that a receiver can refuse an
@@ -135,7 +155,3 @@
 (def format-version-not-read
   "The error code of a request whose receiver reads none of the format versions that the sender writes."
   "metadata-sync-format-version-not-read")
-
-(def bad-cursor
-  "The error code of a request with a cursor that the sender does not read: one that another version wrote."
-  "metadata-sync-bad-cursor")

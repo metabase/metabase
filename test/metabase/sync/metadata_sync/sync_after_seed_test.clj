@@ -25,16 +25,17 @@
   Both are in one app DB here, where two Databases cannot have one name, so the request is sent with the sender's name
   and the answer gets the name of the request back."
   [sender-name receiver-id]
-  (loop [after nil rounds 1]
-    (let [request  (receive/request receiver-id after)
+  (loop [rounds 1]
+    (let [request  (receive/request receiver-id)
           response (-> (send/changes-response (through-json (assoc request :database sender-name)))
                        (assoc :database (:database request))
                        through-json)
-          {:keys [next]} (receive/apply-response! receiver-id response)]
+          {:keys [more progress]} (receive/apply-response! receiver-id response)]
       (cond
-        (nil? next)    nil
+        (not more)     nil
+        (not progress) (throw (ex-info "the seed makes no progress" {:rounds rounds}))
         (> rounds 100) (throw (ex-info "the seed does not end" {:rounds rounds}))
-        :else          (recur next (inc rounds))))))
+        :else          (recur (inc rounds))))))
 
 (defn- field-state
   "The active Fields of the Database with `db-id`, by `[table-name field-name]`, with what a sync could change."

@@ -5,6 +5,7 @@
 
   Field values are rows of the customer's tables, so nothing here logs them."
   (:require
+   [medley.core :as m]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.blocks :as blocks]
@@ -54,14 +55,17 @@
                  (assoc :human_readable_values (field-values/fixup-human-readable-values current values)))})))
 
 (defn- table-writes
-  "The writes of the stats `entry` for `table`: its row count, and the FieldValues writes of its sent Fields."
+  "The writes of the stats `entry` for `table`: its row count, and the FieldValues writes of its sent Fields, the first
+  values of each Field only."
   [entry {table-id :id :as table} index current]
-  (let [writes (for [sent (:field_values entry)
-                     :let [field (merge/resolve-field index table-id (:field sent))]
-                     :when (or field
-                               (log/warnf "Skipped the field values of a Field of Table %d: the receiver does not have it"
-                                          table-id))]
-                 (field-values-write field (current (:id field)) sent))]
+  (let [writes (->> (:field_values entry)
+                    (keep (fn [sent]
+                            (if-let [field (merge/resolve-field index table-id (:field sent))]
+                              [field sent]
+                              (log/warnf "Skipped the field values of a Field of Table %d: the receiver does not have it"
+                                         table-id))))
+                    (m/distinct-by (comp :id first))
+                    (map (fn [[field sent]] (field-values-write field (current (:id field)) sent))))]
     {:row-counts   (when (not= (:estimated_row_count entry) (:estimated_row_count table))
                      [{:id table-id :estimated_row_count (:estimated_row_count entry)}])
      :creates      (keep :create writes)

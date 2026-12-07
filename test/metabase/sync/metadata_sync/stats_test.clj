@@ -1,7 +1,6 @@
 (ns metabase.sync.metadata-sync.stats-test
   (:require
    [clojure.test :refer :all]
-   [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.stats :as stats]
    [metabase.sync.metadata-sync.tables :as tables]
    [metabase.test :as mt]
@@ -71,9 +70,7 @@
                  :model/FieldValues _            {:field_id unused :type :full :values ["left from before"]}]
     (testing "the values of a sensitive or hidden Field are not sent, also when it still has a row of them"
       (is (= [["status"]]
-             (mapv :field (get-in (stats/table-stats (tables db-id)) [orders :field_values])))))
-    (testing "and they do not weigh in the counts"
-      (is (= [{:table_id orders :field_values_count 1}] (sync.db/described-full-field-values-counts db-id))))))
+             (mapv :field (get-in (stats/table-stats (tables db-id)) [orders :field_values])))))))
 
 (deftest values-of-fields-that-no-longer-get-values-are-not-sent-test
   (mt/with-temp [:model/Database    {db-id :id}   {}
@@ -92,9 +89,7 @@
                  :model/FieldValues _             {:field_id long :type :full :values ["left from before"]}]
     (testing "only a Field that sync gives a list of values sends one: a row left from before is not sent"
       (is (= [["status"]]
-             (mapv :field (get-in (stats/table-stats (tables db-id)) [orders :field_values])))))
-    (testing "and the others do not weigh in the counts"
-      (is (= [{:table_id orders :field_values_count 1}] (sync.db/described-full-field-values-counts db-id))))))
+             (mapv :field (get-in (stats/table-stats (tables db-id)) [orders :field_values])))))))
 
 (deftest values-of-tables-that-sync-leaves-alone-are-not-sent-test
   (mt/with-temp [:model/Database    {db-id :id}  {}
@@ -103,8 +98,7 @@
                                                   :has_field_values :list}
                  :model/FieldValues _            {:field_id status :type :full :values ["left from before"]}]
     (testing "a hidden Table, which sync does not keep up to date, sends no values"
-      (is (= [] (get-in (stats/table-stats (tables db-id)) [orders :field_values] [])))
-      (is (= [] (sync.db/described-full-field-values-counts db-id))))))
+      (is (= [] (get-in (stats/table-stats (tables db-id)) [orders :field_values] []))))))
 
 (deftest ^:parallel stats-hash-test
   (let [entry {:estimated_row_count 10 :field_values [{:field ["state"] :values ["CA" "NY"] :has_more_values false}]}]
