@@ -80,10 +80,14 @@
 (deftest create-session-id-length-test
   (testing "generated session ids fit the persisted mcp_query_handle.mcp_session_id column (254)"
     ;; Exhaustive, not a sample: the correlator is a fixed-width UUID and `create-session-id`
-    ;; reduces its argument to two flags, so these calls cover every payload the encoder can
+    ;; reduces its argument to three flags, so these calls cover every payload the encoder can
     ;; produce. Payload growth that breaks the column fails here.
-    (doseq [metadata (cons nil (for [ui [true false] standard [true false]]
-                                 {:supports-mcp-ui? ui, :standard-input-schemas? standard}))]
+    (doseq [metadata (cons nil (for [ui [true false]
+                                     standard [true false]
+                                     classic-copilot-studio [true false]]
+                                 {:supports-mcp-ui?        ui
+                                  :standard-input-schemas? standard
+                                  :classic-copilot-studio? classic-copilot-studio}))]
       (is (<= (count (mcp.session/create! (mt/user->id :crowberto) metadata)) 254)
           (str "session id exceeds the column width for metadata " (pr-str metadata))))))
 
@@ -445,3 +449,17 @@
         (mcp.session/get-or-create-embedding-session! session-id user-id)
         (is (nil? (t2/select-one-fn :last_login :model/User :id user-id))
             "No :event/user-login should be published for MCP embedding sessions")))))
+
+(deftest session-classic-copilot-studio-flag-test
+  (is (true? (mcp.session/classic-copilot-studio?
+              (mcp.session/create! (mt/user->id :crowberto) {:classic-copilot-studio? true}))))
+  (is (false? (mcp.session/classic-copilot-studio?
+               (mcp.session/create! (mt/user->id :crowberto) nil))))
+  (testing "older sessions remain valid without the compatibility profile"
+    (let [session-id (extended-session-id {:v 1, :ui false, :standard true})]
+      (is (mcp.session/valid-id? session-id))
+      (is (false? (mcp.session/classic-copilot-studio? session-id)))))
+  (testing "unsigned flags are ignored"
+    (let [encoded (->> (.getBytes (json/encode {:v 1, :ui false, :classic-copilot true}) StandardCharsets/UTF_8)
+                       (.encodeToString (.withoutPadding (Base64/getUrlEncoder))))]
+      (is (false? (mcp.session/classic-copilot-studio? (str (random-uuid) "." encoded)))))))
