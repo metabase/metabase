@@ -15,6 +15,15 @@ export function trackDataTestTriggerManualRun({
   testId: DataTestId;
   triggeredFrom: DataTestRunTriggeredFrom;
 }) {
+  if (testType === "transform") {
+    trackSimpleEvent({
+      event: "transform_test_trigger_manual_run",
+      target_id: testId,
+      triggered_from: triggeredFrom,
+    });
+    return;
+  }
+
   trackSimpleEvent({
     event: "data_test_trigger_manual_run",
     event_detail: testType,

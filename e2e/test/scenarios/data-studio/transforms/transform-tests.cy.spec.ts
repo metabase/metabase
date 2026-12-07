@@ -41,8 +41,7 @@ describe(
       cy.wait("@runTest");
       H.undoToast().should("contain.text", "Test passed");
       H.expectUnstructuredSnowplowEvent({
-        event: "data_test_trigger_manual_run",
-        event_detail: "transform",
+        event: "transform_test_trigger_manual_run",
         triggered_from: "test_list",
       });
 
