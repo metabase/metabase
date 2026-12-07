@@ -207,7 +207,6 @@ export type HasRemoteChangesResponse = {
 };
 
 export type ExportChangesRequest = {
-  branch: string;
   message?: string;
   force?: boolean;
   merge?: boolean;
@@ -216,10 +215,6 @@ export type ExportChangesRequest = {
 export type ExportChangesResponse = {
   message: string;
   task_id: RemoteSyncTaskId;
-};
-
-export type ExportPreflightRequest = {
-  branch: string;
 };
 
 export type RemoteSyncMergeSummary = {
@@ -243,10 +238,8 @@ export type ExportPreflightResponse = {
 };
 
 export type ImportChangesRequest = {
-  branch?: string;
   force?: boolean;
   merge?: boolean;
-  expected_branch?: string;
 };
 
 export type ImportChangesResponse = {
