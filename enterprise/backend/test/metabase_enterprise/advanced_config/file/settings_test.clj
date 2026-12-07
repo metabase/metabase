@@ -79,7 +79,18 @@
                 {:version 1
                  :config  {:settings {:config-from-file-settings-test-setting-FAKE 1000}}})))
         (is (=? [{:level :warn, :message (u/colorize :yellow "Ignoring unknown setting in config: config-from-file-settings-test-setting-FAKE.")}]
-                (messages)))))))
+                (messages)))))
+    (testing "A Setting that was removed should log that it was removed and continue."
+      (mt/with-log-messages-for-level [messages [metabase-enterprise.advanced-config.file.settings :warn]]
+        (is (= :ok
+               (advanced-config.file/initialize!
+                {:version 1
+                 :config  {:settings {:metabot-enabled                        true
+                                      :config-from-file-settings-test-setting "after a removed one"}}})))
+        (is (=? [{:level :warn, :message (u/colorize :yellow "Ignoring setting in config: Setting metabot-enabled was removed.")}]
+                (messages)))
+        (is (= "after a removed one"
+               (config-from-file-settings-test-setting)))))))
 
 (deftest stub-setting-test
   (testing "A config file that sets a stub Setting stores nothing for it, and its other Settings are applied"

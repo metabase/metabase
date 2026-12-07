@@ -72,16 +72,34 @@
   This is normally bound automatically by session middleware, in [[metabase.server.middleware.session]]."
   (delay (atom nil)))
 
-(def ^:private retired-setting-names
-  "A set of setting names which existed in previous versions of Metabase, but are no longer used. New settings may not
-  use these names to avoid unintended side-effects if an application database still stores values for these settings."
-  #{"-site-url"
-    "enable-advanced-humanization"
-    "metabot-enabled"
-    "ldap-sync-admin-group"
-    "user-recent-views"
-    "most-recently-viewed-dashboard"
-    "llm-max-tokens"})
+(def ^:private retired-settings
+  "The settings that existed in previous versions of Metabase and are removed: the name of each, mapped to the version
+  that removed it, `:retired`, and to what to use in its place, `:hint`. Both are optional.
+
+  A new setting may not use one of these names, to avoid unintended side-effects if an application database still
+  stores a value for it. An input that still holds one of these names gets [[retired-setting-message]] rather than the
+  error of a name that was never a setting: a read or write by name fails with status 410, and a serialization import
+  and a config file skip the key with a warning.
+
+  To remove a setting, delete its `defsetting` and add its name here."
+  {"-site-url"                      {}
+   "enable-advanced-humanization"   {}
+   "metabot-enabled"                {}
+   "ldap-sync-admin-group"          {}
+   "user-recent-views"              {}
+   "most-recently-viewed-dashboard" {}
+   "llm-max-tokens"                 {}})
+
+(defn retired-setting-message
+  "What to tell whoever still uses the name of a setting that [[retired-settings]] lists, or nil for any other name."
+  [setting-keyword-or-name]
+  (let [setting-name (name setting-keyword-or-name)]
+    (when-let [[retired-name {:keys [retired hint]}] (or (find retired-settings setting-name)
+                                                         (find retired-settings (u/->kebab-case-en setting-name)))]
+      (str/join " " (remove nil? [(if retired
+                                    (format "Setting %s was removed in Metabase %s." retired-name retired)
+                                    (format "Setting %s was removed." retired-name))
+                                  hint])))))
 
 #_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
 (def ^:dynamic *allow-retired-setting-names*
@@ -304,10 +322,14 @@
   (resolve-setting [k]
     (or (@registered-settings k)
         (@registered-settings (u/->kebab-case-en k))
-        (throw (ex-info (tru "Unknown setting: {0}" k)
-                        {::unknown-setting-error true
-                         :registered-settings
-                         (sort (keys @registered-settings))})))))
+        (throw (if-let [message (retired-setting-message k)]
+                 ;; still an unknown setting to [[maybe-resolve-setting]]: a row stored under the name has no setting
+                 (ex-info message {::unknown-setting-error true
+                                   :status-code            410})
+                 (ex-info (tru "Unknown setting: {0}" k)
+                          {::unknown-setting-error true
+                           :registered-settings
+                           (sort (keys @registered-settings))}))))))
 
 (defn registered?
   "Returns true if a setting is registered with the given name."
@@ -1289,7 +1311,7 @@
                                setting-name (:name same-munge))
                           {:existing-setting (dissoc same-munge :on-change :getter :setter)
                            :new-setting      (dissoc <> :on-change :getter :setter)}))))
-      (when (and (retired-setting-names (name setting-name)) (not *allow-retired-setting-names*))
+      (when (and (contains? retired-settings (name setting-name)) (not *allow-retired-setting-names*))
         (throw (ex-info (tru "Setting name ''{0}'' is retired; use a different name instead" (name setting-name))
                         {:retired-setting-name (name setting-name)
                          :new-setting          (dissoc <> :on-change :getter :setter)})))

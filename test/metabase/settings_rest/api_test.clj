@@ -222,6 +222,22 @@
       (is (= "You don't have permissions to do that."
              (mt/user-http-request :rasta :put 403 "setting/bad-setting" {:value "NICE!"}))))))
 
+(deftest retired-setting-test
+  (testing "A Setting that was removed is gone, and the response says so to an admin"
+    (testing "GET /api/setting/:key"
+      (is (= "Setting metabot-enabled was removed."
+             (mt/user-http-request :crowberto :get 410 "setting/metabot-enabled")))
+      (is (= "You don't have permissions to do that."
+             (mt/user-http-request :rasta :get 403 "setting/metabot-enabled"))))
+    (testing "PUT /api/setting/:key"
+      (is (= "Setting metabot-enabled was removed."
+             (mt/user-http-request :crowberto :put 410 "setting/metabot-enabled" {:value true})))
+      (is (= "You don't have permissions to do that."
+             (mt/user-http-request :rasta :put 403 "setting/metabot-enabled" {:value true}))))
+    (testing "PUT /api/setting skips it, as it skips any name that is not a Setting"
+      (mt/user-http-request :crowberto :put 204 "setting" {:metabot-enabled true})
+      (is (not (t2/exists? :model/Setting :key "metabot-enabled"))))))
+
 (deftest update-setting-without-premium-feature-test
   (testing "PUT /api/setting/:key for a setting whose premium feature is unavailable returns a 402, not a 500"
     (mt/with-premium-features #{}

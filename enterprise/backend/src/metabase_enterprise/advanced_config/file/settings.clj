@@ -38,4 +38,6 @@
     (log/infof "Setting value for Setting %s" setting-name)
     (if (setting/registered? setting-name)
       (setting/set! setting-name setting-value)
-      (log/warn (u/format-color :yellow "Ignoring unknown setting in config: %s." (name setting-name))))))
+      (log/warn (if-let [message (setting/retired-setting-message setting-name)]
+                  (u/format-color :yellow "Ignoring setting in config: %s" message)
+                  (u/format-color :yellow "Ignoring unknown setting in config: %s." (name setting-name)))))))

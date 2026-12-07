@@ -474,6 +474,19 @@
           (is (= 1 (count errors)))
           (is (= "After" (setting/get :site-name))))))))
 
+(deftest retired-setting-import-test
+  (testing "setting this version has removed is skipped with a warning, and the other settings are set"
+    (mt/with-temporary-setting-values [site-name "Before"]
+      ;; an export lists every exportable setting, so an export of a version that still had `metabot-enabled` has it
+      (let [settings [{:serdes/meta [{:model "Setting"}] :key "metabot-enabled" :value "true"}
+                      {:serdes/meta [{:model "Setting"}] :key "site-name" :value "After"}]]
+        (mt/with-log-messages-for-level [messages [metabase-enterprise.serialization.v2.load :warn]]
+          (is (empty? (:errors (serdes.load/load-metabase! (ts/ingestion-in-memory settings)))))
+          (is (=? [{:level :warn, :message "Skipping Setting metabot-enabled: Setting metabot-enabled was removed."}]
+                  (messages))))
+        (is (= "After" (setting/get :site-name)))
+        (is (not (t2/exists? :model/Setting :key "metabot-enabled")))))))
+
 (defn- exported-setting
   "The exported Setting entity of `setting-key`."
   [setting-key]

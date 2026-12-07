@@ -1436,7 +1436,7 @@
 
 (deftest retired-settings-test
   (testing "Should not be able to define a setting with a retired name"
-    (with-redefs [setting/retired-setting-names #{"retired-setting"}]
+    (with-redefs [setting/retired-settings {"retired-setting" {}}]
       (try
         (defsetting retired-setting (deferred-tru "A retired setting name") :encryption :when-encryption-key-set)
         (catch Exception e
@@ -1445,7 +1445,36 @@
 
 (deftest ^:parallel llm-max-tokens-is-retired-test
   (testing "the removed llm-max-tokens setting's name cannot be reused by a new setting"
-    (is (contains? @#'setting/retired-setting-names "llm-max-tokens"))))
+    (is (contains? @#'setting/retired-settings "llm-max-tokens"))))
+
+(deftest retired-setting-message-test
+  (with-redefs [setting/retired-settings {"retired-plain?"  {}
+                                          "retired-version" {:retired "0.67.0"}
+                                          "retired-hint"    {:retired "0.67.0" :hint "Use other-setting instead."}}]
+    (testing "the message names the version and the replacement, where the record has them"
+      (are [setting-name message] (= message (setting/retired-setting-message setting-name))
+        "retired-plain?"  "Setting retired-plain? was removed."
+        "retired-version" "Setting retired-version was removed in Metabase 0.67.0."
+        "retired-hint"    "Setting retired-hint was removed in Metabase 0.67.0. Use other-setting instead."))
+    (testing "a keyword and the snake case spelling name the same setting"
+      (are [setting-name] (= "Setting retired-plain? was removed." (setting/retired-setting-message setting-name))
+        :retired-plain?
+        :retired_plain?
+        "retired_plain?"))
+    (testing "a name that is not retired has no message"
+      (are [setting-name] (nil? (setting/retired-setting-message setting-name))
+        :site-name
+        "no-such-setting"))))
+
+(deftest ^:parallel resolve-retired-setting-test
+  (testing "a retired setting does not resolve, and the error says that it was removed"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Setting metabot-enabled was removed\."
+                          (setting/resolve-setting :metabot-enabled)))
+    (is (= 410 (try (setting/resolve-setting "metabot-enabled")
+                    (catch clojure.lang.ExceptionInfo e
+                      (:status-code (ex-data e)))))))
+  (testing "a row stored under a retired name is the row of no setting, as for any unknown name"
+    (is (nil? (#'setting/maybe-resolve-setting :metabot-enabled)))))
 
 (deftest duplicated-setting-name
   (testing "can re-register a setting in the same ns (redefining or reloading ns)"

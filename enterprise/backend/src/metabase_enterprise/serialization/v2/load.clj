@@ -15,13 +15,20 @@
 
 (defn- load-settings!
   "Sets the exported `settings` the way any other write of a setting does, returning with `continue-on-error` the
-  errors of those it could not set, which it skips, and never setting `workspaces-enabled`."
+  errors of those it could not set, which it skips, and never setting `workspaces-enabled`. A setting this version of
+  Metabase has removed is skipped too: an export of a version that had it lists it."
   [settings continue-on-error]
   (into []
         (keep (fn [{:keys [key value]}]
                 (try
-                  (if (= (u/->kebab-case-en (keyword key)) :workspaces-enabled)
+                  (cond
+                    (= (u/->kebab-case-en (keyword key)) :workspaces-enabled)
                     (log/warnf "Skipping Setting %s: an import does not set it" key)
+
+                    (setting/retired-setting-message key)
+                    (log/warnf "Skipping Setting %s: %s" key (setting/retired-setting-message key))
+
+                    :else
                     (setting/set-string! (keyword key) (some-> value str)))
                   nil
                   (catch Exception e

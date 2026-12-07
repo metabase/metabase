@@ -113,6 +113,7 @@
   registered-settings
   registered?
   resolve-setting
+  retired-setting-message
   set!
   set-many!
   set-string!
