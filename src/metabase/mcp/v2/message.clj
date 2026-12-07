@@ -102,13 +102,17 @@
   "Any value JSON can encode."
   [:schema {::mr/deliberately-open true, :description "any JSON-encodable value"} :any])
 
+(mr/def ::render-options
+  [:maybe [:map {:closed true}
+           [:pretty-json? {:optional true} :boolean]]])
+
 (mu/defn json-text :- :string
   "Encode `x` as JSON, escaping invisible, line-breaking, and unassigned code points.
    The result decodes to the same value as plain JSON encoding.
    Set `:pretty-json?` in `options` to add JSON whitespace."
   ([x :- ::json-value]
    (json-text x nil))
-  ([x :- ::json-value options :- [:maybe :map]]
+  ([x :- ::json-value options :- ::render-options]
    (quoting/escape-code-points (json/encode x {:pretty (:pretty-json? options)}) json-escaped-code-point?)))
 
 (defrecord Data [value boundary])
@@ -212,7 +216,7 @@
    Set `:pretty-json?` in `options` to format JSON data with whitespace."
   ([x :- ::value]
    (render x nil))
-  ([x :- ::value options :- [:maybe :map]]
+  ([x :- ::value options :- ::render-options]
    (try
      (cond
        (message? x)       (or (formatted x (map #(unwrap-arg % clean options) (:args x)))
