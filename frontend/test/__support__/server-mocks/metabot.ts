@@ -16,6 +16,7 @@ import type { ParentedMessage } from "metabase/metabot/utils/message-tree";
 import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
 import type {
+  ExtractSourcesResponse,
   GenerateCustomExpressionResponse,
   LlmConnectionModels,
   LlmProviderConnection,
@@ -364,6 +365,23 @@ export function setupMetabotSlackSettingsEndpointWithError(
       name: SLACK_SETTINGS_ROUTE_NAME,
     },
   );
+}
+
+/**
+ * Answers `POST /api/metabot/source-feedback` with 204.
+ */
+export function setupMetabotSourceFeedbackEndpoint() {
+  fetchMock.post("path:/api/metabot/source-feedback", 204);
+}
+
+/**
+ * Answers `POST /api/llm/extract-sources` with `response`.
+ */
+export function setupExtractSourcesEndpoint(
+  response: ExtractSourcesResponse,
+  { delay }: { delay?: number } = {},
+) {
+  fetchMock.post("path:/api/llm/extract-sources", response, { delay });
 }
 
 const LLM_PROVIDER_TYPES_ROUTE_NAME = "llm-provider-types";
