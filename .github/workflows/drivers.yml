@@ -2,6 +2,12 @@ name: Driver Tests
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-drivers
@@ -18,6 +24,14 @@ env:
   PROFILE_TESTS: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: drivers.yml
+      map: ${{ inputs.runner-map }}
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
@@ -26,9 +40,9 @@ jobs:
   # This job determines which driver tests should run based on PR context.
   # All decision logic is consolidated in mage driver-decisions.
   determine-driver-skips:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ needs.gate.outputs.run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - determine-driver-skips'] }}
     timeout-minutes: 10
     outputs:
       # All driver run decisions (from mage driver-decisions)
@@ -96,9 +110,9 @@ jobs:
         shell: bash
 
   be-tests-athena-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.athena-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-athena-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -125,9 +139,9 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-bigquery-cloud-sdk-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.bigquery-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-bigquery-cloud-sdk-ee'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -162,9 +176,9 @@ jobs:
         artifact-suffix: runner-${{ matrix.runner-index }}
 
   be-tests-bigquery-transforms-python-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.bigquery-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-bigquery-transforms-python-ee'] }}
     timeout-minutes: 30
     env:
       CI: 'true'
@@ -200,9 +214,9 @@ jobs:
         logs-artifact-suffix: transforms-python
 
   be-tests-clickhouse-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.clickhouse-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-clickhouse-ee'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -262,9 +276,9 @@ jobs:
         logs-artifact-suffix: ${{ matrix.job.name }}
 
   be-tests-druid-jdbc-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.druid-jdbc-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-druid-jdbc-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -289,9 +303,9 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-databricks-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.databricks-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-databricks-ee'] }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -351,9 +365,9 @@ jobs:
         test-args: ${{ matrix.job.test-args }}
 
   be-tests-h2:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.h2-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-h2'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -370,9 +384,9 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-h2-oss:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.h2-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-h2-oss'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -390,9 +404,9 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-mysql-mariadb:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mysql-mariadb-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mysql-mariadb'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -514,9 +528,9 @@ jobs:
           logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-mongo:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -573,9 +587,9 @@ jobs:
         logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-mongo-ssl:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-ssl-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo-ssl'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -628,9 +642,9 @@ jobs:
             :only-tags [:mb/driver-tests]
 
   be-tests-mongo-sharded-cluster-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-sharded-cluster-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo-sharded-cluster-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -652,9 +666,9 @@ jobs:
           :only metabase.driver.mongo.sharded-cluster-test
 
   be-tests-oracle:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.oracle-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-oracle'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -716,9 +730,9 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-postgres:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.postgres-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-postgres'] }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -814,9 +828,9 @@ jobs:
           logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-presto-jdbc-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.presto-jdbc-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-presto-jdbc-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -874,9 +888,9 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-redshift-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.redshift-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-redshift-ee'] }}
     timeout-minutes: 50
     strategy:
       fail-fast: false
@@ -970,9 +984,9 @@ jobs:
         logs-artifact-suffix: ${{ matrix.job.name }}
 
   be-tests-snowflake-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.snowflake-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-snowflake-ee'] }}
     timeout-minutes: 70
     permissions:
       # Required to mint a GitHub Actions OIDC token for the Snowflake WIF live test.
@@ -1046,9 +1060,9 @@ jobs:
         logs-artifact-suffix: ${{ matrix.job.name }}
 
   be-tests-sparksql-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.sparksql-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-sparksql-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -1071,9 +1085,9 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-sqlite-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.sqlite-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-sqlite-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'
@@ -1091,9 +1105,9 @@ jobs:
           :exclude-tags [:mb/transforms-python-test]
 
   be-tests-sqlserver:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.sqlserver-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-sqlserver'] }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -1212,9 +1226,9 @@ jobs:
       docker_password: ${{ steps.login-ecr.outputs.docker_password }}
 
   be-tests-vertica-ee:
-    needs: [determine-driver-skips, login-to-ecr]
+    needs: [determine-driver-skips, login-to-ecr, runners]
     if: ${{ needs.determine-driver-skips.outputs.vertica-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-vertica-ee'] }}
     timeout-minutes: 40
     env:
       CI: 'true'

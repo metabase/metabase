@@ -17,6 +17,13 @@ permissions:
   security-events: write
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: run-tests.yml
+
   # Force-cancel is the only decision left here. The jobs below read `matched`;
   # each suite that owns its gating calls the gate itself with the filters it cares about.
   gate:
@@ -27,11 +34,11 @@ jobs:
   # The plan only ever narrows a PR's suites; every other run skips this and they run in full. A
   # planner failure does the same, so it must not fail the run either.
   create-test-plan:
-    needs: gate
+    needs: [gate, runners]
     name: Create test plan
     if: ${{ github.event_name == 'pull_request' && needs.gate.outputs.verdict == 'defer' }}
     continue-on-error: true
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['run-tests - create-test-plan'] }}
     timeout-minutes: 10
     outputs:
       # The artifact is uploaded before the planner's last steps, so a later failure would otherwise
@@ -48,15 +55,17 @@ jobs:
           stats-api-key: ${{ secrets.ENG_STATS_API_KEY }}
 
   uberjar:
-    needs: gate
+    needs: [gate, runners]
     if: >-
       ${{ needs.gate.outputs.verdict != 'force-skip'
       && contains(fromJSON(needs.gate.outputs.matched), 'build_uberjar') }}
     uses: ./.github/workflows/uberjar.yml
+    with:
+      runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
 
   containerize:
-    needs: uberjar
+    needs: [uberjar, runners]
     if: >-
       ${{ (github.event_name == 'push' && github.ref_name == 'master')
       || (github.event_name == 'pull_request'
@@ -68,6 +77,7 @@ jobs:
     uses: ./.github/workflows/containerize-jar.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       build-args: |
         GIT_COMMIT_SHA=${{ github.event.pull_request.head.sha || github.sha }}
       commit: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -75,17 +85,19 @@ jobs:
       release: false
 
   bundle-size:
-    needs: uberjar
+    needs: [uberjar, runners]
     uses: ./.github/workflows/bundle-size.yml
+    with:
+      runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
 
   # Compile CLJS in parallel with the uberjar and pass it to each e2e group.
   # The compile is doesn't depend on MB_EDITION
   e2e-cljs:
     name: Compile CLJS for e2e
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'e2e_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['run-tests - e2e-cljs'] }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -106,32 +118,40 @@ jobs:
           overwrite: true
 
   backend-tests:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/backend.yml
+    with:
+      runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
 
   # These suites gate themselves; the only thing decided here is whether to call them at all.
   semantic-search-tests:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/semantic-search.yml
+    with:
+      runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
 
   app-db-tests:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/app-db.yml
+    with:
+      runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
 
   driver-tests:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/drivers.yml
+    with:
+      runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
 
   frontend-tests:
-    needs: [gate, create-test-plan]
+    needs: [gate, create-test-plan, runners]
     # `!cancelled()` so a skipped planner (no plan) still runs the suite.
     if: >-
       ${{ !cancelled() && needs.gate.result == 'success'
@@ -139,22 +159,24 @@ jobs:
     uses: ./.github/workflows/frontend.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       # No artifact means the suite runs in full.
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
 
   loki-tests:
-    needs: [gate, create-test-plan]
+    needs: [gate, create-test-plan, runners]
     # `!cancelled()` so a skipped planner (no plan) still runs the suite.
     if: >-
       ${{ !cancelled() && needs.gate.result == 'success'
       && needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/loki.yml
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       # No artifact means the suite runs in full.
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
 
   e2e-tests:
-    needs: [gate, uberjar, e2e-cljs, create-test-plan]
+    needs: [gate, uberjar, e2e-cljs, create-test-plan, runners]
     # Skip e2e tests when the uberjar build failed or was cancelled — the
     # downstream tests can't fetch a missing artifact, and we don't want to
     # mask the uberjar failure with a wave of misleading e2e errors. We still
@@ -172,17 +194,20 @@ jobs:
     uses: ./.github/workflows/e2e-tests.yml
     secrets: inherit
     with:
+      runner-map: ${{ needs.runners.outputs.map }}
       # No artifact means the suite runs in full.
       test-plan-artifact-id: ${{ needs.create-test-plan.outputs.artifact-id }}
 
   embedding-sdk-package:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ contains(fromJSON(needs.gate.outputs.matched), 'build_embedding_sdk_package') }}
     uses: ./.github/workflows/embedding-sdk-package-build.yml
+    with:
+      runner: ${{ fromJSON(needs.runners.outputs.map)['embedding-sdk-package-build - build-sdk-package'] }}
     secrets: inherit
 
   sdk-tests:
-    needs: [gate, uberjar, embedding-sdk-package]
+    needs: [gate, uberjar, embedding-sdk-package, runners]
     # Same rule as e2e-tests: a `skipped` artifact build still enters the suite, whose own gate then
     # skips every job and reports the required result check. A genuine failure keeps this job out, so
     # the check stays pending instead of being buried under missing-artifact errors. A failed gate
@@ -195,10 +220,14 @@ jobs:
       needs.embedding-sdk-package.result != 'failure' &&
       needs.embedding-sdk-package.result != 'cancelled'
     uses: ./.github/workflows/embedding-sdk.yml
+    with:
+      runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
 
   build-scripts-tests:
-    needs: gate
+    needs: [gate, runners]
     if: ${{ needs.gate.outputs.verdict != 'force-skip' }}
     uses: ./.github/workflows/build-scripts.yml
+    with:
+      runner-map: ${{ needs.runners.outputs.map }}
     secrets: inherit
