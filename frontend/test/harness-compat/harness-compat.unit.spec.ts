@@ -105,6 +105,11 @@ describe("the node:test runner", () => {
       },
     },
     {
+      fixture: "react-stuck-at-load.fixture.js",
+      status: "failed",
+      tests: {},
+    },
+    {
       fixture: "react-stuck-in-passing-test.fixture.js",
       status: "passed",
       tests: {

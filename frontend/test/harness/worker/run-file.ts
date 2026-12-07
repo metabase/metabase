@@ -198,7 +198,12 @@ async function runFileInScope(t: TestContext, file: string): Promise<void> {
   trackAsyncWrapper();
 
   const fileSuite = createSuite(file, "run");
-  collect(fileSuite, () => require(file));
+  try {
+    collect(fileSuite, () => require(file));
+  } catch (error) {
+    retireWorkerIfReactIsStuck("The file", { atFileEnd: true });
+    throw error;
+  }
   selectTests(fileSuite);
   try {
     await runFileSuite(t, fileSuite);
