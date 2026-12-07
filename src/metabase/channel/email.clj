@@ -349,11 +349,15 @@
         initial-attempt))))
 
 (defn smtp-settings-digest
-  "A keyed digest of the SMTP settings that [[check-smtp-connection]] uses, to tell when they change without storing
-  anything a password guess can be checked against."
+  "A digest of the SMTP settings that [[check-smtp-connection]] uses, to tell when they change."
   []
   (-> (smtp-settings)
       (dissoc :reply-to :from-name)
+      (cond-> (and (not (encryption/default-encryption-enabled?))
+                   (= :env (setting/get-raw-value-source (if (channel.settings/smtp-override-active?)
+                                                           :email-smtp-password-override
+                                                           :email-smtp-password))))
+        (dissoc :pass))
       (->> (into (sorted-map)))
       pr-str
       encryption/maybe-keyed-digest))

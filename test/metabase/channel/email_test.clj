@@ -17,6 +17,7 @@
    [metabase.test.util :as tu]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u :refer [prog1]]
+   [metabase.util.encryption :as encryption]
    [metabase.util.retry :as retry]
    [postal.core :as postal]
    [postal.message :as message]
@@ -653,6 +654,25 @@
                              [[csv]            ["multipart/mixed" "text/csv"]]]]
       (testing (mapv :type body)
         (is (= expected (mime-tree (sent-jmessage! body))))))))
+
+(deftest smtp-settings-digest-password-test
+  (letfn [(digest [secret-key]
+            (with-redefs [encryption/default-secret-key secret-key]
+              (email/smtp-settings-digest)))]
+    (tu/with-temporary-setting-values [email-smtp-host     "smtp.example.com"
+                                       email-smtp-port     587
+                                       email-smtp-username "mailer@example.com"
+                                       email-smtp-password nil]
+      (let [secret-key (encryption/secret-key->hash "Orw0AAyzkO/kPTLJRxiyKoBHXa/d6ZcO+p+gpZO/wSQ=")]
+        (testing "an env password is left out of the digest without an encryption key"
+          (is (= (tu/with-temp-env-var-value! [mb-email-smtp-password "Summer2026!"] (digest nil))
+                 (tu/with-temp-env-var-value! [mb-email-smtp-password "hunter2"] (digest nil)))))
+        (testing "an env password is in the digest with an encryption key"
+          (is (not= (tu/with-temp-env-var-value! [mb-email-smtp-password "Summer2026!"] (digest secret-key))
+                    (tu/with-temp-env-var-value! [mb-email-smtp-password "hunter2"] (digest secret-key)))))
+        (testing "a password saved in the app DB is in the digest without an encryption key"
+          (is (not= (tu/with-temporary-setting-values [email-smtp-password "Summer2026!"] (digest nil))
+                    (tu/with-temporary-setting-values [email-smtp-password "hunter2"] (digest nil)))))))))
 
 (deftest check-smtp-connection-test
   (testing "throws without connecting when no SMTP host is set"
