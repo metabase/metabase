@@ -36,11 +36,21 @@ function leaveReactStuck() {
   renderInto(createElement(RetryingBoundary));
 }
 
+// Leaves React stuck without a throw, as code that catches the error does.
+function leaveReactStuckQuietly() {
+  try {
+    leaveReactStuck();
+  } catch {
+    // Only the state that React is left in matters.
+  }
+}
+
 function renderParagraph() {
   return renderInto(createElement("p", null, "ok")).textContent;
 }
 
 module.exports = {
   leaveReactStuck,
+  leaveReactStuckQuietly,
   renderParagraph,
 };

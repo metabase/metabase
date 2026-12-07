@@ -1,11 +1,11 @@
-const { leaveReactStuck, renderParagraph } = require("./react-helpers");
+const { leaveReactStuckQuietly, renderParagraph } = require("./react-helpers");
 const { recordRun } = require("./record-run");
 
 recordRun(__filename);
 
 describe("a block", () => {
   afterAll(() => {
-    leaveReactStuck();
+    leaveReactStuckQuietly();
   });
   test("passes before its afterAll hook leaves React stuck", () => {});
 });

@@ -1,11 +1,11 @@
-const { leaveReactStuck, renderParagraph } = require("./react-helpers");
+const { leaveReactStuckQuietly, renderParagraph } = require("./react-helpers");
 const { recordRun } = require("./record-run");
 
 recordRun(__filename);
 
 describe("a block", () => {
   beforeAll(() => {
-    leaveReactStuck();
+    leaveReactStuckQuietly();
   });
   test("fails with its beforeAll hook", () => {});
 });

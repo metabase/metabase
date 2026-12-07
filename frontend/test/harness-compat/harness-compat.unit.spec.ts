@@ -19,6 +19,7 @@ type JestJson = {
   testResults: Array<{
     name: string;
     status: string;
+    message: string;
     assertionResults: Array<{ fullName: string; status: string }>;
   }>;
 };
@@ -47,9 +48,16 @@ const FIXTURES_THAT_CRASH_JEST = [
 // or hook that left React stuck, skips the later tests of the file, and runs the
 // next file in a new worker. jest loads React again for each file, and fails
 // the next test of the file that renders.
-const REACT_STUCK_CASES = [
+// The file's failure message names the culprit, unless the culprit fails with
+// an error of its own.
+const REACT_STUCK_CASES: Array<{
+  fixture: string;
+  message: string;
+  tests: Record<string, string>;
+}> = [
   {
     fixture: "react-stuck.fixture.js",
+    message: "Maximum update depth exceeded",
     tests: {
       "leaves React inside a commit": "failed",
       "is skipped, because React cannot render": "pending",
@@ -58,6 +66,7 @@ const REACT_STUCK_CASES = [
   },
   {
     fixture: "react-stuck-in-before-all.fixture.js",
+    message: `A beforeAll hook left React inside a commit`,
     tests: {
       "a block fails with its beforeAll hook": "failed",
       "a later block is skipped, because React cannot render": "pending",
@@ -65,6 +74,7 @@ const REACT_STUCK_CASES = [
   },
   {
     fixture: "react-stuck-in-after-all.fixture.js",
+    message: `An afterAll hook left React inside a commit`,
     tests: {
       "a block passes before its afterAll hook leaves React stuck": "passed",
       "a later block is skipped, because React cannot render": "pending",
@@ -72,16 +82,26 @@ const REACT_STUCK_CASES = [
   },
   {
     fixture: "react-stuck-at-load.fixture.js",
+    message: "Maximum update depth exceeded",
     tests: {},
   },
   {
+    fixture: "react-stuck-quietly-at-load.fixture.js",
+    message: `Loading the file left React inside a commit`,
+    tests: {
+      "is skipped, because the file left React stuck": "pending",
+    },
+  },
+  {
     fixture: "react-stuck-after-file.fixture.js",
+    message: `The file left React inside a commit`,
     tests: {
       "passes, and later a render leaves React stuck": "passed",
     },
   },
   {
     fixture: "react-stuck-in-passing-test.fixture.js",
+    message: `"fails, because it leaves React stuck" left React inside a commit`,
     tests: {
       "fails, because it leaves React stuck": "failed",
       "is skipped, because React cannot render": "pending",
@@ -118,13 +138,14 @@ describe("the node:test runner", () => {
 
   it.each(REACT_STUCK_CASES)(
     "runs the next file in a new worker after $fixture leaves React stuck",
-    ({ fixture, tests }) => {
-      const { results, pids } = runInGivenOrder([
+    ({ fixture, message, tests }) => {
+      const { results, messages, pids } = runInGivenOrder([
         fixture,
         "after-react-stuck.fixture.js",
       ]);
 
       expect(results[fixture]).toEqual({ status: "failed", tests });
+      expect(messages[fixture]).toContain(message);
       expect(results["after-react-stuck.fixture.js"].status).toBe("passed");
       expect(pids[1]).not.toBe(pids[0]);
     },
@@ -223,6 +244,10 @@ function runJest(
     runner === "jest"
       ? ["--no-cache", "--maxWorkers=2"]
       : [`--runner=${RUNNER}`, "--maxWorkers=1"];
+  // The printed output can pass spawnSync's buffer limit, so stderr goes to a
+  // file, which explains a run that wrote no results.
+  const errorLog = `${outputFile}.stderr`;
+  const errorLogFd = fs.openSync(errorLog, "w");
   const { error } = spawnSync(
     process.execPath,
     [
@@ -238,19 +263,24 @@ function runJest(
     {
       cwd: ROOT,
       env: { ...cleanEnvironment(), ...environment },
-      // The results come from the output file. The printed output can pass
-      // spawnSync's buffer limit.
-      stdio: "ignore",
+      stdio: ["ignore", "ignore", errorLogFd],
       timeout: RUN_TIMEOUT_MS,
     },
   );
-  if (error) {
-    throw error;
-  }
+  fs.closeSync(errorLogFd);
   try {
+    if (error) {
+      throw error;
+    }
+    if (!fs.existsSync(outputFile)) {
+      throw new Error(
+        `jest wrote no results. The end of its stderr:\n${fs.readFileSync(errorLog, "utf8").slice(-4000)}`,
+      );
+    }
     return JSON.parse(fs.readFileSync(outputFile, "utf8"));
   } finally {
     fs.rmSync(outputFile, { force: true });
+    fs.rmSync(errorLog, { force: true });
   }
 }
 
@@ -285,6 +315,7 @@ function runJestOutput(runner: Runner, args: string[]): string {
 // order, and returns their results and the process that ran each one.
 function runInGivenOrder(files: readonly string[]): {
   results: Record<string, FileSummary>;
+  messages: Record<string, string>;
   pids: string[];
 } {
   const paths = files.map((file) => path.join(DOM_FIXTURES, file));
@@ -293,11 +324,19 @@ function runInGivenOrder(files: readonly string[]): {
     `harness-compat-runs-${process.pid}-${Date.now()}.log`,
   );
   try {
-    const results = summarize(
-      runJest("harness", [`--testSequencer=${SEQUENCER}`, ...paths], {
+    const result = runJest(
+      "harness",
+      [`--testSequencer=${SEQUENCER}`, ...paths],
+      {
         HARNESS_COMPAT_ORDER: JSON.stringify(paths),
         HARNESS_COMPAT_RUN_LOG: runLog,
-      }),
+      },
+    );
+    const messages = Object.fromEntries(
+      result.testResults.map((file) => [
+        path.basename(file.name),
+        file.message,
+      ]),
     );
     const runs = fs
       .readFileSync(runLog, "utf8")
@@ -308,7 +347,11 @@ function runInGivenOrder(files: readonly string[]): {
         return { file, pid };
       });
     expect(runs.map(({ file }) => file)).toEqual(files);
-    return { results, pids: runs.map(({ pid }) => pid) };
+    return {
+      results: summarize(result),
+      messages,
+      pids: runs.map(({ pid }) => pid),
+    };
   } finally {
     fs.rmSync(runLog, { force: true });
   }
