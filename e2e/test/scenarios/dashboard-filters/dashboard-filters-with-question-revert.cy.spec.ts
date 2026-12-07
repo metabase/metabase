@@ -260,7 +260,7 @@ describe("issue 35954", () => {
         assertFilterIsDisconnected();
       });
 
-      it("should work for embedding with the locked parameter", () => {
+      it("should show an error for embedding with the locked parameter", () => {
         const id = dashboardId;
 
         cy.request("PUT", `/api/dashboard/${id}`, {
@@ -275,8 +275,16 @@ describe("issue 35954", () => {
           params: { number: [3] },
         };
 
+        cy.intercept("GET", "/api/embed/dashboard/**/card/*").as("cardQuery");
         H.visitEmbeddedPage(payload);
-        assertFilterIsDisconnected();
+        // a locked parameter that can't be applied fails the query instead of being ignored
+        cy.wait("@cardQuery")
+          .its("response.body.error")
+          .should("match", /must be applied/);
+        H.getDashboardCard()
+          .findByText("There was a problem displaying this chart.")
+          .should("be.visible");
+        cy.findByTestId("cell-data").should("not.exist");
       });
     },
   );

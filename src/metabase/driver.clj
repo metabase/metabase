@@ -1443,7 +1443,21 @@
   Much of the implementation for this method is shared across drivers and lives in the
   `metabase.query-processor.parameters.*` namespaces. See the `:sql` and `:mongo` drivers for sample implementations
   of this method. Driver-agnostic end-to-end native parameter tests live in
-  [[metabase.query-processor.parameters-test]] and other namespaces."
+  [[metabase.query-processor.parameters-test]] and other namespaces.
+
+  A parameter with `:lib/must-apply? true` (a sandbox filter, or a locked embedding filter) must never be left out of
+  the query. A method that does its own substitution, rather than use the `:sql` one, must:
+
+  1. Run the substitution inside [[metabase.query-processor.parameters.values/call-with-must-apply-check]], which
+     passes it a tracker, and return the result of that call.
+  2. Call [[metabase.query-processor.parameters.values/record-substituted-tag!]] with the tracker and the tag name each
+     time it puts a value in place of a tag.
+  3. Around each optional `[[...]]` clause, take [[metabase.query-processor.parameters.values/substituted-tags]] before
+     the clause, and give it to [[metabase.query-processor.parameters.values/reset-substituted-tags!]] when the clause
+     is left out.
+
+  A method that does not do this still gets the check that each must-apply parameter has a value and a matching tag,
+  but not the check that the tag is in the query text and outside a dropped optional clause."
   {:added "0.62.0"}
   [driver       :- :keyword
    query        :- ::lib.schema/query

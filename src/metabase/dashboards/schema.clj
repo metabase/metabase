@@ -7,7 +7,6 @@
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.schema.common :as lib.schema.common]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.lib.schema.parameter :as lib.schema.parameter]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.models.schema :as models.schema]
    [metabase.parameters.schema :as parameters.schema]
@@ -17,12 +16,8 @@
    [metabase.util.malli.schema :as ms]))
 
 (mr/def ::parameters
-  [:sequential
-   ;; the same as the normal parameters schema, but type is optional here.
-   [:merge
-    ::parameters.schema/parameter
-    [:map
-     [:type {:optional true} [:ref ::lib.schema.parameter/type]]]]])
+  ;; parameters of a request to run a dashcard's query: type is optional, and the server may add run-time keys
+  ::parameters.schema/run-time-parameters-with-optional-types)
 
 (mr/def ::dashboard.name
   ms/NonBlankString)
