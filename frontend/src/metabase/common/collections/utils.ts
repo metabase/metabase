@@ -211,8 +211,13 @@ export function isTransformsCollection(
 
 export function isSyncedCollection(
   collection: Pick<Collection, "is_remote_synced">,
+  { isRemoteSyncEnabled }: RemoteSyncOpts,
 ): boolean {
-  return PLUGIN_REMOTE_SYNC.isEnabled && collection.is_remote_synced === true;
+  return (
+    PLUGIN_REMOTE_SYNC.isEnabled &&
+    isRemoteSyncEnabled &&
+    collection.is_remote_synced === true
+  );
 }
 
 export function isLibraryCollection(
@@ -551,7 +556,10 @@ export function getCollectionIcon(
     return { name: "person" };
   }
 
-  if (isSyncedCollection(collection) && !isTenantUser) {
+  if (
+    isSyncedCollection(collection, { isRemoteSyncEnabled }) &&
+    !isTenantUser
+  ) {
     // tenant users see the normal icon, they don't know what a synced collection is
     return { name: "synced_collection" };
   }

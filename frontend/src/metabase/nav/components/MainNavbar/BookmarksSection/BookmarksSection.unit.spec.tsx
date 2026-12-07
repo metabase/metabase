@@ -15,27 +15,44 @@ import {
 
 import { BookmarksSection } from "./BookmarksSection";
 
-const enterpriseState = createMockState({
-  settings: mockSettings({
-    "token-features": createMockTokenFeatures({
-      remote_sync: true,
-      official_collections: true,
-      audit_app: true,
-    }),
-  }),
+const TOKEN_FEATURES = createMockTokenFeatures({
+  remote_sync: true,
+  official_collections: true,
+  audit_app: true,
 });
+mockSettings({ "token-features": TOKEN_FEATURES });
 setupEnterprisePlugins();
+
+function createEnterpriseState({
+  isRemoteSyncEnabled,
+}: {
+  isRemoteSyncEnabled: boolean;
+}) {
+  return createMockState({
+    settings: mockSettings({
+      "token-features": TOKEN_FEATURES,
+      "remote-sync-enabled": isRemoteSyncEnabled,
+    }),
+  });
+}
 
 type SetupOpts = {
   bookmarks: Bookmark[];
   hasEnterpriseFeatures?: boolean;
+  isRemoteSyncEnabled?: boolean;
 };
 
-async function setup({ bookmarks, hasEnterpriseFeatures = false }: SetupOpts) {
+async function setup({
+  bookmarks,
+  hasEnterpriseFeatures = false,
+  isRemoteSyncEnabled = false,
+}: SetupOpts) {
   setupStatefulBookmarksEndpoints(bookmarks);
 
   renderWithProviders(<Route path="/" element={<BookmarksSection />} />, {
-    storeInitialState: hasEnterpriseFeatures ? enterpriseState : undefined,
+    storeInitialState: hasEnterpriseFeatures
+      ? createEnterpriseState({ isRemoteSyncEnabled })
+      : undefined,
     withRouter: true,
   });
 
@@ -194,11 +211,17 @@ describe("BookmarkList", () => {
   });
 
   describe("collection bookmark icons (enterprise)", () => {
-    it.each<{ name: string; icon: string; overrides: Partial<Bookmark> }>([
+    it.each<{
+      name: string;
+      icon: string;
+      overrides: Partial<Bookmark>;
+      isRemoteSyncEnabled?: boolean;
+    }>([
       {
         name: "Synced",
         icon: "synced_collection",
         overrides: { is_remote_synced: true },
+        isRemoteSyncEnabled: true,
       },
       {
         name: "Official",
@@ -213,12 +236,13 @@ describe("BookmarkList", () => {
       { name: "Regular", icon: "folder", overrides: {} },
     ])(
       "renders the $icon icon for $name collection bookmarks",
-      async ({ name, icon, overrides }) => {
+      async ({ name, icon, overrides, isRemoteSyncEnabled }) => {
         await setup({
           bookmarks: [
             createMockBookmark({ type: "collection", name, ...overrides }),
           ],
           hasEnterpriseFeatures: true,
+          isRemoteSyncEnabled,
         });
 
         const row = screen.getByRole("link", { name: new RegExp(name) });
