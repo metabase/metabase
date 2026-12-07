@@ -812,7 +812,7 @@
             :database_id  database-id}))
 
 (defn- get-workspace-or-404
-  "[[get-workspace]], refusing with 404 when a delete removed the workspace during a change."
+  "[[get-workspace]], refusing with 404 when the workspace no longer exists."
   [workspace-id]
   (or (get-workspace workspace-id)
       (throw (ex-info "Workspace not found" {:status-code 404 :workspace_id workspace-id}))))
