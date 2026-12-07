@@ -142,7 +142,9 @@
                                                  {:where [:and [:= :db_id db-id]
                                                           (perms/visible-tables-filter-clause
                                                            :metabase_table.id
-                                                           {:user-id user-id, :is-superuser? false, :is-data-analyst? false}
+                                                           {:user-id          user-id
+                                                            :is-superuser?    false
+                                                            :is-data-analyst? false}
                                                            {:perms/view-data      :unrestricted
                                                             :perms/create-queries :query-builder}
                                                            {:active-only?                      false

@@ -472,7 +472,8 @@
   [column-or-exp      :- ColumnOrExp
    user-info          :- ::permissions.schema/data-user-info
    permission-mapping :- ::permissions.schema/permission-mapping
-   {:keys [active-only? include-published-via-collection? correlate-table-id?]} :- ::permissions.schema/table-filter-options]
+   {:keys [active-only? include-published-via-collection? correlate-table-id?]}
+   :- ::permissions.schema/table-filter-options]
   (if (sees-every-row? user-info permission-mapping)
     every-row-clause
     (let [user-id          (:user-id user-info)
