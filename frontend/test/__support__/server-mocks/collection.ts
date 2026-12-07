@@ -7,6 +7,7 @@ import type {
   CollectionId,
   CollectionItem,
   CollectionNamespace,
+  CollectionType,
   Dashboard,
   DashboardQuestionCandidate,
 } from "metabase-types/api";
@@ -256,20 +257,29 @@ export function setupCollectionItemsEndpoint({
  * `setupCollectionItemsEndpoint`.
  */
 export function setupCollectionItemsByIdEndpoints(
-  getItems: (collectionId: CollectionId) => CollectionItem[],
+  getItems: (
+    collectionId: CollectionId,
+    searchParams: URLSearchParams,
+  ) => CollectionItem[],
 ) {
   const getCollectionId = (id: string | undefined): CollectionId =>
     id === "root" ? "root" : Number(id);
   fetchMock.get("express:/api/collection/:id/items", (call) =>
     handleCollectionItemsResponse({
       call,
-      collectionItems: getItems(getCollectionId(call.expressParams?.id)),
+      collectionItems: getItems(
+        getCollectionId(call.expressParams?.id),
+        new URL(call.url).searchParams,
+      ),
     }),
   );
   fetchMock.get("express:/api/collection/:id/items/metadata", (call) =>
     collectionItemsMetadata(
       call,
-      getItems(getCollectionId(call.expressParams?.id)),
+      getItems(
+        getCollectionId(call.expressParams?.id),
+        new URL(call.url).searchParams,
+      ),
     ),
   );
 }
@@ -303,8 +313,23 @@ function createChildCollectionItem(
     is_library_root: collection.is_library_root,
     is_sample: collection.is_sample,
     can_write: collection.can_write,
-    here: hasChildCollections ? ["collection"] : [],
+    here: [
+      ...(collection.here ?? []).filter((model) => model !== "collection"),
+      ...(hasChildCollections ? ["collection" as const] : []),
+    ],
+    below: collection.below,
   });
+}
+
+const LIBRARY_COLLECTION_TYPES: CollectionType[] = [
+  "library",
+  "library-data",
+  "library-metrics",
+  "library-dashboards",
+];
+
+function isLibraryCollectionType(type: CollectionType | undefined): boolean {
+  return type != null && LIBRARY_COLLECTION_TYPES.includes(type);
 }
 
 export function setupCollectionTreeItemsEndpoints(collections: Collection[]) {
@@ -314,14 +339,20 @@ export function setupCollectionTreeItemsEndpoints(collections: Collection[]) {
       (collection) => getParentCollectionId(collection) === parentId,
     );
 
-  setupCollectionItemsByIdEndpoints((parentId) =>
-    getChildCollections(parentId).map((collection) =>
-      createChildCollectionItem(
-        collection,
-        getChildCollections(collection.id).length > 0,
-      ),
-    ),
-  );
+  setupCollectionItemsByIdEndpoints((parentId, searchParams) => {
+    const includeLibrary = searchParams.get("include-library") === "true";
+    return getChildCollections(parentId)
+      .filter(
+        (collection) =>
+          includeLibrary || !isLibraryCollectionType(collection.type),
+      )
+      .map((collection) =>
+        createChildCollectionItem(
+          collection,
+          getChildCollections(collection.id).length > 0,
+        ),
+      );
+  });
 }
 
 export function setupTenantCollectionItemsEndpoint({

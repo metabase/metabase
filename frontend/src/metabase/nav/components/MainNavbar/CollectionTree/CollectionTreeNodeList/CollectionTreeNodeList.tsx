@@ -9,7 +9,7 @@ import { Box } from "metabase/ui";
 
 import { getChildCollectionsRequest } from "../../utils";
 import type { CollectionTreeSelection } from "../types";
-import { hasChildCollections } from "../utils";
+import { hasChildCollections, isVisibleCollection } from "../utils";
 
 type CollectionTreeNodeListProps = {
   collections: NavbarCollection[];
@@ -136,7 +136,7 @@ function CollectionTreeChildList({
 
   return (
     <CollectionTreeNodeList
-      collections={data.data}
+      collections={data.data.filter(isVisibleCollection)}
       depth={depth}
       selection={selection}
     />

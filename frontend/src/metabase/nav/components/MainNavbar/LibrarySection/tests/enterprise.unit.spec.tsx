@@ -1,6 +1,7 @@
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { screen, waitFor } from "__support__/ui";
+import { screen, waitFor, within } from "__support__/ui";
 import { createMockCollection } from "metabase-types/api/mocks";
 
 import { createChildCollection, createLibraryCollection, setup } from "./setup";
@@ -50,6 +51,126 @@ describe("NavbarLibrarySection", () => {
 
       expect(screen.getByLabelText("table icon")).toBeInTheDocument();
       expect(screen.getByLabelText("metric icon")).toBeInTheDocument();
+    });
+
+    it("should not render a library without content", async () => {
+      const libraryCollection = createLibraryCollection({
+        below: undefined,
+        children: [
+          createChildCollection({ here: undefined, below: undefined }),
+        ],
+      });
+      await setup({ collections: [libraryCollection] });
+
+      expect(
+        screen.queryByRole("section", { name: "Library" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("should hide library subcollections without content", async () => {
+      const libraryCollection = createLibraryCollection({
+        children: [
+          createChildCollection({
+            id: 10,
+            name: "Data",
+            type: "library-data",
+            here: ["table"],
+            below: undefined,
+          }),
+          createChildCollection({
+            id: 11,
+            name: "Metrics",
+            type: "library-metrics",
+            here: undefined,
+            below: undefined,
+          }),
+        ],
+      });
+      await setup({ collections: [libraryCollection] });
+
+      expect(await screen.findByText("Data")).toBeInTheDocument();
+      expect(screen.queryByText("Metrics")).not.toBeInTheDocument();
+    });
+
+    it("should expand library collections to their children with content", async () => {
+      const libraryCollection = createLibraryCollection({
+        children: [
+          createChildCollection({
+            id: 10,
+            name: "Data",
+            type: "library-data",
+            here: undefined,
+            below: ["table"],
+            children: [
+              createChildCollection({
+                id: 12,
+                name: "Sales",
+                type: "library-data",
+                is_library_root: false,
+                location: "/1/10/",
+                here: ["table"],
+                below: undefined,
+              }),
+              createChildCollection({
+                id: 13,
+                name: "Empty",
+                type: "library-data",
+                is_library_root: false,
+                location: "/1/10/",
+                here: undefined,
+                below: undefined,
+              }),
+            ],
+          }),
+        ],
+      });
+      await setup({ collections: [libraryCollection] });
+
+      await userEvent.click(
+        within(await screen.findByRole("treeitem", { name: "Data" })).getByRole(
+          "button",
+          { name: "Expand" },
+        ),
+      );
+
+      expect(
+        await screen.findByRole("treeitem", { name: "Sales" }),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("treeitem", { name: "Empty" }),
+      ).not.toBeInTheDocument();
+    });
+
+    it("should not expand library collections without content below", async () => {
+      const libraryCollection = createLibraryCollection({
+        children: [
+          createChildCollection({
+            id: 10,
+            name: "Data",
+            type: "library-data",
+            here: ["collection", "table"],
+            below: undefined,
+            children: [
+              createChildCollection({
+                id: 12,
+                name: "Empty",
+                type: "library-data",
+                is_library_root: false,
+                location: "/1/10/",
+                here: undefined,
+                below: undefined,
+              }),
+            ],
+          }),
+        ],
+      });
+      await setup({ collections: [libraryCollection] });
+
+      expect(
+        within(
+          await screen.findByRole("treeitem", { name: "Data" }),
+        ).queryByRole("button", { name: "Expand" }),
+      ).not.toBeInTheDocument();
     });
 
     it("should not render when no library collection exists", async () => {
