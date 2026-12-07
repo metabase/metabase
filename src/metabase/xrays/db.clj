@@ -99,7 +99,7 @@
 (mu/defn fields-targeting
   "The Fields whose FK target is the Field with `field-id`."
   [field-id :- ::lib.schema.id/field]
-  (t2/select :model/Field {:where (warehouse-schema/fk-target-clause (t2/table-name :model/Field) [:= field-id])}))
+  (t2/select :model/Field :id [:in (warehouse-schema/targeting-field-ids-query [field-id])]))
 
 (mu/defn fk-fields-for-tables
   "The FK Fields of the Tables with `table-ids`."
@@ -129,7 +129,7 @@
   [field-ids :- [:set ::lib.schema.id/field]]
   (mdb/select-batched-set #(t2/select-fn-set :table_id :model/Field
                                              :active true
-                                             {:where (warehouse-schema/fk-target-clause (t2/table-name :model/Field) [:in %])})
+                                             :id     [:in (warehouse-schema/targeting-field-ids-query %)])
                           field-ids))
 
 (mu/defn visible-fields-for-tables

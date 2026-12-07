@@ -9,6 +9,7 @@
 
 (p/import-vars
  [metabase.warehouse-schema.db
-  fk-target-clause
-  fk-target-clauses
+  field-fk-target-column
+  settings-fk-target-column
+  targeting-field-ids-query
   user-renamed-field-names])
