@@ -175,6 +175,7 @@ own files are never transformed or evaluated again between spec files.
 | `jest-runner.ts`                                                     | The jest runner. It runs jest's selected files in the pool, and turns each result into jest's `TestResult`.  |
 | `jest-agent-reporter.ts`                                             | A jest reporter with short output for agents, and a detail file for each failure.                            |
 | `pool.ts`                                                            | The worker pool. It hands spec files to workers and replaces a worker that uses too much memory.             |
+| `run-order.ts`                                                       | The order in which the pool hands out the spec files.                                                        |
 | `jest-config.ts`                                                     | Reads the module mapping, the module roots, the setup files and the projects from `jest.config.js`.          |
 | `types.ts`                                                           | The results and messages that pass between a worker, the pool and the runner.                                |
 | `worker/main.ts`                                                     | The entry point of a worker. It prepares the environment once, then runs the spec files that the pool sends. |
@@ -186,6 +187,7 @@ own files are never transformed or evaluated again between spec files.
 | `worker/dom.ts`                                                      | The jsdom window as the global DOM.                                                                          |
 | `worker/timers.ts`                                                   | Deadlines, tracked timers, the fake clock, and the flag that marks a worker as spent.                        |
 | `worker/async-leaks.ts`                                              | Finds the test that left an `act()` or a `waitFor` running, and fails it.                                    |
+| `worker/react-state.ts`                                              | Finds React left inside a commit.                                                                            |
 | Other files in `worker/`                                             | The resets between spec files, each for one kind of state.                                                   |
 
 `frontend/test/harness-between-files.ts` is next to the jest setup files. It
