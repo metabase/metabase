@@ -98,7 +98,6 @@ There are special considerations when exporting pivot tables as XLSX files. See 
 
 ## Pivot table limitations
 
-- Pivot tables are only available for databases that support custom columns and left joins.
 - All metrics and dimensions specified in the query will be displayed in the pivot table.
 - Pivot tables are only available for questions built with the query builder.
 - The query builder question must have a summary block.
