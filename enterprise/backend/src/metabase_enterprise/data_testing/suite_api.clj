@@ -100,10 +100,7 @@
   `passed` or `failed` with its `result`; `refused` with the `error` its run endpoint would have returned; `error`
   when loading the test's subject or checking the caller's permission threw, or the run threw an exception that is not
   a refusal; `forbidden` when the caller may not run it (with no name when the caller cannot read it); `missing` when
-  this instance has no such test, or the thing the test tests is gone. One exception: a member that the caller may
-  read, whose subject is refused while it loads (a card with no query, or a segment or measure whose definition is
-  empty or cannot be read), is `refused` before the caller's permission to run it is checked; its run endpoint returns
-  403 to a caller who may not run it.
+  this instance has no such test, or the thing the test tests is gone.
 
   The suite's `status` is `timeout` when the server timed the run out while it ran, because its heartbeat stopped;
   otherwise `passed` when every member passed, and `failed` when not."
