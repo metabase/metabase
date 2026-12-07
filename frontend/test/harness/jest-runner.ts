@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { root } from "./jest-config.ts";
 import { createPool } from "./pool.ts";
+import { runOrder } from "./run-order.ts";
 import type {
   ConsoleEntry,
   ConsoleOutputDetail,
@@ -122,12 +123,6 @@ type OnTestSuccess = (test: Test, result: TestResult) => Promise<void>;
 type OnTestFailure = (test: Test, error: SerializableError) => Promise<void>;
 
 const DEFAULT_SLOW_TEST_THRESHOLD_S = 5;
-// jest runs the files that failed last time first, then the slowest. On a
-// large run that starts the heaviest files together in workers that have not
-// warmed up, and path order is faster. On a smaller run jest's order is
-// faster, because no slow file starts last.
-const PATH_ORDER_MIN_FILES_PER_WORKER = 100;
-
 // jest formats a file's failures with jest-message-util, which is not a
 // dependency of the repository, so it is loaded from where jest loads it.
 const requireFromJestCore = createRequire(
@@ -252,22 +247,6 @@ function printEarlierFiles({ file, earlierFiles }: FileDone): void {
       "",
     ].join("\n"),
   );
-}
-
-// A test sequencer of the user's own sets the order itself.
-function runOrder(
-  files: readonly string[],
-  {
-    maxWorkers,
-    testSequencer,
-  }: Pick<GlobalConfig, "maxWorkers" | "testSequencer">,
-): readonly string[] {
-  const hasOwnSequencer = !/[\\/]@jest[\\/]test-sequencer[\\/]/.test(
-    testSequencer,
-  );
-  const isLargeRun =
-    files.length > PATH_ORDER_MIN_FILES_PER_WORKER * maxWorkers;
-  return isLargeRun && !hasOwnSequencer ? [...files].sort() : files;
 }
 
 function testOf(testsByFile: Map<string, Test>, file: string): Test {
