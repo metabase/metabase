@@ -24,13 +24,14 @@ import {
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type { ActionTest } from "metabase-types/api";
+import type { ActionTest, WritebackAction } from "metabase-types/api";
 import {
   createMockActionTest,
   createMockCollection,
   createMockDataTestEmptyExpectation,
   createMockDataTestRun,
   createMockDatabase,
+  createMockImplicitQueryAction,
   createMockQueryAction,
   createMockTokenFeatures,
 } from "metabase-types/api/mocks";
@@ -46,6 +47,7 @@ type SetupOpts = {
   canRunNativeQueries?: boolean;
   hasActionsEnabled?: boolean;
   hasDatabaseListError?: boolean;
+  action?: WritebackAction;
 };
 
 function setup({
@@ -53,6 +55,11 @@ function setup({
   canRunNativeQueries = true,
   hasActionsEnabled = true,
   hasDatabaseListError = false,
+  action = createMockQueryAction({
+    id: ACTION_ID,
+    name: "Refund order",
+    database_id: 1,
+  }),
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   if (hasDatabaseListError) {
@@ -69,13 +76,7 @@ function setup({
       }),
     ]);
   }
-  setupActionEndpoints(
-    createMockQueryAction({
-      id: ACTION_ID,
-      name: "Refund order",
-      database_id: 1,
-    }),
-  );
+  setupActionEndpoints(action);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection(ROOT_COLLECTION)],
   });
@@ -167,7 +168,7 @@ describe("ActionTestListPage", () => {
     expect(
       fetchMock.callHistory.called("path:/api/ee/action-test", {
         method: "GET",
-        query: { "action-id": String(ACTION_ID) },
+        query: { "action-id": String(ACTION_ID), "include-archived": "true" },
       }),
     ).toBe(true);
   });
@@ -252,6 +253,55 @@ describe("ActionTestListPage", () => {
       await screen.findByText("Databases are unavailable"),
     ).toBeInTheDocument();
     expect(screen.queryByText("Refunds")).not.toBeInTheDocument();
+  });
+
+  it("reloads the list after a run from the row menu that ends in an error", async () => {
+    setup({
+      tests: [
+        createMockActionTest({ id: 1, action_id: ACTION_ID, name: "Refunds" }),
+      ],
+    });
+    setupRunActionTestEndpointError(1, 422, {
+      message: "The action's query failed.",
+      "error-code": "action-test.query-failed",
+    });
+
+    const row = await findRow("Refunds");
+    await userEvent.click(within(row).getByLabelText("Test options"));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Run test/ }),
+    );
+
+    expect(
+      await screen.findByText("The action's query failed."),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls("path:/api/ee/action-test", {
+          method: "GET",
+        }),
+      ).toHaveLength(2);
+    });
+  });
+
+  it("says that only query actions can be tested when the action is of another type", async () => {
+    setup({
+      action: createMockImplicitQueryAction({
+        id: ACTION_ID,
+        name: "Update order",
+        database_id: 1,
+      }),
+    });
+
+    expect(
+      await screen.findByText("Only query actions can be tested"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("No tests yet")).not.toBeInTheDocument();
+    expect(
+      fetchMock.callHistory.called("path:/api/ee/action-test", {
+        method: "GET",
+      }),
+    ).toBe(false);
   });
 
   it("opens a test when its row is clicked", async () => {

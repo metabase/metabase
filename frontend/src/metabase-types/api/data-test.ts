@@ -182,6 +182,7 @@ export type ActionTest = {
 
 export type ListActionTestsRequest = {
   "action-id"?: WritebackActionId;
+  "include-archived"?: boolean;
 };
 
 export type RunActionTestResponse = RunTransformTestResponse;

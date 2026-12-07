@@ -20,7 +20,11 @@ import {
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type { ActionTest, WritebackParameter } from "metabase-types/api";
+import type {
+  ActionTest,
+  WritebackAction,
+  WritebackParameter,
+} from "metabase-types/api";
 import {
   createMockActionParameter,
   createMockActionTest,
@@ -29,6 +33,7 @@ import {
   createMockDataTestRowsData,
   createMockDataTestRun,
   createMockDatabase,
+  createMockImplicitQueryAction,
   createMockQueryAction,
 } from "metabase-types/api/mocks";
 
@@ -40,6 +45,7 @@ type SetupOpts = {
   hasActionsEnabled?: boolean;
   hasDatabaseListError?: boolean;
   actionParameters?: WritebackParameter[];
+  action?: WritebackAction;
   runError?: { status: number; body: Record<string, unknown> };
   initialRoute?: string;
 };
@@ -54,6 +60,12 @@ function setup({
   hasActionsEnabled = true,
   hasDatabaseListError = false,
   actionParameters = [],
+  action = createMockQueryAction({
+    id: 1,
+    name: "Refund order",
+    database_id: 1,
+    parameters: actionParameters,
+  }),
   runError,
   initialRoute = Urls.dataStudioActionTest(1, test.id),
 }: SetupOpts = {}) {
@@ -75,14 +87,7 @@ function setup({
   setupCollectionByIdEndpoint({
     collections: [createMockCollection(ROOT_COLLECTION)],
   });
-  setupActionEndpoints(
-    createMockQueryAction({
-      id: 1,
-      name: "Refund order",
-      database_id: 1,
-      parameters: actionParameters,
-    }),
-  );
+  setupActionEndpoints(action);
   setupGetActionTestEndpoint(test);
   fetchMock.get("path:/api/ee/action-test/99", {
     status: 404,
@@ -283,7 +288,7 @@ describe("ActionTestOverviewPage", () => {
     expect(within(parameters).queryByText("7b6f2a3e")).not.toBeInTheDocument();
   });
 
-  it("says that a parameter the test leaves out takes its default", async () => {
+  it("describes the Parameters section", async () => {
     setup();
 
     const parameters = await screen.findByRole("region", {
@@ -361,12 +366,12 @@ describe("ActionTestOverviewPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("tells a value that is null from the text null", async () => {
+  it("tells a null value from text that could be mistaken for one", async () => {
     setup({
       test: createMockActionTest({
         id: 2,
         action_id: 1,
-        parameters: { notify: null, reason: "null" },
+        parameters: { notify: null, reason: "null", note: "", code: " a" },
       }),
     });
 
@@ -378,10 +383,100 @@ describe("ActionTestOverviewPage", () => {
       within(notify).getByTestId("null-parameter-value"),
     ).toHaveTextContent("null");
     const reason = within(parameters).getByRole("row", { name: /reason/ });
-    expect(within(reason).getByText("null")).toBeInTheDocument();
+    expect(within(reason).getByText('"null"')).toBeInTheDocument();
     expect(
       within(reason).queryByTestId("null-parameter-value"),
     ).not.toBeInTheDocument();
+    const note = within(parameters).getByRole("row", { name: /note/ });
+    expect(within(note).getByText('""')).toBeInTheDocument();
+    const code = within(parameters).getByRole("row", { name: /code/ });
+    expect(within(code).getByText('" a"')).toBeInTheDocument();
+  });
+
+  it("names a value by the parameter with that id before one with that slug", async () => {
+    setup({
+      test: createMockActionTest({
+        id: 2,
+        action_id: 1,
+        parameters: { order_id: 7 },
+      }),
+      actionParameters: [
+        createMockActionParameter({
+          id: "c41d8f02",
+          name: "Matched by slug",
+          slug: "order_id",
+        }),
+        createMockActionParameter({
+          id: "order_id",
+          name: "Matched by id",
+          slug: "other",
+        }),
+      ],
+    });
+
+    const parameters = await screen.findByRole("region", {
+      name: "Parameters",
+    });
+    expect(
+      await within(parameters).findByRole("row", { name: /Matched by id/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(parameters).queryByText("Matched by slug"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("reloads the test after a run that ends in an error", async () => {
+    setup({
+      runError: {
+        status: 422,
+        body: {
+          message: "The action's query failed.",
+          "error-code": "action-test.query-failed",
+        },
+      },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Run now/ }),
+    );
+
+    expect(await screen.findByTestId("toast-undo")).toHaveTextContent(
+      "The action's query failed.",
+    );
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls("path:/api/ee/action-test/2"),
+      ).toHaveLength(2);
+    });
+  });
+
+  it("disables running for an archived action", async () => {
+    setup({
+      action: createMockQueryAction({
+        id: 1,
+        name: "Refund order",
+        database_id: 1,
+        archived: true,
+      }),
+    });
+
+    expect(
+      await screen.findByRole("button", { name: /Run now/ }),
+    ).toBeDisabled();
+  });
+
+  it("disables running for a test of an action that is not a query action", async () => {
+    setup({
+      action: createMockImplicitQueryAction({
+        id: 1,
+        name: "Update order",
+        database_id: 1,
+      }),
+    });
+
+    expect(
+      await screen.findByRole("button", { name: /Run now/ }),
+    ).toBeDisabled();
   });
 
   it("says when the test sets no parameter values", async () => {

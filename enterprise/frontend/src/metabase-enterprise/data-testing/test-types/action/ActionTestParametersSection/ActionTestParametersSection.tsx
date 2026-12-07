@@ -12,6 +12,7 @@ import {
 import type { ActionTest, WritebackParameter } from "metabase-types/api";
 
 import { DataTestSection } from "../../../components/DataTestSection";
+import { formatValue } from "../../../utils";
 
 type ActionTestParametersSectionProps = {
   parameters: NonNullable<ActionTest["parameters"]>;
@@ -27,9 +28,9 @@ type ParameterEntry = {
 };
 
 function getParameterName(key: string, actionParameters: WritebackParameter[]) {
-  const parameter = actionParameters.find(
-    (parameter) => parameter.id === key || parameter.slug === key,
-  );
+  const parameter =
+    actionParameters.find((parameter) => parameter.id === key) ??
+    actionParameters.find((parameter) => parameter.slug === key);
   return parameter?.name ?? key;
 }
 
@@ -77,7 +78,7 @@ function ParameterValueCell({ value }: ParameterValueCellProps) {
       </Text>
     );
   }
-  return <Ellipsified>{String(value)}</Ellipsified>;
+  return <Ellipsified>{formatValue(value)}</Ellipsified>;
 }
 
 type ParametersTableProps = {

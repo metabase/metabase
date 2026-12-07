@@ -27,7 +27,9 @@ function useListActionTestsBySubjectQuery(
   actionId: WritebackActionId | typeof skipToken,
 ) {
   return useListActionTestsQuery(
-    actionId === skipToken ? skipToken : { "action-id": actionId },
+    actionId === skipToken
+      ? skipToken
+      : { "action-id": actionId, "include-archived": true },
   );
 }
 
@@ -52,6 +54,8 @@ function useActionReadOnly({
 
   return {
     readOnly:
+      action?.type !== "query" ||
+      action.archived ||
       database == null ||
       !hasNativeWritePermissions(database) ||
       !hasActionsEnabled(database),

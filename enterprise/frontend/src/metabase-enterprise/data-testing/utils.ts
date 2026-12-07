@@ -170,3 +170,17 @@ function escapeText(text: string) {
     )
     .join("");
 }
+
+export function isAmbiguousText(text: string) {
+  const singleSpacedText = text.trim().replace(/\s+/g, " ");
+  return text === "" || text === "null" || text !== singleSpacedText;
+}
+
+export function formatValue(value: DataTestRowValue | undefined): string {
+  if (value === undefined) {
+    return "";
+  }
+  return typeof value === "string" && isAmbiguousText(value)
+    ? JSON.stringify(value)
+    : String(value);
+}

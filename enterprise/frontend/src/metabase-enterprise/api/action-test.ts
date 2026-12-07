@@ -8,7 +8,6 @@ import type {
 import { EnterpriseApi } from "./api";
 import {
   idTag,
-  invalidateTags,
   listTag,
   provideActionTestListTags,
   provideActionTestTags,
@@ -36,12 +35,11 @@ export const actionTestApi = EnterpriseApi.injectEndpoints({
         method: "POST",
         url: `/api/ee/action-test/${id}/run`,
       }),
-      invalidatesTags: (_, error, id) =>
-        invalidateTags(error, [
-          listTag("action-test"),
-          idTag("action-test", id),
-          listTag("data-test-run"),
-        ]),
+      invalidatesTags: (_, _error, id) => [
+        listTag("action-test"),
+        idTag("action-test", id),
+        listTag("data-test-run"),
+      ],
     }),
   }),
 });

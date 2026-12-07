@@ -1,3 +1,6 @@
+import { t } from "ttag";
+
+import { ListEmptyState } from "metabase/common/components/ListEmptyState";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import { PageContainer } from "metabase/common/data-studio/components/PageContainer";
 import { ActionHeader } from "metabase/data-studio/actions/components/ActionHeader";
@@ -20,7 +23,13 @@ export function ActionTestListPage() {
   return (
     <PageContainer data-testid="action-test-list">
       <ActionHeader action={action} />
-      <DataTestList testType="action" subjectId={action.id} />
+      {action.type === "query" ? (
+        <DataTestList testType="action" subjectId={action.id} />
+      ) : (
+        <Center h="100%">
+          <ListEmptyState label={t`Only query actions can be tested`} />
+        </Center>
+      )}
     </PageContainer>
   );
 }
