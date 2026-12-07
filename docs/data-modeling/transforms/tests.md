@@ -77,6 +77,21 @@ For example, the input for the discount test shown above is a short list of orde
 
 For example, the check _no order without a positive discount_ is a query that selects every output row whose discount is zero, negative, or empty. If that query returns no rows, the check passes.
 
+## Pin the current time in a test
+
+A transform with a relative date filter, like "Created At is in the previous 30 days," selects different rows as time passes, so a test with fixed inputs can pass today and fail next month. To get the same result on every run, set the test's `now` field to the moment the test should treat as the current time, like `2026-10-13T00:00:00Z`. While the test runs, the transform's query uses that moment in place of the current time.
+
+`now` must be an ISO 8601 date-time with an offset, from `1970-01-01T00:00:01Z` to `2038-01-19T03:14:07Z`.
+
+Data Studio doesn't show `now`. To set it, include `now` in the request body when you create a test (`POST /api/ee/transform-test`) or update one (`PUT /api/ee/transform-test/:id`). With [Remote Sync](../semantic-layer/remote-sync.md), `now` is exported along with the rest of the test.
+
+`now` works only in queries that Metabase writes, so it has these limits:
+
+- **Transforms written in SQL**: Metabase won't save or run a test that sets `now` if the transform is written in SQL, or built on a SQL question.
+- **SQL in inputs and checks**: Functions like `NOW()` and `CURRENT_DATE` in the SQL of a test's inputs and checks still read the database's clock.
+
+If your Metabase has a [report timezone](../../configuring-metabase/localization.md#set-default-instance-report-timezone), Metabase runs tests in the report timezone on databases that support one, but runs the transform itself without it. So `NOW()` and `CURRENT_DATE` can give a different date in a test than in a real transform run.
+
 ## Run a test
 
 To run a test:
