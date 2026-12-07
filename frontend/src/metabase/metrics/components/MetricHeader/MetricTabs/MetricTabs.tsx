@@ -78,7 +78,7 @@ function getTabs(
     });
   }
 
-  if (PLUGIN_DATA_TESTING.isEnabled && urls.tests != null) {
+  if (PLUGIN_DATA_TESTING.isEnabled && urls.tests) {
     tabs.push({
       label: t`Tests`,
       to: urls.tests(card.id),

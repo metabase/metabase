@@ -11,7 +11,7 @@ type CardLinkProps = {
 export function CardLink({ test }: CardLinkProps) {
   const { data: card } = useGetCardQuery({ id: test.card_id });
 
-  if (card == null) {
+  if (!card) {
     return null;
   }
 

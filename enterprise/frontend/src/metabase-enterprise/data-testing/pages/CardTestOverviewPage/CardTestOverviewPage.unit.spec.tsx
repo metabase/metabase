@@ -86,7 +86,7 @@ function setup({
     createMockCardTest({ id: SLOW_TEST_ID, card_id: 1 }),
     { delay: SLOW_RESPONSE_DELAY },
   );
-  if (runError != null) {
+  if (runError) {
     fetchMock.post(`path:/api/ee/card-test/${test.id}/run`, runError);
   } else {
     setupRunCardTestEndpoint(test.id, {

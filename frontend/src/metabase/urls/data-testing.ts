@@ -12,16 +12,16 @@ export function dataTestRuns(
   { page, statuses, startTime, endTime }: DataTestRunListParams = {},
 ) {
   const searchParams = new URLSearchParams();
-  if (page != null) {
+  if (page !== undefined) {
     searchParams.set("page", String(page));
   }
   statuses?.forEach((status) => {
     searchParams.append("statuses", status);
   });
-  if (startTime != null) {
+  if (startTime !== undefined) {
     searchParams.set("start-time", startTime);
   }
-  if (endTime != null) {
+  if (endTime !== undefined) {
     searchParams.set("end-time", endTime);
   }
   const queryString = searchParams.toString();

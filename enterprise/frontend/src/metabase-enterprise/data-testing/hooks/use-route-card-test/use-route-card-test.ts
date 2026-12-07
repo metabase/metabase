@@ -18,7 +18,7 @@ export function useRouteCardTest() {
     data: card,
     isLoading: isLoadingCard,
     error: cardError,
-  } = useGetCardQuery(cardId != null ? { id: cardId } : skipToken);
+  } = useGetCardQuery(cardId !== undefined ? { id: cardId } : skipToken);
   const {
     data: test,
     isLoading: isLoadingTest,
@@ -27,9 +27,9 @@ export function useRouteCardTest() {
 
   const isLoading = isLoadingCard || isLoadingTest;
   const isMissing =
-    cardId == null ||
-    testId == null ||
-    (test != null && test.card_id !== cardId);
+    cardId === undefined ||
+    testId === undefined ||
+    (test !== undefined && test.card_id !== cardId);
   const notFoundError = !isLoading && isMissing ? t`Not found.` : undefined;
 
   return {

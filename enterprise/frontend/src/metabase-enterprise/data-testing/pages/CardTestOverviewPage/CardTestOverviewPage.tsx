@@ -9,7 +9,10 @@ import { useRouteCardTest } from "../../hooks/use-route-card-test";
 export function CardTestOverviewPage() {
   const { card, test, isLoading, error } = useRouteCardTest();
 
-  if (card == null || test == null || isLoading || error != null) {
+  const isReady =
+    card !== undefined && test !== undefined && !isLoading && !error;
+
+  if (!isReady) {
     return (
       <Center h="100%">
         <LoadingAndErrorWrapper loading={isLoading} error={error} />
