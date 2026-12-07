@@ -339,11 +339,59 @@
       (is (not (re-find #"(?s)/\*[^*]*\{\{cohort\}\}" result))
           "The parameter must stay outside any comment"))))
 
+(deftest ^:parallel replace-table-in-native-sql-optional-clause-after-keyword-test
+  (testing "A clause that leads with its operand and ends with its operator keeps both inside the brackets"
+    (is (= {:in-place    "SELECT * FROM users_with_extras\nWHERE\n[[ {{x}} AND ]] users_with_extras.id > 0"
+            :regenerated "SELECT * FROM users_with_extras WHERE [[ {{x}} AND ]] users_with_extras.id > 0"}
+           (renames :postgres "SELECT * FROM users\nWHERE\n[[ {{x}} AND ]] users.id > 0" "users" "users_with_extras")))
+    (is (= {:in-place    "SELECT * FROM users_with_extras\nWHERE (\n  [[ users_with_extras.a = {{a}} OR ]]\n  users_with_extras.b = 1\n)"
+            :regenerated "SELECT * FROM users_with_extras WHERE ([[ users_with_extras.a = {{a}} OR ]] users_with_extras.b = 1)"}
+           (renames :postgres "SELECT * FROM users\nWHERE (\n  [[ users.a = {{a}} OR ]]\n  users.b = 1\n)"
+                    "users" "users_with_extras")))))
+
+(deftest ^:parallel replace-table-in-native-sql-optional-select-item-test
+  (testing "An optional SELECT item keeps its comma inside the brackets"
+    (is (= {:in-place    "SELECT\n  [[ {{extra}}, ]]\n  users_with_extras.id\nFROM users_with_extras"
+            :regenerated "SELECT [[ {{extra}} , ]] users_with_extras.id FROM users_with_extras"}
+           (renames :postgres "SELECT\n  [[ {{extra}}, ]]\n  users.id\nFROM users" "users" "users_with_extras")))
+    (is (= {:in-place    "SELECT users_with_extras.id\n  [[ , {{extra}} ]]\nFROM users_with_extras"
+            :regenerated "SELECT users_with_extras.id [[, {{extra}} ]] FROM users_with_extras"}
+           (renames :postgres "SELECT users.id\n  [[ , {{extra}} ]]\nFROM users" "users" "users_with_extras")))))
+
+(deftest ^:parallel replace-table-in-native-sql-optional-keyword-clause-test
+  (testing "An optional LIMIT on its own line stays inside the brackets"
+    (is (= {:in-place    "SELECT * FROM users_with_extras\nORDER BY users_with_extras.id\n[[ LIMIT {{n}} ]]"
+            :regenerated "SELECT * FROM users_with_extras ORDER BY users_with_extras.id [[ LIMIT {{n}} ]]"}
+           (renames :postgres "SELECT * FROM users\nORDER BY users.id\n[[ LIMIT {{n}} ]]" "users" "users_with_extras")))))
+
+(deftest ^:parallel replace-table-in-native-sql-optional-clause-closed-on-own-line-test
+  (testing "An optional clause closed on a later line, after a comment, ends before the next AND"
+    (is (= {:in-place    (str "SELECT * FROM users_with_extras\nWHERE users_with_extras.a = 1\n"
+                              "  [[ AND users_with_extras.b = {{b}} -- by b\n  ]]\n  AND users_with_extras.c = 3")
+            :regenerated (str "SELECT * FROM users_with_extras WHERE users_with_extras.a = 1 "
+                              "[[ AND users_with_extras.b = {{b}} ]] /* by b */ AND users_with_extras.c = 3")}
+           (renames :postgres "SELECT * FROM users\nWHERE users.a = 1\n  [[ AND users.b = {{b}} -- by b\n  ]]\n  AND users.c = 3"
+                    "users" "users_with_extras")))))
+
+(deftest ^:parallel replace-table-in-native-sql-optional-clause-nested-test
+  (testing "Nested optional clauses on their own lines each keep their AND"
+    (is (= {:in-place    "SELECT * FROM users_with_extras WHERE 1=1\n  [[ AND users_with_extras.a > {{a}}\n     [[ AND users_with_extras.b = {{b}} ]] ]]"
+            :regenerated "SELECT * FROM users_with_extras WHERE 1 = 1 [[ AND users_with_extras.a > {{a}} [[ AND users_with_extras.b = {{b}} ]] ]]"}
+           (renames :postgres "SELECT * FROM users WHERE 1=1\n  [[ AND users.a > {{a}}\n     [[ AND users.b = {{b}} ]] ]]"
+                    "users" "users_with_extras")))))
+
 (deftest ^:parallel replace-table-in-native-sql-optional-default-value-test
   (testing "An optional clause that comments out a default value is renamed in place, and refused regenerated"
     (is (= {:in-place    "SELECT * FROM users_with_extras\nWHERE users_with_extras.plan = [[ {{plan}} --]] 'free'"
             :regenerated unplaceable}
            (renames :postgres "SELECT * FROM users\nWHERE users.plan = [[ {{plan}} --]] 'free'" "users" "users_with_extras")))))
+
+(deftest ^:parallel replace-table-in-native-sql-unplaceable-optional-clause-test
+  (testing "An optional clause the generator would move a bracket of is refused instead of regenerated wrongly"
+    (is (= {:in-place    "SELECT * FROM users_with_extras\nWHERE\n  [[ lower(users_with_extras.plan) = {{plan}} AND ]]\n  users_with_extras.id > 0"
+            :regenerated unplaceable}
+           (renames :postgres "SELECT * FROM users\nWHERE\n  [[ lower(users.plan) = {{plan}} AND ]]\n  users.id > 0"
+                    "users" "users_with_extras")))))
 
 (deftest ^:parallel replace-table-in-native-sql-optional-where-after-quoted-path-test
   (testing "An optional WHERE after a BigQuery quoted path keeps its opening bracket"
@@ -357,6 +405,13 @@
     (is (= {:in-place    "SELECT * FROM orders_v2 JOIN people USING (id)\n[[JOIN items ON items.order_id = orders_v2.id AND {{f}}]]"
             :regenerated "SELECT * FROM orders_v2 JOIN people USING (id) [[ JOIN items ON items.order_id = orders_v2.id AND {{f}} ]]"}
            (renames :postgres "SELECT * FROM orders JOIN people USING (id)\n[[JOIN items ON items.order_id = orders.id AND {{f}}]]"
+                    "orders" "orders_v2")))))
+
+(deftest ^:parallel replace-table-in-native-sql-optional-join-in-parens-test
+  (testing "An optional JOIN inside a parenthesised join keeps both brackets inside the parentheses"
+    (is (= {:in-place    "SELECT * FROM (orders_v2 [[JOIN people ON people.id = orders_v2.user_id AND {{f}}]])"
+            :regenerated "SELECT * FROM (orders_v2 [[ JOIN people ON people.id = orders_v2.user_id AND {{f}} ]])"}
+           (renames :postgres "SELECT * FROM (orders [[JOIN people ON people.id = orders.user_id AND {{f}}]])"
                     "orders" "orders_v2")))))
 
 (deftest ^:parallel replace-table-in-native-sql-optional-group-by-after-typed-literal-test
@@ -386,11 +441,29 @@
              (renames :sqlserver "SELECT (SELECT TOP 5 a, b FROM t [[ORDER BY b DESC, {{c0}}]] FOR JSON PATH) AS j FROM x"
                       "t" "t_v2"))))))
 
+(deftest replace-table-in-native-sql-parameter-moved-into-literal-refused-test
+  (testing "A rewrite that moves a parameter into a string literal is refused"
+    (doseq [backend [:sqlglot :sqlglot-java]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (is (= {:in-place    "SELECT DATE_TRUNC({{unit}}, orders_v2.created_at) FROM orders_v2\n[[WHERE orders_v2.id = {{id}}]]"
+                :regenerated "Cannot rename the tables of this SQL without moving a parameter into a string literal."}
+               (renames :postgres "SELECT DATE_TRUNC({{unit}}, orders.created_at) FROM orders\n[[WHERE orders.id = {{id}}]]"
+                        "orders" "orders_v2"))
+            (str backend))))))
+
 (deftest ^:parallel replace-table-in-native-sql-parameter-already-in-literal-test
   (testing "A parameter the user wrote inside a string literal is kept there"
     (is (= {:in-place    "SELECT * FROM orders_v2 WHERE orders_v2.code = '{{code}}'"
             :regenerated "SELECT * FROM orders_v2 WHERE orders_v2.code = '{{code}}'"}
            (renames :postgres "SELECT * FROM orders WHERE orders.code = '{{code}}'" "orders" "orders_v2")))))
+
+(deftest ^:parallel replace-table-in-native-sql-long-literal-test
+  (testing "A long string literal does not make the rename slow"
+    (let [xs  (apply str (repeat 100000 \x))
+          sql (str "SELECT * FROM orders WHERE orders.a = '" xs "'\n[[ AND orders.b = {{b}} ]]")]
+      (is (= {:in-place    (str "SELECT * FROM orders_v2 WHERE orders_v2.a = '" xs "'\n[[ AND orders_v2.b = {{b}} ]]")
+              :regenerated (str "SELECT * FROM orders_v2 WHERE orders_v2.a = '" xs "' [[ AND orders_v2.b = {{b}} ]]")}
+             (deref (future (renames :postgres sql "orders" "orders_v2")) 10000 ::timeout))))))
 
 (deftest ^:parallel replace-table-in-native-sql-in-place-marker-lost-test
   (testing "In place, a result that lost a bracket marker falls back to the regeneration"
@@ -409,6 +482,26 @@
   (testing "A new name holding `]]` that breaks the brackets is refused"
     (is (= {:in-place unplaceable :regenerated unplaceable}
            (renames :postgres "SELECT * FROM orders [[WHERE orders.id = {{id}}]]" "orders" "orders]]x")))))
+
+(deftest replace-table-in-native-sql-in-place-refused-test
+  (let [old {:schema "ds" :table "orders"}
+        new {:schema "ds" :table "orders_v2"}]
+    (doseq [backend [:sqlglot :sqlglot-java]]
+      (binding [sql-tools.settings/*parser-backend-override* backend]
+        (testing "In place, a quoted path in a subquery without an optional clause is renamed"
+          (is (= "SELECT * FROM (SELECT `ds.orders_v2`.`id` FROM `ds.orders_v2` LIMIT 10) AS `source`"
+                 (rename-in-place :bigquery-cloud-sdk
+                                  "SELECT * FROM (SELECT `ds.orders`.`id` FROM `ds.orders`\nLIMIT 10) AS `source`"
+                                  old new))
+              (str backend)))
+        (testing "In place, an optional ORDER BY after a quoted path in a subquery is refused"
+          (is (thrown-with-msg?
+               clojure.lang.ExceptionInfo
+               #"Cannot keep the optional clauses of this SQL in place\."
+               (rename-in-place :bigquery-cloud-sdk
+                                "SELECT * FROM (SELECT `ds.orders`.`id` FROM `ds.orders`\n[[ORDER BY `ds.orders`.`id`, {{c}}]]\nLIMIT 10) AS `source`"
+                                old new))
+              (str backend)))))))
 
 ;;; ------------------------------------------------ Schema-Qualified Native SQL Tests ------------------------------------------------
 

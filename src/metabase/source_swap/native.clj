@@ -32,20 +32,98 @@
 ;;; preserving the template tags.
 ;;;
 ;;; sql-tools/swap-tables writes each new name over the old one and leaves the markers where they were. When it
-;;; cannot, sql-tools/replace-names generates the SQL from the AST.
+;;; cannot, sql-tools/replace-names generates the SQL from the AST, and the generator decides where a comment goes:
+;;; straight after the token it was attached to for an operand, `AND` or `OR`, before a comma, and elsewhere for most
+;;; keywords. The parser attaches a comment to the token before it when both are on one line, and to the token after
+;;; it otherwise. So for the generator, each marker is put next to a token that keeps it in place. When that token is
+;;; inside the clause, the marker has another name, and the bracket is moved back across the token afterwards.
 
 (def ^:private opt-start-marker "/*__MB_OPT_START__*/")
+(def ^:private opt-start-after-marker "/*__MB_OPT_START_AFTER__*/")
 (def ^:private opt-end-marker "/*__MB_OPT_END__*/")
+(def ^:private opt-end-before-marker "/*__MB_OPT_END_BEFORE__*/")
+
+(def ^:private name-part-re-str
+  "Matches one part of a name. A bare part must start a word, so that a long word is not tried at every position."
+  "(?:\"[^\"]+\"|`[^`]+`|\\[[^\\]]+\\]|(?<![\\w$])[\\w$]++)")
+
+(def ^:private anchor-token-re-str
+  "Matches a token the generator prints a comment straight after: `AND`, `OR`, a placeholder or a qualified name."
+  (str "(?:(?i:AND|OR)\\b|__MB_\\d+__(?![\\w$.(])|" name-part-re-str "(?:\\." name-part-re-str ")+(?![\\w$.(]))"))
+
+(def ^:private leading-anchor-re (re-pattern (str "(?s)^(\\s*" anchor-token-re-str ")(.*)$")))
+
+(def ^:private comment-moving-token-re
+  "Matches SQL that ends in a token whose comments the generator prints somewhere else."
+  #"(?i)(?:[(,]|\b(?:SELECT|DISTINCT|WHERE|ON|HAVING|BY|WHEN|THEN|ELSE|NOT))$")
+
+(def ^:private clause-keyword-re
+  "Matches SQL that starts with a clause keyword the generator prints its comments before."
+  #"(?is)^\s*(?:WHERE|GROUP\s+BY|HAVING|(?:(?:NATURAL|LEFT|RIGHT|FULL|INNER|CROSS|OUTER)\s+)*JOIN)\b")
 
 (defn- unplaceable
   "The exception for SQL whose optional clauses cannot be kept in place."
   [sql]
   (ex-info "Cannot keep the optional clauses of this SQL in place." {:sql sql}))
 
+(defn- split-line-comment
+  "Split `sql` before the `--` comment that ends its last line: `[code comment]`, with no comment when there is none."
+  [sql]
+  (let [line-start (inc (or (str/last-index-of sql "\n") -1))]
+    (loop [from line-start]
+      (if-let [idx (str/index-of sql "--" from)]
+        (if (every? #(even? (count (filter #{%} (subs sql line-start idx)))) [\' \" \`])
+          [(str/trimr (subs sql 0 idx)) (subs sql idx)]
+          (recur (+ idx 2)))
+        [sql nil]))))
+
+(defn- hash-comment?
+  "Whether the last line of `sql` may end in a MySQL `#` comment."
+  [sql]
+  (boolean (str/index-of sql "#" (inc (or (str/last-index-of sql "\n") -1)))))
+
+(defn- open-optional
+  "Append `inner-sql`, the SQL of an optional clause, to `sql` with the clause's start marker."
+  [sql inner-sql]
+  (if-let [[_ anchor more] (re-find leading-anchor-re inner-sql)]
+    ;; Beside the clause's first token, before which the `[[` is moved back.
+    (str sql anchor " " opt-start-after-marker more)
+    (let [before         (str/trimr sql)
+          whitespace     (subs sql (count before))
+          [code comment] (split-line-comment before)]
+      (cond
+        ;; On a line of its own, the marker is attached to the keyword after it.
+        (re-find clause-keyword-re inner-sql)
+        (str sql "\n" opt-start-marker inner-sql)
+
+        ;; Only the end of `code` is matched, since it can be long.
+        (re-find comment-moving-token-re (subs code (max 0 (- (count code) 16))))
+        (throw (unplaceable (str sql inner-sql)))
+
+        ;; At the end of the line, the marker could be inside a `#` comment.
+        (and (not comment) (hash-comment? before))
+        (str sql opt-start-marker inner-sql)
+
+        ;; Beside the token before the clause, ahead of any `--` comment that ends its line.
+        :else
+        (str code " " opt-start-marker (some->> comment (str " ")) whitespace inner-sql)))))
+
+(defn- close-optional
+  "Append the end marker of an optional clause to `sql`, which ends with the clause."
+  [sql]
+  (let [body           (str/trimr sql)
+        whitespace     (subs sql (count body))
+        [code comment] (split-line-comment body)]
+    ;; The `]]` is in a `--` comment, as in `[[ {{x}} --]] default`, which comments out the rest of the line.
+    (when (and comment (not (str/includes? whitespace "\n")))
+      (throw (unplaceable sql)))
+    (str code " " (if (str/ends-with? code ",") opt-end-before-marker opt-end-marker)
+         (some->> comment (str " ")) whitespace)))
+
 (defn- process-tokens
   "Process a sequence of parsed tokens, returning {:sql ... :placeholders ... :idx ...}.
-   Recursively handles optional clause contents."
-  [tokens initial-idx]
+   Recursively handles optional clause contents. `placement` is `:in-place` or `:generated`."
+  [tokens initial-idx placement]
   (loop [tokens tokens
          sql ""
          placeholders {}
@@ -69,9 +147,11 @@
             ;; Wrap optional with unique comment markers and recursively process contents
             (let [{inner-sql :sql
                    inner-placeholders :placeholders
-                   new-idx :idx} (process-tokens (:args token) idx)]
+                   new-idx :idx} (process-tokens (:args token) idx placement)]
               (recur rest-tokens
-                     (str sql opt-start-marker inner-sql opt-end-marker)
+                     (if (= placement :generated)
+                       (close-optional (open-optional sql inner-sql))
+                       (str sql opt-start-marker inner-sql opt-end-marker))
                      (merge placeholders inner-placeholders)
                      new-idx))
 
@@ -84,10 +164,18 @@
    - Optional clauses [[...]] become /*__MB_OPT_START__*/.../*__MB_OPT_END__*/
 
    Returns {:sql \"...\" :placeholders {\"__MB_0__\" \"{{x}}\" ...}}"
-  [sql]
+  [sql placement]
   (let [parsed (lib.params.parse/parse sql)
-        {:keys [sql placeholders]} (process-tokens parsed 0)]
+        {:keys [sql placeholders]} (process-tokens parsed 0 placement)]
     {:sql sql :placeholders placeholders}))
+
+(def ^:private other-comments-re-str
+  "Matches the comments the generator may print between a marker and the token it was put beside."
+  "((?:\\s*/\\*(?!\\s*__MB_OPT_)(?:(?!\\*/).)*\\*/)*)")
+(def ^:private mb-start-after-re
+  (re-pattern (str "(" anchor-token-re-str ")" other-comments-re-str "\\s*/\\*\\s*__MB_OPT_START_AFTER__\\s*\\*/")))
+(def ^:private mb-stop-before-re
+  (re-pattern (str "/\\*\\s*__MB_OPT_END_BEFORE__\\s*\\*/" other-comments-re-str "\\s*,")))
 
 (def ^:private mb-start-re #"/\*\s*__MB_OPT_START__\s*\*/")
 (def ^:private mb-stop-re #"/\*\s*__MB_OPT_END__\s*\*/")
@@ -100,7 +188,11 @@
   [sql placeholders]
   (-> (reduce (fn [s [placeholder original]]
                 (str/replace s placeholder original))
-              sql
+              ;; First move each bracket back across the token inside its clause that its marker was put beside, which
+              ;; may be a placeholder.
+              (-> sql
+                  (str/replace mb-stop-before-re "$1, ]]")
+                  (str/replace mb-start-after-re "[[ $1$2"))
               placeholders)
       ;; Restore optional clause markers (handle spacing variations)
       (str/replace mb-start-re "[[")
@@ -117,6 +209,17 @@
             (try (lib.params.parse/parse restored) false (catch Exception _ true)))
     (throw (unplaceable restored)))
   restored)
+
+(defn- check-literals
+  "Return `generated`, or throw when it quotes more placeholders than `placeholder-sql`.
+
+   Postgres's `DATE_TRUNC({{p}}, ts)`, for one, is generated as `DATE_TRUNC('{{p}}', ts)`, which never runs."
+  [generated placeholder-sql]
+  (let [quoted #(count (re-seq #"'__MB_\d+__'" %))]
+    (when (> (quoted generated) (quoted placeholder-sql))
+      (throw (ex-info "Cannot rename the tables of this SQL without moving a parameter into a string literal."
+                      {:sql generated})))
+    generated))
 
 (defn- card-slug
   "Generate a slug for a card name, matching the frontend `slugg` library behavior.
@@ -265,7 +368,7 @@
    `FROM public.new_orders`)."
   [driver sql old-table new-table]
   (let [{placeholder-sql :sql
-         placeholders :placeholders} (sql->placeholders sql)
+         placeholders :placeholders} (sql->placeholders sql :in-place)
         ;; Normalize both to maps
         old-spec   (if (string? old-table) {:table old-table} old-table)
         new-spec   (if (string? new-table) {:table new-table} new-table)
@@ -296,15 +399,17 @@
           ;; The in-place rename is an optimization: any failure of it, including a parser error, falls back.
           (catch Exception _
             nil))
-        (-> (sql-tools/replace-names
-             driver
-             placeholder-sql
-             {:tables table-entries}
-             ;; allow-unused? needed when new-table contains special chars
-             ;; like {{#123}} which aren't valid SQL identifiers, and also when
-             ;; only one of the two keys (qualified/unqualified) matches.
-             {:allow-unused? true})
-            restore))))
+        (let [generated-sql (:sql (sql->placeholders sql :generated))]
+          (-> (sql-tools/replace-names
+               driver
+               generated-sql
+               {:tables table-entries}
+               ;; allow-unused? needed when new-table contains special chars
+               ;; like {{#123}} which aren't valid SQL identifiers, and also when
+               ;; only one of the two keys (qualified/unqualified) matches.
+               {:allow-unused? true})
+              (check-literals generated-sql)
+              restore)))))
 
 (defn- replace-table-in-native-query
   "Replace table references in a native query's SQL.
