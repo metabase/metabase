@@ -53,15 +53,20 @@ export const popState = createThunkAction(
       return;
     }
 
-    if (isQuestionCard(state.card)) {
+    // Ad hoc question URLs can omit visualization settings.
+    const historyCard =
+      isObject(state.card) && state.card.visualization_settings === undefined
+        ? { ...state.card, visualization_settings: {} }
+        : state.card;
+    if (isQuestionCard(historyCard)) {
       const historyState = {
-        card: state.card,
+        card: historyCard,
         cardId: typeof state.cardId === "number" ? state.cardId : undefined,
         visitId: typeof state.visitId === "string" ? state.visitId : undefined,
         objectId,
       };
       const card = getCard(getState());
-      if (!_.isEqual(card, historyState.card)) {
+      if (!_.isEqual(card, state.card)) {
         const isEmptyQuery = !historyState.card.dataset_query.database;
 
         if (isEmptyQuery) {
