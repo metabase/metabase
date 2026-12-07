@@ -15,7 +15,6 @@
    [metabase.task-history.core :as task-history]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.util.string :as u.str]
    [metabase.warehouses.core :as warehouses]))
 
 (set! *warn-on-reflection* true)
@@ -51,16 +50,6 @@
   each task, not for all rows, keeps a task that fails often from pushing the failures of the other tasks out."
   5)
 
-(def ^:private max-error-length
-  "The longest error text that a doctor tool shows for one task or connection test."
-  500)
-
-(defn- error-text
-  "`error` as one line of at most [[max-error-length]] characters. It joins the lines of a multi-line driver error, so
-  the error stays on the line of its task, and it ends a shortened error with `...`. It does not remove secrets."
-  [error]
-  (u.str/elide (str/trim (str/replace (str error) #"\s+" " ")) max-error-length))
-
 (def ^:private database-id-arg
   [:map {:closed true}
    [:database_id [:int {:min         1
@@ -72,14 +61,6 @@
   [id]
   (tools/with-entity {:kind :database :id id}
     (warehouses/get-database id {:include-destination-databases? true})))
-
-(defn- database-label [{:keys [id name]}]
-  (str name " (id " id ")"))
-
-(defn- format-time [time]
-  (if time
-    (str (t/truncate-to (t/offset-date-time time) :seconds))
-    "not yet"))
 
 (def ^:private connection-string-credential-options
   "The options of an H2 connection string that hold credentials, in lower case. H2 option names are case-insensitive."
@@ -117,16 +98,16 @@
   "The error of the failed task history row with `task-details`: the message of its exception, or the class of its
   exception, or its entries that name an error."
   [task-details]
-  (or (:message task-details) (:exception task-details) (error-entries task-details) "no error message"))
+  (str (or (:message task-details) (:exception task-details) (error-entries task-details) "no error message")))
 
 (defn- task-line
   "One task history row as text: the task, its status, its start and end, and the error of a failed row."
   [{:keys [task status started_at ended_at task_details]}]
   (str "- " task ": " (name status)
-       ", started " (format-time started_at)
-       ", ended " (format-time ended_at)
+       ", started " (doctor.common/format-time started_at)
+       ", ended " (doctor.common/format-time ended_at)
        (when (= :failed status)
-         (str ": " (error-text (task-error task_details))))))
+         (str ": " (doctor.common/error-text (task-error task_details))))))
 
 (defn- task-lines [title rows]
   (cons title (or (seq (map task-line rows)) ["- none"])))
@@ -137,7 +118,7 @@
   (str/join
    "\n"
    (concat
-    [(str "Database: " (database-label db) (when is_sample ", the Sample Database"))
+    [(str "Database: " (doctor.common/label db) (when is_sample ", the Sample Database"))
      (str "Engine: " (name engine))
      "Connection details (only those that are not secret; passwords, keys and certificates are never shown):"]
     (or (seq (connection-detail-lines db)) ["- none of the common ones are set"])
@@ -217,8 +198,8 @@
     (let [db (database database_id)]
       (doctor.common/tool-output
        (if-let [error (connection-error db)]
-         (str "Metabase cannot connect to " (database-label db) ": " (error-text error))
-         (str "Metabase connects to " (database-label db) "."))))))
+         (str "Metabase cannot connect to " (doctor.common/label db) ": " (doctor.common/error-text error))
+         (str "Metabase connects to " (doctor.common/label db) "."))))))
 
 (def check-database-connection-tool
   "The `check_database_connection` tool."
@@ -244,15 +225,15 @@
   recent failed tasks."
   [{:keys [engine initial_sync_status metadata_sync_schedule is_sample is_stub] :as db}
    {:keys [last_sync_ended_at newest_failed_at] :as summary}]
-  (str "- " (database-label db) ", " (name engine)
+  (str "- " (doctor.common/label db) ", " (name engine)
        (when is_sample ", the Sample Database")
        (when is_stub ", placeholder connection details")
        ": initial sync " (or initial_sync_status "unknown")
        ", sync schedule `" (or metadata_sync_schedule "unknown") "`"
-       ", newest successful sync ended " (format-time last_sync_ended_at)
+       ", newest successful sync ended " (doctor.common/format-time last_sync_ended_at)
        (if (pos? (failed-count summary))
          (str ", " (failed-count summary) " failed tasks in the last " overview-failure-days " days, newest started "
-              (format-time newest_failed_at))
+              (doctor.common/format-time newest_failed_at))
          (str ", no failed tasks in the last " overview-failure-days " days"))))
 
 (defn- database-overview

@@ -15,8 +15,14 @@ Check first:
 - A `sync` row can say success while one of its steps failed: look at the failed tasks too.
 - No failed tasks does not show that sync works. A scheduled sync that cannot connect writes no task at all, so call `check_database_connection` as well.
 - `database_status` shows the schema filter as `*-filters-type` (inclusion or exclusion) and `*-filters-patterns` (comma-separated, `*` is a wildcard). If the filter leaves out the schema of the missing table, that is the cause.
-- When a question says that a relation or table does not exist, read the question with read_resource (`metabase://question/{id}`) to see which table or SQL it uses, and compare it with what the admin says is in the database.
+- When a question fails, or says that a relation or table does not exist, call `question_status` for it. If you do not have its id, find it with `search`. `question_status` gives the error of each failed run, the table that the question reads and whether that table is active in Metabase, and when the database last synced. For a question written in SQL, read its SQL with read_resource (`metabase://question/{id}`).
 - A check can't tell whether it's missing for everyone or only some people, or whether it's new, so still ask those.
+
+When the error says that a table or relation does not exist:
+- On PostgreSQL and MySQL, when `check_database_connection` connects, the error means that the database has no table with that name now. A missing grant gives a different error: `permission denied for ...` on PostgreSQL, `SELECT command denied to user ...` on MySQL. So the table was renamed or dropped, and access of the database user is not the cause. For a question written in SQL, the SQL can also have the name wrong, for example in a different case.
+- On other engines, one error can mean both. For example, SQL Server says `Invalid object name` and Snowflake says `does not exist or not authorized`, for a missing table and for a missing grant. There, keep access as a possible cause.
+- If `question_status` shows the table active in Metabase, the table changed after the newest sync. Tell the admin to sync the database, and then to change the question to use the table's new name. After the sync, the new name shows in Metabase.
+- If the table is not active in Metabase, a sync ran and did not find it. Look for its new name in the tables of the database with read_resource (`metabase://database/{id}/tables`), and tell the admin to change the question to use it.
 
 Unless they asked for the list, ask these first, in this order, skipping any a check already answered:
 1. Is it missing for everyone, or only for some people? If only some people, it's more likely permissions.
@@ -27,7 +33,7 @@ Causes to check, most common first:
 - Metabase hasn't synced since the change. A manual re-sync of the table or database is the first fix. A brand new database connection also needs time for its first sync.
 - The schema is left out by the schema filter of the database (the `*-filters-*` details in `database_status`).
 - The table was renamed or dropped in the database, and a question still uses the old name. After a sync, the question has to be fixed to use the new table.
-- The database user Metabase connects with (the `user` in `database_status`) can't see the schema, table or view. Check it by querying the table from the SQL editor.
+- The database user Metabase connects with (the `user` in `database_status`) can't see the schema, table or view. Check it by querying the table from the SQL editor. On PostgreSQL and MySQL, this gives a `permission denied` or `command denied` error, not one that says the table does not exist.
 - A job outside Metabase, such as a dbt or other ETL run, drops and recreates the table or view, and the grants of the database user Metabase connects with go with it. A failed sync step then says something like `permission denied for materialized view ...`, or the table goes inactive in Metabase. Ask whether a job rebuilds that object. The fix is on the database side: a default privilege for that user, or a grant in the job that recreates the object.
 - The table is hidden in the table metadata.
 - The sync is failing. `database_status` lists the failed sync steps with their errors.

@@ -32,6 +32,8 @@
   card-param-values
   card-param-remapped-value]
  [metabase.queries.db
+  card-newest-runs
+  card-newest-success-started-at
   card-query-info
   cards-queries-info
   not-referenced-run]

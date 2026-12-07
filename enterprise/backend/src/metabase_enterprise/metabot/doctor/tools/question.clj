@@ -1,0 +1,114 @@
+(ns metabase-enterprise.metabot.doctor.tools.question
+  "The doctor tool that reads one saved question: `question_status`.
+
+  Its output holds the name, the kind and the database of the question, the state in Metabase of the table that the
+  question reads, and the newest runs of the question with the error of each failed run. Metabase stores that error
+  text as the database wrote it, so it can hold table names, column names and values from the query.
+  [[metabase-enterprise.metabot.doctor.redact]] tells which data is not redacted, and why."
+  (:require
+   [clojure.string :as str]
+   [java-time.api :as t]
+   [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
+   [metabase.api.common :as api]
+   [metabase.metabot.tools.core :as tools]
+   [metabase.queries.core :as queries]
+   [metabase.task-history.core :as task-history]
+   [metabase.warehouse-schema.core :as warehouse-schema]
+   [metabase.warehouses.core :as warehouses]))
+
+(set! *warn-on-reflection* true)
+
+(def ^:private recent-run-count
+  "How many of the newest runs of a question `question_status` shows."
+  10)
+
+(defn- question
+  "The saved question, model or metric with `id`. A missing one is the declared `not-found` tool error."
+  [id]
+  (tools/with-entity {:kind :question :id id}
+    (api/check-404 (queries/card-query-info id :include [:name :query_type :database_id :table_id :archived]))))
+
+(defn- question-line [{:keys [type query_type archived] :as card}]
+  (str "Question: " (doctor.common/label card)
+       ", " (case (keyword type) :model "a model" :metric "a metric" "a saved question")
+       (case (keyword query_type) :native ", written in SQL" :query ", built in the query builder" "")
+       (when archived ", in the trash")))
+
+(defn- table-line
+  "The state in Metabase of the table that `card` reads. Only a question that is built in the query builder records its
+  table. A SQL question names its tables in its SQL."
+  [{:keys [table_id query_type]}]
+  (let [table (some-> table_id warehouse-schema/table)]
+    (cond
+      table
+      (str "Table that it reads: " (some-> (:schema table) (str ".")) (doctor.common/label table)
+           (if (:active table)
+             ", active in Metabase: the newest sync found it in the database."
+             ", not active in Metabase: the newest sync did not find it in the database."))
+
+      table_id
+      (str "Table that it reads: id " table_id ", which is no longer in Metabase.")
+
+      (= :native (keyword query_type))
+      "Table that it reads: not recorded for a SQL question. Read its SQL with read_resource."
+
+      :else
+      "Table that it reads: not recorded.")))
+
+(defn- newest-sync-line [database-id]
+  (let [summary (get (task-history/sync-summaries-for-databases [database-id] "sync" (t/offset-date-time))
+                     database-id)]
+    (str "Newest successful sync of the database ended: "
+         (doctor.common/format-time (:last_sync_ended_at summary)))))
+
+(defn- run-line [{:keys [started_at context error]}]
+  (str "- " (doctor.common/format-time started_at)
+       (when context (str ", context " (name context)))
+       (if error
+         (str ": failed: " (doctor.common/error-text error))
+         ": succeeded")))
+
+(defn- question-status
+  "The question with `id`, the state of its table in Metabase and its newest runs, as text for the model."
+  [id]
+  (let [{:keys [database_id] :as card} (question id)
+        runs                           (queries/card-newest-runs id recent-run-count)]
+    (str/join
+     "\n"
+     (concat
+      [(question-line card)
+       (str "Database: " (doctor.common/label (warehouses/get-database database_id
+                                                                       {:include-destination-databases? true})))
+       (table-line card)
+       (newest-sync-line database_id)
+       (str "Newest runs of this question, newest first (up to " recent-run-count "):")]
+      (or (seq (map run-line runs)) ["- none stored"])
+      [(str "Newest successful run started: "
+            (if-let [started-at (queries/card-newest-success-started-at id)]
+              (doctor.common/format-time started-at)
+              "none stored"))
+       (str "The runs are those of this saved question, from its page, dashboards and subscriptions, for as long as the "
+            "instance keeps query history. An edited, unsaved version of the question writes no run here.")
+       (str "A table stays active in Metabase until a sync does not find it. A table that was renamed or dropped "
+            "after the newest sync is still active. A sync marks a table not active when the table was renamed or "
+            "dropped, when the schema filter leaves it out, or when the database user of Metabase can no longer see "
+            "it.")]))))
+
+(defrecord QuestionStatusTool []
+  tools/Tool
+  (declaration [_]
+    {:name        "question_status"
+     :description (str "Read one saved question, model or metric: its database, the table it reads and whether "
+                       "that table is active in Metabase, when the database last synced, and its newest runs with "
+                       "the error of each failed run. Call this when a question fails or shows wrong data, before "
+                       "you ask the admin for its error. Use search to find the question's id from its name.")
+     :scope       doctor.common/agent-doctor-read
+     :args        [:map {:closed true}
+                   [:question_id [:int {:min         1
+                                        :description "The id of the question. Use search to find it."}]]]})
+  (handle [_ {:keys [question_id]} _ctx]
+    (doctor.common/tool-output (question-status question_id))))
+
+(def question-status-tool
+  "The `question_status` tool."
+  (->QuestionStatusTool))

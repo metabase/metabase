@@ -153,6 +153,10 @@ export const TOOL_MESSAGES = {
   },
   list_available_fields: { active: () => undefined, done: () => undefined },
   load_skill: { active: () => undefined, done: () => undefined },
+  question_status: {
+    active: () => t`Reading the question status`,
+    done: () => t`Read the question status`,
+  },
   read_resource: {
     active: (count) =>
       count == null

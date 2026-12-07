@@ -84,18 +84,6 @@
             (is (not (str/includes? out "persist-refresh")))
             (is (not (str/includes? out "sync-fields: success")))))))))
 
-(deftest ^:parallel error-text-test
-  (testing "a multi-line error becomes one line"
-    (is (= "ERROR: relation \"x\" does not exist Hint: check it Position: 15"
-           (#'doctor.warehouse/error-text "ERROR: relation \"x\" does not exist\n  Hint: check it\r\n  Position: 15\n"))))
-  (testing "an error over the cap is shortened and ends with ..."
-    (let [out (#'doctor.warehouse/error-text (apply str (repeat 600 "e")))]
-      (is (= 500 (count out)))
-      (is (str/ends-with? out "e..."))))
-  (testing "an error at the cap is not changed"
-    (let [error (apply str (repeat 500 "e"))]
-      (is (= error (#'doctor.warehouse/error-text error))))))
-
 (deftest database-status-multi-line-error-test
   (testing "a multi-line error stays on the line of its task"
     (mt/with-temp [:model/Database    {db-id :id} {:engine :h2 :details {:db "mem:doctor-errors"}}

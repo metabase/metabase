@@ -245,6 +245,23 @@
                                   :group-by [:card_id]})
                       card-ids))
 
+(mu/defn card-newest-runs
+  "The `limit` newest QueryExecutions of the Card with `card-id`, newest first: when each started, its context, and its
+  `:error`, which is nil for a run that succeeded."
+  [card-id :- ::lib.schema.id/card
+   limit   :- ms/PositiveInt]
+  (t2/select [:model/QueryExecution :started_at :context :error]
+             :card_id card-id
+             {:order-by [[:started_at :desc] [:id :desc]]
+              :limit    limit}))
+
+(mu/defn card-newest-success-started-at
+  "When the newest QueryExecution of the Card with `card-id` that succeeded started, or nil."
+  [card-id :- ::lib.schema.id/card]
+  (:started_at (t2/query-one {:select [[[:max :started_at] :started_at]]
+                              :from   [(t2/table-name :model/QueryExecution)]
+                              :where  [:and [:= :card_id card-id] [:= :error nil]]})))
+
 (def ^:private referenced-run-contexts
   "Contexts of runs of a Card made to feed another entity, not to show the Card's own results."
   ["dynamic-goal"])

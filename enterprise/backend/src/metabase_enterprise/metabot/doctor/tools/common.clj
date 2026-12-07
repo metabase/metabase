@@ -14,10 +14,14 @@
   values, and each area names the data that its outputs hold. [[tool-output]] puts the whole text through
   [[redact/redact]], which does not change the text yet."
   (:require
+   [clojure.string :as str]
+   [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.redact :as redact]
    [metabase.api-scope.core :as api-scope]
    [metabase.util.i18n :refer [deferred-tru]]
-   [metabase.util.malli :as mu]))
+   [metabase.util.malli :as mu]
+   [metabase.util.malli.schema :as ms]
+   [metabase.util.string :as u.str]))
 
 (api-scope/defscope agent-doctor-read "agent:doctor:read"
   (deferred-tru "Read the status of this Metabase instance"))
@@ -27,3 +31,25 @@
   redacted too. Each tool returns its result through this function."
   [text :- :string]
   {:output (redact/redact text)})
+
+(def ^:private max-error-length
+  "The longest error text that a doctor tool shows for one task, connection test or query run."
+  500)
+
+(mu/defn error-text :- :string
+  "`error` as one line of at most [[max-error-length]] characters. It joins the lines of a multi-line driver error, so
+  the error stays on its line of the output, and it ends a shortened error with `...`. It does not remove secrets."
+  [error :- [:maybe :string]]
+  (u.str/elide (str/trim (str/replace (str error) #"\s+" " ")) max-error-length))
+
+(mu/defn label :- :string
+  "The name and the id of a database, a table or a question, as a tool shows it."
+  [{:keys [id name]} :- [:map [:id pos-int?] [:name :string]]]
+  (str name " (id " id ")"))
+
+(mu/defn format-time :- :string
+  "`time` to the second, or `not yet` when it is nil."
+  [time :- [:maybe ms/TemporalInstant]]
+  (if time
+    (str (t/truncate-to (t/offset-date-time time) :seconds))
+    "not yet"))
