@@ -76,13 +76,15 @@ const MULTI_SCHEMA_TABLE2 = createMockTable({
   schema: "second_schema",
 });
 
-function getMetadata() {
+function getMetadata(
+  multiSchemaTables: Table[] = [MULTI_SCHEMA_TABLE1, MULTI_SCHEMA_TABLE2],
+) {
   return createMockMetadata({
     databases: [
       createSampleDatabase(),
       createMockDatabase({
         id: MULTI_SCHEMA_DB_ID,
-        tables: [MULTI_SCHEMA_TABLE1, MULTI_SCHEMA_TABLE2],
+        tables: multiSchemaTables,
       }),
     ],
   });
@@ -287,6 +289,7 @@ interface SetupOpts {
   hasPermissions?: boolean;
   sourceCard?: Card;
   collections?: Collection[];
+  multiSchemaTables?: Table[];
 }
 
 function setup({
@@ -297,8 +300,11 @@ function setup({
   hasPermissions = true,
   sourceCard = SOURCE_CARD,
   collections = [],
+  multiSchemaTables,
 }: SetupOpts = {}) {
-  const metadata = hasPermissions ? getMetadata() : createMockMetadata({});
+  const metadata = hasPermissions
+    ? getMetadata(multiSchemaTables)
+    : createMockMetadata({});
   const question = card && new Question(card, metadata);
   const originalQuestion = originalCard && new Question(originalCard, metadata);
 
@@ -533,6 +539,16 @@ describe("QuestionDataSource", () => {
               schema_name: table.schema,
             }),
           );
+        });
+
+        it("displays schema name when only source table is loaded (metabase#47715)", async () => {
+          const question = checkNotNull(
+            setup({ card, multiSchemaTables: [MULTI_SCHEMA_TABLE1] }).question,
+          );
+          const table = getSourceTable(question);
+          expect(
+            await screen.findByText(checkNotNull(table.schema)),
+          ).toBeInTheDocument();
         });
       });
     });

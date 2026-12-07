@@ -47,7 +47,8 @@
   "The list of all models exported by serialization by default. Used for production code and by tests."
   (concat data-model
           content
-          [:model/CardTest
+          [:model/ActionTest
+           :model/CardTest
            :model/CustomVizPlugin
            :model/DataApp
            :model/EmbeddingTheme
@@ -56,6 +57,7 @@
            :model/OsiAiContext
            :model/PythonLibrary
            :model/Setting
+           :model/TestFixture
            :model/TestSuite
            :model/Transform
            :model/TransformJob
@@ -153,6 +155,7 @@
    :model/OAuthClient
    :model/OAuthClientEvent
    :model/OAuthRefreshToken
+   :model/PermissionPreviewSession
    :model/Permissions
    :model/PermissionsGroup
    :model/PermissionsGroupMembership

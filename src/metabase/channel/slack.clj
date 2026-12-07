@@ -159,6 +159,13 @@
                              (:channels (channel.settings/slack-cached-channels-and-usernames)))]
      (and channel-name (contains? channel-names channel-name)))))
 
+(defn auth-test
+  "Calls Slack API `auth.test` with the saved token, and returns nil when no token is saved. Throws when Slack rejects
+  the token, without marking it invalid or emailing the admins."
+  []
+  (binding [*send-token-error-emails?* false]
+    (GET "auth.test")))
+
 (mu/defn valid-token?
   "Check whether a Slack token is valid by checking if the `conversations.list` Slack api accepts it."
   [token :- ms/NonBlankString]

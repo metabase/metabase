@@ -12,6 +12,7 @@
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.notification.send :as notification.send]
+   [metabase.notification.task.send :as task.notification]
    [metabase.notification.test-util :as notification.tu]
    [metabase.pulse.models.pulse :as models.pulse]
    [metabase.pulse.send :as pulse.send]
@@ -704,6 +705,34 @@
                (set (for [notification (repeatedly #(#'notification.send/take-notification-with-timeout! queue 0))
                           :while       notification]
                       (-> notification :handlers first :channel_type)))))))))
+
+(deftest alert-does-not-replace-dashboard-subscription-with-same-id-in-queue-test
+  (testing "a scheduled alert and a scheduled dashboard subscription whose pulse id equals the alert's id are both queued (#67572)"
+    (mt/with-model-cleanup [:model/TaskRun :model/TaskHistory]
+      (notification.tu/with-card-notification
+        [alert {:subscriptions [{:type          :notification-subscription/cron
+                                 :cron_schedule "0 0 * * * ? *"}]
+                :handlers      [{:channel_type :channel/email
+                                 :recipients   [{:type    :notification-recipient/user
+                                                 :user_id (mt/user->id :crowberto)}]}]}]
+        (mt/with-temp
+          [:model/Dashboard    {dashboard-id :id} {}
+           :model/Pulse        {pulse-id :id}     {:id           (:id alert)
+                                                   :name         "Test Pulse"
+                                                   :dashboard_id dashboard-id}
+           :model/PulseChannel _                  {:pulse_id     pulse-id
+                                                   :channel_type "email"
+                                                   :details      {:emails ["user@example.com"]}}]
+          (let [queue (#'notification.send/create-dedup-priority-queue)]
+            (mt/with-dynamic-fn-redefs [notification.send/send-notification-async!
+                                        (fn [notification]
+                                          (#'notification.send/put-notification! queue notification))]
+              (pulse.send/send-pulse! (t2/select-one :model/Pulse :id pulse-id) :async? true)
+              (#'task.notification/send-notification* (-> alert :subscriptions first :id)))
+            (is (= [:notification/card :notification/dashboard]
+                   (sort (for [notification (repeatedly #(#'notification.send/take-notification-with-timeout! queue 0))
+                               :while       notification]
+                           (:payload_type notification)))))))))))
 
 (deftest webhook-failure-names-the-channel-test
   (testing "a pulse webhook handler carries its channel under :channel; the failure still names the channel (GDGT-3144)"

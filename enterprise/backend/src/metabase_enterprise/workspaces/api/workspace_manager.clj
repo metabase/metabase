@@ -45,6 +45,10 @@
   [:map {:closed true}
    [:name {:optional true} WorkspaceName]])
 
+(def ^:private AddWorkspaceDatabaseParams
+  [:map {:closed true}
+   [:database_id ::lib.schema.id/database]])
+
 (def ^:private ChangeWorkspaceSchemasParams
   [:map {:closed true}
    [:database_id ::lib.schema.id/database]
@@ -208,10 +212,10 @@
     - a remove on a driver that cannot remove input schemas.
   - 404 when the workspace does not exist or does not have the database, also when a delete removed the workspace
     during the change.
-  - 409 `workspace_busy` while a create or delete is running on any database of the workspace, by the rule DELETE
-    uses, or while another change of this database is running.
+  - 409 `workspace_busy` while a create, a delete, or an add or remove of a database is running on the workspace, by
+    the rule DELETE uses, or while another change of this database is running.
   - 409 `workspace_database_not_provisioned` when the database is in any other status but `provisioned`, a row that
-    a crashed create left behind included.
+    a crashed create left behind included. Remove the database and add it again, or delete the workspace.
   - On ClickHouse, for a request with a `remove`: 409 `workspace_schema_in_use`, with the views under `views`, while
     the workspace's output database holds any materialized view. An ordinary materialized view runs inside INSERTs
     into its source table, and a refreshable one on its schedule; either may read a schema to remove through a join
@@ -300,6 +304,70 @@
   (ws/delete-workspace! id)
   nil)
 
+;;; ---------------------------------------- Add and remove a database ---------------------------------------------
+
+(api.macros/defendpoint :post "/:id/database" :- WorkspaceResponse
+  "Attach one database to an existing Workspace and provision it (blocking). The
+  response is the workspace, as `GET /:id` answers it. The workspace's other
+  databases keep their output namespaces and their credentials.
+
+  The request is safe to retry. When the workspace already has the database and
+  it is `provisioned`, nothing is provisioned and the response is the workspace
+  (200), also when the database is no longer eligible for workspaces. When it
+  has the database in another status, 409 with error code
+  `workspace_database_not_provisioned`: remove the database, then add it again.
+
+  A database the workspace does not have must be eligible for workspaces and
+  have synced schemas, as for a create (400). 409 with error code
+  `workspace_has_no_databases` for a workspace with no databases: its create or
+  a delete of it failed or is still running, so delete the workspace.
+
+  409 (error code `workspace_busy`, nothing changed) while a create, add, remove
+  or delete is running on any of the workspace's databases: a database is
+  `unprovisioned`, `provisioning` or `deprovisioning`, and any database of the
+  workspace was last updated within the last 15 minutes.
+
+  A failed provisioning is an error, never a 200: the database's status code, or
+  500, with `message` and `cleanup_required`. With `cleanup_required` false, the
+  new database was removed again and the workspace is as it was before the
+  request, so the config download still works; send the request again to retry.
+  With `cleanup_required` true, the teardown of what the failed provisioning made
+  also failed: the database stays on the workspace as `teardown_failed`, and the
+  config download answers 409 until `DELETE /:id/database/:database-id` removes
+  it."
+  {:scope api-scope.workspace-manager/workspace-manager}
+  [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
+   _query-params
+   {:keys [database_id]} :- AddWorkspaceDatabaseParams]
+  (api/write-check :model/Workspace id)
+  (present-workspace (ws/add-workspace-database! id database_id)))
+
+(api.macros/defendpoint :delete "/:id/database/:database-id" :- :nil
+  "Remove one database from a Workspace: tear down its warehouse isolation
+  (blocking), then delete it from the workspace. The workspace's other databases
+  are not touched. 204 on success, no response body.
+
+  404 when the workspace does not have the database. 409 with error code
+  `workspace_last_database` for the only database of a workspace: a workspace
+  with no databases has no config, so delete the workspace instead. 409 (error
+  code `workspace_busy`, nothing changed) while a create, add, remove or delete
+  is running on any of the workspace's databases, as for `POST /:id/database`.
+
+  A database in any status can be removed. A `never_started` database is deleted
+  without a warehouse teardown. When the teardown fails, the database is kept and
+  the failure is the error, so the request can be retried. Only a failure of the
+  warehouse teardown itself marks the database `teardown_failed`; a failure
+  before the warehouse call leaves its status as it was. When the warehouse is
+  gone for good, `DELETE /:id?force=true` deletes the workspace with its
+  `teardown_failed` databases."
+  {:scope api-scope.workspace-manager/workspace-manager}
+  [{:keys [id database-id]} :- [:map {:closed true}
+                                [:id          ms/PositiveInt]
+                                [:database-id ::lib.schema.id/database]]]
+  (api/write-check :model/Workspace id)
+  (ws/remove-workspace-database! id database-id)
+  nil)
+
 ;;; ------------------------------------------- Config download --------------------------------------------------
 
 (api.macros/defendpoint :get "/:id/config"
@@ -310,10 +378,11 @@
   "Download the workspace's developer-instance config as a YAML file. 409 if any
   of the workspace's databases is not `:provisioned`. The body does not say which
   status; read `GET /:id`. Retry while a database is `provisioning` or
-  `deprovisioning`. In any other status, waiting does not clear the 409; delete
-  the workspace. 422 if a database's connection settings need an admin to fix
-  them, if any emitted value contains `{{` or `[[`, or if the workspace has no
-  databases; retrying does not help.
+  `deprovisioning`. In any other status, waiting does not clear the 409; remove
+  that database (`DELETE /:id/database/:database-id`) or delete the workspace.
+  422 if a database's connection settings need an admin to fix them, if any
+  emitted value contains `{{` or `[[`, or if the workspace has no databases;
+  retrying does not help.
   A scoped credential (an `mb:workspace-manager` API key or token) gets 422 when any
   of the workspace's databases uses an SSH tunnel, because the config would need the
   parent's tunnel secrets; an unscoped admin credential gets them."

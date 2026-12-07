@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Workspaces manager API (parent Metabase)
-  version: 2026-12-01
+  version: 2026-12-03
   description: |
     The API a caller uses to create a workspace on the parent Metabase. The callers are MB Code (Metabase Code, the
     desktop app) and CI.
@@ -26,9 +26,9 @@ info:
 
     Tagging:
     - Every operation carries `x-status`: `master`, `hardening` or `proposed`.
-    - `master`: on the master branch of metabase/metabase at commit 31cfd83a122.
-    - `hardening`: added by a PR not merged at that commit, named in `x-pr`: #88664 (changeWorkspaceSchemas, merged
-      since) and #88738 (its `dry_run`, open).
+    - `master`: on the master branch of metabase/metabase at commit 45484d41cb3.
+    - `hardening`: added by a PR not merged at that commit, named in `x-pr`: #88563 (addWorkspaceDatabase and
+      removeWorkspaceDatabase, merged since) and #88738 (the `dry_run` of changeWorkspaceSchemas, open).
     - `proposed`: needed by MB Code, not built; a sketch, not a commitment.
     - A response, parameter or field that an open PR adds carries `x-status: hardening` and `x-pr`.
     - A response or field that is on master but that an open PR changes carries `x-pr`; its description says what
@@ -51,11 +51,14 @@ info:
     Responses the server builds before a request reaches these routes carry no header and say nothing about the
     version: the 402 for a missing `:workspaces` feature, the 404 of a path or method no route matches, and the 400
     for a body that is not valid JSON.
-    Version 3 is what a server with #88664 implements: the items of this contract tagged `master` or `hardening`,
-    except `dry_run` (#88738), and none tagged `proposed`. Version 2 is the same without changeWorkspaceSchemas (#88664). Version 3 has no
-    `input_schemas` on create (a 400) and no `config_revision`. The `dry_run` of changeWorkspaceSchemas (#88738)
-    ships in 1.67.0; a 1.66 server, also version 3, answers every `dry_run` with a 400 that changes nothing. #86790
-    sets the header.
+    Version 3 is what a server with #88664 implements: the items of this contract tagged `master`, and none tagged
+    `proposed`. The items tagged `hardening` do not change the version. addWorkspaceDatabase and
+    removeWorkspaceDatabase (#88563): a client that needs them calls the route. A 404 without the header means the
+    server does not have the route; a 404 with it means the workspace or the database was not found. The `dry_run`
+    of changeWorkspaceSchemas (#88738) ships in 1.67.0; a 1.66 server, also version 3, answers every `dry_run` with
+    a 400 that changes nothing.
+    Version 2 is the same without changeWorkspaceSchemas (#88664). Version 3 has no `input_schemas` on create (a
+    400) and no `config_revision`. #86790 sets the header.
     Any other response without the header comes from a server that predates the header. Read that as version 1.
     A version 1 server can be older than commit 31cfd83a122 and lack some of the behavior tagged `master`. So do
     not assume that behavior from a missing header: read each response by its shape.
@@ -462,7 +465,8 @@ paths:
             Two kinds. Only the first has `error-code` in its body.
 
             `"error-code": "workspace_busy"` (#86789; decisions 0008, 0019, 0033): a create or another delete of
-            this workspace is running. Nothing was changed, also with `force=true`. `message` is "Workspace is busy:
+            this workspace is running, or (#88563) an add or a remove of one of its databases. Nothing was changed,
+            also with `force=true`. `message` is "Workspace is busy:
             a create or deprovision is still running on one of its databases. Nothing was changed. Retry once it
             finishes." Retry after the create or delete ends.
             The parent answers this while a database of the workspace is `provisioning` or `deprovisioning`, and
@@ -509,6 +513,183 @@ paths:
             The failed databases are `teardown_failed`, or keep the status they had when the failure came before
             the warehouse call (#86788).
           x-pr: [86587, 86788]
+          headers:
+            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/ErrorBody" } }
+
+  /{id}/database:
+    parameters:
+      - { $ref: "#/components/parameters/WorkspaceId" }
+    post:
+      operationId: addWorkspaceDatabase
+      summary: Attach one database to an existing workspace and provision it. Blocks. Safe to retry.
+      description: |
+        Creates the output namespace and the workspace user of one more database. The workspace's other databases
+        keep their output namespaces and their workspace users; no warehouse statement runs for them. The response
+        is the workspace, as getWorkspace answers it. Fetch `/{id}/config` again afterwards: it lists the new
+        database.
+
+        The database must be eligible for workspaces and have synced schemas, as for createWorkspace (400).
+
+        Safe to retry without an `Idempotency-Key`. When the workspace already has the database and it is
+        `provisioned`, the parent provisions nothing and answers 200 with the workspace, also when the database is
+        no longer eligible for workspaces.
+
+        The parent inserts the database as `provisioning` before its first warehouse call. Until the add ends,
+        another add, a remove, a DELETE of the workspace and `GET /{id}/config` answer 409.
+      x-status: hardening
+      x-pr: [88563]
+      x-source: EE/core.clj (add-workspace-database!), EE/provisioning.clj (provision-workspace-database!)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              description: Unknown keys are ignored.
+              required: [database_id]
+              properties:
+                database_id: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The workspace, with the database `provisioned`.
+          headers:
+            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/Workspace" } }
+        "400":
+          description: |
+            The body failed validation (`ValidationError`), the database is not eligible for workspaces, or it has
+            no synced schemas. The last two answer the plain-text message.
+          headers:
+            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/ValidationError" } }
+            text/plain: { schema: { type: string } }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "402": { $ref: "#/components/responses/FeatureMissing" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: |
+            Three kinds. The first two have `error-code` in their body.
+
+            `"error-code": "workspace_busy"`: a create or delete of the workspace, or an add or a remove of one of
+            its databases, is running. Nothing was changed. Send the same request again later. The parent answers
+            this while a database of the workspace is `unprovisioned`, `provisioning` or `deprovisioning`, and
+            less than 15 minutes have passed since the newest update of any of the workspace's databases.
+
+            `"error-code": "workspace_database_not_provisioned"` or `"workspace_has_no_databases"`: see
+            `WorkspaceDatabaseConflict`. Nothing was changed, and waiting does not help.
+
+            No `error-code`: the warehouse refused the provisioning, as for createWorkspace. The body has
+            `cleanup_required: false`: the database was removed from the workspace again.
+          headers:
+            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/WorkspaceBusy"
+                  - $ref: "#/components/schemas/WorkspaceDatabaseConflict"
+                  - $ref: "#/components/schemas/CreateFailure"
+        "412":
+          description: |
+            A warehouse precondition failed, as for createWorkspace. The body has `cleanup_required: false`: the
+            database was removed from the workspace again.
+          headers:
+            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/CreateFailure" } }
+        "500":
+          description: |
+            Provisioning failed. `message` is the provisioning error.
+
+            With `cleanup_required: false`, the parent tore down what it created and removed the database from the
+            workspace again. The workspace is as it was before the request, and `GET /{id}/config` still answers.
+            Send the request again to retry.
+
+            With `cleanup_required: true`, that teardown failed too, and `message` joins both errors with "; ".
+            The database stays on the workspace as `teardown_failed`, and `GET /{id}/config` answers 409 until
+            removeWorkspaceDatabase removes it. The body has no `workspace_id`: the workspace is the one in the
+            path.
+          headers:
+            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+          content:
+            application/json: { schema: { $ref: "#/components/schemas/CreateFailure" } }
+
+  /{id}/database/{database_id}:
+    parameters:
+      - { $ref: "#/components/parameters/WorkspaceId" }
+      - name: database_id
+        in: path
+        required: true
+        description: The id of the parent's Database, as in `WorkspaceDatabase.database_id`.
+        schema: { type: integer, minimum: 1 }
+    delete:
+      operationId: removeWorkspaceDatabase
+      summary: Tear down one database's warehouse objects, then delete it from the workspace. Blocks. Safe to retry.
+      description: |
+        Drops the output namespace and the workspace user of one database, as deleteWorkspace does for each
+        database, and deletes the remap rows in the parent's app DB that point into that output namespace. The
+        workspace's other databases keep their output namespaces and their workspace users; no warehouse statement
+        runs for them. Fetch `/{id}/config` again afterwards: it no longer lists the database.
+
+        Works on a database in any status, except while other work runs on the workspace (see the 409):
+        - Before its first warehouse call, the parent sets the database `deprovisioning`. Until the remove ends,
+          an add, another remove, a DELETE of the workspace and `GET /{id}/config` answer 409.
+        - A `never_started` database is deleted without a warehouse teardown.
+        - A `teardown_failed` or `unprovisioned` database is torn down again.
+
+        There is no `force`. A `teardown_failed` database whose warehouse is gone for good leaves with its
+        workspace: deleteWorkspace with `force=true`.
+      x-status: hardening
+      x-pr: [88563]
+      x-source: EE/core.clj (remove-workspace-database!), EE/provisioning.clj (teardown-workspace-database!)
+      responses:
+        "204":
+          description: Gone from the workspace and the warehouse.
+          headers:
+            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "402": { $ref: "#/components/responses/FeatureMissing" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: |
+            No such workspace, or the workspace does not have the database: also after a remove that succeeded.
+            Body is the plain-text message.
+          headers:
+            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+          content:
+            text/plain: { schema: { type: string } }
+        "409":
+          description: |
+            Three kinds. The first two have `error-code` in their body.
+
+            `"error-code": "workspace_busy"`: a create or delete of the workspace, or an add or a remove of one of
+            its databases, is running. Nothing was changed. Send the same request again later. The condition is
+            that of addWorkspaceDatabase.
+
+            `"error-code": "workspace_last_database"`: see `WorkspaceDatabaseConflict`. Nothing was changed, and
+            waiting does not help.
+
+            No `error-code`: the warehouse refused the teardown, as for deleteWorkspace when one database's
+            teardown is the only failure.
+          headers:
+            X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/WorkspaceBusy"
+                  - $ref: "#/components/schemas/WorkspaceDatabaseConflict"
+                  - $ref: "#/components/schemas/ErrorBody"
+        "500":
+          description: |
+            The teardown failed; `message` is the failure. The database is `teardown_failed`, or keeps the status
+            it had when the failure came before the warehouse call. Either way a repeated remove tries again.
           headers:
             X-Metabase-Workspaces-Version: { $ref: "#/components/headers/WorkspacesVersion" }
           content:
@@ -656,7 +837,7 @@ paths:
 
         MySQL and MariaDB workspaces have no input schemas (the workspace reads the bound database), so every `add`
         and `remove` there is a 400.
-      x-status: hardening
+      x-status: master
       x-pr: [88664]
       x-source: EE/core.clj, change-workspace-schemas!
       parameters:
@@ -732,13 +913,15 @@ paths:
           description: |
             A JSON body with `message` and `error-code`; nothing was revoked or granted, and `input_schemas` is
             unchanged, except where `workspace_schema_in_use` says otherwise. The plain-text 409 for a lock is below:
-            - `workspace_busy`: a create or delete is running on the workspace, by the rule `DELETE /{id}` uses (a
+            - `workspace_busy`: a create, a delete, or an add or remove of a database is running on the workspace, by
+              the rule `DELETE /{id}` uses (a
               database of the workspace is `provisioning` or `deprovisioning`, and a database of the workspace was
               updated within the last 15 minutes; a schema change does not count as an update), or another schema
               change of this database is running. Retry once it finishes.
             - `workspace_database_not_provisioned`: the database is `unprovisioned`, `teardown_failed` or
               `never_started`, or `provisioning` or `deprovisioning` with no update for 15 minutes (a crashed create
-              or delete left it). Waiting does not clear it; delete the workspace.
+              or delete left it). Waiting does not clear it: remove the database (removeWorkspaceDatabase) and add it
+              again, or delete the workspace.
             - `workspace_schema_in_use` (ClickHouse, for a request with a `remove`): the workspace's output database
               holds materialized views, listed in `views`, and any of them refuses a remove. ClickHouse runs an
               ordinary materialized view inside every INSERT into its source table (the first table of its `FROM`),
@@ -1062,13 +1245,34 @@ components:
     WorkspaceBusy:
       x-pr: [86789, 86825]
       description: |
-        The body of a 409 `workspace_busy`: a create or delete of the workspace is still running. It has no
-        `cleanup_required` and no `workspace_id`.
+        The body of a 409 `workspace_busy`: a create or delete of the workspace, or (#88563) an add or a remove of
+        one of its databases, is still running. It has no `cleanup_required` and no `workspace_id`.
       type: object
       required: [message, error-code]
       properties:
         message: { type: string }
         error-code: { type: string, const: workspace_busy }
+
+    WorkspaceDatabaseConflict:
+      x-status: hardening
+      x-pr: [88563]
+      description: |
+        The body of a 409 that addWorkspaceDatabase or removeWorkspaceDatabase answers for a state that waiting
+        does not change. `message` says what to do.
+      type: object
+      required: [message, error-code]
+      properties:
+        message: { type: string }
+        error-code:
+          type: string
+          enum: [workspace_database_not_provisioned, workspace_has_no_databases, workspace_last_database]
+          description: |
+            - `workspace_database_not_provisioned` (add): the workspace already has the database, in a status
+              other than `provisioned`. Remove the database, then add it again.
+            - `workspace_has_no_databases` (add): the workspace has no databases. Delete the workspace and create
+              a new one.
+            - `workspace_last_database` (remove): the database is the only one of the workspace. Delete the
+              workspace instead.
 
     ValidationError:
       type: object

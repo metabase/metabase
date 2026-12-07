@@ -61,7 +61,7 @@
 ;;; ------------------------------------------------- Parsing -------------------------------------------------
 
 (mu/defn referenced-tables :- [:set ::data-testing.schema/table]
-  "The tables `sql` reads."
+  "The tables `sql` reads or writes."
   [driver :- :keyword
    sql    :- :string]
   (into #{}
@@ -113,10 +113,10 @@
 
 (mu/defn table-replacements :- ::table-replacements
   "The replacements mapping each input's table to its temp table in `input->table`, and each of `output-tables` to
-  `output-table`."
+  `output-table`. Pass a nil `output-table` only with an empty `output-tables`."
   [output-tables  :- [:sequential ::output-table]
    input->table   :- [:map-of ::data-testing.schema/input ::lib.schema.common/non-blank-string]
-   output-table   :- ::lib.schema.common/non-blank-string
+   output-table   :- [:maybe ::lib.schema.common/non-blank-string]
    default-schema :- [:maybe :string]]
   (into {}
         (for [[{:keys [schema name]} table] (concat (map (fn [[input table]] [(:table input) table]) input->table)
@@ -156,6 +156,12 @@
             source-label detail)
        (tru "The test stands in for each table with a table of its own, and the SQL reads more than one table named {0} without an alias. Give each an alias, such as `FROM my_schema.my_table AS a`, and qualify its columns by the alias."
             detail))
+     "unaliased-name-reused"
+     (if source-label
+       (tru "The test stands in for each table with a table of its own, and the SQL of {0} writes the table {1} without an alias and also gives that name to an alias, a CTE or another table. The test cannot tell which of them a column qualified by that name belongs to. Give the written table an alias and qualify its columns by the alias, such as `UPDATE my_table AS t SET ... WHERE t.id = 1`, where the database allows an alias there, or rename the other alias or CTE."
+            source-label detail)
+       (tru "The test stands in for each table with a table of its own, and the SQL writes the table {0} without an alias and also gives that name to an alias, a CTE or another table. The test cannot tell which of them a column qualified by that name belongs to. Give the written table an alias and qualify its columns by the alias, such as `UPDATE my_table AS t SET ... WHERE t.id = 1`, where the database allows an alias there, or rename the other alias or CTE."
+            detail))
      (cond
        (and detail source-label)
        (tru "The test could not point the reference to {0} in the SQL of {1} at a test table: it could not find the reference exactly in the text. Write it as a plain name, such as `my_schema.my_table`, with no comment inside the name."
@@ -178,7 +184,8 @@
   "`sql` reading from the temp tables of `replacements` instead of the tables they replace, and every other character
   as written. A replaced table in FROM or a JOIN that has no alias takes its own name as its alias, quoted when the
   database reserves the name, so a column qualified by the table's name still resolves; a qualifier that also names
-  the schema loses the schema.
+  the schema loses the schema. When `sql` writes a table that has no alias, no unaliased reference to a table of that
+  name in that statement gets an alias, and each column qualified by that name is qualified by the temp table's name.
 
   With `output-token`, every occurrence of it, whitespace inside its braces allowed, first becomes [[output-name]],
   string literals included.

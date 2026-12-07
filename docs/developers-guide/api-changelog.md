@@ -115,8 +115,28 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `POST /api/ee/transform-test/run`, which ran a transform test that wasn't saved, has been removed. Save the test and
   run it with `POST /api/ee/transform-test/:id/run`.
 
-- `POST /api/ee/remote-sync/create-branch` has been removed. `POST /api/ee/remote-sync/stash` creates the branch
-  `new_branch` at the version of the last sync, pushes the synced content of the instance to it and syncs with it.
+- `POST /api/ee/remote-sync/create-branch` creates the branch `name` at the tip of the branch that the
+  `remote-sync-branch` setting names. It no longer sets `remote-sync-branch` to `name`, and no longer creates the
+  branch at the version of the last sync.
+
+- `POST /api/ee/remote-sync/stash` creates the branch `new_branch` at the version of the last sync, not at the tip of
+  the branch that `remote-sync-branch` names, and pushes the synced content to it; before the first sync it still
+  creates the branch at that tip. It no longer sets `remote-sync-branch` to `new_branch`.
+
+- `POST /api/ee/remote-sync/import`, `POST /api/ee/remote-sync/export` and `GET /api/ee/remote-sync/export-preflight`
+  ignore `branch`, and `POST /api/ee/remote-sync/import` ignores `expected_branch`, so none of them returns
+  `409 Conflict` when the request names a branch other than `remote-sync-branch`. Each works on the branch of the
+  remote sync worktree that the request works in, or else on the branch that `remote-sync-branch` names. An import no
+  longer changes `remote-sync-branch`.
+
+- The `400 Bad Request` that `POST /api/ee/remote-sync/import` returns for changes that aren't pushed no longer has
+  `dirty_objects`. `GET /api/ee/remote-sync/dirty` lists those changes.
+
+- `PUT /api/ee/remote-sync/settings` ignores `remote-sync-transforms`, and the `remote-sync-transforms` setting has been
+  removed.
+
+- `GET /api/ee/remote-sync/has-remote-changes` ignores `force-refresh` and no longer returns `cached`, and the
+  `remote-sync-check-changes-cache-ttl-seconds` setting has been removed.
 
 - The items of `GET /api/ee/remote-sync/dirty` are closed maps with `id`, `name`, `model` and `sync_status`, and, when
   they apply, `collection` (the collection the change is in, with its `effective_ancestors`) and `parent` (the entity the
