@@ -441,23 +441,29 @@
          (some #(when (= tool-name (:name %)) (:inputSchema %))))))
 
 (deftest tools-list-input-schemas-follow-the-client-test
-  ;; Copilot Studio asks the user for every required argument it can't fill, while OpenAI's strict tool rules need
-  ;; every argument listed.
-  (testing "clients known to read standard schemas are sent only the required arguments"
-    ;; Cursor initializes as "cursor-vscode": its own name wins over the VS Code it is built on
-    (doseq [client-name ["mcs" "claude-code" "codex-mcp-client" "cursor-vscode" "Zed"]]
-      (testing client-name
-        (is (=? {:required   ["id"]
-                 :properties {:row_limit {:type "integer"}}}
-                (listed-input-schema client-name "run_saved_question"))))))
-  (testing "every other client is sent the strict schemas"
-    ;; VS Code among them, since its Copilot coerces a `null` argument that a standard schema types without `null`
-    (doseq [client-name ["openai-mcp" "ChatGPT" "mcp" "some-new-client" "standardized-client" "mcs-proxy"
-                         "Visual Studio Code" "VS Code" "vscode"]]
-      (testing client-name
-        (is (=? {:required   ["id" "parameters" "row_limit"]
-                 :properties {:row_limit {:type ["integer" "null"]}}}
-                (listed-input-schema client-name "run_saved_question")))))))
+  ;; Copilot Studio asks the user for every required argument it can't fill and truncates an input schema at a type
+  ;; array, while OpenAI's strict tool rules need every argument listed.
+  (let [copilot-studio-clients ["mcs" "McpToolsListClient" "AgenticLoop"]]
+    (testing "clients that get the standard schemas are sent only the required arguments"
+      ;; Cursor initializes as "cursor-vscode": its own name wins over the VS Code it is built on
+      (doseq [client-name (concat copilot-studio-clients ["claude-code" "codex-mcp-client" "cursor-vscode" "Zed"])]
+        (testing client-name
+          (is (=? {:required   ["id"]
+                   :properties {:row_limit {:type "integer"}}}
+                  (listed-input-schema client-name "run_saved_question"))))))
+    (testing "Copilot Studio's agents are sent a `query` without a type array, at which they truncate the schema"
+      (doseq [client-name copilot-studio-clients]
+        (testing client-name
+          (is (=? {:properties {:query {:type "object"}}}
+                  (listed-input-schema client-name "execute_query"))))))
+    (testing "every other client is sent the strict schemas"
+      ;; VS Code among them, since its Copilot coerces a `null` argument that a standard schema types without `null`
+      (doseq [client-name ["openai-mcp" "ChatGPT" "mcp" "some-new-client" "standardized-client" "mcs-proxy"
+                           "AgenticLoopRunner" "Visual Studio Code" "VS Code" "vscode"]]
+        (testing client-name
+          (is (=? {:required   ["id" "parameters" "row_limit"]
+                   :properties {:row_limit {:type ["integer" "null"]}}}
+                  (listed-input-schema client-name "run_saved_question"))))))))
 
 (deftest tools-list-descriptions-fit-client-truncation-test
   (testing "GHY-4543: Claude Code (2.1.271) truncates each tool description at 2048 characters, silently dropping
