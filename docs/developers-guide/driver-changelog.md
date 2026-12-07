@@ -179,9 +179,9 @@ summary: Changes to the Metabase driver interface, listed by release.
   created, when its additional options change, and when a connection pool is created for it. A future version will
   refuse unknown parameters. The default is `nil`, which leaves the driver fail-open and reports nothing; a driver
   whose connection form offers `:additional-options` should list what its client documents. An empty list reports
-  every parameter that is not on one of the other three lists. The list is inherited like the other three: if your
-  driver derives from `:postgres` or `:mysql` but talks to a different client, implement your own list, or return
-  `nil` to keep your driver fail-open.
+  every parameter that is not on one of the other three lists. Only a driver's own method turns reporting on: a
+  driver deriving from `:postgres` or `:mysql` stays fail-open until it implements this itself, by calling the
+  parent's method if it uses the same client.
 
   ```clj
   (defmethod driver/connection-parameters :my-driver
@@ -189,15 +189,16 @@ summary: Changes to the Metabase driver interface, listed by release.
     ["applicationName" "connectTimeout" "socketTimeout" "ssl" "sslmode"])
   ```
 
-- `metabase.driver/additional-options-key` `[driver]` -- new multimethod returning the connection-detail key that
-  holds the parameters a user writes in the connection form's additional options field. Defaults to
-  `:additional-options`. `disallowed-connection-parameters` and `connection-parameters` are checked against the
-  parameters under this key, so override it if your connection form stores that field under another name.
+- `metabase.driver/additional-options-keys` `[driver]` -- new multimethod returning a vector of the connection-detail
+  keys that hold parameters a user writes as a string, such as the connection form's additional options field.
+  Defaults to `[:additional-options]`. `disallowed-connection-parameters` and `connection-parameters` are checked
+  against the parameters under each of these keys, so override it if your connection form stores that field under
+  another name, or has more than one such field.
 
   ```clj
-  (defmethod driver/additional-options-key :my-driver
+  (defmethod driver/additional-options-keys :my-driver
     [_driver]
-    :jdbc-flags)
+    [:jdbc-flags])
   ```
 
 ## Metabase 0.65.3

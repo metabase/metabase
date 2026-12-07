@@ -319,12 +319,13 @@
   Defaults to `nil`, meaning the driver has not declared its parameters: it stays fail-open and nothing is reported.
   An empty list is different: only the parameters in the other three lists are known.
 
-  Inherited like the other three lists. A driver that derives from another but talks to a different client should
-  implement its own list, or return `nil` to stay fail-open:
+  Only a driver's own method turns reporting on: a driver that derives from another but does not implement this
+  itself stays fail-open, since it often talks to a different client. A driver that shares its parent's client opts
+  in by calling the parent's:
 
     (defmethod driver/connection-parameters :my-postgres-fork
-      [_driver]
-      nil)"
+      [driver]
+      ((get-method driver/connection-parameters :postgres) driver))"
   {:added "0.66.0" :arglists '([driver])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -333,18 +334,19 @@
   [_driver]
   nil)
 
-(defmulti additional-options-key
-  "The connection-detail key that holds the client parameters a user writes in the connection form's additional
-  options field. [[metabase.driver.util/validate-connection-parameters!]] checks the parameters in it against
-  [[disallowed-connection-parameters]], and [[connection-parameters]] is checked against the same ones.
-  Defaults to `:additional-options`. Override it only for a driver whose form stores that field under another key."
+(defmulti additional-options-keys
+  "A vector of the connection-detail keys that hold client parameters a user writes as a string, such as the
+  connection form's additional options field. [[metabase.driver.util/validate-connection-parameters!]] checks the
+  parameters under each against [[disallowed-connection-parameters]], and [[connection-parameters]] is checked against
+  the same ones. Defaults to `[:additional-options]`. Override it for a driver whose form stores that field under
+  another key, or has more than one such field."
   {:added "0.66.0" :arglists '([driver])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
 
-(defmethod additional-options-key :default
+(defmethod additional-options-keys :default
   [_driver]
-  :additional-options)
+  [:additional-options])
 
 (defmulti url-building-detail-keys
   "The connection-detail keys whose values this driver splices into its connection URL.

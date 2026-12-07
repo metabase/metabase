@@ -1094,11 +1094,11 @@
   [driver options]
   (mapv :parameter (captured-events #(driver.u/publish-unlisted-connection-parameters! driver options nil))))
 
-(driver/register! ::opts-out-driver, :parent ::denylist-driver, :abstract? true)
+(driver/register! ::opts-in-driver, :parent ::denylist-driver, :abstract? true)
 
-(defmethod driver/connection-parameters ::opts-out-driver
-  [_driver]
-  nil)
+(defmethod driver/connection-parameters ::opts-in-driver
+  [driver]
+  ((get-method driver/connection-parameters ::denylist-driver) driver))
 
 (deftest ^:parallel unlisted-connection-parameters-test
   (testing "names that are not known are reported, in order and once each"
@@ -1135,10 +1135,10 @@
   (testing "a driver that has not declared its parameters reports nothing"
     (is (nil? (driver/connection-parameters :h2)))
     (is (= [] (driver.u/unlisted-connection-parameters :h2 "a=1"))))
-  (testing "a parent's list is inherited"
-    (is (= ["unknown"] (driver.u/unlisted-connection-parameters ::other-options-key-driver "harmless=1&unknown=1"))))
-  (testing "...unless the driver opts out with `nil`"
-    (is (= [] (driver.u/unlisted-connection-parameters ::opts-out-driver "unknown=1"))))
+  (testing "a parent's list does not turn reporting on, so a derived driver stays fail-open"
+    (is (= [] (driver.u/unlisted-connection-parameters ::other-options-key-driver "unknown=1"))))
+  (testing "...unless the driver opts in by calling the parent's"
+    (is (= ["unknown"] (driver.u/unlisted-connection-parameters ::opts-in-driver "harmless=1&unknown=1"))))
   (testing "a driver whose list is empty reports every name on none of the other lists"
     (is (= ["a"] (driver.u/unlisted-connection-parameters ::empty-connection-parameters-driver "a=1"))))
   (testing "a driver that ignores additional options reports none"
@@ -1174,15 +1174,21 @@
 
 (driver/register! ::other-options-key-driver, :parent ::denylist-driver, :abstract? true)
 
-(defmethod driver/additional-options-key ::other-options-key-driver
+(defmethod driver/additional-options-keys ::other-options-key-driver
   [_driver]
-  :jdbc-flags)
+  [:jdbc-flags :extra-flags])
 
-(deftest ^:parallel validate-connection-parameters!-additional-options-key-test
-  (testing "a driver whose form stores the additional options under another key has them checked there"
-    (is (=? {:status-code 400 :disallowed-key "testSetting"}
-            (validation-error ::other-options-key-driver {:jdbc-flags ";testSetting=x"})))
-    (is (nil? (validation-error ::other-options-key-driver {:jdbc-flags ";harmless=1"})))))
+(deftest ^:parallel validate-connection-parameters!-additional-options-keys-test
+  (testing "a driver whose form stores the additional options under other keys has each of them checked"
+    (doseq [k [:jdbc-flags :extra-flags]]
+      (testing k
+        (is (=? {:status-code 400 :disallowed-key "testSetting"}
+                (validation-error ::other-options-key-driver {k ";testSetting=x"})))
+        (is (nil? (validation-error ::other-options-key-driver {k ";harmless=1"})))))
+    (testing "in any one of them"
+      (is (=? {:status-code 400 :disallowed-key "testSetting"}
+              (validation-error ::other-options-key-driver {:jdbc-flags ";harmless=1"
+                                                            :extra-flags ";testSetting=x"}))))))
 
 (deftest ^:parallel validate-connection-parameters!-url-building-details-test
   (doseq [k   [:host :port :db :dbname :catalog :account]

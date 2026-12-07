@@ -814,10 +814,10 @@
           :let     [stored (id->stored (:id database))
                     engine (some-> (or (:engine database) (:engine stored)) keyword)]
           :when    (and engine (driver.impl/registered? engine))
-          :let     [options-key (driver/additional-options-key engine)]
-          k        details-keys
-          :let     [options (get-in database [k options-key])]
-          :when    (and (some? options) (not= options (get-in stored [k options-key])))]
+          k           details-keys
+          options-key (driver/additional-options-keys engine)
+          :let        [options (get-in database [k options-key])]
+          :when       (and (some? options) (not= options (get-in stored [k options-key])))]
     (driver.u/publish-unlisted-connection-parameters! engine options (:id database))))
 
 (defn- check-new-databases

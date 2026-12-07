@@ -194,7 +194,7 @@
 
 (deftest ^:parallel jdbc-flags-are-checked-test
   (testing "the form's additional options are stored as `:jdbc-flags`, so that is where disallowed parameters are refused"
-    (is (= :jdbc-flags (driver/additional-options-key :sparksql)))
+    (is (= [:jdbc-flags] (driver/additional-options-keys :sparksql)))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Potentially dangerous keys in additional options"
                           (driver.u/validate-connection-parameters! :sparksql {:host "h" :jdbc-flags ";socketFactory=a.b.C"})))
     (is (nil? (driver.u/validate-connection-parameters! :sparksql {:host "h" :jdbc-flags ";transportMode=binary"})))))

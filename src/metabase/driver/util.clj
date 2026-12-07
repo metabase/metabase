@@ -328,15 +328,25 @@
   (let [parameter-name (fold-case parameter-name)]
     (some #(= parameter-name (fold-case %)) listed)))
 
+(defn- own-connection-parameters
+  "`driver`'s [[driver/connection-parameters]] if it implements that itself, or nil. The list describes one client,
+  and a driver deriving from another often talks to a different one -- a community driver whose parent is `:postgres`
+  need not use pgjdbc -- so a parent's list does not turn reporting on, and a driver that has not declared its own
+  stays fail-open. A driver that does share its parent's client opts in with a method that calls the parent's."
+  [driver]
+  (let [driver (driver/the-initialized-driver driver)]
+    (when (contains? (methods driver/connection-parameters) driver)
+      (driver/connection-parameters driver))))
+
 (defn unlisted-connection-parameters
   "The names of the parameters in `s`, an additional options string, that `driver` does not know: named in none of
   [[driver/connection-parameters]], [[driver/host-carrying-parameters]], [[driver/non-host-parameters]], or
-  [[driver/disallowed-connection-parameters]]. Reports nothing for a driver whose
-  [[driver/connection-parameters]] is `nil`."
+  [[driver/disallowed-connection-parameters]]. Reports nothing unless the driver implements
+  [[driver/connection-parameters]] itself and it returns a list."
   [driver s]
   ;; `nil` means the driver has not declared its parameters, so it stays fail-open. An empty list is different: only
   ;; the parameters in the other lists are known.
-  (if-some [safe (driver/connection-parameters driver)]
+  (if-some [safe (own-connection-parameters driver)]
     (let [listed     (concat safe
                              (driver/host-carrying-parameters driver)
                              (driver/non-host-parameters driver))
@@ -389,7 +399,7 @@
 
 (defn validate-connection-parameters!
   "Throw a 400 if `details` set a connection parameter named in [[driver/disallowed-connection-parameters]], either in
-  the driver's additional options (see [[driver/additional-options-key]]) or as a detail key, or if a value of one of
+  the driver's additional options (see [[driver/additional-options-keys]]) or as a detail key, or if a value of one of
   the [[driver/url-building-detail-keys]] contains a URL separator. Returns nil when the details are acceptable.
 
   Reads the details a user supplied rather than the connection spec built from them: the spec also carries properties
@@ -398,8 +408,8 @@
   [driver details]
   (letfn [(refuse! [where match]
             (throw (ex-info (str "Potentially dangerous keys in " where) {:status-code 400, :disallowed-key match})))]
-    (when-let [match (some->> (get details (driver/additional-options-key driver))
-                              (disallowed-connection-parameter driver))]
+    (when-let [match (some #(some->> (get details %) (disallowed-connection-parameter driver))
+                           (driver/additional-options-keys driver))]
       (refuse! "additional options" match))
     (when-let [match (some #(disallowed-connection-parameter driver (if (keyword? %) (name %) %)) (keys details))]
       (refuse! "connection details" match)))
