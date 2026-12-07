@@ -65,10 +65,15 @@ const setup = async (props: {
 };
 
 // The inputs are disabled while a setting saves.
-const findEnabledInput = async (value: string) => {
-  await waitFor(() => expect(screen.getByDisplayValue(value)).toBeEnabled());
-  return screen.getByDisplayValue(value);
-};
+const findEnabledInput = (value: string) =>
+  waitFor(() => {
+    const input = screen.getByDisplayValue(value);
+    expect(input).toBeEnabled();
+    return input;
+  });
+
+const findSettingsRequests = async () =>
+  (await findRequests("GET")).filter(({ url }) => url.endsWith("/api/setting"));
 
 describe("EmailSettingsPage", () => {
   it("should render an EmailSettingsPage", async () => {
@@ -106,13 +111,17 @@ describe("EmailSettingsPage", () => {
     const nameInput = await findEnabledInput("Metatest");
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "Meta Best");
-    const getCountBeforeSave = (await findRequests("GET")).length;
+    const settingsRequestCountBeforeSave = (await findSettingsRequests())
+      .length;
     await blur();
     await screen.findByDisplayValue("Meta Best");
+    // The save disables every input only once its refetch starts, so an input
+    // that is enabled before then can still be disabled while the test types.
     await waitFor(async () => {
-      const gets = await findRequests("GET");
-      // the settings refetch after the save
-      expect(gets.length).toBeGreaterThan(getCountBeforeSave);
+      const settingsRequests = await findSettingsRequests();
+      expect(settingsRequests.length).toBeGreaterThan(
+        settingsRequestCountBeforeSave,
+      );
     });
 
     const emailInput = await findEnabledInput("replies@metatest.com");
