@@ -2551,3 +2551,51 @@
         (mt/with-dynamic-fn-redefs [shared.content-store/card-sources-accessible? (constantly true)]
           (is (= {(str "metabase://model/" model-id) :failed}
                  (read-outcomes [(str "metabase://model/" model-id)]))))))))
+
+(deftest metric-dimension-on-a-model-only-table-is-refused-test
+  (testing "a table metric that runs only through a model on its table lists no dimensions, and serves none by ID"
+    (let [mp     (mt/metadata-provider)
+          venues (lib.metadata/table mp (mt/id :venues))
+          price  (lib.metadata/field mp (mt/id :venues :price))]
+      (mt/with-temp [:model/Card {model-id :id} {:name "Cheap venue names" :type :model :table_id (mt/id :venues)
+                                                 :dataset_query (-> (lib/query mp venues)
+                                                                    (lib/with-fields
+                                                                      [(lib.metadata/field mp (mt/id :venues :name))])
+                                                                    (lib/filter (lib/= price 1)))}
+                     :model/Card {metric-id :id} {:name "Venues count" :type :metric :table_id (mt/id :venues)
+                                                  :dataset_query (lib/aggregate (lib/query mp venues) (lib/count))}
+                     :model/Card {card-metric-id :id} {:name "Cheap venues count" :type :metric
+                                                       :table_id (mt/id :venues)
+                                                       :dataset_query
+                                                       (lib/aggregate (lib/query mp (lib.metadata/card mp model-id))
+                                                                      (lib/count))}]
+        (let [metric-uri         (str "metabase://metric/" metric-id)
+              dimensions-uri     (str metric-uri "/dimensions")
+              dimension-uri      (str dimensions-uri "/" (mt/id :venues :price))
+              card-dimension-uri (str "metabase://metric/" card-metric-id "/dimensions/" (mt/id :venues :name))
+              listed-dimensions  #(get-in (read-uris {:uris [dimensions-uri]})
+                                          [:resources 0 :content :structured-output :queryable-dimensions])
+              dimension-error    #(-> (read-uris {:uris [dimension-uri]}) :resources first :error str)]
+          (testing "with view-data on the database and no create-queries"
+            (mt/with-no-data-perms-for-all-users!
+              (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+              (mt/with-test-user :rasta
+                (is (= {metric-uri :ok} (read-outcomes [metric-uri]))
+                    "precondition: the metric reads through the model")
+                (is (nil? (listed-dimensions)))
+                (is (str/includes? (dimension-error) "No accessible field IDs are available"))
+                (testing "a metric on the readable model still serves the model's column"
+                  (is (= {card-dimension-uri :ok} (read-outcomes [card-dimension-uri])))))))
+          (testing "with a readable database and no create-queries on the metric's table"
+            (mt/with-no-data-perms-for-all-users!
+              (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+              (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/create-queries :query-builder)
+              (perms/set-table-permission! (perms-group/all-users) (mt/id :venues) :perms/create-queries :no)
+              (mt/with-test-user :rasta
+                (is (rasta-can-read-database?) "precondition: the database is readable")
+                (is (nil? (listed-dimensions)))
+                (is (str/includes? (dimension-error) "No accessible field IDs are available")))))
+          (testing "an admin still lists and reads the dimension"
+            (mt/with-test-user :crowberto
+              (is (seq (listed-dimensions)))
+              (is (= {dimension-uri :ok} (read-outcomes [dimension-uri]))))))))))

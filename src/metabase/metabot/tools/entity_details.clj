@@ -393,16 +393,6 @@
                                        (assoc :reference ["field" {"join-alias" join-alias} (:portable_fk rc)])))))))
          (metric-join-required-columns metadata-provider defq base-reachable-ids column-context))))
 
-(defn metric-dimension-columns
-  "Return the accessible columns listed as a metric's dimensions, including dimensions requiring explicit joins."
-  [query metric-id]
-  (let [base-columns (permission-filter-columns (lib/filterable-columns query))]
-    (concat base-columns
-            (lazy-seq
-             (let [mp (lib.metadata/->metadata-provider query)
-                   definition (some->> (lib.metadata/card mp metric-id) :dataset-query (lib/query mp))]
-               (mapcat :dimensions (metric-join-required-columns mp definition (set (keep :id base-columns)) nil)))))))
-
 (defn- metric-columns
   "The columns [[metric-details]] may filter by permission for the metric `card`, so that one
   [[column-permission-context]] answers for many metrics, or none when its queries cannot be built."
@@ -453,13 +443,18 @@
                             :model      (get models table-id)}]))
           table-ids)))
 
+(defn- table-queryable?
+  "Return whether the current user can query the table with `table-id`; false for a missing table."
+  [table-id]
+  (boolean (some-> (metabot.db/table table-id) (t2/hydrate :can_query) mi/can-query?)))
+
 (defn- table-query-verdict
   "Return the verdict of [[table-query-verdicts-for-metrics]] for the table with `table-id`, from the trusted
   `table-query-verdicts` map when it holds the table and by row otherwise."
   [table-query-verdicts table-id]
   (if (contains? table-query-verdicts table-id)
     (get table-query-verdicts table-id)
-    (let [queryable? (boolean (some-> (metabot.db/table table-id) (t2/hydrate :can_query) mi/can-query?))]
+    (let [queryable? (table-queryable? table-id)]
       {:queryable? queryable?
        :model      (when-not queryable?
                      (get (metabot.tools.u/table-metric-models [table-id]) table-id))})))
@@ -474,6 +469,34 @@
   (if (contains? card-read-verdicts card-id)
     (get card-read-verdicts card-id)
     (contains? (metabot.tools.u/readable-source-cards #{card-id}) card-id)))
+
+(defn- metric-source-available?
+  "Return whether the current user can query the table, or read the card, that the metric `card` requires.
+
+    (metric-source-available? mp venues-count-metric) ;=> false for a user who cannot query VENUES
+
+  [[metric-details]] lists dimensions only for such a metric. A readable model on the table does not count: the
+  dimensions are the table's columns, and the model's own fields are what the user may read."
+  [metadata-provider card]
+  (let [{:keys [kind table-id card-id]} (metabot.tools.u/metric-required-source metadata-provider card)]
+    (case kind
+      :table (boolean (and table-id (table-queryable? table-id)))
+      :card  (card-readable? nil card-id)
+      false)))
+
+(defn metric-dimension-columns
+  "Return the accessible columns listed as a metric's dimensions, including dimensions requiring explicit joins.
+
+  Return none when [[metric-source-available?]] does not hold, as [[metric-details]] lists none then."
+  [query metric-id]
+  (let [mp (lib.metadata/->metadata-provider query)]
+    (when (metric-source-available? mp (lib.metadata/card mp metric-id))
+      (let [base-columns (permission-filter-columns (lib/filterable-columns query))]
+        (concat base-columns
+                (lazy-seq
+                 (let [definition (some->> (lib.metadata/card mp metric-id) :dataset-query (lib/query mp))]
+                   (mapcat :dimensions
+                           (metric-join-required-columns mp definition (set (keep :id base-columns)) nil)))))))))
 
 (defn metric-details
   "Get metric details as returned by tools, with column permissions from `column-context`, a
@@ -521,6 +544,7 @@
                                 (card-readable? card-read-verdicts source-card-id))
                        (lib.metadata/card metadata-provider source-card-id))
          ;; Without a usable source, dimensions would suggest that the metric can still be queried.
+         ;; [[metric-source-available?]] states the same rule for the lookup of one dimension.
          source-unavailable? (and (nil? source-table) (nil? source-card))
          ;; A card metric can have a usable source even when it has no base table.
          ;; Its dimensions come from the metric query, with column permissions checked below.
