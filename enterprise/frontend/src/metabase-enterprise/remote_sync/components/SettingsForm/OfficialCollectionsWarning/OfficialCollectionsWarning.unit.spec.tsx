@@ -93,4 +93,36 @@ describe("OfficialCollectionsWarning", () => {
 
     expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
   });
+
+  it("sorts collections by name", () => {
+    const zetaParent = createMockCollection({
+      id: 4,
+      name: "Zeta parent",
+      authority_level: null,
+    });
+    setup({
+      collections: [
+        createMockCollection({
+          id: 5,
+          name: "Alpha",
+          authority_level: "official",
+          effective_ancestors: [zetaParent],
+        }),
+        createMockCollection({
+          id: 6,
+          name: "Beta",
+          authority_level: "official",
+        }),
+      ],
+    });
+
+    const rows = within(
+      screen.getByRole("treegrid", { name: "Official collections" }),
+    ).getAllByRole("row");
+    expect(
+      rows
+        .filter((row) => row.getAttribute("aria-level") === "1")
+        .map((row) => row.textContent),
+    ).toEqual(["Beta", "Zeta parent"]);
+  });
 });
