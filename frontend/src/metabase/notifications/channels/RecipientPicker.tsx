@@ -68,6 +68,7 @@ export const RecipientPicker = ({
           }))}
           onChange={handleChange}
           selectFirstOptionOnChange
+          allowEditValues={false}
           placeholder={
             recipients.length === 0
               ? t`Enter user names or email addresses`

@@ -37,6 +37,7 @@ export type MultiAutocompleteProps = BoxProps &
     value: string[];
     placeholder?: string;
     autoFocus?: boolean;
+    allowEditValues?: boolean;
     rightSection?: ReactNode;
     nothingFoundMessage?: ReactNode;
     classNames?: {
@@ -75,6 +76,7 @@ export function MultiAutocomplete({
   inputWrapperOrder,
   placeholder,
   autoFocus,
+  allowEditValues = true,
   rightSection,
   nothingFoundMessage,
   classNames,
@@ -143,6 +145,7 @@ export function MultiAutocomplete({
     values: value,
     data: sortedData,
     selectFirstOptionOnChange,
+    allowEditValues,
     parseValue,
     onChange,
     onSearchChange,
@@ -194,10 +197,18 @@ export function MultiAutocomplete({
                 value !== null ? (
                   <Pill
                     key={valueIndex}
-                    className={cx(S.pill, classNames?.pill)}
+                    className={cx(
+                      S.pill,
+                      allowEditValues && S.editablePill,
+                      classNames?.pill,
+                    )}
                     removeButtonProps={{ "aria-label": t`Remove` }}
                     withRemoveButton
-                    onClick={(event) => handlePillClick(event, valueIndex)}
+                    onClick={
+                      allowEditValues
+                        ? (event) => handlePillClick(event, valueIndex)
+                        : undefined
+                    }
                     onRemove={() => handlePillRemoveClick(valueIndex)}
                   >
                     {renderValue({ value })}
