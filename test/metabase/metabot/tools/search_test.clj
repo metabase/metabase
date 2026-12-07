@@ -225,6 +225,20 @@
              (is (= ["Total results: 1" "<no-close-matches>"] (take 2 notes)))
              (is (= "</no-close-matches>" (last notes))))))))))
 
+(deftest stale-document-page-count-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-test-user :rasta
+      (let [deleted {:id Integer/MAX_VALUE, :model "document", :name "Deleted"}
+            weak    {:id 1, :model "card", :name "Forecast", :weak_match true}]
+        (do-with-search-stub!
+         [:search.engine/semantic]
+         {"mixed" [deleted weak], "stale" [deleted]}
+         (fn []
+           (doseq [[query summary note] [["mixed" "Results on this page: 1" "<no-close-matches>"]
+                                         ["stale" "Results on this page: 0" "<no-results>"]]]
+             (let [notes (result-notes (:output (invoke-search [#'search/search-tool] {:semantic_queries [query]})))]
+               (is (= [summary note] (take 2 notes)))))))))))
+
 (deftest weak-hits-do-not-reorder-strong-ones-test
   (testing "a weak hit ranked above strong ones in a query's list leaves their fused order as it is without it"
     (mt/with-premium-features #{:semantic-search}
