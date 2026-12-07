@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 
 import {
+  countRequests,
   findRequests,
   setupPropertiesEndpoints,
   setupSettingsEndpoints,
@@ -72,9 +73,6 @@ const findEnabledInput = (value: string) =>
     return input;
   });
 
-const findSettingsRequests = async () =>
-  (await findRequests("GET")).filter(({ url }) => url.endsWith("/api/setting"));
-
 describe("EmailSettingsPage", () => {
   it("should render an EmailSettingsPage", async () => {
     await setup({});
@@ -111,18 +109,16 @@ describe("EmailSettingsPage", () => {
     const nameInput = await findEnabledInput("Metatest");
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "Meta Best");
-    const settingsRequestCountBeforeSave = (await findSettingsRequests())
-      .length;
+    const settingsRequestCountBeforeSave = countRequests("GET", "/api/setting");
     await blur();
     await screen.findByDisplayValue("Meta Best");
     // The save disables every input only once its refetch starts, so an input
     // that is enabled before then can still be disabled while the test types.
-    await waitFor(async () => {
-      const settingsRequests = await findSettingsRequests();
-      expect(settingsRequests.length).toBeGreaterThan(
+    await waitFor(() =>
+      expect(countRequests("GET", "/api/setting")).toBeGreaterThan(
         settingsRequestCountBeforeSave,
-      );
-    });
+      ),
+    );
 
     const emailInput = await findEnabledInput("replies@metatest.com");
     await userEvent.clear(emailInput);
