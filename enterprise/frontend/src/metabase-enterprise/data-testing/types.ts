@@ -28,6 +28,8 @@ export type DataTestByType = {
   card: CardTest;
 };
 
+export type DataTestTab = "overview" | "runs";
+
 export type DataTestQueryResult<T> = {
   data?: T;
   isLoading: boolean;

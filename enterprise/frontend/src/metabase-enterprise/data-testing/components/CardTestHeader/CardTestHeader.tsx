@@ -13,28 +13,29 @@ import * as Urls from "metabase/urls";
 import { DataStudioMetricBreadcrumbs } from "metabase-enterprise/data-studio/library/metrics/components/DataStudioMetricBreadcrumbs";
 import type { Card, CardTest } from "metabase-types/api";
 
+import type { DataTestTab } from "../../types";
+
 type CardTestHeaderProps = {
   card: Card;
   test: CardTest;
+  selectedTab: DataTestTab;
 };
 
-function isRunsPathname(pathname: string) {
-  return pathname.endsWith("/runs");
-}
-
-export function CardTestHeader({ card, test }: CardTestHeaderProps) {
-  const overviewUrl = Urls.dataStudioMetricTest(card.id, test.id);
-  const runsUrl = Urls.dataStudioMetricTestRuns(card.id, test.id);
+export function CardTestHeader({
+  card,
+  test,
+  selectedTab,
+}: CardTestHeaderProps) {
   const tabs: PillTab[] = [
     {
       label: t`Overview`,
-      to: overviewUrl,
-      isSelected: (pathname: string) => !isRunsPathname(pathname),
+      to: Urls.dataStudioMetricTest(card.id, test.id),
+      isSelected: selectedTab === "overview",
     },
     {
       label: t`Runs`,
-      to: runsUrl,
-      isSelected: isRunsPathname,
+      to: Urls.dataStudioMetricTestRuns(card.id, test.id),
+      isSelected: selectedTab === "runs",
     },
   ];
 
