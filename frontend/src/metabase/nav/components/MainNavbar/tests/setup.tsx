@@ -4,6 +4,7 @@ import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCardsEndpoints,
   setupCollectionByIdEndpoint,
+  setupCollectionItemsEndpointWithError,
   setupCollectionTreeItemsEndpoints,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
@@ -32,6 +33,7 @@ import type {
   Bookmark,
   Card,
   Collection,
+  CollectionId,
   Dashboard,
   DashboardId,
   ModelResult,
@@ -70,6 +72,7 @@ export type SetupOpts = {
   extraCollections?: Collection[];
   /** Top-level collections of the tree, with their descendants in `children` */
   collections?: Collection[];
+  failingCollectionIds?: CollectionId[];
 };
 
 export const PERSONAL_COLLECTION_BASE = createMockCollection({
@@ -137,6 +140,7 @@ export async function setup({
   trashCollection,
   extraCollections = [],
   collections: topLevelCollections = [TEST_COLLECTION],
+  failingCollectionIds = [],
 }: SetupOpts = {}) {
   if (isEmbeddingIframe) {
     jest.spyOn(iframeUtils, "isWithinIframe").mockReturnValue(true);
@@ -196,6 +200,9 @@ export async function setup({
       ...extraCollections,
     ].map(withEffectiveLocation),
   });
+  failingCollectionIds.forEach((collectionId) =>
+    setupCollectionItemsEndpointWithError({ collectionId }),
+  );
   setupCollectionTreeItemsEndpoints(collections);
   setupDatabasesEndpoints(databases);
   setupSearchEndpoints(models);
