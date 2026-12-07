@@ -1070,7 +1070,7 @@
                  (or (= doc-collection-id collection-id)
                      (when doc-collection-id
                        (when-let [collection (get collections-map doc-collection-id)]
-                         (str/starts-with? (:location collection) (str "/" collection-id "/")))))))
+                         (str/includes? (:location collection) (str "/" collection-id "/")))))))
              docs)))
 
 (defn- apply-collection-id-filter

@@ -9,6 +9,8 @@
    [metabase-enterprise.search.semantic.settings :as semantic.settings]
    [metabase-enterprise.search.semantic.test-util :as semantic.tu]
    [metabase.permissions.core :as perms]
+   [metabase.search.core :as search]
+   [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
 
@@ -84,6 +86,22 @@
           (testing "the collection filter excludes an otherwise matching hit"
             (is (=? {:type "filtered", :details {:excluded-by "collection"}}
                     (debug-card id "puppy" :collection other)))))))))
+
+(deftest ^:synchronized nested-collection-debug-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-temporary-setting-values [additional-search-engines ["semantic"]]
+      (search.tu/with-temp-index-table
+        (semantic.tu/with-test-db! {:mode :mock-indexed}
+          (mt/with-temp [:model/Collection {root :id} {}
+                         :model/Collection {parent :id} {:location (str "/" root "/")}]
+            (let [{id :id, child :collection_id} (t2/select-one :model/Card :name "Dog Training Guide")
+                  params [:collection parent :search_engine "semantic" :models ["card"]]]
+              (t2/update! :model/Collection :id child {:location (str "/" root "/" parent "/")})
+              (search/reindex! {:async? false, :in-place? true})
+              (is (some #(= id (:id %)) (:data (apply mt/user-http-request :crowberto :get 200 "search" params))))
+              (is (=? {:type "matched"}
+                      (apply mt/user-http-request :crowberto :get 200 "search/debug"
+                             :expected_result_id id :expected_result_type "card" params))))))))))
 
 (deftest ^:synchronized semantic-debug-archived-read-only-test
   (mt/with-premium-features #{:semantic-search}
