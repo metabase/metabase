@@ -106,11 +106,13 @@ describe("EmailSettingsPage", () => {
     const nameInput = await findEnabledInput("Metatest");
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "Meta Best");
+    const getCountBeforeSave = (await findRequests("GET")).length;
     await blur();
     await screen.findByDisplayValue("Meta Best");
     await waitFor(async () => {
       const gets = await findRequests("GET");
-      expect(gets).toHaveLength(4); // the settings refetch after the save
+      // the settings refetch after the save
+      expect(gets.length).toBeGreaterThan(getCountBeforeSave);
     });
 
     const emailInput = await findEnabledInput("replies@metatest.com");
