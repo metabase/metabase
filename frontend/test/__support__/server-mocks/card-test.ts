@@ -6,12 +6,33 @@ import type {
   RunCardTestResponse,
 } from "metabase-types/api";
 
-export function setupListCardTestsEndpoint(tests: CardTest[]) {
-  fetchMock.get("path:/api/ee/card-test", tests);
+type ResponseOpts = {
+  delay?: number;
+};
+
+export function setupListCardTestsEndpoint(
+  tests: CardTest[],
+  { delay }: ResponseOpts = {},
+) {
+  fetchMock.get("path:/api/ee/card-test", tests, { delay });
 }
 
-export function setupGetCardTestEndpoint(test: CardTest) {
-  fetchMock.get(`path:/api/ee/card-test/${test.id}`, test);
+export function setupListCardTestsEndpointError(message: string) {
+  fetchMock.get("path:/api/ee/card-test", { status: 500, body: message });
+}
+
+export function setupGetCardTestEndpoint(
+  test: CardTest,
+  { delay }: ResponseOpts = {},
+) {
+  fetchMock.get(`path:/api/ee/card-test/${test.id}`, test, { delay });
+}
+
+export function setupGetCardTestEndpointError(
+  testId: CardTestId,
+  { status, message }: { status: number; message: string },
+) {
+  fetchMock.get(`path:/api/ee/card-test/${testId}`, { status, body: message });
 }
 
 export function setupRunCardTestEndpoint(

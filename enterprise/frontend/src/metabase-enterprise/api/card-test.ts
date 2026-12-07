@@ -35,7 +35,6 @@ export const cardTestApi = EnterpriseApi.injectEndpoints({
         method: "POST",
         url: `/api/ee/card-test/${id}/run`,
       }),
-      // a run that ends in an error is recorded too
       invalidatesTags: (_, _error, id) => [
         listTag("card-test"),
         idTag("card-test", id),

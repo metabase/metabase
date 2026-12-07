@@ -5,6 +5,8 @@ import {
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
+  setupGetCardTestEndpoint,
+  setupGetCardTestEndpointError,
   setupRunCardTestEndpoint,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -34,6 +36,10 @@ import {
 } from "metabase-types/api/mocks";
 
 import { CardTestOverviewPage } from "./CardTestOverviewPage";
+
+const MISSING_TEST_ID = 99;
+const SLOW_TEST_ID = 98;
+const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   test?: CardTest;
@@ -72,10 +78,14 @@ function setup({
     createMockCard({ id: 1, type: "metric", name: "Revenue", database_id: 1 }),
   );
   fetchMock.get(`path:/api/ee/card-test/${test.id}`, () => currentTest);
-  fetchMock.get("path:/api/ee/card-test/99", {
+  setupGetCardTestEndpointError(MISSING_TEST_ID, {
     status: 404,
-    body: "No such test",
+    message: "No such test",
   });
+  setupGetCardTestEndpoint(
+    createMockCardTest({ id: SLOW_TEST_ID, card_id: 1 }),
+    { delay: SLOW_RESPONSE_DELAY },
+  );
   if (runError != null) {
     fetchMock.post(`path:/api/ee/card-test/${test.id}/run`, runError);
   } else {
@@ -149,9 +159,16 @@ describe("CardTestOverviewPage", () => {
   });
 
   it("shows the error when the test can't be loaded", async () => {
-    setup({ initialRoute: Urls.dataStudioMetricTest(1, 99) });
+    setup({ initialRoute: Urls.dataStudioMetricTest(1, MISSING_TEST_ID) });
 
     expect(await screen.findByText("No such test")).toBeInTheDocument();
+  });
+
+  it("shows a loading indicator while the test loads", async () => {
+    setup({ initialRoute: Urls.dataStudioMetricTest(1, SLOW_TEST_ID) });
+
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(screen.queryByTestId("card-test-overview")).not.toBeInTheDocument();
   });
 
   it("says when the test has never run", async () => {

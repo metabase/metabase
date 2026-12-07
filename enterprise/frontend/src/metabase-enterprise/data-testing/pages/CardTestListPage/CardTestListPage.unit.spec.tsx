@@ -11,6 +11,7 @@ import {
   setupDatabasesEndpoints,
   setupGetCardTestEndpoint,
   setupListCardTestsEndpoint,
+  setupListCardTestsEndpointError,
   setupMetricEndpoint,
   setupRunCardTestEndpoint,
 } from "__support__/server-mocks";
@@ -53,13 +54,19 @@ import { CardTestOverviewPage } from "../CardTestOverviewPage";
 import { CardTestListPage } from "./CardTestListPage";
 
 const CARD_ID = 42;
+const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   tests?: CardTest[];
   canRunNativeQueries?: boolean;
+  listRequest?: "succeeds" | "fails" | "slow";
 };
 
-function setup({ tests = [], canRunNativeQueries = true }: SetupOpts = {}) {
+function setup({
+  tests = [],
+  canRunNativeQueries = true,
+  listRequest = "succeeds",
+}: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   const database = createSampleDatabase({
     native_permissions: canRunNativeQueries ? "write" : "none",
@@ -93,8 +100,14 @@ function setup({ tests = [], canRunNativeQueries = true }: SetupOpts = {}) {
   });
   setupBookmarksEndpoints([]);
   setupListNotificationEndpoints({ card_id: card.id }, []);
-  setupListCardTestsEndpoint(tests);
-  tests.forEach(setupGetCardTestEndpoint);
+  if (listRequest === "fails") {
+    setupListCardTestsEndpointError("The tests could not be loaded");
+  } else if (listRequest === "slow") {
+    setupListCardTestsEndpoint(tests, { delay: SLOW_RESPONSE_DELAY });
+  } else {
+    setupListCardTestsEndpoint(tests);
+  }
+  tests.forEach((test) => setupGetCardTestEndpoint(test));
 
   const storeInitialState = createMockState({
     settings: mockSettings({
@@ -184,6 +197,24 @@ describe("CardTestListPage", () => {
         query: { "card-id": String(CARD_ID) },
       }),
     ).toBe(true);
+  });
+
+  it("shows a loading indicator while the tests load", async () => {
+    setup({ listRequest: "slow" });
+
+    expect(
+      await screen.findByRole("tab", { name: "Tests" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(screen.queryByText("No tests yet")).not.toBeInTheDocument();
+  });
+
+  it("shows the error when the tests can't be loaded", async () => {
+    setup({ listRequest: "fails" });
+
+    expect(
+      await screen.findByText("The tests could not be loaded"),
+    ).toBeInTheDocument();
   });
 
   it("shows the Tests tab of the metric as selected", async () => {

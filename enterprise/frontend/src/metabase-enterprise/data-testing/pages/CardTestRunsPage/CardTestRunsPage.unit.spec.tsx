@@ -6,12 +6,15 @@ import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
   setupGetCardTestEndpoint,
+  setupGetCardTestEndpointError,
   setupListDataTestRunsEndpoint,
+  setupRunCardTestEndpoint,
 } from "__support__/server-mocks";
 import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  waitFor,
   within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
@@ -27,6 +30,10 @@ import {
 } from "metabase-types/api/mocks";
 
 import { CardTestRunsPage } from "./CardTestRunsPage";
+
+const MISSING_TEST_ID = 99;
+const SLOW_TEST_ID = 98;
+const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   initialRoute?: string;
@@ -48,6 +55,19 @@ function setup({
   setupGetCardTestEndpoint(
     createMockCardTest({ id: 2, card_id: 1, name: "Refunds" }),
   );
+  setupGetCardTestEndpointError(MISSING_TEST_ID, {
+    status: 404,
+    message: "No such test",
+  });
+  setupGetCardTestEndpoint(
+    createMockCardTest({ id: SLOW_TEST_ID, card_id: 1 }),
+    { delay: SLOW_RESPONSE_DELAY },
+  );
+  setupRunCardTestEndpoint(2, {
+    status: "passed",
+    expectations: [],
+    tables: {},
+  });
   setupListDataTestRunsEndpoint(
     createMockListDataTestRunsResponse({
       data: [
@@ -84,12 +104,40 @@ describe("CardTestRunsPage", () => {
     const row = await screen.findByRole("row", { name: /Ada Admin/ });
     expect(within(row).getByText("Failed")).toBeInTheDocument();
 
-    const call = fetchMock.callHistory.lastCall("path:/api/ee/data-test-run", {
-      method: "GET",
+    expect(
+      fetchMock.callHistory.called("path:/api/ee/data-test-run", {
+        method: "GET",
+        query: { "test-type": "card", "test-id": "2" },
+      }),
+    ).toBe(true);
+  });
+
+  it("shows a loading indicator while the test loads", async () => {
+    setup({ initialRoute: Urls.dataStudioMetricTestRuns(1, SLOW_TEST_ID) });
+
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(screen.queryByTestId("card-test-runs")).not.toBeInTheDocument();
+  });
+
+  it("shows the error when the test can't be loaded", async () => {
+    setup({ initialRoute: Urls.dataStudioMetricTestRuns(1, MISSING_TEST_ID) });
+
+    expect(await screen.findByText("No such test")).toBeInTheDocument();
+  });
+
+  it("loads the runs again after a run", async () => {
+    setup();
+    await screen.findByRole("row", { name: /Ada Admin/ });
+
+    await userEvent.click(screen.getByRole("button", { name: /Run now/ }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls("path:/api/ee/data-test-run", {
+          method: "GET",
+        }),
+      ).toHaveLength(2);
     });
-    const { searchParams } = new URL(call?.url ?? "", "http://localhost");
-    expect(searchParams.get("test-type")).toBe("card");
-    expect(searchParams.get("test-id")).toBe("2");
   });
 
   it("links the selected run back to the metric", async () => {

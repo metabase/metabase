@@ -41,7 +41,6 @@ export const transformTestApi = EnterpriseApi.injectEndpoints({
         method: "POST",
         url: `/api/ee/transform-test/${id}/run`,
       }),
-      // a run that ends in an error is recorded too
       invalidatesTags: (_, _error, id) => [
         listTag("transform-test"),
         idTag("transform-test", id),
