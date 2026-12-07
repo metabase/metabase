@@ -26,21 +26,28 @@
 
 (mu/defn- legacy-result-metadata-future :- ::future
   [query :- ::lib-be.schema/maybe-legacy-or-empty-query]
-  (future
-    ;; The caller may be inside a transaction that commits before this finishes, closing its connection.
-    (mdb/call-outside-transaction
-     (fn []
-       (try
-         ;; card result_metadata is persisted in legacy shape; Lib-shape migration pending
-         #_{:clj-kondo/ignore [:deprecated-var]}
-         (qp.metadata/legacy-result-metadata query api/*current-user-id*)
-         (catch Throwable e
-           ;; a native query with a required parameter and no default can't run without a value; that's expected here
-           (if (qp.error-type/missing-required-parameter? e)
-             (log/debugf "Not calculating result metadata for Card: %s" (ex-message e))
-             (log/errorf "Error calculating result metadata for Card: %s" (ex-message e)))
-           ;; sentinel: callers distinguish this from "the query produced no columns"
-           ::recompute-failed))))))
+  (let [started-in-transaction? (mdb/in-transaction?)
+        compute                 (fn []
+                                  ;; card result_metadata is persisted in legacy shape; Lib-shape migration pending
+                                  #_{:clj-kondo/ignore [:deprecated-var]}
+                                  (qp.metadata/legacy-result-metadata query api/*current-user-id*))]
+    (future
+      (try
+        (try
+          (compute)
+          (catch Throwable e
+            ;; This runs on the caller's transaction, so it sees the rows the transaction has not committed yet. When
+            ;; the transaction ends first, its connection is closed: compute again on a connection of our own.
+            (if (and started-in-transaction? (not (mdb/in-transaction?)))
+              (mdb/call-outside-transaction compute)
+              (throw e))))
+        (catch Throwable e
+          ;; a native query with a required parameter and no default can't run without a value; that's expected here
+          (if (qp.error-type/missing-required-parameter? e)
+            (log/debugf "Not calculating result metadata for Card: %s" (ex-message e))
+            (log/errorf "Error calculating result metadata for Card: %s" (ex-message e)))
+          ;; sentinel: callers distinguish this from "the query produced no columns"
+          ::recompute-failed)))))
 
 (def ^:private metadata-sync-wait-ms
   "Duration in milliseconds to wait for the metadata before saving the card without the metadata. That metadata will be

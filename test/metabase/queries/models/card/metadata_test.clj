@@ -1,6 +1,7 @@
 (ns metabase.queries.models.card.metadata-test
   (:require
    [clojure.test :refer :all]
+   [metabase.api.common :as api]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.queries.models.card :as card]
@@ -210,18 +211,23 @@
                                                                  (orig query user-id))]
         (mt/with-current-user (mt/user->id :crowberto)
           (mt/with-model-cleanup [:model/Card]
-            (let [row  (card/new-card-row {:name                   (mt/random-name)
-                                           :display                :table
-                                           :dataset_query          (lib/native-query (mt/metadata-provider)
-                                                                                     "SELECT 1 AS x, 2 AS y")
-                                           :visualization_settings {}}
-                                          (mt/user->id :crowberto))
-                  card (t2/with-transaction [_conn]
-                         (first (card/create-cards! [row])))]
-              (is (empty? (:result_metadata card)))
-              (deliver gate true)
-              (is (= ["X" "Y"]
-                     (map :name (u/poll {:thunk       #(t2/select-one-fn :result_metadata :model/Card :id (:id card))
-                                         :done?       seq
-                                         :timeout-ms  10000
-                                         :interval-ms 50})))))))))))
+            (try
+              (let [row  (card/new-card-row {:name                   (mt/random-name)
+                                             :display                :table
+                                             :dataset_query          (lib/native-query (mt/metadata-provider)
+                                                                                       "SELECT 1 AS x, 2 AS y")
+                                             :visualization_settings {}}
+                                            (mt/user->id :crowberto))
+                    ;; an endpoint has loaded the user for its permission checks before it opens the transaction
+                    _    @api/*current-user*
+                    card (t2/with-transaction [_conn]
+                           (first (card/create-cards! [row])))]
+                (is (empty? (:result_metadata card)))
+                (deliver gate true)
+                (is (= ["X" "Y"]
+                       (map :name (u/poll {:thunk       #(t2/select-one-fn :result_metadata :model/Card :id (:id card))
+                                           :done?       seq
+                                           :timeout-ms  10000
+                                           :interval-ms 50})))))
+              (finally
+                (deliver gate true)))))))))
