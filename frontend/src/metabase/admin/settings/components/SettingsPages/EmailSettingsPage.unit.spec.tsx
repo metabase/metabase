@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import fetchMock from "fetch-mock";
 
 import {
   countRequests,
@@ -112,13 +113,15 @@ describe("EmailSettingsPage", () => {
     const settingsRequestCountBeforeSave = countRequests("GET", "/api/setting");
     await blur();
     await screen.findByDisplayValue("Meta Best");
-    // The save disables every input only once its refetch starts, so an input
-    // that is enabled before then can still be disabled while the test types.
+    // The save disables every input while its refetch runs, so an input that
+    // is enabled before the refetch ends can still be disabled while the test
+    // types. Once the refetch has its response, an input only becomes enabled.
     await waitFor(() =>
       expect(countRequests("GET", "/api/setting")).toBeGreaterThan(
         settingsRequestCountBeforeSave,
       ),
     );
+    await fetchMock.callHistory.flush(true);
 
     const emailInput = await findEnabledInput("replies@metatest.com");
     await userEvent.clear(emailInput);
