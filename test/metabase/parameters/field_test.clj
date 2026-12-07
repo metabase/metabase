@@ -1,73 +1,10 @@
-(ns ^:mb/driver-tests metabase.parameters.field-test
+(ns metabase.parameters.field-test
   (:require
    [clojure.test :refer :all]
    [metabase.parameters.field :as parameters.field]
    [metabase.parameters.field.search-values-query :as search-values-query]
-   [metabase.query-processor.timeseries-test.util :as tqpt]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
-
-(deftest ^:parallel search-values-test
-  (testing "make sure `search-values` works on with our various drivers"
-    (mt/test-drivers (mt/normal-drivers)
-      (is (= [[1 "Red Medicine"]
-              [10 "Fred 62"]]
-             (mt/format-rows-by
-              [int str]
-              (parameters.field/search-values (t2/select-one :model/Field :id (mt/id :venues :id))
-                                              (t2/select-one :model/Field :id (mt/id :venues :name))
-                                              "Red"
-                                              nil)))))))
-
-(deftest ^:parallel search-values-test-2
-  (testing "make sure `search-values` works on with our various drivers"
-    (tqpt/test-timeseries-drivers
-      (is (= (sort-by first [["139" "Red Medicine"]
-                             ["148" "Fred 62"]
-                             ["308" "Fred 62"]
-                             ["375" "Red Medicine"]
-                             ["396" "Fred 62"]
-                             ["589" "Fred 62"]
-                             ["648" "Fred 62"]
-                             ["72" "Red Medicine"]
-                             ["977" "Fred 62"]])
-             (->> (parameters.field/search-values (t2/select-one :model/Field :id (mt/id :checkins :id))
-                                                  (t2/select-one :model/Field :id (mt/id :checkins :venue_name))
-                                                  "Red"
-                                                  nil)
-                  ;; Druid JDBC returns id as int and non-JDBC as str. Also ordering is different. Following lines
-                  ;; mitigate that.
-                  (mapv #(update % 0 str))
-                  (sort-by first)))))))
-
-(deftest ^:parallel search-values-test-3
-  (testing "make sure limit works"
-    (mt/test-drivers (mt/normal-drivers)
-      (is (= [[1 "Red Medicine"]]
-             (mt/format-rows-by
-              [int str]
-              (parameters.field/search-values (t2/select-one :model/Field :id (mt/id :venues :id))
-                                              (t2/select-one :model/Field :id (mt/id :venues :name))
-                                              "Red"
-                                              1)))))))
-
-(deftest ^:parallel search-values-with-field-same-as-search-field-test
-  (testing "make sure it also works if you use the same Field twice"
-    (mt/test-drivers (mt/normal-drivers)
-      (is (= [["Fred 62"] ["Red Medicine"]]
-             (parameters.field/search-values (t2/select-one :model/Field :id (mt/id :venues :name))
-                                             (t2/select-one :model/Field :id (mt/id :venues :name))
-                                             "Red"
-                                             nil))))))
-
-(deftest ^:parallel search-values-with-field-same-as-search-field-test-2
-  (testing "make sure it also works if you use the same Field twice"
-    (tqpt/test-timeseries-drivers
-      (is (= [["Fred 62"] ["Red Medicine"]]
-             (parameters.field/search-values (t2/select-one :model/Field :id (mt/id :checkins :venue_name))
-                                             (t2/select-one :model/Field :id (mt/id :checkins :venue_name))
-                                             "Red"
-                                             nil))))))
 
 (deftest search-values-with-field-and-search-field-is-fk-test
   (testing "searching on a PK field should work (#32985)"
@@ -106,16 +43,3 @@
                                        {:query/query-canceled? true})))))
       (is (= [:error]
              (search (ex-info "Error executing query: Code: 47. DB::Exception: Identifier cannot be resolved" {})))))))
-
-(deftest search-values-from-field-id-reports-more-values-at-cap-test
-  (mt/test-driver :h2
-    (testing "fetch without query that fills field-search cap reports more values (#76143)"
-      (mt/with-test-user :rasta
-        (let [{:keys [values has_more_values]} (parameters.field/search-values-from-field-id (mt/id :people :name) nil)]
-          (is (= 1000 (count values)))
-          (is (true? has_more_values)))))
-    (testing "fetch without query below field-search cap reports no more values"
-      (mt/with-test-user :rasta
-        (let [{:keys [values has_more_values]} (parameters.field/search-values-from-field-id (mt/id :categories :name) nil)]
-          (is (< (count values) 1000))
-          (is (false? has_more_values)))))))

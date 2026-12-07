@@ -973,6 +973,7 @@ jobs:
             "enterprise/backend/test/metabase_enterprise/data_testing"
             "enterprise/backend/test/metabase_enterprise/transforms_inspector"
             metabase.driver.postgres-test
+            metabase.driver.postgres-drivers-test
             metabase.driver.sql.normalize-test
             metabase.metabot.tools.sql.validation-test]'
             :exclude-tags '[:mb/old-migrations-test :mb/transforms-python-test]'

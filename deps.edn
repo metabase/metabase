@@ -979,9 +979,11 @@
   :test/qp
   {:exec-args {:only ["test/metabase/query_processor"
                       metabase.driver.sql.query-processor-test
+                      metabase.driver.sql.query-processor-drivers-test
                       metabase-enterprise.advanced-permissions.models.permissions.block-permissions-test
                       metabase-enterprise.advanced-permissions.query-processor.middleware.permissions-test
-                      metabase-enterprise.sandbox.query-processor.middleware.sandboxing-test]}}
+                      metabase-enterprise.sandbox.query-processor.middleware.sandboxing-test
+                      metabase-enterprise.sandbox.query-processor.middleware.sandboxing-drivers-test]}}
 
   ;; test the notification system
   ;;    clj -X:dev:ee:ee-dev:test:test/notification
@@ -1004,9 +1006,11 @@
                       "test/metabase/legacy_mbql"
                       "test/metabase/query_processor"
                       metabase.driver.sql.query-processor-test
+                      metabase.driver.sql.query-processor-drivers-test
                       metabase-enterprise.advanced-permissions.models.permissions.block-permissions-test
                       metabase-enterprise.advanced-permissions.query-processor.middleware.permissions-test
-                      metabase-enterprise.sandbox.query-processor.middleware.sandboxing-test]}}
+                      metabase-enterprise.sandbox.query-processor.middleware.sandboxing-test
+                      metabase-enterprise.sandbox.query-processor.middleware.sandboxing-drivers-test]}}
 
   ;; test search-related stuff.
   ;;

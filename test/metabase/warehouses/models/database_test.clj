@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.warehouses.models.database-test
+(ns metabase.warehouses.models.database-test
   (:require
    [clojure.string :as str]
    [clojure.test :refer :all]
@@ -7,7 +7,6 @@
    [metabase.api.common :as api]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
-   [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
    [metabase.events.test-util :as events.tu]
    [metabase.lib-be.core :as lib-be]
@@ -27,13 +26,11 @@
    [metabase.sync.task.sync-databases :as task.sync-databases]
    [metabase.task.core :as task]
    [metabase.test :as mt]
-   [metabase.test.data.interface :as tx]
    [metabase.test.fixtures :as fixtures]
    [metabase.transforms.models.transform :as transform]
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
-   [metabase.util.quick-task :as quick-task]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.serialization :as warehouses.serialization]
    [toucan2.core :as t2]))
@@ -192,106 +189,6 @@
         (testing "stub databases can't claim an engine's slot"
           (is (not (contains? candidate-ids stub))))))))
 
-(deftest check-health!-test
-  (mt/test-drivers (mt/normal-drivers)
-    (let [original-select (mt/original-fn #'t2/select)]
-      (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))
-                                  ;; make the startup candidate fetch return only the test DB
-                                  t2/select (fn [model & args]
-                                              (if (= model :model/Database)
-                                                [(mt/db)]
-                                                (apply original-select model args)))]
-        (binding [driver.settings/*allow-testing-h2-connections* true]
-          (testing "status gauge resets"
-            (mt/with-prometheus-system! [_ system]
-              (mt/with-temporary-setting-values [db-connection-timeout-ms 30000]
-                (database/check-health!)
-                (is (== 1.0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "default"})))
-                (database/check-health!)
-                (is (== 1.0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "default"})))))))))))
-
-(deftest health-check-database-test
-  (mt/test-drivers (mt/normal-drivers)
-    (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
-      (binding [driver.settings/*allow-testing-h2-connections* true]
-        (testing "successes"
-          (mt/with-prometheus-system! [_ system]
-            (mt/with-temporary-setting-values [db-connection-timeout-ms 30000]
-              (database/health-check-database! (mt/db))
-              (is (== 1 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "default"})) "healthy")
-              (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "user-input" :connection-type "default"})) "unhealthy user-input")
-              (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "exception" :connection-type "default"})) "unhealthy exception"))))
-        (testing "skip audit"
-          (mt/with-prometheus-system! [_ system]
-            (database/health-check-database! (assoc (mt/db) :is_audit true))
-            (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "default"})) "healthy")
-            (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "user-input" :connection-type "default"})) "unhealthy user-input")
-            (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "exception" :connection-type "default"})) "unhealthy exception")))
-        (testing "skip sample"
-          (mt/with-prometheus-system! [_ system]
-            (database/health-check-database! (assoc (mt/db) :is_sample true))
-            (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "default"})) "healthy")
-            (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "user-input" :connection-type "default"})) "unhealthy user-input")
-            (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "exception" :connection-type "default"})) "unhealthy exception")))
-        (testing "failures for timeout"
-          (mt/with-prometheus-system! [_ system]
-            (mt/with-temporary-setting-values [db-connection-timeout-ms 1]
-              (with-redefs [driver/can-connect? (fn [& _args] (Thread/sleep 500) true)]
-                (database/health-check-database! (mt/db)))
-              (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "default"})) "healthy")
-              (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "user-input" :connection-type "default"})) "unhealthy user-input")
-              (is (== 1 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "exception" :connection-type "default"})) "unhealthy exception"))))
-        (testing "failures for bad connections"
-          (when-let [bad-conn (tx/bad-connection-details driver/*driver*)]
-            (mt/with-prometheus-system! [_ system]
-              (database/health-check-database! (update (mt/db) :details merge bad-conn))
-              (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "default"})) "healthy")
-              (is (or (== 1 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "user-input" :connection-type "default"}))
-                      (== 1 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "exception" :connection-type "default"}))) "unhealthy user-input or exception"))))
-        (testing "failures for exception"
-          (with-redefs [driver/can-connect? (fn [& _args] (throw (Exception. "boom")))]
-            (mt/with-prometheus-system! [_ system]
-              (database/health-check-database! (mt/db))
-              (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "default"})) "healthy")
-              (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "user-input" :connection-type "default"})) "unhealthy user-input")
-              (is (== 1 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "exception" :connection-type "default"})) "unhealthy exception"))))))))
-
-(deftest health-check-write-connection-test
-  (mt/test-drivers (mt/normal-drivers)
-    (when config/ee-available?
-      (mt/with-premium-features #{:writable-connection}
-        (mt/with-dynamic-fn-redefs [quick-task/submit-task! (fn [task] (task))]
-          (binding [driver.settings/*allow-testing-h2-connections* true]
-            (testing "database with write_data_details checks both connections"
-              (mt/with-prometheus-system! [_ system]
-                (mt/with-temporary-setting-values [db-connection-timeout-ms 30000]
-                  (database/health-check-database! (assoc (mt/db) :write_data_details (:details (mt/db))))
-                  (is (== 1 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "default"}))
-                      "default connection healthy")
-                  (is (== 1 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "write-data"}))
-                      "write-data connection healthy"))))
-            (testing "database without write_data_details only checks default connection"
-              (mt/with-prometheus-system! [_ system]
-                (mt/with-temporary-setting-values [db-connection-timeout-ms 30000]
-                  (database/health-check-database! (mt/db))
-                  (is (== 1 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "default"}))
-                      "default connection healthy")
-                  (is (== 0 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "write-data"}))
-                      "no write-data connection checked"))))
-            (testing "write connection failure does not prevent default check"
-              (let [call-count (atom 0)]
-                (with-redefs [driver/can-connect? (fn [& _args]
-                                                    (if (< (swap! call-count inc) 2)
-                                                      true
-                                                      (throw (Exception. "write connection failed"))))]
-                  (mt/with-prometheus-system! [_ system]
-                    (mt/with-temporary-setting-values [db-connection-timeout-ms 30000]
-                      (database/health-check-database! (assoc (mt/db) :write_data_details (:details (mt/db))))
-                      (is (== 1 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy true :connection-type "default"}))
-                          "default connection healthy")
-                      (is (== 1 (mt/metric-value system :metabase-database/status {:driver driver/*driver* :healthy false :reason "exception" :connection-type "write-data"}))
-                          "write-data connection failed"))))))))))))
-
 (deftest can-read-database-setting-test
   (let [encode-decode (comp json/decode json/encode)
         pg-db         (mi/instance
@@ -330,30 +227,6 @@
                  (get (json/decode (json/encode db)) "settings")))
           (is (=? [{:level :debug, :message #"Hiding unknown setting :removed-setting.*"}]
                   (filter #(re-find #"removed-setting" (:message %)) (messages)))))))))
-
-(deftest driver-supports-actions-and-database-enable-actions-test
-  (mt/test-drivers #{:sqlite}
-    (testing "Updating database-enable-actions to true should fail if the engine doesn't support actions"
-      (mt/with-temp [:model/Database database {:engine :sqlite}]
-        (is (= false (driver.u/supports? :sqlite :actions database)))
-        (is (thrown-with-msg?
-             clojure.lang.ExceptionInfo
-             #"Setting database-enable-actions requires driver feature :actions"
-             (t2/update! :model/Database :id (:id database) {:settings {:database-enable-actions true}})))))
-    (testing "Updating the engine when database-enable-actions is true should fail if the engine doesn't support actions"
-      (mt/with-temp [:model/Database database {:engine :h2 :settings {:database-enable-actions true}}]
-        (is (thrown-with-msg?
-             clojure.lang.ExceptionInfo
-             #"Setting database-enable-actions requires driver feature :actions"
-             (t2/update! :model/Database :id (:id database) {:engine :sqlite})))))
-    (testing "Inserting a database with database-enable-actions should fail if the engine doesn't support actions"
-      (is (thrown-with-msg?
-           clojure.lang.ExceptionInfo
-           #"Setting database-enable-actions requires driver feature :actions"
-           (t2/insert! :model/Database {:name     "Test Database"
-                                        :engine   :sqlite
-                                        :details  {}
-                                        :settings {:database-enable-actions true}}))))))
 
 (deftest ^:parallel sensitive-data-redacted-test
   (let [encode-decode (comp json/decode json/encode)

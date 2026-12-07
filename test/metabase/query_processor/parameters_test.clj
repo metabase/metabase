@@ -458,35 +458,23 @@
                              :value  [1 2]}]}))))))
 
 (deftest ^:parallel native-with-boolean-params-test
-  (testing "Make sure we can convert a parameterized query with boolean params to a native query"
-    (doseq [value [false true]]
-      (let [query {:type       :native
-                   :native     {:query         "SELECT CASE WHEN {{x}} = {{x}} THEN 1 ELSE 0 END"
-                                :template-tags {"x"
-                                                {:name         "x"
-                                                 :display-name "X"
-                                                 :type         :boolean}}}
-                   :database   (mt/id)
-                   :parameters [{:type   :boolean/=
-                                 :target [:variable [:template-tag "x"]]
-                                 :value  [value]}]}]
-        (is (= [[1]] (mt/rows (qp/process-query query))))))))
-
-(defmethod driver/database-supports? [::driver/driver ::get-parameter-count]
-  [_driver _feature _database]
-  true)
-
-;;; These do not support ParameterMetadata.getParameterCount
-(doseq [driver #{:athena
-                 :bigquery-cloud-sdk
-                 :presto-jdbc
-                 :redshift
-                 :snowflake
-                 :sparksql
-                 :vertica}]
-  (defmethod driver/database-supports? [driver ::get-parameter-count]
-    [_driver _feature _database]
-    false))
+  ;; test `:sql` drivers that support native parameters
+  (mt/test-drivers (set (filter #(isa? driver/hierarchy % :sql) (mt/normal-drivers-with-feature :native-parameters)))
+    (testing "Make sure we can convert a parameterized query with boolean params to a native query"
+      (let [count-venues (:query (qp.compile/compile (mt/mbql-query venues {:aggregation [[:count]]})))]
+        (doseq [value [false true]]
+          (let [query {:type       :native
+                       :native     {:query         (str count-venues " WHERE {{x}} = {{x}}")
+                                    :template-tags {"x"
+                                                    {:name         "x"
+                                                     :display-name "X"
+                                                     :type         :boolean}}}
+                       :database   (mt/id)
+                       :parameters [{:type   :boolean/=
+                                     :target [:variable [:template-tag "x"]]
+                                     :value  [value]}]}]
+            (is (= [[100]]
+                   (mt/formatted-rows [int] (qp/process-query query))))))))))
 
 (deftest ^:parallel better-error-when-parameter-mismatch
   (mt/test-drivers (->> (mt/normal-drivers-with-feature :native-parameters ::get-parameter-count)

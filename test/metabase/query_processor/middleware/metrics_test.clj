@@ -1,4 +1,4 @@
-(ns ^:mb/driver-tests metabase.query-processor.middleware.metrics-test
+(ns metabase.query-processor.middleware.metrics-test
   {:clj-kondo/config '{:linters {:deprecated-var {:exclude {metabase.test.data/mbql-query {:namespaces [metabase.query-processor.middleware.metrics-test]}}}}}}
   (:require
    [clojure.set :as set]
@@ -16,7 +16,6 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.macros :as lib.tu.macros]
-   [metabase.lib.util :as lib.util]
    [metabase.query-processor.middleware.fetch-source-query :as fetch-source-query]
    [metabase.query-processor.middleware.metrics :as metrics]
    ;; binds mock metadata providers via the ambient store, which the code under test reads
@@ -1015,7 +1014,7 @@
     (lib/aggregate query (f (m/find-first (comp #{"Total"} :display-name)
                                           (lib/visible-columns query))))))
 
-(def ^:private tested-aggregations
+(def tested-aggregations
   "Sequence of maps containing :mbql-fn keyword :feature-flag (optional) and :aggregate for testing."
   [;; NO FEATURE FLAG
    ;; nullary
@@ -1086,119 +1085,6 @@
     :aggregate (aggregate-col-1st-arg-fn lib/var)}])
 
 (defmethod driver/database-supports? [:starburst :test/inaccurate-approx-percentile] [_ _ _] true)
-
-(deftest ^:parallel metric-comparison-test
-  (doseq [{:keys [feature operator aggregate]} tested-aggregations]
-    (mt/test-drivers (if (some? feature)
-                       (mt/normal-drivers-with-feature feature)
-                       (mt/normal-drivers))
-      (testing (format "Result of aggregation with filter is same as of metric with filter for %s" operator)
-        (let [mp                   (mt/metadata-provider)
-              base-query           (as-> (lib/query mp (lib.metadata/table mp (mt/id :orders))) $
-                                     (lib/filter $ (lib/between (m/find-first (comp #{"Created At"} :display-name)
-                                                                              (lib/filterable-columns $))
-                                                                "2017-04-01"
-                                                                "2018-03-31"))
-                                     (lib/breakout $ (lib/with-temporal-bucket
-                                                       (m/find-first (comp #{"Created At"} :display-name)
-                                                                     (lib/breakoutable-columns $))
-                                                       :month)))
-              metric-query         (-> base-query
-                                       aggregate
-                                       (lib.util/update-query-stage -1 update-in [:aggregation 0] lib.options/update-options
-                                                                    merge {:name         "metric_aggregation"
-                                                                           :display-name "Metric Aggregation"}))
-              mp                   (lib.tu/mock-metadata-provider
-                                    mp
-                                    {:cards [{:id            1
-                                              :type          :metric
-                                              :dataset-query metric-query}]})
-              query                (-> base-query
-                                       aggregate)
-              result               (qp/process-query query)
-              metric-query         (-> (lib/query mp base-query)
-                                       (lib/aggregate (lib.metadata/metric mp 1)))
-              metric-result        (qp/process-query metric-query)
-              breakout-val->ag-val (into {} (mt/rows metric-result))
-              results-combined     (mapv (fn [[breakout-val _ag-val :as row]]
-                                           (conj row (get breakout-val->ag-val breakout-val)))
-                                         (mt/rows result))]
-          (is (every? (fn [[_ aggregation-value metric-value]]
-                        (< (abs (- aggregation-value metric-value))
-                           (if (and (#{:percentile :median} operator)
-                                    (driver/database-supports? driver/*driver* :test/inaccurate-approx-percentile nil))
-                             3
-                             0.01)))
-                      results-combined)))))))
-
-(deftest ^:parallel next-stage-reference-test
-  (doseq [{:keys [feature operator aggregate]} tested-aggregations]
-    (mt/test-drivers (if (some? feature)
-                       (mt/normal-drivers-with-feature feature)
-                       (mt/normal-drivers))
-      (testing (format "Next stage reference works for %s" operator)
-        (let [mp    (mt/metadata-provider)
-              mp    (lib.tu/mock-metadata-provider
-                     mp
-                     {:cards [{:id            1
-                               :type          :metric
-                               :dataset-query (as-> (lib/query mp (lib.metadata/table mp (mt/id :orders))) $
-                                                (lib/filter $ (lib/between (m/find-first (comp #{"Created At"} :display-name)
-                                                                                         (lib/filterable-columns $))
-                                                                           "2017-04-01"
-                                                                           "2018-03-31"))
-                                                (aggregate $))}]})
-              query (as-> (lib/query mp (lib.metadata/table mp (mt/id :orders))) $
-                      (lib/aggregate $ (lib.metadata/metric mp 1))
-                      (lib/breakout $ (lib/with-temporal-bucket
-                                        (m/find-first (comp #{"Created At"} :display-name)
-                                                      (lib/breakoutable-columns $))
-                                        :month))
-                      (lib/append-stage $)
-                      (lib/filter $ (lib/> (let [aggregation-uuids (set (map (comp :lib/uuid lib.options/options)
-                                                                             (lib/aggregations $ 0)))]
-                                             (m/find-first (comp aggregation-uuids :lib/source-uuid)
-                                                           (lib/filterable-columns $)))
-                                           0)))]
-          (is (=? {:status :completed}
-                  (qp/process-query query))))))))
-
-(deftest ^:parallel metrics-with-conflicting-filters-produce-meaningful-result-test
-  (let [mp       (mt/metadata-provider)
-        filter   #(lib/filter %1 (%2 (m/find-first (comp #{"Created At"} :display-name)
-                                                   (lib/filterable-columns %1))
-                                     "2018-04-01"))
-        breakout #(lib/breakout % (lib/with-temporal-bucket
-                                    (m/find-first (comp #{"Created At"} :display-name)
-                                                  (lib/breakoutable-columns %))
-                                    :month))]
-    (doseq [{:keys [_ operator aggregate]} tested-aggregations]
-      (testing operator
-        (let [mp           (lib.tu/mock-metadata-provider
-                            mp
-                            {:cards [{:id            1
-                                      :type          :metric
-                                      :dataset-query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                                                         (filter lib/<)
-                                                         aggregate)}
-                                     {:id            2
-                                      :type          :metric
-                                      :dataset-query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                                                         (filter lib/>=)
-                                                         aggregate)}]})
-              metric-query (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                               breakout
-                               (lib/aggregate (lib.metadata/metric mp 1))
-                               (lib/aggregate (lib.metadata/metric mp 2)))
-              plain-query  (-> (lib/query mp (lib.metadata/table mp (mt/id :orders)))
-                               breakout
-                               aggregate)
-              metric-rows  (mt/formatted-rows [str 3.0 3.0] (qp/process-query metric-query))
-              plain-rows   (mt/formatted-rows [str 3.0] (qp/process-query plain-query))]
-          (is (every? (fn [[[_ metric-col-1 metric-col-2] [_ plain-ag-col]]]
-                        (let [d (- plain-ag-col (or metric-col-1 0) (or metric-col-2 0))]
-                          (< d 0.01)))
-                      (map vector metric-rows plain-rows))))))))
 
 (deftest ^:parallel all-available-aggregations-covered-test
   (testing "All available aggregations are tested for filter expansion in metric"
