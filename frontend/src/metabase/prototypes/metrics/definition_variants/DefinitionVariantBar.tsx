@@ -92,18 +92,6 @@ export function DefinitionVariantBar({
 
   return (
     <Group className={S.controls} gap="xs" wrap="nowrap">
-      {variant !== "current" && scope != null && (
-        <ExamplePicker
-          key={variant}
-          variant={
-            withDimensionVariants && variant === "v5"
-              ? "v5-dimensions"
-              : variant
-          }
-          cardId={scope}
-          emptyLabel={emptyLabel}
-        />
-      )}
       <Menu position="top" shadow="md">
         <Menu.Target>
           <UnstyledButton className={S.bar} px="md" py={9}>
@@ -116,6 +104,16 @@ export function DefinitionVariantBar({
           </UnstyledButton>
         </Menu.Target>
         <Menu.Dropdown>
+          {currentOption && (
+            <Menu.Item
+              rightSection={
+                variant === "current" && <FixedSizeIcon name="check" />
+              }
+              onClick={currentOption.onSelect}
+            >
+              Current
+            </Menu.Item>
+          )}
           {ITERATIONS.map((value) => (
             <Menu.Item
               key={value}
@@ -133,20 +131,13 @@ export function DefinitionVariantBar({
               Iteration {value}
             </Menu.Item>
           ))}
-          {currentOption && (
-            <Menu.Item
-              rightSection={
-                variant === "current" && <FixedSizeIcon name="check" />
-              }
-              onClick={currentOption.onSelect}
-            >
-              Current
-            </Menu.Item>
-          )}
         </Menu.Dropdown>
       </Menu>
       {variant !== "current" && (
         <Group className={S.bar} gap={2} p={3} wrap="nowrap">
+          <Text size="sm" pl="md">
+            Variant:
+          </Text>
           {shownOptions.map(({ value, label, onSelect }) => (
             <UnstyledButton
               key={value}
@@ -162,6 +153,18 @@ export function DefinitionVariantBar({
             </UnstyledButton>
           ))}
         </Group>
+      )}
+      {variant !== "current" && scope != null && (
+        <ExamplePicker
+          key={variant}
+          variant={
+            withDimensionVariants && variant === "v5"
+              ? "v5-dimensions"
+              : variant
+          }
+          cardId={scope}
+          emptyLabel={emptyLabel}
+        />
       )}
     </Group>
   );
