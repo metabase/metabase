@@ -44,7 +44,7 @@ export const SidebarHeader = ({
     notification == null || isQuestionLoading || isBulkLoading;
 
   const handleCopyLink = async () => {
-    const url = `${window.location.origin}${Urls.monitorNotificationDetail(notificationId)}`;
+    const url = `${window.location.origin}${Urls.getSubpathSafeUrl(Urls.monitorNotificationDetail(notificationId))}`;
     await navigator.clipboard.writeText(url);
     trackAlertsManagementLinkCopied(notificationId);
     dispatch(addUndo({ message: t`Link copied to clipboard` }));

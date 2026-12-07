@@ -61,7 +61,11 @@ export function PythonEditorBody({
         path: SHARED_LIB_IMPORT_PATH,
       });
       if (openInNewTab) {
-        window.open(href, "_blank", "noopener,noreferrer");
+        window.open(
+          Urls.getSubpathSafeUrl(href),
+          "_blank",
+          "noopener,noreferrer",
+        );
       } else {
         navigate(href);
       }
