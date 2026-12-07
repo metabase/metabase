@@ -1,14 +1,10 @@
 // React keeps its work phase in module state, and an error that escapes its
 // commit phase leaves that state set. React stays loaded between spec files, so
 // every later render in the worker then fails.
-import { createRequire } from "node:module";
-import path from "node:path";
-
-import { root } from "../jest-config.ts";
+import { requireFromRoot } from "../jest-config.ts";
 
 type ReactDom = { flushSync: (callback: () => void) => void };
 
-const requireFromRoot = createRequire(path.join(root, "package.json"));
 const FLUSH_DURING_WORK = "flushSync was called from inside a lifecycle method";
 
 /**
