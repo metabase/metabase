@@ -101,7 +101,8 @@ function flattenCollections(collections: Collection[]): Collection[] {
 function withEffectiveLocation(collection: Collection): Collection {
   return {
     ...collection,
-    effective_location: collection.location ?? undefined,
+    effective_location:
+      collection.effective_location ?? collection.location ?? undefined,
   };
 }
 

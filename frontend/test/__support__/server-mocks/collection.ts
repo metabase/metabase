@@ -291,8 +291,14 @@ function flattenCollectionTree(collections: Collection[]): Collection[] {
   ]);
 }
 
-function getParentCollectionId({ location }: Collection): CollectionId {
-  const parentId = (location ?? "/").split("/").filter(Boolean).at(-1);
+function getParentCollectionId({
+  location,
+  effective_location,
+}: Collection): CollectionId {
+  const parentId = (effective_location ?? location ?? "/")
+    .split("/")
+    .filter(Boolean)
+    .at(-1);
   return parentId != null ? Number(parentId) : "root";
 }
 
@@ -306,6 +312,7 @@ function createChildCollectionItem(
     model: "collection",
     type: collection.type,
     location: collection.location,
+    effective_location: collection.effective_location,
     archived: collection.archived,
     authority_level: collection.authority_level,
     personal_owner_id: collection.personal_owner_id,
