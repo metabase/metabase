@@ -4,7 +4,13 @@ import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { setupCollectionsEndpoints } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import {
+  mockGetBoundingClientRect,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
 import type { Collection } from "metabase-types/api";
 import {
   createMockCollection,
@@ -37,6 +43,7 @@ function setup({ collections }: SetupOpts) {
   });
   setupEnterpriseOnlyPlugin("official_collections");
   setupCollectionsEndpoints({ collections });
+  mockGetBoundingClientRect();
   renderWithProviders(<OfficialCollectionsWarning />, {
     storeInitialState: createMockState({ settings }),
   });
@@ -47,6 +54,26 @@ describe("OfficialCollectionsWarning (enterprise)", () => {
     setup({ collections: [REGULAR_COLLECTION, OFFICIAL_COLLECTION] });
 
     expect(await screen.findByText(TITLE)).toBeInTheDocument();
+  });
+
+  it("shows official collections under their ancestors", async () => {
+    const officialChild = createMockCollection({
+      id: 3,
+      name: "Campaigns",
+      authority_level: "official",
+      effective_ancestors: [REGULAR_COLLECTION],
+    });
+    setup({ collections: [officialChild] });
+
+    const table = await screen.findByRole("treegrid", {
+      name: "Official collections",
+    });
+    expect(
+      within(table).getByRole("row", { name: /Marketing/ }),
+    ).toHaveAttribute("aria-level", "1");
+    expect(
+      within(table).getByRole("row", { name: /Campaigns/ }),
+    ).toHaveAttribute("aria-level", "2");
   });
 
   it("hides warning without official collections", async () => {

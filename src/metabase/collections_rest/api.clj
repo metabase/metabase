@@ -75,7 +75,8 @@
 
   If personal-only is `true`, then return only personal collections where `personal_owner_id` is not `nil`.
 
-  If `authority-level` is given, return only the Collections with that authority level, without the Root Collection."
+  If `authority-level` is given, return only the Collections with that authority level, each with its
+  `effective_ancestors`, and without the Root Collection."
   {:scope api-scope/data-app}
   [_route-params
    {:keys [archived authority-level exclude-other-user-collections namespace personal-only]}
@@ -98,6 +99,8 @@
                                              :authority-level                authority-level
                                              :include-library?               true}) collections
     (t2/hydrate collections :can_write :is_personal :can_delete :is_remote_synced :parent_id)
+    (cond-> collections
+      authority-level (t2/hydrate :effective_ancestors))
     (if (or archived personal-only authority-level)
       collections
       (let [root (root-collection namespace)]
