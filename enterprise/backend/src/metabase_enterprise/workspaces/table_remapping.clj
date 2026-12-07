@@ -383,7 +383,7 @@
 
 (defenterprise filter-workspace-side-tables
   "Enterprise impl of the table-list filter. Drops tuples whose `(schema, name)`
-   matches the to-side of any active `TableRemapping` row for `db-id`. Workspace
+   matches the to-side of a `TableRemapping` row for `db-id` in any remote sync worktree. Workspace
    isolation tables show up in `describe-database` because the connection has
    GRANT on the isolation schema, but they must not become `:model/Table` rows —
    canonical Tables back them via remap. Like the read-side hook, deliberately
@@ -393,9 +393,10 @@
   ;; Storage rows carry the `""` sentinel for absent slots; sync tuples carry
   ;; `nil` (e.g. MySQL `:schema` is always nil). Denormalize both sides so the
   ;; comparison matches across the boundary.
+  ;; The copies of every worktree: sync runs in the default worktree, and a worktree's copy is no warehouse table either.
   (let [to-pairs (into #{}
                        (map (fn [to-spec] [(denormalize-level (:schema to-spec)) (:table to-spec)]))
-                       (vals (all-mappings-for-db db-id)))]
+                       (ws.remapping/targets-in-every-worktree db-id))]
     (if (empty? to-pairs)
       tuples
       (into #{} (remove (fn [t] (contains? to-pairs [(denormalize-level (:schema t)) (:name t)]))) tuples))))

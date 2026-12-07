@@ -4,6 +4,7 @@
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
    [metabase.api.util.handlers :as handlers]
+   [metabase.app-db.core :as mdb]
    [metabase.eid-translation.core :as eid-translation]
    [metabase.request.core :as request]
    [metabase.transforms-base.util :as transforms-base.u]
@@ -416,11 +417,14 @@
 
   `direction` selects which transforms are included:
   - `upstream`   — the seed transform plus all transforms it depends on
-  - `downstream` — the seed transform plus all transforms that depend on it"
+  - `downstream` — the seed transform plus all transforms that depend on it
+
+  Refused with a 403 in a remote sync worktree other than the default one, like a job run."
   [{:keys [id]} :- [:map {:closed true} [:id ms/PositiveInt]]
    _query-params
    {:keys [direction]} :- [:map {:closed true}
                            [:direction (ms/enum-decode-keyword transforms.dag-run/dag-directions)]]]
+  (api/check-403 (not (mdb/non-default-worktree?)))
   (check-feature-and-lock! (check-can-execute (api/read-check :model/Transform id)))
   (transforms-rest.api.u/async-run-response
    (deferred-tru "DAG run started")

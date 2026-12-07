@@ -949,10 +949,9 @@
                    (keys (.asMap cache))))))
 
 (defn- swap-cache-key
-  "Helper to compute the cache key for a swapped pool, matching the implementation in connection.clj.
-  Takes a db map (with :id, :engine, :details) and returns [db-id, jdbc-spec-hash]."
+  "The cache key of the swapped pool of a db map (with :id, :engine, :details), as connection.clj computes it."
   [db]
-  [(:id db) (#'sql-jdbc.conn/jdbc-spec-hash (driver.u/ensure-lib-database db))])
+  (#'sql-jdbc.conn/swap-cache-key (driver.u/ensure-lib-database db)))
 
 (deftest with-swapped-connection-details-test
   (testing "Swap connection details temporarily"

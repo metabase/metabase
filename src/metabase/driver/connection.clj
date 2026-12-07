@@ -95,11 +95,31 @@
   []
   (mdb/check-default-worktree (tru "Databases can only be written to in the default worktree.")))
 
+;; Per-call context, like `*connection-type*`: it must reach the write connections that drivers open deep inside a run.
+#_{:clj-kondo/ignore [:metabase/discourage-dynamic-vars]}
+(def ^:private ^:dynamic *transform-run?*
+  "True inside [[with-transform-run]]."
+  false)
+
+(defn do-with-transform-run
+  "Functional core of [[with-transform-run]]."
+  [thunk]
+  (binding [*transform-run?* true]
+    (thunk)))
+
+(defmacro with-transform-run
+  "Runs body as a transform run. In a remote sync worktree other than the default one, a write or transform connection
+   is refused outside a transform run; inside one it is allowed for a database the worktree has connection details of
+   its own for, and refused for any other (see [[effective-details]])."
+  [& body]
+  `(do-with-transform-run (fn [] ~@body)))
+
 (defn do-with-write-connection
   "Functional core of [[with-write-connection]]. Public so the macro can delegate here instead of
    expanding `binding` at call sites — that keeps `*connection-type*` referenced only within this namespace."
   [thunk]
-  (check-default-worktree)
+  (when-not *transform-run?*
+    (check-default-worktree))
   (binding [*connection-type* :write-data]
     (thunk)))
 
@@ -134,7 +154,8 @@
 (defn do-with-transform-connection
   "Functional core of [[with-transform-connection]]."
   [thunk]
-  (check-default-worktree)
+  (when-not *transform-run?*
+    (check-default-worktree))
   (binding [*connection-type* :transform]
     (thunk)))
 
@@ -182,6 +203,21 @@
   [_database]
   nil)
 
+(defenterprise worktree-workspace-details
+  "The connection details that the remote sync worktree this thread works in uses in place of those of the Database
+   with `database-id`, when the worktree is a workspace of its own for it, or nil. The OSS fallback returns nil."
+  metabase-enterprise.workspaces.core
+  [_database-id]
+  nil)
+
+(defn connection-worktree-id
+  "The id of the remote sync worktree whose own details a connection for `database` uses in the current context (see
+   [[worktree-workspace-details]]), or nil when the connection uses the details of the Database. Pools of its own
+   serve such a worktree."
+  [database]
+  (when (worktree-workspace-details (u/the-id database))
+    (mdb/worktree-id)))
+
 (defn connection-database
   "The Database that a connection for `database` goes to in the current context: the current user's routing
   destination when `database` is a router, otherwise `database` itself."
@@ -202,6 +238,23 @@
     :write-data (database-write-data-details database)
     :transform  (database-write-data-details database)
     :admin      (database-admin-details database)))
+
+(defn- check-worktree-write
+  "Throws a 400 for a write or transform connection to `database` in a remote sync worktree other than the default one
+   that has no connection details of its own for it: only such a worktree writes to the database, with those details,
+   and only in a transform run."
+  [database]
+  (when (and (#{:write-data :transform} *connection-type*)
+             (mdb/non-default-worktree?)
+             (not (connection-worktree-id database)))
+    (check-default-worktree)))
+
+(defn- current-overlay-details
+  "The overlay of `database` for the current connection type, see [[overlay-details-for-type]]: nil in a remote sync
+   worktree that has details of its own for the database, which it uses for every connection type."
+  [database]
+  (when-not (connection-worktree-id database)
+    (perf/not-empty (overlay-details-for-type database *connection-type*))))
 
 (defn- resolve-effective-type
   "Maps a requested `connection-type` plus whether an `overlay` was resolved to the effective
@@ -230,11 +283,15 @@
    (`:transform` vs `:write-data`) so the pool properties (e.g. `unreturnedConnectionTimeout`)
    can differ. Within a
    [[driver.w/with-swapped-connection-details]] scope, applies workspace isolation
-   overrides on top."
+   overrides on top. In a remote sync worktree that is a workspace of its own for the
+   database, uses that worktree's details in place of the Database's, for every connection
+   type, before any swap."
   [database :- ::lib.schema.metadata/database]
   (let [database (connection-database database)
-        overlay  (perf/not-empty (overlay-details-for-type database *connection-type*))
-        base     (merge (:details database) overlay)
+        _        (check-worktree-write database)
+        overlay  (current-overlay-details database)
+        base     (or (worktree-workspace-details (:id database))
+                     (merge (:details database) overlay))
         eff-type (resolve-effective-type *connection-type* overlay)]
     ;; Track when an overlay is genuinely used (not fallback, not workspace-swapped).
     ;; Default resolutions are not tracked here — see :metabase-db-connection/write-op for
@@ -283,8 +340,7 @@
    distinguished by its pool properties, not its details. See [[*connection-type*]]."
   [database]
   (let [database (driver.u/ensure-lib-database database)]
-    (resolve-effective-type *connection-type*
-                            (perf/not-empty (overlay-details-for-type database *connection-type*)))))
+    (resolve-effective-type *connection-type* (current-overlay-details database))))
 
 (defn track-connection-acquisition!
   "Increments a Prometheus counter tracking connection acquisitions by connection type

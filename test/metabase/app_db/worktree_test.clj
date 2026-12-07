@@ -73,7 +73,11 @@
     :model/QueryExecution
     :model/RemoteSyncTask
     :model/TaskHistory
-    :model/TaskRun})
+    :model/TaskRun
+    ;; The connection details and output schema of a worktree that is a workspace of its own, and the copies its
+    ;; transforms wrote.
+    :model/TableRemapping
+    :model/WorkspaceInstanceDatabase})
 
 (def ^:private unscoped-tables
   "The models of other tables, without `worktree_id` or the hook; leave instance-wide data unscoped."
@@ -143,7 +147,6 @@
     :model/SqlParsingShadowDifference
     :model/SsoRelayState
     :model/SupportAccessGrantLog
-    :model/TableRemapping
     :model/TransformJob
     :model/TransformJobRun
     :model/UserKeyValue

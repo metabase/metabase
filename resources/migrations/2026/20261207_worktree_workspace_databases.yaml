@@ -1,0 +1,108 @@
+## The connection details and output schema that a remote sync worktree other than the default one uses for a
+## database, which makes the worktree a workspace of its own for that database.
+
+databaseChangeLog:
+  - changeSet:
+      id: t31fay
+      author: nvoxland
+      comment: Create workspace_instance_database
+      changes:
+        - createTable:
+            tableName: workspace_instance_database
+            remarks: The connection details and output schema of a remote sync worktree for a database, when the worktree is a workspace of its own
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  autoIncrement: true
+                  remarks: Unique ID
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: database_id
+                  type: int
+                  remarks: The Database the details and schema are for
+                  constraints:
+                    nullable: false
+              - column:
+                  name: details
+                  type: ${text.type}
+                  remarks: Encrypted JSON connection details that the worktree uses in place of the Database's details
+                  constraints:
+                    nullable: false
+              - column:
+                  name: output_schema
+                  type: varchar(254)
+                  remarks: The schema, or the database on engines without schemas, that the worktree's transforms write to
+                  constraints:
+                    nullable: false
+              - column:
+                  name: worktree_id
+                  type: int
+                  defaultValueNumeric: 1
+                  remarks: The remote sync worktree of the row
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  defaultValueComputed: current_timestamp
+                  remarks: When the row was created
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  defaultValueComputed: current_timestamp
+                  remarks: When the row was last updated
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: b2wuvu
+      author: nvoxland
+      comment: One workspace_instance_database per database and worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: workspace_instance_database
+            columnNames: database_id, worktree_id
+            constraintName: uq_workspace_instance_database_db_worktree
+
+  - changeSet:
+      id: 6pm78w
+      author: nvoxland
+      comment: Index the rows of each worktree in workspace_instance_database, which deleting a worktree deletes
+      changes:
+        - createIndex:
+            tableName: workspace_instance_database
+            indexName: idx_workspace_instance_database_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: q90pqu
+      author: nvoxland
+      comment: Delete the workspace_instance_database rows of a worktree with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: workspace_instance_database
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_workspace_instance_database_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: 2jqp65
+      author: nvoxland
+      comment: Delete the workspace_instance_database rows of a Database with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: workspace_instance_database
+            baseColumnNames: database_id
+            referencedTableName: metabase_database
+            referencedColumnNames: id
+            constraintName: fk_workspace_instance_database_database_id
+            onDelete: CASCADE

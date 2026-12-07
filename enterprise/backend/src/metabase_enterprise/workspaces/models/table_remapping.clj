@@ -4,7 +4,7 @@
    `from_db` / `from_schema` / `to_db` / `to_schema` use `\"\"` as a storage
    sentinel for an absent AST level — Postgres/MySQL/H2 treat NULL as
    not-equal-to-NULL in unique indexes, so the constraint
-   `(database_id, from_db, from_schema, from_table_name)` needs non-null
+   `(database_id, from_db, from_schema, from_table_name, worktree_id)` needs non-null
    values. The model coerces nil (and, on writes, missing keys) to `\"\"` so
    app code can pass nil or omit the column. Reads return rows verbatim
    (`\"\"` shows up); callers wanting nil semantics translate locally.
@@ -30,7 +30,8 @@
 
 (doto :model/TableRemapping
   (derive :metabase/model)
-  (derive :hook/created-at-timestamped?))
+  (derive :hook/created-at-timestamped?)
+  (derive :hook/worktree-id))
 
 (def ^:private sentinel-columns
   "Columns that use `\"\"` as the empty-slot sentinel in storage."
@@ -69,7 +70,7 @@
   (swap! database-ids-cache (fn [{:keys [generation]}] {:generation (inc generation), :database-ids nil, :read-at 0})))
 
 (defn database-ids-with-remappings
-  "The set of Database ids that have a TableRemapping, as this process last read it. Queries the app DB on first use,
+  "The set of Database ids that have a TableRemapping in any remote sync worktree, as this process last read it. Queries the app DB on first use,
   inside an app-DB transaction, at most once a minute, and after this process commits an insert or a delete or sees
   the `workspaces-enabled` setting change. Other calls cost no query.
 

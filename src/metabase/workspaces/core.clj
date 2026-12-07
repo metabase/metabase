@@ -37,6 +37,7 @@
    the gates are no-ops. The EE impl in `metabase-enterprise.workspaces.core`
    reads the `workspaces-enabled` setting."
   (:require
+   [metabase.app-db.core :as mdb]
    [metabase.premium-features.core :refer [defenterprise]]))
 
 (defenterprise workspace-mode?
@@ -52,6 +53,14 @@
   metabase-enterprise.workspaces.core
   []
   false)
+
+(defenterprise workspace-worktree-id
+  "The id of the remote sync worktree whose workspace this thread uses for the Database with `db-id`: the worktree it
+  works in when that worktree has a workspace of its own for the Database, else the default worktree. The OSS
+  fallback returns the default worktree."
+  metabase-enterprise.workspaces.core
+  [_db-id]
+  mdb/default-worktree-id)
 
 (defenterprise workspace-database-exists?
   "True if any workspace has a database row for the Database with `database-id`. The OSS

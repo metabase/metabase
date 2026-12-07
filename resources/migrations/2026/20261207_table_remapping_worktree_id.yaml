@@ -1,0 +1,94 @@
+## A table remapping belongs to a remote sync worktree: a worktree that is a workspace of its own reads its own copies.
+
+databaseChangeLog:
+  - changeSet:
+      id: pvq8e1
+      author: nvoxland
+      comment: Add worktree_id to table_remapping
+      changes:
+        - addColumn:
+            tableName: table_remapping
+            columns:
+              - column:
+                  name: worktree_id
+                  type: int
+                  defaultValueNumeric: 1
+                  remarks: The remote sync worktree whose queries the remapping redirects
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: uzb882
+      author: nvoxland
+      comment: Index table_remapping.worktree_id before its foreign key, so that MySQL makes no index of its own
+      changes:
+        - createIndex:
+            tableName: table_remapping
+            indexName: idx_table_remapping_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: bedrqv
+      author: nvoxland
+      comment: Delete the table_remapping rows of a worktree with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: table_remapping
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_table_remapping_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: p35ruq
+      author: nvoxland
+      comment: End the unique keys of table_remapping with worktree_id. On H2 the database_id foreign key is added again around them, since H2 hands the index of a dropped key to it.
+      changes:
+        - sql:
+            dbms: postgresql
+            sql: >-
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_source;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_source UNIQUE (database_id, from_db, from_schema, from_table_name, worktree_id);
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_target;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_target UNIQUE (database_id, to_db, to_schema, to_table_name, worktree_id);
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              ALTER TABLE table_remapping DROP INDEX idx_unique_table_remapping_source, ADD CONSTRAINT idx_unique_table_remapping_source UNIQUE (database_id, from_db, from_schema, from_table_name, worktree_id);
+              ALTER TABLE table_remapping DROP INDEX idx_unique_table_remapping_target, ADD CONSTRAINT idx_unique_table_remapping_target UNIQUE (database_id, to_db, to_schema, to_table_name, worktree_id);
+        - sql:
+            dbms: h2
+            sql: >-
+              ALTER TABLE table_remapping DROP CONSTRAINT fk_table_remapping_database_id;
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_source;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_source UNIQUE (database_id, from_db, from_schema, from_table_name, worktree_id);
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_target;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_target UNIQUE (database_id, to_db, to_schema, to_table_name, worktree_id);
+              ALTER TABLE table_remapping ADD CONSTRAINT fk_table_remapping_database_id FOREIGN KEY (database_id) REFERENCES metabase_database (id) ON DELETE CASCADE;
+      rollback:
+        - sql:
+            sql: DELETE FROM table_remapping WHERE worktree_id <> 1
+        - sql:
+            dbms: postgresql
+            sql: >-
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_source;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_source UNIQUE (database_id, from_db, from_schema, from_table_name);
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_target;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_target UNIQUE (database_id, to_db, to_schema, to_table_name);
+        - sql:
+            dbms: mysql,mariadb
+            sql: >-
+              ALTER TABLE table_remapping DROP INDEX idx_unique_table_remapping_source, ADD CONSTRAINT idx_unique_table_remapping_source UNIQUE (database_id, from_db, from_schema, from_table_name);
+              ALTER TABLE table_remapping DROP INDEX idx_unique_table_remapping_target, ADD CONSTRAINT idx_unique_table_remapping_target UNIQUE (database_id, to_db, to_schema, to_table_name);
+        - sql:
+            dbms: h2
+            sql: >-
+              ALTER TABLE table_remapping DROP CONSTRAINT fk_table_remapping_database_id;
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_source;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_source UNIQUE (database_id, from_db, from_schema, from_table_name);
+              ALTER TABLE table_remapping DROP CONSTRAINT idx_unique_table_remapping_target;
+              ALTER TABLE table_remapping ADD CONSTRAINT idx_unique_table_remapping_target UNIQUE (database_id, to_db, to_schema, to_table_name);
+              ALTER TABLE table_remapping ADD CONSTRAINT fk_table_remapping_database_id FOREIGN KEY (database_id) REFERENCES metabase_database (id) ON DELETE CASCADE;

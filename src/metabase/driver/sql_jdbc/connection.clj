@@ -372,7 +372,8 @@
   (identical? cache (:swapped @pools-component)))
 
 (defn- new-swapped-pools-cache
-  "A Guava cache of swapped connection pools with TTL-based expiration, keyed by `[database-id details-hash]`.
+  "A Guava cache of swapped connection pools with TTL-based expiration, keyed by `[database-id details-hash worktree-id]`
+  (see [[swap-cache-key]]).
   Pools are evicted after inactivity, and the removal listener closes each one it removes.
   Different swapped details for the same database get separate pools, while identical details share a pool."
   ^Cache []
@@ -558,8 +559,8 @@
         pool-map        (pool-cache-key->connection-pool)
         canonical-count (count (filter pool-map canonical-keys))
         swapped         (swapped-connection-pools)
-        ;; Find all swapped pool keys for this database (keys are [db-id, details-hash] tuples)
-        swapped-keys    (filter (fn [[cached-db-id _details-hash]]
+        ;; Find all swapped pool keys for this database (keys are [db-id, details-hash, worktree-id] tuples)
+        swapped-keys    (filter (fn [[cached-db-id _details-hash _worktree-id]]
                                   (= cached-db-id db-id))
                                 (keys (.asMap swapped)))]
     (log/infof "Invalidating connection pools for database %d (canonical count: %d, swapped count: %d)"
@@ -577,6 +578,17 @@
     ;; Clear all swapped pools for this DB (removal listener will call destroy-pool!), outside the slot lock, which the
     ;; listener takes
     (doseq [cache-key swapped-keys]
+      (.invalidate swapped cache-key))))
+
+(mu/defn invalidate-worktree-pools!
+  "Closes the connection pools that connect with the own details of the remote sync worktree with `worktree-id` (see
+  [[driver.conn/connection-worktree-id]]), and removes them from the cache. The pools of other worktrees and of the
+  Databases themselves stay open."
+  [worktree-id :- pos-int?]
+  (let [swapped (swapped-connection-pools)]
+    ;; the removal listener closes each pool
+    (doseq [[_database-id _details-hash pool-worktree-id :as cache-key] (keys (.asMap swapped))
+            :when (= pool-worktree-id worktree-id)]
       (.invalidate swapped cache-key))))
 
 (defn- empty-pool?
@@ -663,17 +675,20 @@
     pool-spec))
 
 (defn- swap-cache-key
-  "Generate cache key for swapped pools: [database-id, jdbc-spec-hash].
+  "Generate cache key for swapped pools: [database-id, jdbc-spec-hash, worktree-id].
   Different details (e.g., different user credentials) will produce different keys,
   ensuring each unique swap gets its own connection pool.
-  Uses jdbc-spec-hash for stable hashing based on the actual connection spec."
+  Uses jdbc-spec-hash for stable hashing based on the actual connection spec.
+  `worktree-id` is that of the remote sync worktree whose own details the pool connects with (see
+  [[driver.conn/connection-worktree-id]]), else nil, so that the pools of one worktree can be closed without those of
+  another that has the same details."
   [{:keys [id] :as db}]
-  [id (jdbc-spec-hash db)])
+  [id (jdbc-spec-hash db) (driver.conn/connection-worktree-id db)])
 
 (defn- get-swapped-pool
   "Get or create a swapped connection pool from the Guava cache of the current pools state.
   Validates that existing pools are still valid (password not expired, tunnel open).
-  Pools are keyed by [database-id, details-hash] so different swapped details get separate pools.
+  Pools are keyed as [[swap-cache-key]] says, so different swapped details get separate pools.
   The `db` should already have swapped details applied.
   A pool made in a cache that a stop took out of the state meanwhile is closed, and the lookup runs again on the
   current state, which throws once the global system has halted."
@@ -779,9 +794,10 @@
   (driver-api/check-allowed-access! db)
   (let [db           (driver.conn/connection-database db)
         cache-key    (pool-cache-key db)
-        ;; Check for workspace detail swaps (for pool routing: canonical pools state vs Guava TTL cache).
-        ;; The actual swap is applied inside effective-details, not here.
-        has-swap?    (driver.w/has-connection-swap? (:id db))
+        ;; Check for workspace detail swaps, and for a login of the worktree this thread works in (for pool routing:
+        ;; canonical pools state vs Guava TTL cache). Both are applied inside effective-details, not here.
+        has-swap?    (or (driver.w/has-connection-swap? (:id db))
+                         (some? (driver.conn/connection-worktree-id db)))
         ;; Calculate hash from effective details (includes write-connection merge + workspace swap)
         details-hash (jdbc-spec-hash db)]
     (driver.conn/track-connection-acquisition! (driver.conn/effective-details db))

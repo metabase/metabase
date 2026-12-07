@@ -285,6 +285,32 @@
   [database-ids :- [:sequential ::lib.schema.id/database]]
   (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/WorkspaceDatabase :database_id [:in %] :status :unprovisioned) database-ids))
 
+;;; ----------------------------------------- WorkspaceInstanceDatabase -----------------------------------------
+
+(mr/def ::workspace-instance-database.create
+  "What creating a WorkspaceInstanceDatabase takes: its Database, the connection details used in place of the Database's, and
+  the output schema. The sandbox writes the worktree."
+  [:map {:closed true}
+   [:database_id   ::lib.schema.id/database]
+   [:details       ::warehouses.schema/database.connection-details]
+   [:output_schema ms/NonBlankString]])
+
+(mu/defn worktree-workspace-databases
+  "The WorkspaceInstanceDatabases of the remote sync worktree this thread works in, ordered by Database id."
+  []
+  (t2/select :model/WorkspaceInstanceDatabase {:order-by [[:database_id :asc]]}))
+
+(mu/defn insert-worktree-workspace-databases!
+  "Insert `rows` in the remote sync worktree this thread works in."
+  [rows :- [:sequential {:min 1} ::workspace-instance-database.create]]
+  (t2/insert! :model/WorkspaceInstanceDatabase rows))
+
+(mu/defn delete-worktree-workspace-databases!
+  "Delete the WorkspaceInstanceDatabases of the remote sync worktree this thread works in, returning the number of rows
+  deleted."
+  []
+  (t2/delete! :model/WorkspaceInstanceDatabase))
+
 ;;; ---------------------------------------------- TableRemapping ----------------------------------------------
 
 (mu/defn table-remappings
@@ -293,10 +319,19 @@
   (t2/select :model/TableRemapping {:order-by [[:id :asc]]}))
 
 (mu/defn table-remapping-database-ids :- [:set ::lib.schema.id/database]
-  "The ids of the Databases that have a TableRemapping."
+  "The ids of the Databases that have a TableRemapping in any remote sync worktree."
   []
   ;; `select-fn-set` returns nil, not #{}, when there are no rows
-  (set (t2/select-fn-set :database_id :model/TableRemapping)))
+  (app-db/with-all-worktrees-scope
+    (set (t2/select-fn-set :database_id :model/TableRemapping))))
+
+(mu/defn table-remapping-targets-in-every-worktree :- [:set ::table-spec]
+  "The targets of the TableRemappings of the Database with `database-id`, in every remote sync worktree."
+  [database-id :- ::lib.schema.id/database]
+  (app-db/with-all-worktrees-scope
+    (into #{}
+          (map (fn [row] {:db (:to_db row) :schema (:to_schema row) :table (:to_table_name row)}))
+          (t2/select [:model/TableRemapping :to_db :to_schema :to_table_name] :database_id database-id))))
 
 (mu/defn table-remappings-exist?
   "Whether the Database with `database-id` has a TableRemapping."

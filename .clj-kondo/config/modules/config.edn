@@ -3911,7 +3911,7 @@
   workspaces
   {:team "Verification"
    :api #{metabase.workspaces.core metabase.workspaces.table-remapping}
-   :uses #{premium-features}}
+   :uses #{app-db premium-features}}
 
   xrays
   {:team "UX West"
@@ -5256,6 +5256,7 @@
            database-routing
            driver
            events
+           global-system
            lib.metadata
            lib.schema
            models
