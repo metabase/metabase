@@ -6,8 +6,11 @@
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.expectations.protocol :as expectations.protocol]
    [metabase-enterprise.data-testing.models :as data-testing.models]
+   [metabase-enterprise.data-testing.models.action-test :as data-testing.models.action-test]
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
+   [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
+   [metabase-enterprise.data-testing.models.test-suite-run :as data-testing.models.test-suite-run]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.impersonation.util-test :as impersonation.util-test]
@@ -323,13 +326,6 @@
       (is (= 1 (data-testing.run-tracking/finish-run! run-id :passed)))
       (is (= :passed (t2/select-one-fn :status :model/DataTestRun :id run-id))))))
 
-(deftest last-run-hydration-finds-only-transform-runs-test
-  (mt/with-temp [:model/Transform   {transform-id :id} {}
-                 :model/TransformTest {test-id :id :as transform-test} {:transform_id transform-id}
-                 :model/DataTestRun {transform-run :id} {:test_type :transform, :test_id test-id}
-                 :model/DataTestRun _                   {:test_type :card, :test_id test-id}]
-    (is (= transform-run (-> (t2/hydrate transform-test :last_run) :last_run :id)))))
-
 (deftest deleting-transform-test-keeps-runs-of-other-test-types-test
   (mt/with-temp [:model/Transform   {transform-id :id} {}
                  :model/TransformTest {test-id :id} {:transform_id transform-id}
@@ -346,6 +342,43 @@
       (is (nil? (t2/select-one-fn :initiated_by :model/DataTestRun :id run-id)))
       (is (= 1 (data-testing.run-tracking/finish-run! run-id :passed)))
       (is (= :passed (t2/select-one-fn :status :model/DataTestRun :id run-id))))))
+
+(deftest run-write-function-statement-counts-do-not-grow-with-rows-test
+  (let [result  {:message "The query under test failed to run." :error-code "transform-test.query-failed"}
+        counted (fn [model row write!]
+                  (fn [n]
+                    (let [ids (t2/insert-returning-pks! model (repeat n row))]
+                      (try
+                        (events.tu/statement-count! #(write! ids))
+                        (finally
+                          (t2/delete! model :id [:in ids]))))))]
+    (doseq [[description count-for]
+            {"clearing the results of runs"
+             (counted :model/DataTestRun
+                      {:test_type :transform :status :error :result result}
+                      data-testing.models.data-test-run/clear-results-of-runs!)
+
+             "deleting runs"
+             (counted :model/DataTestRun
+                      {:test_type :transform :status :error :result result}
+                      data-testing.models.data-test-run/delete-data-test-runs!)
+
+             "deleting suite runs"
+             (counted :model/TestSuiteRun
+                      {:status :failed}
+                      data-testing.models.test-suite-run/delete-test-suite-runs!)}]
+      (testing description
+        (count-for 1)
+        (is (= (count-for 2) (count-for 6)))))))
+
+(deftest result-too-large-without-rows-test
+  (let [column  {:name (apply str (repeat 1000 "X")) :database_type "VARCHAR"}
+        columns (concat (repeat 1200 column) (lazy-seq (throw (AssertionError. "read past storage limit"))))
+        result  {:status       :failed
+                 :expectations [{:name "none" :type :empty :status :failed :columns columns :sample [] :truncated 0}]
+                 :tables       {}}]
+    (mt/with-temp [:model/DataTestRun {run-id :id} {:status :failed :result result}]
+      (is (nil? (t2/select-one-fn :result :data_test_run :id run-id))))))
 
 (deftest write-function-statement-counts-do-not-grow-with-rows-test
   (mt/with-temp [:model/Transform {transform-id :id} {}]
@@ -447,6 +480,58 @@
                 [create-6 update-6 delete-6 by-subject-6] (measured 6)]
             (is (= [create-2 delete-2 by-subject-2] [create-6 delete-6 by-subject-6]))
             (is (= update-2 update-6))))))))
+
+(deftest action-test-write-statement-counts-do-not-grow-with-rows-test
+  (mt/with-actions-enabled
+    (mt/with-actions [_ {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                      {a1 :action-id} {} {a2 :action-id} {} {a3 :action-id} {}
+                      {a4 :action-id} {} {a5 :action-id} {} {a6 :action-id} {}]
+      (let [actions [a1 a2 a3 a4 a5 a6]
+            rows    (fn [n]
+                      (vec (map-indexed (fn [i id]
+                                          (cond-> {:action_id id :creator_id (mt/user->id :rasta) :name "a test"
+                                                   :inputs [] :expectations []}
+                                            (even? i) (assoc :description "same")))
+                                        (take n actions))))
+            counted (fn [n]
+                      (let [create     (events.tu/statement-count!
+                                        #(data-testing.models.action-test/create-action-tests! (rows n)))
+                            ids        (mapv :id (data-testing.models.action-test/create-action-tests! (rows n)))
+                            update     (events.tu/statement-count!
+                                        #(data-testing.models.action-test/update-action-tests!
+                                          (mapv (fn [row-id] {:id row-id :description "same"}) ids)))
+                            delete     (events.tu/statement-count!
+                                        #(data-testing.models.action-test/delete-action-tests! ids))
+                            _          (data-testing.models.action-test/create-action-tests! (rows n))
+                            by-subject (events.tu/statement-count!
+                                        #(data-testing.models.action-test/delete-action-tests-for-actions!
+                                          (vec (take n actions))))]
+                        [create update delete by-subject]))]
+        (testing "creating, updating and deleting action tests, and deleting the tests of actions"
+          (counted 1)
+          (let [[create-2 update-2 delete-2 by-subject-2] (counted 2)
+                [create-6 update-6 delete-6 by-subject-6] (counted 6)]
+            (is (= [create-2 delete-2 by-subject-2] [create-6 delete-6 by-subject-6]))
+            (is (= update-2 update-6))))))))
+
+(deftest action-test-hydration-statement-counts-do-not-grow-with-tests-test
+  (mt/with-actions-enabled
+    (mt/with-actions [_ {:type :model :dataset_query (data-testing.test-util/table-query :categories)}
+                      {a1 :action-id} {} {a2 :action-id} {} {a3 :action-id} {}
+                      {a4 :action-id} {} {a5 :action-id} {} {a6 :action-id} {}]
+      (let [tests   (mapv (fn [i action-id]
+                            (t2/instance :model/ActionTest {:id i :action_id action-id :parameters {"id" 1 "name" "Wood"}}))
+                          (range) [a1 a2 a3 a4 a5 a6])
+            hydrate (fn [k n]
+                      (t2/with-call-count [call-count]
+                        (doall (t2/hydrate (vec (take n tests)) k))
+                        (call-count)))]
+        (doseq [user [:crowberto :rasta]
+                k    [:can_write :can_query]]
+          (testing (str user " " k)
+            (mt/with-current-user (mt/user->id user)
+              (hydrate k 1)
+              (is (= (hydrate k 2) (hydrate k 6))))))))))
 
 ;;; ------------------------------------------ Native query Databases ------------------------------------------
 

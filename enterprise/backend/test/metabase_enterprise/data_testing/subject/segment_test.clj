@@ -1,5 +1,5 @@
 (ns metabase-enterprise.data-testing.subject.segment-test
-  "The `:segment` subject plan: the database, the compiled SQL and the output names of a segment. Postgres only: data tests refuse H2 until VER-182."
+  "The `:segment` subject plan: the database, the compiled SQL and the output names of a segment."
   (:require
    [clojure.test :refer :all]
    [metabase-enterprise.data-testing.compile :as data-testing.compile]
@@ -42,7 +42,8 @@
 (defn- plan-of
   "The subject plan of the saved Segment `segment-id` for a test with `inputs`."
   [segment-id inputs]
-  (data-testing.subject/subject-plan :segment (t2/select-one :model/Segment :id segment-id) inputs))
+  (data-testing.subject/subject-plan :segment (t2/select-one :model/Segment :id segment-id)
+                                     {:inputs inputs :expectations []}))
 
 (deftest segment-plan-test
   (mt/test-driver :postgres

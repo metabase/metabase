@@ -19,6 +19,7 @@
     :model/AnalysisFinding                   metabase-enterprise.dependencies.models.analysis-finding
     :model/AnalysisFindingError              metabase-enterprise.dependencies.models.analysis-finding-error
     :model/AnalysisFindingStatus             metabase-enterprise.dependencies.models.analysis-finding-status
+    :model/ActionTest                        metabase-enterprise.data-testing.models.action-test
     :model/ApiKey                            metabase.api-keys.models.api-key
     :model/ApiKeyUsageLog                    metabase.api-keys.models.api-key-usage-log
     :model/ApplicationPermissionsRevision    metabase.permissions.models.application-permissions-revision
@@ -117,6 +118,7 @@
     :model/NotificationRecipient             metabase.notification.models
     :model/NotificationSubscription          metabase.notification.models
     :model/ParameterCard                     metabase.queries.models.parameter-card
+    :model/PermissionPreviewSession          metabase.session.models.permission-preview-session
     :model/Permissions                       metabase.permissions.models.permissions
     :model/PermissionsGroup                  metabase.permissions.models.permissions-group
     :model/PermissionsGroupMembership        metabase.permissions.models.permissions-group-membership
@@ -160,6 +162,7 @@
     :model/TaskHistory                       metabase.task-history.models.task-history
     :model/TaskRun                           metabase.task-history.models.task-run
     :model/Tenant                            metabase-enterprise.tenants.models
+    :model/TestFixture                       metabase-enterprise.data-testing.models.test-fixture
     :model/TestSuite                         metabase-enterprise.data-testing.models.test-suite
     :model/TestSuiteMember                   metabase-enterprise.data-testing.models.test-suite
     :model/TestSuiteRun                      metabase-enterprise.data-testing.models.test-suite-run

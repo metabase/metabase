@@ -1,8 +1,10 @@
 (ns ^:mb/driver-tests metabase-enterprise.data-testing.runner-test
   (:require
    [clojure.test :refer :all]
+   [malli.core :as mc]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
+   [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase-enterprise.data-testing.test-util :as data-testing.test-util]
    [metabase-enterprise.data-testing.util :as data-testing.u]
    [metabase.driver :as driver]
@@ -15,6 +17,7 @@
    [metabase.sql-tools.core :as sql-tools]
    [metabase.sql-tools.settings :as sql-tools.settings]
    [metabase.test :as mt]
+   [metabase.util.malli.registry :as mr]
    [next.jdbc]
    [toucan2.core :as t2])
   (:import
@@ -54,6 +57,66 @@
 
 (def ^:private one-row "SELECT 1 AS id, 'abc' AS name")
 
+(deftest definition-is-one-closed-schema-test
+  (testing "the runner's definition names the subject namespace's schema, rather than a copy of it"
+    (is (= ::data-testing.subject/definition (mc/form (mc/deref (mr/schema ::data-testing.runner/definition))))))
+  (let [definition {:inputs [] :expectations [] :parameters {"id" 1}}]
+    (doseq [schema [::data-testing.runner/definition ::data-testing.subject/definition]]
+      (testing (str schema " admits the inputs, expectations and parameters of a test")
+        (is (mr/validate schema definition)))
+      (testing (str schema " refuses a key a run does not read")
+        (is (not (mr/validate schema (assoc definition :name "a test"))))))))
+
+(deftest validate-test-takes-the-definition-of-the-test-as-a-caller-holds-it-test
+  (mt/test-driver :postgres
+    (mt/with-temp [:model/Transform {transform-id :id} (data-testing.test-util/id-transform :people)]
+      (mt/with-test-user :crowberto
+        (let [transform  (t2/select-one :model/Transform :id transform-id)
+              definition {:inputs       [(data-testing.test-util/people-rows-input "id")]
+                          :expectations [{:type :empty :name "none" :sql "SELECT * FROM public.people_summary"}]}]
+          (testing "control: the inputs and expectations alone validate"
+            (is (nil? (data-testing.runner/validate-test :transform transform definition))))
+          (testing "the body of a request to create the test validates the same, its other keys left out"
+            (is (nil? (data-testing.runner/validate-test
+                       :transform transform
+                       (data-testing.runner/test-definition
+                        (assoc definition :name "a test" :description nil :transform_id transform-id))))))
+          (testing "so does the saved test"
+            (is (nil? (data-testing.runner/validate-test
+                       :transform transform
+                       (data-testing.runner/test-definition
+                        (assoc definition
+                               :id 1 :name "a test" :transform_id transform-id :creator_id (mt/user->id :crowberto)))))))
+          (testing "control: a definition holding a key a run does not read is refused"
+            (is (thrown? clojure.lang.ExceptionInfo
+                         (data-testing.runner/validate-test :transform transform (assoc definition :name "a test"))))))))))
+
+(deftest parameter-values-for-a-subject-without-parameters-are-refused-test
+  (mt/with-temp [:model/Card      {card-id :id}      {:dataset_query (lib/native-query (mt/metadata-provider)
+                                                                                       "SELECT ID FROM PUBLIC.PEOPLE")}
+                 :model/Transform {transform-id :id} (data-testing.test-util/id-transform :people)
+                 :model/Segment   {segment-id :id}   (data-testing.test-util/from-google-segment)]
+    (doseq [[subject-type subject] [[:card (t2/select-one :model/Card :id card-id)]
+                                    [:transform (t2/select-one :model/Transform :id transform-id)]
+                                    [:segment (t2/select-one :model/Segment :id segment-id)]]
+            :let [refusal (fn [parameters]
+                            (data-testing.test-util/refusal
+                             #(data-testing.runner/validate-test
+                               subject-type subject
+                               (cond-> {:inputs [] :expectations []}
+                                 parameters (assoc :parameters parameters)))
+                             :parameters))]]
+      (testing (str "a " (name subject-type) " test")
+        (testing "control: without parameter values, any refusal is for another reason"
+          (is (not= ::data-testing.errors/parameters-not-taken (:error-type (refusal nil))))
+          (is (not= ::data-testing.errors/parameters-not-taken (:error-type (refusal {})))))
+        (testing "with parameter values is refused, as a 400 naming them"
+          (let [{:keys [error-type message parameters]} (refusal {"status" "paid" "id" 1})]
+            (is (= ::data-testing.errors/parameters-not-taken error-type))
+            (is (= 400 (data-testing.errors/status-code error-type)))
+            (is (= ["id" "status"] parameters))
+            (is (re-find #"id, status" (str message)))))))))
+
 (deftest run-transform-test-rows-input-test
   (mt/test-drivers (data-testing.test-util/data-test-drivers)
     (with-people-transform
@@ -79,13 +142,6 @@
             (is (= :failed (run two-rows (str "SELECT * FROM " output " WHERE id = 2")))))
           (testing "no rows stand in for an empty table"
             (is (= :passed (run [] (str "SELECT * FROM " output))))))))))
-
-(defn- id+name
-  "The `id` and `name` columns of the output, typed as the current driver spells those types."
-  []
-  (let [[int-type text-type] (data-testing.test-util/cast-types)]
-    [{:name "id" :cast_type int-type}
-     {:name "name" :cast_type text-type}]))
 
 (defn- check-empty-expectation!
   [schema table transform description where expected]
@@ -252,7 +308,7 @@
         (testing "passes when the output matches the expected rows"
           (let [result (run-test! schema table transform one-row
                                   [{:type :equals :name "output" :format :rows
-                                    :columns (id+name)
+                                    :columns (data-testing.test-util/id+name)
                                     :rows    [{"id" 1 "name" "abc"}]}])]
             (is (= :passed (:status result)))
             (is (= [:passed] (mapv :status (:expectations result))))))))))
@@ -264,7 +320,7 @@
         (testing "a single differing cell is reported by column name"
           (let [result   (run-test! schema table transform one-row
                                     [{:type :equals :name "output" :format :rows
-                                      :columns (id+name)
+                                      :columns (data-testing.test-util/id+name)
                                       :rows    [{"id" 1 "name" "xyz"}]}])
                 [expect] (:expectations result)]
             (is (= :failed (:status result)))
@@ -293,7 +349,7 @@
           (let [result   (run-test! schema table transform
                                     (str "SELECT id, name FROM (" one-row " UNION ALL " one-row ") AS t")
                                     [{:type :equals :name "output" :format :rows
-                                      :columns (id+name)
+                                      :columns (data-testing.test-util/id+name)
                                       :rows    [{"id" 1 "name" "abc"}]}])
                 [expect] (:expectations result)]
             (is (= :failed (:status result)))
@@ -311,7 +367,7 @@
           (let [result (run-test! schema table transform
                                   (str "SELECT 1 AS id, CAST(NULL AS " (second (data-testing.test-util/cast-types)) ") AS name")
                                   [{:type :equals :name "output" :format :rows
-                                    :columns (id+name)
+                                    :columns (data-testing.test-util/id+name)
                                     :rows    [{"id" 1 "name" nil}]}])]
             (is (= :passed (:status result)))))))))
 
@@ -589,41 +645,6 @@
     (testing "a column that only a table function gives is left out"
       (is (= #{} (read "SELECT id FROM generate_series(1, 2) AS g"))))))
 
-(deftest h2-databases-are-refused-test
-  (testing "card, transform and segment tests on an H2 database are refused, when saved and when run"
-    (mt/test-driver :h2
-      (let [definition {:inputs       [(data-testing.test-util/people-rows-input "ID")]
-                        :expectations [{:type :empty :name "none" :sql "SELECT * FROM PEOPLE WHERE 1 = 0"}]}
-            refusal    (fn [thunk] (data-testing.test-util/refusal (fn [] (mt/with-test-user :crowberto (thunk)))))
-            expected   {:error-type ::data-testing.errors/unsupported-driver
-                        :message    "Data tests do not support H2 databases yet."}]
-        (mt/with-temp [:model/Card {card-id :id} {:dataset_query (let [mp (mt/metadata-provider)]
-                                                                   (lib/query mp (lib.metadata/table mp (mt/id :people))))}
-                       :model/Transform transform (data-testing.test-util/id-transform :people)
-                       :model/Segment segment (data-testing.test-util/from-google-segment)
-                       :model/CardTest card-test {:card_id card-id
-                                                  :inputs (:inputs definition)
-                                                  :expectations (:expectations definition)}
-                       :model/TransformTest transform-test {:transform_id (:id transform)
-                                                            :inputs (:inputs definition)
-                                                            :expectations (:expectations definition)}
-                       :model/SegmentTest segment-test {:segment_id (:id segment)
-                                                        :inputs (:inputs definition)
-                                                        :expectations (:expectations definition)}]
-          (let [card (t2/select-one :model/Card :id card-id)]
-            (testing "saving a card test"
-              (is (= expected (refusal #(data-testing.runner/validate-test :card card definition)))))
-            (testing "running a card test"
-              (is (= expected (refusal #(data-testing.runner/run-test! :card card card-test)))))
-            (testing "saving a transform test"
-              (is (= expected (refusal #(data-testing.runner/validate-test :transform transform definition)))))
-            (testing "running a transform test"
-              (is (= expected (refusal #(data-testing.runner/run-test! :transform transform transform-test)))))
-            (testing "saving a segment test"
-              (is (= expected (refusal #(data-testing.runner/validate-test :segment segment definition)))))
-            (testing "running a segment test"
-              (is (= expected (refusal #(data-testing.runner/run-test! :segment segment segment-test)))))))))))
-
 (defn- execute-on-test-data!
   "Executes `sql` on the Postgres test-data database, outside any data test, and returns its rows."
   [sql]
@@ -723,3 +744,22 @@
         (testing "a number followed by an alias, which SQLGlot cannot parse, is refused as unparseable"
           (is (=? {:error-type ::data-testing.errors/unparseable-source}
                   (refusal "SELECT 0o17 AS id FROM public.people" "SELECT * FROM {{output}} WHERE 1 = 0"))))))))
+
+(deftest h2-databases-do-not-support-data-tests-test
+  ;; A data test runs its SQL outside the H2 driver's own checks of native SQL, so the H2 driver must not offer
+  ;; `:transforms/testing`.
+  (testing "a data test whose subject is on an H2 database is refused as an unsupported driver"
+    (mt/test-driver :h2
+      (mt/with-temp [:model/Card card {:dataset_query (let [mp (mt/metadata-provider)]
+                                                        (lib/query mp (lib.metadata/table mp (mt/id :people))))}]
+        (let [definition {:inputs       [(data-testing.test-util/people-rows-input "ID")]
+                          :expectations [{:type :empty :name "none" :sql "SELECT * FROM PEOPLE WHERE 1 = 0"}]}
+              refusal    (data-testing.test-util/refusal
+                          #(mt/with-test-user :crowberto
+                             (data-testing.runner/validate-test :card card definition))
+                          :driver)]
+          (is (= {:error-type ::data-testing.errors/unsupported-driver
+                  :message    "This database (h2) does not support tests."
+                  :driver     :h2}
+                 refusal))
+          (is (= 422 (data-testing.errors/status-code (:error-type refusal)))))))))
