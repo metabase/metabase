@@ -11,6 +11,7 @@
    [java-time.api :as t]
    [metabase-enterprise.metabot.doctor.tools.common :as doctor.common]
    [metabase.driver.settings :as driver.settings]
+   [metabase.driver.util :as driver.u]
    [metabase.metabot.tools.core :as tools]
    [metabase.task-history.core :as task-history]
    [metabase.util :as u]
@@ -154,7 +155,7 @@
   "Each exception of the chain of `e`, outermost first, as its class name and its message. An `ExceptionInfo` shows
   only its message, because its class name tells nothing. The exceptions whose message is in `skip` are left out."
   [^Throwable e skip]
-  (->> (take-while some? (iterate ex-cause e))
+  (->> (u/full-exception-chain e)
        (remove #(some-> (ex-message %) skip))
        (map (fn [^Throwable ex]
               (let [message (ex-message ex)]
@@ -166,9 +167,9 @@
        distinct))
 
 (defn- connection-error
-  "The error text of a connection test of `db` with its stored details, or nil when Metabase connects.
-  `test-database-connection` returns nil only when the connection succeeds. A failure can have a nil `:message`, for
-  example when the driver throws an exception with no message.
+  "The error text of a connection test of `db` with its stored details, or nil when Metabase connects. It is the test
+  that a scheduled sync runs. With `:throw-exceptions`, the test returns true or throws. A failure can have no message,
+  for example when the driver throws an exception with no message.
 
   The text is the message of the driver, then the exception chain. The message of a driver is for a person who edits
   the connection form, and it can hide the cause: the chain has it, for example an `UnknownHostException`."
@@ -178,12 +179,14 @@
     ;; A scheduled sync tests an H2 or SQLite database too, so this test does the same.
     (binding [driver.settings/*allow-testing-h2-connections*     true
               driver.settings/*allow-testing-sqlite-connections* true]
-      (when-let [{:keys [message exception]} (warehouses/test-database-connection engine details
-                                                                                  :log-exception false
-                                                                                  :exception?    true)]
-        (let [chain (some-> exception (exception-chain #{message}))]
-          (cond-> (or message "the driver gave no error message.")
-            (seq chain) (str " Exceptions, outermost first: " (str/join " <- " chain))))))))
+      (try
+        (driver.u/can-connect-with-details? (keyword engine) details :throw-exceptions)
+        nil
+        (catch Throwable e
+          (let [message (or (:message (ex-data e)) (ex-message e))
+                chain   (exception-chain e #{message})]
+            (cond-> (or message "the driver gave no error message.")
+              (seq chain) (str " Exceptions, outermost first: " (str/join " <- " chain)))))))))
 
 (defrecord CheckDatabaseConnectionTool []
   tools/Tool

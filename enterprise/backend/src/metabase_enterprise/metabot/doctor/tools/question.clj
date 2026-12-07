@@ -26,12 +26,12 @@
   "The saved question, model or metric with `id`. A missing one is the declared `not-found` tool error."
   [id]
   (tools/with-entity {:kind :question :id id}
-    (api/check-404 (queries/card-query-info id :include [:name :query_type :database_id :table_id :archived]))))
+    (api/check-404 (queries/card-summary id))))
 
 (defn- question-line [{:keys [type query_type archived] :as card}]
   (str "Question: " (doctor.common/label card)
-       ", " (case (keyword type) :model "a model" :metric "a metric" "a saved question")
-       (case (keyword query_type) :native ", written in SQL" :query ", built in the query builder" "")
+       ", " (case type :model "a model" :metric "a metric" "a saved question")
+       (case query_type :native ", written in SQL" :query ", built in the query builder" "")
        (when archived ", in the trash")))
 
 (defn- table-line
@@ -46,16 +46,14 @@
              ", active in Metabase: the newest sync found it in the database."
              ", not active in Metabase: the newest sync did not find it in the database."))
 
-      table_id
-      (str "Table that it reads: id " table_id ", which is no longer in Metabase.")
-
-      (= :native (keyword query_type))
+      (= :native query_type)
       "Table that it reads: not recorded for a SQL question. Read its SQL with read_resource."
 
       :else
       "Table that it reads: not recorded.")))
 
 (defn- newest-sync-line [database-id]
+  ;; Only the end of the newest successful sync is used, so the window for failed tasks starts now.
   (let [summary (get (task-history/sync-summaries-for-databases [database-id] "sync" (t/offset-date-time))
                      database-id)]
     (str "Newest successful sync of the database ended: "
@@ -84,7 +82,10 @@
        (str "Newest runs of this question, newest first (up to " recent-run-count "):")]
       (or (seq (map run-line runs)) ["- none stored"])
       [(str "Newest successful run started: "
-            (if-let [started-at (queries/card-newest-success-started-at id)]
+            ;; Read the history again only when no shown run succeeded.
+            (if-let [started-at (or (:started_at (first (remove :error runs)))
+                                    (when (= recent-run-count (count runs))
+                                      (queries/card-newest-success-started-at id)))]
               (doctor.common/format-time started-at)
               "none stored"))
        (str "The runs are those of this saved question, from its page, dashboards and subscriptions, for as long as the "

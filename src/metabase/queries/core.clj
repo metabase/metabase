@@ -35,6 +35,7 @@
   card-newest-runs
   card-newest-success-started-at
   card-query-info
+  card-summary
   cards-queries-info
   not-referenced-run]
  [metabase.queries.models.card

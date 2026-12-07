@@ -245,6 +245,12 @@
                                   :group-by [:card_id]})
                       card-ids))
 
+(mu/defn card-summary
+  "The name, kind, database, table and trash state of the Card with `card-id`, or nil. It reads none of the query
+  columns, so the card schema upgrade does not run."
+  [card-id :- ::lib.schema.id/card]
+  (t2/select-one [:model/Card :id :name :type :query_type :database_id :table_id :archived] :id card-id))
+
 (mu/defn card-newest-runs
   "The `limit` newest QueryExecutions of the Card with `card-id`, newest first: when each started, its context, and its
   `:error`, which is nil for a run that succeeded."
@@ -252,15 +258,18 @@
    limit   :- ms/PositiveInt]
   (t2/select [:model/QueryExecution :started_at :context :error]
              :card_id card-id
-             {:order-by [[:started_at :desc] [:id :desc]]
+             {:order-by [[:started_at :desc]]
               :limit    limit}))
 
 (mu/defn card-newest-success-started-at
-  "When the newest QueryExecution of the Card with `card-id` that succeeded started, or nil."
+  "When the newest QueryExecution of the Card with `card-id` that succeeded started, or nil. The order and the limit,
+  not `max`, let the database walk the `(card_id, started_at)` index back and stop at the first success."
   [card-id :- ::lib.schema.id/card]
-  (:started_at (t2/query-one {:select [[[:max :started_at] :started_at]]
-                              :from   [(t2/table-name :model/QueryExecution)]
-                              :where  [:and [:= :card_id card-id] [:= :error nil]]})))
+  (t2/select-one-fn :started_at [:model/QueryExecution :started_at]
+                    :card_id card-id
+                    :error   nil
+                    {:order-by [[:started_at :desc]]
+                     :limit    1}))
 
 (def ^:private referenced-run-contexts
   "Contexts of runs of a Card made to feed another entity, not to show the Card's own results."
