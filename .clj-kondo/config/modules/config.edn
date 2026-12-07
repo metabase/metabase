@@ -3737,6 +3737,7 @@
    :model-imports #{:model/Action
                     :model/CacheConfig
                     :model/Card
+                    :model/DatabaseRouter
                     :model/Field
                     :model/Table
                     :model/Transform
