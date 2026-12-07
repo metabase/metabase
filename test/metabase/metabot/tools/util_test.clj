@@ -6,9 +6,11 @@
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.metabot.tools.test-util :as tools.tu]
    [metabase.metabot.tools.util :as metabot.tools.util]
-   [metabase.permissions.models.permissions :as perms]
+   [metabase.permissions.core :as perms]
+   [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.remote-sync.core :as remote-sync]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -511,3 +513,29 @@
         (testing "while synced content isn't official, they are the verified ones and those in Official collections"
           (mt/with-dynamic-fn-redefs [remote-sync/synced-content-official? (constantly false)]
             (is (= #{:official :verified} (curated)))))))))
+
+(deftest table-metric-models-skips-a-model-that-cannot-run-test
+  (testing "A model on the table whose query the user cannot run is passed over for one that runs"
+    (let [mp         (mt/metadata-provider)
+          venues-q   (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+          ;; VENUES joined to CATEGORIES, a table the user is blocked from
+          joined-q   (lib/join venues-q
+                               (lib/join-clause (lib.metadata/table mp (mt/id :categories))
+                                                [(lib/= (lib.metadata/field mp (mt/id :venues :category_id))
+                                                        (lib.metadata/field mp (mt/id :categories :id)))]))
+          model-card (fn [card-name query]
+                       {:name card-name :type :model :database_id (mt/id) :table_id (mt/id :venues)
+                        :dataset_query query})]
+      ;; the joined model is created first, so it has the lower ID
+      (mt/with-temp [:model/Card {joined-id :id} (model-card "Venues with categories" joined-q)
+                     :model/Card {plain-id :id}  (model-card "Venues" venues-q)]
+        (mt/with-no-data-perms-for-all-users!
+          (perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+          (perms/set-table-permission! (perms-group/all-users) (mt/id :categories) :perms/view-data :blocked)
+          (mt/with-test-user :rasta
+            (let [runs? #(shared.content-store/card-sources-accessible?
+                          (lib/query mp (lib.metadata/card mp %)))]
+              (is (not (runs? joined-id)) "precondition: the query processor refuses the joined model")
+              (is (runs? plain-id) "precondition: the query processor runs the plain model"))
+            (is (= plain-id
+                   (get-in (metabot.tools.util/table-metric-models [(mt/id :venues)]) [(mt/id :venues) :id])))))))))
