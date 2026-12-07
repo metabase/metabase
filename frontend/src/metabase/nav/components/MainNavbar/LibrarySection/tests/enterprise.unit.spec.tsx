@@ -173,6 +173,54 @@ describe("LibrarySection", () => {
       ).not.toBeInTheDocument();
     });
 
+    it("should render readable library sections from root items without readable library", async () => {
+      await setup({
+        collections: [
+          createChildCollection({
+            id: 10,
+            name: "Data",
+            type: "library-data",
+            location: "/",
+            here: ["table"],
+            below: undefined,
+          }),
+          createChildCollection({ id: 11, name: "Metrics", location: "/" }),
+        ],
+      });
+
+      const section = await screen.findByRole("section", { name: "Library" });
+      expect(
+        within(section).getByRole("treeitem", { name: "Data" }),
+      ).toBeInTheDocument();
+      expect(
+        within(section).getByRole("treeitem", { name: "Metrics" }),
+      ).toBeInTheDocument();
+    });
+
+    it("should group readable library collections under their section without readable library or section", async () => {
+      await setup({
+        collections: [
+          createChildCollection({
+            id: 12,
+            name: "Team metrics",
+            is_library_root: false,
+            location: "/",
+          }),
+        ],
+      });
+
+      const section = await screen.findByRole("section", { name: "Library" });
+      await userEvent.click(
+        within(
+          within(section).getByRole("treeitem", { name: "Metrics" }),
+        ).getByRole("button", { name: "Expand" }),
+      );
+
+      expect(
+        within(section).getByRole("treeitem", { name: "Team metrics" }),
+      ).toBeInTheDocument();
+    });
+
     it("should not render when no library collection exists", async () => {
       const regularCollection = createMockCollection({
         id: 2,

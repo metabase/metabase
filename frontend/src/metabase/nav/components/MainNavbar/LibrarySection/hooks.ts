@@ -1,21 +1,39 @@
 import { useMemo } from "react";
 
 import { skipToken, useListCollectionItemsQuery } from "metabase/api";
+import { isLibraryCollection } from "metabase/common/collections/utils";
 import type { NavbarCollection } from "metabase/nav/types";
-import { PLUGIN_LIBRARY } from "metabase/plugins";
 
 import { isVisibleCollection } from "../CollectionTree";
+import { ROOT_COLLECTIONS_REQUEST } from "../constants";
 import { getChildCollectionsRequest } from "../utils";
 
 import { getLibraryTree } from "./utils";
 
 export function useLibraryTree(): NavbarCollection[] {
-  const { data: libraryCollection } = PLUGIN_LIBRARY.useGetLibraryCollection();
-  const { data } = useListCollectionItemsQuery(
+  const { data: rootItems } = useListCollectionItemsQuery(
+    ROOT_COLLECTIONS_REQUEST,
+  );
+  const rootLibraryCollections = useMemo(
+    () => (rootItems?.data ?? []).filter(isLibraryCollection),
+    [rootItems],
+  );
+  const libraryCollection = rootLibraryCollections.find(
+    (collection) => collection.type === "library",
+  );
+  const { data: libraryItems } = useListCollectionItemsQuery(
     libraryCollection != null && isVisibleCollection(libraryCollection)
       ? getChildCollectionsRequest(libraryCollection)
       : skipToken,
   );
 
-  return useMemo(() => getLibraryTree(data?.data ?? []), [data]);
+  return useMemo(
+    () =>
+      getLibraryTree(
+        libraryCollection != null
+          ? (libraryItems?.data ?? [])
+          : rootLibraryCollections,
+      ),
+    [libraryCollection, libraryItems, rootLibraryCollections],
+  );
 }
