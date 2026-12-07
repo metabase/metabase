@@ -9,6 +9,7 @@
    [metabase.actions.models :as action]
    [metabase.analytics.core :as analytics]
    [metabase.api.common :as api]
+   [metabase.driver :as driver]
    ;; legacy usage, do not use this in new code
    ^{:clj-kondo/ignore [:discouraged-namespace]} [metabase.legacy-mbql.schema :as mbql.s]
    [metabase.lib.schema :as lib.schema]
@@ -44,7 +45,8 @@
           substituted-query (-> query
                                 (assoc :parameters parameters))]
       (log/debugf "Query (before preprocessing):\n\n%s" (u/pprint-to-str substituted-query))
-      (binding [qp.perms/*card-id* model-id]
+      (binding [qp.perms/*card-id*                    model-id
+                driver/*impersonated-write-query?* true]
         (actions.audit/with-audited-execution
           {:action       :query/execute
            :action-id    (:id action)

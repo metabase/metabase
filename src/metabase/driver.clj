@@ -1868,6 +1868,11 @@
         false
         (throw e)))))
 
+(def ^:dynamic ^{:added "0.58.0"} *impersonated-write-query?*
+  "Bound to `true` while a custom action runs a write query. Then [[validate-impersonated-query]] allows a single
+  insert, update, or delete statement instead of a single select statement."
+  false)
+
 (defmulti validate-impersonated-query
   "Validates a query for impersonation. Returns the query if it is valid and throws otherwise."
   {:added "0.60.0" :arglists '([driver query])}
