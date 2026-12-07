@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
@@ -11,6 +12,7 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import { openInBlankWindow } from "metabase/utils/dom";
 import type { Collection } from "metabase-types/api";
 import {
   createMockCollection,
@@ -19,8 +21,12 @@ import {
 
 import { OfficialCollectionsWarning } from "./OfficialCollectionsWarning";
 
-const TITLE =
-  "Official collections and verification are hidden with git integration";
+jest.mock("metabase/utils/dom", () => ({
+  ...jest.requireActual("metabase/utils/dom"),
+  openInBlankWindow: jest.fn(),
+}));
+
+const TITLE = "Move your old Official collections to git";
 
 const OFFICIAL_COLLECTION = createMockCollection({
   id: 1,
@@ -50,6 +56,10 @@ function setup({ collections }: SetupOpts) {
 }
 
 describe("OfficialCollectionsWarning (enterprise)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
   it("shows warning when official collections exist", async () => {
     setup({ collections: [REGULAR_COLLECTION, OFFICIAL_COLLECTION] });
 
@@ -74,6 +84,32 @@ describe("OfficialCollectionsWarning (enterprise)", () => {
     expect(
       within(table).getByRole("row", { name: /Campaigns/ }),
     ).toHaveAttribute("aria-level", "2");
+  });
+
+  it("opens official collections in new tab", async () => {
+    setup({ collections: [OFFICIAL_COLLECTION] });
+
+    await userEvent.click(await screen.findByText("Sales"));
+
+    expect(openInBlankWindow).toHaveBeenCalledTimes(1);
+    expect(openInBlankWindow).toHaveBeenCalledWith("/collection/1-sales");
+  });
+
+  it("collapses collections without opening them", async () => {
+    const officialChild = createMockCollection({
+      id: 3,
+      name: "Campaigns",
+      authority_level: "official",
+      effective_ancestors: [REGULAR_COLLECTION],
+    });
+    setup({ collections: [officialChild] });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Collapse" }),
+    );
+
+    expect(screen.queryByText("Campaigns")).not.toBeInTheDocument();
+    expect(openInBlankWindow).not.toHaveBeenCalled();
   });
 
   it("hides warning without official collections", async () => {
