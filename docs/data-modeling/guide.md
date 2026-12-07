@@ -54,9 +54,9 @@ You don't have to build everything at once. Start with one metric, like revenue,
 
 ![The definition of the Payments transform: a SQL query that joins invoices to accounts, removes duplicates, and filters out internal test accounts.](images/guide-transforms.png)
 
-Raw data usually isn't in the shape you want to analyze. Data about one thing might come from several sources, like payments from your billing system and accounts from your CRM. Some rows might be duplicates, for example when the same event gets loaded twice. And some of the logic your definitions depend on, like which accounts are internal test accounts, might not be stored anywhere.
+Raw data usually isn't in the shape you want to analyze. Data about one thing might come from several sources, like payments from your billing system and accounts from your CRM. Some rows might be duplicates, for example when the same event gets recorded twice. And some of the logic your definitions depend on, like which accounts are internal test accounts, might not be stored anywhere.
 
-You can fix these problems with [transforms](transforms/transforms-overview.md). A transform runs a query and saves the results as a table in your database. Use transforms to:
+You can fix these kinds of problems with [transforms](transforms/transforms-overview.md). A transform runs a query and saves the results as a table in your database. Use transforms to:
 
 - Combine tables from different sources into one table.
 - Remove duplicate rows.
@@ -92,7 +92,7 @@ Set the [visibility layer](metadata/managing-tables.md#visibility-layer) of your
 
 To hide columns people and AI agents don't need, like internal IDs or load timestamps, set their [visibility](metadata/metadata-editing.md#field-visibility) to **Do not include**. Hidden columns don't show up in the query builder.
 
-Keep in mind that hiding isn't a permission: people with SQL access can still query hidden tables and columns. To actually restrict access, use [data permissions](../permissions/data.md).
+**Hiding columns is NOT a permissions solution**: people with SQL access can still query hidden tables and columns. To actually restrict access, use [data permissions](../permissions/data.md).
 
 ### Rename and describe tables and columns
 
@@ -184,17 +184,17 @@ You manage published content in _Data Studio > Library > Semantic layer_.
 
 [Publish](semantic-layer/published-tables.md#publish-a-table-from-the-semantic-layer) the final tables your transforms created in [step 1](#step-1-shape-your-data) to your semantic layer. Put them in **Data** collection in the semantic layer, or one of its subcollections.
 
-Published tables will be prioritized as sources for new questions.
+Data pickers prioritize published tables as sources for new questions, so they'll show up first in dropdown menus.
 
 Groups that can view the collection you publish a table to can get query access to the table. See [Control who can see and edit published content](#control-who-can-see-and-edit-published-content).
 
 ### Publish metrics
 
-Save the metrics you want people and AI agents to use in **Metrics**, or move existing metrics there to signal that they're
+Save the metrics you want people and AI agents to use in **Metrics**, or move existing metrics there to signal that the metrics are official (that is, the metrics the agents should prefer when giving answers).
 
 ### Use official collections and verification
 
-Put dashboards and questions that use your definitions in an [official collection](../exploration-and-organization/collections.md#official-collections). You can also [verify](../exploration-and-organization/content-verification.md) individual questions and models.
+Put important dashboards and questions built on your published tables in an [official collection](../exploration-and-organization/collections.md#official-collections). You can also [verify](../exploration-and-organization/content-verification.md) individual questions and models.
 
 ## Step 5: Govern access and changes
 
