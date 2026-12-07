@@ -55,6 +55,16 @@
   ["ProxyPort" "CFProxyPort" "UseProxy" "UseCFProxy" "UseSystemProxy" "ProxyIgnoreList" "OAuth2RedirectUrlPort"
    "EnableOIDCDiscovery" "OAuthDiscoveryMode"])
 
+(defmethod driver/file-path-parameters :databricks
+  [_driver]
+  {"SSLTrustStore" :read
+   "SSLKeyStore"   :read})
+
+(defmethod driver/non-file-path-parameters :databricks
+  [_driver]
+  ["AllowSelfSignedCerts" "CheckCertRevocation" "EnableDirectResults" "EnableSQLExecDirectResults" "EnableTokenCache"
+   "UseSystemTrustStore" "enableMultipleCatalogSupport" "httppath" "loglevel"])
+
 (doseq [[feature supported?] {:basic-aggregations              true
                               :binning                         true
                               :database-routing                true

@@ -46,6 +46,10 @@
   ["DataZoneDomainId" "DataZoneDomainRegion" "OutputLocation" "PingPartnerSpId" "ProxyEnabledForIdP"
    "ProxyExemptHosts" "ProxyPassword" "ProxyPort" "ProxyUsername"])
 
+(defmethod driver/non-file-path-parameters :athena
+  [_driver]
+  ["Catalog" "IdpWellKnownConfigurationUrl" "LogLevel" "OutputLocation" "SsoLoginUrl"])
+
 (defmethod driver/disallowed-connection-parameters :athena
   [driver]
   (into ((get-method driver/disallowed-connection-parameters :sql-jdbc) driver)

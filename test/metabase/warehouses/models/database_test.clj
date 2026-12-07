@@ -1549,3 +1549,22 @@
                         (events.tu/statement-count! #(database/delete-databases! ids))))]
         (delete! 1)
         (is (= (delete! 2) (delete! 6)))))))
+
+(deftest file-path-parameters-are-validated-on-save-test
+  ;; checked on the model, as hosts are, so a database that never went through a connection test (serialization
+  ;; import, config files) cannot carry one either
+  (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"]
+    (mt/with-model-cleanup [:model/Database]
+      (let [details     {:host "localhost"}
+            bad-details (assoc details :additional-options "sslrootcert=/etc/ca.pem")]
+        (testing "on create"
+          (is (thrown-with-msg?
+               clojure.lang.ExceptionInfo
+               #"Reading from path is disallowed"
+               (database/create-databases! [{:engine :postgres :name "file-path-parameters" :details bad-details}]))))
+        (testing "on update"
+          (let [[db] (database/create-databases! [{:engine :postgres :name "file-path-parameters" :details details}])]
+            (is (thrown-with-msg?
+                 clojure.lang.ExceptionInfo
+                 #"Reading from path is disallowed"
+                 (database/update-databases! [{:id (:id db) :details bad-details}])))))))))

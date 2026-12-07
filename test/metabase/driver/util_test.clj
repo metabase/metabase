@@ -4,6 +4,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer :all]
+   [metabase.auth-provider.core :as auth-provider]
    [metabase.config.core :as config]
    [metabase.driver :as driver]
    [metabase.driver.h2 :as h2]
@@ -21,7 +22,8 @@
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.json :as json]
-   [metabase.util.snake-hating-map :as snake-hating-map])
+   [metabase.util.snake-hating-map :as snake-hating-map]
+   [toucan2.core :as t2])
   (:import
    (java.sql SQLException)
    (javax.net.ssl SSLSocketFactory)))
@@ -989,6 +991,196 @@
     (mt/with-temp-env-var-value! [mb-warehouse-allowed-networks "allow-private"]
       (is (= :allow-private
              (startup/def-startup-validation! ::driver.settings/warehouse-allowed-networks))))))
+
+(driver/register! ::url-paths-driver, :abstract? true)
+
+(defmethod driver/file-path-parameters ::url-paths-driver
+  [_driver]
+  {"sslrootcert" :read, "logPath" :write, "allowedLocalPaths" :read-write})
+
+(driver/register! ::keystore-paths-driver, :abstract? true)
+
+(defmethod driver/file-path-parameters ::keystore-paths-driver
+  [_driver]
+  {"trustStore" :read, "clientKey" :read})
+
+(defn- path-refusal
+  "The `:access` of the path refusal `thunk` throws, or nil when it throws none. Rethrows any other error, so a check
+  that fails for another reason does not pass as no refusal."
+  [thunk]
+  (try
+    (thunk)
+    nil
+    (catch clojure.lang.ExceptionInfo e
+      (if (contains? (ex-data e) :file-path)
+        (:access (ex-data e))
+        (throw e)))))
+
+(defn- refusal!
+  [driver details]
+  (path-refusal #(driver.u/validate-connection-file-paths! driver details)))
+
+(deftest validate-connection-file-paths!-test
+  ;; the working directory is outside both allowlists, so a value misread as a relative path is refused
+  (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"
+                                mb-writable-paths "/writable-dir"]
+    (testing "a declared parameter is checked as a detail key or in `:additional-options`, in any case"
+      (are [details access] (= access (refusal! ::url-paths-driver details))
+        {:sslrootcert "/etc/ca.pem"}                                   :read
+        {:SSLROOTCERT "/etc/ca.pem"}                                   :read
+        {:additional-options "sslrootcert=/etc/ca.pem"}                :read
+        {:additional-options "a=1&SslRootCert=/etc/ca.pem"}            :read
+        {:additional-options "logPath=/allowed-dir/x.log"}             :write
+        {:additional-options "logpath=/writable-dir/x.log"}            nil
+        {:sslrootcert "/allowed-dir/ca.pem"}                           nil
+        {:additional-options "sslrootcert=/allowed-dir/ca.pem&a=/etc"} nil
+        {:additional-options "other=/etc/ca.pem"}                      nil
+        {}                                                             nil))
+    (testing "a name is matched the way `equalsIgnoreCase` matches it, as mssql-jdbc does"
+      (are [options] (= :read (refusal! ::keystore-paths-driver {:additional-options options}))
+        ;; `ſ` (long s) upper-cases to `S`, `ı` (dotless i) to `I`
+        "encrypt=true;truſtStore=/etc/x.jks"
+        "encrypt=true;clıentKey=/etc/x.pem"
+        "trust_store=/etc/x.jks"))
+    (testing "a percent-encoded name is matched as the client decodes it"
+      ;; `%zz` is not valid percent-encoding, so the options cannot be decoded as a whole: only the name decodes
+      (is (= :read (refusal! ::url-paths-driver {:additional-options "sslr%6Fotcert=/etc/ca.pem&x=%zz"}))))
+    (testing "a percent-encoded value is checked as the client decodes it"
+      (is (= :read (refusal! ::url-paths-driver
+                             {:additional-options "sslrootcert=/allowed-dir/..%2F..%2Fetc%2Fpasswd&x=%zz"}))))
+    (testing "a parameter smuggled inside another's percent-encoded value is seen"
+      ;; presto-jdbc decodes the whole query string before splitting it, so `%26` is a `&` to it: this is one entry
+      ;; to us and two to the client
+      (is (= :read (refusal! ::url-paths-driver {:additional-options "other=a%26sslrootcert%3D%2Fetc%2Fca.pem"}))))
+    (testing "a value that parses as a URL is checked as the URL reads"
+      (are [value access] (= access (refusal! ::keystore-paths-driver {:additional-options (str "trustStore=" value)}))
+        "file:///etc/ca.pem"                                                :read
+        "file:/allowed-dir/ca.pem"                                          nil
+        "file:///allowed-dir/ca.pem"                                        nil
+        "file://localhost/allowed-dir/ca.pem"                               nil
+        ;; any URL that reads from elsewhere than a local file is outside the allowlist
+        "file://host/allowed-dir/x"                                         :read
+        "http://example.com/allowed-dir/x"                                  :read
+        ;; mariadb opens `/etc/passwd` as the archive; normalized as a path this is `/allowed-dir/x`
+        "jar:file:/etc/passwd!/../../../../../../../../../../allowed-dir/x" :read
+        ;; `URL` drops the `url:` prefix and opens `/etc/hosts`
+        "url:file:/etc/hosts"                                               :read))
+    (testing "each entry of a comma-separated list of paths is checked, a URL entry as the URL reads"
+      (is (= :read (refusal! ::url-paths-driver {:sslrootcert "/allowed-dir/x,/etc"})))
+      (is (= :read (refusal! ::url-paths-driver {:sslrootcert "/allowed-dir/x,file:///etc/passwd"}))))
+    (testing "a parameter the client both reads and writes through has to be in both lists"
+      (is (= :read (refusal! ::url-paths-driver {:additional-options "allowedLocalPaths=/writable-dir"})))
+      (is (= :write (refusal! ::url-paths-driver {:additional-options "allowedLocalPaths=/allowed-dir"}))))
+    (testing "surrounding whitespace, which a client may trim, does not hide a path"
+      (is (= :read (refusal! ::url-paths-driver {:additional-options "sslrootcert= /etc/ca.pem "}))))
+    (testing "every occurrence of a repeated parameter is checked, not just the last"
+      (is (= :read (refusal! ::url-paths-driver
+                             {:additional-options "sslrootcert=/etc/ca.pem&sslrootcert=/allowed-dir/ca.pem"}))))
+    (testing "options are split on `&`, `;` and `,`, so a value is seen whichever one the client splits on"
+      (are [options access] (= access (refusal! ::keystore-paths-driver {:additional-options options}))
+        "a=1;trustStore=/etc/ts.jks"                    :read
+        "a=1&trustStore=/etc/ts.jks"                    :read
+        "a=1,trustStore=/etc/ts.jks"                    :read
+        ;; to a client that does not split on `&`, the value is `/allowed-dir/a&b=/../../etc/x`
+        "trustStore=/allowed-dir/a&b=/../../etc/x"      :read
+        "a=1;trustStore=/allowed-dir/ts.jks"            nil))
+    (testing "a brace-quoted value is read whole, separators and all"
+      ;; mssql-jdbc reads `{/allowed-dir/x;/../../etc/passwd}` as one value, `/etc/passwd` once normalized
+      (is (= :read (refusal! ::keystore-paths-driver
+                             {:additional-options "trustStore={/allowed-dir/x;/../../../etc/passwd};a=1"})))
+      (is (nil? (refusal! ::keystore-paths-driver {:additional-options "trustStore={/allowed-dir/ts.jks};a=1"}))))
+    (testing "a value no path can be made of is refused with a 400"
+      (is (=? {:status-code 400, :access :read}
+              (try (driver.u/validate-connection-file-paths! ::url-paths-driver {:sslrootcert "/allowed-dir/x\u0000y"})
+                   nil
+                   (catch clojure.lang.ExceptionInfo e
+                     (ex-data e))))))
+    (testing "a driver that declares no parameters is not checked"
+      (is (nil? (refusal! ::no-tunnel-driver {:sslrootcert "/etc/ca.pem"}))))))
+
+(deftest validate-connection-file-paths!-relative-file-url-test
+  (testing "a relative `file:` URL is read from the working directory, as `URL` reads it"
+    (let [cwd (System/getProperty "user.dir")]
+      (mt/with-temp-env-var-value! [mb-readable-paths cwd
+                                    mb-writable-paths cwd]
+        (is (= :read (refusal! ::keystore-paths-driver {:additional-options "trustStore=file:../x.jks"})))
+        (is (nil? (refusal! ::keystore-paths-driver {:additional-options "trustStore=file:x.jks"})))))))
+
+(driver/register! ::must-not-be-consulted-driver, :abstract? true)
+
+(defmethod driver/file-path-parameters ::must-not-be-consulted-driver
+  [_driver]
+  (throw (ex-info "consulted the driver" {})))
+
+(deftest validate-connection-file-paths!-skips-the-driver-when-every-path-is-allowed-test
+  (testing "when every path is readable and writable nothing can be refused, so the driver is not consulted"
+    (mt/with-temp-env-var-value! [mb-readable-paths "/"
+                                  mb-writable-paths "/"]
+      (is (nil? (driver.u/validate-connection-file-paths! ::must-not-be-consulted-driver
+                                                          {:sslrootcert "/etc/ca.pem"})))))
+  (testing "one restricted allowlist is enough for the check to run"
+    (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"
+                                  mb-writable-paths "/"]
+      (is (= :read (refusal! ::url-paths-driver {:sslrootcert "/etc/ca.pem"}))))))
+
+(deftest validate-connection-parameters!-checks-file-paths-test
+  (testing "every caller of `validate-connection-parameters!` checks file paths too"
+    (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"]
+      (is (= :read (path-refusal #(driver.u/validate-connection-parameters!
+                                   ::url-paths-driver {:additional-options "sslrootcert=/etc/ca.pem"}))))
+      (is (nil? (driver.u/validate-connection-parameters!
+                 ::url-paths-driver {:additional-options "sslrootcert=/allowed-dir/ca.pem"}))))))
+
+(deftest file-paths-are-checked-before-a-connection-test-test
+  (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"]
+    (let [details {:host "localhost" :port 5432 :dbname "db" :additional-options "sslrootcert=/etc/ca.pem"}]
+      (testing "a connection test"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
+                              (driver.u/can-connect-with-details? :postgres details true))))
+      (testing "the health check, which calls `can-connect?` directly"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
+                              (driver/can-connect? :postgres details)))))))
+
+(deftest file-path-parameters-checked-before-connecting-test
+  ;; a Database stored before the paths were restricted (or imported, or provisioned from a config file) is refused
+  ;; when its pool is created, and so is a path that only an auth provider's response sets
+  (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"]
+    (let [base       {:host "db.example.com" :port 5432 :dbname "db"}
+          pool!      (fn [details]
+                       (#'sql-jdbc.conn/create-pool!
+                        (driver.u/ensure-lib-database (t2/instance :model/Database {:id      Integer/MAX_VALUE
+                                                                                    :engine  :postgres
+                                                                                    :details details}))))
+          unpooled!  (fn [details]
+                       (sql-jdbc.conn/with-connection-spec-for-testing-connection [_spec [:postgres details]]
+                         ::reached))]
+      (testing "a path in the stored details"
+        (let [details (assoc base :additional-options "sslrootcert=/etc/ca.pem")]
+          (testing "when a connection pool is created"
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed" (pool! details))))
+          (testing "when a connection is opened outside the pools"
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed" (unpooled! details))))))
+      (testing "a path that the auth provider's response sets"
+        (let [details (assoc base
+                             :use-auth-provider true
+                             :auth-provider     "http"
+                             :http-auth-url     "https://auth.example.com/token")]
+          (mt/with-dynamic-fn-redefs [auth-provider/fetch-auth (constantly {:sslrootcert "/etc/ca.pem"})]
+            (testing "when a connection pool is created"
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed" (pool! details))))
+            (testing "when a connection is opened outside the pools"
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Reading from path is disallowed"
+                                    (unpooled! details))))))))))
+
+(deftest url-building-details-cannot-carry-a-file-parameter-test
+  (testing "a file parameter spliced into the URL through a detail is refused"
+    (mt/with-temp-env-var-value! [mb-readable-paths "/allowed-dir"]
+      (is (=? {:status-code 400}
+              (try (driver.u/validate-connection-parameters!
+                    :postgres {:host "localhost" :port 5432 :dbname "db?sslrootcert=/etc/x"})
+                   nil
+                   (catch clojure.lang.ExceptionInfo e
+                     (ex-data e))))))))
 
 (deftest ^:parallel normalize-connection-parameter-test
   (are [s expected] (= expected (#'driver.u/normalize-connection-parameter s))
