@@ -115,6 +115,16 @@ Turn this option **ON** to scan a sample of values every time Metabase runs a [s
 
 A fingerprinting query examines the first 10,000 rows from each column and uses that data to guesstimate how many unique values each column has, what the minimum and maximum values are for numeric and timestamp columns, and so on. If you leave this option **OFF**, Metabase will only fingerprint your columns once during setup.
 
+## Primary keys
+
+When Metabase syncs a ClickHouse table, it sets the semantic type of each primary key column to [Entity Key](../../data-modeling/metadata/semantic-types.md#semantic-types-for-any-field). If the table has no `PRIMARY KEY` clause, ClickHouse uses the `ORDER BY` key as the primary key. For example, a table with `ORDER BY (id, created_at)` gets two Entity Key columns: `id` and `created_at`.
+
+If a primary key column already has a semantic type, Metabase keeps it. To make that column an Entity Key, change its semantic type in [table metadata](../../data-modeling/metadata/metadata-editing.md#semantic-type).
+
+Metabase marks only plain columns in the key, not expressions. In a key like `ORDER BY (toDate(created_at), id)`, Metabase marks `id` but not `created_at`.
+
+ClickHouse doesn't have foreign keys. To connect related tables, set a column's semantic type to [Foreign Key](../../data-modeling/metadata/semantic-types.md#semantic-types-for-any-field), then pick the Entity Key column of the other table as its target.
+
 ## Writable connection
 
 Set up an additional connection used for write operations. See [Writable connections](../writable-connection.md).
