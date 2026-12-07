@@ -104,7 +104,10 @@ const CollectionCaptionIcon = ({ collection }: { collection: Collection }) => {
     );
   }
 
-  if (isSyncedCollection(collection) && !isTenantUser) {
+  if (
+    isSyncedCollection(collection, { isRemoteSyncEnabled }) &&
+    !isTenantUser
+  ) {
     // external users should see the normal icon, they should not know about what synced collections are
     return <Icon name="synced_collection" size={24} c="core-brand" />;
   }

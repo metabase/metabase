@@ -69,9 +69,16 @@ describe("useGetIcon (enterprise)", () => {
     });
 
     it("should return the correct icon for a remote synced collection", () => {
-      const getIcon = createGetIcon();
+      const getIcon = createGetIcon({ isRemoteSyncEnabled: true });
       expect(getIcon({ model: "collection", is_remote_synced: true })).toEqual({
         name: "synced_collection",
+      });
+    });
+
+    it("should return regular icon for remote synced collection when remote sync is disabled", () => {
+      const getIcon = createGetIcon({ isRemoteSyncEnabled: false });
+      expect(getIcon({ model: "collection", is_remote_synced: true })).toEqual({
+        name: "folder",
       });
     });
 
