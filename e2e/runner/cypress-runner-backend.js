@@ -48,6 +48,9 @@ process.env.MB_SAMPLE_DATABASE_ENGINE = "h2";
 process.env.MB_WAREHOUSE_ALLOWED_NETWORKS = "allow-all";
 // Metabot specs use a mock LLM server on localhost, so E2E runs must allow loopback LLM endpoints.
 process.env.MB_LLM_ALLOWED_NETWORKS = "allow-all";
+// A <module>.db function called with arguments that break its schema throws in E2E, so a mismatch fails the spec
+// before the same call reaches prod, where the default only logs a warning. Set to "warn" to only log.
+process.env.MB_ARG_CHECK_FAILURES = process.env.MB_ARG_CHECK_FAILURES || "throw";
 
 if (!process.env.CI) {
   // Use a temporary copy of the sample db so it won't use and lock the db used for local development
