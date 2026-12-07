@@ -187,11 +187,17 @@ describe("LibrarySection", () => {
             id: 10,
             name: "Data",
             type: "library-data",
-            location: "/",
+            location: "/1/",
+            effective_location: "/",
             here: ["table"],
             below: undefined,
           }),
-          createChildCollection({ id: 11, name: "Metrics", location: "/" }),
+          createChildCollection({
+            id: 11,
+            name: "Metrics",
+            location: "/1/",
+            effective_location: "/",
+          }),
         ],
       });
 
@@ -211,7 +217,8 @@ describe("LibrarySection", () => {
             id: 12,
             name: "Team metrics",
             is_library_root: false,
-            location: "/",
+            location: "/1/10/",
+            effective_location: "/",
           }),
         ],
       });
