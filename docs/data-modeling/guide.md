@@ -23,15 +23,13 @@ Each step builds on the ones before it (a metric is only as good as the table me
 
 In the examples, we'll define revenue using a `payments` table and an `accounts` table.
 
-
-
 ## Before you start
 
 Most of this work happens in [Data Studio](data-studio.md), which you can use if you're an admin or, on Pro and Enterprise plans, in the [Data Analysts](../people-and-groups/managing.md#data-analysts) group.
 
 Available on all plans:
 
-- Query-based [transforms](transforms/transforms-overview.md) on self-hosted Metabase. On Metabase Cloud, transforms need an add-on, but your first few runs are free. See [Transform add-ons](transforms/addons.md).
+- Query-based [transforms](transforms/transforms-overview.md) on self-hosted Metabase. On Metabase Cloud, transforms need an add-on (with some free runs for you to try them out). See [Transform add-ons](transforms/addons.md).
 - [Table metadata](metadata/managing-tables.md).
 - [Segments](semantic-layer/segments.md) and [measures](semantic-layer/measures.md).
 - The [glossary](semantic-layer/glossary.md).
