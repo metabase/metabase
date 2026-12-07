@@ -187,7 +187,7 @@ let poisoned = false;
  * Whether the worker is spent: a test outlived its deadline or its heap limit,
  * or React is stuck inside a commit. A test body cannot be cancelled, and in a
  * shared process it keeps registering routes and timers for later tests to
- * trip over.
+ * trip over. Stuck React fails every later render in the worker.
  */
 export function isPoisoned(): boolean {
   return poisoned;
@@ -223,7 +223,7 @@ export function withDeadline<T>(
   const limits = new Promise<never>((_, reject) => {
     deadline = realSetTimeout(() => {
       stop();
-      poisoned = true;
+      poisonWorker();
       reject(
         new TestTimeoutError(
           `Exceeded timeout of ${timeoutMs} ms for a ${kind}.\nAdd a timeout value to this ${kind} to increase the timeout, if this is a long-running ${kind}. See https://jestjs.io/docs/api#testname-fn-timeout.`,
@@ -237,7 +237,7 @@ export function withDeadline<T>(
       const growthMb = heapUsedMb() - heapAtStartMb;
       if (growthMb > TEST_HEAP_LIMIT_MB) {
         stop();
-        poisoned = true;
+        poisonWorker();
         reject(
           new TestTimeoutError(
             `The ${kind} was stopped after it added ${growthMb} MB of heap`,

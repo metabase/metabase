@@ -361,6 +361,8 @@ async function runChildren(
   suite: Suite,
   hooks: HookChain,
 ): Promise<void> {
+  // In a spent worker, every later test and block of this file is skipped:
+  // its results would only show what the earlier test left behind.
   for (const child of suite.children) {
     if (child.type === "suite") {
       const skip = isPoisoned() || child.suite.mode === "skip";
@@ -372,10 +374,6 @@ async function runChildren(
       );
       continue;
     }
-    // A test that outlived its deadline is still running and still writing
-    // to the shared registries, and stuck React fails every later render. So
-    // after either, every later test and block of this file is skipped rather
-    // than scored against that mess.
     const identity = { ancestors: child.path, title: child.name };
     if (child.mode === "todo") {
       recordTodo([identity]);

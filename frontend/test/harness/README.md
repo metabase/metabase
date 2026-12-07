@@ -92,7 +92,7 @@ the next file. Inside a file, the check runs only after a failure. So when a
 test passes but leaves React stuck, the next test of the file that renders
 fails, and the log names that test.
 
-One case is handled: a package that a spec file's `jest.mock` reaches. When a
+Another case is handled: a package that a spec file's `jest.mock` reaches. When a
 package loads while a spec file mocks a module, and the package requires that
 module, the package keeps the mock. The worker then ends after that file, and
 the pool starts a new one.
