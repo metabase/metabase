@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { t } from "ttag";
 
 import {
@@ -8,22 +9,36 @@ import {
 import { Text } from "metabase/ui";
 import type { Collection } from "metabase-types/api";
 
+import type { SettingsFormValues } from "../../../types";
+
 import { OfficialCollectionsTable } from "./OfficialCollectionsTable";
+import { getTurnOnMessage, getUnsyncedRows } from "./utils";
 
 type OfficialCollectionsWarningProps = {
   collections: Collection[];
+  tenantCollections: Collection[];
+  values: SettingsFormValues;
 };
 
 export function OfficialCollectionsWarning({
   collections,
+  tenantCollections,
+  values,
 }: OfficialCollectionsWarningProps) {
-  const unsyncedCollections = collections.filter(
-    (collection) => !collection.is_remote_synced,
+  const rows = useMemo(
+    () => getUnsyncedRows(collections, values.collections),
+    [collections, values.collections],
+  );
+  const tenantRows = useMemo(
+    () => getUnsyncedRows(tenantCollections, values.collections),
+    [tenantCollections, values.collections],
   );
 
-  if (unsyncedCollections.length === 0) {
+  if (rows.length === 0 && tenantRows.length === 0) {
     return null;
   }
+
+  const turnOnMessage = getTurnOnMessage([...rows, ...tenantRows], values);
 
   return (
     <SettingsSection
@@ -37,7 +52,16 @@ export function OfficialCollectionsWarning({
       <Text>
         {t`To keep their content official, move your old Official collections into a synced collection. Each one goes into git with all of its contents and sub-collections. Here's every collection that was marked as official and isn't synced yet, under its parent collections.`}
       </Text>
-      <OfficialCollectionsTable collections={unsyncedCollections} />
+      {rows.length > 0 && (
+        <OfficialCollectionsTable title={t`Collections`} rows={rows} />
+      )}
+      {tenantRows.length > 0 && (
+        <OfficialCollectionsTable
+          title={t`Shared tenant collections`}
+          rows={tenantRows}
+        />
+      )}
+      {turnOnMessage != null && <Text>{turnOnMessage}</Text>}
     </SettingsSection>
   );
 }

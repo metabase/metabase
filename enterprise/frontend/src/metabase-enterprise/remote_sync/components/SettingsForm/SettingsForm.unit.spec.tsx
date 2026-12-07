@@ -771,6 +771,72 @@ describe("SettingsForm", () => {
     expect(screen.getByText("Official reports")).toBeInTheDocument();
   });
 
+  it("lists official shared tenant collections in their own table", async () => {
+    mockGetBoundingClientRect();
+    setup({
+      hasOfficialCollectionsFeature: true,
+      tenantCollections: [SYNCABLE_TENANT_COLLECTION],
+      officialCollections: [
+        createMockCollection({
+          id: 60,
+          name: "Official reports",
+          authority_level: "official",
+        }),
+        createMockCollection({
+          id: 61,
+          name: "Official tenant reports",
+          authority_level: "official",
+          namespace: "shared-tenant-collection",
+        }),
+      ],
+    });
+
+    const tenantTable = await screen.findByRole("treegrid", {
+      name: "Shared tenant collections",
+    });
+    expect(
+      within(tenantTable).getByRole("row", { name: /Official tenant reports/ }),
+    ).toBeInTheDocument();
+    const table = screen.getByRole("treegrid", { name: "Collections" });
+    expect(
+      within(table).getByRole("row", { name: /Official reports/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(table).queryByRole("row", { name: /Official tenant reports/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hides official collections when their top-level collection is turned on", async () => {
+    mockGetBoundingClientRect();
+    setup({
+      hasOfficialCollectionsFeature: true,
+      officialCollections: [
+        createMockCollection({
+          id: 60,
+          name: "Official reports",
+          authority_level: "official",
+          effective_ancestors: [
+            createMockCollection({ id: MARKETING.id, name: MARKETING.name }),
+          ],
+        }),
+      ],
+    });
+
+    expect(
+      await screen.findByText(
+        "To keep these collections where they are, turn on sync for their top-level collection in the Advanced section.",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    await userEvent.click(
+      await screen.findByRole("switch", { name: "Marketing" }),
+    );
+
+    expect(
+      screen.queryByText("Move your old Official collections to git"),
+    ).not.toBeInTheDocument();
+  });
+
   it("skips official collections request without official collections feature", async () => {
     setup({
       officialCollections: [

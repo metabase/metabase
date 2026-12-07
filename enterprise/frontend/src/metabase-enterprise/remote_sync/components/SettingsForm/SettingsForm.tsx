@@ -92,6 +92,11 @@ const OFFICIAL_COLLECTIONS_REQUEST: ListCollectionsRequest = {
   "authority-level": OFFICIAL_COLLECTION.type,
 };
 
+const OFFICIAL_TENANT_COLLECTIONS_REQUEST: ListCollectionsRequest = {
+  "authority-level": OFFICIAL_COLLECTION.type,
+  namespace: "shared-tenant-collection",
+};
+
 type SettingsFormProps = {
   triggeredFrom: "admin-settings" | "data-studio";
   onSaved?: () => void;
@@ -108,10 +113,15 @@ export function SettingsForm(props: SettingsFormProps) {
     isTenantsEnabled ? TENANT_COLLECTIONS_REQUEST : skipToken,
   );
   const worktreesResult = useListWorktreesQuery();
-  const officialCollectionsResult = useListCollectionsQuery(
+  const shouldLoadOfficialCollections =
     props.triggeredFrom === "admin-settings" &&
-      PLUGIN_OFFICIAL_COLLECTIONS.isEnabled
-      ? OFFICIAL_COLLECTIONS_REQUEST
+    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled;
+  const officialCollectionsResult = useListCollectionsQuery(
+    shouldLoadOfficialCollections ? OFFICIAL_COLLECTIONS_REQUEST : skipToken,
+  );
+  const officialTenantCollectionsResult = useListCollectionsQuery(
+    shouldLoadOfficialCollections && isTenantsEnabled
+      ? OFFICIAL_TENANT_COLLECTIONS_REQUEST
       : skipToken,
   );
   const results = [
@@ -121,6 +131,7 @@ export function SettingsForm(props: SettingsFormProps) {
     tenantItemsResult,
     worktreesResult,
     officialCollectionsResult,
+    officialTenantCollectionsResult,
   ];
   const isLoading = results.some((result) => result.isLoading);
   const error = results.find(
@@ -140,6 +151,7 @@ export function SettingsForm(props: SettingsFormProps) {
       rootCollections={rootItemsResult.data?.data ?? []}
       tenantCollections={tenantItemsResult.data?.data ?? []}
       officialCollections={officialCollectionsResult.data ?? []}
+      officialTenantCollections={officialTenantCollectionsResult.data ?? []}
       hasNonDefaultWorktrees={
         isEnabled === true && worktrees.some((worktree) => !worktree.is_default)
       }
@@ -153,6 +165,7 @@ type LoadedSettingsFormProps = {
   rootCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   officialCollections: Collection[];
+  officialTenantCollections: Collection[];
   hasNonDefaultWorktrees: boolean;
   onSaved?: () => void;
   onCancel?: () => void;
@@ -164,6 +177,7 @@ function LoadedSettingsForm({
   rootCollections,
   tenantCollections,
   officialCollections,
+  officialTenantCollections,
   hasNonDefaultWorktrees,
   onSaved,
   onCancel,
@@ -238,6 +252,7 @@ function LoadedSettingsForm({
                 regularCollections={regularCollections}
                 tenantCollections={tenantCollections}
                 officialCollections={officialCollections}
+                officialTenantCollections={officialTenantCollections}
                 hasNonDefaultWorktrees={hasNonDefaultWorktrees}
               />
             ))
@@ -273,6 +288,7 @@ type PageFormBodyProps = {
   regularCollections: CollectionItem[];
   tenantCollections: CollectionItem[];
   officialCollections: Collection[];
+  officialTenantCollections: Collection[];
   hasNonDefaultWorktrees: boolean;
 };
 
@@ -280,6 +296,7 @@ function PageFormBody({
   regularCollections,
   tenantCollections,
   officialCollections,
+  officialTenantCollections,
   hasNonDefaultWorktrees,
 }: PageFormBodyProps) {
   const { values } = useFormikContext<SettingsFormValues>();
@@ -302,7 +319,11 @@ function PageFormBody({
         >
           <ConnectionSection />
         </SettingsSection>
-        <OfficialCollectionsWarning collections={officialCollections} />
+        <OfficialCollectionsWarning
+          collections={officialCollections}
+          tenantCollections={officialTenantCollections}
+          values={values}
+        />
         <CollapsibleSettingsSection
           title={t`Advanced`}
           description={getAdvancedDescription(values, autoImportRate)}
