@@ -15,7 +15,7 @@ Use transform tests to verify that your transforms work as expected, and to catc
 
 ## Prerequisites and permissions
 
-Transform tests are supported on a subset of [databases that support transforms](./transforms-overview.md#databases-that-support-transforms): ClickHouse, MySQL/MariaDB, PostgreSQL, Redshift, and SQL Server. You can test [query-based transforms](query.md), but not currently [Python transforms](python.md).
+Transform tests are supported on a subset of [databases that support transforms](./transforms-overview.md#databases-that-support-transforms): ClickHouse, MotherDuck, MySQL/MariaDB, PostgreSQL, Redshift, and SQL Server. You can test [query-based transforms](query.md), but not currently [Python transforms](python.md).
 
 Transform tests follow the permissions of the transform they belong to. To see a transform's tests, you need to be able to see the transform. To run a test, you need to be able to run the transform. See [Permissions for transforms](transforms-overview.md#permissions-for-transforms) for more.
 
