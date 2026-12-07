@@ -48,11 +48,9 @@
   "This backend's identifier, registered with `metabase.mq.init`; its `name` labels metrics."
   :queue.backend/quartz)
 
-;; Install the queue node-affinity DriverDelegate when Quartz's JDBC properties are set. Registered at
-;; load time, and here rather than in `metabase.mq.init`, because it is a property of *this* backend —
-;; init has no business knowing that one backend swaps out a Quartz internal. (`mq` depends on `task`,
-;; not the reverse, so `task.bootstrap` calls back into this rather than referencing `mq`.)
-;; install-delegate! falls back to the plain per-DB delegate if the affinity subclass can't be loaded.
+;; Install the queue node-affinity `DriverDelegate` when Quartz's JDBC properties are set.
+;; This registers here rather than in `metabase.mq.init` because the delegate belongs to this backend alone.
+;; If the affinity subclass can't be loaded, `install-delegate!` keeps the secure per-database delegate already set.
 (task.bootstrap/register-jdbc-property-setter! quartz-affinity/install-delegate!)
 
 (def ^:private job-group

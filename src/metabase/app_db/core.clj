@@ -13,6 +13,7 @@
    [metabase.app-db.connection :as mdb.connection]
    [metabase.app-db.connection-pool-setup :as mdb.connection-pool-setup]
    [metabase.app-db.data-source :as mdb.data-source]
+   [metabase.app-db.db]
    [metabase.app-db.encryption :as mdb.encryption]
    [metabase.app-db.env :as mdb.env]
    [metabase.app-db.format]
@@ -53,6 +54,10 @@
   recent-activity?]
  [mdb.data-source
   broken-out-details->DataSource]
+ [metabase.app-db.db
+  quartz-table
+  reducible-quartz-trigger-job-data
+  set-quartz-trigger-error-state!]
  [mdb.env
   db-file]
  [mdb.h2

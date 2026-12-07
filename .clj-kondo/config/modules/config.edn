@@ -2746,7 +2746,8 @@
   {:team "UX West"
    :module-exports #{task.history}
    :api  #{metabase.task.bootstrap
-           metabase.task.core}
+           metabase.task.core
+           metabase.task.secure-delegate}
    :uses #{app-db
            tracing
            util
