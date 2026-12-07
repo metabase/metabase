@@ -7,5 +7,5 @@ export type SettingsFormValues = {
   branch: string;
   autoImport: boolean;
   protectMainBranch: boolean;
-  collections: Record<RegularCollectionId, boolean>;
+  collectionIds: Record<RegularCollectionId, boolean>;
 };

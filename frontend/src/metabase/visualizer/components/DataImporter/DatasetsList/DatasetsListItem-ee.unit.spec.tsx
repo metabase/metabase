@@ -15,7 +15,6 @@ const setup = ({ selected }: { selected: boolean }) => {
     }),
   });
   setupEnterpriseOnlyPlugin("content_verification");
-  setupEnterpriseOnlyPlugin("moderation");
 
   renderWithProviders(
     <DatasetsListItem

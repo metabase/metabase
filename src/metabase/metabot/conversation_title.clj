@@ -6,6 +6,7 @@
    [metabase.metabot.self :as metabot.self]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.usage :as metabot.usage]
+   [metabase.metabot.util :as metabot.u]
    [metabase.util :as u]
    [metabase.util.log :as log])
   (:import
@@ -123,7 +124,7 @@
              (not (metabot.usage/check-usage-limits!)))
     (let [response (metabot.self/call-llm-structured
                     (metabot.settings/llm-mini-model)
-                    [{:role "system" :content title-system-prompt}
+                    [{:role "system" :content (metabot.u/apply-application-name title-system-prompt)}
                      {:role "user"   :content (str "<session>\n" message "\n</session>")}]
                     title-json-schema
                     nil

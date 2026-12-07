@@ -46,7 +46,8 @@ Every unique key but the primary key ends with `worktree_id`, since a worktree's
 paths. Every app DB constraint has a name, on H2 too. On H2, dropping a unique key hands its index to a foreign key on
 the same leading column, which keeps the old uniqueness: drop that foreign key first and add it again after the new key.
 `metabase.app-db.schema-worktrees-test` checks these rules, and that `v_worktree_table`/`v_worktree_field` have the
-columns of their tables plus `worktree_id`.
+columns of their tables plus `worktree_id`, `v_worktree_field` with two more: `field_fk_target_field_id` and
+`settings_fk_target_field_id`, the stored and the user-set FK target.
 
 ## Models and upserts
 
@@ -79,3 +80,11 @@ filters reads (FROM, joins, subqueries, CTEs, unions), UPDATE and DELETE, and ME
 inserted rows. It throws for `[:param ...]` values, a CTE named like a filtered table, an INSERT without a column list
 or selecting `*`, and an upsert with RETURNING. The hooked-table list is built once by `init-worktree-tables!` in
 `mdb/setup-db!`; until then queries are not filtered.
+
+In a worktree other than the default one, `v_worktree_field` computes `fk_target_field_id`, so no index serves a filter
+on it. A query that finds Fields by their FK target filters on `fk_target_field_id` and, for the index, on the column
+that `warehouse-schema/field-fk-target-column` or `warehouse-schema/settings-fk-target-column` returns: the view's
+`field_fk_target_field_id` and `settings_fk_target_field_id`, the stored and the user-set FK target, or in the default
+worktree both `fk_target_field_id`. It takes one UNION ALL branch or one EXISTS per distinct column, and keeps the
+branches of a UNION ALL that returns rows disjoint. `warehouse-schema/targeting-field-ids-query` is that query for the
+ids of the Fields that target given Fields. `:model/Field` drops the two view columns from the rows it reads.

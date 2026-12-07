@@ -1,6 +1,7 @@
 (ns ^:mb/driver-tests metabase.driver.sql-jdbc.execute-test
   (:require
    [clojure.core.async :as a]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [malli.error :as me]
    [metabase.config.core :as config]
@@ -15,6 +16,7 @@
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.test :as mt]
    [metabase.test.data.interface :as tx]
+   [metabase.util :as u]
    [metabase.util.malli.registry :as mr])
   (:import
    (java.sql Connection DatabaseMetaData ResultSet SQLException SQLNonTransientConnectionException SQLRecoverableException
@@ -98,7 +100,8 @@
     (mt/test-drivers (disj (descendants driver/hierarchy :sql-jdbc)
                            ;; too tricky to stub the connection
                            :presto-jdbc :databricks :starburst :clickhouse)
-      (let [connection-option-calls (volatile! [])
+      (let [test-db-id              (mt/id)
+            connection-option-calls (volatile! [])
             is-default-options
             (identical? (get-method sql-jdbc.execute/do-with-connection-with-options :sql-jdbc)
                         (get-method sql-jdbc.execute/do-with-connection-with-options driver/*driver*))
@@ -142,7 +145,7 @@
                                           (vswap! connection-option-calls conj [:recursive-connection-check ret])
                                           ret)))]
           (driver/do-with-resilient-connection
-           driver/*driver* (mt/id)
+           driver/*driver* test-db-id
            (fn [driver _db]
              (let [result (sql-jdbc.execute/try-ensure-open-conn! driver closed-conn)]
                ;; Should return the new connection
@@ -490,6 +493,27 @@
   (let [classify (get-method sql-jdbc.execute/impl-error-in-query? :sql-jdbc)]
     (doseq [^String state ["21000" "22012" "23505" "42S22"]]
       (is (true? (classify nil (SQLException. "Query error" state)))))))
+
+(deftest ^:parallel failed-query-error-keeps-sql-as-written-test
+  (mt/test-driver :h2
+    (testing "A failed query's error carries its SQL unformatted, as formatting takes time that grows faster than the SQL (#80261)"
+      (let [mp     (mt/metadata-provider)
+            sql    (str "SELECT 1 AS x FROM no_such_table WHERE x IN (" (str/join ", " (range 40000)) ")")
+            sql-of (fn [thunk]
+                     (try
+                       (thunk)
+                       nil
+                       (catch Exception e
+                         (some (comp :sql ex-data) (u/full-exception-chain e)))))]
+        (testing "when running the query fails"
+          (is (=? [#"-- Metabase.*" sql]
+                  (sql-of #(qp/process-query (lib/native-query mp sql))))))
+        (testing "when preparing the statement fails"
+          (is (= [sql]
+                 (sql-of #(into [] (sql-jdbc.execute/reducible-query (lib.metadata/database mp) [sql 1]))))))
+        (testing "when running a query outside the query processor fails"
+          (is (= [sql]
+                 (sql-of #(into [] (sql-jdbc.execute/reducible-query (lib.metadata/database mp) [sql]))))))))))
 
 (deftest notification-queries-stream-results-test
   (mt/test-driver :h2

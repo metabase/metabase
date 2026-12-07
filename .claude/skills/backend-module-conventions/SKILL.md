@@ -44,6 +44,8 @@ Write `db` functions in the style of `src/metabase/settings/db.clj`:
 - Make each function a thin `mu/defn` that wraps one query and adds no logic. Give it a docstring that says what it returns.
 - Name functions after the domain question (`setting-value`, `delete-setting!`), not after SQL.
 - Keep branching, permission checks, and data shaping in the caller. A `db` function that grows an `if` belongs somewhere else.
+  The exception is a function that branches only on the worktree scope, because a worktree other than the default one
+  reads a view whose columns need another query, as `field-fk-target-column` in `metabase.warehouse-schema.db` does.
 - Get cross-module data through the other module's `.core`, not its `db`. A few modules list their `db` in `:api` as legacy exceptions. Don't add more.
 - A `db` function that inserts, updates or deletes a model is called only from that model's write functions, and it writes only models of its own module. To write another module's model, call that model's write function from its model namespace, which `fix-modules-config` then records in the owner's `:api`; a kondo rule reports a Toucan write on a model of another module. Write statements use `t2/insert-returning-instances!` and its counterparts, so the write function has the rows it publishes.
 - A statement count must not grow with the number of rows: a `db` function takes the ids or rows of a whole batch.

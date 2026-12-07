@@ -8,6 +8,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.util :as u]
    [metabase.util.malli :as mu]
+   [metabase.warehouse-schema.core :as warehouse-schema]
    [toucan2.core :as t2]))
 
 (mu/defn field
@@ -125,4 +126,7 @@
 (mu/defn active-fields-targeting
   "The active Fields whose FK target is one of `field-ids`."
   [field-ids :- [:sequential ::lib.schema.id/field]]
-  (app-db/select-batched #(t2/select :model/Field :fk_target_field_id [:in %] :active true) field-ids))
+  (app-db/select-batched #(t2/select :model/Field
+                                     :active true
+                                     :id     [:in (warehouse-schema/targeting-field-ids-query %)])
+                         field-ids))

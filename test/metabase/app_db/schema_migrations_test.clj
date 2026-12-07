@@ -5797,3 +5797,59 @@
       (is (= #{1} (t2/select-fn-set :id :remote_sync_worktree :is_default true))))
     (testing "next worktree gets new id"
       (is (< 1 (t2/insert-returning-pk! :remote_sync_worktree {:branch "feature" :is_default false}))))))
+
+(deftest usage-analytics-blanks-recipient-external-test
+  (impl/test-migrations ["sseug4" "hoc2fg"] [migrate!]
+    (let [user-id         (t2/insert-returning-pk! :core_user {:first_name  "Test"
+                                                               :last_name   "User"
+                                                               :email       "user@example.com"
+                                                               :entity_id   (u/generate-nano-id)
+                                                               :date_joined [:now]
+                                                               :password    "password"})
+          pulse-id        (t2/insert-returning-pk! :pulse {:name       "Subscription"
+                                                           :entity_id  (u/generate-nano-id)
+                                                           :creator_id user-id
+                                                           :parameters "[]"
+                                                           :created_at [:now]
+                                                           :updated_at [:now]})
+          _               (t2/insert! :pulse_channel {:pulse_id      pulse-id
+                                                      :entity_id     (u/generate-nano-id)
+                                                      :channel_type  "email"
+                                                      :details       (json/encode {:emails ["user@example.com"]})
+                                                      :schedule_type "daily"
+                                                      :schedule_hour 8
+                                                      :created_at    [:now]
+                                                      :updated_at    [:now]})
+          notification-id (t2/insert-returning-pk! :notification
+                                                   {:payload_type "notification/card"
+                                                    :payload_id   (t2/insert-returning-pk! :notification_card
+                                                                                           {:send_condition "has_result"})
+                                                    :creator_id   user-id
+                                                    :active       true
+                                                    :created_at   [:now]
+                                                    :updated_at   [:now]})
+          _               (t2/insert! :notification_subscription {:notification_id notification-id
+                                                                  :type            "notification-subscription/cron"
+                                                                  :cron_schedule   "0 0 8 * * ? *"
+                                                                  :created_at      [:now]})
+          handler-id      (t2/insert-returning-pk! :notification_handler {:notification_id notification-id
+                                                                          :channel_type    "channel/email"})
+          _               (t2/insert! :notification_recipient [{:notification_handler_id handler-id
+                                                                :type                    "notification-recipient/user"
+                                                                :user_id                 user-id}
+                                                               {:notification_handler_id handler-id
+                                                                :type                    "notification-recipient/raw-value"
+                                                                :details                 (json/encode {:value "user@example.com"})}])
+          subscription    #(t2/select-one :v_subscriptions :entity_id pulse-id)
+          alert           #(t2/select-one :v_alerts :entity_id notification-id)]
+      (testing "before, the views show the stored recipient details"
+        (is (some? (:recipient_external (subscription))))
+        (is (some? (:recipient_external (alert)))))
+      (migrate!)
+      (testing "the views leave recipient details blank and keep the other recipient columns"
+        (is (=? {:recipient_type "email" :recipient_external nil} (subscription)))
+        (is (=? {:recipient_type "channel/email" :recipients "user@example.com" :recipient_external nil} (alert))))
+      (testing "rolling back shows the stored recipient details again"
+        (migrate! :down 64)
+        (is (some? (:recipient_external (subscription))))
+        (is (some? (:recipient_external (alert))))))))

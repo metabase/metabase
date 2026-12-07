@@ -10,7 +10,11 @@ const setupEnterprise = (opts: any) => {
   return setup({
     ...opts,
     tokenFeatures: { audit_app: true },
-    enterprisePlugins: ["audit_app", "database_routing", "collections"],
+    enterprisePlugins: [
+      "audit_app",
+      "database_routing",
+      "official_collections",
+    ],
   });
 };
 

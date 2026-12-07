@@ -1,7 +1,6 @@
 import type React from "react";
 import type { SetStateAction } from "react";
 
-import type { CollectionTreeItem } from "metabase/common/collections/utils";
 import type {
   OmniPickerCollectionItem,
   OmniPickerItem,
@@ -95,12 +94,6 @@ const getDefaultPluginTenants = () => ({
     // Unjustified type cast. FIXME
     null as React.ReactElement | null,
   TenantGroupHintIcon: PluginPlaceholder,
-  // Unjustified type cast. FIXME
-  MainNavSharedCollections: PluginPlaceholder as React.ComponentType<{
-    canAccessTenantSpecificCollections: boolean;
-    canCreateSharedCollection: boolean;
-    sharedTenantCollections: Collection[] | undefined;
-  }>,
   TenantCollectionItemList: (_props: { pathIndex: number }) =>
     // Unjustified type cast. FIXME
     null as React.ReactElement | null,
@@ -131,13 +124,6 @@ const getDefaultPluginTenants = () => ({
   getNamespaceDisplayName: (_namespace?: CollectionNamespace) =>
     // Unjustified type cast. FIXME
     null as string | null,
-  getFlattenedCollectionsForNavbar: () => [],
-  useTenantMainNavbarData: () => ({
-    canAccessTenantSpecificCollections: false,
-    canCreateSharedCollection: false,
-    showExternalCollectionsSection: false,
-    sharedTenantCollections: [],
-  }),
 });
 
 export const PLUGIN_TENANTS: {
@@ -146,12 +132,6 @@ export const PLUGIN_TENANTS: {
     options?: UseListActiveTenantsOptions,
   ) => UseListActiveTenantsResult;
   userStrategyRoute: React.ReactElement | null;
-  useTenantMainNavbarData: () => {
-    canAccessTenantSpecificCollections: boolean;
-    canCreateSharedCollection: boolean;
-    showExternalCollectionsSection: boolean;
-    sharedTenantCollections: Collection[] | undefined;
-  };
   tenantsRoutes: React.ReactElement | null;
   CreateTenantsOnboardingStep: React.ComponentType<{
     onTenantsCreated?: (tenants: CreatedTenantData[]) => void;
@@ -183,11 +163,6 @@ export const PLUGIN_TENANTS: {
     user: User;
   }) => React.ReactElement | null;
   TenantGroupHintIcon: React.ComponentType;
-  MainNavSharedCollections: React.ComponentType<{
-    canAccessTenantSpecificCollections: boolean;
-    canCreateSharedCollection: boolean;
-    sharedTenantCollections: Collection[] | undefined;
-  }>;
   TenantCollectionItemList: (props: {
     pathIndex: number;
   }) => React.ReactElement | null;
@@ -218,9 +193,4 @@ export const PLUGIN_TENANTS: {
   }) => OmniPickerCollectionItem | null;
   getTenantRootDisabledReason: () => string | null;
   getNamespaceDisplayName: (namespace?: CollectionNamespace) => string | null;
-  getFlattenedCollectionsForNavbar: (args: {
-    currentUser: User | null;
-    sharedTenantCollections: Collection[] | undefined;
-    regularCollections: CollectionTreeItem[];
-  }) => CollectionTreeItem[];
 } = definePluginSlot(getDefaultPluginTenants);
