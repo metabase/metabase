@@ -86,7 +86,7 @@
                                                     :device-info (request/device-info request)))]
       (cond
         (:success? login-result)
-        (let [final-redirect (or (:redirect-url login-result) "/")
+        (let [final-redirect (sso/site-redirect-url (or (:redirect-url login-result) "/"))
               base-response (-> (response/redirect final-redirect)
                                 (sso/clear-oidc-state-cookie))]
           (log/info "Slack authentication successful")

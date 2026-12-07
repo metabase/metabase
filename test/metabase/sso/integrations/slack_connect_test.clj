@@ -207,6 +207,26 @@
             (is (sso.test-helpers/successful-login? response))
             (is (= default-redirect-uri (get-in response [:headers "Location"])))))))))
 
+(deftest ^:synchronized callback-redirect-under-site-path-test
+  (testing "with Metabase served under a path, the post-login redirect keeps it"
+    (with-test-encryption!
+      (sso.test-helpers/with-slack-default-setup!
+        (mt/with-temporary-setting-values [site-url "http://localhost:3000/metabase"]
+          (with-successful-oidc!
+            (let [init-response (mt/client-full-response :get 302 "/auth/sso/slack-connect"
+                                                         {:request-options {:redirect-strategy :none}}
+                                                         :redirect "/question/1")
+                  cookie-header (->> (get-in init-response [:headers "Set-Cookie"])
+                                     (map #(first (str/split % #";")))
+                                     (str/join "; "))
+                  response      (mt/client-real-response :get 302 "/auth/sso/slack-connect/callback"
+                                                         {:request-options {:redirect-strategy :none
+                                                                            :headers {"Cookie" cookie-header}}}
+                                                         :code "test-code"
+                                                         :state "test-state")]
+              (is (sso.test-helpers/successful-login? response))
+              (is (= "/metabase/question/1" (get-in response [:headers "Location"]))))))))))
+
 ;;; -------------------------------------------------- Link-Only Mode Tests --------------------------------------------------
 
 (deftest ^:synchronized link-only-mode-requires-session-test
