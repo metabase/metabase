@@ -11,6 +11,7 @@
    [metabase-enterprise.data-testing.util :as data-testing.util]
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.audit-app.core :as audit]
+   [metabase.eid-translation.spec :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.remote-sync.core :as remote-sync]
@@ -138,6 +139,9 @@
   [_model]
   {:synced-items         data-testing.db/synced-measure-test-items
    :synced-filter-clause data-testing.db/synced-measure-tests-clause})
+
+(defmethod eid-translation/spec :model/MeasureTest [_model]
+  {:names [:measure-test]})
 
 (defmethod revisions/spec :model/MeasureTest [_model]
   {:track         revision-columns

@@ -11,6 +11,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.eid-translation.core :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.util.malli :as mu]
@@ -46,10 +47,11 @@
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/measure-test.response
   "Get a measure test with its newest run.
 
-  A measure test, with its inputs and expectations, is readable by every user who can read its measure."
+  A measure test, with its inputs and expectations, is readable by every user who can read its measure. `id` is a
+  numeric id or an entity id."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]]
-  (-> (api/read-check :model/MeasureTest id)
+                    [:id ms/IdOrEntityId]]]
+  (-> (api/read-check :model/MeasureTest (eid-translation/->id-or-404 :model/MeasureTest id))
       (t2/hydrate :last_run)))
 
 (mr/def ::create-request
@@ -97,25 +99,28 @@
 
   An update that sets the measure, inputs, expectations or `now`, changed or not, is refused when the definition of a
   new test with those values would be: for example, when the current user's connection to the measure's database is
-  impersonated. Any other update is refused when it leaves the test on an archived measure."
-  [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]
+  impersonated. Any other update is refused when it leaves the test on an archived measure. `id` is a numeric id or an
+  entity id."
+  [{id-or-entity-id :id} :- [:map {:closed true}
+                             [:id ms/IdOrEntityId]]
    _query-params
    body :- ::update-request]
-  (let [measure-test (api/read-check :model/MeasureTest id)]
+  (let [id           (eid-translation/->id-or-404 :model/MeasureTest id-or-entity-id)
+        measure-test (api/read-check :model/MeasureTest id)]
     (api/update-check measure-test body)
     (refusing #(data-testing.models/check-edit :model/MeasureTest (merge measure-test body) (vec (keys body))))
     (when (seq body)
-      (data-testing.models.measure-test/update-measure-tests! [(assoc body :id id)])))
-  (data-testing.db/measure-test id))
+      (data-testing.models.measure-test/update-measure-tests! [(assoc body :id id)]))
+    (data-testing.db/measure-test id)))
 
 (api.macros/defendpoint :delete "/:id" :- :nil
-  "Delete a measure test."
-  [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]]
-  (api/write-check :model/MeasureTest id)
-  (data-testing.models.measure-test/delete-measure-tests! [id])
-  nil)
+  "Delete a measure test. `id` is a numeric id or an entity id."
+  [{id-or-entity-id :id} :- [:map {:closed true}
+                             [:id ms/IdOrEntityId]]]
+  (let [id (eid-translation/->id-or-404 :model/MeasureTest id-or-entity-id)]
+    (api/write-check :model/MeasureTest id)
+    (data-testing.models.measure-test/delete-measure-tests! [id])
+    nil))
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a measure test. Needs read access to the test, permission to run its measure's definition, and native query

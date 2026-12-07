@@ -626,3 +626,24 @@
               (testing "an admin may not run a test of an audit Database measure, and the refused run is not recorded"
                 (mt/user-http-request :crowberto :post 403 (str "ee/measure-test/" audit-test-id "/run"))
                 (is (not (t2/exists? :model/DataTestRun :test_type "measure" :test_id audit-test-id)))))))))))
+
+(deftest measure-test-entity-id-test
+  (mt/with-premium-features #{:transforms-testing}
+    (testing "GET, PUT and DELETE /api/ee/measure-test/:id accept an entity id"
+      (mt/with-temp [:model/Measure     {measure-id :id}                    (data-testing.test-util/measure-on
+                                                                             (mt/id :people) "A measure")
+                     :model/MeasureTest {test-id :id entity-id :entity_id} {:measure_id measure-id
+                                                                            :name       "Entity id test"}]
+        (testing "GET"
+          (is (=? {:id test-id :name "Entity id test"}
+                  (mt/user-http-request :crowberto :get 200 (str "ee/measure-test/" entity-id)))))
+        (testing "PUT"
+          (is (=? {:id test-id :name "Renamed by entity id"}
+                  (mt/user-http-request :crowberto :put 200 (str "ee/measure-test/" entity-id)
+                                        {:name "Renamed by entity id"}))))
+        (testing "an unknown entity id is a 404"
+          (is (= "Not found."
+                 (mt/user-http-request :crowberto :get 404 "ee/measure-test/aaaaaaaaaaaaaaaaaaaaa"))))
+        (testing "DELETE"
+          (mt/user-http-request :crowberto :delete 204 (str "ee/measure-test/" entity-id))
+          (is (not (t2/exists? :model/MeasureTest :id test-id))))))))

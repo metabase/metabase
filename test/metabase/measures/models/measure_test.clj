@@ -437,3 +437,11 @@
              (session/with-current-user analyst-id
                (is (true? (mi/can-read? (t2/hydrate measure :can_read))))
                (is (false? (mi/can-query? (t2/hydrate measure :can_query))))))))))))
+
+(deftest hydrate-table-test
+  (testing "hydrating :table gives each Measure its whole Table, as callers such as the dependency graph read any of its columns"
+    (mt/with-temp [:model/Measure measure {}]
+      (let [table (t2/select-one :model/Table :id (:table_id measure))]
+        (is (some? (:display_name table)))
+        (is (= (into {} table)
+               (into {} (:table (t2/hydrate measure :table)))))))))
