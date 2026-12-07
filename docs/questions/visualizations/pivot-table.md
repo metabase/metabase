@@ -31,6 +31,10 @@ Pivot table is the only Metabase visualization type (besides the plain table, of
 
 To create a pivot table, you'll need to use the query builder. Currently, you can't build pivot tables for questions written in SQL, because Metabase would need to modify your SQL code to calculate subtotals. If you need to use SQL, the workaround here is to create your question in two steps: first do all the complex things you need to do in SQL, save the results as a question, then use that saved SQL question as the starting point for a new query builder question which summarizes that data.
 
+You can also build a pivot table from the results page, in the summarize sidebar. See [Pivot the summary into rows and columns](../query-builder/summarizing-and-grouping.md#pivot-the-summary-into-rows-and-columns).
+
+To build a pivot table in the editor:
+
 1. Create a question in the query builder that has a summary with at least one breakout, for example "`Count` of orders by `Category` and `Month`".
 
    You can have multiple metrics in the query (for example, "`Count` _and `Average of Total` of orders_ by `Category` and `Month`")
