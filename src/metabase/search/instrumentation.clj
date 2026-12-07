@@ -1,5 +1,5 @@
 (ns metabase.search.instrumentation
-  "Latency and row counts for search stages. Ranking includes engine execution; page timing excludes ranking."
+  "Latency and row counts for search stages. Ranking includes engine execution. Page timing starts after ranking."
   (:require
    [clojure.string :as str]
    [metabase.analytics-interface.core :as analytics]
@@ -25,9 +25,9 @@
 
 (mu/defn with-stage :- :any
   "Run `thunk` and record its stage latency, including failures.
-  Record successful row counts except for `:model-set`.
-  The `:request` and `:page` stages return response maps; other stages return realized collections.
-  Ranking includes fetching and processing; `:query` measures appdb SQL construction, execution and row decoding."
+  Count successful rows except for `:model-set`. Expect response maps for `:request` and `:page`,
+  and realized collections for other stages. Ranking includes fetching and processing rows.
+  The appdb `:query` stage covers SQL construction, execution and row decoding."
   [{:keys [search-engine telemetry-engine search-string models]} :- search.config/SearchContext
    stage :- [:enum :request :rank :page :enrich :query :model-set]
    thunk :- fn?]

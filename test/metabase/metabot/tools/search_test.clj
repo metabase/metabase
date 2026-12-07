@@ -1839,7 +1839,8 @@
       (mt/with-dynamic-fn-redefs [perms/impersonated-user?       (constantly false)
                                   perms/sandboxed-user?          (constantly false)
                                   perms/routed-user?             (constantly false)
-                                  search.engine/active-engines   (constantly [:search.engine/semantic :search.engine/appdb])
+                                  search.engine/active-engines
+                                  (constantly [:search.engine/semantic :search.engine/appdb])
                                   search.engine/default-engine   (constantly :search.engine/semantic)
                                   search.engine/fallback-engine  (constantly :search.engine/appdb)
                                   search-core/ranked-results     (fn [{:keys [search-string]}]
@@ -1870,7 +1871,8 @@
         (analytics/clear! :metabase-search/stage-duration-ms)
         (mt/with-dynamic-fn-redefs [search.engine/default-engine           (constantly :search.engine/appdb)
                                     search.engine/active-engines           (constantly [:search.engine/appdb])
-                                    search-core/ranked-results             (constantly [{:model "card", :id 1, :name "Ibis"}])
+                                    search-core/ranked-results
+                                    (constantly [{:model "card", :id 1, :name "Ibis"}])
                                     search/enrich-with-portable-entity-ids (fn [_] (throw failure))]
           (is (identical? failure (try (search/search {:term-queries ["ibis"]})
                                        (catch Exception e e))))
