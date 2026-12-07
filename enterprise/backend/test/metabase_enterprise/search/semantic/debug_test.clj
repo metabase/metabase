@@ -41,16 +41,25 @@
 
 (deftest ^:synchronized floor-debug-endpoint-test
   (mt/with-premium-features #{:semantic-search}
-    (mt/with-temporary-setting-values [additional-search-engines ["semantic"]]
+    (mt/with-temporary-setting-values [additional-search-engines ["semantic"]
+                                       metabot-search-vector-selection :floor
+                                       metabot-search-vector-k 50]
       (semantic.tu/with-test-db! {:mode :mock-indexed}
         (let [id      (t2/select-one-pk :model/Card :name "Dog Training Guide")
-              request (fn [status & params]
+              request (fn [status & {:as params}]
                         (apply mt/user-http-request :crowberto :get status "search/debug"
-                               :expected_result_type "card" :expected_result_id id :q "zzzznomatchzzz"
-                               :context "metabot" :search_engine "semantic" params))]
-          (is (=? {:type "not-matching"} (request 200)))
-          (is (=? {:type "matched", :details {:vector-k 50}} (request 200 :vector_selection "floor" :vector_k 50)))
+                               :expected_result_type "card" :expected_result_id id
+                               :search_engine "semantic"
+                               (mapcat identity (merge {:q "zzzznomatchzzz", :context "metabot"} params))))]
+          (is (=? {:type "matched", :details {:vector-k 50}} (request 200)))
+          (is (=? {:type "not-matching"} (request 200 :context "api")))
+          (is (=? {:type "ranked-out", :details {:vector-k 1}} (request 200 :vector_k 1)))
           (is (=? {:type "not-matching"} (request 200 :vector_selection "cutoff")))
+          (mt/with-temporary-setting-values [metabot-search-vector-selection :cutoff]
+            (is (=? {:type "not-matching"} (request 200)))
+            (testing "a keyword match can survive the vector cutoff"
+              (is (=? {:type "matched", :details {:distance #(> % 0.7)}}
+                      (request 200 :q "Training")))))
           (is (some? (request 400 :vector_selection "other")))
           (is (some? (request 400 :vector_k 0))))))))
 

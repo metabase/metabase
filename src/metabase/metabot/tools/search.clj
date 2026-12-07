@@ -688,19 +688,29 @@
         weak-count     (count (filter :weak_match results))
         ;; Live validation can drop rows after pagination. The ranked counts still include them.
         shortened?     (and total (< shown (min limit total)))
-        candidate-hint (when (and strong-total (< limit strong-total))
+        more?          (and total (< limit total))
+        candidate-hint (cond
+                         (and strong-total (< limit strong-total))
                          (if (< limit max-search-limit)
                            (str "Raise `limit` (max " max-search-limit ") to check more close candidates.")
-                           "More close candidates were retrieved. Use a more specific query to narrow the search."))]
+                           "More close candidates were retrieved. Use a more specific query to narrow the search.")
+
+                         (and shortened? more?)
+                         (if (< limit max-search-limit)
+                           (str "Raise `limit` (max " max-search-limit ") to check the remaining candidates.")
+                           "More candidates were retrieved. Use a more specific query to narrow the search."))]
     (te/lines
      "<result>"
      results-xml
      ""
      (cond
-       (or shortened? candidate-hint)
+       (and more? shortened?)
+       (str "Showing " shown " of " total " retrieved candidates.")
+
+       candidate-hint
        (str "Results on this page: " shown)
 
-       (and total strong-total (< shown total))
+       (and more? strong-total)
        (str "Showing " shown " of " total " retrieved results ("
             strong-total (if (= 1 strong-total) " close match)." " close matches)."))
 
