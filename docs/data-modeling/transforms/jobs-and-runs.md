@@ -54,6 +54,14 @@ To create a new job:
 
    Job can use multiple tags, and will run all transforms that have _any_ of those tags. For example, you can have a job "Weekend job" that is scheduled run at noon on Saturdays and Sundays that picks up all transforms tagged either "Saturday", "Sunday", or "Weekend".
 
+### Run a job manually
+
+Admins and Data Analysts can run a job outside its schedule. The job needs at least one tag. See [Permissions for transforms](./transforms-overview.md#permissions-for-transforms).
+
+1. Go to **Data Studio > Data transformation > Jobs**.
+2. Click the job.
+3. Click **Run now**.
+
 ### Disable jobs
 
 You can disable a job without deleting it. A disabled job keeps its tags and schedule but won't run until you re-enable it, which is handy when you're debugging.
