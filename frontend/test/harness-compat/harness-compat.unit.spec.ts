@@ -7,6 +7,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { runOrder } from "../harness/run-order.ts";
+
 type Runner = "jest" | "harness";
 
 type JestJson = {
@@ -50,10 +52,10 @@ const FIXTURES_THAT_CRASH_JEST = [
 // the next test of the file that renders.
 // The file's failure message names the culprit, unless the culprit fails with
 // an error of its own.
-const REACT_STUCK_CASES: Array<{
+const REACT_STUCK_CASES: ReadonlyArray<{
   fixture: string;
   message: string;
-  tests: Record<string, string>;
+  tests: FileSummary["tests"];
 }> = [
   {
     fixture: "react-stuck.fixture.js",
@@ -90,6 +92,7 @@ const REACT_STUCK_CASES: Array<{
     message: `Loading the file left React inside a commit`,
     tests: {
       "is skipped, because the file left React stuck": "pending",
+      "is skipped too": "pending",
     },
   },
   {
@@ -153,16 +156,46 @@ describe("the node:test runner", () => {
   );
 
   it(
-    "keeps the canvas mocks of an earlier file in the same worker through jest.resetAllMocks",
+    "runs the next file in a new worker after a file fails to load, and lists the earlier files in CI",
     () => {
-      const { results, pids } = runInGivenOrder([
+      const { results, pids, stderr } = runInGivenOrder(
+        [
+          "after-react-stuck.fixture.js",
+          "load-error.fixture.js",
+          "canvas-keeper.fixture.js",
+        ],
+        { CI: "1" },
+      );
+
+      expect(results["load-error.fixture.js"].status).toBe("failed");
+      expect(results["canvas-keeper.fixture.js"].status).toBe("passed");
+      expect(pids[1]).toBe(pids[0]);
+      expect(pids[2]).not.toBe(pids[1]);
+      expect(stderr).toContain(
+        [
+          "::group::frontend/test/harness-compat/dom-fixtures/load-error.fixture.js ran after 1 file in its worker",
+          "frontend/test/harness-compat/dom-fixtures/after-react-stuck.fixture.js",
+          "::endgroup::",
+        ].join("\n"),
+      );
+    },
+    RUN_TIMEOUT_MS,
+  );
+
+  it(
+    "keeps the canvas mocks of an earlier file through jest.resetAllMocks, until the file uses them",
+    () => {
+      const files = [
         "canvas-keeper.fixture.js",
         "canvas-reset.fixture.js",
-      ]);
+        "canvas-used-then-reset.fixture.js",
+      ];
+      const { results, pids } = runInGivenOrder(files);
 
-      expect(results["canvas-keeper.fixture.js"].status).toBe("passed");
-      expect(results["canvas-reset.fixture.js"].status).toBe("passed");
-      expect(pids[1]).toBe(pids[0]);
+      for (const file of files) {
+        expect(results[file].status).toBe("passed");
+      }
+      expect(new Set(pids).size).toBe(1);
     },
     RUN_TIMEOUT_MS,
   );
@@ -226,6 +259,35 @@ describe("the node:test runner", () => {
   );
 });
 
+describe("runOrder", () => {
+  const JEST_SEQUENCER =
+    "/repo/node_modules/@jest/test-sequencer/build/index.js";
+  const OWN_SEQUENCER = "/repo/frontend/test/given-order-sequencer.js";
+  const largeRun = Array.from(
+    { length: 101 },
+    (_, index) => `/f${100 - index}`,
+  );
+
+  it("keeps jest's order in a small run", () => {
+    const files = ["/b", "/a"];
+    expect(
+      runOrder(files, { maxWorkers: 1, testSequencer: JEST_SEQUENCER }),
+    ).toEqual(["/b", "/a"]);
+  });
+
+  it("runs a large run in path order", () => {
+    expect(
+      runOrder(largeRun, { maxWorkers: 1, testSequencer: JEST_SEQUENCER }),
+    ).toEqual([...largeRun].sort());
+  });
+
+  it("keeps the order of a test sequencer of the user's own in a large run", () => {
+    expect(
+      runOrder(largeRun, { maxWorkers: 1, testSequencer: OWN_SEQUENCER }),
+    ).toEqual(largeRun);
+  });
+});
+
 // jest's own runner keeps up to 20 fast files in its own process, where an
 // unhandled rejection ends the whole run. Without a cache it has no timings,
 // so it uses its workers. The node:test runner gets one worker for each
@@ -235,7 +297,7 @@ function runJest(
   runner: Runner,
   args: string[],
   environment: NodeJS.ProcessEnv = {},
-): JestJson {
+): JestJson & { stderr: string } {
   const outputFile = path.join(
     os.tmpdir(),
     `harness-compat-${process.pid}-${runner}-${Date.now()}.json`,
@@ -277,7 +339,10 @@ function runJest(
         `jest wrote no results. The end of its stderr:\n${fs.readFileSync(errorLog, "utf8").slice(-4000)}`,
       );
     }
-    return JSON.parse(fs.readFileSync(outputFile, "utf8"));
+    return {
+      ...JSON.parse(fs.readFileSync(outputFile, "utf8")),
+      stderr: fs.readFileSync(errorLog, "utf8"),
+    };
   } finally {
     fs.rmSync(outputFile, { force: true });
     fs.rmSync(errorLog, { force: true });
@@ -313,10 +378,14 @@ function runJestOutput(runner: Runner, args: string[]): string {
 
 // Runs dom fixtures on the node:test runner in the given order, checks that
 // order, and returns their results and the process that ran each one.
-function runInGivenOrder(files: readonly string[]): {
+function runInGivenOrder(
+  files: readonly string[],
+  environment: NodeJS.ProcessEnv = {},
+): {
   results: Record<string, FileSummary>;
   messages: Record<string, string>;
   pids: string[];
+  stderr: string;
 } {
   const paths = files.map((file) => path.join(DOM_FIXTURES, file));
   const runLog = path.join(
@@ -330,6 +399,7 @@ function runInGivenOrder(files: readonly string[]): {
       {
         HARNESS_COMPAT_ORDER: JSON.stringify(paths),
         HARNESS_COMPAT_RUN_LOG: runLog,
+        ...environment,
       },
     );
     const messages = Object.fromEntries(
@@ -351,6 +421,7 @@ function runInGivenOrder(files: readonly string[]): {
       results: summarize(result),
       messages,
       pids: runs.map(({ pid }) => pid),
+      stderr: result.stderr,
     };
   } finally {
     fs.rmSync(runLog, { force: true });
