@@ -325,6 +325,14 @@
    (prometheus/counter :metabase-query-processor/query
                        {:description "Did a query run by a specific driver succeed or fail"
                         :labels [:driver :status]})
+   (prometheus/counter :metabase-query-processor/cache-lookups
+                       {:description "Results-cache lookups of cacheable queries, by outcome (fresh, stale, miss, ignored, canceled)."
+                        :labels [:outcome]})
+   (prometheus/counter :metabase-query-processor/cache-writes
+                       {:description "Results-cache writes after a query ran, by outcome (stored, ineligible, not-stored)."
+                        :labels [:outcome]})
+   (prometheus/counter :metabase-query-processor/cache-bytes-written
+                       {:description "Serialized bytes of query results written to the results cache."})
    (prometheus/histogram :metabase-remote-sync/export-duration-ms
                          {:description "Duration in milliseconds that remote-sync exports took."
                           ;; 1ms -> 10minutes

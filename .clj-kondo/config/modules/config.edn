@@ -1340,6 +1340,7 @@
            metabase.glossary.init
            metabase.glossary.schema}
    :uses #{api
+           api.eid-translation
            app-db
            audit-app
            events
@@ -2886,6 +2887,7 @@
   {:team "UX West"
    :api  #{metabase.segments.rest.api}
    :uses #{api
+           api.eid-translation
            lib.be
            models
            segments
@@ -3501,6 +3503,7 @@
            metabase.transforms-rest.api.transform-job
            metabase.transforms-rest.api.transform-tag}
    :uses #{api
+           api.eid-translation
            app-db
            events
            models
@@ -3737,6 +3740,7 @@
    :model-imports #{:model/Action
                     :model/CacheConfig
                     :model/Card
+                    :model/DatabaseRouter
                     :model/Field
                     :model/Table
                     :model/Transform
@@ -4344,6 +4348,7 @@
           metabase-enterprise.data-testing.suite-api}
    :uses #{actions
            api
+           api.eid-translation
            app-db
            audit-app
            collections
@@ -4366,6 +4371,7 @@
            run-tracking
            segments.schema
            serialization
+           settings
            sql-tools
            sql-tools.parsing
            task
@@ -5238,6 +5244,7 @@
            permissions
            premium-features
            query-processor
+           request
            sample-data
            server
            settings
