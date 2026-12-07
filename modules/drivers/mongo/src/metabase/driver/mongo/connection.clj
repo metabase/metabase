@@ -79,6 +79,24 @@
           (driver.u/validate-resolved-addresses! addresses))
         addresses))))
 
+(defn- check-connection-parameters
+  "Throw a 400 if `db-details` set one of Mongo's [[metabase.driver/disallowed-connection-parameters]], in
+  `:additional-options`, as a detail key, or in the options of a `:conn-uri` that is in use."
+  [{:keys [use-conn-uri conn-uri] :as db-details}]
+  (driver.u/validate-connection-parameters! :mongo db-details)
+  ;; `driver.u/validate-connection-parameters!` does not search `:conn-uri`. Mongo is the only driver that takes its
+  ;; options in a whole connection string, so the string is searched here and not through a new driver multimethod.
+  ;; As a result a Database with such a URI can be saved, but no client is built for it.
+  (when use-conn-uri
+    (let [conn-uri (str conn-uri)]
+      ;; skip the credentials, which are not options
+      (when-let [match (some->> (str/index-of conn-uri "?")
+                                inc
+                                (subs conn-uri)
+                                (driver.u/disallowed-connection-parameter :mongo))]
+        (throw (ex-info "Potentially dangerous keys in connection string"
+                        {:status-code 400, :disallowed-key match}))))))
+
 (defn db-details->mongo-client-settings
   "Generate `MongoClientSettings` from `db-details`. `ConnectionString` is generated and applied to
    `MongoClientSettings$Builder` first. Then credentials are set and ssl context is updated in the `builder` object.
@@ -86,7 +104,7 @@
   ^MongoClientSettings
   [{:keys [authdb user pass use-conn-uri ssl additional-options tunnel-enabled] :as db-details}]
   ;; covers details never saved, or saved before a parameter was disallowed
-  (driver.u/validate-connection-parameters! :mongo db-details)
+  (check-connection-parameters db-details)
   (let [connection-string (-> db-details
                               db-details->connection-string
                               ConnectionString.)

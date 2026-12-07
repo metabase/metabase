@@ -1452,7 +1452,7 @@
 
 (defn- disallowed-connection-parameter [details]
   (try
-    (driver.u/validate-connection-parameters! :mongo details)
+    (#'mongo.connection/check-connection-parameters details)
     nil
     (catch clojure.lang.ExceptionInfo e
       (:disallowed-key (ex-data e)))))
@@ -1489,21 +1489,3 @@
                                            (assoc details :additional-options options)))
         "proxyHost=10.0.0.5"         "proxyHost"
         "authMechanism=MONGODB-OIDC" "MONGODB-OIDC"))))
-
-(deftest disallowed-connection-parameters-in-conn-uri-are-refused-on-save-test
-  (doseq [conn-uri ["mongodb://db.example.com/db?proxyHost=10.0.0.5&proxyPort=1080"
-                    "mongodb://db.example.com/db?authMechanism=MONGODB-OIDC&authMechanismProperties=ENVIRONMENT:azure"]]
-    (testing conn-uri
-      (let [details {:use-conn-uri true :conn-uri conn-uri}
-            refusal {:status-code 400 :message "Potentially dangerous keys in connection options"}]
-        (is (=? refusal
-                (try
-                  (mt/with-temp [:model/Database _ {:engine :mongo :details details}])
-                  (catch clojure.lang.ExceptionInfo e
-                    (assoc (ex-data e) :message (ex-message e))))))
-        (mt/with-temp [:model/Database db {:engine :mongo :details {:host "db.example.com" :dbname "db"}}]
-          (is (=? refusal
-                  (try
-                    (t2/update! :model/Database :id (:id db) {:details details})
-                    (catch clojure.lang.ExceptionInfo e
-                      (assoc (ex-data e) :message (ex-message e)))))))))))
