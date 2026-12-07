@@ -122,7 +122,7 @@ function DataTestTable<T extends DataTest>({
                 label={t`No tests yet`}
                 description={jt`Create tests with the ${(
                   <Code key="mb">{MB_CLI_NAME}</Code>
-                )} CLI or with remote sync.`}
+                )} CLI or with git integration.`}
               />
             )
           }

@@ -393,20 +393,16 @@
                            :databases {<db-name> {:input_schemas [<schema-name> ...]
                                                   :output        {:db ? :schema ?}}}}}
 
-  Each database entry merges the underlying `metabase_database.details`, minus the
-  parent's login properties (`parent-login-keys`), with the WorkspaceDatabase's
-  override credentials, drops SSH-tunnel secrets the tunnel does not use
-  (`drop-unused-tunnel-secrets`), replaces every Secret id with the value of the
-  inlined secrets in use (`inline-secrets`), and adds `schema-filters-*` keys
-  derived from `:input_schemas`. Per-database workspace entries carry the
-  expanded `{:db ?, :schema ?}` namespace map directly — the shape
-  the sidecar's `workspace:` section loader translates into settings. Returns nil when the workspace does not
-  exist. Throws a 409 `ex-info` when a workspace database is not `:provisioned`.
-  Retry while a database is `:provisioning` or `:deprovisioning`. In any other
-  status, waiting does not clear the 409; delete the workspace. Throws a 422 when
-  only an admin can clear the cause: its `:additional-options` set a login (`check-additional-options!`),
-  it uses SSL client-certificate auth, an inlined secret in use can't ship
-  (`inlined-secret-entries`), an emitted string contains a template form
+  Each database entry merges the underlying `metabase_database.details`, minus the parent's login properties
+  (`parent-login-keys`), with the WorkspaceDatabase's override credentials, drops SSH-tunnel secrets the tunnel does
+  not use (`drop-unused-tunnel-secrets`), replaces every Secret id with the value of the inlined secrets in use
+  (`inline-secrets`), and adds `schema-filters-*` keys derived from `:input_schemas`. Per-database workspace entries
+  carry the expanded `{:db ?, :schema ?}` namespace map directly — the shape the sidecar's `workspace:` section loader
+  translates into settings. Returns nil when the workspace does not exist. Throws a 409 `ex-info` when a workspace
+  database is not `:provisioned`. Retry while a database is `:provisioning` or `:deprovisioning`. In any other status,
+  waiting does not clear the 409; remove that database or delete the workspace. Throws a 422 when only an admin can
+  clear the cause: its `:additional-options` set a login (`check-additional-options!`), it uses SSL client-certificate
+  auth, an inlined secret in use can't ship (`inlined-secret-entries`), an emitted string contains a template form
   (`{{` or `[[`), or the workspace has no databases."
   [workspace-id]
   (when-let [ws (workspace/get-workspace workspace-id)]

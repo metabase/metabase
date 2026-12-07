@@ -6,6 +6,8 @@ import fetchMock from "fetch-mock";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import { createMockMetadata } from "__support__/metadata";
 import {
+  setupCardEndpoints,
+  setupGoalSourceResultsEndpoint,
   setupLastDownloadFormatEndpoints,
   setupTimelinesEndpoints,
 } from "__support__/server-mocks";
@@ -45,6 +47,7 @@ import {
   type DownloadPermission,
   type ParameterId,
   type ParameterValueOrArray,
+  type TokenFeatures,
   type VisualizationDisplay,
 } from "metabase-types/api";
 import {
@@ -57,6 +60,7 @@ import {
   createMockDataset,
   createMockDatasetData,
   createMockDatetimeColumn,
+  createMockGoalSourceResults,
   createMockHeadingDashboardCard,
   createMockIFrameDashboardCard,
   createMockLinkDashboardCard,
@@ -145,9 +149,11 @@ function setup({
   withMetadata = false,
   databases,
   parameterValues = {},
+  editingParameterId,
   dashcardMenu,
   withTimelineEvents = false,
   navigateToNewCardFromDashboard = jest.fn(),
+  tokenFeatures,
   ...props
 }: Partial<DashCardProps> &
   Pick<
@@ -163,6 +169,8 @@ function setup({
     withMetadata?: boolean;
     databases?: Database[];
     parameterValues?: Record<ParameterId, ParameterValueOrArray>;
+    editingParameterId?: ParameterId;
+    tokenFeatures?: Partial<TokenFeatures>;
   } = {}) {
   const onReplaceCard = jest.fn();
 
@@ -182,10 +190,21 @@ function setup({
       [dashcard.id]: dashcard,
     },
     parameterValues,
+    ...(editingParameterId && {
+      sidebar: {
+        name: "editParameter",
+        props: { parameterId: editingParameterId },
+      },
+    }),
   });
 
   const storeInitialState = createMockState({
     dashboard: baseDashboardState,
+    ...(tokenFeatures && {
+      settings: mockSettings({
+        "token-features": createMockTokenFeatures(tokenFeatures),
+      }),
+    }),
     ...(databases && {
       entities: createMockEntitiesState({ databases }),
     }),
@@ -286,6 +305,22 @@ describe("DashCard", () => {
     expect(within(visualizationRoot).getByText("Davy Crocket")).toBeVisible();
     expect(within(visualizationRoot).getByText("Daniel Boone")).toBeVisible();
   });
+
+  it.each([true, false])(
+    "shows the development watermark on a card only in development mode (development mode: %s)",
+    async (isDevelopmentMode) => {
+      setup({ tokenFeatures: { development_mode: isDevelopmentMode } });
+
+      // the visualization loads lazily
+      const visualizationRoot = await screen.findByTestId("visualization-root");
+      expect(
+        await within(visualizationRoot).findByText("Daniel Boone"),
+      ).toBeVisible();
+      expect(
+        within(visualizationRoot).queryAllByTestId("development-watermark"),
+      ).toHaveLength(isDevelopmentMode ? 1 : 0);
+    },
+  );
 
   describe("timeline event availability", () => {
     it.each([
@@ -1236,6 +1271,79 @@ describe("DashCard", () => {
     });
   });
 
+  describe("question dashcard download permissions", () => {
+    const ordersDashcard = createMockDashboardCard({
+      id: 31,
+      card: createMockCard({
+        id: 32,
+        name: "Orders",
+        display: "table",
+        can_write: true,
+        dataset_query: ORDERS_QUERY,
+      }),
+    });
+
+    function setupWithDownloadPermission(downloadPerms: DownloadPermission) {
+      mockSettings({
+        "token-features": createMockTokenFeatures({
+          advanced_permissions: true,
+        }),
+      });
+      setupEnterpriseOnlyPlugin("feature_level_permissions");
+
+      setup({
+        dashboard: { ...testDashboard, dashcards: [ordersDashcard] },
+        dashcard: ordersDashcard,
+        dashcardData: {
+          [ordersDashcard.id]: {
+            [ordersDashcard.card.id]: createMockDataset({
+              data: createMockDatasetData({
+                rows: [["Davy Crocket"], ["Daniel Boone"]],
+                download_perms: downloadPerms,
+              }),
+              status: "completed",
+            }),
+          },
+        },
+        withMetadata: true,
+      });
+    }
+
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("should not offer downloading results when the user has no download permission", async () => {
+      const user = userEvent.setup({
+        advanceTimers: jest.advanceTimersByTime,
+      });
+      setupWithDownloadPermission(DataPermissionValue.NONE);
+
+      await user.click(getIcon("ellipsis"));
+
+      expect(await screen.findByText("Edit question")).toBeInTheDocument();
+      expect(screen.queryByText("Download results")).not.toBeInTheDocument();
+    });
+
+    it.each<DownloadPermission>([
+      DataPermissionValue.LIMITED,
+      DataPermissionValue.FULL,
+    ])(
+      "should offer downloading results when the download permission is %s",
+      async (downloadPerms) => {
+        const user = userEvent.setup({
+          advanceTimers: jest.advanceTimersByTime,
+        });
+        setupWithDownloadPermission(downloadPerms);
+
+        await user.click(getIcon("ellipsis"));
+
+        expect(await screen.findByText("Edit question")).toBeInTheDocument();
+        expect(screen.getByText("Download results")).toBeInTheDocument();
+      },
+    );
+  });
+
   describe("official collection badge", () => {
     const officialDashcard = createMockDashboardCard({
       id: 21,
@@ -1447,6 +1555,61 @@ describe("DashCard", () => {
       ).toBeInTheDocument();
     });
 
+    describe("dynamic goals", () => {
+      beforeAll(() => loadVisualizationComponents(["progress"]));
+
+      it("reuses the dashcard's goal source results in the visualization options preview", async () => {
+        const user = userEvent.setup({
+          advanceTimers: jest.advanceTimersByTime,
+        });
+        setupCardEndpoints(createMockCard({ id: 9, name: "Goal source" }));
+        setupGoalSourceResultsEndpoint(
+          createMockGoalSourceResults({ id: 9, value: 250 }),
+        );
+        const progressDashcard = createMockDashboardCard({
+          card: createMockCard({
+            display: "progress",
+            visualization_settings: {
+              "progress.goal": { type: "card", id: 9, column: "goal" },
+            },
+          }),
+        });
+        setup({
+          dashboard: { ...testDashboard, dashcards: [progressDashcard] },
+          dashcard: progressDashcard,
+          dashcardData: {
+            [progressDashcard.id]: {
+              [progressDashcard.card.id]: createMockDataset({
+                data: createMockDatasetData({
+                  cols: [createMockNumericColumn({ name: "count" })],
+                  rows: [[50]],
+                }),
+              }),
+            },
+          },
+          isEditing: true,
+        });
+        expect(await screen.findByText("Goal 250")).toBeInTheDocument();
+
+        await user.click(screen.getByLabelText("Show visualization options"));
+
+        await screen.findByTestId("chartsettings-sidebar");
+        expect(await screen.findAllByText("Goal 250")).toHaveLength(2);
+        await user.hover(screen.getByLabelText("Change value source"));
+        expect(
+          await screen.findByText("Goal source → goal"),
+        ).toBeInTheDocument();
+        const goalSourceCalls = fetchMock.callHistory.calls(
+          "path:/api/dynamic-goal/values",
+        );
+        expect(goalSourceCalls).toHaveLength(1);
+        expect(await goalSourceCalls[0].request?.json()).toEqual({
+          sources: [{ type: "card", id: 9 }],
+          dashboard_id: testDashboard.id,
+        });
+      });
+    });
+
     it("should show visualization options, but no visualizer or edit actions, for text cards", async () => {
       const user = userEvent.setup({
         advanceTimers: jest.advanceTimersByTime,
@@ -1650,6 +1813,30 @@ describe("DashCard", () => {
         expect(screen.queryByLabelText("Add a filter")).not.toBeInTheDocument();
       });
 
+      it("should not be visible for question cards when user has no data permissions (metabase#8472)", () => {
+        const dashcard = createMockDashboardCard({
+          card: createMockCard({
+            can_write: true,
+            dataset_query: ORDERS_QUERY,
+          }),
+        });
+        // No `withMetadata`: a user without data permissions gets no metadata
+        // for the card's database, so the query is not editable.
+        setup({
+          dashboard: {
+            ...testDashboard,
+            dashcards: [dashcard],
+          },
+          dashcard,
+          dashcardData: {},
+          isEditing: true,
+        });
+        expect(
+          screen.getByTestId("dashboardcard-actions-panel"),
+        ).toBeInTheDocument();
+        expect(screen.queryByLabelText("Add a filter")).not.toBeInTheDocument();
+      });
+
       it.each([
         ["action", createMockActionDashboardCard()],
         ["text", createMockTextDashboardCard()],
@@ -1668,6 +1855,63 @@ describe("DashCard", () => {
         });
         expect(screen.queryByLabelText("Add a filter")).not.toBeInTheDocument();
       });
+    });
+  });
+
+  describe("parameter mapping without data permissions (metabase#8472)", () => {
+    const parameter = createMockParameter({
+      id: "text-param",
+      name: "Text",
+      slug: "text",
+      type: "string/=",
+      sectionId: "string",
+    });
+    const dashboard = createMockDashboard({ parameters: [parameter] });
+
+    function setupMapper({ withMetadata }: { withMetadata: boolean }) {
+      const dashcard = createMockDashboardCard({
+        dashboard_id: dashboard.id,
+        size_x: 6,
+        size_y: 4,
+        card: createMockCard({
+          can_write: true,
+          dataset_query: ORDERS_QUERY,
+        }),
+      });
+      setup({
+        dashboard: { ...dashboard, dashcards: [dashcard] },
+        dashcard,
+        dashcardData: {},
+        isEditing: true,
+        isEditingParameter: true,
+        editingParameterId: parameter.id,
+        withMetadata,
+      });
+    }
+
+    it("should show a key icon instead of the column picker when the user has no data permissions", async () => {
+      setupMapper({ withMetadata: false });
+
+      const mapper = screen.getByTestId("parameter-mapper-container");
+      expect(
+        within(mapper).getByText(/Column to filter on/),
+      ).toBeInTheDocument();
+      expect(within(mapper).queryByText("Select…")).not.toBeInTheDocument();
+
+      const button = within(mapper).getByRole("button", {
+        name: "You don’t have permission to see this question’s columns.",
+      });
+      expect(
+        within(button).getByRole("img", { name: /key/ }),
+      ).toBeInTheDocument();
+    });
+
+    it("should show the column picker and no key icon when the user has data permissions", () => {
+      setupMapper({ withMetadata: true });
+
+      const mapper = screen.getByTestId("parameter-mapper-container");
+      expect(within(mapper).getByText("Select…")).toBeInTheDocument();
+      expect(queryIcon("key")).not.toBeInTheDocument();
     });
   });
 

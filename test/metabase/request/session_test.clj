@@ -49,3 +49,21 @@
                                               :login_attributes {"cat" "50"}}]
       (request/with-current-user user-id
         (is (= {} (:attributes @*current-user*)))))))
+
+(deftest ^:parallel previewing-admin-test
+  (testing "no preview is running by default"
+    (request/with-current-user (mt/user->id :rasta)
+      (is (nil? api/*previewing-admin-id*))))
+  (testing "do-with-current-user binds `*previewing-admin-id*` from the request's `:previewing-admin-id`"
+    (request/do-with-current-user {:metabase-user-id (mt/user->id :rasta)
+                                   :previewing-admin-id (mt/user->id :crowberto)}
+                                  (fn []
+                                    (is (= (mt/user->id :rasta) *current-user-id*))
+                                    (is (= (mt/user->id :crowberto) api/*previewing-admin-id*)))))
+  (testing "as-admin keeps the previewing admin, so what a preview does as admin is still logged under them"
+    (request/do-with-current-user {:metabase-user-id (mt/user->id :rasta)
+                                   :previewing-admin-id (mt/user->id :crowberto)}
+                                  (fn []
+                                    (request/as-admin
+                                      (is (true? api/*is-superuser?*))
+                                      (is (= (mt/user->id :crowberto) api/*previewing-admin-id*)))))))

@@ -1,11 +1,16 @@
 (ns metabase-enterprise.data-testing.test-util
   "Helpers shared by the data-testing tests."
   (:require
+   [clojure.string :as str]
+   [medley.core :as m]
+   [metabase-enterprise.data-testing.models.test-suite :as test-suite]
+   [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase.driver :as driver]
+   [metabase.driver.sql-jdbc.execute :as sql-jdbc.execute]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.test :as mt]
-   [metabase.util :as u]
+   [next.jdbc]
    [toucan2.core :as t2]))
 
 (defn cast-types
@@ -20,6 +25,47 @@
     :clickhouse         ["Nullable(Int32)" "Nullable(String)"]
     :bigquery-cloud-sdk ["INT64" "STRING"]
     ["INTEGER" "VARCHAR(50)"]))
+
+(defn table-ref
+  "The `{:schema :name}` of the test-data table `table-key` of the current driver, as compiled SQL references it."
+  [table-key]
+  (let [{:keys [schema name]} (lib.metadata/table (mt/metadata-provider) (mt/id table-key))]
+    {:schema schema :name name}))
+
+(defn qualified
+  "`schema.name` for native SQL, or `name` alone when `schema` is blank (a MySQL table has none). With `table-key`
+  alone, the schema and name are those of that test-data table."
+  ([table-key]
+   (let [{:keys [schema name]} (table-ref table-key)]
+     (qualified schema name)))
+  ([schema name]
+   (if (str/blank? schema)
+     name
+     (str schema "." name))))
+
+(defn table-query
+  "An MBQL query of the test-data table `table-key`."
+  [table-key]
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/table mp (mt/id table-key)))))
+
+(defn column
+  "The column of `query` for the field `table-key`.`field-key`, through an implicit join when it is on another table."
+  [query table-key field-key]
+  (let [field-id (mt/id table-key field-key)]
+    (m/find-first #(= field-id (:id %)) (lib/visible-columns query))))
+
+(defn id+name
+  "An `id` and a `name` column, typed as the current driver spells an integer and a text type."
+  []
+  (let [[int-type text-type] (cast-types)]
+    [{:name "id" :cast_type int-type}
+     {:name "name" :cast_type text-type}]))
+
+(defn data-test-drivers
+  "The test drivers that run data tests."
+  []
+  (mt/normal-drivers-with-feature :transforms/testing))
 
 (def data-analyst-features
   "The premium features with which a data analyst can open transform tests."
@@ -38,10 +84,77 @@
               :message    (ex-message e)}
              (select-keys (ex-data e) data-keys)))))
 
+(defn unreadable-statement-message
+  "The message of the `unreadable-statement` refusal of the SQL of `whose`, `the query under test` or
+  `expectation \"<name>\"`, for the command words `words`, a string."
+  [whose words]
+  (str "The SQL of " whose " holds statement(s) that the test cannot read: " words ". The test cannot find the "
+       "tables that such a statement names, so it cannot put test tables in their place. A test cannot run such a "
+       "statement; remove it."))
+
+(defn unreadable-input-statement-message
+  "The message of the `unreadable-statement` refusal of the SQL of the input for the table labelled `table`, for the
+  command words `words`, a string."
+  [table words]
+  (str "The SQL of the test input for " table " holds statement(s) that the test cannot read: " words ". A test "
+       "cannot run such a statement; remove it."))
+
+(defn execute-on-test-data!
+  "Executes `sql` on the current driver's test-data database, outside any data test, and returns its rows."
+  [sql]
+  (sql-jdbc.execute/do-with-connection-with-options
+   driver/*driver* (mt/id) nil
+   (fn [^java.sql.Connection conn]
+     (next.jdbc/execute! conn [sql]))))
+
+(defn do-with-counted-procedure!
+  "Calls `f` with `called?`, while the Postgres test-data database holds the procedure `data_test_counted_procedure()`.
+  `called?` takes no argument and says whether the procedure has run. A rollback does not undo what the procedure
+  does, so a run inside a transaction that is rolled back still counts. Drops the procedure afterwards."
+  [f]
+  (let [drop! (fn []
+                (execute-on-test-data! "DROP PROCEDURE IF EXISTS data_test_counted_procedure()")
+                (execute-on-test-data! "DROP SEQUENCE IF EXISTS data_test_procedure_calls"))]
+    (try
+      (drop!)
+      (execute-on-test-data! "CREATE SEQUENCE data_test_procedure_calls")
+      (execute-on-test-data! (str "CREATE PROCEDURE data_test_counted_procedure() LANGUAGE sql "
+                                  "AS $$ SELECT nextval('data_test_procedure_calls') $$"))
+      (f #(-> (execute-on-test-data! "SELECT is_called FROM data_test_procedure_calls") first vals first boolean))
+      (finally
+        (drop!)))))
+
+(defn run-as-admin!
+  "Runs `saved-test` of `subject`, a subject of `subject-type`, as an admin. A run checks whether the current user's
+  connection is impersonated, so it needs a current user, as every API call has."
+  [subject-type subject saved-test]
+  (mt/with-test-user :crowberto
+    (data-testing.runner/run-test! subject-type subject saved-test)))
+
+(defn run-card-test!
+  "Save `card`, a map of Card columns, and a CardTest of it with `inputs` and `expectations`, and run the test, started
+  by crowberto."
+  [card inputs expectations]
+  (mt/with-temp [:model/Card     {card-id :id} card
+                 :model/CardTest {test-id :id} {:card_id      card-id
+                                                :inputs       inputs
+                                                :expectations expectations}]
+    (run-as-admin! :card
+                   (t2/select-one :model/Card :id card-id)
+                   (t2/select-one :model/CardTest :id test-id))))
+
+(defn refusal-or
+  "The refusal that `thunk` throws, as [[refusal]] gives it with `data-keys`, or, when `thunk` does not throw, what `f`
+  returns for the value of `thunk`. Calls `thunk` once."
+  [thunk f & data-keys]
+  (let [value (volatile! nil)]
+    (or (apply refusal #(vreset! value (thunk)) data-keys)
+        (f @value))))
+
 (defn people-rows-input
-  "A rows input standing in for `PUBLIC.PEOPLE`, declaring `column-names` as text, with no rows."
+  "A rows input standing in for Postgres's `public.people`, declaring `column-names` as text, with no rows."
   [& column-names]
-  {:table   {:schema "PUBLIC" :name "PEOPLE"}
+  {:table   {:schema "public" :name "people"}
    :format  :rows
    :columns (mapv (fn [column-name] {:name column-name :cast_type "VARCHAR"}) column-names)
    :rows    []})
@@ -58,15 +171,28 @@
 (def google-segment-inputs
   "Test inputs for a segment test of [[from-google-segment]]: a people table of one person from Google and one from
   Twitter."
-  [{:table   {:schema "PUBLIC" :name "PEOPLE"}
+  [{:table   {:schema "public" :name "people"}
     :format  "rows"
-    :columns [{:name "ID" :cast_type "INTEGER"} {:name "SOURCE" :cast_type "VARCHAR"}]
-    :rows    [{"ID" 1 "SOURCE" "Google"} {"ID" 2 "SOURCE" "Twitter"}]}])
+    :columns [{:name "id" :cast_type "INTEGER"} {:name "source" :cast_type "VARCHAR"}]
+    :rows    [{"id" 1 "source" "Google"} {"id" 2 "source" "Twitter"}]}])
 
 (def google-segment-expectations
   "Expectations for a segment test of [[from-google-segment]], which pass when the segment keeps no person whose source
   is not Google."
-  [{:type "empty" :name "only people from Google" :sql "SELECT * FROM {{output}} WHERE SOURCE <> 'Google'"}])
+  [{:type "empty" :name "only people from Google" :sql "SELECT * FROM {{output}} WHERE source <> 'Google'"}])
+
+(defn google-segment-inputs-of-driver
+  "[[google-segment-inputs]] under the current driver's names for the people table and its columns."
+  []
+  (let [mp                    (mt/metadata-provider)
+        {:keys [schema name]} (lib.metadata/table mp (mt/id :people))
+        field-name            #(:name (lib.metadata/field mp (mt/id :people %)))
+        [int-type text-type]  (cast-types)
+        [id source]           (map field-name [:id :source])]
+    [{:table   {:schema schema :name name}
+      :format  :rows
+      :columns [{:name id :cast_type int-type} {:name source :cast_type text-type}]
+      :rows    [{id 1 source "Google"} {id 2 source "Twitter"}]}]))
 
 (defn segment-on
   "Segment attributes for a segment named `segment-name` on the table `table-id`, selecting every row."
@@ -80,7 +206,7 @@
   "Stores an empty definition on the segment `segment-id`, which the model refuses to save but older segments still
   have."
   [segment-id]
-  (t2/query-one {:update :segment :set {:definition "{}"} :where [:= :id segment-id]}))
+  (t2/query-one {:update (t2/table-name :model/Segment) :set {:definition "{}"} :where [:= :id segment-id]}))
 
 (defmacro with-transforms-enabled
   "Body with `features` licensed and the transforms setting on."
@@ -90,23 +216,62 @@
        ~@body)))
 
 (defn id-transform
-  "An MBQL transform selecting `ID` from the test table `table` into `PUBLIC.<TABLE>_SUMMARY`."
+  "An MBQL transform selecting `id` from the test table `table` into Postgres's `public.<table>_summary`."
   [table]
   (let [mp (mt/metadata-provider)]
     {:source {:type  :query
               :query (-> (lib/query mp (lib.metadata/table mp (mt/id table)))
                          (lib/with-fields [(lib.metadata/field mp (mt/id table :id))]))}
      :target {:type     "table"
-              :schema   "PUBLIC"
-              :name     (str (u/upper-case-en (name table)) "_SUMMARY")
+              :schema   "public"
+              :name     (str (name table) "_summary")
               :database (mt/id)}}))
 
+(defn renamed-categories
+  "The rows of the real `categories` table named `category-name`. An action test that wrote the real table leaves one."
+  [category-name]
+  (mt/rows (mt/process-query (mt/native-query {:query  "SELECT id FROM categories WHERE name = ?"
+                                               :params [category-name]}))))
+
+(defn categories-input
+  "An input standing in for the `categories` table with categories 1 `Toy` and 2 `Food`."
+  []
+  {:table   (table-ref :categories)
+   :format  "rows"
+   :columns (id+name)
+   :rows    [{"id" 1 "name" "Toy"} {"id" 2 "name" "Food"}]})
+
+(defn categories-named
+  "An `empty` expectation that categories 1 and 2 are named `name-1` and `name-2`, and that there are no others."
+  [name-1 name-2]
+  {:type "empty"
+   :name (str "1 is " name-1 " and 2 is " name-2)
+   :sql  (format (str "SELECT * FROM %s WHERE (id = 1 AND name <> '%s') OR (id = 2 AND name <> '%s')"
+                      " OR id NOT IN (1, 2)")
+                 (qualified :categories) name-1 name-2)})
+
+(defn renames-category-sql
+  "SQL for a query action that renames category `id` to `<name> Shop` in `table`: three lines joined by `line-end`,
+  then `tail`."
+  [table line-end tail]
+  (str "UPDATE " table line-end
+       "SET name = concat([[{{name}}, ' ',]] 'Sh', 'op')" line-end
+       "WHERE id = {{id}}" tail))
+
+(defn query-action-with-sql
+  "What makes the default query action of the actions test helpers run `sql`, which holds its `id` and `name` tags."
+  [sql]
+  {:dataset_query {:database (mt/id)
+                   :type     :native
+                   :native   {:query         sql
+                              :template-tags {"id"   {:name "id" :display-name "ID" :type :number :required true}
+                                              "name" {:name "name" :display-name "Name" :type :text :required false}}}}})
+
 (defn add-members!
-  "Insert `refs`, `[test-type entity-id]` pairs, as members of the suite `suite-id` at positions 0, 1, ..."
+  "Make `refs`, `[test-type entity-id]` pairs, the members of the suite `suite-id`, in order."
   [suite-id refs]
-  (t2/insert! :model/TestSuiteMember (map-indexed (fn [i [test-type eid]]
-                                                    {:suite_id suite-id :test_type test-type :test_entity_id eid :position i})
-                                                  refs)))
+  (test-suite/update-test-suite! suite-id {:members (mapv (fn [[test-type eid]] {:test_type test-type :test_entity_id eid})
+                                                          refs)}))
 
 (defn member-refs
   "The members of the suite `suite-id`, in order, as `[test-type test-entity-id]`."
@@ -123,3 +288,24 @@
     (catch clojure.lang.ExceptionInfo e
       (or (:error-type (ex-data e))
           (throw e)))))
+
+(defn do-with-writable-connection!
+  "Call `thunk` with a writable connection configured on the Database with `database-id` (by default the test
+  database): the details of its default connection, and the `:writable-connection` feature beside the features in
+  force. A test of a subject that modifies tables is refused on a database without one. A `with-premium-features`
+  inside `thunk` that leaves the feature out takes the writable connection away again."
+  ([thunk]
+   (do-with-writable-connection! (mt/id) thunk))
+  ([database-id thunk]
+   (mt/with-additional-premium-features #{:writable-connection}
+     (mt/with-temp-vals-in-db :model/Database database-id
+                              {:write_data_details (t2/select-one-fn :details :model/Database :id database-id)}
+       (thunk)))))
+
+(defmacro with-actions-test-data-and-a-writable-connection
+  "[[mt/with-actions-test-data-and-actions-enabled]], with a writable connection on that test data's database, as
+  [[do-with-writable-connection!]] configures one."
+  {:style/indent 0}
+  [& body]
+  `(mt/with-actions-test-data-and-actions-enabled
+     (do-with-writable-connection! (fn [] ~@body))))

@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.collections.models.collection :as collection]
+   [metabase.documents.core :as documents]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.mcp.v2.message :as message]
@@ -792,7 +793,7 @@
                                       :content         (comment-content "resolved note")}
                    :model/Comment  _ {:target_id       doc-id
                                       :child_target_id "para-2"
-                                      :deleted_at      :%now
+                                      :deleted_at      [:now]
                                       :content         (comment-content "deleted note")}
                    :model/Comment  _ {:target_id       doc-id
                                       :child_target_id "gone-0000"
@@ -975,32 +976,46 @@
                       :content [{:type "text" :text "buried"}]}
                      (range n))]})
 
-(deftest get-content-deepest-storable-document-still-serializes-test
-  (testing "the app DB's JSON nesting ceiling sits below the serializer's, so any document that can
-            be read back is shallow enough to render as Markdown. This is why a deeply nested body
-            is a write-path concern only: the storage layer refuses a document around 600 levels
-            deep, while serializing does not run out of stack until roughly 2000. The margin is
-            load-bearing — if the JSON limit were ever raised, reads could start hitting a
-            StackOverflowError, which is an Error and so escapes the per-item `catch Exception`
-            that keeps one bad document from sinking a whole batch."
-    (mt/with-temp [:model/Document {doc-id :id} {:document     (deeply-nested-ast 400)
-                                                 :content_type "application/json+vnd.prose-mirror"}]
+(deftest get-content-renders-nested-document-test
+  (let [depth 16]
+    (mt/with-temp [:model/Document {doc-id :id}
+                   {:document     (deeply-nested-ast depth)
+                    :content_type "application/json+vnd.prose-mirror"}]
       (mt/with-test-user :crowberto
-        (let [row (content-one {:items [{:type "document" :id doc-id}]})]
+        (let [row (content-one {:items [{:type "document", :id doc-id}]})]
           (is (nil? (:error row)))
-          (testing "rendered as real Markdown, not the flattened-text fallback"
-            (is (str/includes? (str (:content_markdown row)) "> buried"))))))
-    (testing "past that ceiling the write does not succeed, so no such document exists to read"
-      ;; Throwable, not Exception: which mechanism stops the write depends on how much stack the
-      ;; running thread has. The JSON nesting limit raises an ordinary exception, but on a smaller
-      ;; stack — CI's parallel test threads, say — a recursive walk over the body can overflow
-      ;; first, and a StackOverflowError is an Error. Either outcome satisfies what this pins,
-      ;; which is that the write does not land; asserting one of them made the test
-      ;; environment-dependent.
-      (is (thrown? Throwable
-                   (mt/with-temp [:model/Document _ {:document     (deeply-nested-ast 600)
-                                                     :content_type "application/json+vnd.prose-mirror"}]
-                     nil))))))
+          (is (= (str (apply str (repeat depth "> ")) "buried")
+                 (str/trim (:content_markdown row)))))))))
+
+(deftest get-content-document-serializer-stack-overflow-test
+  (mt/with-temp [:model/Document {bad-id :id}
+                 {:document
+                  {:type    "doc"
+                   :content [{:type    "paragraph"
+                              :attrs   {:_id "overflow"}
+                              :content [{:type "text", :text "Unavailable"}]}]}
+                  :content_type "application/json+vnd.prose-mirror"}
+                 :model/Document {good-id :id}
+                 {:document
+                  {:type    "doc"
+                   :content [{:type    "paragraph"
+                              :content [{:type "text", :text "Still readable"}]}]}
+                  :content_type "application/json+vnd.prose-mirror"}]
+    (let [serialize (mt/original-fn #'documents/serialize)]
+      (mt/with-dynamic-fn-redefs [documents/serialize
+                                  (fn [ast]
+                                    (if (= "overflow" (get-in ast [:content 0 :attrs :_id]))
+                                      (throw (StackOverflowError. "Markdown rendering"))
+                                      (serialize ast)))]
+        (mt/with-test-user :crowberto
+          (let [[bad good] (content-results {:items [{:type "document", :id bad-id}
+                                                     {:type "document", :id good-id}]})]
+            (is (= bad-id (:id bad)))
+            (is (nil? (:error bad)))
+            (is (not (contains? bad :content_markdown)))
+            (is (string? (:content_markdown_unavailable bad)))
+            (is (= good-id (:id good)))
+            (is (= "Still readable" (str/trim (:content_markdown good))))))))))
 
 (defn- migrate-notification-to-dashboard!
   "Repoint a payload-less notification row to :notification/dashboard via raw SQL, bypassing the
@@ -1008,7 +1023,7 @@
    payloads. Those rows only ever arrive by migration, so this stands in for that history. The
    row must carry no payload_id, so the before-delete dispatch is never exercised at teardown."
   [notif-id]
-  (t2/query-one {:update :notification
+  (t2/query-one {:update (t2/table-name :model/Notification)
                  :set    {:payload_type "notification/dashboard"}
                  :where  [:= :id notif-id]}))
 
@@ -1196,7 +1211,7 @@
       ;; encoded wire shape the endpoints return, which the model's `:dimensions` transform will not
       ;; take back. Reading the fixture out of the tool under test would also make this test agree
       ;; with whatever shape the tool happens to emit.
-      (metrics/sync-dimensions! :metadata/metric metric-id)
+      (metrics/sync-dimensions! :metadata/metric [metric-id])
       (let [seeded (t2/select-one-fn :dimensions :model/Card :id metric-id)]
         (is (seq seeded) "the metric must seed at least one dimension for this to prove anything")
         (t2/update! :model/Card :id metric-id {:dimensions (vec (take 1 seeded))})
@@ -1269,7 +1284,7 @@
                                                   :dataset_query (venues-count-query)}]
         ;; Seed, then retarget one mapping at a column of an unrelated table so the next sync marks
         ;; its dimension `:status/orphaned` — the setup `metabase.metrics.api-dimension-test` uses.
-        (metrics/sync-dimensions! :metadata/metric metric-id)
+        (metrics/sync-dimensions! :metadata/metric [metric-id])
         (let [{:keys [dimensions dimension_mappings]} (t2/select-one :model/Card :id metric-id)
               orphan-id (:id (first dimensions))]
           (t2/update! :model/Card :id metric-id
@@ -1277,7 +1292,7 @@
                                                     (= orphan-id (:dimension-id %))
                                                     (assoc-in [:target 2] (mt/id :users :name)))
                                                  dimension_mappings)})
-          (metrics/sync-dimensions! :metadata/metric metric-id)
+          (metrics/sync-dimensions! :metadata/metric [metric-id])
           (let [mcp  (mcp-dimensions "metric" metric-id)
                 rest (rest-dimensions "metric" metric-id)]
             (testing "drops it, because the endpoint drops it unless asked for it"
@@ -1290,7 +1305,7 @@
                                                       :definition (measure-definition (lib/count))}]
         ;; Seed first so the generated dimension ids are persisted and both reads reconcile against
         ;; the same set — this block is here for the encoded wire shape, not the unseeded path.
-        (metrics/sync-dimensions! :metadata/measure measure-id)
+        (metrics/sync-dimensions! :metadata/measure [measure-id])
         (let [mcp  (mcp-dimensions "measure" measure-id)
               rest (rest-dimensions "measure" measure-id)]
           (testing "the pair matches outright"

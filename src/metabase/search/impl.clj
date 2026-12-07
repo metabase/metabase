@@ -2,6 +2,7 @@
   (:require
    [clojure.string :as str]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.collections.models.collection :as collection]
    [metabase.collections.models.collection.root :as collection.root]
    [metabase.models.interface :as mi]
@@ -223,8 +224,13 @@
     (not (zero? v))
     v))
 
-(defn- parse-engine [value]
-  (or (when-not (str/blank? value)
+(defn- parse-engine
+  "The engine that serves a search asking for `value`: in-place in a worktree, whose rows no index holds, else `value`
+  when it names a supported engine, else the default one."
+  [value]
+  (or (when (mdb/non-default-worktree?)
+        :search.engine/in-place)
+      (when-not (str/blank? value)
         (let [engine (keyword "search.engine" value)]
           (cond
             (not (search.engine/known-engine? engine))
@@ -282,6 +288,9 @@
    [:vector-search-max-scan-tuples       {:optional true} [:maybe ms/PositiveInt]]
    [:vector-search-explain?              {:optional true} [:maybe boolean?]]
    [:vector-search-force-index?          {:optional true} [:maybe boolean?]]
+   ;; semantic engine: which vector hits to keep, and how many the `:floor` rule tops a search up to
+   [:vector-selection                    {:optional true} [:maybe [:enum :cutoff :floor]]]
+   [:vector-k                            {:optional true} [:maybe ms/PositiveInt]]
    [:search-native-query                 {:optional true} [:maybe boolean?]]
    [:model-ancestors?                    {:optional true} [:maybe boolean?]]
    [:verified                            {:optional true} [:maybe true?]]
@@ -324,6 +333,8 @@
            vector-search-max-scan-tuples
            vector-search-explain?
            vector-search-force-index?
+           vector-selection
+           vector-k
            search-native-query
            search-string
            table-db-id
@@ -371,6 +382,8 @@
                  (some? vector-search-max-scan-tuples)       (assoc :vector-search-max-scan-tuples vector-search-max-scan-tuples)
                  (some? vector-search-explain?)              (assoc :vector-search-explain? vector-search-explain?)
                  (some? vector-search-force-index?)          (assoc :vector-search-force-index? vector-search-force-index?)
+                 (some? vector-selection)                    (assoc :vector-selection vector-selection)
+                 (some? vector-k)                            (assoc :vector-k vector-k)
                  (some? search-native-query)                 (assoc :search-native-query search-native-query)
                  (some? verified)                            (assoc :verified verified)
                  (some? curated)                             (assoc :curated? curated)

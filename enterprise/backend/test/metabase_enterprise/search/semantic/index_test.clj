@@ -22,6 +22,7 @@
    [metabase.test :as mt]
    [metabase.util :as u]
    [next.jdbc :as jdbc]
+   [next.jdbc.result-set :as jdbc.rs]
    [toucan2.core :as t2])
   (:import
    (org.postgresql.util PGobject)))
@@ -68,6 +69,123 @@
   (testing "no explicit strategy falls back to the configured default setting"
     (is (= (vector-search-sql (semantic.settings/semantic-search-vector-strategy))
            (vector-search-sql nil)))))
+
+(deftest semantic-search-query-vector-selection-test
+  (doseq [strategy [:brute-force :hnsw :hnsw-iterative-strict]]
+    (testing strategy
+      (let [sql (fn [selection]
+                  (first (sql/format (#'semantic.index/semantic-search-query
+                                      {:table-name "idx_tbl"}
+                                      [0.1 0.2 0.3]
+                                      (cond-> {:search-string "pasta" :archived? false :vector-search-strategy strategy}
+                                        selection (assoc :vector-selection selection)))
+                                     :quoted true)))]
+        (testing "the default and :cutoff drop hits past the cutoff in SQL"
+          (is (str/includes? (sql nil) "\"distance\" <= ?"))
+          (is (= (sql nil) (sql :cutoff))))
+        (testing "the rules that keep hits past the cutoff leave the choice for after the permission checks"
+          (is (not (str/includes? (sql :floor) "\"distance\" <=")))
+          (is (str/includes? (sql :floor) "\"archived\" = FALSE")))))))
+
+(deftest ^:parallel select-vector-hits-test
+  (let [doc     (fn [id distance keyword-match?]
+                  {:id id ::semantic.index/distance distance ::semantic.index/keyword-match? keyword-match?})
+        ;; ids 1 and 2 are within the cutoff, 3 and 6 past it, 4 is past it but the keyword arm matched it too,
+        ;; and 5 only the keyword arm found
+        docs    [(doc 1 0.2 false) (doc 2 0.65 false) (doc 3 0.75 false)
+                 (doc 4 0.9 true) (doc 5 nil true) (doc 6 0.95 false)]
+        select  (fn [ctx] (mapv (juxt :id :weak_match) (#'semantic.index/select-vector-hits ctx docs)))]
+    (testing ":cutoff keeps every hit, and marks the ones past the cutoff weak"
+      (is (= [[1 nil] [2 nil] [3 true] [4 nil] [5 nil] [6 true]]
+             (select {:vector-selection :cutoff}))))
+    (testing ":floor keeps every hit within the cutoff, and tops them up to k with the nearest past it"
+      (is (= [[1 nil] [2 nil] [4 nil] [5 nil]]
+             (select {:vector-selection :floor :vector-k 1})))
+      (is (= [[1 nil] [2 nil] [3 true] [4 nil] [5 nil]]
+             (select {:vector-selection :floor :vector-k 3}))))
+    (testing "a rule keeps every hit the keyword arm matched, however far, and marks none of them weak"
+      (let [matched [(doc 7 1.5 true) (doc 8 1.9 true)]]
+        (is (= [[7 nil] [8 nil]]
+               (mapv (juxt :id :weak_match)
+                     (#'semantic.index/select-vector-hits {:vector-selection :floor :vector-k 1} matched))))))
+    (testing "a rule or count given as nil takes its default"
+      (is (= (select {:vector-selection :cutoff}) (select {:vector-selection nil})))
+      (is (= (select {:vector-selection :floor :vector-k 10}) (select {:vector-selection :floor :vector-k nil}))))
+    (testing "the private keys are removed"
+      (is (every? #(not-any? #{::semantic.index/distance ::semantic.index/keyword-match?} (keys %))
+                  (#'semantic.index/select-vector-hits {:vector-selection :floor :vector-k 2} docs))))))
+
+(deftest ^:parallel hybrid-search-query-has-no-unordered-limit-test
+  (testing "the join of the two arms is not limited, since it has no score to order by"
+    (is (not (contains? (#'semantic.index/hybrid-search-query {:table-name "idx_tbl"} [0.1 0.2 0.3]
+                                                              {:search-string "pasta" :archived? false})
+                        :limit)))))
+
+(deftest ^:parallel rank-windows-break-ties-test
+  (testing "every arm's rank window ends in the unique (model, model_id), so tied scores rank the same on every run"
+    (doseq [strategy [:hnsw :brute-force :hnsw-iterative-relaxed :hnsw-iterative-strict]]
+      (testing strategy
+        (let [[sql] (semantic.index/sql-format-quoted
+                     (#'semantic.index/hybrid-search-query {:table-name "idx_tbl"} [0.1 0.2 0.3]
+                                                           {:search-string "pasta" :archived? false
+                                                            :vector-search-strategy strategy}))
+              windows (re-seq #"row_number\(\) OVER \(ORDER BY (?:[^()]|\([^()]*\))*\)" sql)]
+          (is (= 2 (count windows)) "one keyword window and one vector window")
+          (is (every? #(str/ends-with? % ", model, model_id)") windows)))))))
+
+(deftest scores-break-ties-test
+  (testing "equal total scores are ordered by the index's unique (model, model_id) before the limit"
+    (let [index   {:table-name "idx_tbl"}
+          ctx     {:search-string "pasta" :archived? false}
+          ;; Every scorer set has a `:model` scorer, an output column named model beside the index's own.
+          scorers {:model [:inline 1]}
+          [sql]   (semantic.index/sql-format-quoted
+                   (#'semantic.index/scored-search-query index [0.1 0.2 0.3] ctx scorers))]
+      (is (re-find #"ORDER BY \"total_score\" DESC, \"search_index\".\"model\" ASC, \"search_index\".\"model_id\" ASC LIMIT"
+                   sql)))))
+
+(deftest floor-preserves-keyword-hits-at-results-limit-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-temporary-setting-values [semantic-search-results-limit 1000]
+      (with-open [index (semantic.tu/open-temp-index! :hnsw? false)]
+        (let [keyword-id 99999
+              close-id   99998
+              template   (first (semantic.tu/mock-documents))
+              doc        (fn [id title]
+                           (assoc template
+                                  :id id
+                                  :name title
+                                  :searchable_text title
+                                  :embeddable_text title
+                                  :legacy_input {:id id, :model "card"}))
+              embedding  [1.0 0.0 0.0 0.0]
+              ctx        {:search-string          "quixotic"
+                          :archived?              false
+                          :vector-search-strategy :brute-force}
+              scored     (fn [rule]
+                           (let [query (#'semantic.index/scored-search-query
+                                        @index embedding (assoc ctx :vector-selection rule) {})]
+                             (jdbc/execute! (semantic.env/get-pgvector-datasource!)
+                                            (semantic.index/sql-format-quoted query)
+                                            {:builder-fn jdbc.rs/as-unqualified-lower-maps})))]
+          ;; Equal scores put the keyword-only hit after the full vector pool at the combined cap.
+          ;; A close vector hit must also rank ahead of weak hits with the same score.
+          (semantic.tu/with-mock-embeddings {"Unrelated"     [0.0 1.0 0.0 0.0]
+                                             "Quixotic"      [-1.0 0.0 0.0 0.0]
+                                             "Close meaning" embedding}
+            (semantic.tu/upsert-index!
+             (into [(doc keyword-id "Quixotic") (doc close-id "Close meaning")]
+                   (map #(doc % "Unrelated"))
+                   (range 1 1212))))
+          (let [strong-ids  #{(str keyword-id) (str close-id)}
+                floor       (scored :floor)
+                keyword-hit (u/seek #(= (str keyword-id) (:model_id %)) floor)]
+            (is (= strong-ids (set (map :model_id (scored :cutoff)))))
+            (is (= 1000 (count floor)))
+            (is (= strong-ids (set (map :model_id (take 2 floor)))))
+            (is (= {:keyword_rank 1, :semantic_rank nil}
+                   (select-keys keyword-hit [:keyword_rank :semantic_rank]))
+                "the keyword result is outside the vector pool")))))))
 
 (defn- flattened-vector-candidates-cte
   "Build the brute-force/hnsw hybrid query, flatten it the way `scored-search-query` does, and return the

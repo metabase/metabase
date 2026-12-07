@@ -406,3 +406,16 @@
                   "Grandparent"
                   "Grandparent: Parent"]
                  (mapv :display_name cols))))))))
+
+(deftest stored-field-settings-on-plain-column-test
+  (testing "The link settings stored on a Field come with its plain (not aggregated) column in query results (VIZ-199)"
+    (let [link-settings {:view_as   "link"
+                         :link_text "Link to venue {{ID}}"
+                         :link_url  "https://metabase.test?venue={{ID}}"}]
+      (mt/with-temp-vals-in-db :model/Field (mt/id :venues :id) {:settings link-settings}
+        (let [cols (mt/cols (mt/run-mbql-query venues {:fields [$id $name], :limit 2}))]
+          (is (=? [{:id (mt/id :venues :id), :settings link-settings}
+                   {:id (mt/id :venues :name)}]
+                  cols))
+          (testing "other columns keep their own settings"
+            (is (nil? (get-in (second cols) [:settings :view_as])))))))))

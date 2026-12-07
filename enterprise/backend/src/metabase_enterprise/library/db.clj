@@ -7,6 +7,7 @@
    [metabase.collections.models.collection :as collection]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.permissions.core :as perms]
+   [metabase.util :as u]
    [metabase.util.malli :as mu]
    [toucan2.core :as t2]))
 
@@ -17,12 +18,13 @@
                           collection-ids))
 
 (mu/defn published-table-in-collections?
-  "Whether an unarchived published Table exists in the Collections with `collection-ids`."
+  "Whether an active, unarchived published Table exists in the Collections with `collection-ids`."
   [collection-ids :- [:sequential ::lib.schema.id/collection]]
   (boolean (some #(t2/exists? :model/Table
                               {:from      [[(t2/table-name :model/Table) :t]]
                                :left-join [[(t2/table-name :model/TableUserSettings) :s] [:= :s.table_id :t.id]]
                                :where     [:and
+                                           [:= :t.active true]
                                            [:= :t.archived_at nil]
                                            [:= :s.is_published true]
                                            [:in :s.collection_id %]]})
@@ -40,12 +42,12 @@
   (t2/select :model/Collection
              {:where    [:and
                          [:in :type (vec collection/library-collection-types)]
-                         (perms/visible-collections-filter-clause :collection.id (api/current-user-info) {:include-archived-items    :exclude
-                                                                                                          :include-trash-collection? false
-                                                                                                          :permission-level          :read
-                                                                                                          :archive-operation-id      nil
-                                                                                                          :root-namespace            nil})]
-              :order-by [[:%lower.name :asc]]}))
+                         (perms/visible-collections-filter-clause (u/qualified-key (t2/table-name :model/Collection) :id) (api/current-user-info) {:include-archived-items    :exclude
+                                                                                                                                                   :include-trash-collection? false
+                                                                                                                                                   :permission-level          :read
+                                                                                                                                                   :archive-operation-id      nil
+                                                                                                                                                   :root-namespace            nil})]
+              :order-by [[[:lower :name] :asc]]}))
 
 (mu/defn collection-type
   "The type of the Collection with `collection-id`."
@@ -56,5 +58,5 @@
   "Reducible distinct Collection ID and Card type pairs of the unarchived Cards."
   []
   (t2/reducible-query {:select-distinct [:collection_id :type]
-                       :from            [:report_card]
+                       :from            [(t2/table-name :model/Card)]
                        :where           [:= :archived false]}))

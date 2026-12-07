@@ -70,8 +70,8 @@ export type HealthCheckId =
   | "sso-login"
   | "scim-provisioning"
   | "mfa-required"
-  | "read-only-connections"
-  | "all-users-permissions";
+  | "all-users-permissions"
+  | "notification-channels";
 
 export const HEALTH_CHECK_STATUSES = ["pass", "fail", "unknown"] as const;
 export type HealthCheckStatus = (typeof HEALTH_CHECK_STATUSES)[number];
@@ -121,4 +121,5 @@ export type HealthCheck = {
 
 export type ListHealthChecksResponse = {
   checks: HealthCheck[];
+  refreshing: boolean;
 };

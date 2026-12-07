@@ -10,6 +10,7 @@
    [metabase.data-apps.core :as data-apps]
    [metabase.eid-translation.core :as eid-translation]
    [metabase.events.core :as events]
+   [metabase.funnysql.util :as funnysql.util]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -39,7 +40,6 @@
    [metabase.revisions.core :as revisions]
    [metabase.search.core :as search]
    [metabase.util :as u]
-   [metabase.util.honey-sql-2 :as h2x]
    [metabase.util.i18n :refer [deferred-tru trs tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
@@ -345,7 +345,7 @@
                          supported-series-display-type
                          last-cursor
                          exclude-ids
-                         (when query (h2x/like-substring query))
+                         (when query (funnysql.util/like-substring query))
                          ;; add a little buffer to the page to account for cards that are not
                          ;; compatible + do not have permissions to read
                          ;; this is just a heuristic, but it should be good enough
@@ -527,6 +527,7 @@
     (queries/with-copy-source-card source-card
       (queries/check-allowed-to-create-card! card card-type))
     (queries/check-new-dashboard-questions-timeline-permissions [card])
+    (queries/check-new-dashboard-questions-goal-permissions [card])
     (let [created-card (create-card! card)]
       (when (and (some? (:result_metadata card))
                  (= (name (:type created-card)) "question"))
@@ -549,8 +550,10 @@
         new-name  (trs "Copy of {0}" (:name orig-card))
         new-card  (assoc orig-card :name new-name)]
     (queries/with-copy-source-card orig-card
-      (api/create-check :model/Card new-card))
+      (api/create-check :model/Card new-card)
+      (queries/check-new-card-goal-references new-card))
     (queries/check-new-dashboard-questions-timeline-permissions [new-card])
+    (queries/check-new-dashboard-questions-goal-permissions [new-card])
     (-> (create-card! new-card)
         hydrate-card-details
         (assoc :last-edit-info (revisions/edit-information-for-user @api/*current-user*)))))

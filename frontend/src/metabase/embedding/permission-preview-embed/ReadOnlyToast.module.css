@@ -1,0 +1,4 @@
+.toast {
+  background-color: var(--mb-color-tooltip-background);
+  color: var(--mb-color-tooltip-text);
+}

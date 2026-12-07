@@ -11,9 +11,9 @@
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.documents.models.document :as document]
    [metabase.events.core :as events]
+   [metabase.models.interface :as mi]
    [metabase.premium-features.core :as premium-features]
    [metabase.queries.models.card :as card]
-   [metabase.query-permissions.core :as query-perms]
    [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -120,7 +120,8 @@
   "Simple base function for recording a view of a given `model` and `model-id` by a certain `user`. Views are batched
   and inserted asynchronously, so they may not be visible in the view log for up
   to [[record-view-interval-seconds]] (plus they are lost on non-graceful shutdown); we consider that an acceptable
-  trade for not paying for a synchronous INSERT on every read/query request."
+  trade for not paying for a synchronous INSERT on every read/query request. While a request runs as the
+  person of a preview, the views name the previewing admin."
   [view-or-views :- [:or
                      ::view-log.schema/view-log.create
                      [:sequential ::view-log.schema/view-log.create]]]
@@ -129,6 +130,10 @@
     (when (premium-features/log-enabled?)
       (doseq [view (u/one-or-many view-or-views)]
         (grouper/submit! @record-view-queue (-> view
+                                                ;; an admin should have no tenant, so a preview's row carries none
+                                                (cond-> api/*previewing-admin-id*
+                                                  (assoc :user_id   api/*previewing-admin-id*
+                                                         :tenant_id nil))
                                                 (assoc :timestamp (t/offset-date-time))
                                                 analytics/include-sdk-info))))))
 
@@ -279,10 +284,13 @@
      :user-id user-id}
     (try
       (increment-view-counts! :model/Table (:id object))
-      (let [table-id    (u/id object)
-            database-id (:db_id object)
-            has-access? (when (= api/*current-user-id* user-id)
-                          (query-perms/can-query-table? database-id table-id))]
+      (let [has-access? (when (= api/*current-user-id* user-id)
+                          (try
+                            (mi/can-query? (t2/hydrate object :can_query))
+                            (catch Exception e
+                              (log/warnf "Could not tell whether the reader of table %s may query it: %s"
+                                         (u/id object) (ex-message e))
+                              false)))]
         (-> event
             (assoc :has-access has-access?)
             generate-view

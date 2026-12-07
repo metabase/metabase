@@ -16,6 +16,7 @@
 (methodical/defmethod t2/table-name :model/TestSuiteRun [_model] :test_suite_run)
 
 (derive :model/TestSuiteRun :metabase/model)
+(derive :model/TestSuiteRun :hook/worktree-id)
 
 (t2/deftransforms :model/TestSuiteRun
   {:status  mi/transform-keyword
@@ -48,6 +49,13 @@
   [run-id  :- ms/PositiveInt
    members :- ::data-testing.schema/test-suite-run.stored-members]
   (data-testing.db/add-members-to-ended-suite-run! run-id members))
+
+(mu/defn delete-test-suite-runs! :- :int
+  "Delete the TestSuiteRuns with `ids`, and return how many rows were deleted."
+  [ids :- [:sequential ms/PositiveInt]]
+  (if (seq ids)
+    (data-testing.db/delete-test-suite-runs! (vec ids))
+    0))
 
 ;;; ---------------------------------------------------- Specs -----------------------------------------------------
 
