@@ -1010,6 +1010,31 @@
                                                 (format "database/%s" db-id)
                                                 {:settings {:api-test-disabled-for-database false}}))))))))
 
+(deftest update-database-whose-driver-lacks-stored-setting-feature-test
+  (testing "PUT /api/database/:id saves a database whose stored setting needs a driver feature it lacks (metabase#68629)"
+    (mt/with-temp [:model/Database {db-id :id :as db} {:engine   :h2
+                                                       :settings {:database-enable-actions true}}]
+      (tx/with-driver-supports-feature! [:h2 :actions false]
+        (is (false? (driver.u/supports? :h2 :actions db)))
+        (testing "when it is renamed"
+          (is (=? {:name     "Renamed"
+                   :settings {:database-enable-actions true}}
+                  (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id) {:name "Renamed"}))))
+        (testing "when the engine and the stored settings are sent back, as the admin form does"
+          (is (=? {:name "Saved"}
+                  (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                        {:name     "Saved"
+                                         :engine   "h2"
+                                         :settings {:database-enable-actions true}}))))
+        (testing "when the setting is turned off"
+          (is (=? {:settings {:database-enable-actions false}}
+                  (mt/user-http-request :crowberto :put 200 (format "database/%d" db-id)
+                                        {:settings {:database-enable-actions false}}))))
+        (testing "but not when the setting is turned on again"
+          (is (= "Setting database-enable-actions requires driver feature :actions, but the database does not support it"
+                 (mt/user-http-request :crowberto :put 400 (format "database/%d" db-id)
+                                       {:settings {:database-enable-actions true}}))))))))
+
 (deftest update-database-enable-actions-open-connection-test
   (testing "Updating a database's `database-enable-actions` setting shouldn't close existing connections (metabase#27877)"
     (mt/test-drivers (filter #(isa? driver/hierarchy % :sql-jdbc)

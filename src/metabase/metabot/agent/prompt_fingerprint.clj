@@ -8,7 +8,6 @@
   (:require
    [buddy.core.codecs :as codecs]
    [buddy.core.hash :as buddy-hash]
-   [clojure.string :as str]
    [metabase.metabot.agent.prompts :as prompts]
    [metabase.metabot.self.schema :as self.schema]
    [metabase.util :as u]
@@ -56,46 +55,92 @@
   [inputs f]
   (prompts/render-system-prompt-inputs (update inputs :variables f)))
 
-(defn renders-custom-instructions?
-  "Whether the template of `inputs` puts the custom instructions into the prompt. Two templates do not, and a turn
-  on them sent none, whatever the setting holds."
+(defn- render-with-placeholder
+  "The system prompt of `inputs` with [[custom-instructions-placeholder]] as the custom instructions."
   [inputs]
-  (let [variable (:custom-instructions prompts/instance-variables)]
-    (str/includes? (render inputs #(assoc % variable custom-instructions-placeholder))
-                   custom-instructions-placeholder)))
+  (render inputs #(assoc % (:custom-instructions prompts/instance-variables) custom-instructions-placeholder)))
+
+(defn- occurrences
+  "How many times the string `match` occurs in `s`."
+  [^String s ^String match]
+  (loop [from 0, n 0]
+    (let [i (.indexOf s match from)]
+      (if (neg? i)
+        n
+        (recur (+ i (count match)) (inc n))))))
+
+(defn- storable-prompt
+  "The system prompt to store for a turn that sent `sent` with the custom instructions `instructions` in it:
+  `with-placeholder`, when it holds the placeholder exactly once and gives `sent` back once the instructions
+  replace the placeholder. Otherwise nil, and the turn stores no system prompt: a prompt that cannot be rebuilt
+  exactly is not stored, and neither is one that could hold the instructions in plain text."
+  [^String with-placeholder ^String sent ^String instructions]
+  (let [i (.indexOf with-placeholder ^String custom-instructions-placeholder)]
+    (when (and (= 1 (occurrences with-placeholder custom-instructions-placeholder))
+               (= sent (str (subs with-placeholder 0 i)
+                            instructions
+                            (subs with-placeholder (+ i (count custom-instructions-placeholder))))))
+      with-placeholder)))
 
 (defn fingerprint
-  "The prompt fingerprint for `inputs` (see [[prompts/system-prompt-inputs]]) and `tools`, the tool entries the turn
-  declares:
+  "The prompt fingerprint of a turn, and the texts behind it, as `{:fingerprint ... :snapshots ...}`. `inputs` are
+  the inputs of the system prompt (see [[prompts/system-prompt-inputs]]), `sent` is the system prompt the turn
+  sends, rendered from them, and `tools` are the tool entries the turn declares.
+
+  `:fingerprint`, which holds no text:
 
   - `:prompt-template`          the template's name
   - `:prompt-template-hash`     hash of the prompt rendered with a fixed Metabot name and without the custom
                                 instructions and the research plan, nil when the template does not exist
   - `:custom-instructions-hash` hash of the custom instructions the prompt holds, nil when it holds none
   - `:tools-hash`               hash of [[canonical-tools-json]]
-  - `:tool-names`               the sorted names of the declared tools"
-  [{:keys [template-name template variables] :as inputs} tools]
+  - `:system-prompt-hash`       hash of the stored system prompt, nil when the turn stores none
+  - `:tool-names`               the sorted names of the declared tools
+
+  `:snapshots`, the texts to store, each as `{:kind ... :hash ... :text ...}`:
+
+  - `\"system_prompt\"`       the stored system prompt: `sent`, with [[custom-instructions-placeholder]] in place of
+                              the custom instructions when it holds any. Absent when that prompt would not give
+                              `sent` back (see [[storable-prompt]]).
+  - `\"tools\"`               [[canonical-tools-json]]
+  - `\"custom_instructions\"` the custom instructions, absent when the prompt holds none. Their text must reach
+                              only the encrypted column of the snapshot table."
+  [{:keys [template-name template variables] :as inputs} sent tools]
   (let [{:keys [metabot-name custom-instructions research-plan]} prompts/instance-variables
-        instructions (get variables custom-instructions)]
-    {:prompt-template          template-name
-     :prompt-template-hash     (when template
-                                 (sha256-hex (render inputs #(-> %
-                                                                 (assoc metabot-name fixed-metabot-name)
-                                                                 (dissoc custom-instructions research-plan)))))
-     :custom-instructions-hash (when (and template
-                                          (string? instructions)
-                                          (seq instructions)
-                                          (renders-custom-instructions? inputs))
-                                 (sha256-hex instructions))
-     :tools-hash               (sha256-hex (canonical-tools-json tools))
-     :tool-names               (vec (sort (map (comp :name self.schema/tool-function) tools)))}))
+        instructions     (get variables custom-instructions)
+        ;; Rendered only when the setting holds instructions. Two templates do not put them into the prompt: for
+        ;; them this rendering equals `sent`, and the turn sent no instructions, whatever the setting holds.
+        with-placeholder (when (and template (string? instructions) (seq instructions))
+                           (render-with-placeholder inputs))
+        instructions     (when (and with-placeholder (not= with-placeholder sent))
+                           instructions)
+        stored-prompt    (if instructions
+                           (storable-prompt with-placeholder sent instructions)
+                           sent)
+        tools-json       (canonical-tools-json tools)
+        snapshots        (cond-> [{:kind "tools" :hash (sha256-hex tools-json) :text tools-json}]
+                           stored-prompt (conj {:kind "system_prompt" :hash (sha256-hex stored-prompt) :text stored-prompt})
+                           instructions  (conj {:kind "custom_instructions" :hash (sha256-hex instructions) :text instructions}))
+        snapshot-hash    (into {} (map (juxt :kind :hash)) snapshots)]
+    (when (and instructions (not stored-prompt))
+      (log/warn "The system prompt of a Metabot turn cannot be rebuilt from its custom instructions; it is not stored."))
+    {:fingerprint {:prompt-template          template-name
+                   :prompt-template-hash     (when template
+                                               (sha256-hex (render inputs #(-> %
+                                                                               (assoc metabot-name fixed-metabot-name)
+                                                                               (dissoc custom-instructions research-plan)))))
+                   :custom-instructions-hash (get snapshot-hash "custom_instructions")
+                   :tools-hash               (get snapshot-hash "tools")
+                   :system-prompt-hash       (get snapshot-hash "system_prompt")
+                   :tool-names               (vec (sort (map (comp :name self.schema/tool-function) tools)))}
+     :snapshots   snapshots}))
 
 (defn turn-fingerprint
   "[[fingerprint]], or nil when it throws: a turn runs the same without its fingerprint. The log line names only the
   class of the exception, because its message could quote a prompt variable."
-  [inputs tools]
+  [inputs sent tools]
   (try
-    (fingerprint inputs tools)
+    (fingerprint inputs sent tools)
     (catch Throwable e
       (log/warnf "Could not compute the prompt fingerprint of a Metabot turn: %s" (.getName (class e)))
       nil)))

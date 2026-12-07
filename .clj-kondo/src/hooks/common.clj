@@ -523,7 +523,12 @@
   (try
     (when (hooks/token-node? node)
       (let [sexpr (hooks/sexpr node)]
-        (when (symbol? sexpr)
+        ;; Resolving `System/currentTimeMillis` makes Kondo report `:discouraged-java-method` a second time, without a
+        ;; position, which an inline ignore can't suppress. Keep this set in step with `:discouraged-java-method` in
+        ;; `.clj-kondo/config.edn` for the namespaces this hook lints. Other Java statics still resolve:
+        ;; `:parallel/unsafe` names some, such as `java.lang.System/setProperty`.
+        (when (and (symbol? sexpr)
+                   (not (#{'System/currentTimeMillis 'java.lang.System/currentTimeMillis} sexpr)))
           (let [resolved (hooks/resolve {:name sexpr})]
             (cond
               (and resolved (:ns resolved))

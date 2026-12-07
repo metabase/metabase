@@ -1204,12 +1204,13 @@
            result (.encodeInto (js/TextEncoder.) s buf)] ;; JS obj {read: chars_converted, write: bytes_written}
        (subs s 0 (.-read result)))))
 
-;; The next four helpers exist to squelch the anti-pattern of using `System/currentTimeMillis` for computing durations.
+;; The helpers below replace `System/currentTimeMillis`.
 ;; Timers measure how long something took; deadlines decide whether a timeout or cooldown is over.
 ;; Unlike its better known sibling, `System/nanoTime` avoids a costly system call to fetch the wall clock time,
 ;; instead using a relative counter which is unaffected by system clock corrections, and guaranteed to be increasing.
 ;;
-;; Our linter won't force you to use these helpers, but they're convenient if you're thinking in milliseconds.
+;; Kondo flags every `System/currentTimeMillis` call; timestamps that are stored or sent elsewhere go through
+;; [[now-epoch-ms]].
 
 #?(:clj
    (defn start-timer
@@ -1254,14 +1255,46 @@
      (or (nil? d)
          (>= (unchecked-subtract (System/nanoTime) (long d)) 0))))
 
+;; The wall-clock helpers below have no `^long` return hint: a primitive fn's compiled callers throw when a test
+;; redefines it.
+#?(:clj
+   (defn now-epoch-ms
+     "Return the current wall-clock time in epoch milliseconds.
+     Use it for timestamps that are stored, sent elsewhere, or compared with a wall-clock time from outside the
+     process, such as a stored expiry; [[now-epoch-seconds]] gives whole seconds, as JWT claims use.
+     For an in-process duration or timeout use [[start-timer]] or [[deadline-in]]: the wall clock can jump.
+     For a duration since a wall-clock time from outside the process use [[since-ms-wall-clock]]."
+     []
+     ;; the one sanctioned read of the wall clock in epoch millis; only mage, which runs on babashka without
+     ;; `metabase.util`, reads it directly
+     #_{:clj-kondo/ignore [:discouraged-java-method]}
+     (System/currentTimeMillis)))
+
+#?(:clj
+   (defn now-epoch-seconds
+     "Return the current wall-clock time in whole epoch seconds, as JWT claims, TOTP and request signatures use.
+     The same rules as [[now-epoch-ms]] apply."
+     []
+     (quot (now-epoch-ms) 1000)))
+
 #?(:clj
    (defn since-ms-wall-clock
      "Return how many milliseconds have elapsed since the given system millisecond time.
      For cases where you can't use u/start-timer, e.g., external time sources or process boundaries."
      [start-ms]
-     ;; the sanctioned wall-clock helper: nanoTime timers can't cross process or external-source boundaries
-     #_{:clj-kondo/ignore [:metabase/discourage-millis-duration]}
-     (- (System/currentTimeMillis) start-ms)))
+     ;; one of the two helpers that do arithmetic on a wall-clock reading, so callers don't
+     #_{:clj-kondo/ignore [:metabase/discourage-wall-clock-arithmetic]}
+     (- (now-epoch-ms) start-ms)))
+
+#?(:clj
+   (defn wallclock-ms-in
+     "Return the wall-clock time `ms` milliseconds from now, in epoch milliseconds.
+     Use it for a time that leaves the process, such as a token expiry that is stored or sent, or a Quartz fire time.
+     For a timeout or cooldown that only this process checks use [[deadline-in]]: the wall clock can jump."
+     [ms]
+     ;; one of the two helpers that do arithmetic on a wall-clock reading, so callers don't
+     #_{:clj-kondo/ignore [:metabase/discourage-wall-clock-arithmetic]}
+     (+ (now-epoch-ms) (long ms))))
 
 (defn group-by
   "(group-by first                  [[1 3]   [1 4]   [2 5]])   => {1 [[1 3] [1 4]], 2 [[2 5]]}

@@ -40,7 +40,7 @@
         (cluster-lock/with-cluster-lock ::number-entries
           (let [ids (change-log.db/unnumbered-ids batch-size)]
             (when (seq ids)
-              (let [start (max (* 1000 (System/currentTimeMillis))
+              (let [start (max (* 1000 (u/now-epoch-ms))
                                (inc (or (change-log.db/highest-position) 0)))]
                 (doseq [statement-ids (partition-all size ids)]
                   (change-log.db/set-positions! statement-ids start (first ids)))))

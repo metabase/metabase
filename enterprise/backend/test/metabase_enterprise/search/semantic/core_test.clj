@@ -318,6 +318,18 @@
                     (is (= 4 (count remaining)))
                     (is (every? #(contains? (set fallback-results) %) remaining))))))))))))
 
+(deftest test-semantic-search-no-fallback-when-nothing-matches
+  (testing "a non-blank query that matches nothing in the index returns nothing, without asking the fallback engine"
+    (mt/with-premium-features #{:semantic-search}
+      (let [fallback-called? (atom false)]
+        (with-search-engine-mocks! {:results [] :raw-count 0}
+          (fn [_ctx]
+            (reset! fallback-called? true)
+            [(make-card-result 1 "fallback-card-1")])
+          (fn []
+            (is (empty? (semantic.core/results search-context)))
+            (is (not @fallback-called?))))))))
+
 (deftest test-semantic-search-fallback-empty-or-nil-search-string
   (testing "fallback to backup search engine if :search-string is empty or nil"
     (mt/with-premium-features #{:semantic-search}

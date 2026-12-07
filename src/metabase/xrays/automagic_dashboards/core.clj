@@ -199,7 +199,7 @@
    :dashboard-templates-prefix ["table"]})
 
 (mu/defmethod ->root :model/Segment :- ::ads/root
-  [segment :- [:map [:definition [:maybe ::segments.schema/definition]]]]
+  [segment :- [:map [:definition [:maybe ::segments.schema/segment.definition]]]]
   (let [table (->> segment :table_id xrays.db/table)]
     {:entity                     segment
      :full-name                  (tru "{0} in the {1} segment" (:display_name table) (:name segment))
@@ -759,7 +759,7 @@
   (automagic-dashboard (merge (->root table) opts)))
 
 (mu/defmethod automagic-analysis-method :model/Segment
-  [segment :- [:map [:definition [:maybe ::segments.schema/definition]]]
+  [segment :- [:map [:definition [:maybe ::segments.schema/segment.definition]]]
    opts]
   (automagic-dashboard (merge (->root segment) opts)))
 

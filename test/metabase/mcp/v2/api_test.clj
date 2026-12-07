@@ -15,6 +15,7 @@
    [metabase.mcp.settings :as mcp.settings]
    [metabase.mcp.ui-resource :as mcp.ui-resource]
    [metabase.mcp.v2.api :as v2.api]
+   [metabase.mcp.v2.common :as common]
    [metabase.mcp.v2.registry :as registry]
    [metabase.mcp.v2.resources :as v2.resources]
    [metabase.mcp.v2.skills :as skills]
@@ -344,7 +345,7 @@
                                             :user_id   (mt/user->id :crowberto)
                                             :client_id client-id
                                             :scope     scopes
-                                            :expiry    (+ (System/currentTimeMillis) 3600000)})
+                                            :expiry    (u/wallclock-ms-in 3600000)})
                                (let [session-id (-> (client/client-full-response
                                                      :post 200 endpoint
                                                      {:request-options {:headers headers}}
@@ -636,26 +637,33 @@
          (some #(when (= tool-name (:name %)) (:inputSchema %))))))
 
 (deftest tools-list-input-schemas-follow-the-client-test
-  ;; Copilot Studio asks the user for every required argument it can't fill, while OpenAI's strict tool rules need
-  ;; every argument listed.
   (v2.tu/do-with-bearer-token!
    v2.tu/all-scopes
    (fn [auth]
-     (testing "clients known to read standard schemas are sent only the required arguments"
-       ;; Cursor initializes as "cursor-vscode": its own name wins over the VS Code it is built on
-       (doseq [client-name ["mcs" "claude-code" "codex-mcp-client" "cursor-vscode" "Zed"]]
-         (testing client-name
-           (is (=? {:required   ["id"]
-                    :properties {:row_limit {:type "integer"}}}
-                   (listed-input-schema auth client-name "run_saved_question"))))))
-     (testing "every other client is sent the strict schemas"
-       ;; VS Code among them, since its Copilot coerces a `null` argument that a standard schema types without `null`
-       (doseq [client-name ["openai-mcp" "ChatGPT" "mcp" "some-new-client" "standardized-client" "mcs-proxy"
-                            "Visual Studio Code" "VS Code" "vscode"]]
-         (testing client-name
-           (is (=? {:required   ["id" "parameters" "row_limit"]
-                    :properties {:row_limit {:type ["integer" "null"]}}}
-                   (listed-input-schema auth client-name "run_saved_question")))))))))
+     (let [copilot-studio-clients ["mcs" "McpToolsListClient" "AgenticLoop"]]
+       (testing "clients that get the standard schemas are sent only the required arguments"
+         ;; Cursor initializes as "cursor-vscode": its own name wins over the VS Code it is built on
+         (doseq [client-name (concat copilot-studio-clients ["claude-code" "codex-mcp-client" "cursor-vscode" "Zed"])]
+           (testing client-name
+             (is (=? {:required   ["id"]
+                      :properties {:row_limit {:type "integer"}}}
+                     (listed-input-schema auth client-name "run_saved_question"))))))
+       (testing "only classic Copilot Studio needs JSON-text query arguments"
+         (doseq [[client-name expected] [["mcs" "string"]
+                                         ["MCS" "string"]
+                                         ["McpToolsListClient" "object"]
+                                         ["AgenticLoop" "object"]]]
+           (testing client-name
+             (is (=? {:properties {:query {:type expected}}}
+                     (listed-input-schema auth client-name "execute_query"))))))
+       (testing "every other client is sent the strict schemas"
+         ;; VS Code among them, since its Copilot coerces a `null` argument that a standard schema types without `null`
+         (doseq [client-name ["openai-mcp" "ChatGPT" "mcp" "some-new-client" "standardized-client" "mcs-proxy"
+                              "AgenticLoopRunner" "Visual Studio Code" "VS Code" "vscode"]]
+           (testing client-name
+             (is (=? {:required   ["id" "parameters" "row_limit"]
+                      :properties {:row_limit {:type ["integer" "null"]}}}
+                     (listed-input-schema auth client-name "run_saved_question"))))))))))
 
 (deftest tools-list-descriptions-fit-client-truncation-test
   (testing "GHY-4543: Claude Code (2.1.271) truncates each tool description at 2048 characters, silently dropping
@@ -1103,7 +1111,7 @@
                             :user_id   (mt/user->id :crowberto)
                             :client_id client-id
                             :scope     ["agent:content:read"]
-                            :expiry    (+ (System/currentTimeMillis) 3600000)})
+                            :expiry    (u/wallclock-ms-in 3600000)})
                (let [session-id (-> (client/client-full-response :post 200 endpoint
                                                                  {:request-options {:headers headers}}
                                                                  (jsonrpc-request "initialize" {:capabilities {}}))
@@ -1744,3 +1752,34 @@
         described   (#'v2.api/step-up-description description)]
     (testing "the note stays inside RFC 6750's error_description characters, or the header writer rewrites it"
       (is (re-matches #"[\x20\x21\x23-\x5B\x5D-\x7E]+" described)))))
+
+(deftest copilot-studio-argument-roundtrip-test
+  (v2.tu/do-with-temp-tool!
+   {:name                    "copilot_roundtrip_probe"
+    :json-string-object-args #{:query}
+    :scope                   "agent:query:run"
+    :default-access          :allowed
+    :description             "Echo JSON query arguments and a numeric result row."
+    :args                    [:map {:closed true} [:query [:map]]]
+    :handler                 (fn [{:keys [query]} _]
+                               (common/success-content {:query query, :rows [[18760]]}))}
+   (fn []
+     (v2.tu/do-with-bearer-token!
+      #{"agent:query:run"}
+      (fn [auth]
+        (doseq [client-name ["mcs" "AgenticLoop"]]
+          (let [classic?   (= "mcs" client-name)
+                session-id (get-in (mcp-request auth (jsonrpc-request "initialize" {:clientInfo {:name client-name}}))
+                                   [:headers "Mcp-Session-Id"])
+                query      {:stages [{:aggregation [["count" {}]]}]}
+                response   (mcp-request auth
+                                        (jsonrpc-request "tools/call"
+                                                         {:name      "copilot_roundtrip_probe"
+                                                          :arguments {:query (if classic? (json/encode query) query)}})
+                                        {"mcp-session-id" session-id})
+                text       (-> response :body :result :content first :text)]
+            (is (= 200 (:status response)))
+            (is (nil? (get-in response [:body :error])))
+            (is (str/includes? text (if classic? "[ 18760 ]" "[[18760]]")))
+            (is (= {:query query, :rows [[18760]]}
+                   (json/decode+kw (v2.tu/strip-data-boundary text)))))))))))
