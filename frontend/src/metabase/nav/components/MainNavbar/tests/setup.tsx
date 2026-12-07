@@ -241,6 +241,7 @@ export async function setup({
         upload_management: true,
         whitelabel: hasWhitelabelToken,
         embedding: hasEmbeddingFeature,
+        library: enterprisePlugins?.includes("library"),
       }),
       "show-google-sheets-integration": true,
       "active-users-count": activeUsersCount,

@@ -66,9 +66,11 @@ function setup({ rootItems = [], hasRootItemsError = false }: SetupOpts = {}) {
   setupUpdateSettingEndpoint();
   setupSettingEndpoint({ settingKey: "version-info", settingValue: {} });
   setupStatefulBookmarksEndpoints([]);
-  setupCollectionItemsByIdEndpoints((id: CollectionId) => {
+  setupCollectionItemsByIdEndpoints((id: CollectionId, searchParams) => {
     if (id === "root") {
-      return rootItems;
+      return searchParams.get("include-library") === "true"
+        ? rootItems
+        : rootItems.filter((item) => item.type !== "library");
     }
     if (id === LIBRARY_COLLECTION.id) {
       return [LIBRARY_DATA_COLLECTION];
@@ -96,7 +98,7 @@ describe("MainNavbar", () => {
   });
 
   describe("library section", () => {
-    it("should not show library section without library feature", async () => {
+    it("should show library as regular collection without library feature", async () => {
       setup({ rootItems: [LIBRARY_COLLECTION, REGULAR_COLLECTION] });
 
       const collectionTree = await screen.findByRole("tree", {
@@ -104,6 +106,9 @@ describe("MainNavbar", () => {
       });
       expect(
         await within(collectionTree).findByText(REGULAR_COLLECTION.name),
+      ).toBeInTheDocument();
+      expect(
+        within(collectionTree).getByText(LIBRARY_COLLECTION.name),
       ).toBeInTheDocument();
       await fetchMock.callHistory.flush(true);
       expect(

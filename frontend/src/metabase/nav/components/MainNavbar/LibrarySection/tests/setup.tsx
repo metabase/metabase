@@ -2,7 +2,6 @@ import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionTreeItemsEndpoints,
   setupCollectionsEndpoints,
-  setupLibraryEndpoints,
   setupSettingsEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
@@ -63,22 +62,9 @@ export const setup = async ({
   });
   setupEnterpriseOnlyPlugin("library");
 
-  const libraryCollection = collections.find(
-    (collection) => collection.type === "library",
-  );
-
   setupSettingsEndpoints([]);
   setupCollectionsEndpoints({ collections });
   setupCollectionTreeItemsEndpoints(collections);
-  setupLibraryEndpoints({
-    hasLibrary: libraryCollection != null,
-    library: libraryCollection && {
-      id: Number(libraryCollection.id),
-      name: libraryCollection.name,
-      here: libraryCollection.here,
-      below: libraryCollection.below,
-    },
-  });
 
   const result = renderWithProviders(
     <Route path="/" element={<LibrarySection />} />,
