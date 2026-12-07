@@ -30,9 +30,17 @@
 ;;;
 ;;; This allows sql-tools/replace-names to do AST-level table renaming while
 ;;; preserving the template tags.
+;;;
+;;; sql-tools/swap-tables writes each new name over the old one and leaves the markers where they were. When it
+;;; cannot, sql-tools/replace-names generates the SQL from the AST.
 
 (def ^:private opt-start-marker "/*__MB_OPT_START__*/")
 (def ^:private opt-end-marker "/*__MB_OPT_END__*/")
+
+(defn- unplaceable
+  "The exception for SQL whose optional clauses cannot be kept in place."
+  [sql]
+  (ex-info "Cannot keep the optional clauses of this SQL in place." {:sql sql}))
 
 (defn- process-tokens
   "Process a sequence of parsed tokens, returning {:sql ... :placeholders ... :idx ...}.
@@ -97,6 +105,18 @@
       ;; Restore optional clause markers (handle spacing variations)
       (str/replace mb-start-re "[[")
       (str/replace mb-stop-re "]]")))
+
+(defn- check-optionals
+  "Return `restored`, or throw when its optional clauses may have moved.
+
+   They may have when `renamed`, the SQL it was restored from, does not hold `marker-count` markers, when a marker is
+   left in `restored`, or when its optional clauses do not parse, as with `]] [[` or `[[ ]]` without a parameter."
+  [restored renamed marker-count]
+  (when (or (not= marker-count (count (re-seq #"__MB_OPT_" renamed)))
+            (str/includes? restored "__MB_OPT_")
+            (try (lib.params.parse/parse restored) false (catch Exception _ true)))
+    (throw (unplaceable restored)))
+  restored)
 
 (defn- card-slug
   "Generate a slug for a card name, matching the frontend `slugg` library behavior.
@@ -231,7 +251,9 @@
 
 (defn- replace-table-in-native-sql
   "Replace table names in native SQL, preserving template tags.
-   Uses sql-tools/replace-names for AST-level table renaming.
+   Uses sql-tools/swap-tables to write the new names over the old ones, which leaves the rest of the SQL as written.
+   When it refuses or fails, or its result loses or breaks an optional clause, the SQL is generated from the AST with
+   sql-tools/replace-names instead.
 
    Both old-table and new-table use the same convention:
    - A string like \"ORDERS\" (no schema)
@@ -260,19 +282,29 @@
         schema-key    (cond-> base-key old-schema (assoc :schema old-schema))
         table-entries (cond-> {schema-key new-spec}
                         old-schema (assoc base-key new-spec))
-        replaced (sql-tools/replace-names
-                  driver
-                  placeholder-sql
-                  {:tables table-entries}
-                  ;; allow-unused? needed when new-table contains special chars
-                  ;; like {{#123}} which aren't valid SQL identifiers, and also when
-                  ;; only one of the two keys (qualified/unqualified) matches.
-                  {:allow-unused? true})
-        ;; The SQL AST tool quotes identifiers with special chars, but card template refs
-        ;; like {{#123-slug}} must stay unquoted for the native query processor.
-        unquoted (unquote-template-refs replaced)
-        restored (restore-placeholders unquoted placeholders)]
-    restored))
+        restore    (fn [renamed]
+                     (-> renamed
+                         ;; The SQL AST tool quotes identifiers with special chars, but card template refs
+                         ;; like {{#123-slug}} must stay unquoted for the native query processor.
+                         unquote-template-refs
+                         (restore-placeholders placeholders)
+                         ;; Each optional clause has two markers, wherever they were put.
+                         (check-optionals renamed (count (re-seq #"__MB_OPT_" placeholder-sql)))))]
+    (or (try
+          (some-> (:sql (sql-tools/swap-tables driver placeholder-sql table-entries {:alias? false}))
+                  restore)
+          ;; The in-place rename is an optimization: any failure of it, including a parser error, falls back.
+          (catch Exception _
+            nil))
+        (-> (sql-tools/replace-names
+             driver
+             placeholder-sql
+             {:tables table-entries}
+             ;; allow-unused? needed when new-table contains special chars
+             ;; like {{#123}} which aren't valid SQL identifiers, and also when
+             ;; only one of the two keys (qualified/unqualified) matches.
+             {:allow-unused? true})
+            restore))))
 
 (defn- replace-table-in-native-query
   "Replace table references in a native query's SQL.
