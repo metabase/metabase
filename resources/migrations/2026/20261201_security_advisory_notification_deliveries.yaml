@@ -12,6 +12,6 @@ databaseChangeLog:
               - column:
                   name: notification_deliveries
                   type: ${text.type}
-                  remarks: "JSON array of the channels whose last notification of the advisory failed"
+                  remarks: "JSON object from each channel whose last notification of the advisory failed to the fingerprint of its settings"
                   constraints:
                     nullable: true

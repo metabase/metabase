@@ -19,7 +19,7 @@
    [postal.support :refer [make-props]]
    [throttle.core :as throttle])
   (:import
-   (javax.mail Session)
+   (javax.mail AuthenticationFailedException Session)
    (throttle.core Throttler)))
 
 (set! *warn-on-reflection* true)
@@ -275,9 +275,12 @@
    [:reply-to    {:optional true} [:maybe [:sequential ms/Email]]]])
 
 (defn- smtp-connect
-  "Connects and authenticates as `sender` with `settings`, which carry the properties of [[add-ssl-settings]], then
-  disconnects. Throws when it can't."
+  "Connects to the SMTP server of `settings`, which carry the properties of [[add-ssl-settings]], authenticating as
+  their `:user` when it is set, then disconnects. Throws when it can't, or when only one of `:user` and `:pass` is set."
   [{:keys [host port user pass ssl] :as settings} sender {:keys [connect-timeout-ms read-timeout-ms]}]
+  ;; postal refuses to send in this case, and JavaMail would log in as the OS user
+  (when (not= (some? user) (some? pass))
+    (throw (AuthenticationFailedException. "SMTP username and password must be set together")))
   (let [proto   (if ssl "smtps" "smtp")
         props   (-> settings
                     (select-keys [:host :port :user :tls :starttls.enable :starttls.required])
