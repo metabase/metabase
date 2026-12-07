@@ -11,6 +11,7 @@
    [metabase.metabot.tools.core :as tools]
    [metabase.metabot.tools.error :as tools.error]
    [metabase.metabot.tools.shared :as shared]
+   [metabase.metabot.tools.shared.content-store :as shared.content-store]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.util :as u]
@@ -673,9 +674,22 @@
                     (nil? stage-card-id)))
     (throw (ex-info "Unrecognized metric source kind" {:required required}))))
 
+(defn- model-runnable?
+  "Return whether the query processor lets the current user run the model with `model-id`, read through `mp`.
+
+  A failure that is not a permission refusal, like a broken model, also returns false."
+  [mp model-id]
+  (try
+    (shared.content-store/card-sources-accessible? (lib/query mp (lib.metadata/card mp model-id)))
+    (catch Exception e
+      (log/debugf "Skipping model %d as a table metric source, since it could not be checked: %s"
+                  model-id (ex-message e))
+      false)))
+
 (defn table-metric-models
   "Return `{table-id -> model}` for the tables among `table-ids` that the current user can view with unrestricted
-  data access: the first readable model, by ID, whose query reads that table in its first stage.
+  data access: the first readable model, by ID, whose query reads that table in its first stage and that the query
+  processor lets the user run.
 
     (table-metric-models [venues-id]) ;=> {venues-id {:id 12 :name \"Venues model\" :entity_id \"...\"}}
 
@@ -690,13 +704,20 @@
           ;; one permission read for all the tables, rather than one per model
           view-data (when (seq models)
                       (perms/table-permissions-for-user (perms/user-info api/*current-user-id*) :perms/view-data
-                                                        (into {} (map (juxt :table_id :database_id)) models)))]
-      (reduce (fn [acc {:keys [id table_id] :as model}]
+                                                        (into {} (map (juxt :table_id :database_id)) models)))
+          ;; one metadata provider per database, shared by its models
+          db->mp    (into {}
+                          (map (juxt identity lib-be/application-database-metadata-provider))
+                          (distinct (map :database_id models)))]
+      (reduce (fn [acc {:keys [id table_id database_id] :as model}]
                 (cond-> acc
                   (and (not (contains? acc table_id))
                        ;; `table_id` is written when the model is saved; the query is what the QP reads
                        (= table_id (first-stage-source-table (get-in queries [id :dataset_query])))
-                       (= :unrestricted (get view-data table_id)))
+                       (= :unrestricted (get view-data table_id))
+                       ;; last, since it preprocesses the model: a join or a saved question under the model can
+                       ;; refuse a user who may view the table
+                       (model-runnable? (db->mp database_id) id))
                   (assoc table_id (select-keys model [:id :name :entity_id]))))
               {}
               models))))
