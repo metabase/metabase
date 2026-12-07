@@ -1,8 +1,11 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionItemsEndpoint,
+  setupCollectionsEndpoints,
+  setupCollectionsWithError,
   setupLibraryEndpoints,
   setupPropertiesEndpoints,
   setupRemoteSyncCurrentTaskEndpoint,
@@ -18,9 +21,17 @@ import {
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
-import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import {
+  mockGetBoundingClientRect,
+  renderWithProviders,
+  screen,
+  waitFor,
+  within,
+} from "__support__/ui";
+import { reinitialize } from "metabase/plugins";
 import { useGetSettingsQuery } from "metabase/settings";
 import type {
+  Collection,
   CollectionItem,
   RemoteSyncDirtyItem,
   RemoteSyncTaskId,
@@ -39,6 +50,7 @@ import {
   createMockRemoteSyncWorktree,
   createMockSettingDefinition,
   createMockSettings,
+  createMockTokenFeatures,
   createMockUpdateRemoteSyncSettingsResponse,
   createMockUser,
 } from "metabase-types/api/mocks";
@@ -115,6 +127,9 @@ type SetupOpts = {
   hasUnsyncedDependenciesError?: boolean;
   worktrees?: RemoteSyncWorktree[];
   branchReadOnly?: boolean;
+  hasOfficialCollectionsFeature?: boolean;
+  officialCollections?: Collection[];
+  isOfficialCollectionsError?: boolean;
 };
 
 // The app subscribes to the session properties at its root, so they refetch
@@ -138,6 +153,9 @@ function setup({
   hasUnsyncedDependenciesError = false,
   worktrees = [],
   branchReadOnly = false,
+  hasOfficialCollectionsFeature = false,
+  officialCollections = [],
+  isOfficialCollectionsError = false,
 }: SetupOpts = {}) {
   const settings = createMockSettings({
     "use-tenants": tenantCollections != null,
@@ -147,7 +165,14 @@ function setup({
     "remote-sync-branch": isEnabled ? "main" : null,
     "remote-sync-auto-import-rate": autoImportRate,
     "remote-sync-branch-read-only": branchReadOnly,
+    "token-features": createMockTokenFeatures({
+      official_collections: hasOfficialCollectionsFeature,
+    }),
   });
+  if (hasOfficialCollectionsFeature) {
+    mockSettings(settings);
+    setupEnterpriseOnlyPlugin("official_collections");
+  }
   const onSaved = jest.fn<void, []>();
   let serverSettings = settings;
 
@@ -176,6 +201,11 @@ function setup({
     });
   }
   setupLibraryEndpoints({ hasLibrary: true, library });
+  if (isOfficialCollectionsError) {
+    setupCollectionsWithError({ error: "Collections could not be loaded" });
+  } else {
+    setupCollectionsEndpoints({ collections: officialCollections });
+  }
   setupRemoteSyncCurrentTaskEndpoint();
   setupRemoteSyncDirtyEndpoint(dirty);
   setupRemoteSyncIsDirtyEndpoint(
@@ -232,6 +262,10 @@ async function getSettingsRequestBody() {
 }
 
 describe("SettingsForm", () => {
+  afterEach(() => {
+    reinitialize();
+  });
+
   it("sets up git integration of Library and chosen collections", async () => {
     const { onSaved } = setup();
 
@@ -716,5 +750,58 @@ describe("SettingsForm", () => {
       collections: { [MARKETING.id]: true, [SALES.id]: true },
     });
     expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("lists old official collections to move to git", async () => {
+    mockGetBoundingClientRect();
+    setup({
+      hasOfficialCollectionsFeature: true,
+      officialCollections: [
+        createMockCollection({
+          id: 60,
+          name: "Official reports",
+          authority_level: "official",
+        }),
+      ],
+    });
+
+    expect(
+      await screen.findByText("Move your old Official collections to git"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Official reports")).toBeInTheDocument();
+  });
+
+  it("skips official collections request without official collections feature", async () => {
+    setup({
+      officialCollections: [
+        createMockCollection({
+          id: 60,
+          name: "Official reports",
+          authority_level: "official",
+        }),
+      ],
+    });
+
+    expect(
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
+    ).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("collection-list")).toBe(false);
+    expect(
+      screen.queryByText("Move your old Official collections to git"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows error when official collections fail to load", async () => {
+    setup({
+      hasOfficialCollectionsFeature: true,
+      isOfficialCollectionsError: true,
+    });
+
+    expect(
+      await screen.findByText("Collections could not be loaded"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("radio", { name: /Publish from Git/ }),
+    ).not.toBeInTheDocument();
   });
 });
