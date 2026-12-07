@@ -14,14 +14,17 @@
    [metabase.lib.test-metadata :as meta]
    [metabase.lib.test-util :as lib.tu]
    [metabase.lib.test-util.macros :as lib.tu.macros]
+   [metabase.model-persistence.core :as model-persistence]
    [metabase.permissions.data-permissions :as data-perms]
    [metabase.permissions.models.permissions :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.query-processor.compile :as qp.compile]
    [metabase.query-processor.middleware.catch-exceptions :as qp.catch-exceptions]
    [metabase.query-processor.middleware.permissions :as qp.perms]
    [metabase.query-processor.parameters.values :as params.values]
    [metabase.query-processor.test :as qp]
    [metabase.query-processor.util.persisted-cache :as qp.persistence]
+   [metabase.request.core :as request]
    [metabase.system.core :as system]
    [metabase.test :as mt]
    [metabase.util :as u]
@@ -416,6 +419,125 @@
                   :type         :card
                   :card-id      1}
                  [])))))))
+
+(defn- native-card-query-with-refs
+  "A native query with SQL `sql` and a `{{#id}}` card template tag for each of `card-ids`."
+  [sql & card-ids]
+  {:database (meta/id)
+   :type     :native
+   :native   {:query         sql
+              :template-tags (into {}
+                                   (for [card-id card-ids
+                                         :let    [tag-name (str "#" card-id)]]
+                                     [tag-name {:name tag-name, :display-name tag-name, :type :card, :card-id card-id}]))}})
+
+(defn- diamond-metadata-provider
+  "Card 4 references Cards 2 and 3, which both reference Card 1."
+  []
+  (lib.tu/metadata-provider-with-cards-for-queries
+   meta/metadata-provider
+   [(native-card-query-with-refs "SELECT 1")
+    (native-card-query-with-refs "SELECT * FROM {{#1}}" 1)
+    (native-card-query-with-refs "SELECT * FROM {{#1}}" 1)
+    (native-card-query-with-refs "SELECT * FROM {{#2}} JOIN {{#3}} ON true" 2 3)]))
+
+(defn- referenced-card-compiles
+  "Calls `thunk`, returning a map of Card ID to the number of times its query was compiled."
+  [thunk]
+  (let [compiled (atom [])
+        compile  (mt/original-fn #'qp.compile/compile)]
+    (mt/with-dynamic-fn-redefs [qp.compile/compile (fn [query]
+                                                     (swap! compiled conj (get-in query [:info :card-id]))
+                                                     (compile query))]
+      (thunk))
+    (frequencies @compiled)))
+
+(defn- value-for-card-tag [mp card-id]
+  (value-for-tag mp {:name (str "#" card-id), :display-name (str "#" card-id), :type :card, :card-id card-id} []))
+
+(deftest ^:parallel card-query-referenced-through-several-paths-test
+  (testing "A Card referenced through several paths is compiled once per query processor run"
+    (mt/with-test-user :rasta
+      (driver/with-driver :h2
+        (let [mp (diamond-metadata-provider)]
+          (mt/with-metadata-provider mp
+            (is (= {4 1, 3 1, 2 1, 1 1}
+                   (referenced-card-compiles #(is (= "SELECT * FROM (SELECT * FROM (SELECT 1)) JOIN (SELECT * FROM (SELECT 1)) ON true"
+                                                     (:query (value-for-card-tag mp 4)))))))))))))
+
+(deftest ^:parallel card-query-compile-cache-is-per-run-test
+  (testing "Separate query processor runs compile a referenced Card separately"
+    (mt/with-test-user :rasta
+      (driver/with-driver :h2
+        (let [mp (diamond-metadata-provider)]
+          (is (= {2 2, 1 2}
+                 (referenced-card-compiles
+                  (fn []
+                    (mt/with-metadata-provider mp (value-for-card-tag mp 2))
+                    (mt/with-metadata-provider mp (value-for-card-tag mp 2)))))))))))
+
+(deftest ^:parallel card-query-compile-cache-is-unused-outside-a-run-test
+  (testing "Outside a query processor run, every reference to a Card compiles it"
+    (mt/with-test-user :rasta
+      (driver/with-driver :h2
+        (let [mp (diamond-metadata-provider)]
+          (is (= {2 2, 1 2}
+                 (referenced-card-compiles
+                  (fn []
+                    (value-for-card-tag mp 2)
+                    (value-for-card-tag mp 2))))))))))
+
+(deftest ^:parallel card-query-compile-cache-is-per-user-test
+  (testing "The compiled query of a referenced Card is not shared between users, whose sandboxes and impersonation differ"
+    (driver/with-driver :h2
+      (let [mp (diamond-metadata-provider)]
+        (mt/with-metadata-provider mp
+          (is (= {2 2, 1 2}
+                 (referenced-card-compiles
+                  (fn []
+                    (mt/with-test-user :rasta (value-for-card-tag mp 2))
+                    (mt/with-test-user :lucky (value-for-card-tag mp 2))
+                    (mt/with-test-user :lucky (value-for-card-tag mp 2)))))))))))
+
+(deftest ^:parallel card-query-compile-cache-is-per-superuser-flag-test
+  (testing "The same user compiling a referenced Card inside `as-admin` does not reuse the compile made outside it"
+    (driver/with-driver :h2
+      (let [mp (diamond-metadata-provider)]
+        (mt/with-metadata-provider mp
+          (is (= {2 2, 1 2}
+                 (referenced-card-compiles
+                  (fn []
+                    (mt/with-test-user :rasta
+                      (value-for-card-tag mp 2)
+                      (request/as-admin (value-for-card-tag mp 2))
+                      (request/as-admin (value-for-card-tag mp 2))))))))))))
+
+(deftest ^:parallel card-query-compile-cache-is-per-compile-setting-test
+  (testing "A compile with parameters inlined or persisted models disabled does not reuse a compile made without"
+    (mt/with-test-user :rasta
+      (driver/with-driver :h2
+        (let [mp (diamond-metadata-provider)]
+          (mt/with-metadata-provider mp
+            (is (= {2 3, 1 3}
+                   (referenced-card-compiles
+                    (fn []
+                      (value-for-card-tag mp 2)
+                      (binding [driver/*compile-with-inline-parameters* true]
+                        (value-for-card-tag mp 2))
+                      (model-persistence/with-persisted-substituion-disabled
+                        (value-for-card-tag mp 2))))))))))))
+
+(deftest ^:parallel card-referenced-through-several-paths-compiled-once-per-compile-test
+  (testing "Compiling a query compiles each Card it references once, with no store or metadata provider cache bound"
+    (driver/with-driver :h2
+      (let [mp      (diamond-metadata-provider)
+            compile #(qp.compile/compile (lib/query mp (lib.metadata/card mp 4)))]
+        (testing "for a user"
+          (is (= {nil 1, 2 1, 3 1, 1 1}
+                 (referenced-card-compiles #(mt/with-test-user :rasta (compile))))))
+        (testing "with no user, as for a public link"
+          (is (= {nil 1, 2 1, 3 1, 1 1}
+                 (referenced-card-compiles compile))))))))
 
 (deftest ^:parallel card-query-test-2
   (mt/with-test-user :rasta
