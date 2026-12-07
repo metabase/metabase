@@ -201,9 +201,8 @@ async function runFileInScope(t: TestContext, file: string): Promise<void> {
   try {
     collect(fileSuite, () => require(file));
   } catch (error) {
-    retireWorkerIfReactIsStuck("Loading the file", NEXT_FILE_IN_NEW_WORKER);
     // The reset between files does not run for a file that did not load, so
-    // the next file needs a new worker in any case.
+    // the next file needs a new worker, also if React is stuck.
     poisonWorker();
     throw error;
   }
