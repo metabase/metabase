@@ -232,12 +232,19 @@
             weak    {:id 1, :model "card", :name "Forecast", :weak_match true}]
         (do-with-search-stub!
          [:search.engine/semantic]
-         {"mixed" [deleted weak], "stale" [deleted]}
+         {"mixed" [deleted weak], "stale" [deleted], "truncated" [deleted (dissoc weak :weak_match)]}
          (fn []
            (doseq [[query summary note] [["mixed" "Results on this page: 1" "<no-close-matches>"]
                                          ["stale" "Results on this page: 0" "<no-results>"]]]
              (let [notes (result-notes (:output (invoke-search [#'search/search-tool] {:semantic_queries [query]})))]
-               (is (= [summary note] (take 2 notes)))))))))))
+               (is (= [summary note] (take 2 notes)))))
+           (testing "a larger page can recover a close hit after a stale first hit"
+             (let [page (fn [limit] (invoke-search [#'search/search-tool]
+                                                   {:semantic_queries ["truncated"], :limit limit}))]
+               (is (= ["Results on this page: 0" "<no-results>"
+                       "Raise `limit` (max 50) to check more candidates." "</no-results>"]
+                      (result-notes (:output (page 1)))))
+               (is (= ["Forecast"] (mapv :name (get-in (page 2) [:structured-output :data]))))))))))))
 
 (deftest weak-hits-do-not-reorder-strong-ones-test
   (testing "a weak hit ranked above strong ones in a query's list leaves their fused order as it is without it"

@@ -685,14 +685,17 @@
   (let [{:keys [total strong-total failed-queries]} (meta results)
         results-xml (llm-shape/search-results->xml results)
         shown       (count results)
-        weak-count  (count (filter :weak_match results))]
+        weak-count  (count (filter :weak_match results))
+        ;; Live validation can drop rows after pagination. The ranked counts still include them.
+        shortened?  (and total (< shown (min limit total)))
+        expand-hint (when (and shortened? strong-total (< limit strong-total) (< limit max-search-limit))
+                      (str "Raise `limit` (max " max-search-limit ") to check more candidates."))]
     (te/lines
      "<result>"
      results-xml
      ""
      (cond
-       ;; Live validation can drop rows after pagination. The ranked counts still include them.
-       (and total (< shown (min limit total)))
+       shortened?
        (str "Results on this page: " shown)
 
        (and strong-total (< limit strong-total))
@@ -705,6 +708,7 @@
 
        :else
        (str "Total results: " shown))
+     (when (pos? shown) expand-hint)
      (when (seq failed-queries)
        (str "The search failed for " (str/join ", " (map #(str "\"" (llm-shape/escape-xml %) "\"") failed-queries))
             ", so these results may be incomplete. "
@@ -723,8 +727,9 @@
      (when (empty? results)
        ["<no-results>"
         restrictions
-        (str "Retry once with shorter `keyword_queries`: one or two words each, with synonyms as separate entries. "
-             "If that also finds nothing, tell the user instead of searching again.")
+        (or expand-hint
+            (str "Retry once with shorter `keyword_queries`: one or two words each, with synonyms as separate entries. "
+                 "If that also finds nothing, tell the user instead of searching again."))
         "</no-results>"])
      "</result>"
      "<instructions>"
