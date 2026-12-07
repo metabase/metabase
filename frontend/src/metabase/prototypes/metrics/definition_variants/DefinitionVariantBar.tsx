@@ -86,8 +86,9 @@ export function DefinitionVariantBar({
   const iteration =
     allOptions.find((option) => option.value === variant)?.iteration ?? 4;
   const shownOptions = allOptions.filter(
-    (option) => option.iteration === iteration,
+    (option) => option.iteration === iteration && option.value !== "current",
   );
+  const currentOption = allOptions.find((option) => option.value === "current");
 
   return (
     <Group className={S.controls} gap="xs" wrap="nowrap">
@@ -108,7 +109,7 @@ export function DefinitionVariantBar({
           <UnstyledButton className={S.bar} px="md" py={9}>
             <Group gap="xs" wrap="nowrap">
               <Text size="sm" fw={700}>
-                Iteration {iteration}
+                {variant === "current" ? "Current" : `Iteration ${iteration}`}
               </Text>
               <FixedSizeIcon name="chevronup" c="text-secondary" />
             </Group>
@@ -119,10 +120,11 @@ export function DefinitionVariantBar({
             <Menu.Item
               key={value}
               rightSection={
-                value === iteration && <FixedSizeIcon name="check" />
+                value === iteration &&
+                variant !== "current" && <FixedSizeIcon name="check" />
               }
               onClick={() =>
-                value !== iteration &&
+                (value !== iteration || variant === "current") &&
                 allOptions
                   .find((option) => option.iteration === value)
                   ?.onSelect()
@@ -131,24 +133,36 @@ export function DefinitionVariantBar({
               Iteration {value}
             </Menu.Item>
           ))}
+          {currentOption && (
+            <Menu.Item
+              rightSection={
+                variant === "current" && <FixedSizeIcon name="check" />
+              }
+              onClick={currentOption.onSelect}
+            >
+              Current
+            </Menu.Item>
+          )}
         </Menu.Dropdown>
       </Menu>
-      <Group className={S.bar} gap={2} p={3} wrap="nowrap">
-        {shownOptions.map(({ value, label, onSelect }) => (
-          <UnstyledButton
-            key={value}
-            className={cx(S.option, { [S.selected]: value === variant })}
-            px="md"
-            py={6}
-            aria-pressed={value === variant}
-            onClick={onSelect}
-          >
-            <Text size="sm" c="inherit" fw={value === variant ? 700 : 400}>
-              {label}
-            </Text>
-          </UnstyledButton>
-        ))}
-      </Group>
+      {variant !== "current" && (
+        <Group className={S.bar} gap={2} p={3} wrap="nowrap">
+          {shownOptions.map(({ value, label, onSelect }) => (
+            <UnstyledButton
+              key={value}
+              className={cx(S.option, { [S.selected]: value === variant })}
+              px="md"
+              py={6}
+              aria-pressed={value === variant}
+              onClick={onSelect}
+            >
+              <Text size="sm" c="inherit" fw={value === variant ? 700 : 400}>
+                {label}
+              </Text>
+            </UnstyledButton>
+          ))}
+        </Group>
+      )}
     </Group>
   );
 }
