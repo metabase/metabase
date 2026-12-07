@@ -414,6 +414,8 @@
     :model/McpSessionLog
     :model/McpToolCallLog
     :model/Measure
+    :model/MetadataSyncHashCache
+    :model/MetadataSyncMergedHash
     :model/Metabot
     :model/MetabotConversation
     :model/MetabotFeedback

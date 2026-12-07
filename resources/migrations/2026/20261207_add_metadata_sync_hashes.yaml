@@ -1,0 +1,112 @@
+## The hashes of metadata sync, which copies the warehouse metadata of a Database from one Metabase to another again
+## and again, sending only what changed.
+##
+## metadata_sync_hash_cache is on a sender: the hashes of each Table it sends, with the change tokens they were
+## computed from, so that a request does not read every Field and every FieldValues row. A missing row is computed
+## again. It is not on metabase_table because a write there moves updated_at, which is part of the token.
+##
+## metadata_sync_merged_hash is on a receiver: the hashes that the sender gave for what was last merged into each
+## Table, from which the receiver builds its next request.
+
+databaseChangeLog:
+  - changeSet:
+      id: y7cb1u
+      author: Nathan Voxland
+      comment: Add metadata_sync_hash_cache
+      changes:
+        - createTable:
+            tableName: metadata_sync_hash_cache
+            remarks: The hashes of a Table that this instance computed to send to another instance; a cache
+            columns:
+              - column:
+                  remarks: The Table
+                  name: table_id
+                  type: int
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+                    referencedTableName: metabase_table
+                    referencedColumnNames: id
+                    foreignKeyName: fk_metadata_sync_hash_cache_table_id
+                    deleteCascade: true
+              - column:
+                  remarks: The hash of the Table's entry, its columns and its Fields, as lowercase hex
+                  name: tables_hash
+                  type: varchar(64)
+                  constraints:
+                    nullable: false
+              - column:
+                  remarks: The number of Fields in the Table's entry
+                  name: field_count
+                  type: int
+                  constraints:
+                    nullable: false
+              - column:
+                  remarks: The change token of the Table's rows that the tables hash was computed from
+                  name: tables_token
+                  type: varchar(254)
+                  constraints:
+                    nullable: false
+              - column:
+                  remarks: When the tables hash was computed
+                  name: computed_at
+                  type: ${timestamp_type}
+                  constraints:
+                    nullable: false
+              - column:
+                  remarks: The hash of the Table's stats, as lowercase hex; null when the Table has no stats
+                  name: stats_hash
+                  type: varchar(64)
+                  constraints:
+                    nullable: true
+              - column:
+                  remarks: The change token the stats hash was computed from; null when it was not computed
+                  name: stats_token
+                  type: varchar(254)
+                  constraints:
+                    nullable: true
+              - column:
+                  remarks: The size of the Table's stats in bytes, as JSON; null when the Table has no stats
+                  name: stats_size
+                  type: int
+                  constraints:
+                    nullable: true
+
+  - changeSet:
+      id: pxrfqd
+      author: Nathan Voxland
+      comment: Add metadata_sync_merged_hash
+      changes:
+        - createTable:
+            tableName: metadata_sync_merged_hash
+            remarks: The hashes that another instance gave for the metadata last merged into a Table of this instance
+            columns:
+              - column:
+                  remarks: The Table
+                  name: table_id
+                  type: int
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+                    referencedTableName: metabase_table
+                    referencedColumnNames: id
+                    foreignKeyName: fk_metadata_sync_merged_hash_table_id
+                    deleteCascade: true
+              - column:
+                  remarks: The hash of the Table's entry that was last merged; null when none was
+                  name: tables_hash
+                  type: varchar(64)
+                  constraints:
+                    nullable: true
+              - column:
+                  remarks: The hash of the Table's links that were last merged; null when none were
+                  name: links_hash
+                  type: varchar(64)
+                  constraints:
+                    nullable: true
+              - column:
+                  remarks: The hash of the Table's stats that were last merged; null when none were
+                  name: stats_hash
+                  type: varchar(64)
+                  constraints:
+                    nullable: true
