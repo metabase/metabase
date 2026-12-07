@@ -37,7 +37,7 @@ export function SnippetHeader({
   ...rest
 }: SnippetHeaderProps & Omit<PaneHeaderProps, "breadcrumbs">) {
   const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
+    PLUGIN_REMOTE_SYNC.getIsCurrentWorktreeReadOnly,
   );
 
   const { path, isLoadingPath } = useCollectionPath({

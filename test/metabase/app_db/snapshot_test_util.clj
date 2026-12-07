@@ -1,5 +1,5 @@
 (ns metabase.app-db.snapshot-test-util
-  "Checked-in dumps of an empty application DB that Liquibase has already migrated through a fixed changeset.
+  "Pinned dumps of an empty application DB that Liquibase has already migrated through a fixed changeset.
 
   Loading a snapshot into a fresh DB leaves it in the state a full migration run through [[through-changeset-id]]
   would have: the schema, the rows migrations seed, and the DATABASECHANGELOG/DATABASECHANGELOGLOCK rows.
@@ -14,21 +14,23 @@
   That backfill only works while every changeset up to the boundary has a `vNN.` id, so a boundary past the first
   version-less changeset needs the snapshot to carry its version rows instead.
 
-  Layout, on the test classpath:
+  The test classpath holds SHA256SUMS and a `meta.edn` for each version, under `app_db_snapshots/<version>/`:
 
-    app_db_snapshots/<version>/meta.edn      {:through-changeset-id \"...\", :executed-at \"...\"}
-    app_db_snapshots/<version>/h2.sql
-    app_db_snapshots/<version>/postgres.sql
-    app_db_snapshots/<version>/mysql.sql
-    app_db_snapshots/<version>/mariadb.sql
-    app_db_snapshots/<version>/mariadb_legacy_timestamp.sql
+    :through-changeset-id  the boundary, set by a person
+    :executed-at           the date of the boundary changeset, set by a person
+    :generated-at          when CI generated the SQL, set by the Publish App DB Snapshots workflow
+
+  CI publishes the SQL in S3. Tests use only versions with a `:generated-at`.
+  [[snapshot-file]] fetches the pinned SQL on first use into a per-user cache that every worktree shares.
+  When a fetch fails, it logs why, and tests that would load that snapshot migrate from scratch instead.
 
   There is one file per [[flavor]], which is a dialect rather than a driver: MariaDB has two because the schema its
   migrations produce depends on a server setting.
 
   Each `.sql` file is a list of statements separated by lines containing exactly [[statement-separator]].
   Nothing else about the file is parsed, so [[load-snapshot!]] cannot be broken by semicolons inside string literals.
-  The files are written by [[metabase.app-db.snapshot-test-util.generate/generate!]].
+  The files are written by [[metabase.app-db.snapshot-test-util.generate/generate!]]. See that namespace for how to
+  add a snapshot or move its boundary.
 
   Changesets keep arriving before the boundary after a snapshot is cut: backports to older majors, per-feature files
   dated before it, and ids that move.
@@ -42,6 +44,7 @@
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [clojure.java.jdbc :as jdbc]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]
    [metabase.app-db.liquibase :as liquibase]
    [metabase.app-db.snapshot-test-util.dump-util :as dump-util]
@@ -57,13 +60,36 @@
   It is a SQL comment, so the file still reads as SQL."
   "--;;")
 
-(def snapshot-version
-  "Snapshot directory test app DBs boot from. It is the newest of [[snapshot-versions]]."
-  "v65")
+(defn- snapshot-meta [version]
+  (let [resource (io/resource (format "app_db_snapshots/%s/meta.edn" version))]
+    (when-not resource
+      (throw (ex-info "No app DB snapshot metadata on the classpath" {:version version})))
+    (edn/read-string (slurp resource))))
+
+(defn all-versions
+  "Every `vNN` directory under `app_db_snapshots/` on the classpath that has a `meta.edn`, published or pending,
+  oldest first."
+  []
+  (->> (.listFiles (io/file (io/resource "app_db_snapshots")))
+       (filter #(.isFile (io/file ^java.io.File % "meta.edn")))
+       (map #(.getName ^java.io.File %))
+       (filter #(re-matches #"v\d+" %))
+       (sort-by #(parse-long (subs % 1)))))
+
+(defn pending-versions
+  "Snapshot directories whose `meta.edn` has no `:generated-at` yet, oldest first.
+  The Publish App DB Snapshots workflow generates them, and tests ignore them until then."
+  []
+  (remove #(:generated-at (snapshot-meta %)) (all-versions)))
 
 (def snapshot-versions
-  "Every snapshot directory. A migration test loads the one with the latest boundary before its start."
-  ["v57" "v61" snapshot-version])
+  "Every published snapshot, oldest first: each directory under `test_resources/app_db_snapshots/` whose `meta.edn`
+  has a `:generated-at`. A migration test loads the one with the latest boundary before its start."
+  (vec (filter #(:generated-at (snapshot-meta %)) (all-versions))))
+
+(def snapshot-version
+  "Snapshot directory test app DBs boot from. It is the newest of [[snapshot-versions]]."
+  (peek snapshot-versions))
 
 ;; MariaDB is not a MySQL alias: MySQL 8 dumps declare functional indexes (`KEY x ((case when ...)))`) that MariaDB
 ;; cannot parse. It also needs two snapshots of its own, because `explicit_defaults_for_timestamp` changes the schema
@@ -76,20 +102,67 @@
     :mysql
     :postgres})
 
-(defn resource-path
-  "Classpath location of the snapshot file for `version` and `flavor`, relative to `test_resources`."
-  [version flavor ext]
-  ;; underscores, to match how every other resource in the tree is named
-  (format "app_db_snapshots/%s/%s.%s" version (str/replace (name flavor) "-" "_") ext))
+(defn sql-path
+  "Path of the SQL file for `version` and `flavor` within a snapshot set."
+  [version flavor]
+  (format "%s/%s.sql" version (str/replace (name flavor) "-" "_")))
 
-(defn- snapshot-resource [version flavor]
-  (io/resource (resource-path version flavor "sql")))
+(defn pin
+  "The SHA-256 that `test_resources/app_db_snapshots/SHA256SUMS` pins for the SQL of `version` and `flavor`, or nil
+  when it pins none. It reads only the classpath, so it needs no network."
+  [version flavor]
+  (let [path (sql-path version flavor)]
+    (some (fn [line]
+            (let [[digest pinned-path] (str/split (str/trim line) #"\s+" 2)]
+              (when (= path pinned-path)
+                digest)))
+          (str/split-lines (slurp (io/resource "app_db_snapshots/SHA256SUMS"))))))
 
-(defn- snapshot-meta [version]
-  (let [resource (io/resource (format "app_db_snapshots/%s/meta.edn" version))]
-    (when-not resource
-      (throw (ex-info "No app DB snapshot metadata on the classpath" {:version version})))
-    (edn/read-string (slurp resource))))
+(defn- fetch-script
+  "The fetch script, found from the pins on the classpath so it does not depend on the working directory."
+  ^java.io.File []
+  (let [pins (.getCanonicalFile (io/file (io/resource "app_db_snapshots/SHA256SUMS")))]
+    (io/file (-> pins .getParentFile .getParentFile .getParentFile) "bin/app-db-snapshots/fetch")))
+
+(defonce ^:private fetched (atom {}))
+
+(defonce ^:private offline? (atom false))
+
+(defn- run-fetch-script [path]
+  (let [env (cond-> (into {} (System/getenv))
+              @offline? (assoc "MB_APP_DB_SNAPSHOT_OFFLINE" "true"))]
+    (shell/sh (str (fetch-script)) path :env env)))
+
+(defn- try-fetch
+  "Run the fetch script for `path` and return the local file, or nil after logging why it failed."
+  ^java.io.File [path]
+  (try
+    (let [{:keys [exit out err]} (run-fetch-script path)]
+      (case (int exit)
+        0 (io/file (str/trim out))
+        2 (do (when-not @offline?
+                (reset! offline? true)
+                (log/warnf "Could not download app DB snapshot %s, so this JVM uses only cached snapshots and tests that need another one migrate from scratch: %s"
+                           path (str/trim err)))
+              nil)
+        (log/errorf "Could not fetch app DB snapshot %s (fetch exit %d), so tests that need it migrate from scratch: %s"
+                    path exit (str/trim err))))
+    (catch Exception e
+      (log/errorf e "Could not fetch app DB snapshot %s, so tests that need it migrate from scratch" path)
+      nil)))
+
+(defn snapshot-file
+  "Return the verified local copy of the pinned SQL for `version` and `flavor`, or nil when it cannot be fetched.
+  It never throws: it logs each failure once and remembers it, so tests migrate from scratch instead.
+  When the CDN cannot be reached, this JVM uses only the cache after that."
+  ^java.io.File [version flavor]
+  (let [path (sql-path version flavor)]
+    (if (contains? @fetched path)
+      (@fetched path)
+      (locking fetched
+        (if (contains? @fetched path)
+          (@fetched path)
+          ((swap! fetched assoc path (try-fetch path)) path))))))
 
 (defn through-changeset-id
   "ID of the last changeset baked into the snapshot for `version`."
@@ -100,9 +173,15 @@
 
 (defn executed-at
   "The `dateexecuted` every changelog row in the snapshot for `version` carries, read from its `meta.edn`.
-  By convention it is the date of the boundary changeset, so the rows read as plausible."
+  By convention it is the date of the boundary changeset, so the rows read as plausible. A person sets it with the
+  boundary, and the generator never changes it, so regenerating an unchanged schema writes the same file."
   ^java.time.OffsetDateTime [version]
-  (java.time.OffsetDateTime/parse (:executed-at (snapshot-meta version))))
+  (let [executed-at (:executed-at (snapshot-meta version))]
+    (when-not executed-at
+      (throw (ex-info (format "app_db_snapshots/%s/meta.edn needs an :executed-at, the date of its boundary changeset"
+                              version)
+                      {:version version})))
+    (java.time.OffsetDateTime/parse executed-at)))
 
 (def deployment-id
   "The `deployment_id` every changelog row in a snapshot carries, in place of the random one Liquibase gives each run.
@@ -136,11 +215,15 @@
     db-type))
 
 (defn loadable?
-  "Whether a snapshot of `version` (default [[snapshot-version]]) this connection can use is checked in."
+  "Whether a published snapshot of `version` (default [[snapshot-version]]) exists for the SQL dialect of this
+  connection and its file is cached or can be downloaded. It is false without network when the file is not cached."
   ([conn db-type]
    (loadable? conn db-type snapshot-version))
   ([^java.sql.Connection conn db-type version]
-   (boolean (some->> (flavor conn db-type) flavors (snapshot-resource version) some?))))
+   (let [flavor (flavor conn db-type)]
+     (boolean (and (some #{version} snapshot-versions)
+                   (flavors flavor)
+                   (snapshot-file version flavor))))))
 
 (defn- comments-only?
   "Whether every line of `chunk` is blank or a `--` comment."
@@ -228,17 +311,16 @@
     (.execute stmt sql)))
 
 (defn load-snapshot!
-  "Load the checked-in snapshot of `version` (default [[snapshot-version]]) into the empty DB behind `conn`, picking
+  "Load the pinned snapshot of `version` (default [[snapshot-version]]) into the empty DB behind `conn`, picking
   the dialect from [[flavor]], and commit.
-  Throws when no snapshot is checked in for that dialect, or when a statement fails, rolling back what it can."
+  Throws if the snapshot is not available (see [[loadable?]]) or a statement fails, rolling back what it can."
   ([conn db-type]
    (load-snapshot! conn db-type snapshot-version))
   ([^java.sql.Connection conn db-type version]
    (let [flavor           (flavor conn db-type)
-         resource         (or (snapshot-resource version flavor)
-                              (throw (ex-info "No app DB snapshot for this dialect"
-                                              {:version version, :db-type db-type, :flavor flavor})))
-         stmts            (statements (slurp resource))
+         file             (or (snapshot-file version flavor)
+                              (throw (ex-info "App DB snapshot is not available" {:version version, :flavor flavor})))
+         stmts            (statements (slurp file))
          [before after]   (session-guards flavor)
          [guarded views]  (load-order flavor stmts)]
      (log/debugf "Loading %s app db snapshot %s (%d statements)..." flavor version (count stmts))
@@ -321,14 +403,14 @@
   It is nil when `start-id` is at or before every boundary, since those changesets still need to run, or when
   [[matches-environment?]] does not hold."
   [^java.sql.Connection conn db-type start-id]
-  (when (matches-environment?)
+  (when (and (matches-environment?)
+             (flavors (flavor conn db-type)))
     (let [idx (changeset-index conn)]
       (when-let [start (idx start-id)]
         (->> snapshot-versions
              (keep (fn [version]
                      (when-let [through (idx (through-changeset-id version))]
-                       (when (and (< through start)
-                                  (loadable? conn db-type version))
+                       (when (< through start)
                          [through version]))))
              (sort-by first)
              last

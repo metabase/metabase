@@ -135,6 +135,60 @@
                                          scim-enabled                    true]
         (is (false? (sso-settings/saml-user-provisioning-enabled?)))))))
 
+(deftest ^:parallel check-identity-provider-uri-test
+  (testing "Blank values and absolute HTTP or HTTPS URLs are accepted"
+    (are [uri] (nil? (#'sso-settings/check-identity-provider-uri uri))
+      nil
+      ""
+      " "
+      "\t\n"
+      "http://idp.example.com/sso"
+      "https://idp.example.com/sso?app=1"
+      "http://localhost:9090/metabase/sso"
+      "http://auth-provider/sso"))
+  (testing "Relative URLs and unsupported protocols are rejected"
+    (are [uri] (thrown-with-msg? clojure.lang.ExceptionInfo
+                                 #"must be an absolute URL"
+                                 (#'sso-settings/check-identity-provider-uri uri))
+      "idp.example.com/sso"
+      "//idp.example.com/sso"
+      "https://*.example.com"
+      "ftp://idp.example.com/sso"
+      "ws://idp.example.com/sso"
+      "wss://idp.example.com/sso"
+      "file:///sso"
+      "javascript:alert(1)"
+      "mailto:admin@example.com"
+      "data:text/html,sso")))
+
+(deftest jwt-identity-provider-uri-test
+  (mt/with-premium-features #{:sso-jwt}
+    (tu/with-temporary-setting-values [jwt-identity-provider-uri nil]
+      (testing "An absolute HTTP URL can be saved"
+        (sso-settings/jwt-identity-provider-uri! default-idp-uri)
+        (is (= default-idp-uri (sso-settings/jwt-identity-provider-uri))))
+      (testing "A relative URL is rejected"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              #"must be an absolute URL"
+                              (sso-settings/jwt-identity-provider-uri! "idp.example.com/sso"))))
+      (testing "The URL can be cleared"
+        (sso-settings/jwt-identity-provider-uri! nil)
+        (is (nil? (sso-settings/jwt-identity-provider-uri)))))))
+
+(deftest saml-identity-provider-uri-test
+  (mt/with-premium-features #{:sso-saml}
+    (tu/with-temporary-setting-values [saml-identity-provider-uri nil]
+      (testing "An absolute HTTP URL can be saved"
+        (sso-settings/saml-identity-provider-uri! default-idp-uri)
+        (is (= default-idp-uri (sso-settings/saml-identity-provider-uri))))
+      (testing "A relative URL is rejected"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              #"must be an absolute URL"
+                              (sso-settings/saml-identity-provider-uri! "idp.example.com/sso"))))
+      (testing "The URL can be cleared"
+        (sso-settings/saml-identity-provider-uri! nil)
+        (is (nil? (sso-settings/saml-identity-provider-uri)))))))
+
 (deftest jwt-settings-token-features-test
   (testing "Getting JWT settings should return their default values without :sso-jwt feature flag enabled"
     (doseq [feature? [true false]]
@@ -220,7 +274,7 @@
   (testing "jwt-enabled-and-configured returns true only when both enabled and configured"
     (mt/with-premium-features #{:sso-jwt}
       (tu/with-temporary-setting-values [jwt-enabled               true
-                                         jwt-identity-provider-uri "example.com"
+                                         jwt-identity-provider-uri "https://example.com"
                                          jwt-shared-secret         "0123456789012345678901234567890123456789012345678901234567890123"]
         (is (true? (sso-settings/jwt-enabled)))
         (is (true? (sso-settings/jwt-configured)))
@@ -229,7 +283,7 @@
 (deftest can-turn-off-password-login-with-jwt-enabled
   (mt/with-premium-features #{:sso-jwt}
     (tu/with-temporary-setting-values [jwt-enabled               true
-                                       jwt-identity-provider-uri "example.com"
+                                       jwt-identity-provider-uri "https://example.com"
                                        jwt-shared-secret         "0123456789012345678901234567890123456789012345678901234567890123"
                                        enable-password-login     true]
       (testing "can't change enable-password-login setting if disabled-password-login feature is disabled"

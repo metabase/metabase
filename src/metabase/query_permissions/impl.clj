@@ -7,6 +7,7 @@
   (:require
    [clojure.set :as set]
    [metabase.api.common :as api]
+   [metabase.audit-app.core :as audit]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -891,8 +892,9 @@
               queries)))))
 
 (mu/defn native-query-database-ids :- [:set ::lib.schema.id/database]
-  "The set of those of `db-ids` against which the current user may run a native query of no Cards, as
-  [[check-data-perms-with]] answers it, read with one statement per permission type and none per Database."
+  "The set of those of `db-ids`, the audit Database left out, against which the current user may run a native query
+  that references no Card, as [[check-data-perms-with]] answers it. Read with one statement per permission type and
+  none per Database."
   [db-ids :- [:sequential ::lib.schema.id/database]]
   (let [db-ids         (vec (distinct db-ids))
         user-info      (perms/user-info api/*current-user-id*)
@@ -904,7 +906,7 @@
         permitted      (reduce (fn [ids perm-type] (cond-> ids (seq ids) (allowed-ids perm-type)))
                                db-ids
                                query-perm-types)]
-    (into #{} (remove perms/sandboxed-user-for-db?) permitted)))
+    (into #{} (remove #(or (= % audit/audit-db-id) (perms/sandboxed-user-for-db? %))) permitted)))
 
 (defn assoc-can-query
   "Each of `instances`, nil ones left nil, with `k` set to whether the current user reads it and may run the query

@@ -14,6 +14,7 @@ import {
   waitFor,
   within,
 } from "__support__/ui";
+import { defer } from "metabase/utils/promise";
 import type {
   EnterpriseSettingKey,
   EnterpriseSettings,
@@ -732,15 +733,17 @@ describe("SettingsLdapForm", () => {
       const { settingsStore } = await setupConfigured({
         settingValues: { "ldap-group-sync": true },
       });
-      // the properties mock answers the write late, so the busy state can be seen
+      // the properties mock holds the write until the test releases it, so the busy state can be seen
+      const writeReleased = defer<void>();
       fetchMock.removeRoute("update-settings");
       fetchMock.put(
         "path:/api/setting",
-        ({ options }) => {
+        async ({ options }) => {
+          await writeReleased.promise;
           Object.assign(settingsStore, JSON.parse(String(options.body)));
           return { status: 204 };
         },
-        { name: "update-settings", delay: 200 },
+        { name: "update-settings" },
       );
 
       await clickWhenEnabled(screen.getByRole("button", { name: "New" }));
@@ -759,6 +762,8 @@ describe("SettingsLdapForm", () => {
       expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
       await userEvent.keyboard("{Escape}");
       expect(nameInput).toBeInTheDocument();
+
+      writeReleased.resolve();
       expect(await screen.findByText("Mapping added")).toBeInTheDocument();
       expect(findMappingRow(DEVS_DN)).toBeDefined();
       expect(screen.getByRole("button", { name: "New" })).toBeEnabled();

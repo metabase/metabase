@@ -175,7 +175,9 @@
            :description (str "Search for tables, models, metrics, saved questions, dashboards, and collections "
                              "in Metabase. "
                              "Use term_queries for keyword search or semantic_queries for natural language search. "
-                             "Both arguments are arrays of strings, for example term_queries: [\"orders\", \"revenue\"].")
+                             "Both arguments are arrays of strings, "
+                             "for example term_queries: [\"orders\", \"revenue\"]. "
+                             "Each takes at most " metabot-search/max-queries-per-list " queries.")
            :annotations {:read-only? true}}}
   [_route-params
    _query-params
@@ -184,14 +186,16 @@
    :- [:map {:closed true}
        [:term_queries {:optional true
                        :tool/description "Keyword search queries as an array of strings, for example [\"orders\", \"revenue\"]."}
-        [:maybe [:or [:sequential ms/NonBlankString] ms/NonBlankString]]]
+        [:maybe [:or [:sequential {:max metabot-search/max-queries-per-list} ms/NonBlankString] ms/NonBlankString]]]
        [:semantic_queries {:optional true
                            :tool/description "Natural-language search queries as an array of strings, for example [\"how much revenue did we make\"]."}
-        [:maybe [:or [:sequential ms/NonBlankString] ms/NonBlankString]]]]]
+        [:maybe [:or [:sequential {:max metabot-search/max-queries-per-list} ms/NonBlankString] ms/NonBlankString]]]]]
   (let [results (metabot-search/search
                  {:term-queries     (or (coerce-query-list term-queries) [])
                   :semantic-queries (or (coerce-query-list semantic-queries) [])
                   :entity-types     ["table" "metric" "model" "question" "dashboard" "collection"]
+                  ;; Weak hits are outside this endpoint's response contract.
+                  :vector-selection :cutoff
                   :limit            (or (request/limit) 50)})]
     {:data        results
      :total_count (count results)}))
@@ -1602,7 +1606,7 @@
                          ;; Adding/removing dashcards can orphan (or resurrect) dashboard questions — cards internal to
                          ;; this dashboard. Sync their archived state from the final dashcard set, like the REST path.
                          (when (or (seq (:added changes)) (seq (:removed changes)))
-                           (let [saved (agent-api.db/dashcards id)]
+                           (let [saved (t2/hydrate (agent-api.db/dashcards id) :series)]
                              (dashboard-card/check-unarchive-internal-dashboard-questions id saved)
                              (dashboard-card/unarchive-internal-dashboard-questions! id saved)
                              (dashboard-card/check-archive-internal-dashboard-questions id saved)

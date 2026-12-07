@@ -46,7 +46,10 @@
    [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2])
   (:import
-   (java.time LocalDateTime)))
+   (java.io ByteArrayOutputStream FileInputStream)
+   (java.security KeyStore)
+   (java.time LocalDateTime)
+   (java.util Base64)))
 
 (set! *warn-on-reflection* true)
 
@@ -979,3 +982,31 @@
         (is (= [[1345 "Alice Connelly"]]
                (mt/formatted-rows [int str] result)
                (mt/formatted-rows [int str] (qp/process-query native-query))))))))
+
+(defn- keystore-data-uri [^String type ^String password]
+  (let [store (doto (KeyStore/getInstance type)
+                (.load nil nil))
+        out   (ByteArrayOutputStream.)]
+    (.store store out (.toCharArray password))
+    (str "data:application/octet-stream;base64," (.encodeToString (Base64/getEncoder) (.toByteArray out)))))
+
+(defn- open-keystore [^String type path ^String password]
+  (with-open [in (FileInputStream. (str path))]
+    (doto (KeyStore/getInstance type)
+      (.load in (.toCharArray password)))))
+
+(deftest ^:parallel uploaded-jks-keystore-and-truststore-open-test
+  (testing "uploaded JKS keystores and truststores are decoded and open with the detected type (#28129)"
+    (let [spec (sql-jdbc.conn/connection-details->spec
+                :oracle
+                {:host "h", :port 1521, :sid "ORCL", :ssl true
+                 :ssl-use-keystore              true
+                 :ssl-keystore-options          "uploaded"
+                 :ssl-keystore-value            (keystore-data-uri "JKS" "pw")
+                 :ssl-keystore-password-value   "pw"
+                 :ssl-use-truststore            true
+                 :ssl-truststore-options        "uploaded"
+                 :ssl-truststore-value          (keystore-data-uri "JKS" "pw")
+                 :ssl-truststore-password-value "pw"})]
+      (is (instance? KeyStore (open-keystore (:javax.net.ssl.keyStoreType spec) (:javax.net.ssl.keyStore spec) "pw")))
+      (is (instance? KeyStore (open-keystore (:javax.net.ssl.trustStoreType spec) (:javax.net.ssl.trustStore spec) "pw"))))))

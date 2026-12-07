@@ -15,8 +15,9 @@ import {
 } from "metabase/ui";
 import { useListDataAppsQuery } from "metabase-enterprise/api";
 
+import { DataAppGuideCard } from "../../../guide/DataAppGuideCard";
+
 import { DataAppBuildGuide } from "./DataAppBuildGuide";
-import { DataAppListEmptyState } from "./DataAppListEmptyState";
 import { DataAppTable } from "./DataAppTable";
 
 export function DataAppListPage() {
@@ -37,7 +38,7 @@ export function DataAppListPage() {
         }
       />
       {isEmpty ? (
-        <DataAppListEmptyState />
+        <DataAppGuideCard />
       ) : (
         <Stack style={{ overflow: "hidden" }}>
           {!isLoading && <DataAppBuildGuide />}

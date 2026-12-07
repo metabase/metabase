@@ -10,10 +10,12 @@
    [metabase.driver.settings :as driver.settings]
    [metabase.driver.util :as driver.u]
    [metabase.lib-be.core :as lib-be]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.sample-data.core :as sample-data]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.test :as mt]
+   [metabase.transforms.models.transform :as transform]
    [metabase.util :as u]
    [metabase.util.quick-task :as quick-task]
    [metabase.util.yaml :as yaml]
@@ -452,3 +454,28 @@
         (is (t2/exists? :model/Database :name test-db-name))
         (finally
           (t2/delete! :model/Database :name test-db-name))))))
+
+(deftest delete-database-with-transforms-test
+  (testing "Deleting a Database from the config file deletes the Transforms that read from it through their delete function (#71657)"
+    (mt/with-temp [:model/Database  {db-id :id}        {:name   test-db-name
+                                                        :engine "h2"}
+                   :model/Transform {transform-id :id} {:source {:type  :query
+                                                                 :query (lib/native-query
+                                                                         (lib-be/application-database-metadata-provider db-id)
+                                                                         "SELECT 1")}}]
+      (let [deleted  (atom nil)
+            original (mt/original-fn #'transform/delete-transforms!)]
+        (mt/with-dynamic-fn-redefs [transform/delete-transforms! (fn [ids]
+                                                                   (reset! deleted ids)
+                                                                   (original ids))]
+          (is (= :ok
+                 (advanced-config.file/initialize!
+                  {:version 1
+                   :config  {:settings  {:config-from-file-sync-databases false}
+                             :databases [{:name    test-db-name
+                                          :engine  "h2"
+                                          :details {}
+                                          :delete  (format "DELETE_WITH_DEPENDENTS:%s" test-db-name)}]}}))))
+        (is (not (t2/exists? :model/Database :id db-id)))
+        (is (= [transform-id] @deleted))
+        (is (not (t2/exists? :model/Transform :id transform-id)))))))

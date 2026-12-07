@@ -53,6 +53,7 @@
     :model/AnalysisFindingStatus
     :model/Dependency
     :model/DependencyStatus
+    :model/RemoteSyncObject
     :model/ResultMetadataStatus
     ;; They are usage metadata and source replacement records keyed by entity ids.
     :model/ReplacementRun
@@ -114,9 +115,12 @@
     :model/MetabotFeedback
     :model/MetabotGroupLimit
     :model/MetabotInstanceLimit
+    :model/MetabotLlmCall
     :model/MetabotMessage
     :model/MetabotPermissions
+    :model/MetabotPromptSnapshot
     :model/MetabotSourceFeedback
+    :model/MetabotToolCall
     :model/MetabotUsedTable
     :model/OAuthAccessToken
     :model/OAuthAuthorizationCode
@@ -124,6 +128,7 @@
     :model/OAuthClientEvent
     :model/OAuthRefreshToken
     :model/OsiAiContext
+    :model/PermissionPreviewSession
     :model/PermissionsGroup
     :model/PermissionsGroupMembership
     :model/PermissionsRevision

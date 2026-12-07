@@ -1,7 +1,6 @@
 import { t } from "ttag";
 
 import { isRootCollection } from "metabase/common/collections/utils";
-import type { RemoteSyncChangesArea } from "metabase/plugins";
 import * as Urls from "metabase/urls";
 import type {
   Collection,
@@ -11,7 +10,6 @@ import type {
   RemoteSyncItem,
   RemoteSyncItemModel,
   Table,
-  TransformId,
 } from "metabase-types/api";
 
 type RemoteSyncItemOrDirtyItem = RemoteSyncItem | RemoteSyncDirtyItem;
@@ -32,6 +30,7 @@ export type RemoteSyncItemSection = {
 
 const MODEL_ICONS: Record<RemoteSyncItemModel, IconName> = {
   action: "bolt",
+  actiontest: "list",
   card: "table2",
   cardtest: "list",
   collection: "folder",
@@ -96,6 +95,10 @@ export function getItemCollections(
     case "action":
       return getCollectionPath(
         item.data?.model?.collection ?? item.data?.collection,
+      );
+    case "actiontest":
+      return getCollectionPath(
+        item.data?.action?.model?.collection ?? item.data?.action?.collection,
       );
     case "dataapp":
     case "glossary":
@@ -168,6 +171,7 @@ export function getItemSection(
     case "glossary":
       return { key: "glossary", icon: "glossary", name: t`Glossary` };
     case "action":
+    case "actiontest":
       return { key: "actions", icon: "bolt", name: t`Actions` };
     case "dataapp":
       return { key: "data-apps", icon: "app", name: t`Data apps` };
@@ -179,60 +183,6 @@ export function getItemSection(
     case "timeline":
       return { key: "other", icon: "folder", name: t`Other content` };
   }
-}
-
-function getItemModelAreas(
-  item: RemoteSyncItemOrDirtyItem,
-): RemoteSyncChangesArea[] {
-  switch (item.model) {
-    case "tableusersettings":
-    case "fieldusersettings":
-    case "dimension":
-    case "segment":
-    case "segmenttest":
-    case "measure":
-      return ["library"];
-    case "transform":
-    case "transformtag":
-    case "transformtest":
-      return ["transforms"];
-    case "pythonlibrary":
-      return ["transforms", "python-library"];
-    case "nativequerysnippet":
-      return ["snippets"];
-    case "glossary":
-      return ["glossary"];
-    case "action":
-      return item.data?.model_id == null ? ["data-actions"] : [];
-    case "card":
-    case "cardtest":
-    case "collection":
-    case "dashboard":
-    case "dataapp":
-    case "document":
-    case "timeline":
-      return [];
-  }
-}
-
-export function getItemAreas(
-  item: RemoteSyncItemOrDirtyItem,
-): RemoteSyncChangesArea[] {
-  const isInLibrary = getItemCollections(item).some(
-    ({ type }) => type === "library",
-  );
-  return [
-    ...new Set<RemoteSyncChangesArea>([
-      ...(isInLibrary ? ["library" as const] : []),
-      ...getItemModelAreas(item),
-    ]),
-  ];
-}
-
-export function getItemTransformId(
-  item: RemoteSyncItemOrDirtyItem,
-): TransformId | null {
-  return item.model === "transform" ? item.id : null;
 }
 
 export function getItemName(item: RemoteSyncItem): string {
@@ -293,6 +243,7 @@ export function getItemUrl(item: RemoteSyncItemOrDirtyItem): string | null {
         ? Urls.transformTest(item.data.transform_id, item.id)
         : null;
     case "cardtest":
+    case "actiontest":
     case "segmenttest":
       return null;
     case "action":

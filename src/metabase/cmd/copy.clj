@@ -140,7 +140,10 @@
     :model/MetabotFeedback
     :model/MetabotSourceFeedback
     :model/MetabotUsedTable
+    :model/MetabotLlmCall
+    :model/MetabotToolCall
     :model/MetabotPrompt
+    :model/MetabotPromptSnapshot
     :model/OsiAiContext
     ;; 61+, by table name: migrations create and seed it on every edition, but its model is EE-only
     :metabot_permissions
@@ -174,8 +177,10 @@
       :model/ContentDiagnosticsFinding
       :model/TransformTest
       :model/CardTest
+      :model/ActionTest
       :model/SegmentTest
       :model/DataTestRun
+      :model/TestFixture
       :model/TestSuite
       :model/TestSuiteMember
       :model/TestSuiteRun
