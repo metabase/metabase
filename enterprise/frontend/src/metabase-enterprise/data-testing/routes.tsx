@@ -185,12 +185,23 @@ const actionTestRunsPage = () =>
     Component: ActionTestRunsPage,
   }));
 
+const actionTestRunPage = () =>
+  import(
+    /* webpackChunkName: "data-testing" */ "./pages/ActionTestRunPage"
+  ).then(({ ActionTestRunPage }) => ({
+    Component: ActionTestRunPage,
+  }));
+
 export function getActionTestRoutes() {
   return (
     <>
       <Route path=":actionId/tests" lazy={actionTestListPage} />
       <Route path=":actionId/tests/:testId" lazy={actionTestOverviewPage} />
       <Route path=":actionId/tests/:testId/runs" lazy={actionTestRunsPage} />
+      <Route
+        path=":actionId/tests/:testId/runs/:runId"
+        lazy={actionTestRunPage}
+      />
     </>
   );
 }

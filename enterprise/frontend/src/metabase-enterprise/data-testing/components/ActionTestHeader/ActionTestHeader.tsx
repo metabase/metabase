@@ -11,45 +11,68 @@ import {
 } from "metabase/common/data-studio/components/PaneHeader";
 import { ActionBreadcrumbs } from "metabase/data-studio/actions/components/ActionBreadcrumbs";
 import * as Urls from "metabase/urls";
-import type { ActionTest, WritebackAction } from "metabase-types/api";
+import type {
+  ActionTest,
+  DataTestRun,
+  WritebackAction,
+} from "metabase-types/api";
 
 import type { DataTestTab } from "../../types";
+import {
+  DataTestRunTitle,
+  getDataTestRunBreadcrumbs,
+} from "../DataTestRunTitle";
 
 type ActionTestHeaderProps = {
   action: WritebackAction;
   test: ActionTest;
   selectedTab: DataTestTab;
+  run?: DataTestRun;
 };
 
 export function ActionTestHeader({
   action,
   test,
   selectedTab,
+  run,
 }: ActionTestHeaderProps) {
+  const overviewUrl = Urls.dataStudioActionTest(action.id, test.id);
+  const runsUrl = Urls.dataStudioActionTestRuns(action.id, test.id);
   const tabs: PillTab[] = [
     {
       label: t`Overview`,
-      to: Urls.dataStudioActionTest(action.id, test.id),
+      to: overviewUrl,
       isSelected: selectedTab === "overview",
     },
     {
       label: t`Runs`,
-      to: Urls.dataStudioActionTestRuns(action.id, test.id),
+      to: runsUrl,
       isSelected: selectedTab === "runs",
     },
   ];
 
   return (
     <PaneHeader
-      title={<PanelHeaderTitle>{test.name}</PanelHeaderTitle>}
+      title={
+        <PanelHeaderTitle>
+          {run != null ? <DataTestRunTitle run={run} /> : test.name}
+        </PanelHeaderTitle>
+      }
       icon="test_tube"
-      tabs={<PillTabNavigation tabs={tabs} />}
+      tabs={run == null ? <PillTabNavigation tabs={tabs} /> : undefined}
       breadcrumbs={
         <ActionBreadcrumbs action={action}>
           <Link to={Urls.dataStudioActionTestList(action.id)}>
             {action.name}
           </Link>
-          {test.name}
+          {run != null
+            ? getDataTestRunBreadcrumbs({
+                testName: test.name,
+                testUrl: overviewUrl,
+                runsUrl,
+                run,
+              })
+            : test.name}
         </ActionBreadcrumbs>
       }
       data-testid="action-test-header"

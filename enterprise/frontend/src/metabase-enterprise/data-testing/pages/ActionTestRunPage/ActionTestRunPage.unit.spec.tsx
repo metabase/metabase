@@ -1,0 +1,110 @@
+import {
+  setupActionEndpoints,
+  setupCollectionByIdEndpoint,
+  setupDatabasesEndpoints,
+  setupGetActionTestEndpoint,
+  setupGetDataTestRunEndpoint,
+} from "__support__/server-mocks";
+import {
+  mockGetBoundingClientRect,
+  renderWithProviders,
+  screen,
+  within,
+} from "__support__/ui";
+import { ROOT_COLLECTION } from "metabase/common/collections/constants";
+import { Route } from "metabase/router";
+import * as Urls from "metabase/urls";
+import {
+  createMockActionTest,
+  createMockCollection,
+  createMockDataTestRunDetail,
+  createMockDatabase,
+  createMockQueryAction,
+} from "metabase-types/api/mocks";
+
+import { ActionTestRunPage } from "./ActionTestRunPage";
+
+function setup() {
+  mockGetBoundingClientRect({ width: 1000, height: 600 });
+  setupDatabasesEndpoints([
+    createMockDatabase({
+      id: 1,
+      native_permissions: "write",
+      settings: { "database-enable-actions": true },
+    }),
+  ]);
+  setupCollectionByIdEndpoint({
+    collections: [createMockCollection(ROOT_COLLECTION)],
+  });
+  setupActionEndpoints(
+    createMockQueryAction({ id: 1, name: "Refund order", database_id: 1 }),
+  );
+  setupGetActionTestEndpoint(
+    createMockActionTest({ id: 2, action_id: 1, name: "Refunds" }),
+  );
+  setupGetDataTestRunEndpoint(
+    createMockDataTestRunDetail({
+      id: 7,
+      test_type: "action",
+      test_id: 2,
+      status: "failed",
+      result: {
+        status: "failed",
+        tables: {},
+        expectations: [
+          {
+            name: "no refunds",
+            type: "empty",
+            status: "failed",
+            columns: [{ name: "refund_id", database_type: "integer" }],
+            sample: [{ refund_id: 31 }],
+            truncated: 0,
+          },
+        ],
+      },
+    }),
+  );
+
+  renderWithProviders(
+    <Route
+      path="/data-studio/actions/:actionId/tests/:testId/runs/:runId"
+      element={<ActionTestRunPage />}
+    />,
+    {
+      withRouter: true,
+      initialRoute: Urls.dataTestRun(Urls.dataStudioActionTest(1, 2), 7),
+    },
+  );
+}
+
+describe("ActionTestRunPage", () => {
+  it("shows the stored result of a run of the action test", async () => {
+    setup();
+
+    const result = await screen.findByRole("region", { name: "Result" });
+    const expectation = within(result).getByRole("group", {
+      name: "no refunds",
+    });
+    expect(expectation).toHaveTextContent("Failed");
+    expect(
+      within(
+        within(expectation).getByRole("row", { name: /Unexpected/ }),
+      ).getByText("31"),
+    ).toBeInTheDocument();
+  });
+
+  it("links back to the runs of the test and to the action", async () => {
+    setup();
+
+    const breadcrumbs = within(
+      await screen.findByTestId("action-test-header"),
+    ).getByTestId("data-studio-breadcrumbs");
+    expect(
+      await within(breadcrumbs).findByRole("link", { name: "Runs" }),
+    ).toHaveAttribute("href", Urls.dataStudioActionTestRuns(1, 2));
+    const page = screen.getByTestId("data-test-run");
+    expect(
+      await within(page).findByRole("link", { name: "Refund order" }),
+    ).toHaveAttribute("href", Urls.dataStudioAction(1));
+  });
+});

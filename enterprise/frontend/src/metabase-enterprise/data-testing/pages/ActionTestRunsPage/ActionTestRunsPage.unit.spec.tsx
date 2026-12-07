@@ -13,6 +13,7 @@ import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  waitFor,
   within,
 } from "__support__/ui";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
@@ -76,7 +77,7 @@ function setup({ hasDatabaseListError = false }: SetupOpts = {}) {
     }),
   );
 
-  renderWithProviders(
+  return renderWithProviders(
     <Route
       path="/data-studio/actions/:actionId/tests/:testId/runs"
       element={<ActionTestRunsPage />}
@@ -114,16 +115,17 @@ describe("ActionTestRunsPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("links the selected run back to the action", async () => {
-    setup();
+  it("opens the page of a run", async () => {
+    const { router } = setup();
 
     await userEvent.click(
       await screen.findByRole("row", { name: /Ada Admin/ }),
     );
 
-    const sidebar = await screen.findByTestId("data-test-run-sidebar");
-    expect(
-      await within(sidebar).findByRole("link", { name: "Refund order" }),
-    ).toHaveAttribute("href", Urls.dataStudioAction(1));
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe(
+        Urls.dataTestRun(Urls.dataStudioActionTest(1, 2), 1),
+      ),
+    );
   });
 });
