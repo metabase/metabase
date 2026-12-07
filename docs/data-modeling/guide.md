@@ -52,7 +52,7 @@ You don't have to build everything at once. Start with one metric, like revenue,
 
 ## Step 1: Shape your data
 
-![A SQL transform that joins two tables and filters the result.](images/guide-transforms.png)
+![The definition of the Payments transform: a SQL query that joins invoices to accounts, removes duplicates, and filters out internal test accounts.](images/guide-transforms.png)
 
 Raw data usually isn't in the shape you want to analyze. Data about one thing might come from several sources, like payments from your billing system and accounts from your CRM. Some rows might be duplicates, for example when the same event gets loaded twice. And some of the logic your definitions depend on, like which accounts are internal test accounts, might not be stored anywhere.
 
@@ -82,7 +82,7 @@ See more: [Transforms overview](transforms/transforms-overview.md).
 
 ## Step 2: Describe your tables
 
-![A column with a description and the Category semantic type.](images/guide-field-metadata.png)
+![The Net amount column of the payments table, with a description and the Currency semantic type.](images/guide-field-metadata.png)
 
 Metadata tells people and AI agents what your data means and how to use it. You'll find it in _Data Studio > Connected data_. See [Managing tables](metadata/managing-tables.md).
 
@@ -124,7 +124,7 @@ Set an [owner](metadata/managing-tables.md#owner) for each table, either a Metab
 
 ## Step 3: Define your business logic
 
-![A metric's definition, with its formula and default time dimension.](images/guide-metric.png)
+![The definition of the Revenue per account metric: the Payments table, and a formula that divides the Net amount measure by the Paying accounts measure.](images/guide-metric.png)
 
 Segments, measures, and metrics define calculations. The glossary defines terms.
 
@@ -172,7 +172,7 @@ Metabot uses glossary terms to make sense of questions. See [Use the glossary to
 
 ## Step 4: Curate trusted content
 
-![The semantic layer in Data Studio, with the New menu open to add a published table or a metric.](images/guide-semantic-layer.png)
+![The semantic layer in Data Studio, with the published Payments table and the New menu open to add a published table or a metric.](images/guide-semantic-layer.png)
 
 {% include plans-blockquote.html feature="Published tables and metrics" is_plural=true%}
 
@@ -198,7 +198,7 @@ Put dashboards and questions that use your definitions in an [official collectio
 
 ## Step 5: Govern access and changes
 
-![A dependency graph, with a transform, the table it generates, and a question that uses that table.](images/guide-dependencies.png)
+![The dependency graph of the Revenue per account metric: the accounts and invoices tables feed the Payments transform, which generates the payments table. The table feeds the Net amount and Paying accounts measures, and the measures feed the metric.](images/guide-dependencies.png)
 
 ### Control who can see and edit published content
 
