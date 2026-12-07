@@ -496,7 +496,7 @@
 (defn- statement-edits
   "The [[table-edit]] and [[qualifier-edit]] results for the statement `stmt` of `sql`, and an edit or a refusal for
   each lock target with a renamed name. `suffix-end` is as for [[table-edit]]."
-  [stmt table-map ^String sql token-spans inserts dialect suffix-end]
+  [stmt table-map aliasing? ^String sql token-spans inserts dialect suffix-end]
   (let [replaced    (vec (for [table (references/table-references stmt dialect)
                                :let  [replacement (usable (find-table-replacement
                                                            table-map
@@ -510,7 +510,9 @@
         unaliased   (filterv (fn [[table _]] (nil? (ast/arg table "alias"))) replaced)
         ;; The table names, lower-cased, of the references that are given no alias. An alias on another reference of
         ;; that name would take over the qualifiers that name this one.
-        renamed     (into #{} (comp (remove (comp query-source? first)) (map (comp table-name first))) unaliased)
+        renamed     (into #{}
+                          (comp (remove #(and aliasing? (query-source? (first %)))) (map (comp table-name first)))
+                          unaliased)
         ;; What else a qualifier with a renamed name could name: an alias, a CTE, or a table that is not replaced.
         other-names (delay
                       (into (into #{} (map table-name) (ast/find-all stmt Expressions$TableAlias))
@@ -547,7 +549,8 @@
                                                                (ast/text column "db")
                                                                (ast/text column "table")
                                                                (quoted-parts column "table")))]
-                                 (qualifier-edit column replacement renamed? sql token-spans inserts dialect))
+                                 (qualifier-edit column replacement (or renamed? (not aliasing?))
+                                                 sql token-spans inserts dialect))
 
                                ;; A qualifier without a schema that names an aliased table names it as the alias
                                ;; does, and stays as written.
@@ -621,7 +624,8 @@
         parsed-sql  (blanked sql (mapcat identity only-parens))
         results     (vec
                      (for [stmt   (references/statements (statements/split-placeholder-casts parsed-sql dialect) dialect)
-                           result (statement-edits stmt table-map sql token-spans inserts dialect suffix-end)]
+                           result (statement-edits stmt table-map (not (false? (get replacements "alias")))
+                                                   sql token-spans inserts dialect suffix-end)]
                        result))
         ambiguous   (first (sort (for [[table-name aliases] (group-by first (keep :alias results))
                                        :when (< 1 (count (distinct (map second aliases))))]

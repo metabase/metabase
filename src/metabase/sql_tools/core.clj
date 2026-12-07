@@ -288,11 +288,21 @@
   "`sql` with each table reference that [[replace-names]] would replace under the `:tables` map `tables` written as
   its replacement, and every other character as given, as `{:sql swapped}`; or `{:reason reason :detail detail}` when
   a reference cannot be replaced in the text. See [[metabase.sql-parsing.core/swap-tables]] for what changes and the
-  reasons."
-  [driver :- :keyword
-   sql    :- :string
-   tables :- [:map-of ::table-spec ::table-replacement-value]]
-  (sql-parsing/swap-tables (sqlglot-parser) (sqlglot/driver->dialect driver) sql {:tables (vec tables)}))
+  reasons.
+
+  With `:alias? false`, no reference takes an alias: each column qualifier that names a replaced table is renamed
+  with it, and the swap is refused where that name may also stand for something else."
+  ([driver :- :keyword
+    sql    :- :string
+    tables :- [:map-of ::table-spec ::table-replacement-value]]
+   (swap-tables driver sql tables nil))
+  ([driver :- :keyword
+    sql    :- :string
+    tables :- [:map-of ::table-spec ::table-replacement-value]
+    opts   :- [:maybe [:map [:alias? {:optional true} :boolean]]]]
+   (sql-parsing/swap-tables (sqlglot-parser) (sqlglot/driver->dialect driver) sql
+                            (cond-> {:tables (vec tables)}
+                              (false? (:alias? opts)) (assoc :alias false)))))
 
 (mu/defn ambiguous-comment :- [:maybe [:enum :lone-carriage-return :executable-comment :bare-dash-comment :nested-comment]]
   "The comment form in `sql` that the SQL parser and some database read differently, or nil when `sql` holds none.

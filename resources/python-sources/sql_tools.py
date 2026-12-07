@@ -905,6 +905,8 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
     if replacements.get("schemas") or replacements.get("columns"):
         raise ValueError("swap_tables replaces tables only")
     table_map = _table_map(replacements)
+    # With `"alias": false`, no reference takes an alias: every unaliased replaced table is renamed.
+    aliasing = replacements.get("alias") is not False
     inserts = _placeholder_cast_offsets(sql, dialect)
     tokens = list(sqlglot.tokenize(sql, read=dialect))
     tokens_by_start = {token.start: token for token in tokens}
@@ -928,7 +930,7 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
         unaliased = [(table, replacement) for table, replacement in replaced if table.args.get("alias") is None]
         # The table names, folded, of the references that are given no alias. An alias on another reference of
         # that name would take over the qualifiers that name this one.
-        renamed = {table.name.lower() for table, _ in unaliased if not _query_source(table)}
+        renamed = {table.name.lower() for table, _ in unaliased if not aliasing or not _query_source(table)}
         for table, replacement in replaced:
             label = ".".join(part for part in table_parts(table) if part)
             try:
@@ -984,7 +986,7 @@ def swap_tables(sql: str, replacements_json: str, dialect: str = None) -> str:
                 label = ".".join(part for part in (column.catalog, column.db, column.table) if part)
                 return _swap_refusal("reference-not-located", label)
             name_start, name_end = spans[-1]
-            if name in renamed:
+            if name in renamed or not aliasing:
                 edits.append((spans[0][0], name_end, _swapped_name(column, "table", replacement, dialect)))
             else:
                 # The reference took the table's name as its alias, and an alias has no schema.
