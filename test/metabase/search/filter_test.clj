@@ -203,10 +203,13 @@
               :public-child     {:location "/800004/", :personal_owner_id nil, :collection_id 800005}
               :missing-location {:location nil, :personal_owner_id nil, :collection_id 800006}
               :no-collection    {:location nil, :personal_owner_id nil, :collection_id nil}
-              :prefix-lookalike {:location (str "/" own-root "0000000000/"), :personal_owner_id nil, :collection_id 800007}}
+              :prefix-lookalike {:location          (str "/" own-root "0000000000/")
+                                 :personal_owner_id nil
+                                 :collection_id     800007}}
         own #{:own-root :own-child :own-grandchild}
         personal (into own [:other-root :other-child])
-        public (apply disj (set (keys rows)) personal)]
+        public (apply disj (set (keys rows)) personal)
+        id-type (if (= :mysql (mdb/db-type)) :signed :integer)]
     (doseq [[mode expected] [["all" (set (keys rows))]
                              ["only" personal]
                              ["only-mine" own]
@@ -221,7 +224,7 @@
                                                                             [(cond
                                                                                (string? v) [:literal v]
                                                                                (and (nil? v) (not= k :location))
-                                                                               [:cast nil (if (= :mysql (mdb/db-type)) :signed :integer)]
+                                                                               [:cast nil id-type]
                                                                                :else v)
                                                                              k])
                                                                           row)} :collection]]
