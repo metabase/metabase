@@ -400,15 +400,20 @@
   Cards, in order, as `:series`."
   [dashboard-id :- ::lib.schema.id/dashboard
    dashcard-ids :- [:sequential ::lib.schema.id/dashcard]]
-  (let [dashcards (mdb/select-batched #(t2/select :model/DashboardCard :dashboard_id dashboard-id :id [:in %])
-                                      dashcard-ids)
-        id->series (when (seq dashcards)
-                     (group-by :dashboardcard_id
-                               (mdb/select-batched #(t2/select [:model/DashboardCardSeries :dashboardcard_id :card_id]
-                                                               :dashboardcard_id [:in %]
-                                                               {:order-by [[:position :asc]]})
-                                                   (mapv :id dashcards))))]
-    (mapv #(assoc % :series (mapv :card_id (get id->series (:id %)))) dashcards)))
+  (into []
+        (map (fn [rows]
+               (-> (first rows)
+                   (dissoc :series_card_id)
+                   (assoc :series (into [] (keep :series_card_id) rows)))))
+        (partition-by :id (mdb/select-batched
+                           #(t2/select :model/DashboardCard
+                                       {:select    [:dashcard.* [:series.card_id :series_card_id]]
+                                        :from      [[(t2/table-name :model/DashboardCard) :dashcard]]
+                                        :left-join [[(t2/table-name :model/DashboardCardSeries) :series]
+                                                    [:= :series.dashboardcard_id :dashcard.id]]
+                                        :where     [:and [:= :dashcard.dashboard_id dashboard-id] [:in :dashcard.id %]]
+                                        :order-by  [[:dashcard.id :asc] [:series.position :asc]]})
+                           dashcard-ids))))
 
 (mu/defn dashcard-series-for-cards
   "The `:id`, `:card_id` and `:dashboard_id` of each DashboardCardSeries showing one of the Cards with `card-ids`, with

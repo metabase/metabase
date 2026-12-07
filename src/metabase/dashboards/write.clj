@@ -400,9 +400,9 @@
 
 (defn- check-dashcards
   "Throw unless the current user may save `new-dashcards` as the dashcards of `dashboard`, hydrated with its current
-  `:dashcards` and `:tabs`, where `new-tabs`, the tabs of the request, tell which tabs the save deletes, the cards they
-  newly expose, their parameter mappings and the cards they name having to be allowed and the new dashcards addable,
-  and return the `new-dashcards` with the changes that the model reads of JSON."
+  `:dashcards` and `:tabs`. The cards they newly expose, their goals, their parameter mappings and the cards they name
+  must be allowed, and the new dashcards addable. `new-tabs`, the tabs of the request, tell which tabs the save
+  deletes. Returns the `new-dashcards` with the changes that the model reads of JSON."
   [dashboard new-tabs new-dashcards]
   (let [current-ids (into #{} (map :id) (:dashcards dashboard))
         existing?   #(contains? current-ids (:id %))

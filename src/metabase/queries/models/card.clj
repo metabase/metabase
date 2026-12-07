@@ -894,17 +894,17 @@
   [card previous-card]
   (timelines-readable? (revealed-timeline-ids card previous-card)))
 
-(declare copied-goal-entries goal-references-readable?)
+(declare copied-goal-entries copied-touched-references goal-references-readable?)
 
 (defn can-create-all?
   "Whether the current user can create each of `entries`, `[card copy-source]` pairs, as [[mi/can-create?]] answers
   for one Card, from one read of their Collections, one of the timelines they newly show and one per type of the
-  entities their goals newly reference, false when one cannot or a Collection does not exist, which asking one by one
-  answers with its error."
+  entities their goals newly reference, or reference at all when a copy changes the chart, false when one cannot or a
+  Collection does not exist, which asking one by one answers with its error."
   [entries]
   (and (collection/can-write-all-collections-or-root? (map (comp :collection_id first) entries) {:root-namespace nil})
        (timelines-readable? (into #{} (mapcat (fn [[card copy-source]] (revealed-timeline-ids card copy-source))) entries))
-       (goal-references-readable? (copied-goal-entries entries))))
+       (goal-references-readable? (copied-goal-entries entries) (copied-touched-references entries))))
 
 (defn readable-cards-by-id
   "A map of id to the Card, hydrated with `:can_read`, for the Cards with `card-ids`, from one read, or nil when one does
@@ -1115,6 +1115,20 @@
           (comp (filter (comp dynamic-goals/goal-entity-types first)) (map pop) (distinct) (remove added))
           touched-refs)))
 
+(defn- first-goal-reference-problem
+  "`[sources ref problem]` for the first new goal reference of `entries` that `added-rule` refuses, else for the first
+  goal of `touched-refs` that [[reference-access-problem]] refuses, or nil. `sources` are their entities, read once by
+  [[goal-sources]]."
+  [added-rule entries touched-refs]
+  (let [added   (entries-goal-references entries)
+        touched (touched-only-references touched-refs added)]
+    (when (or (seq added) (seq touched))
+      (let [sources       (goal-sources (into added touched))
+            first-problem (fn [rule refs]
+                            (some (fn [ref] (when-let [problem (rule sources ref)] [sources ref problem])) refs))]
+        (or (first-problem added-rule added)
+            (first-problem reference-access-problem touched))))))
+
 (defn- goal-references-readable?
   "Whether the current user can read every entity that the new goal references of `entries` and the goals of
   `touched-refs` name, and query the Table of each Measure among them. True when no user is bound. A malformed or
@@ -1122,12 +1136,8 @@
   ([entries]
    (goal-references-readable? entries nil))
   ([entries touched-refs]
-   (let [added (entries-goal-references entries)
-         refs  (into added (touched-only-references touched-refs added))]
-     (or (empty? refs)
-         (not api/*current-user-id*)
-         (let [sources (goal-sources refs)]
-           (not-any? #(reference-access-problem sources %) refs))))))
+   (or (not api/*current-user-id*)
+       (not (first-goal-reference-problem reference-access-problem entries touched-refs)))))
 
 (defn- throw-goal-reference-problem
   "Throws the API error for `problem`, a keyword of [[goal-reference-problem]], about `[entity-type id]` in `sources`."
@@ -1157,16 +1167,9 @@
   ([entries touched-refs]
    ;; Public and embedded pages resolve goals as admin, so this is their only check. A missing entity is refused
    ;; because a not-yet-issued id would point at whatever gets created next.
-   (when api/*current-user-id*
-     (let [added   (entries-goal-references entries)
-           touched (touched-only-references touched-refs added)]
-       (when (or (seq added) (seq touched))
-         (let [sources       (goal-sources (into added touched))
-               first-problem (fn [problem-fn refs]
-                               (some (fn [ref] (when-let [problem (problem-fn sources ref)] [ref problem])) refs))]
-           (when-let [[ref problem] (or (first-problem goal-reference-problem added)
-                                        (first-problem reference-access-problem touched))]
-             (throw-goal-reference-problem sources ref problem))))))))
+   (when-let [[sources ref problem] (and api/*current-user-id*
+                                         (first-goal-reference-problem goal-reference-problem entries touched-refs))]
+     (throw-goal-reference-problem sources ref problem))))
 
 (defn copied-goal-entries
   "The `[viz-settings previous-viz-settings]` entry of each of `pairs`, `[card copy-source]` pairs where `copy-source`
@@ -1186,6 +1189,17 @@
              (when (and copy-source (not (contains? public? (:document_id card))))
                [(:visualization_settings copy-source)])])
           pairs)))
+
+(defn- copied-touched-references
+  "The `[type id column]` of every goal, hidden ones included, of each Card of `pairs`, `[card copy-source]` pairs,
+  whose [[dynamic-goals/card-goal-view]] differs from its copy source's."
+  [pairs]
+  (into #{}
+        (comp (filter (fn [[card copy-source]]
+                        (and copy-source
+                             (not= (dynamic-goals/card-goal-view card) (dynamic-goals/card-goal-view copy-source)))))
+              (mapcat (comp dynamic-goals/goal-references :visualization_settings first)))
+        pairs))
 
 (defn- dashcard-card-ids
   "The card and series cards `dashcard` runs. Series are maps or bare ids, depending on the caller."
@@ -1217,7 +1231,8 @@
 
   `existing-dashcards` are the dashcards the caller holds. The others that `new-dashcards` name are read from the
   Dashboard `dashboard-id`, or count as new when it is nil, as do the dashcards of `deleted-tab-ids`, which the save
-  creates anew. `placed-cards-by-id` holds Cards already read."
+  creates anew. A sent dashcard without `:series` has none, as the write gives it none. `placed-cards-by-id` holds
+  Cards already read."
   [dashboard-id existing-dashcards new-dashcards deleted-tab-ids placed-cards-by-id]
   (let [id->held (u/index-by :id (filter :id existing-dashcards))
         unheld   (when dashboard-id
@@ -1230,7 +1245,7 @@
                                (let [stored (id->kept (:id dashcard))]
                                  (cond
                                    (nil? stored)                    dashcard
-                                   (touches-chart? stored dashcard) (merge stored dashcard)))))
+                                   (touches-chart? stored dashcard) (merge (dissoc stored :series) dashcard)))))
                        new-dashcards)
         held     (merge (hydrated-cards-by-id existing-dashcards) placed-cards-by-id)
         unread   (into #{} (comp (mapcat dashcard-card-ids) (filter pos-int?) (remove held)) touched)
@@ -1243,9 +1258,12 @@
           touched)))
 
 (defn check-newly-exposed-dashcards-goal-permissions!
-  "[[check-new-goal-references]] for every goal of each dashcard that `new-dashcards` touch on `dashboard`, and, when
-  it is publicly shared or embedded, for every goal reference of the cards they newly place on it, as a card or a
-  series. `deleted-tab-ids` are the tabs the save deletes."
+  "[[check-new-goal-references]] for the goals that `new-dashcards` put on `dashboard`, which shows them to anyone once
+  it is public or embedded:
+  - the access rules, for every goal of each dashcard they touch;
+  - every rule, for every goal reference of a card they newly place, as a card or a series, when `dashboard` already
+    is public or embedded.
+  `deleted-tab-ids` are the tabs the save deletes."
   ([dashboard existing-dashcards new-dashcards]
    (check-newly-exposed-dashcards-goal-permissions! dashboard existing-dashcards new-dashcards nil))
   ([dashboard existing-dashcards new-dashcards deleted-tab-ids]
@@ -1299,7 +1317,7 @@
   "[[check-new-goal-references]] for the Cards about to be created in `pairs`, `[card copy-source]` pairs as
   [[can-create-all?]] takes them."
   [pairs]
-  (check-new-goal-references (copied-goal-entries pairs)))
+  (check-new-goal-references (copied-goal-entries pairs) (copied-touched-references pairs)))
 
 (defn check-new-card-goal-references
   "[[check-new-cards-goal-references]] for `card`, a Card about to be created, which copies the Card bound to
@@ -1310,23 +1328,21 @@
 (declare card-changes)
 
 (defn- updated-card
-  "`card` as an update with the request `changes` writes it, which ignores a nil `:display` or
-  `:visualization_settings`."
+  "`card` as an update with the request `changes` writes it, through [[card-changes]]."
   [card changes]
   (merge card (card-changes changes)))
 
 (defn- updated-touched-references
   "The `[type id column]` of every goal, hidden ones included, of each Card of `card-changes`, `[card changes]` pairs,
-  whose display or [[dynamic-goals/goal-view]] changes, and of each dashcard that has such a Card as its card or as a
-  series. Nil when no user is bound."
+  whose [[dynamic-goals/card-goal-view]] changes, and of each dashcard that has such a Card as its card or as a series.
+  Nil when no user is bound."
   [card-changes]
   (when api/*current-user-id*
     (let [touched   (into []
                           (keep (fn [[card changes]]
-                                  (let [after (updated-card card changes)
-                                        view  (juxt (comp keyword :display)
-                                                    (comp dynamic-goals/goal-view :visualization_settings))]
-                                    (when (not= (view card) (view after))
+                                  (let [after (updated-card card changes)]
+                                    (when (not= (dynamic-goals/card-goal-view card)
+                                                (dynamic-goals/card-goal-view after))
                                       after))))
                           card-changes)
           ids       (into [] (comp (map :id) (distinct)) touched)
@@ -1454,7 +1470,8 @@
   [_model {collection-id :collection_id :as card}]
   (and (collection/can-write-collection-or-root? collection-id {:root-namespace nil})
        (timeline-selection-readable? card *copy-source-card*)
-       (goal-references-readable? (copied-goal-entries [[card *copy-source-card*]]))))
+       (let [pairs [[card *copy-source-card*]]]
+         (goal-references-readable? (copied-goal-entries pairs) (copied-touched-references pairs)))))
 
 (defn- dashboards-move-permitted?
   "Whether the current user may do what the changes of each of `card-changes`, `[card changes]` pairs, do to the
@@ -1504,7 +1521,7 @@
   "Whether the current user may apply `changes` to `card` as far as every rule but where its Collection changes and
   sandboxing go, where `owner-writable-fn` answers an archive or restore of a Summary Card, which no user writes,
   at its Exploration, `dashboard-move-permitted` is whether they may do what `changes` do to its Dashboard, and
-  `goals-readable` is whether they read what the goals `changes` add reference."
+  `goals-readable` is whether they read what the goals that `changes` add or touch reference."
   [card changes owner-writable-fn dashboard-move-permitted goals-readable]
   (and (let [owner-writable (when (mi/changes-only-archived? card changes) (owner-writable-fn card))]
          (if (some? owner-writable)

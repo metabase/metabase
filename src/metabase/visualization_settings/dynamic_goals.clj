@@ -130,15 +130,23 @@
   [viz-settings]
   (into #{} (comp (keep goal-source) (map (juxt :type :id :column))) (dashcard-goal-values viz-settings)))
 
+(def ^:private goal-view-keys
+  "The settings that decide which goals a chart draws."
+  (into (vec (keys goal-settings)) (vals goal-toggles)))
+
 (defn goal-view
   "The part of `viz-settings` that decides which goals a chart draws: its goal settings and their toggles, and those of
   the chart that a visualizer dashcard nests, with its display."
   [viz-settings]
-  (let [view-keys (into (vec (keys goal-settings)) (vals goal-toggles))
-        chart     (get-in viz-settings (pop visualizer-settings-path))]
-    (cond-> (select-keys viz-settings view-keys)
+  (let [chart (get-in viz-settings (pop visualizer-settings-path))]
+    (cond-> (select-keys viz-settings goal-view-keys)
       (map? chart) (assoc :visualization {:display  (:display chart)
-                                          :settings (select-keys (:settings chart) view-keys)}))))
+                                          :settings (select-keys (:settings chart) goal-view-keys)}))))
+
+(defn card-goal-view
+  "What decides which goals `card` draws: its display and the [[goal-view]] of its settings."
+  [{:keys [display visualization_settings]}]
+  [(some-> display keyword) (goal-view visualization_settings)])
 
 (defn goal-dependencies
   "The entities the dynamic goals in `viz-settings` read, visualizer goals included, as `{entity-type #{entity-id}}`."

@@ -3436,8 +3436,8 @@
   [["public"   {:public_uuid (str (random-uuid))}]
    ["embedded" {:enable_embedding true}]])
 
-(deftest card-with-restricted-goal-on-shared-dashboard-test
-  (testing "PUT /api/card/:id cannot move a card onto a shared dashboard when its goal reads a card the user can't read"
+(deftest card-with-restricted-goal-onto-dashboard-test
+  (testing "PUT /api/card/:id cannot move a card onto a dashboard when its goal reads a card the user can't read"
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (do-with-restricted-goal-viz-settings!
        (fn [viz-settings]
@@ -3462,8 +3462,8 @@
              (mt/user-http-request :rasta :put 403 (str "card/" card-id) {:dashboard_id dash-id})
              (is (nil? (t2/select-one-fn :dashboard_id :model/Card :id card-id))))))))))
 
-(deftest archived-card-with-restricted-goal-on-shared-dashboard-test
-  (testing "PUT /api/card/:id moving an archived card onto a shared dashboard unarchives and autoplaces it, so it still needs goal read access"
+(deftest archived-card-with-restricted-goal-onto-dashboard-test
+  (testing "PUT /api/card/:id moving an archived card onto a dashboard unarchives and autoplaces it, so it still needs goal read access"
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (do-with-restricted-goal-viz-settings!
        (fn [viz-settings]

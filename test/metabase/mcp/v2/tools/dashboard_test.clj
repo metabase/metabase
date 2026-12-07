@@ -139,7 +139,7 @@
                                                     :ops [{:op "add_card" :id -1 :card_id (:id card)}]})))))
         (is (empty? (t2/select :model/DashboardCard :dashboard_id (:id dashboard))))))))
 
-(deftest add-card-with-restricted-goal-to-shared-dashboard-test
+(deftest add-card-with-restricted-goal-to-dashboard-test
   (testing "adding a card to a dashboard needs read access to the sources of its goals, as in the REST writer"
     (mt/with-temporary-setting-values [enable-public-sharing true]
       (mt/with-temp [:model/Collection restricted {}
