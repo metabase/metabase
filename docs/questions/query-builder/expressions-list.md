@@ -738,6 +738,8 @@ Syntax: `substring(text, position, length)`
 
 Example: `substring([Title], 1, 10)` returns the first 10 letters of a string (the string index starts at position 1).
 
+`length` is optional. If you leave it out, `substring` returns the rest of the text, starting at `position`. For example, `substring([Title], 3)` returns everything from the third letter on.
+
 Related: [regexExtract](#regexextract), [replace](#replace).
 
 ### text
