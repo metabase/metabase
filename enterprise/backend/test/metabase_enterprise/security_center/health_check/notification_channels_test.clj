@@ -1,9 +1,9 @@
-(ns metabase-enterprise.security-center.notification-channels-test
+(ns metabase-enterprise.security-center.health-check.notification-channels-test
   (:require
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase-enterprise.security-center.health-check.notification-channels :as notification-channels]
    [metabase-enterprise.security-center.notification :as notification]
-   [metabase-enterprise.security-center.notification-channels :as notification-channels]
    [metabase-enterprise.security-center.settings :as settings]
    [metabase.channel.email :as email]
    [metabase.channel.settings :as channel.settings]
