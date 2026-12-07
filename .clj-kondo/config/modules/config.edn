@@ -1828,6 +1828,7 @@
            settings
            startup
            task
+           task.secure-delegate
            util
            util.classloader}}
 
@@ -2892,6 +2893,7 @@
    :module-exports #{task.history task.secure-delegate}
    :api  #{metabase.task.core}
    :uses #{app-db
+           task.secure-delegate
            tracing
            util
            util.classloader}}
