@@ -165,7 +165,7 @@ export type Notification = NotificationData & {
   created_at?: string;
 };
 
-export type NotificationRunStatus = "failing" | "successful";
+export type NotificationRunStatus = "failing" | "successful" | "skipped";
 
 export type NotificationRunSummary = {
   at: string;

@@ -2,7 +2,11 @@
   "Admin endpoints for notifications (card-type alerts). Gated behind `check-superuser`. Each row
   carries `:last_check` (latest scheduler tick — any terminal
   outcome) and `:last_send` (latest channel-send delivery attempt — any outcome, including
-  failures) computed from windowed subqueries; both expose `{at, error, status}`. The API surface
+  failures) computed from windowed subqueries; both expose `{at, error, status}`. The detail
+  endpoint's `:check_history` / `:send_history` additionally surface ticks whose send was skipped
+  (empty results, archived card, goal not met) as `:status :skipped` with the skip reason — those
+  ticks have no channel-send rows, so the list rollups above still report them as a successful
+  check. The API surface
   uses `creator_*` throughout — matching `notification.creator_id` and the hydrated `:creator` map,
   and consistent with the public `metabase.notification.api` endpoints. (The admin UI labels these
   as \"owner\", but that's a frontend-only term and never appears on the wire.)
@@ -51,6 +55,15 @@
 ;; ---------------------------------------------------------------------------
 
 (mr/def ::run-status
+  "The outcome of one check or send tick as the admin histories report it. `:skipped` is a tick
+  whose send was intentionally not attempted — empty results, an archived card, or a goal not met —
+  recorded in the notification-send TaskHistory row; the underlying task_run still succeeds."
+  [:enum :failing :successful :skipped])
+
+(mr/def ::run-status-filter
+  "The `::run-status` values the list filters accept. `:skipped` is a history-entry status only and
+  is not a filter value: the list rollups still report a skipped run as a successful check, and the
+  filters keep matching on the underlying task_run status."
   [:enum :failing :successful])
 
 (mr/def ::run-summary
@@ -67,7 +80,8 @@
    [:error        [:maybe :string]]])
 
 (mr/def ::tick-send-entry
-  "One tick's worth of sends, rolled up across all channels that fired in that tick."
+  "One tick's worth of sends, rolled up across all channels that fired in that tick. A tick whose
+  send was skipped has no channels: `:status :skipped`, `:error` the skip reason, `:channels []`."
   [:map {:closed true}
    [:at       ms/TemporalInstant]
    [:status   ::run-status]
@@ -288,8 +302,8 @@
     [:card_id           {:optional true} ms/PositiveInt]
     [:recipient_email   {:optional true} ms/NonBlankString]
     [:channel           {:optional true} [:maybe [:or ms/NonBlankString [:sequential ms/NonBlankString]]]]
-    [:last_send_status  {:optional true} ::run-status]
-    [:last_check_status {:optional true} ::run-status]
+    [:last_send_status  {:optional true} ::run-status-filter]
+    [:last_check_status {:optional true} ::run-status-filter]
     [:query             {:optional true} ms/NonBlankString]
     [:sort_column       {:default :last_send} ::sort-column]
     [:sort_direction    {:default :desc}      ::sort-direction]]]
@@ -342,10 +356,26 @@
      :error        (when (= run-status :failing)
                      (:message task_details))}))
 
+(defn- skipped-sends-by-run-id
+  "Map of TaskRun id -> `{:at :skip_reason}` for the notification-send runs of `notification-id`
+  that were skipped (empty results, archived card, goal not met). The skip is recorded in the
+  notification-send TaskHistory row's `:task_details` by [[metabase.notification.send]], since the
+  task run itself still succeeds and its `:status` stays `:success`."
+  [notification-id]
+  (into {}
+        (comp (map t2.realize/realize)
+              (filter (comp :skipped :task_details))
+              (map (fn [{:keys [run_id run_started_at task_details]}]
+                     [run_id {:at          run_started_at
+                              :skip_reason (:skip_reason task_details)}])))
+        (notification.db/notification-send-history-reducible run-type-alert notification-id)))
+
 (defn- check-history-for-notification
   "Up to `:result-limit` most-recent terminal alert TaskRuns for `notification-id`, newest first, as
-  `::run-summary` maps. Attributed directly via `task_run.notification_id`."
-  [notification-id & {:keys [result-limit] :or {result-limit 10}}]
+  `::run-summary` maps. Attributed directly via `task_run.notification_id`. A run whose
+  notification-send task recorded `:skipped` reports `:status :skipped` with the skip reason as
+  `:error`, instead of the plain `:successful` its task_run status would give."
+  [notification-id skipped-by-run-id & {:keys [result-limit] :or {result-limit 10}}]
   (let [runs       (notification.db/terminal-alert-runs run-type-alert
                                                         notification-id
                                                         terminal-statuses
@@ -355,30 +385,40 @@
                                    runs))
         errors     (error-by-run-id nil failed-ids)]
     (mapv (fn [{:keys [id status started_at]}]
-            (run->summary {:status status :at started_at :error (get errors id)}))
+            (if-let [{:keys [skip_reason]} (get skipped-by-run-id id)]
+              {:at started_at :status :skipped :error skip_reason}
+              (run->summary {:status status :at started_at :error (get errors id)})))
           runs)))
 
 (defn- send-history-for-notification
   "Up to `:result-limit` most-recent send ticks for `notification-id`, newest first, each a
   `::tick-send-entry` rolling up all channels in that tick. Channel-send rows are attributed via
-  their run's `task_run.notification_id`."
-  [notification-id & {:keys [result-limit] :or {result-limit 10}}]
+  their run's `task_run.notification_id`. A tick whose send was skipped (empty results, archived
+  card, goal not met) has no channel-send rows, so it comes from the notification-send row instead:
+  `:status :skipped`, `:error` the skip reason, `:channels` empty."
+  [notification-id skipped-by-run-id & {:keys [result-limit] :or {result-limit 10}}]
   ;; channel-send rows of one tick share a run_id and are adjacent in started_at-desc order, so
   ;; partition-by run_id segments them into ticks; take `result-limit` ticks. `realize` each row
   ;; before partition-by holds it — reducible-select rows go invalid once `take` closes the cursor.
-  (into []
-        (comp (map t2.realize/realize)
-              (partition-by :run_id)
-              (take result-limit)
-              (map (fn [tick-rows]
-                     (let [channel-entries (mapv ->channel-entry tick-rows)]
-                       {:at       (:run_started_at (first tick-rows))
-                        :status   (if (some #(= :failing (:status %)) channel-entries) :failing :successful)
-                        :error    (some :error channel-entries)
-                        :channels channel-entries}))))
-        (notification.db/channel-send-history-reducible run-type-alert
-                                                        notification-id
-                                                        task-channel-send)))
+  ;; Skipped ticks are merged in afterwards and the combined ticks re-sorted, since a skipped tick
+  ;; has no channel-send rows to partition.
+  (let [channel-ticks (into []
+                            (comp (map t2.realize/realize)
+                                  (partition-by :run_id)
+                                  (take result-limit)
+                                  (map (fn [tick-rows]
+                                         (let [channel-entries (mapv ->channel-entry tick-rows)]
+                                           {:at       (:run_started_at (first tick-rows))
+                                            :status   (if (some #(= :failing (:status %)) channel-entries) :failing :successful)
+                                            :error    (some :error channel-entries)
+                                            :channels channel-entries}))))
+                            (notification.db/channel-send-history-reducible run-type-alert
+                                                                            notification-id
+                                                                            task-channel-send))
+        skipped-ticks (mapv (fn [[_ {:keys [at skip_reason]}]]
+                              {:at at :status :skipped :error skip_reason :channels []})
+                            skipped-by-run-id)]
+    (vec (take result-limit (sort-by :at (fn [a b] (compare b a)) (concat channel-ticks skipped-ticks))))))
 
 (defn- get-notification-detail
   "Fetch a single card-type notification with `:last_check`, `:last_send`, `:check_history`, and
@@ -390,8 +430,9 @@
                             first
                             (merge (select-keys row admin-list-keys))
                             splice-creator-active)
-          check-history (check-history-for-notification id)
-          send-history  (send-history-for-notification id)]
+          skipped       (skipped-sends-by-run-id id)
+          check-history (check-history-for-notification id skipped)
+          send-history  (send-history-for-notification id skipped)]
       (assoc decorated
              :last_check    (first check-history)
              :last_send     (some-> (first send-history) (select-keys [:at :status :error]))
@@ -400,8 +441,10 @@
 
 (api.macros/defendpoint :get "/:id" :- ::detail-response
   "Get a single card-type notification with last_check, last_send, check_history (up to 10
-  most-recent terminal alert-type TaskRuns) and send_history (up to 10 most-recent channel-send
-  delivery attempts). 404 if the notification doesn't exist or isn't a card-type notification."
+  most-recent terminal alert-type TaskRuns) and send_history (up to 10 most-recent send ticks: a
+  channel-send delivery attempt, or a tick skipped because there was nothing to send, with
+  `:status :skipped` and the skip reason as `:error`). 404 if the notification doesn't exist or
+  isn't a card-type notification."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (api/check-superuser)

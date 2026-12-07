@@ -42,7 +42,8 @@ export const NotificationRunSummaryLog = ({
     }
     return runs?.map((run, index) => {
       const isFailing = run.status === "failing";
-      const hasError = isFailing && !!run.error;
+      const isSkipped = run.status === "skipped";
+      const hasError = (isFailing || isSkipped) && !!run.error;
       return (
         <Flex
           key={index}
@@ -58,8 +59,11 @@ export const NotificationRunSummaryLog = ({
             </Text>
           </Tooltip>
           <Tooltip label={run.error} disabled={!hasError}>
-            <Badge color={isFailing ? "negative" : "positive"} variant="light">
-              {isFailing ? t`Failed` : t`Successful`}
+            <Badge
+              color={isFailing ? "negative" : isSkipped ? "neutral" : "positive"}
+              variant="light"
+            >
+              {isFailing ? t`Failed` : isSkipped ? t`Skipped` : t`Successful`}
             </Badge>
           </Tooltip>
         </Flex>

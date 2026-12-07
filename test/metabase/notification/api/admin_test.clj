@@ -1576,6 +1576,85 @@
       (let [resp (mt/user-http-request :crowberto :get 200 (str "notification/admin/" nid))]
         (is (<= (count (:check_history resp)) 10))))))
 
+(deftest detail-check-history-shows-skipped-test
+  (testing "GET /:id: a run skipped for empty results shows :status skipped with the skip reason in :check_history and :last_check"
+    (mt/with-temp [:model/Card             {card-id :id} {:archived false}
+                   :model/NotificationCard {nc :id}      {:card_id card-id}
+                   :model/Notification     {nid :id}     {:payload_type :notification/card
+                                                          :payload_id   nc
+                                                          :creator_id   (mt/user->id :crowberto)}
+                   :model/TaskRun          {run-id :id}  {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :success
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}
+                   :model/TaskHistory      _ns-th        {:task         "notification-send"
+                                                          :run_id       run-id
+                                                          :status       :success
+                                                          :started_at   (t/instant)
+                                                          :ended_at     (t/instant)
+                                                          :task_details {:notification_id nid
+                                                                         :skipped         true
+                                                                         :skip_reason     "No results"}}]
+      (let [resp (mt/user-http-request :crowberto :get 200 (str "notification/admin/" nid))]
+        (is (=? [{:status "skipped" :error "No results"}]
+                (:check_history resp)))
+        (is (=? {:status "skipped" :error "No results"}
+                (:last_check resp)))))))
+
+(deftest detail-send-history-shows-skipped-tick-test
+  (testing "GET /:id: a skipped tick appears in :send_history with empty :channels, newest first, ahead of an older delivered tick"
+    (mt/with-temp [:model/Card             {card-id :id} {:archived false}
+                   :model/NotificationCard {nc :id}      {:card_id card-id}
+                   :model/Notification     {nid :id}     {:payload_type :notification/card
+                                                          :payload_id   nc
+                                                          :creator_id   (mt/user->id :crowberto)}
+                   :model/TaskRun          {run-old :id} {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :success
+                                                          :started_at      (t/minus (t/instant) (t/hours 2))
+                                                          :ended_at        (t/minus (t/instant) (t/hours 2))}
+                   :model/TaskRun          {run-new :id} {:run_type        :alert
+                                                          :entity_type     :card
+                                                          :entity_id       card-id
+                                                          :notification_id nid
+                                                          :status          :success
+                                                          :started_at      (t/instant)
+                                                          :ended_at        (t/instant)}
+                   :model/TaskHistory      _old-th       {:task         "channel-send"
+                                                          :run_id       run-old
+                                                          :status       :success
+                                                          :started_at   (t/minus (t/instant) (t/hours 2))
+                                                          :ended_at     (t/minus (t/instant) (t/hours 2))
+                                                          :task_details {:channel_type    "channel/email"
+                                                                         :notification_id nid}}
+                   :model/TaskHistory      _new-th       {:task         "notification-send"
+                                                          :run_id       run-new
+                                                          :status       :success
+                                                          :started_at   (t/instant)
+                                                          :ended_at     (t/instant)
+                                                          :task_details {:notification_id nid
+                                                                         :skipped         true
+                                                                         :skip_reason     "No results"}}]
+      (let [resp         (mt/user-http-request :crowberto :get 200 (str "notification/admin/" nid))
+            send-history (:send_history resp)]
+        (is (= 2 (count send-history))
+            "the skipped tick and the older delivered tick both appear")
+        (is (=? {:status "skipped" :error "No results" :channels []}
+                (first send-history))
+            "most-recent tick is the skipped one, with no channels")
+        (is (=? {:status "successful"
+                 :channels [{:channel_type "channel/email" :status "successful"}]}
+                (second send-history))
+            "older delivered tick is second")
+        (is (=? {:status "skipped" :error "No results"}
+                (:last_send resp))
+            "last_send is the skipped tick")))))
+
 ;; ---------------------------------------------------------------------------------------------
 ;; F. creator_id (owner) cannot be reassigned via the public PUT endpoint — only via POST /bulk
 ;; ---------------------------------------------------------------------------------------------

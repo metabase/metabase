@@ -35,7 +35,11 @@
                                          [:id           {:optional true} [:maybe ms/PositiveInt]]
                                          [:channel_type {:optional true} [:maybe :keyword]]
                                          [:channel_id   {:optional true} [:maybe ms/PositiveInt]]
-                                         [:template_id  {:optional true} [:maybe ms/PositiveInt]]]]]])
+                                         [:template_id  {:optional true} [:maybe ms/PositiveInt]]]]]
+   ;; Present only when the send was skipped, e.g. the alert had no results to send: the task run
+   ;; itself still succeeds, so without these the skip is invisible in the admin histories.
+   [:skipped               {:optional true} :boolean]
+   [:skip_reason           {:optional true} [:maybe :string]]])
 
 (mr/def ::task-details.notification-trigger
   [:map {:closed true}
