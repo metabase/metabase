@@ -4,7 +4,6 @@ import type {
   Card,
   CardId,
   CardQueryMetadata,
-  Collection,
   CollectionItem,
   DashboardId,
   Dataset,
@@ -199,22 +198,12 @@ export function setupCardsForTableEndpoint(
   });
 }
 
-type SetupCardCreateEndpointOpts = {
-  collections?: Collection[];
-};
-
-export function setupCardCreateEndpoint({
-  collections = [],
-}: SetupCardCreateEndpointOpts = {}) {
+export function setupCardCreateEndpoint() {
   fetchMock.post(
     "path:/api/card",
     async (call) => {
       const lastCall = fetchMock.callHistory.lastCall(call.url);
-      const card = createMockCard(await lastCall?.request?.json());
-      const collection = collections.find(
-        ({ id }) => id === card.collection_id,
-      );
-      return { ...card, collection: collection ?? card.collection };
+      return createMockCard(await lastCall?.request?.json());
     },
     { name: "card-create" },
   );
