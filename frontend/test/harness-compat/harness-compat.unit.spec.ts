@@ -43,9 +43,14 @@ const FIXTURES_THAT_CRASH_JEST = [
   "immediate-rejection.fixture.js",
 ];
 
-// The node:test runner skips the rest of this file on purpose. React stays
-// loaded in its worker, so the next tests could not render.
+// The node:test runner skips the remaining tests of these files on purpose.
+// React stays loaded in its worker, so the next tests could not render.
 const FIXTURE_THAT_LEAVES_REACT_STUCK = "react-stuck.fixture.js";
+const FIXTURES_THAT_LEAVE_REACT_STUCK = [
+  FIXTURE_THAT_LEAVES_REACT_STUCK,
+  "react-stuck-in-before-all.fixture.js",
+  "react-stuck-in-after-all.fixture.js",
+];
 
 describe("the node:test runner", () => {
   it(
@@ -56,7 +61,7 @@ describe("the node:test runner", () => {
 
       for (const file of [
         ...FIXTURES_THAT_CRASH_JEST,
-        FIXTURE_THAT_LEAVES_REACT_STUCK,
+        ...FIXTURES_THAT_LEAVE_REACT_STUCK,
       ]) {
         expect([jest[file].status, harness[file].status]).toEqual([
           "failed",
@@ -83,9 +88,17 @@ describe("the node:test runner", () => {
       },
     },
     {
+      fixture: "react-stuck-in-before-all.fixture.js",
+      tests: {
+        "a block fails with its beforeAll hook": "failed",
+        "a later block is skipped, because React cannot render": "pending",
+      },
+    },
+    {
       fixture: "react-stuck-in-after-all.fixture.js",
       tests: {
-        "passes before its afterAll hook leaves React stuck": "passed",
+        "a block passes before its afterAll hook leaves React stuck": "passed",
+        "a later block is skipped, because React cannot render": "pending",
       },
     },
   ])(
@@ -95,6 +108,21 @@ describe("the node:test runner", () => {
       const { results, runs } = runInGivenOrder(files);
 
       expect(results[fixture]).toEqual({ status: "failed", tests });
+      expect(results["after-react-stuck.fixture.js"].status).toBe("passed");
+      expect(runs.map(({ file }) => file)).toEqual(files);
+      expect(runs[1].pid).not.toBe(runs[0].pid);
+    },
+    RUN_TIMEOUT_MS,
+  );
+
+  it(
+    "runs the next file in a new worker after a passing test leaves React stuck",
+    () => {
+      const fixture = "react-stuck-in-passing-test.fixture.js";
+      const files = [fixture, "after-react-stuck.fixture.js"];
+      const { results, runs } = runInGivenOrder(files);
+
+      expect(results[fixture].status).toBe("passed");
       expect(results["after-react-stuck.fixture.js"].status).toBe("passed");
       expect(runs.map(({ file }) => file)).toEqual(files);
       expect(runs[1].pid).not.toBe(runs[0].pid);
