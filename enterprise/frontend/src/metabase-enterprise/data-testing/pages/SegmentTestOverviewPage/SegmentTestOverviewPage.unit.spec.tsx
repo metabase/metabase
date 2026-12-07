@@ -5,6 +5,7 @@ import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
   setupGetSegmentTestEndpoint,
+  setupGetSegmentTestEndpointError,
   setupRunSegmentTestEndpoint,
   setupSchemaEndpoints,
   setupSegmentStoreEndpoints,
@@ -48,11 +49,16 @@ const DATA_MODEL_PARAMS = {
   segmentId: SEGMENT_ID,
 };
 
+const MISSING_TEST_ID = 99;
+const SLOW_TEST_ID = 98;
+const SLOW_RESPONSE_DELAY = 500;
+
 type SetupOpts = {
   test?: SegmentTest;
   canRunNativeQueries?: boolean;
   location?: "published-table" | "data-model";
   urlTableId?: number;
+  initialRoute?: string;
   runError?: {
     status: number;
     body: { message: string; "error-code": string };
@@ -68,6 +74,7 @@ function setup({
   canRunNativeQueries = true,
   location = "published-table",
   urlTableId = TABLE_ID,
+  initialRoute,
   runError,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
@@ -107,6 +114,14 @@ function setup({
     }),
   ]);
   setupGetSegmentTestEndpoint(test);
+  setupGetSegmentTestEndpointError(MISSING_TEST_ID, {
+    status: 404,
+    message: "No such test",
+  });
+  setupGetSegmentTestEndpoint(
+    createMockSegmentTest({ id: SLOW_TEST_ID, segment_id: SEGMENT_ID }),
+    { delay: SLOW_RESPONSE_DELAY },
+  );
   if (runError != null) {
     fetchMock.post(`path:/api/ee/segment-test/${test.id}/run`, runError);
   } else {
@@ -131,13 +146,14 @@ function setup({
     {
       withRouter: true,
       initialRoute:
-        location === "data-model"
+        initialRoute ??
+        (location === "data-model"
           ? Urls.dataStudioDataModelSegmentTest(DATA_MODEL_PARAMS, test.id)
           : Urls.dataStudioPublishedTableSegmentTest(
               urlTableId,
               SEGMENT_ID,
               test.id,
-            ),
+            )),
     },
   );
 }
@@ -195,6 +211,41 @@ describe("SegmentTestOverviewPage", () => {
     expect(await screen.findByText("Not found.")).toBeInTheDocument();
     expect(
       screen.queryByRole("heading", { name: "Run this test" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says not found when the test id in the URL is not a number", async () => {
+    setup({
+      initialRoute: `${Urls.dataStudioPublishedTableSegmentTestList(TABLE_ID, SEGMENT_ID)}/nope`,
+    });
+
+    expect(await screen.findByText("Not found.")).toBeInTheDocument();
+  });
+
+  it("shows the error when the test can't be loaded", async () => {
+    setup({
+      initialRoute: Urls.dataStudioPublishedTableSegmentTest(
+        TABLE_ID,
+        SEGMENT_ID,
+        MISSING_TEST_ID,
+      ),
+    });
+
+    expect(await screen.findByText("No such test")).toBeInTheDocument();
+  });
+
+  it("shows a loading indicator while the test loads", async () => {
+    setup({
+      initialRoute: Urls.dataStudioPublishedTableSegmentTest(
+        TABLE_ID,
+        SEGMENT_ID,
+        SLOW_TEST_ID,
+      ),
+    });
+
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("segment-test-overview"),
     ).not.toBeInTheDocument();
   });
 

@@ -5,7 +5,9 @@ import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
   setupGetSegmentTestEndpoint,
+  setupGetSegmentTestEndpointError,
   setupListDataTestRunsEndpoint,
+  setupRunSegmentTestEndpoint,
   setupSchemaEndpoints,
   setupSegmentEndpoint,
   setupTableEndpoints,
@@ -14,6 +16,7 @@ import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  waitFor,
   within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
@@ -35,6 +38,9 @@ const DATABASE_ID = 1;
 const TABLE_ID = 42;
 const SEGMENT_ID = 7;
 const TEST_ID = 2;
+const MISSING_TEST_ID = 99;
+const SLOW_TEST_ID = 98;
+const SLOW_RESPONSE_DELAY = 500;
 const DATA_MODEL_PARAMS = {
   databaseId: DATABASE_ID,
   schemaName: "PUBLIC",
@@ -45,11 +51,13 @@ const DATA_MODEL_PARAMS = {
 type SetupOpts = {
   location?: "published-table" | "data-model";
   trailingSlash?: boolean;
+  testId?: number;
 };
 
 function setup({
   location = "published-table",
   trailingSlash = false,
+  testId = TEST_ID,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   const database = createMockDatabase({
@@ -84,6 +92,19 @@ function setup({
       name: "Refunds",
     }),
   );
+  setupGetSegmentTestEndpointError(MISSING_TEST_ID, {
+    status: 404,
+    message: "No such test",
+  });
+  setupGetSegmentTestEndpoint(
+    createMockSegmentTest({ id: SLOW_TEST_ID, segment_id: SEGMENT_ID }),
+    { delay: SLOW_RESPONSE_DELAY },
+  );
+  setupRunSegmentTestEndpoint(TEST_ID, {
+    status: "passed",
+    expectations: [],
+    tables: {},
+  });
   setupListDataTestRunsEndpoint(
     createMockListDataTestRunsResponse({
       data: [
@@ -103,11 +124,11 @@ function setup({
 
   const runsUrl =
     location === "data-model"
-      ? Urls.dataStudioDataModelSegmentTestRuns(DATA_MODEL_PARAMS, TEST_ID)
+      ? Urls.dataStudioDataModelSegmentTestRuns(DATA_MODEL_PARAMS, testId)
       : Urls.dataStudioPublishedTableSegmentTestRuns(
           TABLE_ID,
           SEGMENT_ID,
-          TEST_ID,
+          testId,
         );
 
   renderWithProviders(
@@ -135,12 +156,40 @@ describe("SegmentTestRunsPage", () => {
     const row = await screen.findByRole("row", { name: /Ada Admin/ });
     expect(within(row).getByText("Failed")).toBeInTheDocument();
 
-    const call = fetchMock.callHistory.lastCall("path:/api/ee/data-test-run", {
-      method: "GET",
+    expect(
+      fetchMock.callHistory.called("path:/api/ee/data-test-run", {
+        method: "GET",
+        query: { "test-type": "segment", "test-id": String(TEST_ID) },
+      }),
+    ).toBe(true);
+  });
+
+  it("shows a loading indicator while the test loads", async () => {
+    setup({ testId: SLOW_TEST_ID });
+
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(screen.queryByTestId("segment-test-runs")).not.toBeInTheDocument();
+  });
+
+  it("shows the error when the test can't be loaded", async () => {
+    setup({ testId: MISSING_TEST_ID });
+
+    expect(await screen.findByText("No such test")).toBeInTheDocument();
+  });
+
+  it("loads the runs again after a run", async () => {
+    setup();
+    await screen.findByRole("row", { name: /Ada Admin/ });
+
+    await userEvent.click(screen.getByRole("button", { name: /Run now/ }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls("path:/api/ee/data-test-run", {
+          method: "GET",
+        }),
+      ).toHaveLength(2);
     });
-    const { searchParams } = new URL(call?.url ?? "", "http://localhost");
-    expect(searchParams.get("test-type")).toBe("segment");
-    expect(searchParams.get("test-id")).toBe(String(TEST_ID));
   });
 
   it("links the selected run back to the published table segment", async () => {

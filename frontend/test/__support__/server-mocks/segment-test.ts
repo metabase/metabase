@@ -6,12 +6,36 @@ import type {
   SegmentTestId,
 } from "metabase-types/api";
 
-export function setupListSegmentTestsEndpoint(tests: SegmentTest[]) {
-  fetchMock.get("path:/api/ee/segment-test", tests);
+type ResponseOpts = {
+  delay?: number;
+};
+
+export function setupListSegmentTestsEndpoint(
+  tests: SegmentTest[],
+  { delay }: ResponseOpts = {},
+) {
+  fetchMock.get("path:/api/ee/segment-test", tests, { delay });
 }
 
-export function setupGetSegmentTestEndpoint(test: SegmentTest) {
-  fetchMock.get(`path:/api/ee/segment-test/${test.id}`, test);
+export function setupListSegmentTestsEndpointError(message: string) {
+  fetchMock.get("path:/api/ee/segment-test", { status: 500, body: message });
+}
+
+export function setupGetSegmentTestEndpoint(
+  test: SegmentTest,
+  { delay }: ResponseOpts = {},
+) {
+  fetchMock.get(`path:/api/ee/segment-test/${test.id}`, test, { delay });
+}
+
+export function setupGetSegmentTestEndpointError(
+  testId: SegmentTestId,
+  { status, message }: { status: number; message: string },
+) {
+  fetchMock.get(`path:/api/ee/segment-test/${testId}`, {
+    status,
+    body: message,
+  });
 }
 
 export function setupRunSegmentTestEndpoint(

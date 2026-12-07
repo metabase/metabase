@@ -6,6 +6,7 @@ import {
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
   setupListSegmentTestsEndpoint,
+  setupListSegmentTestsEndpointError,
   setupRunSegmentTestEndpoint,
   setupSchemaEndpoints,
   setupSegmentEndpoint,
@@ -50,16 +51,20 @@ const DATA_MODEL_PARAMS = {
   segmentId: SEGMENT_ID,
 };
 
+const SLOW_RESPONSE_DELAY = 500;
+
 type SetupOpts = {
   tests?: SegmentTest[];
   canRunNativeQueries?: boolean;
   location?: "published-table" | "data-model";
+  listRequest?: "succeeds" | "fails" | "slow";
 };
 
 function setup({
   tests = [],
   canRunNativeQueries = true,
   location = "published-table",
+  listRequest = "succeeds",
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   const database = createMockDatabase({
@@ -86,7 +91,13 @@ function setup({
       table_id: TABLE_ID,
     }),
   );
-  setupListSegmentTestsEndpoint(tests);
+  if (listRequest === "fails") {
+    setupListSegmentTestsEndpointError("The tests could not be loaded");
+  } else if (listRequest === "slow") {
+    setupListSegmentTestsEndpoint(tests, { delay: SLOW_RESPONSE_DELAY });
+  } else {
+    setupListSegmentTestsEndpoint(tests);
+  }
 
   const storeInitialState = createMockState({
     settings: mockSettings({
@@ -172,14 +183,28 @@ describe("SegmentTestListPage", () => {
     setup();
 
     expect(await screen.findByText("No tests yet")).toBeInTheDocument();
-    const call = fetchMock.callHistory.lastCall("path:/api/ee/segment-test", {
-      method: "GET",
-    });
     expect(
-      new URL(call?.url ?? "", "http://localhost").searchParams.get(
-        "segment-id",
-      ),
-    ).toBe(String(SEGMENT_ID));
+      fetchMock.callHistory.called("path:/api/ee/segment-test", {
+        method: "GET",
+        query: { "segment-id": String(SEGMENT_ID) },
+      }),
+    ).toBe(true);
+  });
+
+  it("shows a loading indicator while the tests load", async () => {
+    setup({ listRequest: "slow" });
+
+    expect(await screen.findByTestId("segment-test-list")).toBeInTheDocument();
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(screen.queryByText("No tests yet")).not.toBeInTheDocument();
+  });
+
+  it("shows the error when the tests can't be loaded", async () => {
+    setup({ listRequest: "fails" });
+
+    expect(
+      await screen.findByText("The tests could not be loaded"),
+    ).toBeInTheDocument();
   });
 
   it("shows the Tests tab of the segment as selected", async () => {
