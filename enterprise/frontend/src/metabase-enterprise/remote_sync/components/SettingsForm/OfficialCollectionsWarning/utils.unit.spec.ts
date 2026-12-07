@@ -1,6 +1,6 @@
 import { createMockCollection } from "metabase-types/api/mocks";
 
-import { getRows } from "./utils";
+import { getUnsyncedRows } from "./utils";
 
 const ROOT_COLLECTION = createMockCollection({
   id: "root",
@@ -12,7 +12,7 @@ const MARKETING_COLLECTION = createMockCollection({
   authority_level: null,
 });
 
-describe("getRows", () => {
+describe("getUnsyncedRows", () => {
   it("should nest official collections under their ancestors without root collection", () => {
     const sales = createMockCollection({
       id: 2,
@@ -21,7 +21,7 @@ describe("getRows", () => {
       effective_ancestors: [ROOT_COLLECTION, MARKETING_COLLECTION],
     });
 
-    expect(getRows([sales])).toEqual([
+    expect(getUnsyncedRows([sales], {})).toEqual([
       {
         id: 1,
         name: "Marketing",
@@ -45,7 +45,7 @@ describe("getRows", () => {
       effective_ancestors: [ROOT_COLLECTION, MARKETING_COLLECTION],
     });
 
-    expect(getRows([sales, campaigns])).toEqual([
+    expect(getUnsyncedRows([sales, campaigns], {})).toEqual([
       {
         id: 1,
         name: "Marketing",
@@ -75,7 +75,7 @@ describe("getRows", () => {
       ],
     });
 
-    expect(getRows([quarterly, reports])).toEqual([
+    expect(getUnsyncedRows([quarterly, reports], {})).toEqual([
       {
         id: 4,
         name: "Reports",
@@ -85,5 +85,27 @@ describe("getRows", () => {
         ],
       },
     ]);
+  });
+
+  it("should leave out top-level collections turned on in form", () => {
+    const sales = createMockCollection({
+      id: 2,
+      name: "Sales",
+      authority_level: "official",
+      effective_ancestors: [ROOT_COLLECTION, MARKETING_COLLECTION],
+    });
+    const reports = createMockCollection({
+      id: 4,
+      name: "Reports",
+      authority_level: "official",
+      effective_ancestors: [ROOT_COLLECTION],
+    });
+
+    expect(
+      getUnsyncedRows([sales, reports], {
+        [MARKETING_COLLECTION.id]: true,
+        [reports.id]: false,
+      }),
+    ).toEqual([{ id: 4, name: "Reports", isOfficial: true, children: [] }]);
   });
 });

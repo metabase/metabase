@@ -1,14 +1,58 @@
 import { match } from "ts-pattern";
 import { msgid, ngettext, t } from "ttag";
 
-import type { Collection, RegularCollectionId } from "metabase-types/api";
+import { isRootCollection } from "metabase/common/collections/utils";
+import type {
+  Collection,
+  CollectionEssentials,
+  CollectionId,
+  RegularCollectionId,
+} from "metabase-types/api";
 
 import type { SettingsFormValues } from "../../../types";
 
-import {
-  type OfficialCollectionsTableRow,
-  getRows,
-} from "./OfficialCollectionsTable";
+import type { OfficialCollectionsTableRow } from "./types";
+
+function getCollectionPath(collection: Collection): CollectionEssentials[] {
+  const ancestors = collection.effective_ancestors ?? [];
+  return [
+    ...ancestors.filter((ancestor) => !isRootCollection(ancestor)),
+    collection,
+  ];
+}
+
+function createRow(
+  collection: CollectionEssentials,
+  officialIds: Set<CollectionId>,
+): OfficialCollectionsTableRow {
+  return {
+    id: collection.id,
+    name: collection.name,
+    isOfficial: officialIds.has(collection.id),
+    children: [],
+  };
+}
+
+function getRows(collections: Collection[]): OfficialCollectionsTableRow[] {
+  const officialIds = new Set(collections.map((collection) => collection.id));
+  const rowsById = new Map<CollectionId, OfficialCollectionsTableRow>();
+  const rows: OfficialCollectionsTableRow[] = [];
+
+  collections.forEach((collection) => {
+    getCollectionPath(collection).reduce((siblings, pathCollection) => {
+      const existingRow = rowsById.get(pathCollection.id);
+      if (existingRow != null) {
+        return existingRow.children;
+      }
+      const row = createRow(pathCollection, officialIds);
+      rowsById.set(row.id, row);
+      siblings.push(row);
+      return row.children;
+    }, rows);
+  });
+
+  return rows;
+}
 
 function getSyncSwitchValue(
   row: OfficialCollectionsTableRow,

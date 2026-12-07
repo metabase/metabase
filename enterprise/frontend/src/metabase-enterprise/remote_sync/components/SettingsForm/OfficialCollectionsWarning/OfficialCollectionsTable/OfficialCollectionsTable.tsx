@@ -10,7 +10,8 @@ import {
 } from "metabase/ui";
 import { openInBlankWindow } from "metabase/utils/dom";
 
-import type { OfficialCollectionsTableRow } from "./types";
+import type { OfficialCollectionsTableRow } from "../types";
+
 import { getColumns, getRowId, getRowUrl, getSubRows } from "./utils";
 
 const DEFAULT_SORTING: SortingState = [{ id: "name", desc: false }];
