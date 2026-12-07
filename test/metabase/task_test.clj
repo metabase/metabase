@@ -1120,8 +1120,8 @@
       (global-system.tu/with-root (task.impl/scheduler-handle) nil
         (mt/with-dynamic-fn-redefs [qs/initialize                          (constantly quartz)
                                     task.impl/set-jdbc-backend-properties! (constantly nil)
-                                    task.impl/delete-jobs-with-no-class!   (constantly nil)
-                                    task.impl/reset-errored-triggers!      (constantly nil)
+                                    task.impl/delete-unreadable-jobs!      (constantly nil)
+                                    task.impl/check-triggers-at-startup!   (constantly nil)
                                     task.impl/init-tasks!                  (fn []
                                                                              (deliver defining true)
                                                                              @finish
