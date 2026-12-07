@@ -26,7 +26,7 @@ import { ActionIcon, Icon, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 import type { Collection } from "metabase-types/api";
 
-import { CollectionTree } from "../CollectionTree";
+import { CollectionTree, CollectionTreeError } from "../CollectionTree";
 import { trackNewCollectionFromNavInitiated } from "../analytics";
 import { ROOT_COLLECTIONS_REQUEST } from "../constants";
 import {
@@ -49,9 +49,8 @@ export function CollectionsSection() {
   const sharedTenantCollections = useSharedTenantCollections();
   const showOtherUsersCollections = useShowOtherUsersCollections();
   const { data: rootCollection } = useGetCollectionQuery({ id: "root" });
-  const { data: rootCollections } = useListCollectionItemsQuery(
-    ROOT_COLLECTIONS_REQUEST,
-  );
+  const { data: rootCollections, error: rootCollectionsError } =
+    useListCollectionItemsQuery(ROOT_COLLECTIONS_REQUEST);
   const [isExpanded = true, setIsExpanded] = useUserSetting(
     "expand-collections-in-nav",
   );
@@ -123,6 +122,9 @@ export function CollectionsSection() {
             collections={collections}
             aria-label="collection-tree"
           />
+          {rootCollectionsError != null && (
+            <CollectionTreeError depth={0} error={rootCollectionsError} />
+          )}
           {showOtherUsersCollections && (
             <SidebarLink
               icon="group"
