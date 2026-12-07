@@ -1,5 +1,4 @@
 import { useMemo } from "react";
-import { t } from "ttag";
 
 import { useMetadataToasts } from "metabase/common/hooks";
 import { RunButton } from "metabase/transforms/components/RunButton";
@@ -11,7 +10,11 @@ import {
 } from "../../analytics";
 import { getDataTestTypeDefinition } from "../../test-types";
 import type { DataTest } from "../../types";
-import { getRunDataTestCacheKey, getRunStatusInfo } from "../../utils";
+import {
+  getRunDataTestCacheKey,
+  getRunErrorMessage,
+  getRunStatusInfo,
+} from "../../utils";
 
 type DataTestRunButtonProps = {
   testType: DataTestType;
@@ -41,7 +44,7 @@ export function DataTestRunButton({
     });
     const { error } = await runTest(test.id);
     if (error) {
-      sendErrorToast(t`Failed to run the test`);
+      sendErrorToast(getRunErrorMessage(error));
     }
   };
 
@@ -51,6 +54,7 @@ export function DataTestRunButton({
       run={run}
       isLoading={isLoading}
       isDisabled={readOnly}
+      isMetered={testType === "transform"}
       onRun={handleRun}
     />
   );

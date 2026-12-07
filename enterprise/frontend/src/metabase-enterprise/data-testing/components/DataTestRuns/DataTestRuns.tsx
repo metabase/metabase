@@ -18,6 +18,7 @@ import type {
 } from "metabase-types/api";
 
 import { PAGE_SIZE } from "../../constants";
+import { useDataTestWithPolling } from "../../hooks/use-data-test-with-polling";
 import { getDataTestTypeDefinition } from "../../test-types";
 import { getRunDataTestCacheKey } from "../../utils";
 import { DataTestRunButton } from "../DataTestRunButton";
@@ -48,7 +49,7 @@ export function DataTestRuns<K extends DataTestType>({
     data: test,
     isLoading: isLoadingTest,
     error: testError,
-  } = definition.useGetTestQuery(testId);
+  } = useDataTestWithPolling(definition, testId);
   const {
     readOnly,
     isLoading: isLoadingReadOnly,

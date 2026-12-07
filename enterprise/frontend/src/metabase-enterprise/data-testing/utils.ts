@@ -1,5 +1,6 @@
 import { t } from "ttag";
 
+import { getErrorMessage } from "metabase/api/utils/errors";
 import type {
   DataTestId,
   DataTestRun,
@@ -9,6 +10,7 @@ import type {
   TransformRun,
   TransformRunStatus,
 } from "metabase-types/api";
+import { isObject } from "metabase-types/guards";
 
 const TRANSFORM_RUN_STATUSES: Record<DataTestRunStatus, TransformRunStatus> = {
   started: "started",
@@ -58,6 +60,14 @@ export function formatDataTestRunStatus(status: DataTestRunStatus) {
 
 export function isFailedDataTestRunStatus(status: DataTestRunStatus) {
   return status === "failed" || status === "error" || status === "timeout";
+}
+
+export function getRunErrorMessage(error: unknown) {
+  const fallback = t`Failed to run the test`;
+  // only a refusal has a code; other errors can hold a raw exception or an HTML page
+  const isRefusal =
+    isObject(error) && isObject(error.data) && "error-code" in error.data;
+  return isRefusal ? getErrorMessage(error, fallback) : fallback;
 }
 
 export function getRunDataTestCacheKey(

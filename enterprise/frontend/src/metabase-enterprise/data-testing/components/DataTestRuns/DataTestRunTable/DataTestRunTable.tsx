@@ -43,6 +43,7 @@ export function DataTestRunTable({
     data: runs,
     columns: getColumns(systemTimezone),
     getNodeId: (run) => String(run.id),
+    onRowActivate: (row) => onSelect(row.original.id),
   });
 
   return (

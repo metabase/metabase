@@ -31,7 +31,7 @@ import type {
   DataTestSubjectId,
   DataTestTypeDefinition,
 } from "../../types";
-import { isFailedDataTestRunStatus } from "../../utils";
+import { getRunErrorMessage, isFailedDataTestRunStatus } from "../../utils";
 
 type DataTestListProps<K extends DataTestType> = {
   testType: K;
@@ -212,7 +212,7 @@ function DataTestMenu<T extends DataTest>({
     });
     const { data, error } = await runTest(test.id);
     if (error || data == null) {
-      sendErrorToast(t`Failed to run the test`);
+      sendErrorToast(getRunErrorMessage(error));
     } else if (data.status === "passed") {
       sendSuccessToast(t`Test passed`);
     } else {

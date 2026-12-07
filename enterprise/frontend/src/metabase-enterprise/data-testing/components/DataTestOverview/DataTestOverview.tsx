@@ -2,6 +2,7 @@ import { skipToken } from "metabase/api";
 import { LoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper";
 import type { DataTestId, DataTestType } from "metabase-types/api";
 
+import { useDataTestWithPolling } from "../../hooks/use-data-test-with-polling";
 import { getDataTestTypeDefinition } from "../../test-types";
 import { DataTestRunButton } from "../DataTestRunButton";
 
@@ -22,7 +23,7 @@ export function DataTestOverview<K extends DataTestType>({
     data: test,
     isLoading: isLoadingTest,
     error: testError,
-  } = definition.useGetTestQuery(testId);
+  } = useDataTestWithPolling(definition, testId);
   const {
     readOnly,
     isLoading: isLoadingReadOnly,

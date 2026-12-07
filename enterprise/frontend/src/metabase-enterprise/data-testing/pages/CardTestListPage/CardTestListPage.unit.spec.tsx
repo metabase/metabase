@@ -118,6 +118,7 @@ function setup({ tests = [], canRunNativeQueries = true }: SetupOpts = {}) {
     </>,
     {
       withRouter: true,
+      withUndos: true,
       initialRoute: Urls.dataStudioMetricTestList(CARD_ID),
       storeInitialState,
     },
@@ -224,6 +225,29 @@ describe("CardTestListPage", () => {
         }),
       ).toHaveLength(2);
     });
+  });
+
+  it("shows the reason why a run from the row menu was refused", async () => {
+    setup({
+      tests: [createMockCardTest({ id: 1, card_id: CARD_ID, name: "Refunds" })],
+    });
+    fetchMock.post("path:/api/ee/card-test/1/run", {
+      status: 400,
+      body: {
+        message: "Add an input for public.customers.",
+        "error-code": "card-test.missing-inputs",
+      },
+    });
+
+    const row = await findRow("Refunds");
+    await userEvent.click(within(row).getByLabelText("Test options"));
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: /Run test/ }),
+    );
+
+    expect(await screen.findByTestId("toast-undo")).toHaveTextContent(
+      "Add an input for public.customers.",
+    );
   });
 
   it("opens a test when its row is clicked", async () => {

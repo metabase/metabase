@@ -5,9 +5,10 @@ import {
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
-  setupGetCardTestEndpoint,
   setupRunCardTestEndpoint,
 } from "__support__/server-mocks";
+import { mockSettings } from "__support__/settings";
+import { createMockState } from "__support__/state";
 import {
   act,
   mockGetBoundingClientRect,
@@ -18,6 +19,7 @@ import {
 } from "__support__/ui";
 import { cardApi } from "metabase/api";
 import { Route } from "metabase/router";
+import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import * as Urls from "metabase/urls";
 import type { CardTest } from "metabase-types/api";
 import {
@@ -37,6 +39,11 @@ type SetupOpts = {
   test?: CardTest;
   canRunNativeQueries?: boolean;
   initialRoute?: string;
+  runError?: {
+    status: number;
+    body: { message: string; "error-code": string };
+  };
+  isTransformsMeterLocked?: boolean;
 };
 
 function setup({
@@ -47,7 +54,10 @@ function setup({
   }),
   canRunNativeQueries = true,
   initialRoute = Urls.dataStudioMetricTest(1, test.id),
+  runError,
+  isTransformsMeterLocked = false,
 }: SetupOpts = {}) {
+  let currentTest = test;
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupDatabasesEndpoints([
     createMockDatabase({
@@ -61,27 +71,44 @@ function setup({
   setupCardEndpoints(
     createMockCard({ id: 1, type: "metric", name: "Revenue", database_id: 1 }),
   );
-  setupGetCardTestEndpoint(test);
+  fetchMock.get(`path:/api/ee/card-test/${test.id}`, () => currentTest);
   fetchMock.get("path:/api/ee/card-test/99", {
     status: 404,
     body: "No such test",
   });
-  setupRunCardTestEndpoint(test.id, {
-    status: "passed",
-    expectations: [],
-    tables: {},
-  });
+  if (runError != null) {
+    fetchMock.post(`path:/api/ee/card-test/${test.id}/run`, runError);
+  } else {
+    setupRunCardTestEndpoint(test.id, {
+      status: "passed",
+      expectations: [],
+      tables: {},
+    });
+  }
 
-  return renderWithProviders(
+  const view = renderWithProviders(
     <Route
       path="/data-studio/library/metrics/:cardId/tests/:testId"
       element={<CardTestOverviewPage />}
     />,
     {
       withRouter: true,
+      withUndos: true,
       initialRoute,
+      storeInitialState: createMockState({
+        settings: mockSettings({
+          "transforms-meter-locked": isTransformsMeterLocked,
+        }),
+      }),
     },
   );
+
+  return {
+    ...view,
+    setTest: (test: CardTest) => {
+      currentTest = test;
+    },
+  };
 }
 
 describe("CardTestOverviewPage", () => {
@@ -196,6 +223,104 @@ describe("CardTestOverviewPage", () => {
         }),
       ).toHaveLength(2);
     });
+  });
+
+  it("reloads the test after a run that ends in an error", async () => {
+    setup({
+      runError: {
+        status: 422,
+        body: {
+          message: "A test input could not be created.",
+          "error-code": "card-test.setup-failed",
+        },
+      },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Run now/ }),
+    );
+
+    expect(await screen.findByTestId("toast-undo")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls("path:/api/ee/card-test/2"),
+      ).toHaveLength(2);
+    });
+  });
+
+  it("shows the reason why a run was refused", async () => {
+    setup({
+      runError: {
+        status: 400,
+        body: {
+          message: "Add an input for public.customers.",
+          "error-code": "card-test.missing-inputs",
+        },
+      },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Run now/ }),
+    );
+
+    expect(await screen.findByTestId("toast-undo")).toHaveTextContent(
+      "Add an input for public.customers.",
+    );
+  });
+
+  it("lets users run the test when the transform runs of a trial are used up", async () => {
+    setup({ isTransformsMeterLocked: true });
+
+    expect(
+      await screen.findByRole("button", { name: /Run now/ }),
+    ).toBeEnabled();
+  });
+
+  it("enables running when a run that was in progress ends", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+
+    try {
+      const test = createMockCardTest({ id: 2, card_id: 1 });
+      const { setTest } = setup({
+        test: {
+          ...test,
+          last_run: createMockDataTestRun({
+            test_type: "card",
+            status: "started",
+          }),
+        },
+      });
+      expect(
+        await screen.findByRole("button", { name: /Running now/ }),
+      ).toBeDisabled();
+
+      setTest({
+        ...test,
+        last_run: createMockDataTestRun({
+          test_type: "card",
+          status: "passed",
+        }),
+      });
+      act(() => {
+        jest.advanceTimersByTime(POLLING_INTERVAL);
+      });
+
+      await waitFor(() =>
+        expect(screen.getByTestId("run-button")).toBeEnabled(),
+      );
+
+      const callCount = fetchMock.callHistory.calls(
+        "path:/api/ee/card-test/2",
+      ).length;
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(3 * POLLING_INTERVAL);
+      });
+      expect(
+        fetchMock.callHistory.calls("path:/api/ee/card-test/2"),
+      ).toHaveLength(callCount);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("disables running for users who can't run native queries on the database", async () => {

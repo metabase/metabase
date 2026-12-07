@@ -58,7 +58,10 @@ export type DataTestReadOnlyResult = {
  * type-specific data.
  */
 export type DataTestTypeDefinition<T extends DataTest> = {
-  useGetTestQuery: (testId: DataTestId | SkipToken) => DataTestQueryResult<T>;
+  useGetTestQuery: (
+    testId: DataTestId | SkipToken,
+    options?: { pollingInterval?: number },
+  ) => DataTestQueryResult<T>;
   useListTestsQuery: (
     subjectId: DataTestSubjectId | SkipToken,
   ) => DataTestQueryResult<T[]>;
