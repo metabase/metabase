@@ -11,12 +11,6 @@ export function typeAndBlurUsingLabel(label, value) {
   cy.findByLabelText(label).clear().type(value).blur();
 }
 
-export function visitAlias(alias) {
-  cy.get(alias).then((url) => {
-    cy.visit(url);
-  });
-}
-
 /**
  * Executes native query and waits for the results to load.
  * Makes sure that the question is not "dirty" after the query successfully ran.
@@ -369,8 +363,12 @@ export function saveQuestion(
   });
 }
 
+// The toast shows once the saved card's metadata has loaded, which can take longer than
+// the default 4s on a loaded CI runner. This only affects how long a failing check waits.
+const SAVED_TOAST_TIMEOUT = 10000;
+
 export function checkSavedToCollectionQuestionToast(addToDashboard) {
-  undoToast().within(() => {
+  undoToast({ timeout: SAVED_TOAST_TIMEOUT }).within(() => {
     cy.findByText(/Saved/i).should("be.visible");
 
     if (addToDashboard) {

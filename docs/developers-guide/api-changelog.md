@@ -5,7 +5,23 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 # Breaking changes to the API interface
 
+## Metabase 0.67.0
+
+- `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
+  `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
+  uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain
+  `authoritative`. Uploads are created as `ingested`. Table results from `GET /api/search` no longer contain
+  `data_authority`.
+
 ## Metabase 0.66.0
+
+- Transform jobs have `can_execute` in place of `can_query` in the responses of `GET /api/transform-job`,
+  `GET /api/transform-job/:job-id`, `POST /api/transform-job` and `PUT /api/transform-job/:job-id`. It is `true` when
+  the user can read the job, the job has tags, and the request is not in a remote sync worktree.
+  `POST /api/transform-job/:job-id/run` returns `403 Forbidden` when `can_execute` is `false`; before, a job without
+  tags returned `202 Accepted` with a `null` `job_run_id`. `POST /api/transform-job/:job-id/runs/:run-id/cancel`
+  returns `403 Forbidden` in a remote sync worktree, and `DELETE /api/transform/:id/table` returns `400 Bad Request`
+  there.
 
 - `GET /api/card/:id` no longer accepts the query parameter `legacy-mbql`. The endpoint ignores it, and always
   returns the Card's `dataset_query` as MBQL 5. Before, `?legacy-mbql=true` returned the query as MBQL 4 (legacy
@@ -17,10 +33,24 @@ summary: Breaking changes to the Metabase API, listed by release.
   `POST /api/ee/security-center/test-notification` take the same `/advisories` prefix. The old paths return
   `404 Not Found`. Request and response bodies are unchanged.
 
+- The `GET` endpoints under `/api/ee/content-diagnostics` that return findings, for example
+  `GET /api/ee/content-diagnostics/stale`, now return `can_write_entity` in each finding. This field replaces
+  `can_write`. The value did not change. It shows if the user can write to the entity of the finding. If the value is
+  `true`, the user can move the entity to the trash. A user can dismiss a finding that they can see, also when the
+  value is `false`.
+
 - Tables no longer have `collection_id` and `is_published` in the responses of the endpoints that return them, such
   as `GET /api/table`, `GET /api/table/:id`, `GET /api/table/:id/query_metadata` and
   `GET /api/database/:id/schema/:schema`. A published table has the collection it is published into as `collection`,
   and a table that isn't published has `collection: null`. Search results and collection items keep both fields.
+
+- Tables no longer have `visibility_type`. The endpoints that return tables, such as `GET /api/table`,
+  `GET /api/table/:id` and `GET /api/database/:id/metadata`, leave it out, and a table is hidden when its `data_layer`
+  is `hidden`. `PUT /api/table/:id` and `PUT /api/table` no longer accept `visibility_type`: send
+  `data_layer: "hidden"` to hide a table and `data_layer: "internal"` to show it. Requests can no longer set
+  `data_layer` to `null`, and responses always hold a value. `GET /api/table` no longer accepts the query parameter
+  `visibility-type`; use `data-layer`. The table nodes of `GET /api/ee/erd` have `data_layer` in place of
+  `visibility_type`.
 
 - Tables no longer have `transform_id` in the responses of the endpoints that return them, such as `GET /api/table`
   and `GET /api/table/:id`. The transform that writes to a table is the hydrated `transform` of the table, and a
@@ -189,6 +219,10 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 - The sandbox host used by custom visualizations and data apps is now at
   `GET /api/ee/browser-sandboxing/sandbox-host`, replacing `GET /api/ee/custom-viz-plugin/sandbox-host`.
+
+- `POST /api/notification/unsubscribe/undo` and `POST /api/pulse/unsubscribe/undo` require the `undo_token`
+  from the corresponding successful unsubscribe response. Send that token within five minutes. The email
+  link's `hash` can still be used to unsubscribe.
 
 ## Metabase 0.65.0
 

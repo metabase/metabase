@@ -1,6 +1,6 @@
 import yaml from "js-yaml";
 
-import type { Collection, RemoteSyncTask } from "metabase-types/api";
+import type { RemoteSyncTask } from "metabase-types/api";
 
 import { openCollectionItemMenu } from "./e2e-collection-helpers";
 import {
@@ -76,15 +76,6 @@ export function configureGit(
   });
 }
 
-// Push the synced content via the API and wait for the export
-export function pushChangesWithApi(message = "Push") {
-  cy.request("POST", "/api/ee/remote-sync/export", {
-    branch: "main",
-    message,
-  });
-  pollForTask({ taskName: "export" });
-}
-
 // Setup remote sync via the API and wait for/trigger the initial import
 export function configureGitAndPullChanges(
   syncType: "read-write" | "read-only",
@@ -154,29 +145,6 @@ export const wrapSyncedCollectionFiles = (alias = "syncedCollectionFiles") => {
   });
 };
 
-// Wraps the synced collection for use in tests
-export const wrapSyncedCollection = (alias = "syncedCollection", n = 0) => {
-  if (n > 3) {
-    throw new Error("Could not find Synced Collection");
-  }
-
-  cy.request("/api/collection").then(({ body: collections }) => {
-    const syncedCollection = collections.find(
-      (c: Collection) => c.is_remote_synced && c.location === "/",
-    );
-
-    if (syncedCollection) {
-      cy.wrap(syncedCollection).as(alias);
-    } else {
-      cy.wait(500);
-      wrapSyncedCollection(alias, n + 1);
-    }
-  });
-};
-
-export const getSyncStatusIndicators = () =>
-  navigationSidebar().findAllByTestId("remote-sync-status");
-
 export const updateRemoteQuestion = (
   updateFn: (val: Record<string, any>) => Record<string, any>,
   assertionsFn?: (val: Record<string, any>) => void,
@@ -220,8 +188,6 @@ export const moveCollectionItemToSyncedCollection = (
     entityPickerModalItem(1, targetCollection).click();
     cy.button("Move").click();
   });
-
-  getSyncStatusIndicators().should("have.length", 1);
 
   navigationSidebar()
     .findByRole("treeitem", { name: new RegExp(targetCollection) })

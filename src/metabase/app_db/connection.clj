@@ -127,7 +127,9 @@
 (defn do-with-application-db
   "Impl for [[with-application-db]]."
   [application-db thunk]
-  (mc/binding (application-db-handle) application-db thunk))
+  ;; production callers, app DB setup and the H2 dump, run against an app DB they were handed rather than the root one
+  #_{:clj-kondo/ignore [:discouraged-var]}
+  (mc/with-bindings* {(application-db-handle) application-db} thunk))
 
 (defmacro with-application-db
   "Run `body` with `application-db` as the application DB this thread sees.

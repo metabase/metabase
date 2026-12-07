@@ -1,5 +1,12 @@
-import { type JSONContent, Node, type NodeConfig } from "@tiptap/core";
+import {
+  type AnyExtension,
+  type JSONContent,
+  Node,
+  type NodeConfig,
+  type NodeViewRenderer,
+} from "@tiptap/core";
 import Document from "@tiptap/extension-document";
+import Text from "@tiptap/extension-text";
 import type { Node as PmNode, Schema } from "@tiptap/pm/model";
 
 import type { ConnectorToken, PillToken } from "../../model";
@@ -23,73 +30,100 @@ const ATOM: Partial<NodeConfig> = {
   renderHTML: () => ["span"],
 };
 
-export const createDocumentNode = () => Document.extend({ content: "inline*" });
-
 const createAtom = (type: NodeName, config: Partial<NodeConfig> = {}) =>
   Node.create({ ...ATOM, ...config, name: type });
 
-export const createPillNode = () =>
-  createAtom("pill", {
-    addAttributes: () => ({
-      token: { default: null, rendered: false },
+const partAttributes = () => ({ part: { default: null, rendered: false } });
+const tokenAttributes = () => ({ token: { default: null, rendered: false } });
+
+export type NodeViews = Partial<
+  Record<
+    | "pill"
+    | "connector"
+    | "then"
+    | "draft"
+    | "column"
+    | "operator"
+    | "value"
+    | "rangeAnd",
+    NodeViewRenderer
+  >
+>;
+
+type NodesOptions = {
+  inputClassName?: string;
+  nodeViews?: NodeViews;
+};
+
+const withView = (node: Node, view: NodeViewRenderer | undefined) =>
+  view ? node.extend({ addNodeView: () => view }) : node;
+
+export const createNodesDefinitions = ({
+  inputClassName,
+  nodeViews = {},
+}: NodesOptions = {}): AnyExtension[] => [
+  Document.extend({ content: "inline*" }),
+  Text,
+  withView(
+    createAtom("pill", { addAttributes: tokenAttributes }),
+    nodeViews.pill,
+  ),
+  withView(
+    createAtom("connector", { addAttributes: tokenAttributes }),
+    nodeViews.connector,
+  ),
+  withView(createAtom("then", { selectable: false }), nodeViews.then),
+  withView(
+    Node.create({
+      name: "draft",
+      group: "inline",
+      inline: true,
+      content: "(draftPart | draftInput)+",
+      selectable: false,
+      addAttributes: () => ({
+        pill: { default: null, rendered: false },
+      }),
+      renderHTML: () => ["span", 0],
     }),
-  });
-
-export const createConnectorNode = () =>
-  createAtom("connector", {
-    addAttributes: () => ({
-      token: { default: null, rendered: false },
-    }),
-  });
-
-export const createThenNode = () => createAtom("then", { selectable: false });
-
-export const createDraftNode = () =>
-  Node.create({
-    name: "draft",
-    group: "inline",
-    inline: true,
-    content: "(draftPart | draftInput)+",
-    selectable: false,
-    addAttributes: () => ({
-      pill: { default: null, rendered: false },
-    }),
-    renderHTML: () => ["span", 0],
-  });
-
-export const createDraftInputNode = () =>
+    nodeViews.draft,
+  ),
   Node.create({
     name: "draftInput",
     inline: true,
     content: "text*",
     selectable: false,
-    addAttributes: () => ({ part: { default: null, rendered: false } }),
-    renderHTML: () => ["span", 0],
-  });
-
-export const createColumnNode = () =>
-  createAtom("column", {
-    group: "draftPart",
-    selectable: false,
-    addAttributes: () => ({ part: { default: null, rendered: false } }),
-  });
-
-export const createOperatorNode = () =>
-  createAtom("operator", {
-    group: "draftPart",
-    selectable: false,
-    addAttributes: () => ({ part: { default: null, rendered: false } }),
-  });
-
-export const createValueNode = () =>
-  createAtom("value", {
-    group: "draftPart",
-    selectable: false,
-    addAttributes: () => ({ part: { default: null, rendered: false } }),
-  });
-
-export const createRangeAndNode = () =>
-  createAtom("rangeAnd", { group: "draftPart", selectable: false });
+    addAttributes: partAttributes,
+    renderHTML: () => ["span", { class: inputClassName }, 0],
+  }),
+  withView(
+    createAtom("column", {
+      group: "draftPart",
+      selectable: false,
+      addAttributes: partAttributes,
+    }),
+    nodeViews.column,
+  ),
+  withView(
+    createAtom("operator", {
+      group: "draftPart",
+      selectable: false,
+      addAttributes: partAttributes,
+    }),
+    nodeViews.operator,
+  ),
+  withView(
+    createAtom("value", {
+      group: "draftPart",
+      selectable: false,
+      addAttributes: partAttributes,
+    }),
+    nodeViews.value,
+  ),
+  withView(
+    createAtom("rangeAnd", { group: "draftPart", selectable: false }),
+    nodeViews.rangeAnd,
+  ),
+];
 
 export const rangeAndContent = (): JSONContent => ({ type: "rangeAnd" });
 

@@ -75,13 +75,6 @@ export const getHealthCheckItemAction = (
 ): HealthCheckItemAction | null =>
   match({ checkId, item })
     .with(
-      { checkId: "read-only-connections", item: { entity_type: "database" } },
-      ({ item }) => ({
-        label: t`Open database`,
-        url: Urls.viewDatabase(item.entity_id),
-      }),
-    )
-    .with(
       { checkId: "all-users-permissions", item: { entity_type: "collection" } },
       ({ item }) => ({
         label: t`Open permissions`,

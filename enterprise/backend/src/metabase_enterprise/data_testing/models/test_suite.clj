@@ -27,11 +27,13 @@
 
 (doto :model/TestSuite
   (derive :metabase/model)
+  (derive :hook/worktree-id)
   (derive :hook/entity-id)
   (derive :hook/timestamped?))
 
 (doto :model/TestSuiteMember
-  (derive :metabase/model))
+  (derive :metabase/model)
+  (derive :hook/worktree-id))
 
 (t2/deftransforms :model/TestSuiteMember
   {:test_type mi/transform-keyword})
@@ -43,7 +45,7 @@
   which syncs every suite, does not keep synced content read-only."
   []
   (and (api/entitled-data-analyst?)
-       (not (remote-sync/read-only?))))
+       (not (remote-sync/current-worktree-read-only?))))
 
 (defmethod mi/can-create? :model/TestSuite
   [_model _suite]

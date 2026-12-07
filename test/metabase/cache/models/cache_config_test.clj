@@ -3,9 +3,11 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.cache.db :as cache.db]
    [metabase.cache.models.cache-config :as cache-config]
    [metabase.cache.schema :as cache.schema]
+   [metabase.config.core :as config]
    [metabase.dashboards.models.dashboard :as dashboard]
    [metabase.events.test-util :as events.tu]
    [metabase.lib.core :as lib]
@@ -176,16 +178,19 @@
 (deftest concurrent-first-saves-both-succeed-test
   (testing "a first save that finds the row inserted by another between its read and its insert retries as an update"
     (mt/with-temp [:model/Card {card-id :id} {}]
-      (let [reads  (atom 0)
-            read   (mt/original-fn #'cache.db/lock-cache-config)
-            config (fn [ttl] {:model "question" :model_id card-id :strategy {:type :ttl :multiplier ttl :min_duration_ms 1}})]
+      (let [reads    (atom 0)
+            original (mt/original-fn #'cache.db/lock-cache-config)
+            config   (fn [ttl]
+                       {:model    "question"
+                        :model_id card-id
+                        :strategy {:type :ttl, :multiplier ttl, :min_duration_ms 1}})]
         (cache-config/save-cache-config! (config 1))
         (t2/delete! :model/CacheConfig :model "question" :model_id card-id)
         (mt/with-dynamic-fn-redefs [cache.db/lock-cache-config (fn [model model-id]
                                                                  (if (= 1 (swap! reads inc))
                                                                    (do (cache-config/save-cache-config! (config 2))
                                                                        nil)
-                                                                   (read model model-id)))]
+                                                                   (original model model-id)))]
           (is (pos-int? (cache-config/save-cache-config! (config 3)))))
         (is (= 1 (t2/count :model/CacheConfig :model "question" :model_id card-id)))
         (is (= 3 (get-in (t2/select-one :model/CacheConfig :model "question" :model_id card-id) [:config :multiplier])))))))
@@ -257,3 +262,15 @@
                    :new-value nil}
                   (:details (t2/select-one :model/AuditLog :topic "cache-config-update"
                                            {:order-by [[:id :desc]]})))))))))
+
+(deftest instance-caching-is-not-changed-in-worktree-test
+  (when config/ee-available?
+    (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id} {:branch "test-branch"}]
+      (mdb/with-worktree-scope worktree-id
+        (doseq [[model model-id] [["root" 0] ["database" (mt/id)]]]
+          (testing model
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                  #"Root and database caching can only be changed in the default worktree"
+                                  (cache-config/save-cache-config! {:model    model
+                                                                    :model_id model-id
+                                                                    :strategy {:type :nocache}})))))))))
