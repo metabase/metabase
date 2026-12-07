@@ -425,7 +425,6 @@ describe("MetabotChainOfThought", () => {
               status: "ended",
               searchResults: {
                 totalCount: results.length,
-                closeCount,
                 results,
               },
             },

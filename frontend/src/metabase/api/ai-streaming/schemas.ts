@@ -74,7 +74,6 @@ export type SearchResultItem = {
 export type SearchResultsData = {
   tool_call_id: string;
   total_count: number;
-  close_count?: number;
   results: SearchResultItem[];
 };
 

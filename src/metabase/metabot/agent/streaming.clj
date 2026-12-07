@@ -142,7 +142,7 @@
    :data value})
 
 (defn search-results-part
-  "Data part carrying a search tool’s result rows, their count, and the number of close matches on the page,
+  "Data part carrying a search tool's hit list (`:total_count` + `:results`),
   rendered under the search step in the chain of thought."
   [value]
   {:type :data

@@ -122,15 +122,16 @@ export const titledToolLabel = (
 
 export const searchResultCount = ({
   totalCount,
-  closeCount = totalCount,
+  results,
 }: MetabotSearchResults) => {
   if (totalCount === 0) {
     return t`No results`;
   }
-  if (closeCount === 0) {
-    return t`No close matches`;
-  }
-  if (closeCount < totalCount) {
+  const closeCount = results.filter((result) => !result.weak_match).length;
+  if (closeCount < results.length) {
+    if (closeCount === 0) {
+      return t`No close matches`;
+    }
     return ngettext(
       msgid`${closeCount} close match`,
       `${closeCount} close matches`,

@@ -841,8 +841,7 @@
                                                                   :else                                  "no_match")))
      :data-parts [(streaming/search-results-part
                    {:total_count (count results)
-                    :close_count (count (remove :weak_match results))
-                    :results     (mapv search-result->item results)})]}))
+                    :results (mapv search-result->item results)})]}))
 
 (def ^:private semantic-queries-schema
   [:sequential {:max           max-queries-per-list

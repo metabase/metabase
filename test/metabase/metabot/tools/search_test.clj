@@ -205,10 +205,9 @@
              ;; Pipeline and Opportunities each lead one strong list, so they tie and either may come first.
              (is (= #{[3 nil] [1 nil]} (set (take 2 (map (juxt :id :weak_match) (:data structured-output))))))
              (is (= [2 true] ((juxt :id :weak_match) (last (:data structured-output)))))
-             (is (=? [{:data {:total_count 3
-                              :close_count 2
-                              :results     [{} {} {:id 2, :weak_match true}]}}]
-                     data-parts))
+             (let [items (get-in data-parts [0 :data :results])]
+               (is (= 3 (count items)))
+               (is (= [2] (mapv :id (filter :weak_match items)))))
              (is (str/includes? output "name=\"Leads\" weak_match=\"true\""))
              (is (not (str/includes? output "name=\"Pipeline\" weak_match")))
              (is (= ["Total results: 3" weak-note] (result-notes output)))))
