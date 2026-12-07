@@ -5,6 +5,8 @@ import { tryTo } from "./properties.ts";
 
 type MockFunction = ((...args: unknown[]) => unknown) & {
   _isMockFunction?: boolean;
+  mock?: { calls: unknown[] };
+  mockClear?: () => void;
   getMockImplementation?: () => ((...args: unknown[]) => unknown) | undefined;
   mockImplementation?: (
     implementation: (...args: unknown[]) => unknown,
@@ -18,11 +20,16 @@ type GetContext = HTMLCanvasElement["getContext"] & {
 // are mocks from jest-canvas-mock, and a spec's resetAllMocks strips their
 // implementations for good. Each context's mocks are remembered as it is
 // handed out, and their implementations go back between files.
-const canvasMocks: Array<
-  [WeakRef<MockFunction>, (...args: unknown[]) => unknown]
-> = [];
+type CanvasMock = {
+  mock: WeakRef<MockFunction>;
+  implementation: (...args: unknown[]) => unknown;
+  context: WeakRef<object>;
+};
+
+const canvasMocks: CanvasMock[] = [];
 const rememberedContexts = new WeakSet<object>();
 let earlierFileCanvasMockCount = 0;
+let contextsUsedInFile = new WeakSet<object>();
 
 export function rememberCanvasMocks(): void {
   const prototype = currentWindow().HTMLCanvasElement.prototype;
@@ -45,32 +52,46 @@ export function rememberCanvasMocks(): void {
 export function restoreCanvasMocks(): void {
   let kept = 0;
   for (const entry of canvasMocks) {
-    const [reference, implementation] = entry;
-    const mock = reference.deref();
+    const mock = entry.mock.deref();
     if (!mock) {
       continue;
     }
     if (!mock.getMockImplementation?.()) {
-      mock.mockImplementation?.(implementation);
+      mock.mockImplementation?.(entry.implementation);
     }
+    // The calls tell which contexts the next file uses.
+    mock.mockClear?.();
     canvasMocks[kept] = entry;
     kept += 1;
   }
   canvasMocks.length = kept;
   earlierFileCanvasMockCount = kept;
+  contextsUsedInFile = new WeakSet();
 }
 
 /**
- * jest.resetAllMocks reaches only the mocks of the running file under jest,
- * where a package loads again for each file. A context that a package kept
- * from an earlier file gets its implementations back.
+ * Under jest a package loads again for each file, and makes its context when
+ * the file first uses it. jest.resetAllMocks strips a context that the file
+ * has used, and does not reach one that the file has yet to make. So a context
+ * that a package kept from an earlier file gets its implementations back,
+ * unless the running file has used it.
  */
-export function restoreCanvasMocksOfEarlierFiles(): void {
-  for (const [reference, implementation] of canvasMocks.slice(
-    0,
-    earlierFileCanvasMockCount,
-  )) {
-    reference.deref()?.mockImplementation?.(implementation);
+export function resetAllMocksKeepingUnusedCanvasContexts(
+  resetAllMocks: () => void,
+): void {
+  const earlierFileMocks = canvasMocks.slice(0, earlierFileCanvasMockCount);
+  for (const { mock, context } of earlierFileMocks) {
+    const contextObject = context.deref();
+    if (contextObject && (mock.deref()?.mock?.calls.length ?? 0) > 0) {
+      contextsUsedInFile.add(contextObject);
+    }
+  }
+  resetAllMocks();
+  for (const { mock, implementation, context } of earlierFileMocks) {
+    const contextObject = context.deref();
+    if (contextObject && !contextsUsedInFile.has(contextObject)) {
+      mock.deref()?.mockImplementation?.(implementation);
+    }
   }
 }
 
@@ -117,7 +138,11 @@ function rememberContext(context: unknown): void {
     }
     const implementation = method.getMockImplementation?.();
     if (implementation) {
-      canvasMocks.push([new WeakRef(method), implementation]);
+      canvasMocks.push({
+        mock: new WeakRef(method),
+        implementation,
+        context: new WeakRef(context),
+      });
     }
   }
 }
