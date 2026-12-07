@@ -8,6 +8,7 @@ import type { NavbarCollection } from "metabase/nav/types";
 import { Box, Flex, Skeleton } from "metabase/ui";
 
 import { getChildCollectionsRequest } from "../../utils";
+import { CollectionTreeError } from "../CollectionTreeError";
 import type {
   CollectionTreeExpansion,
   CollectionTreeSelection,
@@ -119,7 +120,7 @@ function CollectionTreeChildList({
   selection,
   expansion,
 }: CollectionTreeChildListProps) {
-  const { data, isLoading } = useListCollectionItemsQuery(
+  const { data, isLoading, error } = useListCollectionItemsQuery(
     getChildCollectionsRequest(parent),
   );
 
@@ -127,18 +128,22 @@ function CollectionTreeChildList({
     return <CollectionTreeChildListSkeleton depth={depth} />;
   }
 
-  if (!data) {
-    return null;
+  if (data) {
+    return (
+      <CollectionTreeNodeList
+        collections={data.data.filter(isVisibleCollection)}
+        depth={depth}
+        selection={selection}
+        expansion={expansion}
+      />
+    );
   }
 
-  return (
-    <CollectionTreeNodeList
-      collections={data.data.filter(isVisibleCollection)}
-      depth={depth}
-      selection={selection}
-      expansion={expansion}
-    />
-  );
+  if (error) {
+    return <CollectionTreeError depth={depth} error={error} />;
+  }
+
+  return null;
 }
 
 type CollectionTreeChildListSkeletonProps = {

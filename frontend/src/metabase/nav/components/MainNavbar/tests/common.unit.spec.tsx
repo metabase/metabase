@@ -612,6 +612,23 @@ describe("nav > components > MainNavbar", () => {
     });
   });
 
+  describe("collection tree errors", () => {
+    it("should show warning with error message when child collections fail to load", async () => {
+      await setup({ failingCollectionIds: [TEST_COLLECTION.id] });
+
+      await userEvent.click(
+        within(
+          screen.getByRole("treeitem", { name: TEST_COLLECTION.name }),
+        ).getByRole("button"),
+      );
+      await userEvent.hover(await screen.findByLabelText("warning icon"));
+
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Something went wrong",
+      );
+    });
+  });
+
   describe("trash", () => {
     const TRASH_COLLECTION = createMockCollection({
       id: 20000000,

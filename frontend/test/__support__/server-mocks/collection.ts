@@ -539,6 +539,21 @@ export function setupCollectionsWithError({
   });
 }
 
+export function setupCollectionItemsEndpointWithError({
+  collectionId,
+  error = "Something went wrong",
+  status = 500,
+}: {
+  collectionId: CollectionId;
+  error?: string;
+  status?: number;
+}) {
+  fetchMock.get(`path:/api/collection/${collectionId}/items`, {
+    body: error,
+    status,
+  });
+}
+
 export function setupUnauthorizedCollectionsEndpoints(
   collections: Collection[],
 ) {
