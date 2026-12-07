@@ -153,8 +153,8 @@ it("restores the card without a visit ID when its history entry has an invalid I
   const card = createMockCard();
   const store = getMainStore({ qb: createMockQueryBuilderState({ card }) });
 
-  await store.dispatch(popState(loc({ state: { card, visitId: 42 } })));
+  await store.dispatch(popState(loc({ state: { card, questionVisitId: 42 } })));
 
   expect(store.getState().qb.currentState?.card).toEqual(card);
-  expect(store.getState().qb.currentState?.visitId).toBeUndefined();
+  expect(store.getState().qb.currentState?.questionVisitId).toBeUndefined();
 });

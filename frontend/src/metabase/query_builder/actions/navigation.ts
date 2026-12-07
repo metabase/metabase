@@ -62,7 +62,10 @@ export const popState = createThunkAction(
       const historyState = {
         card: historyCard,
         cardId: typeof state.cardId === "number" ? state.cardId : undefined,
-        visitId: typeof state.visitId === "string" ? state.visitId : undefined,
+        questionVisitId:
+          typeof state.questionVisitId === "string"
+            ? state.questionVisitId
+            : undefined,
         objectId,
       };
       const card = getCard(getState());
@@ -75,7 +78,8 @@ export const popState = createThunkAction(
           // Do not run the question as the query without data source is invalid.
           await dispatch(initializeQB(location, {}));
         } else {
-          const previousVisitId = getState().qb.currentState?.visitId;
+          const previousQuestionVisitId =
+            getState().qb.currentState?.questionVisitId;
 
           await dispatch(
             setCardAndRun(historyState.card, { shouldUpdateUrl: false }),
@@ -83,8 +87,8 @@ export const popState = createThunkAction(
           await dispatch(setCurrentState(historyState));
 
           const isSameVisit =
-            previousVisitId !== undefined &&
-            previousVisitId === historyState.visitId;
+            previousQuestionVisitId !== undefined &&
+            previousQuestionVisitId === historyState.questionVisitId;
           const isArchived = getCard(getState())?.archived;
           await dispatch(
             resetUIControls({ keepSummarySidebar: isSameVisit && !isArchived }),

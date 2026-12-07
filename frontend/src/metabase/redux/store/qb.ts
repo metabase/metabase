@@ -155,7 +155,6 @@ export interface QueryBuilderState {
     card: Card | UnsavedCard;
     cardId?: number;
     objectId?: number | string;
-    /** History entries share this ID until the question is reloaded or reopened. */
-    visitId?: string;
+    questionVisitId?: string;
   } | null;
 }

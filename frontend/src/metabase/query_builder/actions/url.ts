@@ -91,7 +91,7 @@ export const updateUrl = createThunkAction(
         card,
         cardId: question.id(),
         objectId,
-        visitId: currentState?.visitId ?? uuid(),
+        questionVisitId: currentState?.questionVisitId ?? uuid(),
       };
 
       const queryParams = preserveParameters ? getCurrentQueryParams() : {};

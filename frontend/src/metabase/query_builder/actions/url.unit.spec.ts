@@ -171,7 +171,7 @@ describe("QB Actions > updateUrl (navigation producer contract)", () => {
       card: question.card(),
       cardId: question.id(),
       objectId: undefined,
-      visitId: expect.any(String),
+      questionVisitId: expect.any(String),
     });
   });
 
@@ -266,7 +266,7 @@ describe("QB Actions > updateUrl (navigation producer contract)", () => {
         card: question.card(),
         cardId: question.id(),
         objectId: undefined,
-        visitId: expect.any(String),
+        questionVisitId: expect.any(String),
         preserveNavbarState: true,
       });
     });
