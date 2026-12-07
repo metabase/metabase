@@ -2,6 +2,12 @@ import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
+import {
+  setupDatabaseListEndpoint,
+  setupDatabaseMetadataEndpoint,
+  setupGetDatabaseEndpoint,
+  setupSchemaTablesEndpoint,
+} from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import {
@@ -10,6 +16,7 @@ import {
   waitFor,
   waitForLoaderToBeRemoved,
 } from "__support__/ui";
+import type { InitialSyncStatus } from "metabase-types/api";
 import {
   createMockDatabase,
   createMockTable,
@@ -43,8 +50,12 @@ async function setupTableEditing({
     tables: [table],
     settings: { "database-enable-table-editing": isTableEditingEnabled },
   });
-  fetchMock.get(`path:/api/database/${database.id}`, database);
-  fetchMock.get(`path:/api/database/${database.id}/schema/public`, [table]);
+  setupGetDatabaseEndpoint(database);
+  setupSchemaTablesEndpoint({
+    databaseId: database.id,
+    schema: "public",
+    response: [table],
+  });
 
   const state = createMockState({
     currentUser: createMockUser({ is_superuser: isAdmin }),
@@ -77,19 +88,25 @@ jest.mock("metabase/browse/constants", () => ({
 describe("TableBrowser", () => {
   beforeEach(() => {
     // The database breadcrumb reads the database list that the app fetches on launch.
-    fetchMock.get("path:/api/database", { data: [], total: 0 });
+    setupDatabaseListEndpoint([]);
   });
 
   it("should poll until tables have completed initial sync", async () => {
     // initially, initial_sync_status='incomplete'
-    fetchMock.get(
-      "path:/api/database/1/schema/public",
-      [{ id: 123, name: "foo", initial_sync_status: "incomplete" }],
-      { name: "database-get-schema" },
-    );
-    fetchMock.get("path:/api/database/1", [
-      { id: 123, name: "bar", initial_sync_status: "complete" },
-    ]);
+    let initialSyncStatus: InitialSyncStatus = "incomplete";
+    setupSchemaTablesEndpoint({
+      databaseId: 1,
+      schema: "public",
+      response: () => [
+        createMockTable({
+          id: 123,
+          name: "foo",
+          display_name: "foo",
+          initial_sync_status: initialSyncStatus,
+        }),
+      ],
+    });
+    setupGetDatabaseEndpoint(createMockDatabase({ id: 1 }));
     renderWithProviders(<TableBrowser dbId={1} schemaName="public" />);
     await waitFor(() => {
       expect(screen.getByText("foo")).toBeInTheDocument();
@@ -102,9 +119,7 @@ describe("TableBrowser", () => {
     // check the loading spinner is present
     expect(screen.getByTestId("loading-indicator")).toBeInTheDocument();
     // change the table to have initial_sync_status='complete'
-    fetchMock.modifyRoute("database-get-schema", {
-      response: [{ id: 123, name: "foo", initial_sync_status: "complete" }],
-    });
+    initialSyncStatus = "complete";
     await waitFor(
       () => {
         expect(
@@ -123,14 +138,19 @@ describe("TableBrowser", () => {
       name: "foo",
       display_name: "foo",
       initial_sync_status: "complete",
+      schema: "",
     });
     const database = createMockDatabase({
       id: 1,
       tables: [table],
     });
-    fetchMock.get(`path:/api/database/${database.id}`, database);
-    fetchMock.get(`path:/api/database/${database.id}/metadata`, database);
-    fetchMock.get(`path:/api/database/${database.id}/schema/`, [table]);
+    setupGetDatabaseEndpoint(database);
+    setupDatabaseMetadataEndpoint(database);
+    setupSchemaTablesEndpoint({
+      databaseId: database.id,
+      schema: "",
+      response: [table],
+    });
 
     renderWithProviders(<TableBrowser dbId={1} schemaName="" />);
 
@@ -161,8 +181,12 @@ describe("TableBrowser", () => {
       tables: [table],
       settings: { "database-enable-table-editing": true },
     });
-    fetchMock.get(`path:/api/database/${database.id}`, database);
-    fetchMock.get(`path:/api/database/${database.id}/schema/public`, [table]);
+    setupGetDatabaseEndpoint(database);
+    setupSchemaTablesEndpoint({
+      databaseId: database.id,
+      schema: "public",
+      response: [table],
+    });
 
     const state = createMockState({
       currentUser: createMockUser({ is_superuser: true }),

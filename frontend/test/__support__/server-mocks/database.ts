@@ -13,10 +13,12 @@ import type {
   GetDatabaseHealthResponse,
   GetDatabaseSettingsAvailableResponse,
   SchemaName,
+  Table,
 } from "metabase-types/api";
 
 import { PERMISSION_ERROR } from "./constants";
 import { setupTableEndpoints } from "./table";
+import type { MockResponse } from "./types";
 import { parseObjectRequestBody } from "./util";
 
 export function setupGetDatabaseEndpoint(
@@ -284,18 +286,41 @@ export const setupSchemaEndpoints = (db: Database) => {
   });
 };
 
-export const setupSchemaTablesNotFoundEndpoint = (
-  databaseId: DatabaseId,
-  schema: SchemaName,
-) => {
+const getSchemaTablesRoute = (databaseId: DatabaseId, schema: SchemaName) => {
   const isQueryParam = shouldSchemaBePassedAsQueryParam(schema);
-  fetchMock.get({
+  return {
     url: isQueryParam
       ? `path:/api/database/${databaseId}/schema/`
       : `path:/api/database/${databaseId}/schema/${encodeURIComponent(schema)}`,
     ...(isQueryParam && { query: { schema } }),
-    response: { status: 404, body: "Not found." },
     name: `database-${databaseId}-schema-${schema}`,
+  };
+};
+
+/**
+ * Answers the request for the tables of one schema with `response`. A
+ * function builds the answer for each request, so the tables can change
+ * between requests.
+ */
+export const setupSchemaTablesEndpoint = ({
+  databaseId,
+  schema,
+  response,
+}: {
+  databaseId: DatabaseId;
+  schema: SchemaName;
+  response: MockResponse<Table[]>;
+}) => {
+  fetchMock.get({ ...getSchemaTablesRoute(databaseId, schema), response });
+};
+
+export const setupSchemaTablesNotFoundEndpoint = (
+  databaseId: DatabaseId,
+  schema: SchemaName,
+) => {
+  fetchMock.get({
+    ...getSchemaTablesRoute(databaseId, schema),
+    response: { status: 404, body: "Not found." },
   });
 };
 
