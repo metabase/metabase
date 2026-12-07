@@ -221,7 +221,10 @@
           (let [scheme (.getScheme (URI. uri))]
             (when (or (nil? scheme) (allowed-link-schemes (u/lower-case-en scheme)))
               (if-let [site-url (ensure-slash *site-url*)]
-                (.. (URI. site-url) (resolve uri) toString)
+                ;; Drop the leading slash of a path-absolute link, else `resolve` replaces the site URL's path.
+                (let [relative (cond-> uri
+                                 (and (str/starts-with? uri "/") (not (str/starts-with? uri "//"))) (subs 1))]
+                  (.. (URI. site-url) (resolve relative) toString))
                 uri)))
           (catch URISyntaxException _ nil))))))
 

@@ -21,7 +21,8 @@
 (defn- https-url [url-string]
   (let [url (java.net.URL. url-string)
         site-url (java.net.URL. (system/site-url))]
-    (str (java.net.URL. "https" (.getHost site-url) (.getPort site-url) (.getFile url)))))
+    ;; The proxy strips the site URL's path before Metabase sees the request, so put it back.
+    (str (java.net.URL. "https" (.getHost site-url) (.getPort site-url) (str (system/site-path) (.getFile url))))))
 
 (defn- ssl-redirect-response
   "Given a HTTP request, return a redirect response to the equivalent HTTPS URL."

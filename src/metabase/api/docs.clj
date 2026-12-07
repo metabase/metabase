@@ -8,6 +8,7 @@
    [metabase.api.open-api :as open-api]
    [metabase.api.util.handlers :as handlers]
    [metabase.config.core :as config]
+   [metabase.system.core :as system]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
    [metabase.util.json :as json]
@@ -149,7 +150,7 @@
 (defn- redirect-handler
   ([_request]
    {:status  302
-    :headers {"Location" "/api/docs/"}
+    :headers {"Location" (str (system/site-path) "/api/docs/")}
     :body    ""})
 
   ([request respond raise]

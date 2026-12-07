@@ -229,7 +229,15 @@
       (is (= "<p><img src=\"https://example.com/image.png\" alt=\"alt-text\" /></p>\n"
              (html "![alt-text](image.png)" site-url)))
       (is (= "<p><a href=\"https://example.com/dashboard/1\">dashboard 1</a></p>\n"
-             (html "[dashboard 1](/dashboard/1)" site-url))))))
+             (html "[dashboard 1](/dashboard/1)" site-url))))
+    (testing "a site URL with a path keeps it"
+      (doseq [site-url ["https://example.com/metabase" "https://example.com/metabase/"]]
+        (is (= "<p><a href=\"https://example.com/metabase/dashboard/1\">dashboard 1</a></p>\n"
+               (html "[dashboard 1](/dashboard/1)" site-url)))
+        (is (= "<p><a href=\"https://example.com/metabase/dashboard/1\">dashboard 1</a></p>\n"
+               (html "[dashboard 1](dashboard/1)" site-url)))
+        (is (= "<p><img src=\"https://example.com/metabase/image.png\" alt=\"alt-text\" /></p>\n"
+               (html "![alt-text](/image.png)" site-url)))))))
 
 (deftest ^:parallel process-markdown-email-test-2
   (testing "Bare URLs and email addresses are converted to links"
