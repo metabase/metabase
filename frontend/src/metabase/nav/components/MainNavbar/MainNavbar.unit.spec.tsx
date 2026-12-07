@@ -1,7 +1,9 @@
+import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
 import {
   setupCollectionItemsByIdEndpoints,
+  setupCollectionItemsEndpointWithError,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
   setupSettingEndpoint,
@@ -56,7 +58,7 @@ type SetupOpts = {
 
 function setup({ rootItems = [], hasRootItemsError = false }: SetupOpts = {}) {
   if (hasRootItemsError) {
-    fetchMock.get("path:/api/collection/root/items", 500);
+    setupCollectionItemsEndpointWithError({ collectionId: "root" });
   }
   setupCollectionsEndpoints({
     collections: [],
@@ -90,10 +92,19 @@ function setup({ rootItems = [], hasRootItemsError = false }: SetupOpts = {}) {
 
 describe("MainNavbar", () => {
   describe("error state", () => {
-    it("should show error view when root collections fail to load", async () => {
+    it("should keep other sections and show warning when root collections fail to load", async () => {
       setup({ hasRootItemsError: true });
 
-      expect(await screen.findByText("An error occurred")).toBeInTheDocument();
+      expect(await screen.findByText("Home")).toBeInTheDocument();
+      expect(screen.queryByText("An error occurred")).not.toBeInTheDocument();
+      await userEvent.hover(
+        within(
+          screen.getByRole("section", { name: "Collections" }),
+        ).getByLabelText("warning icon"),
+      );
+      expect(await screen.findByRole("tooltip")).toHaveTextContent(
+        "Something went wrong",
+      );
     });
   });
 

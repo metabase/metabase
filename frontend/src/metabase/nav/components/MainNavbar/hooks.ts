@@ -64,11 +64,11 @@ export function useNavbarLoadingState() {
   );
   const rootCollections = useListCollectionItemsQuery(
     ROOT_COLLECTIONS_REQUEST,
-    { selectFromResult: ({ isLoading, isError }) => ({ isLoading, isError }) },
+    { selectFromResult: ({ isLoading }) => ({ isLoading }) },
   );
   const sharedTenantCollections = useListCollectionItemsQuery(
     isTenantsActive ? SHARED_TENANT_ROOT_COLLECTIONS_REQUEST : skipToken,
-    { selectFromResult: ({ isLoading, isError }) => ({ isLoading, isError }) },
+    { selectFromResult: ({ isLoading }) => ({ isLoading }) },
   );
 
   return {
@@ -77,11 +77,7 @@ export function useNavbarLoadingState() {
       trash.isLoading ||
       rootCollections.isLoading ||
       sharedTenantCollections.isLoading,
-    isError:
-      databases.isError ||
-      trash.isError ||
-      rootCollections.isError ||
-      sharedTenantCollections.isError,
+    isError: databases.isError || trash.isError,
   };
 }
 
