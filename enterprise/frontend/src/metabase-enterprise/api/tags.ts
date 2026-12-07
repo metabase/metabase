@@ -319,7 +319,7 @@ export function provideTransformTestListTags(
 export function provideCardTestTags(
   test: CardTest,
 ): TagDescription<EnterpriseTagType>[] {
-  return [idTag("card-test", test.id)];
+  return [idTag("card-test", test.id), idTag("card", test.card_id)];
 }
 
 export function provideCardTestListTags(

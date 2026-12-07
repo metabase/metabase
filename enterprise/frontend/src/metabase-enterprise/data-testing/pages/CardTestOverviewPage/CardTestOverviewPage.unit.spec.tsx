@@ -9,12 +9,14 @@ import {
   setupRunCardTestEndpoint,
 } from "__support__/server-mocks";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
   within,
 } from "__support__/ui";
+import { cardApi } from "metabase/api";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
 import type { CardTest } from "metabase-types/api";
@@ -70,7 +72,7 @@ function setup({
     tables: {},
   });
 
-  renderWithProviders(
+  return renderWithProviders(
     <Route
       path="/data-studio/library/metrics/:cardId/tests/:testId"
       element={<CardTestOverviewPage />}
@@ -173,6 +175,25 @@ describe("CardTestOverviewPage", () => {
     await waitFor(() => {
       expect(
         fetchMock.callHistory.calls("path:/api/ee/card-test/2"),
+      ).toHaveLength(2);
+    });
+  });
+
+  it("reloads the test when its metric is updated", async () => {
+    const { store } = setup();
+    await screen.findByRole("button", { name: /Run now/ });
+
+    await act(async () => {
+      await store.dispatch(
+        cardApi.endpoints.updateCard.initiate({ id: 1, name: "Net revenue" }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls("path:/api/ee/card-test/2", {
+          method: "GET",
+        }),
       ).toHaveLength(2);
     });
   });
