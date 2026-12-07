@@ -423,7 +423,7 @@
                              :model/CardTest {outer-test-id :id} {:card_id outer-id :inputs inputs :expectations expectations}]
                 (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
                 (mt/with-data-analyst-role! (mt/user->id :lucky)
-                  (try
+                  (mt/with-model-cleanup [:model/DataTestRun]
                     (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                                   :perms/create-queries :query-builder-and-native}
                       (testing "a user who may read the card, run its query and write native queries: true, and the run is accepted"
@@ -439,24 +439,30 @@
                                                                                   :perms/create-queries :query-builder}
                       (testing "a user who may not write native queries on the card's database: false, and the run is refused"
                         (is (= {:get false :list false} (can-run-flags :lucky card-id test-id)))
-                        (mt/user-http-request :lucky :post 403 (str "ee/card-test/" test-id "/run"))))
-                    (finally
-                      (t2/delete! :model/DataTestRun :test_type "card" :test_id [:in [test-id outer-test-id]]))))))))))))
+                        (mt/user-http-request :lucky :post 403 (str "ee/card-test/" test-id "/run"))))))))))))))
 
 (deftest can-run-of-a-list-loads-the-cards-at-once-test
   (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}
-      (mt/with-temp [:model/Card     {card-id :id} (card)
-                     :model/CardTest test-1        {:card_id card-id}
-                     :model/CardTest test-2        {:card_id card-id}
-                     :model/CardTest test-3        {:card_id card-id}]
-        (mt/with-test-user :rasta
-          (let [calls (fn [card-tests]
-                        (t2/with-call-count [call-count]
-                          (doall (t2/hydrate card-tests :can_run))
-                          (call-count)))]
-            (calls [test-1])
-            (is (= (calls [test-1]) (calls [test-1 test-2 test-3])))))))))
+      (mt/with-temp [:model/Card     {card-id :id}   (card)
+                     :model/Card     {card-2-id :id} (card)
+                     :model/Card     {card-3-id :id} (card)
+                     :model/CardTest test-1          {:card_id card-id}
+                     :model/CardTest test-2          {:card_id card-id}
+                     :model/CardTest test-3          {:card_id card-id}
+                     :model/CardTest card-2-test     {:card_id card-2-id}
+                     :model/CardTest card-3-test     {:card_id card-3-id}]
+        (doseq [user [:rasta :crowberto]]
+          (mt/with-test-user user
+            (let [calls (fn [card-tests]
+                          (t2/with-call-count [call-count]
+                            (doall (t2/hydrate card-tests :can_run))
+                            (call-count)))]
+              (calls [test-1])
+              (testing (str user ", three tests of one card")
+                (is (= (calls [test-1]) (calls [test-1 test-2 test-3]))))
+              (testing (str user ", tests of three cards: at most one more query per card")
+                (is (<= (calls [test-1 card-2-test card-3-test]) (+ (calls [test-1]) 2)))))))))))
 
 (deftest card-run-endpoint-needs-native-queries-on-mbql-card-test
   (mt/test-driver :postgres
@@ -658,7 +664,7 @@
                            :list (:can_run (m/find-first #(= test-id (:id %))
                                                          (mt/user-http-request :crowberto :get 200 "ee/card-test"
                                                                                :card-id card-id :include-archived true)))})]
-          (try
+          (mt/with-model-cleanup [:model/DataTestRun]
             (testing "before the card is archived: true, and the run is accepted"
               (is (= {:get true :list true} (can-run)))
               (mt/user-http-request :crowberto :post 200 (str path "/run")))
@@ -666,9 +672,7 @@
             (testing "after the card is archived the run is refused, so can_run is false"
               (is (=? {:error-code "card-test.archived-subject"}
                       (mt/user-http-request :crowberto :post 422 (str path "/run"))))
-              (is (= {:get false :list false} (can-run))))
-            (finally
-              (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id))))))))
+              (is (= {:get false :list false} (can-run))))))))))
 
 (deftest can-run-is-false-when-a-fixture-input-refuses-the-run-test
   (mt/test-driver :postgres
@@ -687,7 +691,7 @@
                         (:can_run (mt/user-http-request user :get 200 (str "ee/card-test/" test-id))))
               run     (fn [user status test-id]
                         (mt/user-http-request user :post status (str "ee/card-test/" test-id "/run")))]
-          (try
+          (mt/with-model-cleanup [:model/DataTestRun]
             (testing "a user without Data Studio access runs a test whose inputs are rows: true, and the run is accepted"
               (is (true? (can-run :rasta rows-test-id)))
               (run :rasta 200 rows-test-id))
@@ -697,9 +701,7 @@
             (testing "a user without Data Studio access may not read test fixtures, so the run is refused and can_run is false"
               (is (=? {:error-code "card-test.unreadable-fixture"}
                       (run :rasta 403 fixture-test-id)))
-              (is (false? (can-run :rasta fixture-test-id))))
-            (finally
-              (t2/delete! :model/DataTestRun :test_type "card" :test_id [:in [rows-test-id fixture-test-id]]))))))))
+              (is (false? (can-run :rasta fixture-test-id))))))))))
 
 (deftest a-revert-cannot-move-a-test-onto-an-archived-card-test
   (mt/test-driver :postgres

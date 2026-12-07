@@ -52,18 +52,17 @@ type SetupOpts = {
   location?: "published-table" | "data-model";
   trailingSlash?: boolean;
   testId?: number;
+  canRun?: boolean;
 };
 
 function setup({
   location = "published-table",
   trailingSlash = false,
   testId = TEST_ID,
+  canRun = true,
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
-  const database = createMockDatabase({
-    id: DATABASE_ID,
-    native_permissions: "write",
-  });
+  const database = createMockDatabase({ id: DATABASE_ID });
   setupDatabasesEndpoints([database]);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
@@ -90,6 +89,7 @@ function setup({
       id: TEST_ID,
       segment_id: SEGMENT_ID,
       name: "Refunds",
+      can_run: canRun,
     }),
   );
   setupGetSegmentTestEndpointError(MISSING_TEST_ID, {
@@ -175,6 +175,14 @@ describe("SegmentTestRunsPage", () => {
     setup({ testId: MISSING_TEST_ID });
 
     expect(await screen.findByText("No such test")).toBeInTheDocument();
+  });
+
+  it("disables running for users who can't run the test", async () => {
+    setup({ canRun: false });
+
+    expect(
+      await screen.findByRole("button", { name: /Run now/ }),
+    ).toBeDisabled();
   });
 
   it("loads the runs again after a run", async () => {

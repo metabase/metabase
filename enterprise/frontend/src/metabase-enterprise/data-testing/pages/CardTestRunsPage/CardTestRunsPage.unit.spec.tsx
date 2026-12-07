@@ -40,12 +40,19 @@ const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   initialRoute?: string;
+  canRun?: boolean;
   test?: CardTest;
 };
 
 function setup({
   initialRoute = Urls.dataStudioMetricTestRuns(1, 2),
-  test = createMockCardTest({ id: 2, card_id: 1, name: "Refunds" }),
+  canRun = true,
+  test = createMockCardTest({
+    id: 2,
+    card_id: 1,
+    name: "Refunds",
+    can_run: canRun,
+  }),
 }: SetupOpts = {}) {
   let currentTest = test;
   mockGetBoundingClientRect({ width: 1000, height: 600 });
@@ -130,6 +137,14 @@ describe("CardTestRunsPage", () => {
     setup({ initialRoute: Urls.dataStudioMetricTestRuns(1, MISSING_TEST_ID) });
 
     expect(await screen.findByText("No such test")).toBeInTheDocument();
+  });
+
+  it("disables running for users who can't run the test", async () => {
+    setup({ canRun: false });
+
+    expect(
+      await screen.findByRole("button", { name: /Run now/ }),
+    ).toBeDisabled();
   });
 
   it("loads the runs again after a run", async () => {

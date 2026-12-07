@@ -331,7 +331,7 @@
         (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
                        :model/SegmentTest {test-id :id}    (body segment-id)
                        :model/SegmentTest _                (body segment-id)]
-          (try
+          (mt/with-model-cleanup [:model/DataTestRun]
             (mt/with-data-analyst-role! (mt/user->id :lucky)
               (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
                                                                             :perms/create-queries :query-builder-and-native}
@@ -344,24 +344,30 @@
                                                                             :perms/create-queries :query-builder}
                 (testing "a user who may not write native queries on the segment's database: false, and the run is refused"
                   (is (= {:get false :list false} (can-run-flags :lucky segment-id test-id)))
-                  (mt/user-http-request :lucky :post 403 (str "ee/segment-test/" test-id "/run")))))
-            (finally
-              (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id))))))))
+                  (mt/user-http-request :lucky :post 403 (str "ee/segment-test/" test-id "/run")))))))))))
 
 (deftest can-run-of-a-list-loads-the-segments-at-once-test
   (mt/test-driver :postgres
     (mt/with-premium-features data-testing.test-util/data-analyst-features
-      (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
-                     :model/SegmentTest test-1           {:segment_id segment-id}
-                     :model/SegmentTest test-2           {:segment_id segment-id}
-                     :model/SegmentTest test-3           {:segment_id segment-id}]
-        (mt/with-test-user :rasta
-          (let [calls (fn [segment-tests]
-                        (t2/with-call-count [call-count]
-                          (doall (t2/hydrate segment-tests :can_run))
-                          (call-count)))]
-            (calls [test-1])
-            (is (= (calls [test-1]) (calls [test-1 test-2 test-3])))))))))
+      (mt/with-temp [:model/Segment     {segment-id :id}   (data-testing.test-util/from-google-segment)
+                     :model/Segment     {segment-2-id :id} (data-testing.test-util/from-google-segment)
+                     :model/Segment     {segment-3-id :id} (data-testing.test-util/from-google-segment)
+                     :model/SegmentTest test-1             {:segment_id segment-id}
+                     :model/SegmentTest test-2             {:segment_id segment-id}
+                     :model/SegmentTest test-3             {:segment_id segment-id}
+                     :model/SegmentTest segment-2-test     {:segment_id segment-2-id}
+                     :model/SegmentTest segment-3-test     {:segment_id segment-3-id}]
+        (doseq [user [:rasta :crowberto]]
+          (mt/with-test-user user
+            (let [calls (fn [segment-tests]
+                          (t2/with-call-count [call-count]
+                            (doall (t2/hydrate segment-tests :can_run))
+                            (call-count)))]
+              (calls [test-1])
+              (testing (str user ", three tests of one segment")
+                (is (= (calls [test-1]) (calls [test-1 test-2 test-3]))))
+              (testing (str user ", tests of three segments: at most one more query per segment")
+                (is (<= (calls [test-1 segment-2-test segment-3-test]) (+ (calls [test-1]) 2)))))))))))
 
 (deftest tests-of-an-archived-segment-test
   (mt/test-driver :postgres
@@ -429,7 +435,7 @@
                          :list (:can_run (m/find-first #(= test-id (:id %))
                                                        (mt/user-http-request :crowberto :get 200 "ee/segment-test"
                                                                              :segment-id segment-id :include-archived true)))})]
-          (try
+          (mt/with-model-cleanup [:model/DataTestRun]
             (testing "before the segment is archived: true, and the run is accepted"
               (is (= {:get true :list true} (can-run)))
               (mt/user-http-request :crowberto :post 200 (str path "/run")))
@@ -437,9 +443,7 @@
             (testing "after the segment is archived the run is refused, so can_run is false"
               (is (=? {:error-code "segment-test.archived-subject"}
                       (mt/user-http-request :crowberto :post 422 (str path "/run"))))
-              (is (= {:get false :list false} (can-run))))
-            (finally
-              (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id))))))))
+              (is (= {:get false :list false} (can-run))))))))))
 
 (defn- body-of-driver
   "[[body]] with inputs under the current driver's names."
