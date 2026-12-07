@@ -20,6 +20,7 @@ import {
   type BookmarkType,
   type CardType,
   type Collection,
+  type CollectionAuthorityLevel,
   type CollectionContentModel,
   type CollectionEssentials,
   type CollectionId,
@@ -158,7 +159,7 @@ export function filterOutItemsFromInstanceAnalytics<
 export function isOfficialCollection({
   authority_level,
 }: {
-  authority_level?: string | null;
+  authority_level?: CollectionAuthorityLevel;
 }): boolean {
   return (
     PLUGIN_OFFICIAL_COLLECTIONS.isEnabled &&
@@ -167,7 +168,7 @@ export function isOfficialCollection({
 }
 
 export function isRegularCollection(collection: {
-  authority_level?: string | null;
+  authority_level?: CollectionAuthorityLevel;
   type?: CollectionItem["type"];
 }): boolean {
   return (
@@ -177,7 +178,7 @@ export function isRegularCollection(collection: {
 }
 
 export function getCollectionTypeConfig(collection: {
-  authority_level?: string | null;
+  authority_level?: CollectionAuthorityLevel;
   type?: CollectionItem["type"];
 }): CollectionAuthorityLevelConfig | CollectionInstanceAnaltyicsConfig {
   if (isInstanceAnalyticsCollection(collection)) {

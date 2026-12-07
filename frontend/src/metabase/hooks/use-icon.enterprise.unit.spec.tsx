@@ -2,6 +2,7 @@ import { setupEnterprisePlugins } from "__support__/enterprise";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { renderHookWithProviders } from "__support__/ui";
+import type { ObjectWithModel } from "metabase/common/utils/icon";
 import { createMockTokenFeatures } from "metabase-types/api/mocks";
 
 import { useGetIcon } from "./use-icon";
@@ -79,10 +80,10 @@ describe("useGetIcon (enterprise)", () => {
     });
 
     it("official collection in search", () => {
-      const collection = {
+      const collection: ObjectWithModel = {
         id: 101,
         collection_authority_level: "official",
-        model: "collection" as const,
+        model: "collection",
       };
       const getIcon = createGetIcon();
       expect(getIcon(collection).name).toBe("official_collection");
