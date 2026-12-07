@@ -326,6 +326,8 @@ Remote sync uses the same serialization format as the [Metabase CLI serializatio
 
 If you [sync other collections](#syncing-other-collections), Metabase also syncs the questions, models, dashboards, documents, timelines, and events in those collections.
 
+If a synced question, model, or metric has tests, Metabase syncs its tests with it.
+
 **What doesn't sync:**
 
 - Users, groups, and permissions
