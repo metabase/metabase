@@ -402,7 +402,7 @@
   Throws a 400 when `term-queries` or `semantic-queries` holds more than [[max-queries-per-list]] distinct queries."
   [{:keys [term-queries semantic-queries database-id created-at last-edited-at
            entity-types limit metabot profile-id weights
-           created-by archived collection-id offset filters-only? partial-results? vector-selection]}]
+           created-by archived collection-id offset filters-only? partial-results? vector-selection debug?]}]
   (log/infof "[METABOT-SEARCH] Starting search with params: %s"
              {:term-query-count     (count term-queries)
               :semantic-query-count (count semantic-queries)
@@ -442,6 +442,8 @@
         collection-id   (or confined-id collection-id)
         limit           (or limit 50)
         vector-rule     (or vector-selection (metabot.settings/metabot-search-vector-selection))
+        engines         (when debug? (atom (sorted-set)))
+        vector-k        (when (= :floor vector-rule) (metabot.settings/metabot-search-vector-k))
         ;; the user's data lens, computed once for every context built below
         lens            {:is-impersonated-user? (perms/impersonated-user?)
                          :is-sandboxed-user?    (perms/sandboxed-user?)
@@ -462,7 +464,7 @@
                                                           :archived                            (boolean archived)})
                                                   (not= :cutoff vector-rule)
                                                   (assoc :vector-selection vector-rule
-                                                         :vector-k         (metabot.settings/metabot-search-vector-k))
+                                                         :vector-k         vector-k)
                                                   use-verified?
                                                   (assoc :curated true)
                                                   weights
@@ -479,7 +481,9 @@
                                 ;; full ranked pool; the fused ranking is paginated once, below. Applying
                                 ;; offset per query before fusion would page the offset-N tail of each
                                 ;; ranking, which is not the tail of the fused ranking.
-                                ranked         (search/ranked-results search-context)]
+                                ranked         (search/ranked-results
+                                                (cond-> search-context
+                                                  engines (assoc :on-engine #(swap! engines conj (name %)))))]
                             (log/infof "[METABOT-SEARCH] Query returned entity types: %s"
                                        (frequencies (map :model ranked)))
                             ranked))
@@ -533,33 +537,38 @@
         fused-ranked    (concat strong weak)
         ;; Paginate and hydrate the fused ranking exactly once. `search-results` slices to
         ;; [offset, offset+limit), so only the returned page is hydrated.
-        {:keys [data]}  (search/search-results
-                         (search/search-context (merge lens
-                                                       {:search-string      nil
-                                                        :models             search-models
-                                                        :current-user-id    api/*current-user-id*
-                                                        :is-superuser?      api/*is-superuser?*
-                                                        :offset             (or offset 0)
-                                                        :limit              limit}))
-                         search/model-set
-                         (vec fused-ranked))]
-    ;; validate-and-enrich-documents drops stale/unreadable document hits and attaches live write
-    ;; permission. Transforms need no such post-filter: they are :visibility :superuser in search, so
-    ;; a non-superuser never has one in results to begin with.
-    (-> (->> data
-             (map postprocess-search-result)
-             enrich-with-collection-descriptions
-             enrich-with-database-engines
-             enrich-with-portable-entity-ids
-             enrich-with-metric-sources
-             enrich-with-measure-segment-base-tables
-             (validate-and-enrich-documents (boolean archived)))
-        (vary-meta assoc
-                   ;; Every hit pages, weak ones included; only the strong ones count as matches, so a page of
-                   ;; weak hits doesn't promise more.
-                   :total (count fused-ranked)
-                   :strong-total (count strong)
-                   :failed-queries (into [] (comp (mapcat :queries) (distinct)) failed)))))
+        {:keys [data total]}
+        (search/search-results
+         (search/search-context (merge lens {:search-string   nil
+                                             :models          search-models
+                                             :current-user-id api/*current-user-id*
+                                             :is-superuser?   api/*is-superuser?*
+                                             :offset          (or offset 0)
+                                             :limit           limit}))
+         search/model-set
+         (vec fused-ranked))
+        ;; Live document validation can remove stale and unreadable hits from the ranked page.
+        visible         (->> data
+                             (map postprocess-search-result)
+                             enrich-with-collection-descriptions
+                             enrich-with-database-engines
+                             enrich-with-portable-entity-ids
+                             enrich-with-metric-sources
+                             enrich-with-measure-segment-base-tables
+                             (validate-and-enrich-documents (boolean archived)))
+        strong-total    (count strong)]
+    (vary-meta visible merge
+               (cond-> {:total          total
+                        :strong-total   strong-total
+                        :failed-queries (into [] (comp (mapcat :queries) (distinct)) failed)}
+                 debug? (assoc :search-debug {:engines          (vec @engines)
+                                              :vector_selection vector-rule
+                                              :vector_k         vector-k
+                                              :candidates       total
+                                              :close_candidates strong-total
+                                              :page_candidates  (count data)
+                                              :visible          (count visible)
+                                              :beyond_page      (max 0 (- total (or offset 0) (count data)))})))))
 
 (defn- table-refs->results
   [ids]

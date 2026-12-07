@@ -41,7 +41,10 @@
   When the engine has no index that can serve the query, it throws an ex-info with `:search/index-not-found? true`
   in its ex-data. Callers check it with `metabase.search.core/index-not-found?`."
   {:arglists '([search-context])}
-  :search-engine
+  (fn [{:keys [search-engine on-engine]}]
+    (when on-engine
+      (on-engine search-engine))
+    search-engine)
   :hierarchy #'search.hierarchy/hierarchy)
 
 (defmulti model-set

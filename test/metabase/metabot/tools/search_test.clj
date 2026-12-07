@@ -262,6 +262,10 @@
                       (result-notes (:output result))))))
            (testing "an empty first page can still have weak candidates beyond the limit"
              (let [result (invoke-search [#'search/search-tool] {:semantic_queries ["mixed"], :limit 1})]
+               (let [results (search/search {:semantic-queries ["mixed"], :limit 1, :debug? true})]
+                 (is (empty? results))
+                 (is (=? {:candidates 2, :close_candidates 1, :page_candidates 1, :visible 0, :beyond_page 1}
+                         (:search-debug (meta results)))))
                (is (= ["Showing 0 of 2 retrieved candidates." "<no-results>"
                        "Raise `limit` (max 50) to check the remaining candidates." "</no-results>"]
                       (result-notes (:output result))))))))))))
