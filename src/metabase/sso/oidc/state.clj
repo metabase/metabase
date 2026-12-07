@@ -109,6 +109,13 @@
             (= (u/lower-case-en redirect-origin)
                (u/lower-case-en site-origin)))))))
 
+(defn site-redirect-url
+  "The `Location` for `redirect-url` after a login: a relative path gets [[system/site-path]] in front, since a proxy
+  serving Metabase under a path strips it from requests. Other URLs are returned unchanged."
+  [redirect-url]
+  (cond->> redirect-url
+    (and (string? redirect-url) (relative-url? redirect-url)) (str (system/site-path))))
+
 (defn validate-redirect-url!
   "Validates a redirect URL with [[valid-redirect-url?]] and throws a 400 if it is not acceptable.
    This prevents open redirect attacks by ensuring redirects stay within the application.
