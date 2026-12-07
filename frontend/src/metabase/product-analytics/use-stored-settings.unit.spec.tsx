@@ -193,7 +193,7 @@ describe("useStoredSettings", () => {
       expect(result.current.hasUnsavedChanges).toBe(true);
     });
 
-    it("discards the unsaved changes, and browser back doesn't bring them back", () => {
+    it("discards the unsaved changes, and browser back brings them back", () => {
       const { result, router, getHash } = setup({ savedSettings: SAVED });
       act(() => result.current.onChangeSettings({ granularity: "day" }));
       expect(result.current.hasUnsavedChanges).toBe(true);
@@ -205,7 +205,11 @@ describe("useStoredSettings", () => {
       expect(result.current.hasUnsavedChanges).toBe(false);
 
       act(() => router.back());
-      expect(result.current.hasUnsavedChanges).toBe(false);
+      expect(result.current.storedSettings).toEqual({
+        ...SAVED,
+        granularity: "day",
+      });
+      expect(result.current.hasUnsavedChanges).toBe(true);
     });
 
     it("adds no history entry when there's nothing to discard", () => {

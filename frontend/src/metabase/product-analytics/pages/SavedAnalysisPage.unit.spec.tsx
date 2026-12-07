@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
+import { setupEnterprisePlugins } from "__support__/enterprise";
 import { createMockMetadata } from "__support__/metadata";
 import {
   findRequestBodies,
@@ -21,6 +22,7 @@ import {
 } from "__support__/server-mocks";
 import { setupListNotificationEndpoints } from "__support__/server-mocks/notification";
 import type { MockResponse } from "__support__/server-mocks/types";
+import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
 import { act, renderRoutes, screen, waitFor, within } from "__support__/ui";
 import { Api } from "metabase/api";
@@ -32,7 +34,7 @@ import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
 import { createMetadataProvider } from "metabase-lib/test-helpers";
-import type { Card, Dataset } from "metabase-types/api";
+import type { Card, Dataset, TokenFeatures } from "metabase-types/api";
 import {
   createMockCard,
   createMockCollection,
@@ -40,9 +42,12 @@ import {
   createMockDataset,
   createMockField,
   createMockHabitDatasetData,
+  createMockModerationReview,
   createMockProductAnalysis,
   createMockRevision,
+  createMockSettings,
   createMockTable,
+  createMockTokenFeatures,
   createMockUser,
 } from "metabase-types/api/mocks";
 
@@ -153,6 +158,7 @@ type SetupOpts = {
   /** The result of the analysis's own run. By default, `dataset`. */
   adhocRun?: MockResponse<Dataset>;
   initialRoute?: string;
+  tokenFeatures?: Partial<TokenFeatures>;
 };
 
 const setup = ({
@@ -161,7 +167,19 @@ const setup = ({
   cardRun = dataset,
   adhocRun = dataset,
   initialRoute = `/product-analysis/${card.id}`,
+  tokenFeatures,
 }: SetupOpts = {}) => {
+  const state = createMockState({
+    currentUser: createMockUser(),
+    settings: mockSettings(
+      createMockSettings({
+        "token-features": createMockTokenFeatures(tokenFeatures),
+      }),
+    ),
+  });
+  if (tokenFeatures !== undefined) {
+    setupEnterprisePlugins();
+  }
   setupTablesEndpoints([EVENT_TABLE]);
   setupCardEndpoints(card);
   setupCardQueryEndpoints(card, cardRun);
@@ -180,7 +198,7 @@ const setup = ({
   const { router, store } = renderRoutes(toRouteObjects(getRoutes()), {
     initialRoute,
     withUndos: true,
-    storeInitialState: createMockState({ currentUser: createMockUser() }),
+    storeInitialState: state,
   });
   return { router: checkNotNull(router), store };
 };
@@ -698,5 +716,31 @@ describe("SavedAnalysisPage", () => {
         name: "Add this analysis to a dashboard",
       }),
     ).toBeInTheDocument();
+  });
+
+  describe("with content verification", () => {
+    const TOKEN_FEATURES = { content_verification: true };
+
+    it("shows a verified badge by the name of a verified analysis", async () => {
+      setup({
+        card: { ...CARD, moderation_reviews: [createMockModerationReview()] },
+        tokenFeatures: TOKEN_FEATURES,
+      });
+
+      expect(
+        await screen.findByRole("img", { name: "verified icon" }),
+      ).toBeInTheDocument();
+    });
+
+    it("shows no badge by the name of an analysis that isn't verified", async () => {
+      setup({ tokenFeatures: TOKEN_FEATURES });
+
+      expect(
+        await screen.findByDisplayValue("Weekly habit"),
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByRole("img", { name: "verified icon" }),
+      ).not.toBeInTheDocument();
+    });
   });
 });

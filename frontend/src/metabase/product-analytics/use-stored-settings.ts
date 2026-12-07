@@ -94,7 +94,7 @@ export const useStoredSettings = <TSettings>(
 
   const handleDiscardChanges = useCallback(() => {
     if (hash !== "") {
-      navigateToHash("", { replace: true });
+      navigateToHash("", { replace: false });
     }
   }, [hash, navigateToHash]);
 

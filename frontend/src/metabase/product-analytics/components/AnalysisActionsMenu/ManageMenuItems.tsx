@@ -64,7 +64,7 @@ export const ManageMenuItems = ({
               leftSection={<Icon name="trash" />}
               onClick={() => onOpenModal("archive")}
             >
-              {t`Put in trash`}
+              {t`Move to trash`}
             </Menu.Item>
           )}
         </>

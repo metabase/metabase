@@ -285,6 +285,7 @@ export const AnalysisWorkspace = ({
           kind={kind}
           tableName={table?.display_name}
           savedName={saved?.card.name}
+          moderationReviews={saved?.card.moderation_reviews}
           onRename={canRename ? handleRename : undefined}
         />
         <AnalysisToolbar
@@ -387,9 +388,7 @@ export const AnalysisWorkspace = ({
         />
       )}
       <LeaveRouteConfirmModal
-        isEnabled={
-          saved !== undefined && !saved.card.archived && hasUnsavedChanges
-        }
+        isEnabled={!saved?.card.archived && hasUnsavedChanges}
         isLocationAllowed={isLocationAllowed}
       />
     </Stack>

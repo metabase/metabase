@@ -283,7 +283,7 @@ describe("AnalysisActionsMenu", () => {
         "Download results",
         "Move",
         "Duplicate",
-        "Put in trash",
+        "Move to trash",
       ]);
     });
 
@@ -342,7 +342,7 @@ describe("AnalysisActionsMenu", () => {
         screen.queryByRole("menuitem", { name: /Duplicate/ }),
       ).not.toBeInTheDocument();
       expect(
-        screen.getByRole("menuitem", { name: /Move/ }),
+        screen.getByRole("menuitem", { name: /Move$/ }),
       ).toBeInTheDocument();
     });
 
@@ -414,7 +414,7 @@ describe("AnalysisActionsMenu", () => {
       await openMenu();
 
       await userEvent.click(
-        screen.getByRole("menuitem", { name: /Put in trash/ }),
+        screen.getByRole("menuitem", { name: /Move to trash/ }),
       );
 
       expect(
@@ -589,7 +589,7 @@ describe("AnalysisActionsMenu", () => {
         "Caching",
         "Move",
         "Duplicate",
-        "Put in trash",
+        "Move to trash",
       ]);
     });
 
