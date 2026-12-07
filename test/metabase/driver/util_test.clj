@@ -1127,10 +1127,10 @@
         (is (= [] (driver.u/unlisted-connection-parameters ::denylist-driver opts))))))
   (testing "host-carrying, non-host, and disallowed parameters are known without being repeated in the list"
     (is (= ["a"] (driver.u/unlisted-connection-parameters ::empty-connection-parameters-driver
-                                                           "PROXYHOST=h&hostnameInCertificate=h&a=1")))
+                                                          "PROXYHOST=h&hostnameInCertificate=h&a=1")))
     (testing "a disallowed name matches the way the denylist does, by normalized substring"
       (is (= [] (driver.u/unlisted-connection-parameters ::empty-connection-parameters-driver
-                                                          "sslSocket_Factory=x"))))
+                                                         "sslSocket_Factory=x"))))
     (is (= [] (driver.u/unlisted-connection-parameters ::denylist-driver "testSetting=1&otherSetting=2"))))
   (testing "a driver that has not declared its parameters reports nothing"
     (is (nil? (driver/connection-parameters :h2)))
