@@ -98,7 +98,7 @@
     (instance? Temporal value) (t/instant value)
     :else                      value))
 
-(defn- changed-values
+(defn changed-values
   "The entries of `values` that differ from the row `current`."
   [values current]
   (into {}
@@ -304,7 +304,7 @@
                         (match-pass lower-path (comp lower-path :path)))]
     matches))
 
-(defn- published-rule
+(defn published-rule
   "What a merge writes of the `entry` of a Table, or of one of its Fields, when the Table is published on the
   receiver: git owns the columns that a user can set. `receiver-set` are the columns that the receiver's settings row
   marks as set. Returns `:entry`, the entry to write, in which a column that only the sender marks as set has no
@@ -435,6 +435,56 @@
                              (stored table-id))
                       hash-column table-hash))
              batch)))))
+
+(defn merged-tables
+  "The active Tables of the Database with `database-id`, with their stored hashes, by [[unique-key]]."
+  [database-id]
+  (into {} (map (juxt unique-key identity)) (sync.db/active-merged-tables database-id)))
+
+(defn tables-to-apply
+  "The entries of a links or stats `batch` to apply, as `[entry table]`, by the hashes in `hash-column`, `:links_hash`
+  or `:stats_hash`, of the Tables `merged`, from [[merged-tables]]: each entry whose Table was merged and whose stored
+  hash differs, and, as `none`, an entry with no content, each merged Table inside the batch's `:covers` that the
+  batch has no entry for and that has a stored hash. A merged Table is one with a stored tables hash: the others are
+  not the sender's, and are left alone."
+  [hash-column merged {:keys [covers tables]} none]
+  (let [merged?  (fn [table] (some? (:tables_hash table)))
+        in-batch (into #{} (map unique-key) tables)]
+    (into (vec (for [entry (m/distinct-by unique-key tables)
+                     :let  [table (merged (unique-key entry))]
+                     :when (and (merged? table) (not= (:hash entry) (get table hash-column)))]
+                 [entry table]))
+          (for [[k table] merged
+                :when     (and (merged? table)
+                               (some? (get table hash-column))
+                               (not (in-batch k))
+                               (blocks/covered? covers (pages/table-key table)))]
+            [(assoc none :hash nil) table]))))
+
+(defn field-index
+  "The Fields of `fields` by Table id, each as a function of a name to its Field. A name that has no exact match
+  matches case-insensitively, as sync does."
+  [fields]
+  (update-vals (group-by :table_id fields)
+               (fn [table-fields]
+                 (let [exact (m/index-by :name table-fields)
+                       lower (m/index-by (comp u/lower-case-en :name) table-fields)]
+                   (fn [field-name]
+                     (or (exact field-name) (lower (u/lower-case-en field-name))))))))
+
+(defn resolve-field
+  "The receiver's Field for the one-name `path` in the Table with `table-id`, in the [[field-index]] `index`, or nil."
+  [index table-id [field-name & more]]
+  (when (and table-id (nil? more))
+    (when-let [lookup (index table-id)]
+      (lookup field-name))))
+
+(defn published-table-ids
+  "The ids of the Tables with `table-ids` that are published on the receiver."
+  [table-ids]
+  (into #{}
+        (comp (filter (comp true? :is_published)) (map :table_id))
+        (pages/in-batches sync.db/table-user-settings-of-tables (vec table-ids))))
 
 ;;; ------------------------------------------------ Merge ------------------------------------------------
 

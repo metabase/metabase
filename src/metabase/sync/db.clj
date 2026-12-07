@@ -943,13 +943,14 @@
                                                [:id          ::lib.schema.id/table]
                                                [:schema      [:maybe :string]]
                                                [:name        :string]
+                                               [:estimated_row_count [:maybe :int]]
                                                [:tables_hash [:maybe :string]]
                                                [:links_hash  [:maybe :string]]
                                                [:stats_hash  [:maybe :string]]]]
-  "The `id`, `schema` and `name` of the active Tables of the Database with `database-id`, except the defective
-  duplicates, each with its stored merged hashes, which are nil when it has none."
+  "The `id`, `schema`, `name` and `estimated_row_count` of the active Tables of the Database with `database-id`,
+  except the defective duplicates, each with its stored merged hashes, which are nil when it has none."
   [database-id :- ::lib.schema.id/database]
-  (t2/query {:select    [:t.id :t.schema :t.name :h.tables_hash :h.links_hash :h.stats_hash]
+  (t2/query {:select    [:t.id :t.schema :t.name :t.estimated_row_count :h.tables_hash :h.links_hash :h.stats_hash]
              :from      [[(t2/table-name :model/Table) :t]]
              :left-join [[(t2/table-name :model/MetadataSyncMergedHash) :h] [:= :h.table_id :t.id]]
              :where     [:and
