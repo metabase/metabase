@@ -986,7 +986,7 @@
   (try
     (driver/notify-database-updated driver (driver.u/ensure-lib-database database))
     (catch Throwable e
-      (log/errorf "Error notifying the driver of Database %s: %s" (:id database) (ex-message e)))))
+      (log/errorf e "Error notifying the driver of Database %s" (:id database)))))
 
 (def ^:private stubbed
   "The changes that turn a Database into a stub: no connection details, nothing read from the warehouse over a

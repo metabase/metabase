@@ -27,4 +27,4 @@
          (try
            (task.persist-refresh/unschedule-persistence-for-database! database)
            (catch Throwable e
-             (log/warnf "Failed to unschedule the model refresh of Database %s: %s" (:id database) (ex-message e)))))))))
+             (log/warnf e "Failed to unschedule the model refresh of Database %s" (:id database)))))))))
