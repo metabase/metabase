@@ -1386,7 +1386,7 @@
            :raw-count (count raw-results)})))))
 
 (defn- row-present?
-  "Whether a single `(model, id)` row survives `where` against the index `table`."
+  "Whether the source contains a row with this model and id that satisfies the optional filter."
   [db table model id where]
   (some? (jdbc/execute-one! db (sql-format-quoted
                                 {:select [[[:inline 1] :one]]
@@ -1470,7 +1470,9 @@
                     cutoff    (distance-cutoff search-context)]
                 (cond
                   (and distance cutoff (> distance cutoff))
-                  {:type :not-matching, :details (assoc details :max-cosine-distance cutoff)}
+                  (let [keyword-hit? (row-present? db [(keyword-search-query index search-context) :hits] model id nil)]
+                    {:type    (if keyword-hit? :candidate :not-matching)
+                     :details (assoc details :max-cosine-distance cutoff)})
 
                   (and (= :floor (:vector-selection search-context)) distance (> distance max-cosine-distance))
                   {:type    :needs-ranked-search

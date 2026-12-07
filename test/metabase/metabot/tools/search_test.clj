@@ -234,11 +234,12 @@
          [:search.engine/semantic]
          {"mixed"      [deleted weak]
           "stale"      [deleted]
+          "short page" [(dissoc weak :weak_match) deleted (assoc weak :id 2)]
           "truncated"  [deleted (dissoc weak :weak_match)]
           "stale tail" [(dissoc weak :weak_match) deleted (update deleted :id dec)]}
          (fn []
-           (doseq [[query summary note] [["mixed" "Results on this page: 1" "<no-close-matches>"]
-                                         ["stale" "Results on this page: 0" "<no-results>"]]]
+           (doseq [[query summary note] [["mixed" "Total results: 1" "<no-close-matches>"]
+                                         ["stale" "Total results: 0" "<no-results>"]]]
              (let [notes (result-notes (:output (invoke-search [#'search/search-tool] {:semantic_queries [query]})))]
                (is (= [summary note] (take 2 notes)))))
            (testing "a full first page can be followed entirely by stale candidates"
@@ -250,10 +251,20 @@
            (testing "a larger page can recover a close hit after a stale first hit"
              (let [page (fn [limit] (invoke-search [#'search/search-tool]
                                                    {:semantic_queries ["truncated"], :limit limit}))]
-               (is (= ["Results on this page: 0" "<no-results>"
+               (is (= ["Showing 0 of 2 retrieved candidates." "<no-results>"
                        "Raise `limit` (max 50) to check more close candidates." "</no-results>"]
                       (result-notes (:output (page 1)))))
-               (is (= ["Forecast"] (mapv :name (get-in (page 2) [:structured-output :data]))))))))))))
+               (is (= ["Forecast"] (mapv :name (get-in (page 2) [:structured-output :data]))))))
+           (testing "a shortened page distinguishes visible hits from retrieved candidates"
+             (let [result (invoke-search [#'search/search-tool] {:semantic_queries ["short page"], :limit 2})]
+               (is (= ["Showing 1 of 3 retrieved candidates."
+                       "Raise `limit` (max 50) to check the remaining candidates."]
+                      (result-notes (:output result))))))
+           (testing "an empty first page can still have weak candidates beyond the limit"
+             (let [result (invoke-search [#'search/search-tool] {:semantic_queries ["mixed"], :limit 1})]
+               (is (= ["Showing 0 of 2 retrieved candidates." "<no-results>"
+                       "Raise `limit` (max 50) to check the remaining candidates." "</no-results>"]
+                      (result-notes (:output result))))))))))))
 
 (deftest weak-hits-do-not-reorder-strong-ones-test
   (testing "a weak hit ranked above strong ones in a query's list leaves their fused order as it is without it"

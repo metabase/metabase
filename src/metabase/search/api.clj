@@ -18,6 +18,7 @@
    [metabase.search.schema :as search.schema]
    [metabase.search.settings :as search.settings]
    [metabase.search.task.search-index :as task.search-index]
+   [metabase.settings.core :as setting]
    [metabase.task.core :as task]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
@@ -360,6 +361,7 @@
 
   - `vector_selection`: use `floor` to diagnose a semantic search that retains weak hits.
   - `vector_k`: minimum number of vector hits to keep under `floor`, when enough hits are available.
+  Metabot diagnostics default to Metabot's configured selection rule and floor size.
 
   - `for_user_id`: diagnose from another user's perspective (defaults to you). Permission and visibility checks run
     as that user, so a `not-permitted` result means *they* can't see the item.
@@ -377,10 +379,14 @@
   (when (= "indexed-entity" expected-result-type)
     (throw (ex-info (tru "Search debug is not supported for the indexed-entity model.") {:status-code 400})))
   (letfn [(diagnose []
-            (let [context (cond-> (params->search-context query-params)
-                            vector-selection (assoc :vector-selection (keyword vector-selection))
-                            vector-k         (assoc :vector-k vector-k))]
-              (search/diagnose context expected-result-type expected-result-id)))]
+            (let [context  (params->search-context query-params)
+                  metabot? (and (= :metabot (:context context)) (setting/registered? :metabot-search-vector-selection))
+                  rule     (or (keyword vector-selection) (when metabot? (setting/get :metabot-search-vector-selection)))
+                  k        (or vector-k (when (and metabot? (= :floor rule)) (setting/get :metabot-search-vector-k)))]
+              (search/diagnose (cond-> context
+                                 rule (assoc :vector-selection rule)
+                                 k    (assoc :vector-k k))
+                               expected-result-type expected-result-id)))]
     (if (and for-user-id (not= for-user-id api/*current-user-id*))
       ;; Build the context and run every permission/visibility check from the target user's perspective.
       (do (api/check-404 (search.db/user-exists? for-user-id))
