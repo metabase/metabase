@@ -6,6 +6,7 @@ import {
 } from "metabase/common/collections/constants";
 import { isRootCollection } from "metabase/common/collections/utils";
 import { EntityNameCell, type TreeTableColumnDef } from "metabase/ui";
+import * as Urls from "metabase/urls";
 import type {
   Collection,
   CollectionEssentials,
@@ -60,7 +61,7 @@ export function getRows(
 function getNameColumn(): TreeTableColumnDef<OfficialCollectionsTableRow> {
   return {
     id: "name",
-    header: t`Collection`,
+    header: t`Name`,
     enableSorting: true,
     accessorFn: (row) => row.name,
     cell: ({ row }) => {
@@ -84,6 +85,10 @@ export function getColumns(): TreeTableColumnDef<OfficialCollectionsTableRow>[] 
 
 export function getRowId(row: OfficialCollectionsTableRow): string {
   return String(row.id);
+}
+
+export function getRowUrl(row: OfficialCollectionsTableRow): string {
+  return Urls.collection(row);
 }
 
 export function getSubRows(

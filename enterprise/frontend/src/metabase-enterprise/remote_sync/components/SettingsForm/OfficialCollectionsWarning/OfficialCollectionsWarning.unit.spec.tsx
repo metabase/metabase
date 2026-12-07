@@ -24,9 +24,7 @@ describe("OfficialCollectionsWarning", () => {
     await fetchMock.callHistory.flush(true);
     expect(fetchMock.callHistory.called("collection-list")).toBe(false);
     expect(
-      screen.queryByText(
-        "Official collections and verification are hidden with git integration",
-      ),
+      screen.queryByText("Move your old Official collections to git"),
     ).not.toBeInTheDocument();
   });
 });
