@@ -163,16 +163,22 @@ export const runQuestionQuery = ({
     }
 
     const startTime = new Date();
+    getState().qb.cancelQueryController?.abort();
     const cancelQueryController = new AbortController();
+    const { signal } = cancelQueryController;
 
     apiRunQuestionQuery(question, {
       dispatch,
-      signal: cancelQueryController.signal,
+      signal,
       ignoreCache: ignoreCache,
       isDirty: isQueryDirty,
     })
       .then((queryResults) => dispatch(queryCompleted(question, queryResults)))
-      .catch((error) => dispatch(queryErrored(startTime, error)));
+      .catch((error) => {
+        if (!signal.aborted) {
+          dispatch(queryErrored(startTime, error));
+        }
+      });
 
     dispatch({ type: RUN_QUERY_TYPE, payload: { cancelQueryController } });
   };
