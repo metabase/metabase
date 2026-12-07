@@ -21,8 +21,16 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]))
 
+(set! *warn-on-reflection* true)
+
 (mr/def ::future
   [:fn {:error/message "A future"} future?])
+
+(defn- interrupted?
+  "Whether `e`, or an exception that caused it, comes from interrupting this thread, as cancelling a future does."
+  [e]
+  (or (.isInterrupted (Thread/currentThread))
+      (some #(instance? InterruptedException %) (take-while some? (iterate ex-cause e)))))
 
 (mu/defn- legacy-result-metadata-future :- ::future
   [query :- ::lib-be.schema/maybe-legacy-or-empty-query]
@@ -37,8 +45,9 @@
           (compute)
           (catch Throwable e
             ;; This runs on the caller's transaction, so it sees the rows the transaction has not committed yet. When
-            ;; the transaction ends first, its connection is closed: compute again on a connection of our own.
-            (if (and started-in-transaction? (not (mdb/in-transaction?)))
+            ;; the transaction ends first, its connection is closed: compute again on a connection of our own, unless
+            ;; the computation was cancelled.
+            (if (and started-in-transaction? (not (mdb/in-transaction?)) (not (interrupted? e)))
               (mdb/call-outside-transaction compute)
               (throw e))))
         (catch Throwable e

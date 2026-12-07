@@ -341,8 +341,7 @@
 
 (defn call-outside-transaction
   "Call `thunk` with every transaction-scoped binding cleared, and return its result.
-  Wrap the body of a `future` started inside a transaction with this when it may query the app DB, so it gets a
-  connection of its own: the transaction's goes back to the pool when the transaction ends."
+  Use it to query the app DB from a thread that inherited a transaction: `thunk` gets a connection of its own."
   [thunk]
   ;; A callback may start async work, such as a `future`, and that work must not inherit this transaction.
   ;; It needs its own connection, because this one goes back to the pool when the callback returns.

@@ -202,8 +202,8 @@
 
 (deftest async-metadata-of-card-created-in-transaction-test
   (testing "Result metadata that is not ready until a surrounding transaction has committed is still saved"
-    ;; The metadata is computed on another thread, which must not use the transaction's connection: it is closed by
-    ;; the time a slow query finishes.
+    ;; The metadata is computed on another thread, on the caller's transaction. The test holds it until the
+    ;; transaction has committed and closed that connection, so it must be computed again on a connection of its own.
     (let [orig (mt/original-fn #'qp.metadata/result-metadata*)
           gate (promise)]
       (mt/with-dynamic-fn-redefs [qp.metadata/result-metadata* (fn [query user-id]
@@ -212,22 +212,38 @@
         (mt/with-current-user (mt/user->id :crowberto)
           (mt/with-model-cleanup [:model/Card]
             (try
-              (let [row  (card/new-card-row {:name                   (mt/random-name)
-                                             :display                :table
-                                             :dataset_query          (lib/native-query (mt/metadata-provider)
-                                                                                       "SELECT 1 AS x, 2 AS y")
-                                             :visualization_settings {}}
-                                            (mt/user->id :crowberto))
+              (let [row     (card/new-card-row {:name                   (mt/random-name)
+                                                :display                :table
+                                                :dataset_query          (lib/native-query (mt/metadata-provider)
+                                                                                          "SELECT 1 AS x, 2 AS y")
+                                                :visualization_settings {}}
+                                               (mt/user->id :crowberto))
                     ;; an endpoint has loaded the user for its permission checks before it opens the transaction
-                    _    @api/*current-user*
-                    card (t2/with-transaction [_conn]
-                           (first (card/create-cards! [row])))]
-                (is (empty? (:result_metadata card)))
+                    _       @api/*current-user*
+                    created (t2/with-transaction [_conn]
+                              (first (card/create-cards! [row])))
+                    stored  #(t2/select-one-fn :result_metadata :model/Card :id (:id created))]
+                (is (empty? (:result_metadata created)))
                 (deliver gate true)
                 (is (= ["X" "Y"]
-                       (map :name (u/poll {:thunk       #(t2/select-one-fn :result_metadata :model/Card :id (:id card))
-                                           :done?       seq
-                                           :timeout-ms  10000
-                                           :interval-ms 50})))))
+                       (map :name (u/poll {:thunk stored, :done? seq, :timeout-ms 10000, :interval-ms 50})))))
               (finally
                 (deliver gate true)))))))))
+
+(deftest cancelled-metadata-computation-is-not-retried-test
+  (testing "Cancelling the metadata computation after its transaction has ended does not start another one"
+    (let [calls   (atom 0)
+          started (promise)
+          retried (promise)]
+      (mt/with-dynamic-fn-redefs [qp.metadata/result-metadata* (fn [_query _user-id]
+                                                                 (when (= 2 (swap! calls inc))
+                                                                   (deliver retried true))
+                                                                 (deliver started true)
+                                                                 ;; block until interrupted
+                                                                 @(promise))]
+        (let [metadata (t2/with-transaction [_conn]
+                         (#'card.metadata/legacy-result-metadata-future
+                          (lib/native-query (mt/metadata-provider) "SELECT 1 AS x")))]
+          (is (true? (deref started 10000 false)))
+          (future-cancel metadata)
+          (is (= ::not-retried (deref retried 1000 ::not-retried))))))))
