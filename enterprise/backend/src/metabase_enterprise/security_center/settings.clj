@@ -119,8 +119,7 @@
   "The last result of each background health check, keyed by check id: what its refresh returned, and when."
   :type               :json
   :default            nil
-  ;; holds statuses and database ids and names only, no secrets
-  :encryption         :no
+  :encryption         :when-encryption-key-set
   :feature            :admin-security-center
   :visibility         :internal
   :export?            false
