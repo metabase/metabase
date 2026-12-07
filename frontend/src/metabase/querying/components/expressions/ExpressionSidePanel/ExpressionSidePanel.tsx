@@ -156,6 +156,7 @@ export function ExpressionSidePanel({
             value={tab}
             onChange={setTab}
             fullWidth
+            classNames={{ root: S.tabs, label: S.tabLabel }}
           />
         </div>
 

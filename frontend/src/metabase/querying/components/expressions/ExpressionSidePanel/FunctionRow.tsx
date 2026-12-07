@@ -3,7 +3,7 @@ import { Icon, NavLink } from "metabase/ui";
 import type { Database, IconName } from "metabase-types/api";
 
 import S from "./ExpressionSidePanel.module.css";
-import type { SidePanelIconName } from "./content";
+import { type SidePanelIconName, getFunctionSummary } from "./content";
 import type { SidePanelFunctionRow } from "./utils";
 
 type FunctionRowProps = {
@@ -14,12 +14,15 @@ type FunctionRowProps = {
 
 /**
  * A function in the docs panel: the app's NavLink, with the section's type
- * icon, the name, the description below it, and a chevron. Clicking it opens
+ * icon, the name, a short summary below it, and a chevron. Clicking it opens
  * the function's page.
  */
 export function FunctionRow({ row, database, onOpen }: FunctionRowProps) {
-  const description =
+  const summary = getFunctionSummary(row.name);
+  const helpText =
     database != null ? getHelpText(row.name, database)?.description : null;
+  const description =
+    summary ?? (helpText != null ? toPlainText(helpText) : undefined);
 
   return (
     <NavLink
@@ -39,7 +42,7 @@ export function FunctionRow({ row, database, onOpen }: FunctionRowProps) {
           {row.hint != null && <span className={S.hint}>{row.hint}</span>}
         </>
       }
-      description={description != null ? toPlainText(description) : undefined}
+      description={description}
       leftSection={<Icon name={FUNCTION_ROW_ICONS[row.icon]} />}
       rightSection={<Icon name="chevronright" />}
       // Unsupported functions stay clickable: their page says why.

@@ -17,6 +17,7 @@ import {
   type SidePanelItem,
   type SidePanelTab,
   TIME_FUNCTIONS,
+  getFunctionSummary,
   getSidePanelSections,
 } from "./content";
 
@@ -79,6 +80,10 @@ export function getSidePanelView({
   const describes = (row: SidePanelRow) => {
     if (row.type === "template") {
       return matches(row.description);
+    }
+    const summary = getFunctionSummary(row.name);
+    if (summary != null && matches(summary)) {
+      return true;
     }
     if (database == null) {
       return false;

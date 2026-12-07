@@ -142,6 +142,88 @@ export const FUNCTION_ICONS: Record<string, SidePanelIconName> = {
 export const TIME_FUNCTIONS = new Set(["hour", "minute", "second"]);
 
 /** The label of the templates' tab: what they are called in each editor. */
+/**
+ * A short summary of a function, for its row in the list. Its page shows the
+ * full description. Aggregation functions have none and show the full one.
+ */
+export function getFunctionSummary(name: string): string | undefined {
+  return getFunctionSummaries()[name];
+}
+
+function getFunctionSummaries(): Record<string, string> {
+  return {
+    // Logic
+    between: t`Checks whether a date or number falls within a range, including both ends.`,
+    case: t`Checks conditions in order and gives the result for the first one that's true.`,
+    coalesce: t`Gives the first value that isn't missing, checking from left to right.`,
+    isEmpty: t`Checks whether text is blank or missing.`,
+    isNull: t`Checks whether a value is missing.`,
+    in: t`Checks whether a value matches any of the values you list.`,
+    notEmpty: t`Checks that text isn't blank or missing.`,
+    notIn: t`Checks that a value matches none of the values you list.`,
+    notNull: t`Checks that a value isn't missing.`,
+    // Text
+    collate: t`Sets the language rules used to sort and compare text.`,
+    concat: t`Joins two or more pieces of text together.`,
+    length: t`Counts the characters in a text.`,
+    lower: t`Changes text to lower case.`,
+    lTrim: t`Removes spaces from the start of a text.`,
+    replace: t`Replaces text with other text, everywhere it appears.`,
+    rTrim: t`Removes spaces from the end of a text.`,
+    trim: t`Removes spaces from the start and end of a text.`,
+    upper: t`Changes text to upper case.`,
+    domain: t`Gets the domain name from a URL or email.`,
+    host: t`Gets the domain name and its ending from a URL or email.`,
+    path: t`Gets the page path from a URL.`,
+    regexExtract: t`Gets the first part of a text that matches a pattern, written as a regular expression.`,
+    subdomain: t`Gets the subdomain from a URL.`,
+    substring: t`Gets part of a text, starting at the position you choose.`,
+    splitPart: t`Splits text wherever a separator appears and gives you one of the pieces.`,
+    contains: t`Checks whether text includes any of the words you're looking for.`,
+    doesNotContain: t`Checks that text includes none of the words you're looking for.`,
+    endsWith: t`Checks whether text ends with any of the words you're looking for.`,
+    startsWith: t`Checks whether text starts with any of the words you're looking for.`,
+    // Dates
+    year: t`Gets the year from a date.`,
+    month: t`Gets the month from a date, as a number.`,
+    quarter: t`Gets the quarter from a date, as a number.`,
+    week: t`Gets the week of the year from a date, as a number.`,
+    day: t`Gets the day of the month from a date, as a number.`,
+    weekday: t`Gets the day of the week from a date, as a number.`,
+    hour: t`Gets the hour from a date and time, as a number.`,
+    minute: t`Gets the minutes from a date and time, as a number.`,
+    second: t`Gets the seconds from a date and time, as a number.`,
+    now: t`Gets the current date and time.`,
+    today: t`Gets today's date.`,
+    convertTimezone: t`Changes a date and time to another time zone.`,
+    datetimeAdd: t`Adds an amount of time to a date.`,
+    datetimeDiff: t`Counts the time from one date to another, in the unit you choose.`,
+    datetimeSubtract: t`Subtracts an amount of time from a date.`,
+    interval: t`Checks whether a date falls in a period relative to now.`,
+    intervalStartingFrom: t`Checks whether a date falls in a period that begins at a distance from now.`,
+    relativeDateTime: t`Gets a point in time counted from now, such as 30 days ago. Rounds down to the unit you choose.`,
+    timeSpan: t`Creates a length of time, such as 7 days, to add to or subtract from a date.`,
+    // Numbers
+    abs: t`Removes the minus sign from a number, so it's always positive.`,
+    exp: t`Raises e (about 2.718) to the power of a number.`,
+    log: t`Gets the base 10 logarithm of a number.`,
+    power: t`Raises a number to a power.`,
+    sqrt: t`Gets the square root of a number.`,
+    ceil: t`Rounds a number up to a whole number.`,
+    float: t`Turns text into a decimal number.`,
+    floor: t`Rounds a number down to a whole number.`,
+    integer: t`Turns text or a decimal number into a whole number. Decimals are rounded.`,
+    round: t`Rounds a number to the nearest whole number.`,
+    // Conversion and format
+    date: t`Turns text, or a date and time, into a date without the time.`,
+    datetime: t`Turns text or bytes into a date and time.`,
+    dayName: t`Gets the name of a weekday from its number.`,
+    monthName: t`Gets the short name of a month from its number, such as "Oct".`,
+    text: t`Turns a number or a date into text.`,
+    quarterName: t`Gets the name of a quarter from its number, such as "Q1".`,
+  };
+}
+
 export function getTemplatesTabLabel(expressionMode: Lib.ExpressionMode) {
   switch (expressionMode) {
     case "filter":

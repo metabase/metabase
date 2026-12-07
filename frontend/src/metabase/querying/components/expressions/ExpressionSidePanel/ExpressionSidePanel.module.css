@@ -58,6 +58,23 @@
   padding: 0 var(--mantine-spacing-xl);
 }
 
+/* The switch: 14px bold labels, 25px high, both in the primary text color */
+.tabs {
+  padding: 4px;
+}
+
+.tabLabel {
+  height: 25px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--mantine-font-size-md);
+  font-weight: 700;
+  line-height: 1.22;
+  color: var(--mb-color-text-primary);
+}
+
 /* Everything below the switch. The list scrolls up to 16px under the switch,
    and starts 32px below that: 48px in all. */
 .scrollArea {
@@ -148,6 +165,11 @@
   height: calc(var(--mantine-font-size-md) * 1.22); /* md line height */
 }
 
+/* 12px between the text and the chevron */
+.functionLinkSection[data-position="right"] {
+  margin-left: var(--mantine-spacing-md);
+}
+
 /* The name: 14px regular, like a menu item */
 .functionLinkLabel {
   display: flex;
@@ -156,9 +178,13 @@
   color: var(--mb-color-text-primary);
 }
 
-/* The description: 12px, 4px below the name and lined up with it */
+/* The description: 12px, 4px below the name and lined up with it. A
+   one-line description is 16px high, the height of an icon, and centered. */
 .functionLinkDescription {
-  margin-top: var(--mantine-spacing-xs);
+  display: flex;
+  align-items: center;
+  min-height: 16px;
+  margin-top: 4px;
   font-size: var(--mantine-font-size-sm);
   line-height: var(--mantine-line-height-sm);
   color: var(--mb-color-text-secondary);
@@ -179,7 +205,7 @@
 .snippet {
   display: flex;
   flex-direction: column;
-  gap: var(--mantine-spacing-xs);
+  gap: 4px;
   width: 100%;
   padding: var(--mantine-spacing-md) var(--mantine-spacing-xl);
   text-align: left;
