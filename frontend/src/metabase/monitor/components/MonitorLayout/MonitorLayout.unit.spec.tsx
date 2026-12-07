@@ -4,7 +4,6 @@ import { type ReactNode, memo, useState } from "react";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupPropertiesEndpoints,
-  setupRemoteSyncEndpoints,
   setupSettingsEndpoints,
   setupUserKeyValueEndpoints,
 } from "__support__/server-mocks";
@@ -97,7 +96,6 @@ const setup = ({
   }
   if (withRemoteSyncPlugin) {
     setupEnterpriseOnlyPlugin("remote_sync");
-    setupRemoteSyncEndpoints();
   }
 
   setupSettingsEndpoints([]);

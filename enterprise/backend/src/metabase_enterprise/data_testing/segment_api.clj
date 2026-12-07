@@ -3,9 +3,11 @@
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.segment-test :as data-testing.models.segment-test]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
@@ -101,7 +103,7 @@
    body :- ::update-request]
   (let [segment-test (api/read-check :model/SegmentTest id)]
     (api/update-check segment-test body)
-    (refusing #(data-testing.models.segment-test/check-edit (merge segment-test body) (vec (keys body))))
+    (refusing #(data-testing.models/check-edit :model/SegmentTest (merge segment-test body) (vec (keys body))))
     (when (seq body)
       (data-testing.models.segment-test/update-segment-tests! [(assoc body :id id)])))
   (data-testing.db/segment-test id))
@@ -127,15 +129,16 @@
   A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started
   and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was
   refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was,
-  including the 403 for a user whose connection to the database is impersonated; a missing test (404), missing read
-  or run permission (403) or missing feature (402) carries none.
+  including the two 403s: the one for a user whose connection to the database is impersonated, and
+  `segment-test.unreadable-fixture`, for an input that names a test fixture when the user may not read test
+  fixtures. A missing test (404), missing read or run permission (403) or missing feature (402) carries none.
 
   A run of a test whose segment is archived is refused. A run of a test of a segment whose definition names no table,
   or names a table that no longer exists, is refused as one whose query cannot be compiled."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [segment-test (api/read-check :model/SegmentTest id)]
-    (refusing #(data-testing.runner/check-not-impersonated
+    (refusing #(data-testing.subject/check-not-impersonated
                 (data-testing.models.segment-test/segment-database-id
                  (some-> (:segment_id segment-test) data-testing.db/segment))))
     (api/check-403 (mi/can-query? (t2/hydrate segment-test :can_query)))

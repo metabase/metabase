@@ -14,6 +14,7 @@
 
     subject-plan (app-db)     : the database, the subject's SQL, the names of its output
       → user (app-db)           : refuse a user whose connection to the database is impersonated
+      → write login (app-db)    : refuse a subject that modifies tables on a database with no writable connection
       → comments (pure)         : refuse SQL with a comment form that the database reads differently
       → referenced tables (pure): the tables the SQL reads or writes
       → statements (pure)       : refuse SQL that holds a statement the parser keeps as text
@@ -36,9 +37,11 @@
    [metabase-enterprise.data-testing.expectations.empty]
    [metabase-enterprise.data-testing.expectations.equals]
    [metabase-enterprise.data-testing.expectations.protocol :as expectations.protocol]
+   [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
+   [metabase-enterprise.data-testing.subject.action]
    [metabase-enterprise.data-testing.subject.card]
    [metabase-enterprise.data-testing.subject.segment]
    [metabase-enterprise.data-testing.subject.transform]
@@ -46,6 +49,7 @@
    [metabase-enterprise.data-testing.validator :as data-testing.validator]
    [metabase.api.common :as api]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.common :as lib.schema.common]
@@ -59,7 +63,8 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.util.malli.schema :as ms]
+   [metabase.workspaces.core :as workspaces]))
 
 (set! *warn-on-reflection* true)
 
@@ -68,6 +73,7 @@
 (comment
   metabase-enterprise.data-testing.expectations.empty/keep-me
   metabase-enterprise.data-testing.expectations.equals/keep-me
+  metabase-enterprise.data-testing.subject.action/keep-me
   metabase-enterprise.data-testing.subject.card/keep-me
   metabase-enterprise.data-testing.subject.segment/keep-me
   metabase-enterprise.data-testing.subject.transform/keep-me)
@@ -333,18 +339,6 @@
                                (expectations.protocol/build expectation) labels))
           expectations)))
 
-(mu/defn check-not-impersonated :- :nil
-  "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is
-  impersonated; do nothing when `db-id` is nil. Throws a 403 when `db-id` is given and no current user is bound."
-  [db-id :- [:maybe ::lib.schema.id/database]]
-  ;; A run executes its statements on a connection of its own, outside the query processor, which checks an
-  ;; impersonated user's native SQL statement by statement.
-  (when (and db-id (perms/impersonation-enforced-for-db? db-id))
-    (throw (data-testing.errors/ex
-            ::data-testing.errors/impersonated-user
-            (tru "A user whose connection to this database is impersonated can''t create or run data tests, or change what they test.")
-            {}))))
-
 (defn runnable-database-ids
   "Those of `db-ids` where the current user may run native SQL and their connection is not impersonated. A run sends
   a test's SQL outside the query processor, which is what refuses an impersonated user's SQL that could leave the
@@ -359,7 +353,7 @@
   "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is
   impersonated, and a 403 unless [[runnable-database-ids]] holds it, as it never does when `db-id` is nil."
   [db-id :- [:maybe ::lib.schema.id/database]]
-  (check-not-impersonated db-id)
+  (data-testing.subject/check-not-impersonated db-id)
   (api/check-403 (and db-id (contains? (runnable-database-ids [db-id]) db-id)))
   nil)
 
@@ -381,6 +375,20 @@
                 {})))
       plan)))
 
+(mu/defn- check-own-write-connection
+  "Refuse a test of a subject that modifies tables unless `database` has a writable connection.
+
+  A data test runs on the database's default connection. An action runs on the writable connection, and falls back
+  to the default one when none is configured: the login the test runs on is then one that can write to the real
+  tables. A workspace instance is not refused: it runs no action."
+  [database :- ::lib.schema.metadata/database]
+  (when-not (or (workspaces/workspace-mode?)
+                (seq (driver.conn/details-for-exact-type database :write-data)))
+    (throw (data-testing.errors/ex
+            ::data-testing.errors/shared-write-login
+            (tru "A test of a query that modifies tables needs a writable connection on the database. Without one, the query writes through the connection that its tests run on.")
+            {}))))
+
 (mu/defn- validated-plan :- ::plan
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
   against, a temp table per input and one for its output unless it modifies tables, the subject's query rewritten to
@@ -388,21 +396,28 @@
   after the subject's query is compiled and before its SQL is parsed or checked, and throws when the current user may
   not go on.
 
-  Throws the run's typed refusals — an archived subject, parameter values that the subject does not take, a `now` on
-  SQL written by hand, a current user whose connection to the database is impersonated, an untestable subject or
-  driver, SQL that holds a comment form the database reads differently, SQL that will not parse, SQL that holds a
-  statement the parser keeps as text, SQL that names one table under two catalogs, a table reference that cannot be
-  replaced in the SQL's text, a test the validator rejects — so a caller that only wants the answer to \"could this
-  run?\" gets it by asking for the plan and discarding it. Throws a 403 when no current user is bound."
-  [subject-type                                 :- ::data-testing.subject/subject-type
-   subject                                      :- ::data-testing.subject/subject
-   {:keys [inputs expectations] :as definition} :- ::definition
-   check-user                                   :- ifn?]
+  Throws the run's typed refusals — an archived subject, an input that names a fixture the current user may not read
+  or this instance lacks, parameter values that the subject does not take, a `now` on SQL written by hand, a current
+  user whose connection to the database is impersonated, an untestable subject or driver, a subject that modifies
+  tables on a database with no writable connection, SQL that holds a comment form the database reads differently, SQL
+  that will not parse, SQL that holds a statement the parser keeps as text, SQL that names one table under two
+  catalogs, a table reference that cannot be replaced in the SQL's text, a test the validator rejects — so a caller
+  that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it. Throws a 403
+  when no current user is bound.
+
+  An input that names a fixture is read as the fixture's rows written in the test, so every check on rows applies to
+  it, and the subject's plan reads it as those rows."
+  [subject-type                          :- ::data-testing.subject/subject-type
+   subject                               :- ::data-testing.subject/subject
+   {:keys [expectations] :as definition} :- ::definition
+   check-user                            :- ifn?]
   (data-testing.subject/check-not-archived subject-type subject)
-  (let [{:keys [database compiled writes? output-tables output-token output-label]}
-        (subject-plan subject-type subject definition)
+  (let [inputs         (data-testing.fixture/resolve-inputs (:inputs definition))
+        {:keys [database compiled writes? output-tables output-token output-label]}
+        (subject-plan subject-type subject (assoc definition :inputs inputs))
         _              (check-user (:id database))
         writes?        (boolean writes?)
+        _              (when writes? (check-own-write-connection database))
         driver         (keyword (:engine database))
         _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))
@@ -448,7 +463,7 @@
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
    definition   :- ::definition]
-  (validated-plan subject-type subject definition check-not-impersonated)
+  (validated-plan subject-type subject definition data-testing.subject/check-not-impersonated)
   nil)
 
 (mu/defn- run-refusal :- [:maybe ::data-testing.schema/run-refusal]

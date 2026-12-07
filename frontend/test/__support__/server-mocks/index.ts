@@ -50,6 +50,7 @@ export * from "./native-query-snippet";
 export * from "./oauth";
 export * from "./people";
 export * from "./performance";
+export * from "./permission-preview";
 export * from "./permissions";
 export * from "./premium-features";
 export * from "./public";

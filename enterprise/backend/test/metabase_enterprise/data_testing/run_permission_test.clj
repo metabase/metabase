@@ -202,32 +202,40 @@
             :transform      {:path (str "ee/transform-test/" (:id transform-test)) :subject transform}
             :suite-run-path (str "ee/test-suite/" suite-id "/run")})))))
 
+(defn- test-types-in
+  "The test types that `tests` holds a test of."
+  [tests]
+  (filterv tests [:card :segment :transform :action]))
+
 (defn- runs-every-test
   "Asserts that `user` runs the test of each type among `tests` alone, and all of them in the suite."
   [user tests]
-  (doseq [test-type [:card :segment :transform]]
+  (doseq [test-type (test-types-in tests)]
     (testing (str "the " (name test-type) " test runs")
       (is (= "passed" (:status (mt/user-http-request user :post 200 (str (get-in tests [test-type :path]) "/run")))))))
   (testing "the suite runs every member"
-    (is (=? {:status "passed" :members [{:status "passed"} {:status "passed"} {:status "passed"}]}
-            (mt/user-http-request user :post 200 (:suite-run-path tests))))))
+    (let [response (mt/user-http-request user :post 200 (:suite-run-path tests))]
+      (is (= "passed" (:status response)))
+      (is (= (mapv (constantly "passed") (test-types-in tests)) (mapv :status (:members response)))))))
 
 (defn- runs-no-test
-  "Asserts that `user`, who reads each test among `tests` and may run its subject, is refused a run of each with a
-  403 that says nothing more, and that the suite runs no member for them."
+  "Asserts that `user`, who reads each test among `tests` and may run its subject where `tests` gives one, is refused
+  a run of each with a 403 that says nothing more, and that the suite runs no member for them."
   [user tests]
-  (doseq [test-type [:card :segment :transform]
+  (doseq [test-type (test-types-in tests)
           :let      [{:keys [path subject]} (get tests test-type)]]
     (testing (str "the " (name test-type) " test")
-      (testing "premise: the user reads the test and may run its subject"
-        (mt/user-http-request user :get 200 path)
-        (is (mt/with-test-user user (mi/can-query? (t2/hydrate subject :can_query)))))
+      (testing "premise: the user reads the test"
+        (mt/user-http-request user :get 200 path))
+      (when subject
+        (testing "premise: the user may run its subject"
+          (is (mt/with-test-user user (mi/can-query? (t2/hydrate subject :can_query))))))
       (testing "the run is refused, with the status and a plain message only"
         (is (= refusal-message (mt/user-http-request user :post 403 (str path "/run")))))))
   (testing "the suite runs no member"
     (let [response (mt/user-http-request user :post 200 (:suite-run-path tests))]
-      (is (=? {:status "failed" :members [{:status "forbidden"} {:status "forbidden"} {:status "forbidden"}]}
-              response))
+      (is (= "failed" (:status response)))
+      (is (= (mapv (constantly "forbidden") (test-types-in tests)) (mapv :status (:members response))))
       (is (not-any? #(or (contains? % :result) (contains? % :error)) (:members response))))))
 
 (deftest a-run-needs-native-queries-on-the-database-and-no-sandbox-test
@@ -269,6 +277,81 @@
                  (runs-no-test :lucky tests)
                  (testing "control: an admin runs them"
                    (runs-every-test :crowberto tests)))))))))))
+
+(defn- do-with-an-action-test!
+  "Calls `f` with `{:action {:path}}` for a passing test of a query action that all users read, and `:suite-run-path`,
+  the run path of a suite of that test."
+  [f]
+  (mt/with-temp [:model/Collection {coll-id :id} {}]
+    (mt/with-actions [_                   {:type          :model
+                                           :dataset_query (data-testing.test-util/table-query :categories)
+                                           :collection_id coll-id}
+                      {:keys [action-id]} {}]
+      (mt/with-temp [:model/ActionTest action-test    {:action_id    action-id
+                                                       :parameters   {"id" 1 "name" "Wood"}
+                                                       :inputs       [(data-testing.test-util/categories-input)]
+                                                       :expectations [(data-testing.test-util/categories-named "Wood Shop" "Food")]}
+                     :model/TestSuite  {suite-id :id} {}]
+        (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+        (data-testing.test-util/add-members! suite-id [[:action (:entity_id action-test)]])
+        (mt/with-model-cleanup [:model/DataTestRun :model/TestSuiteRun]
+          (f {:action         {:path (str "ee/action-test/" (:id action-test))}
+              :suite-run-path (str "ee/test-suite/" suite-id "/run")}))))))
+
+(deftest an-action-test-run-needs-native-queries-on-the-database-and-no-sandbox-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features (conj data-testing.test-util/data-analyst-features :sandboxes)
+      (data-testing.test-util/with-actions-test-data-and-a-writable-connection
+        (mt/with-non-admin-groups-no-root-collection-perms
+          (mt/with-data-analyst-role! (mt/user->id :lucky)
+            (testing "an admin runs the test"
+              (do-with-an-action-test! #(runs-every-test :crowberto %)))
+            (perms.tu/with-no-data-perms-for-all-users!
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                            :perms/create-queries :query-builder}
+                (testing "a user who views every table of the database, without native queries, does not run it"
+                  (do-with-an-action-test!
+                   (fn [tests]
+                     (runs-no-test :lucky tests)
+                     (testing "control: an admin runs it"
+                       (runs-every-test :crowberto tests))))))
+              (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data      :unrestricted
+                                                                            :perms/create-queries :query-builder-and-native}
+                (testing "a user with native queries on the database"
+                  (do-with-an-action-test!
+                   (fn [tests]
+                     (runs-every-test :lucky tests)
+                     (testing "is refused for the database when actions are disabled on it, as an admin is"
+                       (mt/with-actions-disabled
+                         (doseq [user [:lucky :crowberto]]
+                           (is (= "action-test.actions-disabled"
+                                  (:error-code (mt/user-http-request user :post 422
+                                                                     (str (get-in tests [:action :path]) "/run")))))))))))
+                (testing "a user who may not view a table of the database does not run it"
+                  (mt/with-perm-for-group-and-table! (perms-group/all-users) (mt/id :categories) :perms/view-data :blocked
+                    (do-with-an-action-test!
+                     (fn [tests]
+                       (runs-no-test :lucky tests)
+                       (testing "control: an admin runs it"
+                         (runs-every-test :crowberto tests))))))))
+            (testing "a user with a sandbox on a table of the database, whose group has native queries there, does not run it"
+              ;; The sandbox is set by hand: `with-gtaps!` works on a copy of the Database.
+              (perms.tu/with-no-data-perms-for-all-users!
+                (mt/with-temp [:model/PermissionsGroup           {group-id :id} {}
+                               :model/PermissionsGroupMembership _              {:group_id group-id :user_id (mt/user->id :lucky)}
+                               :model/Sandbox                    _              {:group_id             group-id
+                                                                                 :table_id             (mt/id :categories)
+                                                                                 :attribute_remappings {"name" [:dimension [:field (mt/id :categories :name) nil]]}}]
+                  (perms/set-database-permission! group-id (mt/id) :perms/view-data :unrestricted)
+                  (perms/set-database-permission! group-id (mt/id) :perms/create-queries :query-builder-and-native)
+                  (met/with-user-attributes! :lucky {"name" "Toy"}
+                    (testing "premise: the sandbox is enforced for the user"
+                      (is (mt/with-test-user :lucky (perms/sandboxed-user-for-db? (mt/id)))))
+                    (do-with-an-action-test!
+                     (fn [tests]
+                       (runs-no-test :lucky tests)
+                       (testing "control: an admin runs it"
+                         (runs-every-test :crowberto tests))))))))))))))
 
 ;;; --------------------------------------------------- A revert ---------------------------------------------------
 
@@ -456,3 +539,59 @@
                                                       :name "no rows"
                                                       :sql  "SELECT * FROM public.venues_summary WHERE id < 0"}])}
                              transform-a-id transform-b-id)))))))))))))))
+
+(deftest only-a-user-who-may-edit-the-action-changes-the-subject-of-an-action-test-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (data-testing.test-util/with-actions-test-data-and-a-writable-connection
+        (mt/with-non-admin-groups-no-root-collection-perms
+          (perms.tu/with-no-data-perms-for-all-users!
+            (mt/with-temp [:model/Collection {coll-id :id} {}]
+              (perms/grant-collection-readwrite-permissions! (perms-group/all-users) coll-id)
+              (let [db-a   (mt/id)
+                    native {:perms/view-data      :unrestricted
+                            :perms/create-queries :query-builder-and-native}
+                    ;; The table is named with its schema: a copy of a Database has no default schema.
+                    renames-category
+                    #(data-testing.test-util/query-action-with-sql
+                      (data-testing.test-util/renames-category-sql (data-testing.test-util/qualified :categories) "\n" ""))
+                    create! (fn [action-id]
+                              (:id (mt/user-http-request
+                                    :crowberto :post 200 "ee/action-test"
+                                    {:action_id    action-id
+                                     :name         "Admin's test"
+                                     :parameters   {"id" 1 "name" "Wood"}
+                                     :inputs       [(data-testing.test-util/categories-input)]
+                                     :expectations [(data-testing.test-util/categories-named "Wood Shop" "Food")]})))]
+                (mt/with-actions [_                 {:type          :model
+                                                     :dataset_query (data-testing.test-util/table-query :categories)
+                                                     :collection_id coll-id}
+                                  {on-a :action-id} (renames-category)]
+                  ;; Database B is a second Database with the tables of A.
+                  (mt/with-temp-copy-of-db
+                    (data-testing.test-util/do-with-writable-connection!
+                     (fn []
+                       (mt/with-actions [_                 {:type          :model
+                                                            :dataset_query (data-testing.test-util/table-query :categories)
+                                                            :collection_id coll-id}
+                                         {on-b :action-id} (renames-category)]
+                         (mt/with-model-cleanup [:model/ActionTest]
+                           (mt/with-db-perms-for-group! (perms-group/all-users) db-a native
+                             (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) native
+                               (testing "premise: the user, who writes the actions' collection, may run native queries on A and on B"
+                                 (is (= 202 (native-query-status :rasta db-a)))
+                                 (is (= 202 (native-query-status :rasta (mt/id)))))
+                               (testing "the user may not rename a test: only a user who may edit the action saves a test of it"
+                                 (mt/user-http-request :rasta :put 403 (str "ee/action-test/" (create! on-a))
+                                                       {:name "The user's name"}))
+                               ;; The user has native queries on both Databases, so no refusal below comes from the rule
+                               ;; for a change of subject to another Database: the user may edit no action test.
+                               (check-change-of-subject
+                                :rasta
+                                {:entity            "action-test"
+                                 :model             :model/ActionTest
+                                 :path              "ee/action-test/"
+                                 :subject-key       :action_id
+                                 :create!           create!
+                                 :skip-input-edits? true}
+                                on-a on-b)))))))))))))))))

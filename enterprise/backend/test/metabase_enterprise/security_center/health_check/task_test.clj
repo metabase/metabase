@@ -1,8 +1,9 @@
-(ns metabase-enterprise.security-center.task.run-health-checks-test
+(ns metabase-enterprise.security-center.health-check.task-test
   (:require
    [clojure.test :refer :all]
-   [metabase-enterprise.security-center.health-checks :as health-checks]
-   [metabase-enterprise.security-center.task.run-health-checks :as run-health-checks]
+   [metabase-enterprise.security-center.health-check.checks :as health-checks]
+   [metabase-enterprise.security-center.health-check.runner :as runner]
+   [metabase-enterprise.security-center.health-check.task :as run-health-checks]
    [metabase.global-system.system :as system]
    [metabase.global-system.test-util :as global-system.tu]
    [metabase.premium-features.core :as premium-features]
@@ -19,7 +20,7 @@
   (testing "does nothing when Security Center is off"
     (let [calls (atom 0)]
       (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly false)
-                                  health-checks/refresh-and-run-checks      #(do (swap! calls inc) [])]
+                                  runner/refresh-and-run-checks      #(do (swap! calls inc) [])]
         (run-health-checks/run-health-checks!)
         (is (zero? @calls)))))
   (testing "refreshes and runs the checks, then sets the status gauge, and the last-run gauge to the stored refresh time"
@@ -29,9 +30,9 @@
                                                                 :severity :high
                                                                 :refresh  (constantly {})}}]
           (mt/with-dynamic-fn-redefs [premium-features/security-center-enabled? (constantly true)
-                                      health-checks/refresh-and-run-checks      (constantly [{:id       :supported-version
-                                                                                              :severity :high
-                                                                                              :status   :fail}])]
+                                      runner/refresh-and-run-checks      (constantly [{:id       :supported-version
+                                                                                       :severity :high
+                                                                                       :status   :fail}])]
             (mt/with-prometheus-system! [_ system]
               (run-health-checks/run-health-checks!)
               (is (= 1793959200.0 (mt/metric-value system
