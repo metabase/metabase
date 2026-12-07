@@ -1149,8 +1149,8 @@
   - a malformed id (400) or a missing entity (404);
   - an entity they can't read, or a Measure on a Table they can't query (403);
   - a model, or a card whose query reads parameters (400).
-  Then for the first of `touched-refs`, `[type id column]` triples of every goal of the charts that the save touches,
-  that they can't read or query (403).
+  Then for the first of `touched-refs`, the `[type id column]` triples of every goal of the charts the save touches,
+  whose entity they can't read or query (403).
   Does nothing when no user is bound."
   ([entries]
    (check-new-goal-references entries nil))
@@ -1203,7 +1203,7 @@
 
 (defn- touches-chart?
   "Whether the dashcard `sent` changes, over the `stored` one, its card, its series or the settings that decide which
-  goals it draws, as [[dynamic-goals/goal-view]] selects them. A column that `sent` lacks keeps its stored value."
+  goals it draws, as [[dynamic-goals/goal-view]] selects them. A column that `sent` lacks is not a change."
   [stored sent]
   (letfn [(changed? [k f] (and (contains? sent k) (not= (f stored) (f sent))))]
     (or (changed? :card_id :card_id)
@@ -1211,15 +1211,17 @@
         (changed? :visualization_settings (comp dynamic-goals/goal-view :visualization_settings)))))
 
 (defn- touched-dashcards-goal-references
-  "The `[type id column]` of every goal, hidden ones included, of each dashcard of `new-dashcards` that a save to the
-  Dashboard `dashboard-id` touches: a new one, or one that [[touches-chart?]]. `existing-dashcards` are the current
-  dashcards the caller holds; the others that `new-dashcards` name are read. The goals are those of the dashcard's
-  settings and of its card and series cards, which `placed-cards-by-id` holds when they are already read. A sent
-  dashcard keeps the stored columns it leaves out, as the write does, except on `deleted-tab-ids`, whose dashcards the
-  save creates anew."
+  "The `[type id column]` of every goal, hidden ones included, of each dashcard of `new-dashcards` that the save
+  touches: a new one, or one that [[touches-chart?]]. A dashcard's goals are those of its settings and of its card and
+  series cards.
+
+  `existing-dashcards` are the dashcards the caller holds. The others that `new-dashcards` name are read from the
+  Dashboard `dashboard-id`, or count as new when it is nil, as do the dashcards of `deleted-tab-ids`, which the save
+  creates anew. `placed-cards-by-id` holds Cards already read."
   [dashboard-id existing-dashcards new-dashcards deleted-tab-ids placed-cards-by-id]
   (let [id->held (u/index-by :id (filter :id existing-dashcards))
-        unheld   (into [] (comp (keep :id) (filter pos-int?) (remove id->held) (distinct)) new-dashcards)
+        unheld   (when dashboard-id
+                   (into [] (comp (keep :id) (filter pos-int?) (remove id->held) (distinct)) new-dashcards))
         stored   (concat (vals id->held)
                          (when (seq unheld) (queries.db/dashcards-of-dashboard-with-ids dashboard-id unheld)))
         id->kept (u/index-by :id (remove (comp deleted-tab-ids :dashboard_tab_id) stored))
@@ -1315,8 +1317,8 @@
 
 (defn- updated-touched-references
   "The `[type id column]` of every goal, hidden ones included, of each Card of `card-changes`, `[card changes]` pairs,
-  whose display or goal settings change, as [[dynamic-goals/goal-view]] selects them, and of each dashcard that has
-  it as its card or as a series. Nil when no user is bound."
+  whose display or [[dynamic-goals/goal-view]] changes, and of each dashcard that has such a Card as its card or as a
+  series. Nil when no user is bound."
   [card-changes]
   (when api/*current-user-id*
     (let [touched   (into []

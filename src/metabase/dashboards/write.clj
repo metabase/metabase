@@ -117,6 +117,7 @@
          _              (api/create-check :model/Dashboard dashboard-data)
          _              (check-new-references (constantly no-references) {:parameters parameters})
          _              (dashboard-card/check-new-goal-references [] dashcards)
+         _              (queries/check-newly-exposed-dashcards-goal-permissions! dashboard-data [] dashcards)
          dash           (t2/with-transaction [_conn]
                           ;; Adding a new dashboard at `collection_position` could cause other dashboards in this
                           ;; collection to change position, check that and fix up if needed
@@ -367,6 +368,7 @@
                                  dashcard))]
         (check-dashcard-parameter-mapping-permissions dashcards-to-add)
         (dashboard-card/check-new-goal-references [] dashcards-to-add)
+        (queries/check-newly-exposed-dashcards-goal-permissions! dashboard [] dashcards-to-add)
         (dashboard/update-dashboard! (:id dashboard)
                                      {:tabs      (vec tabs)
                                       :dashcards (vec dashcards-to-add)})

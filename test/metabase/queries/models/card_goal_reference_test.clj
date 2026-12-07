@@ -724,6 +724,21 @@
              (is (= :no-error (revert-status! :rasta dash-id serialized)))
              (is (not (t2/exists? :model/DashboardCard :id dashcard-id))))))))))
 
+(deftest archived-card-dashcard-with-series-moved-test
+  ;; the save names the dashcard of an archived card without its card, and sends its series
+  (do-with-unreadable-card!
+   (fn [goal-id]
+     (mt/with-temp [:model/Card                {card-id :id}     (line-card (line-goal (card-goal goal-id) false)
+                                                                            :archived true)
+                    :model/Card                {series-id :id}   (line-card {})
+                    :model/Dashboard           {dash-id :id}     {}
+                    :model/DashboardCard       {dashcard-id :id} (dashcard-row dash-id card-id)
+                    :model/DashboardCardSeries _                 {:dashboardcard_id dashcard-id
+                                                                  :card_id          series-id
+                                                                  :position         0}]
+       (testing "moving the dashcard with the series it has"
+         (is (= 200 (save-status :rasta dash-id [(sent dashcard-id :row 2 :series [{:id series-id}])]))))))))
+
 (deftest archived-card-goal-covers-only-its-dashcard-test
   (mt/with-temporary-setting-values [enable-public-sharing true]
     (do-with-unreadable-card!
@@ -820,6 +835,20 @@
            (is (not (t2/exists? :model/DashboardCard :dashboard_id dash-id :card_id carrier-id)))
            (is (= {} (dashcard-goal-values uuid dashcard-id plain-id)))
            (is (= 200 (save :crowberto)))))))))
+
+(deftest revert-deleting-dashcard-tab-test
+  (do-with-unreadable-card!
+   (fn [goal-id]
+     (mt/with-temp [:model/Card         {card-id :id}     (line-card (line-goal (card-goal goal-id) false))
+                    :model/Dashboard    {dash-id :id}     {}
+                    :model/DashboardTab {old-tab :id}     {:dashboard_id dash-id :name "Old" :position 0}
+                    :model/DashboardCard {dashcard-id :id} (dashcard-row dash-id card-id :dashboard_tab_id old-tab)]
+       (let [serialized (dashboard-snapshot dash-id)
+             new-tab    (t2/insert-returning-pk! :model/DashboardTab {:dashboard_id dash-id :name "New" :position 1})]
+         (t2/update! :model/DashboardCard :id dashcard-id {:dashboard_tab_id new-tab})
+         (testing "a revert that deletes the tab of a dashcard, so it creates the dashcard anew"
+           (is (= 403 (revert-status! :rasta dash-id serialized)))
+           (is (= :no-error (revert-status! :crowberto dash-id serialized)))))))))
 
 (deftest dashcard-on-deleted-tab-test
   (mt/with-temporary-setting-values [enable-public-sharing true]
@@ -1003,6 +1032,28 @@
                (t2/update! :model/Dashboard :id dash-id {:public_uuid uuid :made_public_by_id (mt/user->id :crowberto)})
                (is (= 200 (status :rasta :put (format "card/%d" card-id) {:archived false})))
                (is (= {} (dashcard-goal-values uuid dashcard-id card-id)))))))))))
+
+(deftest created-dashboard-places-goal-card-test
+  (do-with-unreadable-card!
+   (fn [goal-id]
+     (mt/with-model-cleanup [:model/Dashboard]
+       (mt/with-temp [:model/Card {card-id :id} (line-card (line-goal (card-goal goal-id) false))]
+         (testing "creating a dashboard with a card whose goal the user can't read"
+           (is (= 403 (mt/with-test-user :rasta
+                        (status-of #(dashboards.write/create-dashboard!
+                                     {:name      "Dashboard with a hidden goal"
+                                      :dashcards [(merge layout {:card_id card-id})]})))))
+           (is (not (t2/exists? :model/Dashboard :name "Dashboard with a hidden goal"))))
+         (testing "saving a transient dashboard with that card"
+           (mt/user-http-request :rasta :post 403 "dashboard/save"
+                                 {:name      "Transient dashboard with a hidden goal"
+                                  :dashcards [(merge layout {:card {:id card-id}})]})
+           (is (not (t2/exists? :model/Dashboard :name "Transient dashboard with a hidden goal"))))
+         (testing "a user who can read the goal's card"
+           (is (= :no-error (mt/with-test-user :crowberto
+                              (status-of #(dashboards.write/create-dashboard!
+                                           {:name      "Dashboard with a hidden goal"
+                                            :dashcards [(merge layout {:card_id card-id})]})))))))))))
 
 (deftest goal-check-statement-count-test
   (do-with-unreadable-card!

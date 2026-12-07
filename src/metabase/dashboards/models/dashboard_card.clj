@@ -78,8 +78,8 @@
 (defn check-new-goal-references
   "Throws what [[card/check-new-goal-references]] throws for the goals that `new-dashcards`, about to be written to a
   Dashboard whose dashcards are `existing-dashcards`, newly reference. A dashcard written in place is compared with its
-  stored self; a new one with every existing dashcard, whose goals were checked when saved, so that an editor
-  duplicate needs no fresh check."
+  stored self; a new one with every existing dashcard, whose goals were checked when saved.
+  [[card/check-newly-exposed-dashcards-goal-permissions!]] checks every goal of a new dashcard."
   [existing-dashcards new-dashcards]
   (let [id->existing (u/index-by :id (filter :id existing-dashcards))
         existing-viz (mapv :visualization_settings existing-dashcards)]

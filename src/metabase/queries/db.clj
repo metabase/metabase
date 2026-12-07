@@ -396,10 +396,19 @@
                       card-ids))
 
 (mu/defn dashcards-of-dashboard-with-ids
-  "The DashboardCards of the Dashboard with `dashboard-id` among those with `dashcard-ids`."
+  "The DashboardCards of the Dashboard with `dashboard-id` among those with `dashcard-ids`, with the ids of their series
+  Cards, in order, as `:series`."
   [dashboard-id :- ::lib.schema.id/dashboard
    dashcard-ids :- [:sequential ::lib.schema.id/dashcard]]
-  (mdb/select-batched #(t2/select :model/DashboardCard :dashboard_id dashboard-id :id [:in %]) dashcard-ids))
+  (let [dashcards (mdb/select-batched #(t2/select :model/DashboardCard :dashboard_id dashboard-id :id [:in %])
+                                      dashcard-ids)
+        id->series (when (seq dashcards)
+                     (group-by :dashboardcard_id
+                               (mdb/select-batched #(t2/select [:model/DashboardCardSeries :dashboardcard_id :card_id]
+                                                               :dashboardcard_id [:in %]
+                                                               {:order-by [[:position :asc]]})
+                                                   (mapv :id dashcards))))]
+    (mapv #(assoc % :series (mapv :card_id (get id->series (:id %)))) dashcards)))
 
 (mu/defn dashcard-series-for-cards
   "The `:id`, `:card_id` and `:dashboard_id` of each DashboardCardSeries showing one of the Cards with `card-ids`, with

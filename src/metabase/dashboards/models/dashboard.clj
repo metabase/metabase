@@ -749,10 +749,12 @@
                                            (not (contains? kept-tab-ids (:dashboard_tab_id %)))))
                              (dashboards.revisions/snapshot-dashcards))]
       ;; Reverting can put a card back on a publicly shared or embedded dashboard, exposing its selected timeline
-      ;; events and its goals, so the current user needs read access to those timelines and to what the goals reference.
+      ;; events, and can put back or change a chart with goals, so the current user needs read access to those
+      ;; timelines and to what the goals reference.
       (let [dashboard (dashboards.db/dashboard dashboard-id)]
         (queries/check-newly-exposed-dashcards-timeline-permissions! dashboard current-cards dashcards)
-        (queries/check-newly-exposed-dashcards-goal-permissions! dashboard current-cards dashcards))
+        (queries/check-newly-exposed-dashcards-goal-permissions!
+         dashboard current-cards dashcards (remove kept-tab-ids current-tab-ids)))
       ;; a restored dashcard may reuse goals still on the dashboard; one that's no longer anywhere is checked
       (dashboard-card/check-new-goal-references current-cards dashcards)
       (update-dashboard! dashboard-id
