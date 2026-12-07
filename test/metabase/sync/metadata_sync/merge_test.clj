@@ -78,7 +78,11 @@
         (testing "each Table stores the hash it was merged with"
           (is (= {"orders" (:hash (first (filter (comp #{"orders"} :name) sent)))
                   "people" (:hash (first (filter (comp #{"people"} :name) sent)))}
-                 (merged-hashes receiver))))))))
+                 (merged-hashes receiver))))
+        ;; the merge's own nested Field must go before its parent, which MySQL checks row by row
+        (t2/delete! :model/Field
+                    :table_id  [:in (t2/select-pks-vec :model/Table :db_id receiver)]
+                    :parent_id [:not= nil])))))
 
 (defn- counting-statements
   "Call `thunk` and return `[result statements]`, where `statements` are the queries it ran."
@@ -260,7 +264,7 @@
             [counts statements] (with-redefs [pages/query-batch-size 10]
                                   (counting-statements #(merge! db-id table-entries)))]
         (is (=? {:tables_inserted 25} counts))
-        (let [lookups (filter #(re-find #"(?i)\"name\" in \(" (str (first %))) statements)]
+        (let [lookups (filter #(re-find #"(?i)[\"`]name[\"`] in \(" (str (first %))) statements)]
           (is (= 3 (count lookups)))
           (is (every? #(<= (statement-params %) 11) lookups)))))))
 

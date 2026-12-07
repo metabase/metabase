@@ -119,7 +119,7 @@
     (add-tables! sender some-tables)
     (let [known (equal-receiver-blocks sender)]
       ;; a test runs in one transaction, where the app DB's time does not move
-      (t2/update! :model/Table {:db_id sender :name "leads"} {:description "Leads" :updated_at #t "2100-01-01T00:00:00Z"})
+      (t2/update! :model/Table {:db_id sender :name "leads"} {:description "Leads" :updated_at #t "2037-01-01T00:00:00Z"})
       (testing "the one block of the receiver differs, and its whole range is sent again"
         (is (=? {:batches [{:type "tables" :covers [{:from nil :to nil}]}] :more true}
                 (changes/changes sender {:known known})))

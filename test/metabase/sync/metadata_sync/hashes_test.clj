@@ -350,7 +350,7 @@
       (testing "a tables hash computed again drops the stored stats, so a stats hash lives no longer than its row"
         (t2/update! (t2/table-name :model/MetadataSyncHashCache) {:table_id orders} {:stats_hash stale-hash})
         (make-stored-hash-stale! orders)
-        (t2/update! :model/Field :id total {:description "The total" :updated_at #t "2100-01-01T00:00:00Z"})
+        (t2/update! :model/Field :id total {:description "The total" :updated_at #t "2037-01-01T00:00:00Z"})
         (hashes/table-hashes (tables))
         (is (=? {:stats_hash nil :stats_token nil} (t2/select-one :model/MetadataSyncHashCache :table_id orders)))
         (is (= {orders (expected-stats db-id "orders")} (hashes/table-stats-hashes (tables))))))))

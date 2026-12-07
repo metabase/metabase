@@ -10,6 +10,8 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [medley.core :as m]
+   [metabase.app-db.core :as mdb]
    [metabase.search.core :as search]
    [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.links :as links]
@@ -17,6 +19,8 @@
    [metabase.sync.metadata-sync.send :as send]
    [metabase.sync.metadata-sync.stats :as stats]
    [metabase.sync.metadata-sync.tables :as tables]
+   ;; for the settings that a Table insert reads, such as `humanization-strategy`, when this namespace runs alone
+   [metabase.test]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
    [metabase.util.json :as json]
@@ -26,6 +30,7 @@
   (:import
    (clojure.lang ExceptionInfo)
    (java.lang.management ManagementFactory MemoryPoolMXBean MemoryType)
+   (java.text Normalizer Normalizer$Form)
    (java.util Random)))
 
 (set! *warn-on-reflection* true)
@@ -46,8 +51,9 @@
   (t/offset-date-time 2026 1 1 0 0 0 0 (t/zone-offset 0)))
 
 (def ^:private later
-  "A time after every fixture write, so that a change moves the change tokens."
-  (t/offset-date-time 2100 1 1 0 0 0 0 (t/zone-offset 0)))
+  "A time after every fixture write, so that a change moves the change tokens, and before 2038, the last year a MySQL
+  TIMESTAMP holds."
+  (t/offset-date-time 2037 1 1 0 0 0 0 (t/zone-offset 0)))
 
 (def ^:private field-types
   [["type/Integer" "int4"
@@ -208,6 +214,21 @@
   and a character outside the Basic Multilingual Plane."
   ["a" "B" "_x" "é" "Z" "a b" "a_b" "aB" "\uD835\uDD18" "ä" "ab"])
 
+(defn- mysql-name
+  "`s` as a MySQL app DB compares it in a unique index: without case or accents."
+  [s]
+  (some-> s (Normalizer/normalize Normalizer$Form/NFD) (str/replace #"\p{M}" "") u/lower-case-en))
+
+(defn- app-db-holds
+  "`specs` without the Tables and Fields that the app DB takes as one with an earlier one: on MySQL, the names that
+  differ only by case or accents."
+  [specs]
+  (if (= :mysql (mdb/db-type))
+    (->> specs
+         (m/distinct-by (juxt (comp mysql-name :schema) (comp mysql-name :name)))
+         (mapv #(update % :fields (fn [fields] (vec (m/distinct-by (comp mysql-name :name) fields))))))
+    specs))
+
 (defn horror-specs
   "The hard shapes, scaled by `n`: one schema with `(* 30 n)` Tables of one to three Fields and `n` of none; three
   Tables of `wide` Fields and one of `widest`; Tables and Fields with the longest names the app DB allows; Tables that
@@ -231,7 +252,7 @@
           [(wide-one "wide_a" wide) (wide-one "wide_b" wide) (wide-one "wide_c" wide) (wide-one "widest" widest)]
           (for [i (range 5)]
             {:schema (long-of (str "long_schema_" i "_") 254)
-             :name   (long-of (str "long_table_" i "_") 256)
+             :name   (long-of (str "long_table_" i "_") (if (= :mysql (mdb/db-type)) 254 256))
              :fields (vec (for [f (range 3)] {:name (long-of (str "long_field_" f "_") 254) :type-index 1
                                               :distinct-count 1}))})
           [(small "case" "Orders" 2) (small "case" "orders" 3) (small "case" "ORDERS" 4)
@@ -563,7 +584,7 @@
   [case-name opts]
   (do-with-sender-and-receiver!
    (fn [sender-id sender-name receiver]
-     (let [specs                (horror-specs opts)
+     (let [specs                (app-db-holds (horror-specs opts))
            [table-ids building] (measure #(add-sender-tables! sender-id specs))]
        (record! case-name :fixture (assoc building
                                           :tables (count specs)
