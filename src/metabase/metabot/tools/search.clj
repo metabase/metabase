@@ -682,33 +682,37 @@
   "Format search results as an LLM-ready string. `limit` is the page size the search asked for, and `restrictions`
   are the [[search-restrictions]] that explain an empty result."
   [results limit restrictions]
-  (let [results-xml                    (llm-shape/search-results->xml results)
-        {:keys [total strong-total failed-queries]} (meta results)
-        weak-count                     (count (filter :weak_match results))]
+  (let [{:keys [total strong-total failed-queries]} (meta results)
+        results-xml (llm-shape/search-results->xml results)
+        shown       (count results)
+        weak-count  (count (filter :weak_match results))]
     (te/lines
      "<result>"
      results-xml
      ""
-     ;; Search caps each ranked pool, so the total is a lower bound.
      (cond
+       ;; Live validation can drop rows after pagination. The ranked counts still include them.
+       (and total (< shown (min limit total)))
+       (str "Results on this page: " shown)
+
        (and strong-total (< limit strong-total))
-       (str "Showing " (count results) " of at least " strong-total " results. "
+       (str "Showing " shown " of at least " strong-total " results. "
             "To see more, raise `limit` (max " max-search-limit ") or make the queries more specific.")
 
-       (and total strong-total (< (count results) total))
-       (str "Showing " (count results) " of " total " retrieved results ("
+       (and total strong-total (< shown total))
+       (str "Showing " shown " of " total " retrieved results ("
             strong-total (if (= 1 strong-total) " close match)." " close matches)."))
 
        :else
-       (str "Total results: " (count results)))
+       (str "Total results: " shown))
      (when (seq failed-queries)
        (str "The search failed for " (str/join ", " (map #(str "\"" (llm-shape/escape-xml %) "\"") failed-queries))
             ", so these results may be incomplete. "
             "If what you need isn't listed, tell the user the search was incomplete."))
-     (when (< 0 weak-count (count results))
+     (when (< 0 weak-count shown)
        (str "Results marked weak_match=\"true\" are only loosely related by meaning to the semantic queries. "
             "Check their names and descriptions before using one."))
-     (when (and (seq results) (= weak-count (count results)))
+     (when (and (pos? shown) (= weak-count shown))
        ["<no-close-matches>"
         restrictions
         (str "None of these results is close in meaning to the semantic queries. They are the nearest ones found. "
