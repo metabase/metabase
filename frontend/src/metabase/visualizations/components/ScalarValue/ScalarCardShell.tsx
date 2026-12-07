@@ -44,15 +44,15 @@ export function useScalarCardShell(
   { hideTitle = false, wrapsTitle = false }: UseScalarCardShellOptions = {},
 ) {
   const tier = getScalarSizeTier(width, height);
-  // Compact cards have no room below the title for a second line.
   const isCompact = tier.size < 200;
   const rootFontScale = getRootFontScale();
   const availableWidth = Math.max(width - 2 * tier.xPadding * rootFontScale, 0);
 
   const tc = useTranslateContent();
   const title = showTitle && !hideTitle ? tc(settings["card.title"]) : null;
+  const isEditingDashboard = isDashboard && isEditing;
   const description: string | null | undefined =
-    isDashboard && isEditing ? null : tc(settings["card.description"]);
+    title && !isEditingDashboard ? tc(settings["card.description"]) : null;
 
   const canSelectTitle =
     onChangeCardAndRun != null &&
@@ -79,7 +79,7 @@ export function useScalarCardShell(
     rootFontScale,
     availableWidth,
     titleElement,
-    description: title ? description : null,
+    description,
   };
 }
 
@@ -102,17 +102,14 @@ export function ScalarCardShell({
       yieldToOthers
       maw={DESCRIPTION_TOOLTIP_MAX_WIDTH}
       label={
-        description ? (
-          <Markdown dark compact disallowHeading unstyleLinks lineClamp={8}>
-            {description}
-          </Markdown>
-        ) : null
+        <Markdown dark compact disallowHeading unstyleLinks lineClamp={8}>
+          {description ?? ""}
+        </Markdown>
       }
     >
       <ScalarWrapper
         className={S.describedCard}
         xPadding={tier.xPadding}
-        // The card is the tab stop that opens its description.
         tabIndex={description ? 0 : undefined}
       >
         <ScalarActionButtons tier={tier}>{actionButtons}</ScalarActionButtons>

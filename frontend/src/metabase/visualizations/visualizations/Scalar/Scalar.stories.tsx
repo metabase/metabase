@@ -42,12 +42,11 @@ const COMPACT_CARD_SIZES = [
 
 interface NumberCardProps {
   name: string;
-  description?: string | null;
   width: number;
   height: number;
 }
 
-const NumberCard = ({ name, description, width, height }: NumberCardProps) => (
+const NumberCard = ({ name, width, height }: NumberCardProps) => (
   <Box
     w={width}
     h={height}
@@ -59,7 +58,7 @@ const NumberCard = ({ name, description, width, height }: NumberCardProps) => (
     <Visualization
       rawSeries={[
         createMockSingleSeries(
-          { name, description, display: "scalar" },
+          { name, display: "scalar" },
           {
             data: {
               cols: [NumberColumn({ name: "Count" })],
@@ -77,16 +76,11 @@ const NumberCard = ({ name, description, width, height }: NumberCardProps) => (
 export const CompactSizes = () => (
   <VisualizationWrapper>
     <SimpleGrid cols={5} spacing="lg" p="lg" w={1000}>
-      {[
-        { name: "Revenue", description: null },
-        { name: "Revenue", description: "Total revenue" },
-        { name: "Revenue from all orders", description: "Total revenue" },
-      ].flatMap(({ name, description }) =>
+      {["Revenue", "Revenue from all orders"].flatMap((name) =>
         COMPACT_CARD_SIZES.map(({ width, height }) => (
           <NumberCard
-            key={`${name}-${description}-${width}-${height}`}
+            key={`${name}-${width}-${height}`}
             name={name}
-            description={description}
             width={width}
             height={height}
           />
@@ -109,8 +103,6 @@ const TITLE_LINES_NAMES = [
   "Long title Metabase gives you answers guided by your semantic layer your metrics and business logic whether you ask in the app or anywhere else",
 ];
 
-// The value sits at the same height in every row: a second title line hangs
-// below the centered value and first line.
 export const TitleLines = () => (
   <VisualizationWrapper>
     <Flex direction="column" gap="lg" p="lg">

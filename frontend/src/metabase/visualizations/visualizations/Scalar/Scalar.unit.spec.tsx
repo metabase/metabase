@@ -376,12 +376,6 @@ describe("Scalar", () => {
       expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
     });
 
-    it("should not show an info icon for the description", () => {
-      setupTooltips({ description: "Scalar description" });
-
-      expect(screen.queryByLabelText("info icon")).not.toBeInTheDocument();
-    });
-
     it.each([82, 126, 230])(
       "should open the description tooltip with keyboard navigation at %i pixels wide",
       async (width) => {

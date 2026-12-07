@@ -19,11 +19,6 @@ let openTooltipIds: string[] = [];
 let fadingOutTooltipId: string | null = null;
 const listeners = new Set<() => void>();
 
-type TooltipVisibilityOptions = {
-  isControlled: boolean;
-  yieldsToOthers: boolean;
-};
-
 /**
  * Lets only one uncontrolled tooltip show at a time: a new one hides any other
  * and skips its fade-in, unless it yields to the others. Pass the returned
@@ -32,7 +27,10 @@ type TooltipVisibilityOptions = {
  */
 export function useTooltipVisibility(
   transitionProps: TransitionOverride | undefined,
-  { isControlled, yieldsToOthers }: TooltipVisibilityOptions,
+  {
+    isControlled,
+    yieldsToOthers,
+  }: { isControlled: boolean; yieldsToOthers: boolean },
 ) {
   const id = useId();
   const [phase, setPhase] = useState<TooltipPhase>("closed");
@@ -53,7 +51,7 @@ export function useTooltipVisibility(
         setPhase("entering");
         if (!isControlled) {
           setIsReplacing(isOtherTooltipVisible(id));
-          showTooltip(id, { yieldsToOthers });
+          showTooltip(id, yieldsToOthers);
         }
         transitionProps?.onEnter?.();
       },
@@ -102,10 +100,7 @@ function setTooltips(
  * any other until it closes. A yielding tooltip goes behind the open ones
  * instead, so it shows once they have closed.
  */
-function showTooltip(
-  id: string,
-  { yieldsToOthers }: Pick<TooltipVisibilityOptions, "yieldsToOthers">,
-) {
+function showTooltip(id: string, yieldsToOthers: boolean) {
   const otherTooltipIds = withoutTooltip(id);
   setTooltips(
     yieldsToOthers ? [id, ...otherTooltipIds] : [...otherTooltipIds, id],

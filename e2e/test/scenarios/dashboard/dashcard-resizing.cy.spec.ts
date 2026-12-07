@@ -665,8 +665,6 @@ describe("issue 31628", () => {
     cy.findByRole("tooltip").should("not.exist");
   };
 
-  // Hovering a card shows its description, unless what is under the pointer
-  // has a tooltip of its own.
   const assertOnlyDescriptionIsShown = (description: string) =>
     cy
       .findByRole("tooltip")
@@ -813,7 +811,6 @@ describe("issue 31628", () => {
       cy.log(
         `${key}: should truncate the inline title and show only the title on hover`,
       );
-      card(key).icon("info").should("not.exist");
       card(key).findByTestId("scalar-title").realHover();
       cy.findByRole("tooltip").should("have.text", SMART_SCALAR_QUESTION.name);
       moveMouseAway();

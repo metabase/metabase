@@ -37,8 +37,7 @@
 }
 
 .describedCard:focus-visible {
-  /* Inset, as the dashboard card clips what is outside it. The radius follows
-     the card's rounded corner at that inset. */
+  /* Inset, as the dashboard card clips anything outside it. */
   outline: 2px solid var(--mb-color-input-focus);
   outline-offset: -4px;
   border-radius: 0.5rem;

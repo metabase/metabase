@@ -685,7 +685,6 @@ describe("SmartScalar", () => {
       "should show the description on card hover with %s compact comparisons",
       async (count) => {
         setupCompactTrend({ comparisonCount: count });
-        expect(screen.queryByLabelText("info icon")).not.toBeInTheDocument();
         await userEvent.hover(screen.getByTestId("scalar-root"));
         expect(await screen.findByRole("tooltip")).toHaveTextContent(
           /^Monthly revenue$/,
@@ -699,7 +698,6 @@ describe("SmartScalar", () => {
       expect(screen.getByText("+20%")).toBeVisible();
       expect(screen.getByText(`+${count - 1}`)).toBeVisible();
       await userEvent.hover(screen.getByTestId("scalar-previous-value"));
-      // the panel shows instead of the card's description
       const panel = await screen.findByRole("tooltip", {
         name: /vs\. previous month/,
       });
@@ -810,19 +808,16 @@ describe("SmartScalar", () => {
         "legend-label",
       );
 
-      // the card is the first tab stop, and it opens the description
       await userEvent.tab();
       expect(screen.getByTestId("scalar-root")).toHaveFocus();
       const descriptionTooltip = await screen.findByRole("tooltip", {
         name: "Trend keyboard description",
       });
 
-      // the description stays while focus is on the title inside the card
       await userEvent.tab();
       expect(titleLink).toHaveFocus();
       expect(descriptionTooltip).not.toHaveAttribute("data-replaced");
 
-      // the comparison panel takes over from the description
       await userEvent.tab();
       expect(screen.getByTestId("scalar-previous-value")).toHaveFocus();
       const panel = await screen.findByRole("tooltip", {

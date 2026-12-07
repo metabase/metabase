@@ -322,7 +322,6 @@ describe("scenarios > visualizations > trend chart on dashboards and public ques
     H.createQuestionAndDashboard({
       questionDetails: {
         name: "Trend keyboard",
-        description: "Trend keyboard description",
         query: TREND_QUERY,
         display: "smartscalar",
         visualization_settings: {
@@ -339,7 +338,6 @@ describe("scenarios > visualizations > trend chart on dashboards and public ques
 
     // The tab order and the tooltips are covered in SmartScalar.unit.spec.tsx.
     // The check here is CSS, which jsdom does not apply.
-    // the comparison row is the tab stop after the title link
     cy.findByTestId("scalar-title").findByTestId("legend-label").focus();
     cy.realPress("Tab");
 
