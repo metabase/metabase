@@ -31,12 +31,11 @@ To rearrange the order of the columns, simply click and drag any of the columns 
 
 ![Add column](../images/add-column.png)
 
-To add a column, you can click the **+** button in the upper right of the table. From here you can:
+To add a column to a question built with the query builder, click the **+** button in the upper right of the table. Metabase opens a formula bar above the results. Enter a [custom expression](../query-builder/expressions.md), like `concat([First Name], " ", [Last Name])`, then press **Enter** to add the column, or **Esc** to cancel.
 
-- Extract part of column (like extracting part of a URL or date)
-- Combine columns (like concatenating columns for first name and last name)
+To change the formula of a custom column, click the column's heading and select **Edit formula**.
 
-For more complicated calculations, you can use the editor to [add a custom column](../query-builder/editor.md#custom-columns).
+You can also use the editor to [add a custom column](../query-builder/editor.md#custom-columns).
 
 ## Add row numbers to a table
 
@@ -103,6 +102,10 @@ Clicking on Distribution will summarize the data by counting the rows and groupi
 ### Distinct values
 
 Get a count of unique values.
+
+### Edit formula
+
+For a custom column, **Edit formula** opens the column's formula in the formula bar, so you can change it. Custom columns have **Edit formula** in place of **Combine columns**.
 
 ### Combine columns
 
