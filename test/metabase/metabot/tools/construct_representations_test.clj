@@ -16,6 +16,7 @@
    [metabase.agent-lib.representations.repair :as repr.repair]
    [metabase.agent-lib.representations.resolve :as repr.resolve]
    [metabase.api.common :as api]
+   [metabase.driver.impl :as driver.impl]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
@@ -43,6 +44,7 @@
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.query-permissions.impl :as query-perms.impl]
    [metabase.query-processor.core :as qp]
    [metabase.query-processor.middleware.add-implicit-clauses :as qp.add-implicit-clauses]
    [metabase.query-processor.middleware.permissions :as qp.perms]
@@ -4769,6 +4771,31 @@
               (is (=? {:class :unrecoverable :code :internal}
                       (build-outcome query)))
               (is (not (:agent-error? (build-error-data query)))))))))))
+
+(deftest card-source-check-unknown-bare-exception-is-not-a-broken-card-test
+  (testing "a bare `Exception` from the permission check is a broken card only when a known permanent refusal threw it"
+    (mt/with-temp [:model/Card {model-eid :entity_id} {:name          "Venues model"
+                                                       :type          :model
+                                                       :database_id   (mt/id)
+                                                       :table_id      (mt/id :venues)
+                                                       :dataset_query (venues-model-dataset-query)}]
+      (let [query (card-source-data model-eid)]
+        (mt/with-test-user :rasta
+          (testing "an unknown failure, such as a library that throws a plain `Exception`, stays an internal error"
+            (mt/with-dynamic-fn-redefs [qp.perms/check-query-permissions*
+                                        (fn [_] (throw (Exception. "Temporary failure")))]
+              (is (=? {:class :unrecoverable :code :internal}
+                      (build-outcome query)))
+              (is (thrown-with-msg? Exception #"^Temporary failure$" (build-error-data query)))))
+          (doseq [[label throw!] {"a card that was deleted after the read"
+                                  #(#'query-perms.impl/found-card {} Integer/MAX_VALUE)
+                                  "a driver that cannot load"
+                                  #(#'driver.impl/require-driver-ns :metabot-test-driver-that-does-not-exist)}]
+            (testing label
+              (mt/with-dynamic-fn-redefs [qp.perms/check-query-permissions* (fn [_] (throw!))]
+                (is (=? {:class :recoverable
+                         :code  :metabase.metabot.tools.recoverable.pipeline/card-source-preprocessing-failed}
+                        (build-outcome query)))))))))))
 
 (deftest card-source-check-permission-failure-is-a-refusal-test
   (testing "a permission failure under a query processor error in the card check is the refusal, not a 500"

@@ -1060,6 +1060,27 @@
                    :error        :card-source-preprocessing-failed}
                   cause)))
 
+(def ^:private permanent-failure-throwers
+  "The functions that throw a bare `Exception` for a failure that a retry does not change, as JVM class names: a table
+  under the card is inactive, the card was deleted after the read, and the driver of its database cannot load."
+  #{"metabase.query_processor.middleware.permissions$throw_inactive_table_error"
+    "metabase.query_permissions.impl$found_card"
+    "metabase.driver.impl$require_driver_ns"})
+
+(defn- permanent-bare-exception?
+  "Whether `e` is a bare `Exception` that one of [[permanent-failure-throwers]] threw.
+
+  These exceptions carry no `ex-data`, and their messages are translated, so the function that made `e`, the first
+  frame of its stack trace, is what tells them apart from an unknown failure."
+  [^Throwable e]
+  (boolean
+   (when (= Exception (class e))
+     (when-let [^StackTraceElement frame (first (.getStackTrace e))]
+       (let [class-name (.getClassName frame)]
+         ;; a closure in the function body has a class name of its own, `<function class>$fn__<n>`
+         (some #(or (= class-name %) (str/starts-with? class-name (str % "$")))
+               permanent-failure-throwers))))))
+
 (defn- card-runnable?
   "Whether the query processor lets the current user run a query on `card`.
 
@@ -1074,14 +1095,15 @@
         ;; permission failure is a denial. Only a rejection that `check-query-preprocessing!` also knows says that the
         ;; card is broken: any other failure, such as a full connection pool while a native sandbox card loads its
         ;; metadata, stays an internal error. The permission check after preprocessing refuses an audit card with an
-        ;; unwrapped `:invalid-query` or `:disabled-feature` error, and a card over an inactive table with a bare
-        ;; `Exception`.
+        ;; unwrapped `:invalid-query` or `:disabled-feature` error. Outside preprocessing, a card over an inactive
+        ;; table, a deleted card and a driver that cannot load give a bare `Exception`; any other one stays an internal
+        ;; error.
         (cond
           (database-error? e)                                                (throw e)
           (some #(= 403 (:status-code (ex-data %))) (u/full-exception-chain e)) false
           (or (preprocessing-rejection e)
               (contains? #{:invalid-query :disabled-feature} (:type (ex-data e)))
-              (= Exception (class e)))                                       (card-preprocessing-failed! card e)
+              (permanent-bare-exception? e))                                 (card-preprocessing-failed! card e)
           :else                                                              (throw e))))))
 
 (defn- metric-runnable-on-card?
