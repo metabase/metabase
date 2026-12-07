@@ -6,13 +6,13 @@
    [metabase.sql-parsing.sqlglot-java.ast :as ast]
    [metabase.util :as u])
   (:import
-   (com.metabase.sqlglot.ast Expressions$Anonymous Expressions$Column Expressions$Delete Expressions$Dot
-                             Expressions$DynamicIdentifier Expressions$Func
-                             Expressions$Insert Expressions$Parameter Expressions$PropertyEQ Expressions$Query
-                             Expressions$Select Expressions$SetOperation Expressions$Subquery
-                             Expressions$Table Expressions$TableAlias Expressions$Update
-                             Expressions$WithTableHint)
-   (com.metabase.sqlglot.reference ParseError)))
+   (com.metabase.sqlglot ParseError)
+   (com.metabase.sqlglot.expressions Expressions$Anonymous Expressions$Column Expressions$Delete Expressions$Dot
+                                     Expressions$DynamicIdentifier Expressions$Func
+                                     Expressions$Insert Expressions$Parameter Expressions$PropertyEQ Expressions$Query
+                                     Expressions$Select Expressions$SetOperation Expressions$Subquery
+                                     Expressions$Table Expressions$TableAlias Expressions$Update
+                                     Expressions$WithTableHint)))
 
 (set! *warn-on-reflection* true)
 
