@@ -59,7 +59,7 @@ import {
   restoreSharedPackages,
 } from "./package-loading.ts";
 import { globals, tryTo } from "./properties.ts";
-import { isReactStuck } from "./react-state.ts";
+import { inspectReact } from "./react-state.ts";
 import {
   recordRealmBaseline,
   restoreEnvironment,
@@ -206,13 +206,14 @@ async function runFileInScope(t: TestContext, file: string): Promise<void> {
     poisonWorker();
     throw error;
   }
-  const isStuckAtLoad = recordOnFileIfReactIsStuck(
+  checkReactForFile(
     "Loading the file",
     `The tests of the file are skipped. ${NEXT_FILE_IN_NEW_WORKER}`,
   );
+  const isStuckBeforeTests = isPoisoned();
   selectTests(fileSuite);
   try {
-    if (isStuckAtLoad) {
+    if (isStuckBeforeTests) {
       recordNotRun(fileSuite);
     } else {
       await runFileSuite(t, fileSuite);
@@ -224,7 +225,7 @@ async function runFileInScope(t: TestContext, file: string): Promise<void> {
     await waitForUnhandledRejections();
     recordPendingErrorOnFile();
     // The reset gives the file's code more turns to render.
-    recordOnFileIfReactIsStuck("The file", NEXT_FILE_IN_NEW_WORKER);
+    checkReactForFile("The file", NEXT_FILE_IN_NEW_WORKER);
   }
 }
 
@@ -266,7 +267,7 @@ async function runBeforeAll(hooks: TestFunction[]): Promise<Failure | null> {
   // With no hook, the next check finds the state and names its culprit.
   const stuck =
     hooks.length > 0
-      ? retireWorkerIfReactIsStuck(
+      ? checkReact(
           "A beforeAll hook",
           `The tests of its block fail. ${REST_SKIPPED}`,
         )
@@ -288,9 +289,7 @@ async function runAfterAll(hooks: TestFunction[]): Promise<void> {
   }
   recordPendingErrorOnFile();
   const stuck =
-    hooks.length > 0
-      ? retireWorkerIfReactIsStuck("An afterAll hook", REST_SKIPPED)
-      : null;
+    hooks.length > 0 ? checkReact("An afterAll hook", REST_SKIPPED) : null;
   if (stuck && !hasFailed) {
     recordSuiteError("afterAll", stuck.error);
   }
@@ -302,28 +301,29 @@ async function runAfterAll(hooks: TestFunction[]): Promise<void> {
 const NEXT_FILE_IN_NEW_WORKER = "A new worker runs the next file.";
 const REST_SKIPPED = `The later tests of its file are skipped. ${NEXT_FILE_IN_NEW_WORKER}`;
 
-function recordOnFileIfReactIsStuck(
-  culprit: string,
-  consequence: string,
-): boolean {
-  const stuck = retireWorkerIfReactIsStuck(culprit, consequence);
-  if (stuck) {
-    recordSuiteError("the file", stuck.error);
+function checkReactForFile(culprit: string, consequence: string): void {
+  const failure = checkReact(culprit, consequence);
+  if (failure) {
+    recordSuiteError("the file", failure.error);
   }
-  return stuck !== null;
 }
 
-function retireWorkerIfReactIsStuck(
-  culprit: string,
-  consequence: string,
-): Failure | null {
-  if (isPoisoned() || !isReactStuck()) {
+// The failure of the culprit: React left inside a commit, or else an error
+// that work the culprit left pending threw when the check ran it.
+function checkReact(culprit: string, consequence: string): Failure | null {
+  if (isPoisoned()) {
     return null;
+  }
+  const { isStuck, pendingWorkFailure } = inspectReact();
+  if (!isStuck) {
+    return pendingWorkFailure;
   }
   poisonWorker();
   const message = `${culprit} left React inside a commit. ${consequence}`;
   process.stderr.write(`[harness] ${message}\n`);
-  return { error: new Error(message) };
+  return {
+    error: new Error(message, { cause: pendingWorkFailure?.error }),
+  };
 }
 
 function runHook(fn: TestFunction): Promise<unknown> {
@@ -470,7 +470,7 @@ async function runTest(test: TestNode, hooks: HookChain): Promise<void> {
 
   // After every test, passed or not, so that the error names the test that
   // left React stuck and not the next one that renders.
-  const stuck = retireWorkerIfReactIsStuck(`"${testScope.name}"`, REST_SKIPPED);
+  const stuck = checkReact(`"${testScope.name}"`, REST_SKIPPED);
   failure ??= stuck;
 
   const output = takeTestOutput();
