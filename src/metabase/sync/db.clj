@@ -769,6 +769,104 @@
                            (field-values-field-clause :f :t)
                            [:= (u/qualified-key (t2/table-name :model/FieldValues) :type) "full"]]})))
 
+;;; ------------------------------------- Metadata sync: the sender's hashes -------------------------------------
+
+(mr/def ::hash-cache-row
+  [:map {:closed true}
+   [:table_id     ::lib.schema.id/table]
+   [:tables_hash  :string]
+   [:field_count  :int]
+   [:tables_token :string]
+   [:computed_at  (ms/InstanceOfClass java.time.OffsetDateTime)]
+   [:stats_hash   {:optional true} [:maybe :string]]
+   [:stats_token  {:optional true} [:maybe :string]]
+   [:stats_size   {:optional true} [:maybe :int]]])
+
+(mu/defn table-token-times :- [:sequential [:map {:closed true}
+                                            [:table_id                  ::lib.schema.id/table]
+                                            [:table_updated_at          :any]
+                                            [:table_settings_updated_at :any]]]
+  "For each Table with `table-ids`, its `updated_at` and the `updated_at` of its settings row."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (t2/query {:select    [[:t.id :table_id]
+                         [:t.updated_at :table_updated_at]
+                         [:ts.updated_at :table_settings_updated_at]]
+             :from      [[(t2/table-name :model/Table) :t]]
+             :left-join [[(t2/table-name :model/TableUserSettings) :ts] [:= :ts.table_id :t.id]]
+             :where     [:in :t.id table-ids]}))
+
+(mu/defn field-token-groups :- [:sequential [:map {:closed true}
+                                             [:table_id          ::lib.schema.id/table]
+                                             [:fields_updated_at :any]
+                                             [:field_count       :int]]]
+  "For each Table with `table-ids` that has Fields, the newest `updated_at` and the count of its Fields, any Field."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (t2/query {:select   [:table_id
+                        [[:max :updated_at] :fields_updated_at]
+                        [[:count :*] :field_count]]
+             :from     [(t2/table-name :model/Field)]
+             :where    [:in :table_id table-ids]
+             :group-by [:table_id]}))
+
+(mu/defn field-settings-token-groups :- [:sequential [:map {:closed true}
+                                                      [:table_id                  ::lib.schema.id/table]
+                                                      [:field_settings_updated_at :any]
+                                                      [:field_settings_count      :int]]]
+  "For each Table with `table-ids` whose Fields have settings rows, the newest `updated_at` and the count of those
+  rows."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (t2/query {:select   [:f.table_id
+                        [[:max :u.updated_at] :field_settings_updated_at]
+                        [[:count :*] :field_settings_count]]
+             :from     [[(t2/table-name :model/FieldUserSettings) :u]]
+             :join     [[(t2/table-name :model/Field) :f] [:= :f.id :u.field_id]]
+             :where    [:in :f.table_id table-ids]
+             :group-by [:f.table_id]}))
+
+(mu/defn table-row-counts :- [:sequential [:map {:closed true}
+                                           [:table_id  ::lib.schema.id/table]
+                                           [:row_count [:maybe :int]]]]
+  "For each Table with `table-ids`, its estimated row count."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (t2/query {:select [[:id :table_id] [:estimated_row_count :row_count]]
+             :from   [(t2/table-name :model/Table)]
+             :where  [:in :id table-ids]}))
+
+(mu/defn full-field-values-token-groups :- [:sequential [:map {:closed true}
+                                                         [:table_id                ::lib.schema.id/table]
+                                                         [:field_values_updated_at :any]
+                                                         [:field_values_count      :int]]]
+  "For each Table with `table-ids`, the newest `updated_at` and the count of the FieldValues rows of type `:full` of
+  the Fields whose values are sent (see [[field-values-field-clause]]), for the Tables that have any. It reads no
+  values."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (t2/query {:select   [:f.table_id
+                        [[:max :v.updated_at] :field_values_updated_at]
+                        [[:count :*] :field_values_count]]
+             :from     [[(t2/table-name :model/FieldValues) :v]]
+             :join     [[(t2/table-name :model/Field) :f] [:= :f.id :v.field_id]
+                        [(t2/table-name :model/Table) :t] [:= :t.id :f.table_id]]
+             :where    [:and
+                        [:in :f.table_id table-ids]
+                        (field-values-field-clause :f :t)
+                        [:= :v.type "full"]]
+             :group-by [:f.table_id]}))
+
+(mu/defn hash-cache-rows :- [:sequential ::hash-cache-row]
+  "The stored hash cache rows of the Tables with `table-ids`."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (map #(into {} %) (t2/select :model/MetadataSyncHashCache :table_id [:in table-ids])))
+
+(mu/defn delete-hash-cache-rows!
+  "Delete the stored hash cache rows of the Tables with `table-ids`."
+  [table-ids :- [:sequential {:min 1} ::lib.schema.id/table]]
+  (t2/delete! :model/MetadataSyncHashCache :table_id [:in table-ids]))
+
+(mu/defn insert-hash-cache-rows!
+  "Insert the hash cache `rows`."
+  [rows :- [:sequential ::hash-cache-row]]
+  (t2/insert! :model/MetadataSyncHashCache rows))
+
 (mu/defn table-user-settings-of-tables :- [:sequential ::warehouse-schema.schema/table-user-settings]
   "The TableUserSettings of the Tables with `table-ids` that have one."
   [table-ids :- [:sequential ::lib.schema.id/table]]
