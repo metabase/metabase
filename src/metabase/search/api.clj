@@ -236,7 +236,9 @@
   (conj search-request-schema
         [:expected_result_type                   search/SearchableModel]
         [:expected_result_id                     ms/PositiveInt]
-        [:for_user_id          {:optional true} [:maybe ms/PositiveInt]]))
+        [:for_user_id          {:optional true} [:maybe ms/PositiveInt]]
+        [:vector_selection     {:optional true} [:enum "cutoff" "floor"]]
+        [:vector_k             {:optional true} ms/PositiveInt]))
 
 (defn- params->search-context
   "Build a search context from the raw `GET /api/search` query params. Shared by the search and debug endpoints."
@@ -356,6 +358,9 @@
   returns `{:type ..., :details ...}` for the first stage that drops the item: `not-searchable`,
   `missing-from-index`, `not-permitted`, `filtered`, `not-matching`, or the terminal `matched` / `ranked-out`.
 
+  - `vector_selection`: use `floor` to diagnose a semantic search that retains weak hits.
+  - `vector_k`: minimum number of vector hits to keep under `floor`, when enough hits are available.
+
   - `for_user_id`: diagnose from another user's perspective (defaults to you). Permission and visibility checks run
     as that user, so a `not-permitted` result means *they* can't see the item.
 
@@ -364,13 +369,18 @@
    {expected-result-type :expected_result_type
     expected-result-id   :expected_result_id
     for-user-id          :for_user_id
+    vector-selection     :vector_selection
+    vector-k             :vector_k
     :as                  query-params} :- search-debug-request-schema]
   (api/check-superuser)
   (api/check-valid-page-params (request/limit) (request/offset))
   (when (= "indexed-entity" expected-result-type)
     (throw (ex-info (tru "Search debug is not supported for the indexed-entity model.") {:status-code 400})))
-  (letfn [(diagnose [] (search/diagnose (params->search-context query-params)
-                                        expected-result-type expected-result-id))]
+  (letfn [(diagnose []
+            (let [context (cond-> (params->search-context query-params)
+                            vector-selection (assoc :vector-selection (keyword vector-selection))
+                            vector-k         (assoc :vector-k vector-k))]
+              (search/diagnose context expected-result-type expected-result-id)))]
     (if (and for-user-id (not= for-user-id api/*current-user-id*))
       ;; Build the context and run every permission/visibility check from the target user's perspective.
       (do (api/check-404 (search.db/user-exists? for-user-id))

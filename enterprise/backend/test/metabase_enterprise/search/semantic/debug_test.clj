@@ -39,6 +39,20 @@
             (is (=? {:type :missing-from-index}
                     (diagnose-row! (assoc all :search-string "puppy") "card" Integer/MAX_VALUE)))))))))
 
+(deftest ^:synchronized floor-debug-endpoint-test
+  (mt/with-premium-features #{:semantic-search}
+    (semantic.tu/with-test-db! {:mode :mock-indexed}
+      (let [id      (t2/select-one-pk :model/Card :name "Dog Training Guide")
+            request (fn [status & params]
+                      (apply mt/user-http-request :crowberto :get status "search/debug"
+                             :expected_result_type "card" :expected_result_id id :q "zzzznomatchzzz"
+                             :context "metabot" :search_engine "semantic" params))]
+        (is (=? {:type "not-matching"} (request 200)))
+        (is (=? {:type "matched", :details {:vector-k 50}} (request 200 :vector_selection "floor" :vector_k 50)))
+        (is (=? {:type "not-matching"} (request 200 :vector_selection "cutoff")))
+        (is (some? (request 400 :vector_selection "other")))
+        (is (some? (request 400 :vector_k 0)))))))
+
 (deftest ^:synchronized semantic-not-permitted-test
   (testing "permissions are checked before structural filters, so an unreadable row reports :permissions even when
             a structural filter would also drop it"
