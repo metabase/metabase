@@ -1,0 +1,33 @@
+# Serves Metabase under /metabase/ the way customers do: the proxy strips the prefix and Metabase
+# serves at the root. Any request outside the prefix is a root-relative URL that escaped it; the
+# catch-all answers 404 with X-Subpath-Leak, and the access log records it for smoke.js.
+{
+	auto_https off
+	admin off
+}
+
+:{$SUBPATH_PROXY_PORT:4100} {
+	log {
+		output file {$SUBPATH_PROXY_LOG:/tmp/subpath-proxy.log} {
+			mode 0644
+		}
+		format json
+	}
+
+	redir /metabase /metabase/
+
+	handle_path /metabase/* {
+		reverse_proxy {$MB_UPSTREAM:localhost:4000}
+	}
+
+	# RFC 8414 / RFC 9728 path-insertion discovery lives at the origin root.
+	handle /.well-known/* {
+		uri replace /metabase ""
+		reverse_proxy {$MB_UPSTREAM:localhost:4000}
+	}
+
+	handle {
+		header X-Subpath-Leak "1"
+		respond "subpath leak: {uri}" 404
+	}
+}
