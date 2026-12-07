@@ -3,6 +3,10 @@
 // oxfmt-ignore
 import "./lib/sdk-public-path";
 
+// Must run before anything reads the `react` external, which resolves to `window.METABASE_REACT`.
+// oxfmt-ignore
+import "./lib/polyfill-host-react";
+
 // oxfmt-ignore
 import { EMBEDDING_SDK_CONFIG } from "metabase/embedding-sdk/config";
 

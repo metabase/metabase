@@ -6,6 +6,8 @@ interface Window {
   ReactDOMClient?: unknown;
   ReactDOMServer?: unknown;
 
+  METABASE_REACT?: import("embedding-sdk-bundle/lib/polyfill-host-react").HostReact;
+
   METABASE_EMBEDDING_SDK_ASSET_BASE_URL?: string; // Base URL for on-demand SDK chunks; set by the bootstrap
 
   METABASE_PROVIDER_PROPS_STORE?: import("embedding-sdk-shared/lib/ensure-metabase-provider-props-store").MetabaseProviderPropsStore;
