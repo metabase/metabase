@@ -14,7 +14,7 @@ import type {
 } from "metabase-types/api";
 
 import { OfficialCollectionsTable } from "./OfficialCollectionsTable";
-import { getUncollectionIds } from "./utils";
+import { getUnsyncedCollections } from "./utils";
 
 type OfficialCollectionsWarningProps = {
   syncType: RemoteSyncType;
@@ -31,9 +31,9 @@ export function OfficialCollectionsWarning({
   collections,
   tenantCollections,
 }: OfficialCollectionsWarningProps) {
-  const uncollectionIds = useMemo(
+  const unsyncedCollections = useMemo(
     () =>
-      getUncollectionIds(collections, {
+      getUnsyncedCollections(collections, {
         syncType,
         protectMainBranch,
         collectionIds,
@@ -42,7 +42,7 @@ export function OfficialCollectionsWarning({
   );
   const unsyncedTenantCollections = useMemo(
     () =>
-      getUncollectionIds(tenantCollections, {
+      getUnsyncedCollections(tenantCollections, {
         syncType,
         protectMainBranch,
         collectionIds,
@@ -50,7 +50,10 @@ export function OfficialCollectionsWarning({
     [tenantCollections, syncType, protectMainBranch, collectionIds],
   );
 
-  if (uncollectionIds.length === 0 && unsyncedTenantCollections.length === 0) {
+  if (
+    unsyncedCollections.length === 0 &&
+    unsyncedTenantCollections.length === 0
+  ) {
     return null;
   }
 
@@ -66,10 +69,10 @@ export function OfficialCollectionsWarning({
       <Text>
         {t`To keep their content official, move your old Official collections into a synced collection. Each one goes into git with all of its contents and sub-collections. Here's every collection that was marked as official and isn't synced yet, under its parent collections.`}
       </Text>
-      {uncollectionIds.length > 0 && (
+      {unsyncedCollections.length > 0 && (
         <OfficialCollectionsTable
           title={t`Collections`}
-          collections={uncollectionIds}
+          collections={unsyncedCollections}
         />
       )}
       {unsyncedTenantCollections.length > 0 && (

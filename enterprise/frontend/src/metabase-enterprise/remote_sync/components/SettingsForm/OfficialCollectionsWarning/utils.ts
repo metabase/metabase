@@ -8,7 +8,7 @@ import type {
 
 import { canChangeSyncedCollections } from "../utils";
 
-type GetUncollectionIdsOpts = {
+type GetUnsyncedCollectionsOpts = {
   syncType: RemoteSyncType;
   protectMainBranch: boolean;
   collectionIds: Record<RegularCollectionId, boolean>;
@@ -32,9 +32,9 @@ function isSyncedInForm(
   );
 }
 
-export function getUncollectionIds(
+export function getUnsyncedCollections(
   collections: Collection[],
-  { syncType, protectMainBranch, collectionIds }: GetUncollectionIdsOpts,
+  { syncType, protectMainBranch, collectionIds }: GetUnsyncedCollectionsOpts,
 ): Collection[] {
   return canChangeSyncedCollections(syncType, protectMainBranch)
     ? collections.filter(
