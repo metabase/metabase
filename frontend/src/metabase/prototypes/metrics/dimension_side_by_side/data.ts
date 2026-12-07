@@ -231,10 +231,12 @@ export const V5_SIDE_BY_SIDE_EXAMPLES: SideBySideExample[] = [
   },
 ];
 
+const DEFAULT_V5_SIDE_BY_SIDE_EXAMPLE = "revenue-per-active-user";
+
 export const v5SideBySideExample = (id: string | undefined) =>
   V5_SIDE_BY_SIDE_EXAMPLES.find((example) => example.id === id) ??
   V5_SIDE_BY_SIDE_EXAMPLES.find(
-    (example) => example.id === DEFAULT_SIDE_BY_SIDE_EXAMPLE,
+    (example) => example.id === DEFAULT_V5_SIDE_BY_SIDE_EXAMPLE,
   ) ??
   V5_SIDE_BY_SIDE_EXAMPLES[0];
 

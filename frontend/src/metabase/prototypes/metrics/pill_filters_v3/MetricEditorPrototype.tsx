@@ -43,15 +43,20 @@ import {
   ActionIcon,
   Box,
   Breadcrumbs,
+  Button,
   Card,
   Center,
   Flex,
   Group,
   Icon,
   Loader,
+  Modal,
   SegmentedControl,
+  Select,
   Stack,
   Text,
+  TextInput,
+  Textarea,
 } from "metabase/ui";
 import type * as LibMetric from "metabase-lib/metric";
 import type { Card as CardType, MathOperator } from "metabase-types/api";
@@ -109,6 +114,7 @@ import {
 import {
   NEW_SEGMENT_PREFIX,
   SEGMENTS,
+  SEGMENT_PREFIX,
   type Segment,
   expandSegments,
   segmentItems,
@@ -454,6 +460,7 @@ function SegmentsEditorPrototype({
 const DRAFTS = new SessionStore<MetricDraft>();
 const MATCH_STATES = new SessionStore<MatchState>();
 const REVISIONS = new SessionStore<number>();
+const NAME_TOUCHED = new SessionStore<boolean>();
 const SEGMENT_CATALOG = new SessionStore<Segment[]>();
 
 /**
@@ -644,6 +651,27 @@ function MetricEditorPage({
   );
   const tabs = isNew ? NEW_TABS : TABS;
 
+  // A new metric's name follows its definition until the author types one.
+  const [isNameTouched, setNameTouched] = useSessionState(
+    NAME_TOUCHED,
+    key,
+    false,
+  );
+  const [isSaveModalOpen, setSaveModalOpen] = useState(false);
+  const autoName = isNew
+    ? autoNameOf(draft, nameOf, (id) =>
+        id.startsWith(SEGMENT_PREFIX)
+          ? (segments.find((segment) => segment.id === id)?.name ?? id)
+          : id,
+      )
+    : "";
+  const shownName = isNew && !isNameTouched ? autoName : draft.name;
+  useEffect(() => {
+    if (shownName !== draft.name) {
+      setDraft({ ...draft, name: shownName });
+    }
+  }, [shownName, draft, setDraft]);
+
   const isDirty = isNew || signature(draft) !== signature(base);
   const filterProblem = findFilterProblem(
     expandSegments(draft, segments),
@@ -668,6 +696,10 @@ function MetricEditorPage({
   };
 
   const handleSave = () => {
+    if (isNew) {
+      setSaveModalOpen(true);
+      return;
+    }
     setBase(draft);
     onSave(draft);
   };
@@ -684,10 +716,13 @@ function MetricEditorPage({
 
   const nameInput = (
     <PaneHeaderInput
-      key={revision}
-      initialValue={draft.name}
+      key={`${revision}:${isNameTouched ? "" : shownName}`}
+      initialValue={shownName}
       placeholder="New metric"
-      onContentChange={(name) => setDraft({ ...draft, name })}
+      onContentChange={(name) => {
+        setNameTouched(name.trim() !== "");
+        setDraft({ ...draft, name });
+      }}
     />
   );
 
@@ -791,7 +826,104 @@ function MetricEditorPage({
           />
         </Card>
       )}
+      {isSaveModalOpen && (
+        <SaveMetricModal
+          name={draft.name}
+          collection={collection}
+          onClose={() => setSaveModalOpen(false)}
+          onSave={(name) => {
+            const saved = { ...draft, name };
+            setNameTouched(true);
+            setDraft(saved);
+            setBase(saved);
+            setRevision(revision + 1);
+            setSaveModalOpen(false);
+            onSave(saved);
+          }}
+        />
+      )}
     </PageContainer>
+  );
+}
+
+/** "Revenue (Gizmos) ÷ Orders, Large orders": the definition read out as a name. */
+function autoNameOf(
+  draft: MetricDraft,
+  nameOf: (id: string) => string,
+  filterName: (filter: string) => string,
+) {
+  const withFilters = (name: string, filters: string[]) =>
+    filters.length > 0
+      ? `${name} (${filters.map(filterName).join(", ")})`
+      : name;
+  const formula = draft.formula
+    .map((token) =>
+      token.kind === "term"
+        ? withFilters(nameOf(token.measureId), token.filters)
+        : token.kind === "op"
+          ? token.op
+          : token.side,
+    )
+    .join(" ")
+    .replace(/\( /g, "(")
+    .replace(/ \)/g, ")");
+  const where = draft.where.map(({ filter }) => filterName(filter));
+  return [formula, ...where].filter(Boolean).join(", ");
+}
+
+/** The app's "Save your metric" modal; nothing is saved to the backend. */
+function SaveMetricModal({
+  name: initialName,
+  collection,
+  onClose,
+  onSave,
+}: {
+  name: string;
+  collection: string;
+  onClose: () => void;
+  onSave: (name: string) => void;
+}) {
+  const [name, setName] = useState(initialName);
+  const [description, setDescription] = useState("");
+  return (
+    <Modal density="relaxed" title="Save your metric" opened onClose={onClose}>
+      <Stack gap="xl">
+        <TextInput
+          label="Name"
+          placeholder="What is the name of your metric?"
+          value={name}
+          onChange={(event) => setName(event.currentTarget.value)}
+          data-autofocus
+        />
+        <Textarea
+          label="Description"
+          placeholder="This is optional, but helpful"
+          minRows={4}
+          maxRows={10}
+          autosize
+          value={description}
+          onChange={(event) => setDescription(event.currentTarget.value)}
+        />
+        <Select
+          label="Where do you want to save this?"
+          data={[collection]}
+          value={collection}
+          leftSection={<Icon name="folder" />}
+        />
+      </Stack>
+      <Modal.Footer>
+        <Button variant="subtle" onClick={onClose}>
+          Back
+        </Button>
+        <Button
+          variant="filled"
+          disabled={name.trim() === ""}
+          onClick={() => onSave(name.trim())}
+        >
+          Save
+        </Button>
+      </Modal.Footer>
+    </Modal>
   );
 }
 

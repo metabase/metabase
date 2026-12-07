@@ -32,7 +32,7 @@ type SeedPrototypeMetricsProps = {
 };
 
 /**
- * Prototype only: on an instance with no metrics (like a PR environment),
+ * Prototype only: on an instance without the V5 example metrics (like a PR environment),
  * creates the Library, the Sample Database measures and one metric per V5
  * example, so the prototypes have something to open.
  */
@@ -76,7 +76,14 @@ export function SeedPrototypeMetrics({
   const isReady = [...definitions.values()].every(
     (definition) => definition != null,
   );
-  const hasMetrics = cards?.some((card) => card.type === "metric") ?? true;
+  // Not "any metric": new instances ship sample metrics outside the Library.
+  const hasMetrics =
+    cards?.some(
+      (card) =>
+        card.type === "metric" &&
+        !card.archived &&
+        EXAMPLES.some(({ name }) => name === card.name),
+    ) ?? true;
 
   useEffect(() => {
     if (!hasLibrary && !isLoadingLibrary && !hasCreatedLibrary.current) {
