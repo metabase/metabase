@@ -825,6 +825,58 @@
                   :name "mytag"
                   :id "9ae1ea5e-ac33-4574-bc95-ff595b0ac1a7"}}))))
 
+(deftest ^:parallel unclosed-template-tags-test
+  (let [unclosed-error "Invalid query: found '[[' or '{{' with no matching ']]' or '}}'"]
+    (testing "extract-template-tags preserves existing tags on unclosed `{{` or `[[` instead of throwing (metabase#80942)"
+      (let [existing [{:id           "9ae1ea5e-ac33-4574-bc95-ff595b0ac1a7"
+                       :name         "mytag"
+                       :display-name "My Tag"
+                       :type         :dimension
+                       :field-id     (meta/id :orders :created-at)
+                       :widget-type  :date/range}]]
+        (is (= []
+               (lib.native/extract-template-tags meta/metadata-provider "SELECT * FROM orders WHERE id = {{mytag")))
+        (is (= existing
+               (lib.native/extract-template-tags meta/metadata-provider "SELECT * FROM orders WHERE id = {{mytag" existing)))
+        (is (= existing
+               (lib.native/extract-template-tags meta/metadata-provider "SELECT * FROM orders [[WHERE id = {{mytag}}" existing)))))
+    (testing "with-native-query updates the query text, reports a syntax error, blocks saving/running, and recovers when closed"
+      (let [initial  (-> (lib/native-query meta/metadata-provider "SELECT * FROM orders WHERE {{mytag}}")
+                         (lib/with-template-tags {"mytag" {:id           "9ae1ea5e-ac33-4574-bc95-ff595b0ac1a7"
+                                                           :name         "mytag"
+                                                           :display-name "My Tag"
+                                                           :type         :dimension
+                                                           :field-id     (meta/id :orders :created-at)
+                                                           :widget-type  :date/range}}))
+            unclosed (lib/with-native-query initial "SELECT * FROM orders WHERE {{mytag")
+            reclosed (lib/with-native-query unclosed "SELECT * FROM orders WHERE {{mytag}}")]
+        (is (= "SELECT * FROM orders WHERE {{mytag"
+               (lib/raw-native-query unclosed)))
+        (is (= (lib/template-tags initial)
+               (lib/template-tags unclosed)))
+        (is (= [{:error/message unclosed-error}]
+               (lib.native/validate-template-tags unclosed)))
+        (is (false? (lib/can-save? unclosed :question)))
+        (is (false? (lib/can-run unclosed :question)))
+        (is (= []
+               (lib.native/validate-template-tags reclosed)))
+        (is (true? (lib/can-save? reclosed :question)))
+        (is (true? (lib/can-run reclosed :question)))
+        (is (= (lib/template-tags initial)
+               (lib/template-tags reclosed)))))
+    (testing "validate-template-tags detects unclosed delimiters without flagging valid SQL constructs"
+      (are [expected sql] (= expected
+                             (lib.native/validate-template-tags
+                              (lib/native-query meta/metadata-provider sql)))
+        [{:error/message unclosed-error}] "SELECT * FROM orders WHERE id = {{id"
+        [{:error/message unclosed-error}] "SELECT * FROM orders [[WHERE id = {{id}}"
+        [{:error/message unclosed-error}] "SELECT * FROM orders [[WHERE id = {{id]]"
+        []                                "SELECT * FROM orders WHERE id = {{id}}"
+        []                                "SELECT * FROM orders [[WHERE id = {{id}}]]"
+        []                                "SELECT ARRAY[[1, 2], [3, 4]]"
+        []                                "SELECT '{{not_a_tag'"
+        []                                "SELECT 1 -- {{commented_tag"))))
+
 (defn- table-tag-query [mp template-tag-overrides]
   (let [base-query (lib.native/native-query mp "select * from {{table}}")
         template-tag (m/find-first #(= (:name %) "table") (lib.native/template-tags base-query))]
