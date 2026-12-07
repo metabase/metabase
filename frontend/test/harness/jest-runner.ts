@@ -256,9 +256,12 @@ function printEarlierFiles({ file, earlierFiles }: FileDone): void {
 
 // A test sequencer of the user's own sets the order itself.
 function runOrder(
-  files: string[],
-  { maxWorkers, testSequencer }: GlobalConfig,
-): string[] {
+  files: readonly string[],
+  {
+    maxWorkers,
+    testSequencer,
+  }: Pick<GlobalConfig, "maxWorkers" | "testSequencer">,
+): readonly string[] {
   const hasOwnSequencer = !/[\\/]@jest[\\/]test-sequencer[\\/]/.test(
     testSequencer,
   );

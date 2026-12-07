@@ -23,7 +23,7 @@ export type PoolOptions = {
 
 export type Pool = {
   workers: number;
-  run(files: string[]): Promise<{ crashed: number }>;
+  run(files: readonly string[]): Promise<{ crashed: number }>;
   /**
    * Drops the files that no worker has taken yet. Running files finish.
    */
