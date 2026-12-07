@@ -13,7 +13,6 @@ import {
 } from "metabase/plugins";
 import type { State } from "metabase/redux/store";
 import type { IconProps } from "metabase/ui";
-import { color } from "metabase/ui/colors";
 import type { ColorName } from "metabase/ui/colors/types";
 import {
   type Bookmark,
@@ -34,6 +33,7 @@ import {
 
 import {
   CUSTOM_INSTANCE_ANALYTICS_COLLECTION_ENTITY_ID,
+  DATABASES_COLLECTION,
   INSTANCE_ANALYTICS_COLLECTION,
   OFFICIAL_COLLECTION,
   PERSONAL_COLLECTIONS,
@@ -497,17 +497,27 @@ type CollectionIconSource = Pick<
 > & {
   id?: CollectionId;
   type?: CollectionItem["type"];
+  is_personal?: Collection["is_personal"];
+  location?: Collection["location"];
+};
+
+function isRootPersonalCollectionIconSource(
+  collection: CollectionIconSource,
+): boolean {
+  return (
+    isRootPersonalCollection(collection) ||
+    (collection.is_personal === true && collection.location === "/")
+  );
+}
+
+type GetCollectionIconOpts = {
+  tooltip?: "default" | "belonging";
+  isTenantUser?: boolean;
 };
 
 export function getCollectionIcon(
   collection: CollectionIconSource,
-  {
-    tooltip = "default",
-    isTenantUser = false,
-  }: {
-    tooltip?: "default" | "belonging";
-    isTenantUser?: boolean;
-  } = {},
+  { tooltip = "default", isTenantUser = false }: GetCollectionIconOpts = {},
 ): {
   name: IconName;
   color?: ColorName;
@@ -517,11 +527,15 @@ export function getCollectionIcon(
     return { name: "group" };
   }
 
+  if (collection.id === DATABASES_COLLECTION.id) {
+    return { name: "database" };
+  }
+
   if (collection.type === "trash") {
     return { name: "trash" };
   }
 
-  if (isRootPersonalCollection(collection)) {
+  if (isRootPersonalCollectionIconSource(collection)) {
     return { name: "person" };
   }
 
@@ -549,7 +563,7 @@ export function getCollectionIcon(
   const type = getCollectionTypeConfig(collection);
   return {
     name: type.icon,
-    color: type.color ? color(type.color) : undefined,
+    color: type.color,
     tooltip: type.tooltips?.[tooltip],
   };
 }
