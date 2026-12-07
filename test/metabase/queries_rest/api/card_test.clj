@@ -1688,6 +1688,37 @@
           (is (= "You cannot save this Question because you do not have permissions to run its query."
                  body)))))))
 
+(deftest create-card-on-readable-card-with-native-join-test
+  (testing "POST /api/card"
+    (testing "a user who may only build on Cards they read cannot save SQL joined to such a Card"
+      (mt/with-no-data-perms-for-all-users!
+        (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/view-data :unrestricted)
+        (data-perms/set-database-permission! (perms-group/all-users) (mt/id) :perms/create-queries :no)
+        (mt/with-temp [:model/Collection {coll-id :id} {}
+                       :model/Card       {card-id :id} {:collection_id coll-id
+                                                        :dataset_query (mt/mbql-query venues)}]
+          (perms/grant-collection-read-permissions! (perms-group/all-users) coll-id)
+          (let [personal-id  (-> :rasta mt/user->id collection/user->personal-collection u/the-id)
+                native-join  {:alias "n", :source-query {:native "SELECT 1 AS X"}, :condition [:= true false]}
+                missing-join {:alias "m", :source-table (str "card__" Integer/MAX_VALUE), :condition [:= true false]}
+                create-card! (fn [expected-status-code joins]
+                               (mt/with-model-cleanup [:model/Card]
+                                 (mt/user-http-request :rasta :post expected-status-code "card"
+                                                       (merge (mt/with-temp-defaults :model/Card)
+                                                              {:dataset_query {:database (mt/id)
+                                                                               :type     :query
+                                                                               :query    (cond-> {:source-table (str "card__" card-id)}
+                                                                                           (seq joins) (assoc :joins joins))}
+                                                               :collection_id personal-id}))))]
+            (testing "the Card alone can be saved"
+              (is (some? (create-card! 200 nil))))
+            (testing "SQL joined to the Card is refused"
+              (is (= "You cannot save this Question because you do not have permissions to run its query."
+                     (create-card! 403 [native-join]))))
+            (testing "SQL joined to the Card is refused when a join names a Card that does not exist"
+              (is (= "You cannot save this Question because you do not have permissions to run its query."
+                     (create-card! 403 [native-join missing-join]))))))))))
+
 (deftest save-card-with-sensitive-field-test
   (testing "non-admins can't save a query that references a :sensitive column (SEC-829)"
     (let [sensitive-query (mt/mbql-query users {:fields [$id $password]})]
