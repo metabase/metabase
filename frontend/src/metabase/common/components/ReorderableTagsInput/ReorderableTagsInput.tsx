@@ -19,6 +19,7 @@ import type { CSSProperties, ChangeEvent } from "react";
 import { useMemo, useRef, useState } from "react";
 import { t } from "ttag";
 
+import CS from "metabase/css/core/index.css";
 import {
   Combobox,
   type MantineSize,
@@ -357,7 +358,11 @@ export function ReorderableTagsInput({
               <Combobox.Empty>{t`Nothing found`}</Combobox.Empty>
             ) : (
               available.map((opt) => (
-                <Combobox.Option value={opt.value} key={opt.value}>
+                <Combobox.Option
+                  value={opt.value}
+                  key={opt.value}
+                  className={CS.textWrap}
+                >
                   {opt.label}
                 </Combobox.Option>
               ))

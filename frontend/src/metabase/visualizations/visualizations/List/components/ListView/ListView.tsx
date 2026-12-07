@@ -2,6 +2,7 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import cx from "classnames";
 import { type CSSProperties, useMemo, useRef } from "react";
 
+import CS from "metabase/css/core/index.css";
 import { Icon, Stack, Text } from "metabase/ui";
 import type { ComputedVisualizationSettings } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
@@ -181,7 +182,12 @@ function ColumnHeader({
         alignItems: "center",
       }}
     >
-      <Text fz="0.875rem" c="text-secondary" style={{ display: "inline" }}>
+      <Text
+        fz="0.875rem"
+        c="text-secondary"
+        className={CS.textWrap}
+        style={{ display: "inline" }}
+      >
         {column.display_name}
       </Text>
       {sortedColumnName === column.name && (
