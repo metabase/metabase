@@ -77,7 +77,7 @@ import DashCardS from "./DashCard/DashCard.module.css";
 import SelectionS from "./DashCardSelection/DashCardSelection.module.css";
 import { FIXED_WIDTH } from "./Dashboard/DashboardComponents";
 import S from "./DashboardGrid.module.css";
-import { useDashboardMode, useIsCardBuilder } from "./DashboardMode";
+import { useIsCardBuilder } from "./DashboardMode";
 import { getDashCardInitialState } from "./QuestionDrag/DashCardDropTarget";
 import {
   type GridCell,
@@ -184,8 +184,8 @@ type DashboardGridForwardedRefProps = Required<DashboardGridProps> &
 
 type DashboardGridInnerProps = DashboardGridForwardedRefProps &
   DashboardGridContext & {
-    /** PROTOTYPE: the "Card builder" preview, which shows no grid cells */
-    isPreview: boolean;
+    /** PROTOTYPE: "Card builder" draws dots behind the cards, not the grid's cells */
+    hasDotBackground: boolean;
   };
 
 class DashboardGridInner extends Component<
@@ -747,7 +747,7 @@ class DashboardGridInner extends Component<
         // Leaving it removes the empty rows at the bottom, and the scroll bar
         // of the dashboard goes away while the editor is open.
         isEditing={this.isEditingLayout}
-        hasGridBackground={!this.props.isPreview}
+        hasDotBackground={this.props.hasDotBackground}
         compactType="vertical"
         items={this.getVisibleCards()}
         itemRenderer={this.renderGridItem}
@@ -843,7 +843,6 @@ const DashboardGrid = forwardRef<
     setSidebar,
   } = useDashboardContext();
   const isCardBuilder = useIsCardBuilder();
-  const mode = useDashboardMode();
 
   if (!dashboard) {
     return null;
@@ -874,7 +873,7 @@ const DashboardGrid = forwardRef<
       {...restProps}
       forwardedRef={ref}
       setSidebar={setSidebar}
-      isPreview={isCardBuilder && mode === "preview"}
+      hasDotBackground={isCardBuilder}
     />
   );
 });

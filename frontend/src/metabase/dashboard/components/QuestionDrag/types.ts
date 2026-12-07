@@ -10,6 +10,7 @@ export type DraggedQuestion = {
   cardId: CardId;
   name: string;
   display: CardDisplayType;
+  isMetric: boolean;
 };
 
 export const DASHBOARD_GRID_DROP_ID = "dashboard-grid";
@@ -33,6 +34,7 @@ export function getDraggedQuestion(data: unknown): DraggedQuestion | null {
         cardId: data.cardId,
         name: data.name,
         display: data.display,
+        isMetric: "isMetric" in data && data.isMetric === true,
       }
     : null;
 }

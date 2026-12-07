@@ -1,6 +1,7 @@
 import cx from "classnames";
 import type { JSX } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { isInstanceAnalyticsCollection } from "metabase/common/collections/utils";
 import { EditBar } from "metabase/common/components/EditBar";
@@ -32,9 +33,9 @@ import type { Collection, Dashboard as IDashboard } from "metabase-types/api";
 
 import { FixedWidthContainer } from "../Dashboard/DashboardComponents";
 import {
-  DashboardModeSwitch,
+  EditToolbar,
+  useEditBarSlot,
   useIsCardBuilder,
-  useIsNotebookCardBuilder,
 } from "../DashboardMode";
 import { DashboardTabs } from "../DashboardTabs";
 import { DashboardTitle } from "../DashboardTitle";
@@ -64,9 +65,10 @@ export function DashboardHeaderView({
   const { titled } = useDashboardContext();
 
   const isEditing = useSelector(getIsEditing);
-  const isCardBuilder = useIsCardBuilder();
-  // the "Notebook" variant has the switch in the floating toolbar instead
-  const isNotebook = useIsNotebookCardBuilder();
+  // PROTOTYPE: "Card builder" has its own toolbar in the header, and its side
+  // panel is next to the header, not below it
+  const isBuildingCards = useIsCardBuilder() && isEditing;
+  const editBarSlot = useEditBarSlot();
 
   const [showSubHeader, setShowSubHeader] = useState(true);
   const header = useRef<HTMLDivElement>(null);
@@ -110,7 +112,16 @@ export function DashboardHeaderView({
 
   return (
     <div className={S.DashboardHeader}>
-      {isEditing && <EditBar title={editingTitle} buttons={editingButtons} />}
+      {isEditing &&
+        (isBuildingCards ? (
+          editBarSlot &&
+          createPortal(
+            <EditBar title={editingTitle} buttons={editingButtons} />,
+            editBarSlot,
+          )
+        ) : (
+          <EditBar title={editingTitle} buttons={editingButtons} />
+        ))}
       {editWarning && (
         <Flex className={cx(CS.wrapper, S.EditWarning)}>
           <span>{editWarning}</span>
@@ -120,7 +131,10 @@ export function DashboardHeaderView({
         className={cx(S.HeaderContainer, {
           [S.isFixedWidth]: dashboard?.width === "fixed",
           [S.offsetSidebar]:
-            isSidebarOpen && !isInfoSidebarOpen && !isSettingsSidebarOpen,
+            isSidebarOpen &&
+            !isInfoSidebarOpen &&
+            !isSettingsSidebarOpen &&
+            !isBuildingCards,
         })}
         style={
           // Unjustified type cast. FIXME
@@ -136,9 +150,7 @@ export function DashboardHeaderView({
             ref={header}
           >
             <FixedWidthContainer
-              className={cx(S.HeaderFixedWidthContainer, {
-                [S.hasModeSwitch]: isCardBuilder && isEditing,
-              })}
+              className={S.HeaderFixedWidthContainer}
               data-testid="fixed-width-dashboard-header"
               isFixedWidth={dashboard?.width === "fixed"}
             >
@@ -185,16 +197,9 @@ export function DashboardHeaderView({
                 </Box>
               )}
 
-              {/* PROTOTYPE: while editing, the "Card builder" header holds the
-                  Build / Style / Preview switch; the buttons that add things
-                  are in the floating toolbar */}
-              {isCardBuilder && isEditing ? (
-                !isNotebook && <DashboardModeSwitch />
-              ) : (
-                <Flex className={S.HeaderButtonsContainer}>
-                  {_headerButtons}
-                </Flex>
-              )}
+              <Flex className={S.HeaderButtonsContainer}>
+                {isBuildingCards ? <EditToolbar /> : _headerButtons}
+              </Flex>
             </FixedWidthContainer>
           </FullWidthContainer>
         )}

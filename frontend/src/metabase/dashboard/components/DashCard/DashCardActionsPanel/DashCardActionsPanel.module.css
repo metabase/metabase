@@ -42,3 +42,48 @@
     opacity: 1;
   }
 }
+
+/* PROTOTYPE: the "Card builder" toolbar. BuilderToolbar positions it. */
+.BuilderToolbar {
+  display: flex;
+  align-items: center;
+  background: var(--mb-color-background_surface-primary-inverse);
+  border-radius: var(--mantine-radius-lg);
+  box-shadow: var(--mantine-shadow-sm);
+  cursor: default;
+}
+
+.BuilderToolbarButton {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3rem;
+  height: 2rem;
+
+  &:first-child {
+    border-start-start-radius: var(--mantine-radius-lg);
+    border-end-start-radius: var(--mantine-radius-lg);
+  }
+
+  &:last-child {
+    border-start-end-radius: var(--mantine-radius-lg);
+    border-end-end-radius: var(--mantine-radius-lg);
+  }
+
+  & + & {
+    border-left: 0.5px solid var(--mb-color-border-on_dark);
+  }
+
+  &:hover {
+    background: var(--mb-color-background_surface-primary-inverse-hover);
+  }
+
+  &:active {
+    background: var(--mb-color-background_surface-primary-inverse-pressed);
+  }
+}
+
+/* the icon files are dark, and the toolbar needs them white */
+.BuilderToolbarIcon {
+  filter: brightness(0) invert(1);
+}

@@ -12,6 +12,24 @@
   background-color: var(--mb-color-background_page-secondary);
 }
 
+/* The "Card builder" side panel: flat, with its own title bar above the list */
+.addPanel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 22.5rem;
+  min-height: 0;
+  border-left: 1px solid var(--mb-color-border-neutral);
+  background-color: var(--mb-color-background_surface-primary);
+}
+
+.addPanelHeader {
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--mantine-spacing-lg);
+}
+
 .listCard {
   --list-gutter: var(--mantine-spacing-xs);
 
@@ -231,7 +249,7 @@
 .dropGhost {
   position: absolute;
   z-index: 3;
-  border: 2px dashed var(--mb-color-core-brand);
+  border: 2px solid var(--mb-color-core-brand);
   border-radius: 0.75rem;
   background-color: color-mix(
     in srgb,
@@ -273,4 +291,98 @@
     var(--mb-color-background_surface-error-subtle) 85%,
     transparent
   );
+}
+
+/*
+ * PROTOTYPE: the list in the "Card builder" side panel. Figma: "Replace the
+ * visualizer", nodes 132:7472 (the panel) and 93:8399 (a list item).
+ */
+.isFlat .searchField {
+  margin: 0 var(--mantine-spacing-lg) var(--mantine-spacing-lg);
+}
+
+.isFlat .listScroll {
+  margin-inline: 0;
+}
+
+/* A section: its name, then its items, with a line below it */
+.isFlat .listScroll > section {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--mantine-spacing-lg);
+}
+
+.isFlat .listScroll > section:not(:last-child) {
+  border-bottom: 1px solid var(--mb-color-border-neutral);
+}
+
+.isFlat .sectionToggle {
+  gap: var(--mantine-spacing-sm);
+  height: 2rem;
+  padding: 0 var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-xs);
+  line-height: 1.15;
+  text-transform: none;
+  color: var(--mb-color-text-primary);
+}
+
+/* The chevron is 12px, in the 16px column of the item icons */
+.isFlat .sectionChevron {
+  margin-inline: 2px;
+}
+
+.isFlat .items {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.isFlat .item,
+.dragPreviewItem {
+  gap: var(--mantine-spacing-sm);
+  height: 2rem;
+  padding: 0 var(--mantine-spacing-sm);
+  border-radius: var(--mantine-radius-xs);
+  font-size: var(--mantine-font-size-md);
+  line-height: 1.22;
+}
+
+.isFlat .grabber,
+.dragPreviewItem .grabber {
+  width: 0.75rem;
+  height: 0.75rem;
+}
+
+.isFlat .listEmpty {
+  padding: 0 var(--mantine-spacing-lg);
+}
+
+/* A measure: listed, but it can't be dragged or picked yet */
+.item.isUnavailable {
+  cursor: default;
+}
+
+/* The item under the pointer while it is dragged: the item itself, lifted */
+.dragPreviewItem {
+  display: flex;
+  align-items: center;
+  width: 20.5rem;
+  color: var(--mb-color-text-primary);
+  background-color: var(--mb-color-background_surface-primary);
+  box-shadow: var(--mantine-shadow-sm_outline);
+  cursor: grabbing;
+  white-space: nowrap;
+}
+
+.dragPreviewItem .grabber {
+  opacity: 1;
+}
+
+.dragPreviewLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

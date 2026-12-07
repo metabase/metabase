@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from "react";
 
-export const DASHBOARD_MODES = ["build", "style", "preview"] as const;
+export const DASHBOARD_MODES = ["build", "style"] as const;
 
 /**
- * PROTOTYPE: what editing a dashboard is focused on. "build" is about what the cards show,
- * "style" about how they look, and "preview" shows the dashboard without any editing UI.
+ * PROTOTYPE: what editing a dashboard is focused on. "build" is about what the cards show and
+ * "style" about how they look.
  */
 export type DashboardMode = (typeof DASHBOARD_MODES)[number];
 

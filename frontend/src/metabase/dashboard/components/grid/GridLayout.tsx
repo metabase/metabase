@@ -7,9 +7,11 @@ import {
 } from "react-grid-layout";
 
 import { useHasPaintedSinceMount } from "metabase/common/hooks/use-has-painted-since-mount";
-import { useMantineTheme } from "metabase/ui";
+import { DOT_PATTERN_URL } from "metabase/prototype";
 import "react-grid-layout/css/styles.css";
 import "react-resizable/css/styles.css";
+import { useMantineTheme } from "metabase/ui";
+
 import S from "./GridLayout.module.css";
 import { generateGridBackground } from "./utils";
 
@@ -69,9 +71,9 @@ type OwnProps<T extends { id: number | null }> = {
   margin?: Record<string, [number, number]>;
 
   /**
-   * PROTOTYPE: false hides the grid of cells drawn behind the cards in editing mode
+   * PROTOTYPE: draws a pattern of dots behind the cards in editing mode, in place of the grid's cells
    */
-  hasGridBackground?: boolean;
+  hasDotBackground?: boolean;
 };
 
 export function GridLayout<T extends { id: number | null }>(
@@ -87,7 +89,7 @@ export function GridLayout<T extends { id: number | null }>(
     margin: marginMap = {},
     rowHeight,
     isEditing,
-    hasGridBackground = true,
+    hasDotBackground = false,
     onLayoutChange,
     className,
     ...otherProps
@@ -215,9 +217,14 @@ export function GridLayout<T extends { id: number | null }>(
     () => ({
       width: gridWidth,
       height,
-      background: isEditing && hasGridBackground ? background : "",
+      background: !isEditing
+        ? ""
+        : hasDotBackground
+          ? // tiled at half its size
+            `url("${DOT_PATTERN_URL}") top left / 8px 8px`
+          : background,
     }),
-    [gridWidth, height, background, isEditing, hasGridBackground],
+    [gridWidth, height, background, isEditing, hasDotBackground],
   );
 
   const isMobile = currentBreakpoint === "mobile";

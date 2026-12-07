@@ -58,6 +58,7 @@ export function useDashCardQuestionDrop({
   mainCardId,
   mainOverride,
   usedCardIds,
+  hasNoCheck = false,
   getInitialState,
 }: {
   dashcardId: DashCardId;
@@ -75,6 +76,12 @@ export function useDashCardQuestionDrop({
   mainOverride: VisualizerDimensionOverride | undefined;
   /** The questions in the card already */
   usedCardIds: CardId[];
+  /**
+   * PROTOTYPE: in "Card builder", the card takes any question it doesn't have
+   * yet, and shows nothing about it. Cards that can't take the dragged
+   * question are dimmed for the whole drag (`isDimmed`).
+   */
+  hasNoCheck?: boolean;
   getInitialState: InitialStateGetter;
 }) {
   const getInitialStateRef = useRef(getInitialState);
@@ -93,12 +100,21 @@ export function useDashCardQuestionDrop({
     data,
     disabled: !isEnabled,
   });
-  const question = isOver ? getDraggedQuestion(active?.data.current) : null;
+  const draggedQuestion = getDraggedQuestion(active?.data.current);
+  const question = isOver ? draggedQuestion : null;
   const isQuestionOver = isEnabled && question != null;
   const isAlreadyInCard =
     question != null && usedCardIds.includes(question.cardId);
   const shouldCheck =
-    isQuestionOver && (canTakeSeries || isNumber) && !isAlreadyInCard;
+    !hasNoCheck &&
+    isQuestionOver &&
+    (canTakeSeries || isNumber) &&
+    !isAlreadyInCard;
+  const canTakeWithNoCheck =
+    hasNoCheck &&
+    isEnabled &&
+    draggedQuestion != null &&
+    !usedCardIds.includes(draggedQuestion.cardId);
 
   const mainOptions = useGetCardDimensionOptionsQuery(
     shouldCheck && mainCardId != null
@@ -195,8 +211,10 @@ export function useDashCardQuestionDrop({
     return { state: "combine" };
   };
 
-  const status = isQuestionOver ? getStatus() : null;
-  const canCombine = status?.state === "combine";
+  const status = isQuestionOver && !hasNoCheck ? getStatus() : null;
+  const canCombine = hasNoCheck
+    ? isOver && canTakeWithNoCheck
+    : status?.state === "combine";
   useEffect(() => {
     if (canCombine) {
       combinableCards.add(dashcardId);
@@ -205,7 +223,12 @@ export function useDashCardQuestionDrop({
     }
   }, [canCombine, dashcardId]);
 
-  return { setNodeRef, dropStatus: status };
+  return {
+    setNodeRef,
+    dropStatus: status,
+    isDimmed: hasNoCheck && draggedQuestion != null && !canTakeWithNoCheck,
+    isDropTarget: hasNoCheck && canCombine,
+  };
 }
 
 /** Shown over a card while a question is dragged over it */

@@ -1,52 +1,35 @@
-import { useEffect } from "react";
 import { t } from "ttag";
 
+import { PrototypeIcon } from "metabase/prototype";
 import { SegmentedControl } from "metabase/ui";
 
-import S from "./DashboardMode.module.css";
-import {
-  type DashboardMode,
-  setDashboardMode,
-  useDashboardMode,
-} from "./dashboard-mode";
-
-const getModeOptions = (): { value: DashboardMode; label: string }[] => [
-  { value: "build", label: t`Build` },
-  { value: "style", label: t`Style` },
-  { value: "preview", label: t`Preview` },
-];
+import { setDashboardMode, useDashboardMode } from "./dashboard-mode";
 
 /**
- * PROTOTYPE: the switch in the header of a dashboard that is being edited. Escape leaves the
- * preview.
+ * PROTOTYPE: the Build / Style switch in the header of a dashboard that is being edited.
+ * Figma: "Replace the visualizer", node 132:6158.
  */
-export function DashboardModeSwitch({
-  isInToolbar = false,
-}: {
-  /** In the floating toolbar, as in the "Notebook" variant */
-  isInToolbar?: boolean;
-}) {
+export function DashboardModeSwitch() {
   const mode = useDashboardMode();
-
-  useEffect(() => {
-    if (mode !== "preview") {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setDashboardMode("build");
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [mode]);
-
   return (
     <SegmentedControl
-      className={isInToolbar ? S.ToolbarModeSwitch : S.ModeSwitch}
       aria-label={t`Editing mode`}
       value={mode}
-      data={getModeOptions()}
+      itemPaddingX="lg"
+      data={[
+        {
+          value: "build",
+          ariaLabel: t`Build`,
+          icon: <PrototypeIcon name="pen" />,
+          withTooltip: true,
+        },
+        {
+          value: "style",
+          ariaLabel: t`Style`,
+          icon: <PrototypeIcon name="paintbrush" />,
+          withTooltip: true,
+        },
+      ]}
       onChange={setDashboardMode}
     />
   );

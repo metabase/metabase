@@ -1,39 +1,26 @@
 /*
- * PROTOTYPE: the Build / Style / Preview switch and the floating toolbar of a dashboard that is
- * being edited. Figma: "Replace the visualizer", nodes 98:17135 and 98:15917.
+ * PROTOTYPE: the toolbar in the header of a dashboard that is being edited.
+ * Figma: "Replace the visualizer", node 132:5918.
  */
 
-/* The Build / Style / Preview switch: in the middle of the header row, whatever is around it */
-.ModeSwitch {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-}
-
-/* The switch in the floating toolbar ("Notebook") */
-.ToolbarModeSwitch {
-  flex: none;
-}
-
-.ToolbarDivider {
-  align-self: stretch;
-  margin: var(--mantine-spacing-xs) var(--mantine-spacing-xs);
-}
-
-/* The floating toolbar: centered at the bottom of the cards area, above the cards */
-.Toolbar {
-  position: absolute;
-  bottom: var(--mantine-spacing-lg);
-  left: 50%;
-  z-index: 3;
-  display: flex;
-  align-items: center;
-  gap: var(--mantine-spacing-xs);
-  padding: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
-  transform: translateX(-50%);
-  border: 1px solid var(--mb-color-border-neutral);
-  border-radius: var(--mantine-radius-lg);
+/* The buttons that add things: one outlined box, with a line between the buttons */
+.AddButtons {
+  overflow: hidden;
+  border: 0.5px solid var(--mb-color-border-neutral-strong);
+  border-radius: var(--mantine-radius-xs);
   background-color: var(--mb-color-background_surface-primary);
-  box-shadow: var(--mantine-shadow-md);
-  color: var(--mb-color-text-primary);
+  box-shadow: var(--mantine-shadow-xs);
+}
+
+.AddButtons button {
+  width: 3rem;
+  min-width: 3rem;
+  height: 2rem;
+  min-height: 2rem;
+  border-radius: 0;
+}
+
+/* A button may be wrapped by its tooltip, so the line is drawn on what the box holds directly */
+.AddButtons > * + * {
+  border-left: 0.5px solid var(--mb-color-border-neutral-strong);
 }

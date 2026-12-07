@@ -125,22 +125,25 @@
   border-left: none;
 }
 
-/* PROTOTYPE: the cards with everything left of the side panel. The "Card
-   builder" toolbar is centered against this area, so it stays in the middle
-   of the cards when a side panel is open */
-.CardsArea {
-  position: relative;
-  flex: auto;
-  min-width: 0;
+/*
+ * PROTOTYPE: the header and the cards (MainColumn), and in "Card builder" the side panel to their
+ * right, as tall as both. Without that side panel the two boxes are not laid out at all.
+ */
+.MainArea,
+.MainColumn {
+  display: contents;
+}
+
+.MainArea.hasSidebar {
+  display: flex;
+  flex: 1 0 0;
   min-height: 0;
 }
 
-/* PROTOTYPE: in the "Card builder" preview the cards can't be moved, resized
-   or edited */
-.isPreview .CardsContainer {
-  pointer-events: none;
-}
-
-.isPreview :global(.react-resizable-handle) {
-  display: none;
+.MainArea.hasSidebar > .MainColumn {
+  display: flex;
+  flex: auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
 }

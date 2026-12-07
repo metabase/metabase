@@ -92,6 +92,20 @@ function canEditQuery(query: Lib.Query) {
   return !isNative && isEditable;
 }
 
+/** The questions a dashboard card shows already */
+function getUsedCardIds(dashcard: StoreDashcard) {
+  if (isVisualizerDashboardCard(dashcard)) {
+    return getCardIdsFromColumnValueMappings(
+      dashcard.visualization_settings.visualization.columnValuesMapping,
+    );
+  }
+  if (dashcard.card_id == null) {
+    return [];
+  }
+  const series = isQuestionDashCard(dashcard) ? (dashcard.series ?? []) : [];
+  return [dashcard.card_id, ...series.map((card) => card.id)];
+}
+
 function preventDragging(event: React.SyntheticEvent) {
   event.stopPropagation();
 }
@@ -407,38 +421,57 @@ function DashCardInner({
     (isVisualizerDashboardCard(dashcard) ||
       isVisualizationEditorSupported(dashcard.card.display));
 
+  const question =
+    useQuestionFromCard(
+      isQuestionCard(dashcard.card) ? dashcard.card : undefined,
+    ) ?? null;
+
+  // PROTOTYPE: "Card builder". In edit mode, a click on a question card opens
+  // the side panel on its query. Not for SQL questions, models or metrics. A
+  // card that the visualizer combined opens too: the panel reads its questions
+  // as its series.
+  const isCardBuilder = useIsCardBuilder();
+  const mode = useDashboardMode();
+  const canBuildQuery =
+    isCardBuilder &&
+    isEditing &&
+    question != null &&
+    isQuestionDashCard(dashcard) &&
+    // a metric opens as a new series that uses it (see restoreCardDraft)
+    (isAdhocCard(dashcard.card) ||
+      question.type() === "question" ||
+      question.type() === "metric") &&
+    canEditQuery(question.query());
   // PROTOTYPE: a question dragged from the "Add questions" sidebar can be
   // combined with this card, when the two fit
   const visualizerDefinition = isVisualizerDashboardCard(dashcard)
     ? dashcard.visualization_settings.visualization
     : undefined;
-  const usedCardIds = visualizerDefinition
-    ? getCardIdsFromColumnValueMappings(
-        visualizerDefinition.columnValuesMapping,
-      )
-    : dashcard.card_id != null
-      ? [dashcard.card_id]
-      : [];
-  const { setNodeRef: setQuestionDropRef, dropStatus } =
-    useDashCardQuestionDrop({
-      dashcardId: dashcard.id,
-      isEnabled:
-        isEditingDashboardLayout &&
-        !isLoading &&
-        !hasError &&
-        isQuestionDashCard(dashcard),
-      canTakeSeries: canEditorAddSeries(visualizationDisplay),
-      isNumber: isNumberChart(visualizationDisplay) && usedCardIds.length === 1,
-      mainCardId: dashcard.card_id ?? null,
-      mainOverride:
-        dashcard.card_id != null
-          ? visualizerDefinition?.dimensionOverrides?.[
-              `card:${dashcard.card_id}`
-            ]
-          : undefined,
-      usedCardIds,
-      getInitialState: getVisualizerInitialState,
-    });
+  const usedCardIds = getUsedCardIds(dashcard);
+  const {
+    setNodeRef: setQuestionDropRef,
+    dropStatus,
+    isDimmed,
+    isDropTarget,
+  } = useDashCardQuestionDrop({
+    dashcardId: dashcard.id,
+    isEnabled:
+      isEditingDashboardLayout &&
+      !isLoading &&
+      !hasError &&
+      isQuestionDashCard(dashcard) &&
+      (!isCardBuilder || canBuildQuery),
+    hasNoCheck: isCardBuilder,
+    canTakeSeries: canEditorAddSeries(visualizationDisplay),
+    isNumber: isNumberChart(visualizationDisplay) && usedCardIds.length === 1,
+    mainCardId: dashcard.card_id ?? null,
+    mainOverride:
+      dashcard.card_id != null
+        ? visualizerDefinition?.dimensionOverrides?.[`card:${dashcard.card_id}`]
+        : undefined,
+    usedCardIds,
+    getInitialState: getVisualizerInitialState,
+  });
   const rootRef = useMergedRef(cardRootRef, setQuestionDropRef);
 
   const handleCardMouseDown = (event: MouseEvent) => {
@@ -466,27 +499,6 @@ function DashCardInner({
     }
   };
 
-  const question =
-    useQuestionFromCard(
-      isQuestionCard(dashcard.card) ? dashcard.card : undefined,
-    ) ?? null;
-
-  // PROTOTYPE: "Card builder". In edit mode, a click on a question card opens
-  // the side panel on its query. Not for SQL questions, models or metrics. A
-  // card that the visualizer combined opens too: the panel reads its questions
-  // as its series.
-  const isCardBuilder = useIsCardBuilder();
-  const mode = useDashboardMode();
-  const canBuildQuery =
-    isCardBuilder &&
-    isEditing &&
-    question != null &&
-    isQuestionDashCard(dashcard) &&
-    // a metric opens as a new series that uses it (see restoreCardDraft)
-    (isAdhocCard(dashcard.card) ||
-      question.type() === "question" ||
-      question.type() === "metric") &&
-    canEditQuery(question.query());
   // In "Style", a bar, line or combo chart shows its essential style choices
   // on hover, in place of the card's own buttons, which belong to "Build"
   const showsStyleBar =
@@ -496,10 +508,8 @@ function DashCardInner({
     isQuestionDashCard(dashcard) &&
     !isVisualizerDashboardCard(dashcard) &&
     hasStyleBar(dashcard.card.display);
-  // The preview shows the dashboard as it will look, without the outline
   const isBuildingQuery =
     isCardBuilder &&
-    mode !== "preview" &&
     sidebar.name === "cardQuery" &&
     sidebar.props.dashcardId === dashcard.id;
   const handleBuilderClick = (event: MouseEvent) => {
@@ -533,8 +543,9 @@ function DashCardInner({
               [S.shouldForceHiddenBackground]: shouldForceHiddenBackground,
               [S.isEmbeddingSdk]: isEmbeddingSdk(),
               [S.isAction]: isAction,
-              [S.canBuildQuery]: canBuildQuery,
-              [S.isBuildingQuery]: isBuildingQuery,
+              [S.isBuilderCard]: isCardBuilder && isEditingDashboardLayout,
+              [S.isBuildingQuery]: isBuildingQuery || isDropTarget,
+              [S.isDimmed]: isDimmed,
             },
             className,
           )}

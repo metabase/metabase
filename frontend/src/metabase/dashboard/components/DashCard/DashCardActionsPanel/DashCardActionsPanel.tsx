@@ -11,7 +11,8 @@ import {
   supportsInlineParameters,
 } from "metabase/dashboard/utils";
 import type { NewParameterOpts } from "metabase/parameters/utils/dashboards";
-import { Box, Icon } from "metabase/ui";
+import { PrototypeIcon, type PrototypeIconName } from "metabase/prototype";
+import { Box, Icon, Tooltip, UnstyledButton } from "metabase/ui";
 import {
   isQuestionDashCard,
   isVirtualDashCard,
@@ -27,9 +28,11 @@ import type {
 } from "metabase-types/api";
 import { isVisualizerDashboardCard } from "metabase-types/guards/dashboard";
 
+import { useIsCardBuilder } from "../../DashboardMode";
 import { canEditQuestion } from "../DashCardMenu/utils";
 
 import { ActionSettingsButtonConnected } from "./ActionSettingsButton/ActionSettingsButton";
+import { BuilderToolbar } from "./BuilderToolbar";
 import { ChartSettingsButton } from "./ChartSettingsButton/ChartSettingsButton";
 import { DashCardActionButton } from "./DashCardActionButton/DashCardActionButton";
 import S from "./DashCardActionsPanel.module.css";
@@ -87,6 +90,7 @@ function DashCardActionsPanelInner({
     getVisualizationRaw(series) ?? {};
 
   const buttons = [];
+  const isCardBuilder = useIsCardBuilder();
 
   const [isDashCardTabMenuOpen, setIsDashCardTabMenuOpen] = useState(false);
 
@@ -279,6 +283,35 @@ function DashCardActionsPanelInner({
     );
   }
 
+  // PROTOTYPE: in "Card builder", the card has a dark toolbar above it, with
+  // only these three actions
+  if (isCardBuilder) {
+    const hasCard = !isLoading && dashcard != null;
+    return (
+      <BuilderToolbar onMouseDown={onMouseDown}>
+        {hasCard && (
+          <BuilderToolbarButton
+            label={t`Duplicate`}
+            icon="copy"
+            onClick={onDuplicate}
+          />
+        )}
+        {hasCard && !isVirtualDashCard(dashcard) && (
+          <BuilderToolbarButton
+            label={t`Replace`}
+            icon="replace"
+            onClick={handleReplaceCard}
+          />
+        )}
+        <BuilderToolbarButton
+          label={isTrashedOnRemove ? t`Remove and trash` : t`Delete`}
+          icon="trash"
+          onClick={handleRemoveCard}
+        />
+      </BuilderToolbar>
+    );
+  }
+
   return (
     <Box
       className={cx(
@@ -297,6 +330,30 @@ function DashCardActionsPanelInner({
         {buttons}
       </Box>
     </Box>
+  );
+}
+
+interface BuilderToolbarButtonProps {
+  label: string;
+  icon: PrototypeIconName;
+  onClick: () => void;
+}
+
+function BuilderToolbarButton({
+  label,
+  icon,
+  onClick,
+}: BuilderToolbarButtonProps) {
+  return (
+    <Tooltip label={label}>
+      <UnstyledButton
+        className={S.BuilderToolbarButton}
+        aria-label={label}
+        onClick={onClick}
+      >
+        <PrototypeIcon name={icon} className={S.BuilderToolbarIcon} />
+      </UnstyledButton>
+    </Tooltip>
   );
 }
 

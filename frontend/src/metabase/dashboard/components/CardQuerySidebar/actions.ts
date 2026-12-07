@@ -17,7 +17,12 @@ import { isQuestionDashCard } from "metabase/utils/dashboard";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import type Question from "metabase-lib/v1/Question";
-import type { Card, CardDisplayType, DashCardId } from "metabase-types/api";
+import type {
+  Card,
+  CardDisplayType,
+  CardId,
+  DashCardId,
+} from "metabase-types/api";
 
 import { addDashCardToDashboard } from "../../actions/cards-typed";
 import { setDashCardAttributes } from "../../actions/core";
@@ -35,6 +40,7 @@ import {
   type SourceId,
   generateAdhocCardId,
   getQuestionIdFromVirtualTableId,
+  getQuestionVirtualTableId,
   getSourceTableOrCardId,
   toLegacyTableId,
 } from "./adhoc-card";
@@ -51,6 +57,7 @@ import {
   isBuiltSeries,
 } from "./card-draft";
 import { getRememberedCardDraft, rememberCardDraft } from "./card-drafts";
+import { restoreCardDraft } from "./restore-session";
 import { getSummaryBase } from "./summary/utils";
 
 /** Opens the side panel on a dashboard card's query. */
@@ -305,6 +312,36 @@ export const addCardSeries =
         : tableSeries;
     dispatch(
       applyCardDraft({ dashcardId, draft: addSeries(getDraft(), series) }),
+    );
+  };
+
+/**
+ * Adds a question or a metric, dragged from the side panel onto a card, to that card as a series,
+ * and opens the panel on the card.
+ */
+export const addDroppedCardSeries =
+  ({ dashcardId, cardId }: { dashcardId: DashCardId; cardId: CardId }) =>
+  async (dispatch: Dispatch, getState: GetState) => {
+    const dashcard = getDashCardById(getState(), dashcardId);
+    if (dashcard == null || !isQuestionDashCard(dashcard)) {
+      return;
+    }
+    dispatch(editCardQuery(dashcardId));
+    const linkedCardIds =
+      dashcard.visualization_settings?.[LINKED_CARD_IDS_SETTING];
+    const draft =
+      getRememberedCardDraft(dashcardId) ??
+      restoreCardDraft(
+        [dashcard.card, ...(dashcard.series ?? [])],
+        Array.isArray(linkedCardIds) ? linkedCardIds : [],
+        selectQuestionFromCardBuilder(getState()),
+      );
+    await dispatch(
+      addCardSeries({
+        dashcardId,
+        draft,
+        sourceId: getQuestionVirtualTableId(cardId),
+      }),
     );
   };
 

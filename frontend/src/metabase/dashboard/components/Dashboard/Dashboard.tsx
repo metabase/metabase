@@ -1,5 +1,5 @@
 import cx from "classnames";
-import { useEffect, useMemo } from "react";
+import { type ReactNode, useEffect, useMemo } from "react";
 
 import DashboardS from "metabase/css/dashboard.module.css";
 import { DashboardHeader } from "metabase/dashboard/components/DashboardHeader";
@@ -23,9 +23,8 @@ import {
   FullscreenToggle,
 } from "../DashboardHeader/buttons";
 import {
-  EditToolbar,
+  EDIT_BAR_SLOT_ID,
   setDashboardMode,
-  useDashboardMode,
   useIsCardBuilder,
 } from "../DashboardMode";
 import { DashboardParameterPanel } from "../DashboardParameterPanel";
@@ -55,11 +54,11 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
   useDashboardChartPaste();
   useDashboardTimelines();
 
-  // PROTOTYPE: the "Card builder" variant edits a dashboard in Build, Style
-  // and Preview modes. Editing always starts in "Build".
+  // PROTOTYPE: the "Card builder" variant edits a dashboard in Build and Style
+  // modes. Editing always starts in "Build". Its side panel is next to the
+  // header and the cards, as tall as both.
   const isCardBuilder = useIsCardBuilder();
-  const mode = useDashboardMode();
-  const isPreview = isCardBuilder && isEditing && mode === "preview";
+  const hasFullHeightSidebar = isCardBuilder && isEditing;
   useEffect(() => {
     if (!isEditing) {
       setDashboardMode("build");
@@ -110,42 +109,43 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
     >
       {dashboard?.archived && <DashboardArchivedEntityBanner />}
 
-      <Box
-        component="header"
-        className={cx(
-          S.DashboardHeaderContainer,
-          EmbedFrameS.EmbedFrameHeader,
-          {
-            [S.isEmbeddingSdk]: isEmbeddingSdk(),
-            [S.isFullscreen]: isFullscreen,
-            // The tab row draws its own full-width bottom border, so drop the
-            // header container's border when tabs are shown to avoid a doubled line.
-            [S.noBorder]: hasTabs || isEditing || !isHeaderVisible,
-          },
-        )}
-        data-element-id="dashboard-header-container"
-        data-testid="dashboard-header-container"
-      >
-        <Dashboard.Header />
-      </Box>
+      {/* PROTOTYPE: where the header renders the "You're editing this
+          dashboard" bar in "Card builder" */}
+      <Box id={EDIT_BAR_SLOT_ID} flex="none" />
 
       {/* PROTOTYPE: questions from the sidebar can be dragged onto the grid */}
       <QuestionDndProvider>
-        <Flex
-          pos="relative"
-          miw={0}
-          mih={0}
-          className={cx(S.DashboardBody, {
-            [S.isHeightConstrained]: isEditing || hasDockedSidebar,
-            [S.isEmbeddingSdk]: isEmbeddingSdk(),
-          })}
-        >
-          {/* PROTOTYPE: the cards, with the "Card builder" toolbar centered
-              at their bottom */}
-          <Flex className={S.CardsArea}>
+        <MainArea hasSidebar={hasFullHeightSidebar}>
+          <Box
+            component="header"
+            className={cx(
+              S.DashboardHeaderContainer,
+              EmbedFrameS.EmbedFrameHeader,
+              {
+                [S.isEmbeddingSdk]: isEmbeddingSdk(),
+                [S.isFullscreen]: isFullscreen,
+                // The tab row draws its own full-width bottom border, so drop the
+                // header container's border when tabs are shown to avoid a doubled line.
+                [S.noBorder]: hasTabs || isEditing || !isHeaderVisible,
+              },
+            )}
+            data-element-id="dashboard-header-container"
+            data-testid="dashboard-header-container"
+          >
+            <Dashboard.Header />
+          </Box>
+
+          <Flex
+            pos="relative"
+            miw={0}
+            mih={0}
+            className={cx(S.DashboardBody, {
+              [S.isHeightConstrained]: isEditing || hasDockedSidebar,
+              [S.isEmbeddingSdk]: isEmbeddingSdk(),
+            })}
+          >
             <Box
               className={cx(S.ParametersAndCardsContainer, {
-                [S.isPreview]: isPreview,
                 [S.shouldMakeDashboardHeaderStickyAfterScrolling]:
                   !isFullscreen && (isEditing || hasDockedSidebar),
                 [S.notEmpty]: !isEmpty,
@@ -162,23 +162,42 @@ const DashboardDefaultView = ({ className }: { className?: string }) => {
                 <Dashboard.Grid />
               </FullWidthContainer>
             </Box>
-            {isCardBuilder && isEditing && <EditToolbar />}
-          </Flex>
 
-          {/* PROTOTYPE: where the "Sidebar" version of the visualization
-              editor docks, to the left of the "Add questions" sidebar */}
-          <Box
-            id={VISUALIZATION_EDITOR_SIDEBAR_SLOT_ID}
-            className={S.VisualizationEditorSidebarSlot}
-          />
-          {!isPreview && <DashboardSidebars />}
-        </Flex>
+            {/* PROTOTYPE: where the "Sidebar" version of the visualization
+                  editor docks, to the left of the "Add questions" sidebar */}
+            <Box
+              id={VISUALIZATION_EDITOR_SIDEBAR_SLOT_ID}
+              className={S.VisualizationEditorSidebarSlot}
+            />
+            {!hasFullHeightSidebar && <DashboardSidebars />}
+          </Flex>
+        </MainArea>
       </QuestionDndProvider>
 
       <FilterApplyToast />
     </Flex>
   );
 };
+
+/**
+ * PROTOTYPE: the header and the cards. In "Card builder" they are a column with the side panel to
+ * its right. Otherwise the two boxes around them take no part in the layout, which stays as it
+ * was: the header, then the cards with the side panel.
+ */
+function MainArea({
+  hasSidebar,
+  children,
+}: {
+  hasSidebar: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <Box className={cx(S.MainArea, { [S.hasSidebar]: hasSidebar })}>
+      <Box className={S.MainColumn}>{children}</Box>
+      {hasSidebar && <DashboardSidebars />}
+    </Box>
+  );
+}
 
 type DashboardComponentType = typeof DashboardDefaultView & {
   Header: typeof DashboardHeader;

@@ -14,14 +14,12 @@ import {
   setEditingDashboard,
   toggleSidebar,
 } from "metabase/dashboard/actions";
-import { addEmptyCard } from "metabase/dashboard/components/CardQuerySidebar";
 import { Dashboard } from "metabase/dashboard/components/Dashboard/Dashboard";
 import {
   DASHBOARD_EDITING_ACTIONS,
   DASHBOARD_VIEW_ACTIONS,
 } from "metabase/dashboard/components/DashboardHeader/DashboardHeaderButtonRow/constants";
 import { DashboardLeaveConfirmationModal } from "metabase/dashboard/components/DashboardLeaveConfirmationModal";
-import { useIsCardBuilder } from "metabase/dashboard/components/DashboardMode";
 import { addDashboardQuestion } from "metabase/dashboard/components/QuestionPicker/actions";
 import { SIDEBAR_NAME } from "metabase/dashboard/constants";
 import {
@@ -87,7 +85,6 @@ export const DashboardApp = () => {
   const location = useLocation();
   const params = useParams();
   const dispatch = useDispatch();
-  const isCardBuilder = useIsCardBuilder();
   const navigate = useNavigate();
 
   const [error, setError] = useState<string>();
@@ -217,13 +214,7 @@ export const DashboardApp = () => {
         onNewQuestion={() => dispatch(addDashboardQuestion("notebook"))}
         onAddQuestion={(dashboard: IDashboard | null) => {
           dispatch(setEditingDashboard(dashboard));
-          // PROTOTYPE: in "Card builder", "Add a chart" adds an empty card to
-          // build on the dashboard
-          dispatch(
-            isCardBuilder
-              ? addEmptyCard()
-              : toggleSidebar(SIDEBAR_NAME.addQuestion),
-          );
+          dispatch(toggleSidebar(SIDEBAR_NAME.addQuestion));
         }}
         dashboardActions={DASHBOARD_APP_ACTIONS}
         withTimelineEvents
