@@ -80,8 +80,8 @@ worker, if you can. `NT_FILE_LOG` prints that list.
 In CI, the log lists the files that ran before each failed file in its worker,
 in a collapsed group, in the order they ran. To run them in that order, run
 them and the failed file with `-w 1` and
-`--testSequencer=./frontend/test/harness-compat/given-order-sequencer.js`, and set
-`HARNESS_COMPAT_ORDER` to a JSON list of the paths from the log, with the failed
+`--testSequencer=./frontend/test/harness/given-order-sequencer.cjs`, and set
+`NT_FILE_ORDER` to a JSON list of the paths from the log, with the failed
 file last. Without the sequencer, the files do not run in the order of the
 list.
 
@@ -242,3 +242,4 @@ on the runner.
 | `NT_SEMI_SPACE_MB` | 64                   | Size of the young generation of a worker's heap.                                            |
 | `NT_NODE_EXTRA`    | not set              | Extra Node options for each worker, such as `--inspect-brk`.                                |
 | `NT_FILE_LOG`      | not set              | Prints a line for each spec file with its worker, time, memory and garbage collection time. |
+| `NT_FILE_ORDER`    | not set              | With `given-order-sequencer.cjs`, a JSON list of spec files to run in that order.           |

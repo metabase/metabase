@@ -4,7 +4,7 @@ recordRun(__filename);
 
 // In a given order, canvas-keeper.fixture.js runs just before this file, in
 // the same process. In other runs, this file can run on its own.
-const isGivenOrder = process.env.HARNESS_COMPAT_ORDER !== undefined;
+const isGivenOrder = process.env.NT_FILE_ORDER !== undefined;
 
 test("jest.resetAllMocks does not reach the mocks of an earlier file", () => {
   const kept = process.keptCanvasContext;

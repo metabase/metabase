@@ -36,7 +36,10 @@ const FIXTURES = path.join(__dirname, "fixtures");
 const DOM_FIXTURES = path.join(__dirname, "dom-fixtures");
 const JEST = path.join(ROOT, "node_modules/jest/bin/jest.js");
 const RUNNER = path.join(ROOT, "frontend/test/harness/jest-runner.ts");
-const SEQUENCER = path.join(__dirname, "given-order-sequencer.js");
+const SEQUENCER = path.join(
+  ROOT,
+  "frontend/test/harness/given-order-sequencer.cjs",
+);
 const RUN_TIMEOUT_MS = 120_000;
 
 // jest's own runner crashes its worker on these, so it reports only that the
@@ -262,7 +265,7 @@ describe("the node:test runner", () => {
 describe("runOrder", () => {
   const JEST_SEQUENCER =
     "/repo/node_modules/@jest/test-sequencer/build/index.js";
-  const OWN_SEQUENCER = "/repo/frontend/test/given-order-sequencer.js";
+  const OWN_SEQUENCER = "/repo/frontend/test/harness/given-order-sequencer.cjs";
   const largeRun = Array.from(
     { length: 101 },
     (_, index) => `/f${100 - index}`,
@@ -397,7 +400,7 @@ function runInGivenOrder(
       "harness",
       [`--testSequencer=${SEQUENCER}`, ...paths],
       {
-        HARNESS_COMPAT_ORDER: JSON.stringify(paths),
+        NT_FILE_ORDER: JSON.stringify(paths),
         HARNESS_COMPAT_RUN_LOG: runLog,
         ...environment,
       },
