@@ -811,6 +811,20 @@ export function setupUpdateCollectionEndpoint(
   });
 }
 
+export function setupCreateCollectionEndpointWithError({
+  error = "Something went wrong",
+  status = 500,
+}: {
+  error?: string;
+  status?: number;
+} = {}) {
+  fetchMock.post(
+    "path:/api/collection",
+    { body: error, status },
+    { name: "create-collection" },
+  );
+}
+
 export function setupUpdateCollectionEndpointWithError(
   collectionId: CollectionId,
 ) {

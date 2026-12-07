@@ -46,7 +46,7 @@ function ExternalCollectionsContent() {
       ...values,
       parent_id: null,
       namespace: "shared-tenant-collection",
-    });
+    }).unwrap();
     modal.close();
   };
 
