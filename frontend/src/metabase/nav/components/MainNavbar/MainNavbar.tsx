@@ -2,9 +2,10 @@ import ErrorBoundary from "metabase/common/components/ErrorBoundary";
 import { NavbarPromoSlot } from "metabase/nav/components/NavbarPromoSlot";
 import { Sidebar } from "metabase/nav/components/Sidebar";
 import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
-import { PLUGIN_DATA_APPS } from "metabase/plugins";
+import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { getIsNavbarOpen } from "metabase/selectors/app";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { Box, Flex } from "metabase/ui";
 
 import { BookmarksSection } from "./BookmarksSection";
@@ -17,6 +18,7 @@ import { LibrarySection } from "./LibrarySection";
 import S from "./MainNavbar.module.css";
 import { NavbarErrorView } from "./NavbarErrorView";
 import { NavbarLoadingView } from "./NavbarLoadingView";
+import { OfficialCollectionsSection } from "./OfficialCollectionsSection";
 import { TrashTree } from "./TrashTree";
 import { useNavbarLoadingState, useNavbarShortcut } from "./hooks";
 
@@ -49,6 +51,9 @@ export function MainNavbar() {
 function NavbarContent() {
   const { isLoading, isError } = useNavbarLoadingState();
   const handleItemSelect = useCloseNavbarOnSmallScreen();
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
+  const hasSyncedCollections =
+    PLUGIN_REMOTE_SYNC.isEnabled && isRemoteSyncEnabled;
 
   if (isError) {
     return <NavbarErrorView />;
@@ -65,7 +70,11 @@ function NavbarContent() {
         <GettingStartedSection />
         <BookmarksSection />
         <ExternalCollectionsSection />
-        <LibrarySection />
+        {hasSyncedCollections ? (
+          <OfficialCollectionsSection />
+        ) : (
+          <LibrarySection />
+        )}
         <CollectionsSection />
         {PLUGIN_DATA_APPS.isEnabled && (
           <PLUGIN_DATA_APPS.MainNavbarSection onItemSelect={handleItemSelect} />
