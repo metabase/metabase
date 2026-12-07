@@ -26,7 +26,7 @@ export type IconModel =
   | "transformtest";
 
 export type ObjectWithModel = {
-  id?: unknown;
+  id?: number | string;
   model: IconModel;
   authority_level?: CollectionAuthorityLevel;
   collection_authority_level?: CollectionAuthorityLevel;
