@@ -6,8 +6,8 @@
    - **Manager-side state.** Workspaces and their per-database configs live in the
      `:model/Workspace` and `:model/WorkspaceDatabase` rows. Mutations go through
      [[create-workspace!]], [[add-workspace-database!]], [[remove-workspace-database!]]
-     and [[delete-workspace!]]. Provisioning operations are
-     synchronous — the caller waits until the warehouse work completes.
+     and [[delete-workspace!]]. Provisioning operations are synchronous — the caller
+     waits until the warehouse work completes.
 
    - **Instance-side state.** An instance is a workspace when its `workspaces-enabled`
      setting is on. Each database's database-local `database-workspace-schema` setting
@@ -81,7 +81,6 @@
    [metabase.driver.sql :as driver.sql]
    [metabase.driver.util :as driver.u]
    [metabase.lib.schema.id :as lib.schema.id]
-   [metabase.models.interface :as mi]
    [metabase.premium-features.core :refer [defenterprise]]
    [metabase.settings.core :as setting]
    [metabase.util :as u]
@@ -341,9 +340,9 @@
   it down instead of refusing. A create or deprovision that spends longer than
   this on one database also looks crashed. The two busy checks share this
   window and count different statuses: see [[assert-workspace-not-busy]] and
-  [[assert-create-not-running]]. Each status write sets the row's `updated_at`
-  from this instance's clock when the write runs, and the cutoff uses the same
-  clock."
+  [[unfinished-databases-recently?]]. Each status write sets the row's
+  `updated_at` from this instance's clock when the write runs, and the cutoff
+  uses the same clock."
   (t/minutes 15))
 
 (defn- workspace-busy-exception
@@ -367,6 +366,13 @@
   (when (ws.db/workspace-has-in-flight-databases? workspace-id
                                                   (t/minus (t/offset-date-time) in-flight-stale-after))
     (throw (workspace-busy-exception workspace-id))))
+
+(defn- unfinished-databases-recently?
+  "Whether a database of the workspace `workspace-id` is `:unprovisioned`, `:provisioning` or `:deprovisioning` while
+  any database of the workspace was last updated within [[in-flight-stale-after]]. One query checks all three
+  statuses: with one query per status, a row that changes status between the queries could be seen by neither."
+  [workspace-id]
+  (ws.db/workspace-has-unfinished-databases-since? workspace-id (t/minus (t/offset-date-time) in-flight-stale-after)))
 
 (defn- assert-database-exists [database-id]
   (or (ws.db/database database-id)
@@ -392,6 +398,19 @@
              (driver.u/supports? (:engine database) :schemas database))
     (throw (ex-info message {:status-code 400 :database_id (:id database)})))
   input-schemas)
+
+(defn- new-workspace-database
+  "The WorkspaceDatabase to insert for `database`: `:provisioning`, with all of the database's known schemas as its
+  input schemas. Refuses (400) a database that is not eligible for workspaces, see
+  [[workspace-database/database-eligible-for-workspaces?]], and one with no input schemas on a driver with schemas,
+  see [[assert-input-schemas]]."
+  [database]
+  (assert-database-eligible-for-workspaces database)
+  {:database_id   (:id database)
+   :input_schemas (assert-input-schemas database
+                                        (workspace-database/database-input-schemas database)
+                                        "Database has no synced schemas to use as workspace inputs; sync it first")
+   :status        :provisioning})
 
 ;;; ------------------------------------- Manager-side reads --------------------------------------------------
 
@@ -456,6 +475,38 @@
   the next delete."
   [wsd]
   (workspace-database/transition-workspace-database-at! (:id wsd) :deprovisioning (:status wsd) (:updated_at wsd)))
+
+(defn- teardown-or-restore!
+  "Tear down the WorkspaceDatabase `wsd`, see [[provisioning/teardown-workspace-database!]], and return nil. When the
+  teardown fails, set the row back to the status and `updated_at` it has in `wsd` if it is still `:deprovisioning`,
+  see [[restore-workspace-database-status!]], and return the teardown's error, with any error of that write attached
+  as suppressed."
+  [wsd]
+  (try
+    (provisioning/teardown-workspace-database! wsd provisioning/dispatching-provisioner)
+    nil
+    (catch Throwable t
+      (try
+        (restore-workspace-database-status! wsd)
+        (catch Throwable restore-t
+          (.addSuppressed t restore-t)))
+      t)))
+
+(defn- teardown-or-mark-failed!
+  "Tear down the WorkspaceDatabase `wsd`, see [[provisioning/teardown-workspace-database!]], and return nil. When the
+  teardown fails, set the row `:teardown_failed` and return the teardown's error, with any error of that write
+  attached as suppressed. A failed destroy already sets the row `:teardown_failed`. A failure before the destroy
+  leaves the row's status as it was, which does not show that its teardown failed."
+  [wsd]
+  (try
+    (provisioning/teardown-workspace-database! wsd provisioning/dispatching-provisioner)
+    nil
+    (catch Throwable t
+      (try
+        (provisioning/mark-workspace-database-teardown-failed! (:id wsd))
+        (catch Throwable mark-t
+          (.addSuppressed t mark-t)))
+      t)))
 
 (def ^:private workspace-databases-lock-timeout-seconds
   "Max wait for another request to finish deciding a change to the same workspace's databases."
@@ -532,16 +583,7 @@
   failed: with the failure's own `:status-code` when there is one failure, else 500."
   [workspace-id]
   (let [failures (into []
-                       (keep (fn [wsd]
-                               (try
-                                 (provisioning/teardown-workspace-database! wsd provisioning/dispatching-provisioner)
-                                 nil
-                                 (catch Throwable t
-                                   (try
-                                     (restore-workspace-database-status! wsd)
-                                     (catch Throwable restore-t
-                                       (.addSuppressed t restore-t)))
-                                   t))))
+                       (keep teardown-or-restore!)
                        (do-with-workspace-databases-lock
                         workspace-id
                         #(mark-workspace-databases-deprovisioning! workspace-id)))]
@@ -565,19 +607,17 @@
   (let [never-started? (set never-started)
         failures       (into []
                              (keep (fn [wsd]
-                                     (try
-                                       (if (never-started? (:id wsd))
+                                     (if (never-started? (:id wsd))
+                                       (try
                                          (delete-never-started-workspace-database! (:id wsd))
-                                         (provisioning/teardown-workspace-database! wsd provisioning/dispatching-provisioner))
-                                       nil
-                                       (catch Throwable t
-                                         (try
-                                           (if (never-started? (:id wsd))
+                                         nil
+                                         (catch Throwable t
+                                           (try
                                              (provisioning/mark-workspace-database-never-started! (:id wsd))
-                                             (provisioning/mark-workspace-database-teardown-failed! (:id wsd)))
-                                           (catch Throwable mark-t
-                                             (.addSuppressed t mark-t)))
-                                         t))))
+                                             (catch Throwable mark-t
+                                               (.addSuppressed t mark-t)))
+                                           t))
+                                       (teardown-or-mark-failed! wsd))))
                              (ws.db/workspace-databases workspace-id))]
     (when (seq failures)
       (throw (combined-exception failures {:status-code 500})))))
@@ -623,19 +663,12 @@
                  t))))))
 
 (defn- assert-create-not-running
-  "Refuse (409, error code `workspace_busy`) while a database of workspace `ws-id` is
-  `:unprovisioned`, `:provisioning` or `:deprovisioning` and any database of the
-  workspace was last updated within [[in-flight-stale-after]]. A create inserts
-  all its rows `:provisioning`, then provisions them one at a time. A row whose
-  provisioning fails turns `:unprovisioned` before the create's cleanup tears it
-  down, so an `:unprovisioned` row counts too while any database of the workspace
-  was last updated within the window. One query checks all three statuses: with
-  one query per status, a row that changes status between the queries could be
-  seen by neither. A running delete sets its rows `:deprovisioning`, so a retry
-  during a delete is refused too."
+  "Refuse (409, error code `workspace_busy`) while [[unfinished-databases-recently?]] holds for the workspace `ws-id`.
+  A create inserts all its rows `:provisioning`, then provisions them one at a time. A row whose provisioning fails
+  turns `:unprovisioned` before the create's cleanup tears it down, so an `:unprovisioned` row counts too. A running
+  delete sets its rows `:deprovisioning`, so a retry during a delete is refused too."
   [ws-id]
-  (when (ws.db/workspace-has-unfinished-databases-since? ws-id
-                                                         (t/minus (t/offset-date-time) in-flight-stale-after))
+  (when (unfinished-databases-recently? ws-id)
     (throw (create-running-exception ws-id))))
 
 (defn- retried-workspace
@@ -699,18 +732,8 @@
    are not compared with the original's. A failed create whose cleanup deleted its
    workspace frees the key."
   [{:keys [name creator_id database_ids idempotency_key]}]
-  (let [databases (mapv (fn [db-id]
-                          (let [database (assert-database-exists db-id)]
-                            (assert-database-eligible-for-workspaces database)
-                            ;; `:provisioning` from the insert, so the busy check refuses a delete
-                            ;; before this database's turn comes
-                            {:database_id   db-id
-                             :input_schemas (assert-input-schemas
-                                             database
-                                             (workspace-database/database-input-schemas database)
-                                             "Database has no synced schemas to use as workspace inputs; sync it first")
-                             :status        :provisioning}))
-                        database_ids)
+  (let [;; `:provisioning` from the insert, so the busy check refuses a delete before a database's turn comes
+        databases (mapv #(new-workspace-database (assert-database-exists %)) database_ids)
         {ws :created retried-id :retried}
         (insert-workspace-or-find-retried! {:name            name
                                             :creator_id      creator_id
@@ -753,13 +776,11 @@
 ;;; ------------------------------------- Add and remove one database ----------------------------------------
 
 (defn- assert-no-database-unfinished
-  "Refuse (409, error code `workspace_busy`) while a database of `workspace-id` is `:unprovisioned`, `:provisioning`
-  or `:deprovisioning` and any database of the workspace was last updated within [[in-flight-stale-after]]. An add
+  "Refuse (409, error code `workspace_busy`) while [[unfinished-databases-recently?]] holds for `workspace-id`. An add
   and a remove count `:unprovisioned` too, as [[assert-create-not-running]] does: a create whose provisioning just
   failed is about to tear down every row of its workspace and delete it."
   [workspace-id]
-  (when (ws.db/workspace-has-unfinished-databases-since? workspace-id
-                                                         (t/minus (t/offset-date-time) in-flight-stale-after))
+  (when (unfinished-databases-recently? workspace-id)
     (throw (workspace-busy-exception workspace-id))))
 
 (defn- attached-workspace-database
@@ -804,49 +825,21 @@
       (assert-attached-database-provisioned attached)
       (do
         (assert-workspace-has-databases workspace-id wsds)
-        (assert-database-eligible-for-workspaces database)
-        (workspace-database/create-workspace-databases!
-         [{:workspace_id     workspace-id
-           :database_id      (:id database)
-           :input_schemas    (assert-input-schemas database
-                                                   (workspace-database/database-input-schemas database)
-                                                   "Database has no synced schemas to use as workspace inputs; sync it first")
-           :database_details {}
-           :output_namespace ""
-           :status           :provisioning
-           :updated_at       (mi/current-timestamp)}])
+        (workspace/create-workspace-database! workspace-id (new-workspace-database database))
         (attached-workspace-database (ws.db/workspace-databases workspace-id) (:id database))))))
 
-(defn- clean-up-failed-add!
-  "Tear down the WorkspaceDatabase `wsd` after its provisioning failed, which deletes its row. A row that the failed
-  provisioning already deleted is left alone. When the teardown fails, sets the row `:teardown_failed` and rethrows:
-  a failed destroy already does, and a failure before the destroy leaves the row `:unprovisioned`, which no busy
-  check or config download tells from a row nobody tried to tear down. An error from setting the status is attached
-  to the failure as suppressed."
-  [wsd]
-  (try
-    (provisioning/teardown-workspace-database! wsd provisioning/dispatching-provisioner)
-    (catch Throwable t
-      (try
-        (provisioning/mark-workspace-database-teardown-failed! (:id wsd))
-        (catch Throwable mark-t
-          (.addSuppressed t mark-t)))
-      (throw t))))
-
 (defn- provision-added-workspace-database!
-  "Provision the `:provisioning` WorkspaceDatabase `wsd` (blocking). When the provisioning fails, cleans the row up,
-  see [[clean-up-failed-add!]], and throws: the provisioning error with its own `:status-code` (500 when it has
-  none) when the cleanup removed the row, else a 500 that combines both errors. The error's `:cleanup_required`
-  says whether the row was kept."
+  "Provision the `:provisioning` WorkspaceDatabase `wsd` (blocking). When the provisioning fails, tears the row down,
+  which deletes it, see [[teardown-or-mark-failed!]], and throws: the provisioning error with its own `:status-code`
+  (500 when it has none) when the teardown removed the row, else a 500 that combines both errors. The error's
+  `:cleanup_required` says whether the row was kept. A row that the failed provisioning already deleted is left
+  alone."
   [wsd]
   (when-let [t (try
                  (provisioning/provision-workspace-database! (:id wsd) provisioning/dispatching-provisioner)
                  nil
                  (catch Throwable t t))]
-    (let [cleanup-error (try
-                          (clean-up-failed-add! wsd)
-                          nil
-                          (catch Throwable cleanup-t cleanup-t))]
+    (let [cleanup-error (teardown-or-mark-failed! wsd)]
       (throw (combined-exception (cond-> [t] cleanup-error (conj cleanup-error))
                                  {:status-code      (if cleanup-error
                                                       500
@@ -867,10 +860,9 @@
   database in another status, refuses with a 409 (`workspace_database_not_provisioned`):
   [[remove-workspace-database!]] it, then add it again.
 
-  A database the workspace does not have must be eligible for workspaces (400, see
-  [[workspace-database/database-eligible-for-workspaces?]]) and have input schemas (400, see
-  [[assert-input-schemas]]), as for [[create-workspace!]]. Refuses with a 409 (`workspace_has_no_databases`) to add
-  to a workspace with no databases, see [[assert-workspace-has-databases]].
+  A database the workspace does not have must be eligible for workspaces and have input schemas (400, see
+  [[new-workspace-database]]), as for [[create-workspace!]]. Refuses with a 409 (`workspace_has_no_databases`) to
+  add to a workspace with no databases, see [[assert-workspace-has-databases]].
 
   The row is committed `:provisioning` before the warehouse work starts, for the reasons [[create-workspace!]]
   gives. When the provisioning fails, the new row is torn down and deleted, the workspace is as it was before the
@@ -930,15 +922,9 @@
   `:teardown_failed`. A failure before the warehouse call leaves the row's status as it was."
   [workspace-id database-id]
   (assert-workspace-exists workspace-id)
-  (when-let [wsd (do-with-workspace-databases-lock workspace-id #(detach-database! workspace-id database-id))]
-    (try
-      (provisioning/teardown-workspace-database! wsd provisioning/dispatching-provisioner)
-      (catch Throwable t
-        (try
-          (restore-workspace-database-status! wsd)
-          (catch Throwable restore-t
-            (.addSuppressed t restore-t)))
-        (throw (combined-exception [t] {:status-code (or (:status-code (ex-data t)) 500)})))))
+  (when-let [t (some-> (do-with-workspace-databases-lock workspace-id #(detach-database! workspace-id database-id))
+                       teardown-or-restore!)]
+    (throw (combined-exception [t] {:status-code (or (:status-code (ex-data t)) 500)})))
   nil)
 
 (defn- plan-schema-change
@@ -1004,10 +990,9 @@
 (defn- check-provisioned-workspace-database
   "Return the WorkspaceDatabase `wsd` of the database `database-id` of the workspace `workspace-id`. Refuses with 404
   for a nil `wsd`; with 409 `workspace_busy` while a create, a delete, or an add or remove of a database is running on
-  the workspace, by
-  the rule delete uses ([[assert-workspace-not-busy]]); and with 409 `workspace_database_not_provisioned` when `wsd`
-  is not `:provisioned`, such as a `:provisioning` row that a crashed create left once the workspace's rows are older
-  than [[in-flight-stale-after]]."
+  the workspace, by the rule delete uses ([[assert-workspace-not-busy]]); and with 409
+  `workspace_database_not_provisioned` when `wsd` is not `:provisioned`, such as a `:provisioning` row that a crashed
+  create left once the workspace's rows are older than [[in-flight-stale-after]]."
   [workspace-id database-id wsd]
   (when-not wsd
     (throw (ex-info "Database not found in this workspace"
@@ -1047,9 +1032,8 @@
     synced tables; for a remove that the list does not name and that has no synced tables, or that a warehouse may
     resolve to the workspace's output schema; and for a change that leaves no schema on a driver with schemas;
   - 409 `workspace_busy` while a create, a delete, or an add or remove of a database is running on the workspace, or
-    another change of this database
-    holds its lock; 409 `workspace_database_not_provisioned` when the database is in any other status but
-    `:provisioned`.
+    another change of this database holds its lock; 409 `workspace_database_not_provisioned` when the database is in
+    any other status but `:provisioned`.
 
   The revoke runs first and the grant after it; [[provisioning/change-input-schemas!]] states what a failure of each
   leaves."
