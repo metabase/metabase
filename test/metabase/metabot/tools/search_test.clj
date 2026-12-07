@@ -199,12 +199,16 @@
         "far away"       [{:id 4 :model "card" :name "Holidays" :weak_match true}]}
        (fn []
          (testing "a hit a keyword search also found is not weak, and weak hits come last"
-           (let [{:keys [output structured-output]}
+           (let [{:keys [output structured-output data-parts]}
                  (invoke-search [#'search/search-tool] {:semantic_queries ["sales pipeline"]
                                                         :keyword_queries  ["opportunities"]})]
              ;; Pipeline and Opportunities each lead one strong list, so they tie and either may come first.
              (is (= #{[3 nil] [1 nil]} (set (take 2 (map (juxt :id :weak_match) (:data structured-output))))))
              (is (= [2 true] ((juxt :id :weak_match) (last (:data structured-output)))))
+             (is (=? [{:data {:total_count 3
+                              :close_count 2
+                              :results     [{} {} {:id 2, :weak_match true}]}}]
+                     data-parts))
              (is (str/includes? output "name=\"Leads\" weak_match=\"true\""))
              (is (not (str/includes? output "name=\"Pipeline\" weak_match")))
              (is (= ["Total results: 3" weak-note] (result-notes output)))))

@@ -60,6 +60,7 @@ export type SearchResultItem = {
   type: string;
   name: string;
   display_name?: string;
+  weak_match?: boolean;
   display?: CardDisplayType;
   moderated_status?: string;
   database_id?: number;
@@ -73,6 +74,7 @@ export type SearchResultItem = {
 export type SearchResultsData = {
   tool_call_id: string;
   total_count: number;
+  close_count?: number;
   results: SearchResultItem[];
 };
 

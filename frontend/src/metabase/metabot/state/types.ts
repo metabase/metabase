@@ -21,6 +21,7 @@ export type MetabotDataPart = Exclude<
 
 export type MetabotSearchResults = {
   totalCount: number;
+  closeCount?: number;
   results: SearchResultItem[];
 };
 

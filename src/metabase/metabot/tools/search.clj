@@ -747,7 +747,7 @@
   exact entity icon, matching the app's search/command-palette icons.
   `:table_id` is the base table of a measure or segment, which the client needs to link to it."
   [r]
-  (-> (select-keys r [:id :type :name :display_name :database_id :database_schema :database_name])
+  (-> (select-keys r [:id :type :name :display_name :database_id :database_schema :database_name :weak_match])
       (m/assoc-some :display (some-> (:display r) name)
                     :moderated_status (:moderated_status r)
                     :table_id (when (#{"measure" "segment"} (:type r)) (:base_table_id r))
@@ -841,7 +841,8 @@
                                                                   :else                                  "no_match")))
      :data-parts [(streaming/search-results-part
                    {:total_count (count results)
-                    :results (mapv search-result->item results)})]}))
+                    :close_count (count (remove :weak_match results))
+                    :results     (mapv search-result->item results)})]}))
 
 (def ^:private semantic-queries-schema
   [:sequential {:max           max-queries-per-list

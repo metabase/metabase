@@ -776,6 +776,7 @@ export const sendAgentRequest = createAsyncThunk<
                     conversationId,
                     toolCallId: part.data.tool_call_id,
                     totalCount: part.data.total_count,
+                    closeCount: part.data.close_count,
                     results: part.data.results,
                   }),
                 );

@@ -9,6 +9,7 @@ import { getToolMessage } from "metabase/metabot/constants";
 import type {
   MetabotAgentChainOfThoughtMessage,
   MetabotChainStep,
+  MetabotSearchResults,
 } from "metabase/metabot/state";
 import type { SmartLinkEntityRef } from "metabase/rich_text_editing/tiptap/extensions/SmartLink/use-smart-link-entity";
 import { mbProtocolModelToSuggestionModel } from "metabase/rich_text_editing/tiptap/extensions/shared/suggestionUtils";
@@ -119,14 +120,29 @@ export const titledToolLabel = (
     .otherwise(() => title);
 };
 
-export const searchResultCount = ({ totalCount }: { totalCount: number }) =>
-  totalCount === 0
-    ? t`No results`
-    : ngettext(
-        msgid`${totalCount} result`,
-        `${totalCount} results`,
-        totalCount,
-      );
+export const searchResultCount = ({
+  totalCount,
+  closeCount = totalCount,
+}: MetabotSearchResults) => {
+  if (totalCount === 0) {
+    return t`No results`;
+  }
+  if (closeCount === 0) {
+    return t`No close matches`;
+  }
+  if (closeCount < totalCount) {
+    return ngettext(
+      msgid`${closeCount} close match`,
+      `${closeCount} close matches`,
+      closeCount,
+    );
+  }
+  return ngettext(
+    msgid`${totalCount} result`,
+    `${totalCount} results`,
+    totalCount,
+  );
+};
 
 const previewLabel = (step: MetabotChainStep): string | undefined =>
   match(step)

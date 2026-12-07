@@ -7,7 +7,6 @@ import {
 import { type WritableDraft, castDraft } from "immer";
 import _ from "underscore";
 
-import type { SearchResultItem } from "metabase/api/ai-streaming/schemas";
 import { logout } from "metabase/redux/auth";
 import { LOCATION_CHANGE, type Location, matchPath } from "metabase/router";
 import * as Urls from "metabase/urls";
@@ -50,6 +49,7 @@ import type {
   MetabotMessage,
   MetabotMessagePart,
   MetabotSavedDashboard,
+  MetabotSearchResults,
   MetabotState,
   MetabotToolCall,
   MetabotUserTextChatMessage,
@@ -305,14 +305,16 @@ export const metabot = createSlice({
     toolCallSearchResults: convoReducer(
       (
         convo,
-        action: ConvoPayloadAction<{
-          toolCallId: string;
-          totalCount: number;
-          results: SearchResultItem[];
-        }>,
+        action: ConvoPayloadAction<
+          MetabotSearchResults & { toolCallId: string }
+        >,
       ) => {
-        const { toolCallId, totalCount, results } = action.payload;
-        setChainToolSearchResults(convo, toolCallId, { totalCount, results });
+        const { toolCallId, totalCount, closeCount, results } = action.payload;
+        setChainToolSearchResults(convo, toolCallId, {
+          totalCount,
+          closeCount,
+          results,
+        });
       },
     ),
     toolCallTitled: convoReducer(
