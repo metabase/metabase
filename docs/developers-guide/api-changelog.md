@@ -7,6 +7,23 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- Users with Settings access who are not admins can no longer read or write the following settings through the
+  settings API. `PUT /api/setting/:key`, `PUT /api/setting` and `GET /api/setting/:key` return `403 Forbidden` for
+  these settings, and `GET /api/setting` no longer lists them. Only admins can write them. Clients that manage these
+  settings must use an admin's credentials.
+  - `enable-password-login`
+  - `google-auth-client-id`
+  - `google-auth-enabled`
+  - `ldap-enabled`
+  - `mfa-enforcement`
+  - `mfa-requirement-deadline`
+  - `session-cookie-samesite`
+  - `session-cookies`
+
+- `GET /api/session/properties` no longer returns `mfa-enforcement` or `mfa-requirement-deadline` without a session,
+  and no longer returns `session-cookie-samesite` to users with Settings access who are not admins. Clients that read
+  the MFA settings must send a session; clients that read `session-cookie-samesite` must use an admin's credentials.
+
 - The git integration settings are renamed from `remote-sync-*` to `git-sync-*`, for example `remote-sync-url` to
   `git-sync-url`; `remote-sync-git-timeout-seconds` becomes `git-sync-timeout-seconds`. `GET /api/setting`,
   `GET /api/session/properties` and the other endpoints that return settings return them under the new names.
@@ -31,6 +48,12 @@ summary: Breaking changes to the Metabase API, listed by release.
   the `official-collection/library` weight of the `official-collection` ranker, in place of `official-collection/official`
   and never with it. `PUT /api/search/weights` returns `400 Bad Request` for `library`, and a stored `library` override
   no longer applies.
+
+- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting` and `GET /api/setting/:key`: users with Settings
+  access who are not admins can no longer read or write eight authentication settings. See the 0.67.0 entry.
+
+- `GET /api/session/properties` returns `mfa-enforcement`, `mfa-requirement-deadline` and `session-cookie-samesite`
+  to fewer callers. See the 0.67.0 entry.
 
 - Transform jobs have `can_execute` in place of `can_query` in the responses of `GET /api/transform-job`,
   `GET /api/transform-job/:job-id`, `POST /api/transform-job` and `PUT /api/transform-job/:job-id`. It is `true` when
@@ -267,11 +290,27 @@ summary: Breaking changes to the Metabase API, listed by release.
   from the corresponding successful unsubscribe response. Send that token within five minutes. The email
   link's `hash` can still be used to unsubscribe.
 
+## Metabase 0.65.10
+
+- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting` and `GET /api/setting/:key`: users with Settings
+  access who are not admins can no longer read or write eight authentication settings. See the 0.67.0 entry.
+
+- `GET /api/session/properties` returns `mfa-enforcement`, `mfa-requirement-deadline` and `session-cookie-samesite`
+  to fewer callers. See the 0.67.0 entry.
+
 ## Metabase 0.65.0
 
 - `POST /api/transform` and `PUT /api/transform/:id` answer a target table that already exists with
   `409 Conflict` instead of `403 Forbidden`. The message, "A table with that name already exists.", is unchanged.
   `403` remains the answer when the user lacks permission.
+
+## Metabase 0.64.12
+
+- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting` and `GET /api/setting/:key`: users with Settings
+  access who are not admins can no longer read or write eight authentication settings. See the 0.67.0 entry.
+
+- `GET /api/session/properties` returns `mfa-enforcement`, `mfa-requirement-deadline` and `session-cookie-samesite`
+  to fewer callers. See the 0.67.0 entry.
 
 ## Metabase 0.64.0
 
@@ -366,6 +405,14 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 - `POST /api/slack/bug-report`: `diagnosticInfo.reporter` is now a boolean and bug reporting must be enabled. See the
   0.64.0 entry.
+
+## Metabase 0.58.46
+
+- `PUT /api/setting/:key`, `PUT /api/setting`, `GET /api/setting` and `GET /api/setting/:key`: users with Settings
+  access who are not admins can no longer read or write eight authentication settings. See the 0.67.0 entry.
+
+- `GET /api/session/properties` returns `mfa-enforcement`, `mfa-requirement-deadline` and `session-cookie-samesite`
+  to fewer callers. See the 0.67.0 entry.
 
 ## Metabase 0.58.32
 
