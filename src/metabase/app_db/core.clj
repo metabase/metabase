@@ -38,6 +38,7 @@
  [mdb.connection
   application-db-handle
   application-db
+  call-outside-transaction
   data-source
   db-type
   do-with-application-db

@@ -4,6 +4,7 @@
    [medley.core :as m]
    [metabase.analyze.core :as analyze]
    [metabase.api.common :as api]
+   [metabase.app-db.core :as mdb]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib-be.schema :as lib-be.schema]
    [metabase.lib.core :as lib]
@@ -26,17 +27,20 @@
 (mu/defn- legacy-result-metadata-future :- ::future
   [query :- ::lib-be.schema/maybe-legacy-or-empty-query]
   (future
-    (try
-      ;; card result_metadata is persisted in legacy shape; Lib-shape migration pending
-      #_{:clj-kondo/ignore [:deprecated-var]}
-      (qp.metadata/legacy-result-metadata query api/*current-user-id*)
-      (catch Throwable e
-        ;; a native query with a required parameter and no default can't run without a value; that's expected here
-        (if (qp.error-type/missing-required-parameter? e)
-          (log/debugf "Not calculating result metadata for Card: %s" (ex-message e))
-          (log/errorf "Error calculating result metadata for Card: %s" (ex-message e)))
-        ;; sentinel: callers distinguish this from "the query produced no columns"
-        ::recompute-failed))))
+    ;; The caller may be inside a transaction that commits before this finishes, closing its connection.
+    (mdb/call-outside-transaction
+     (fn []
+       (try
+         ;; card result_metadata is persisted in legacy shape; Lib-shape migration pending
+         #_{:clj-kondo/ignore [:deprecated-var]}
+         (qp.metadata/legacy-result-metadata query api/*current-user-id*)
+         (catch Throwable e
+           ;; a native query with a required parameter and no default can't run without a value; that's expected here
+           (if (qp.error-type/missing-required-parameter? e)
+             (log/debugf "Not calculating result metadata for Card: %s" (ex-message e))
+             (log/errorf "Error calculating result metadata for Card: %s" (ex-message e)))
+           ;; sentinel: callers distinguish this from "the query produced no columns"
+           ::recompute-failed))))))
 
 (def ^:private metadata-sync-wait-ms
   "Duration in milliseconds to wait for the metadata before saving the card without the metadata. That metadata will be

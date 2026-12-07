@@ -7,7 +7,9 @@
    [metabase.queries.models.card.metadata :as card.metadata]
    [metabase.queries.schema :as queries.schema]
    [metabase.query-processor :as qp]
+   [metabase.query-processor.metadata :as qp.metadata]
    [metabase.test :as mt]
+   [metabase.util :as u]
    [toucan2.core :as t2]))
 
 (deftest ^:parallel populate-result-metadata-normalize-output-test
@@ -196,3 +198,30 @@
                                                     :result_metadata [{:name "NAME" :display_name "Venue Name" :base_type :type/Text}]}]
             (is (= [["NAME" "Venue Name" :type/Text]]
                    (mapv (juxt :name :display_name :base_type) (stored card-id))))))))))
+
+(deftest async-metadata-of-card-created-in-transaction-test
+  (testing "Result metadata that is not ready until a surrounding transaction has committed is still saved"
+    ;; The metadata is computed on another thread, which must not use the transaction's connection: it is closed by
+    ;; the time a slow query finishes.
+    (let [orig (mt/original-fn #'qp.metadata/result-metadata*)
+          gate (promise)]
+      (mt/with-dynamic-fn-redefs [qp.metadata/result-metadata* (fn [query user-id]
+                                                                 @gate
+                                                                 (orig query user-id))]
+        (mt/with-current-user (mt/user->id :crowberto)
+          (mt/with-model-cleanup [:model/Card]
+            (let [row  (card/new-card-row {:name                   (mt/random-name)
+                                           :display                :table
+                                           :dataset_query          (lib/native-query (mt/metadata-provider)
+                                                                                     "SELECT 1 AS x, 2 AS y")
+                                           :visualization_settings {}}
+                                          (mt/user->id :crowberto))
+                  card (t2/with-transaction [_conn]
+                         (first (card/create-cards! [row])))]
+              (is (empty? (:result_metadata card)))
+              (deliver gate true)
+              (is (= ["X" "Y"]
+                     (map :name (u/poll {:thunk       #(t2/select-one-fn :result_metadata :model/Card :id (:id card))
+                                         :done?       seq
+                                         :timeout-ms  10000
+                                         :interval-ms 50})))))))))))
