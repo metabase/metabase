@@ -1,7 +1,6 @@
 (ns metabase.warehouse-schema.db
-  "Application database queries for the warehouse-schema module. Every function here is a direct Toucan 2 call with
-  no additional logic, so the rest of the module only touches `toucan2.core` for model definitions, hydration
-  methods, and transactions."
+  "Application database queries for the warehouse-schema module, and the clauses they share, so that the rest of the
+  module only touches `toucan2.core` for model definitions, hydration methods, and transactions."
   (:require
    [malli.util :as mut]
    [medley.core :as m]
@@ -224,10 +223,49 @@
                                                 {:from [[(t2/table-name :model/Field) :f]]})
                              table-ids))
 
+(defn- condition-on
+  "The condition `[op & args]` on `column`."
+  [[op & args] column]
+  (into [op column] args))
+
+(mu/defn fk-target-clause :- [:fn vector?]
+  "The clause over the Field table aliased `alias` selecting the Fields whose FK target meets `condition`; in a worktree
+  other than the default one, the clause looks them up through the indexes on the stored and the user-set target when
+  `condition` names Field ids."
+  [alias     :- :keyword
+   condition :- ::warehouse-schema.schema/fk-target-condition]
+  (let [target (condition-on condition (u/qualified-key alias :fk_target_field_id))]
+    (if (app-db/non-default-worktree?)
+      [:and
+       target
+       [:in (u/qualified-key alias :id)
+        ^:allow-subquery {:union-all (mapv (fn [column]
+                                             ^:allow-subquery {:select [:candidate.id]
+                                                               :from   [[(t2/table-name :model/Field) :candidate]]
+                                                               :where  (condition-on condition (u/qualified-key :candidate column))})
+                                           [:field_fk_target_field_id :settings_fk_target_field_id])}]]
+      target)))
+
+(mu/defn fk-target-clauses :- [:sequential [:fn vector?]]
+  "The disjoint clauses over the Field table aliased `alias` that together select the Fields whose FK target meets
+  `condition`, one per branch of a UNION ALL; in a worktree other than the default one, these are a clause by the stored
+  and a clause by the user-set target, each served by its own index, even for `[:not= nil]`."
+  [alias     :- :keyword
+   condition :- ::warehouse-schema.schema/fk-target-condition]
+  (let [column #(u/qualified-key alias %)
+        on     #(condition-on condition (column %))
+        target (on :fk_target_field_id)]
+    (if (app-db/non-default-worktree?)
+      [[:and target (on :field_fk_target_field_id)]
+       [:and target (on :settings_fk_target_field_id)
+        [:or [:= (column :field_fk_target_field_id) nil] [:not (on :field_fk_target_field_id)]]]]
+      [target])))
+
 (mu/defn fields-targeting
   "The Fields whose foreign key targets one of the Fields with `field-ids`."
   [field-ids :- [:sequential ::lib.schema.id/field]]
-  (app-db/select-batched #(t2/select :model/Field :fk_target_field_id [:in %]) field-ids))
+  (app-db/select-batched #(t2/select :model/Field {:where (fk-target-clause (t2/table-name :model/Field) [:in %])})
+                         field-ids))
 
 (mu/defn nested-fields-matching
   "The Fields whose Table and `nfc_path` match one of `table-id+patterns`, each a Table id and a SQL LIKE pattern."
@@ -398,12 +436,17 @@
   (t2/update! :model/FieldUserSettings {:field_id field-id, :fk_target_field_id [:not= nil]}
               {:fk_target_field_id nil, :fk_target_field_id_set false}))
 
+(defn- targeting-field-ids-query
+  "The query of the ids of the Fields targeting one of the Fields with `field-ids`."
+  [field-ids]
+  ^:allow-subquery {:select [:targeting.id]
+                    :from   [[(t2/table-name :model/Field) :targeting]]
+                    :where  (fk-target-clause :targeting [:in field-ids])})
+
 (defn- targeting-fields-clause
   "The clause over FieldUserSettings selecting those of the Fields targeting one of the Fields with `field-ids`."
   [field-ids]
-  [:in :field_id ^:allow-subquery {:select [:id]
-                                   :from   [(t2/table-name :model/Field)]
-                                   :where  [:in :fk_target_field_id field-ids]}])
+  [:in :field_id (targeting-field-ids-query field-ids)])
 
 (mu/defn field-user-settings-targeting
   "The FieldUserSettings that name one of the Fields with `field-ids` as their FK target, or whose Field targets one
@@ -426,9 +469,7 @@
     (+ (transduce (map #(t2/update! :model/FieldUserSettings {:fk_target_field_id [:in %]} changes)) + 0 parts)
        (transduce (map #(t2/update! :model/FieldUserSettings
                                     :semantic_type :type/FK
-                                    :field_id [:in ^:allow-subquery {:select [:id]
-                                                                     :from   [(t2/table-name :model/Field)]
-                                                                     :where  [:in :fk_target_field_id %]}]
+                                    :field_id [:in (targeting-field-ids-query %)]
                                     changes))
                   + 0 parts))))
 
