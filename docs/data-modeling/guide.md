@@ -186,7 +186,7 @@ You manage published content in _Data Studio > Library > Semantic layer_.
 
 Data pickers prioritize published tables as sources for new questions, so they'll show up first in dropdown menus.
 
-Groups that can view the collection you publish a table to can get query access to the table. See [Control who can see and edit published content](#control-who-can-see-and-edit-published-content).
+Groups that can view the table and the collection you publish a table to can get query access to the table. See [Control who can see and edit published content](#control-who-can-see-and-edit-published-content).
 
 ### Publish metrics
 
