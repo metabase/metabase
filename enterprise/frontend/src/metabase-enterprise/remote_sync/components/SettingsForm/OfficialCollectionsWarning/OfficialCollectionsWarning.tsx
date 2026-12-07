@@ -1,24 +1,22 @@
 import { t } from "ttag";
 
-import { skipToken, useListCollectionsQuery } from "metabase/api";
-import { OFFICIAL_COLLECTION } from "metabase/common/collections/constants";
-import { PLUGIN_OFFICIAL_COLLECTIONS } from "metabase/plugins";
 import {
   SETTINGS_CARD_STACK_PROPS,
   SETTINGS_CARD_TITLE_PROPS,
   SettingsSection,
 } from "metabase/settings-components";
 import { Text } from "metabase/ui";
+import type { Collection } from "metabase-types/api";
 
 import { OfficialCollectionsTable } from "./OfficialCollectionsTable";
 
-export function OfficialCollectionsWarning() {
-  const { data: collections = [] } = useListCollectionsQuery(
-    PLUGIN_OFFICIAL_COLLECTIONS.isEnabled
-      ? { "authority-level": OFFICIAL_COLLECTION.type }
-      : skipToken,
-  );
+type OfficialCollectionsWarningProps = {
+  collections: Collection[];
+};
 
+export function OfficialCollectionsWarning({
+  collections,
+}: OfficialCollectionsWarningProps) {
   if (collections.length === 0) {
     return null;
   }
