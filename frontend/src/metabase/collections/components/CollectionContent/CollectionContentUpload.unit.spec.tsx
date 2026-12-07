@@ -3,12 +3,17 @@ import fetchMock from "fetch-mock";
 import { isEqual } from "underscore";
 
 import {
+  parseRequestBody,
   setupBookmarksEndpoints,
   setupCollectionByIdEndpoint,
   setupCollectionItemsEndpoint,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
+  setupGetTableEndpoint,
   setupNullGetUserKeyValueEndpoints,
+  setupTableCsvUploadEndpoint,
+  setupUpdateCollectionEndpoint,
+  setupUploadCsvEndpoint,
   setupUserMetabotPermissionsEndpoint,
 } from "__support__/server-mocks";
 import { createMockSettingsState, createMockState } from "__support__/state";
@@ -187,13 +192,7 @@ describe("CollectionContent file uploads", () => {
       collection: multipleModelsCollection,
       collectionItems: multipleUploadedModels,
     });
-    fetchMock.get(
-      "path:/api/table/123",
-      createMockCollection({
-        id: 123,
-        name: "Fancy Table",
-      }),
-    );
+    setupGetTableEndpoint(createMockTable({ id: 123, name: "Fancy Table" }));
   });
 
   afterEach(() => {
@@ -214,7 +213,7 @@ describe("CollectionContent file uploads", () => {
 
   it("Should show a start exploring link on completion", async () => {
     jest.useFakeTimers({ advanceTimers: true });
-    fetchMock.post("path:/api/upload/csv", "3", { delay: 1000 });
+    setupUploadCsvEndpoint("3", { delay: 1000 });
 
     await setupCollectionContent();
 
@@ -242,7 +241,7 @@ describe("CollectionContent file uploads", () => {
 
   it("Should allow new model creation when an appendable model exists", async () => {
     jest.useFakeTimers({ advanceTimers: true });
-    fetchMock.post("path:/api/upload/csv", "3", { delay: 1000 });
+    setupUploadCsvEndpoint("3", { delay: 1000 });
 
     await setupCollectionContent({ collectionId: secondCollectionId });
 
@@ -276,7 +275,12 @@ describe("CollectionContent file uploads", () => {
 
   it("Should default to appending to a single selectable model", async () => {
     jest.useFakeTimers({ advanceTimers: true });
-    fetchMock.post("path:/api/table/123/append-csv", "3", { delay: 1000 });
+    setupTableCsvUploadEndpoint({
+      tableId: 123,
+      action: "append",
+      response: "3",
+      delay: 1000,
+    });
 
     await setupCollectionContent({ collectionId: secondCollectionId });
 
@@ -321,7 +325,12 @@ describe("CollectionContent file uploads", () => {
 
   it("Should allow selecting from appendable models", async () => {
     jest.useFakeTimers({ advanceTimers: true });
-    fetchMock.post("path:/api/table/123/append-csv", "3", { delay: 1000 });
+    setupTableCsvUploadEndpoint({
+      tableId: 123,
+      action: "append",
+      response: "3",
+      delay: 1000,
+    });
 
     await setupCollectionContent({ collectionId: thirdCollection.id });
 
@@ -368,11 +377,14 @@ describe("CollectionContent file uploads", () => {
   });
 
   it("should keep the model picked to append to when there are multiple (metabase#53824)", async () => {
-    fetchMock.get(
-      "path:/api/table/203",
+    setupGetTableEndpoint(
       createMockTable({ id: 203, name: "cat_breeds_20240201" }),
     );
-    fetchMock.post("path:/api/table/203/append-csv", "13");
+    setupTableCsvUploadEndpoint({
+      tableId: 203,
+      action: "append",
+      response: "13",
+    });
 
     await setupCollectionContent({ collectionId: multipleModelsCollection.id });
 
@@ -421,7 +433,12 @@ describe("CollectionContent file uploads", () => {
 
   it("Should allow replacing data in a model", async () => {
     jest.useFakeTimers({ advanceTimers: true });
-    fetchMock.post("path:/api/table/123/replace-csv", "3", { delay: 1000 });
+    setupTableCsvUploadEndpoint({
+      tableId: 123,
+      action: "replace",
+      response: "3",
+      delay: 1000,
+    });
 
     await setupCollectionContent({ collectionId: thirdCollection.id });
 
@@ -468,13 +485,11 @@ describe("CollectionContent file uploads", () => {
 
   it("Should show an error message on error", async () => {
     jest.useFakeTimers({ advanceTimers: true });
-    fetchMock.post(
-      "path:/api/upload/csv",
+    setupUploadCsvEndpoint(
       {
         throws: {
           data: { message: "Something went wrong", cause: "It's dead Jim" },
         },
-        status: 400,
       },
       { delay: 1000 },
     );
@@ -510,21 +525,17 @@ describe("CollectionContent file uploads", () => {
   });
 
   it("should not reopen the closed upload error details after the collection is trashed (metabase#55382)", async () => {
-    fetchMock.post("path:/api/upload/csv", {
+    setupUploadCsvEndpoint({
       status: 422,
       body: { message: "The CSV file contains duplicate column names." },
     });
-    fetchMock.put(
-      `path:/api/collection/${firstCollectionId}`,
-      ({ options }) => {
-        const body: unknown = JSON.parse(String(options.body));
-        if (!isEqual(body, { archived: true })) {
-          return { status: 400 };
-        }
-        collections[0] = { ...firstCollection, archived: true };
-        return collections[0];
-      },
-    );
+    setupUpdateCollectionEndpoint(firstCollection, (call) => {
+      if (!isEqual(parseRequestBody(call), { archived: true })) {
+        return 400;
+      }
+      collections[0] = { ...firstCollection, archived: true };
+      return collections[0];
+    });
 
     const { store } = await setupCollectionContent();
 
@@ -575,7 +586,7 @@ describe("CollectionContent file uploads", () => {
   describe("loading state", () => {
     it("should rotate loading messages after 30 seconds", async () => {
       jest.useFakeTimers({ advanceTimers: true });
-      fetchMock.post("path:/api/upload/csv", "3", { delay: 90 * 1000 });
+      setupUploadCsvEndpoint("3", { delay: 90 * 1000 });
 
       await setupCollectionContent();
 

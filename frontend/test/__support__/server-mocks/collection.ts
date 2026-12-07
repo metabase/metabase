@@ -815,9 +815,15 @@ export function setupCreateCollectionEndpoint(
   });
 }
 
+/**
+ * Answers `PUT /api/collection/:id` with `response`. A function builds the
+ * answer for each request, and a number answers with that status.
+ */
 export function setupUpdateCollectionEndpoint(
   collection: Collection,
-  response: Collection | Promise<Collection> = collection,
+  response:
+    | MockResponse<Collection | number>
+    | Promise<Collection> = collection,
 ) {
   fetchMock.put(`path:/api/collection/${collection.id}`, response, {
     name: `update-collection-${collection.id}`,
