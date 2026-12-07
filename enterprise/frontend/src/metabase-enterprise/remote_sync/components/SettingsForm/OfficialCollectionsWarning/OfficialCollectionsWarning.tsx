@@ -7,38 +7,37 @@ import {
   SettingsSection,
 } from "metabase/settings-components";
 import { Text } from "metabase/ui";
-import type { Collection } from "metabase-types/api";
-
-import type { SettingsFormValues } from "../../../types";
+import type { Collection, RegularCollectionId } from "metabase-types/api";
 
 import { OfficialCollectionsTable } from "./OfficialCollectionsTable";
-import { getTurnOnMessage, getUnsyncedRows } from "./utils";
+import { getUnsyncedCollections } from "./utils";
 
 type OfficialCollectionsWarningProps = {
   collections: Collection[];
   tenantCollections: Collection[];
-  values: SettingsFormValues;
+  syncedCollections: Record<RegularCollectionId, boolean>;
 };
 
 export function OfficialCollectionsWarning({
   collections,
   tenantCollections,
-  values,
+  syncedCollections,
 }: OfficialCollectionsWarningProps) {
-  const rows = useMemo(
-    () => getUnsyncedRows(collections, values.collections),
-    [collections, values.collections],
+  const unsyncedCollections = useMemo(
+    () => getUnsyncedCollections(collections, syncedCollections),
+    [collections, syncedCollections],
   );
-  const tenantRows = useMemo(
-    () => getUnsyncedRows(tenantCollections, values.collections),
-    [tenantCollections, values.collections],
+  const unsyncedTenantCollections = useMemo(
+    () => getUnsyncedCollections(tenantCollections, syncedCollections),
+    [tenantCollections, syncedCollections],
   );
 
-  if (rows.length === 0 && tenantRows.length === 0) {
+  if (
+    unsyncedCollections.length === 0 &&
+    unsyncedTenantCollections.length === 0
+  ) {
     return null;
   }
-
-  const turnOnMessage = getTurnOnMessage([...rows, ...tenantRows], values);
 
   return (
     <SettingsSection
@@ -52,16 +51,18 @@ export function OfficialCollectionsWarning({
       <Text>
         {t`To keep their content official, move your old Official collections into a synced collection. Each one goes into git with all of its contents and sub-collections. Here's every collection that was marked as official and isn't synced yet, under its parent collections.`}
       </Text>
-      {rows.length > 0 && (
-        <OfficialCollectionsTable title={t`Collections`} rows={rows} />
-      )}
-      {tenantRows.length > 0 && (
+      {unsyncedCollections.length > 0 && (
         <OfficialCollectionsTable
-          title={t`Shared tenant collections`}
-          rows={tenantRows}
+          title={t`Collections`}
+          collections={unsyncedCollections}
         />
       )}
-      {turnOnMessage != null && <Text>{turnOnMessage}</Text>}
+      {unsyncedTenantCollections.length > 0 && (
+        <OfficialCollectionsTable
+          title={t`Shared tenant collections`}
+          collections={unsyncedTenantCollections}
+        />
+      )}
     </SettingsSection>
   );
 }

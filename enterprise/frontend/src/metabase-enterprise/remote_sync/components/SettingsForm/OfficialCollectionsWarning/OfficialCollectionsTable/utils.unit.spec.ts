@@ -1,6 +1,6 @@
 import { createMockCollection } from "metabase-types/api/mocks";
 
-import { getUnsyncedRows } from "./utils";
+import { getRows } from "./utils";
 
 const ROOT_COLLECTION = createMockCollection({
   id: "root",
@@ -12,7 +12,7 @@ const MARKETING_COLLECTION = createMockCollection({
   authority_level: null,
 });
 
-describe("getUnsyncedRows", () => {
+describe("getRows", () => {
   it("should nest official collections under their ancestors without root collection", () => {
     const sales = createMockCollection({
       id: 2,
@@ -21,7 +21,7 @@ describe("getUnsyncedRows", () => {
       effective_ancestors: [ROOT_COLLECTION, MARKETING_COLLECTION],
     });
 
-    expect(getUnsyncedRows([sales], {})).toEqual([
+    expect(getRows([sales])).toEqual([
       {
         id: 1,
         name: "Marketing",
@@ -45,7 +45,7 @@ describe("getUnsyncedRows", () => {
       effective_ancestors: [ROOT_COLLECTION, MARKETING_COLLECTION],
     });
 
-    expect(getUnsyncedRows([sales, campaigns], {})).toEqual([
+    expect(getRows([sales, campaigns])).toEqual([
       {
         id: 1,
         name: "Marketing",
@@ -75,7 +75,7 @@ describe("getUnsyncedRows", () => {
       ],
     });
 
-    expect(getUnsyncedRows([quarterly, reports], {})).toEqual([
+    expect(getRows([quarterly, reports])).toEqual([
       {
         id: 4,
         name: "Reports",
@@ -85,27 +85,5 @@ describe("getUnsyncedRows", () => {
         ],
       },
     ]);
-  });
-
-  it("should leave out top-level collections turned on in form", () => {
-    const sales = createMockCollection({
-      id: 2,
-      name: "Sales",
-      authority_level: "official",
-      effective_ancestors: [ROOT_COLLECTION, MARKETING_COLLECTION],
-    });
-    const reports = createMockCollection({
-      id: 4,
-      name: "Reports",
-      authority_level: "official",
-      effective_ancestors: [ROOT_COLLECTION],
-    });
-
-    expect(
-      getUnsyncedRows([sales, reports], {
-        [MARKETING_COLLECTION.id]: true,
-        [reports.id]: false,
-      }),
-    ).toEqual([{ id: 4, name: "Reports", isOfficial: true, children: [] }]);
   });
 });

@@ -322,7 +322,7 @@ function PageFormBody({
         <OfficialCollectionsWarning
           collections={officialCollections}
           tenantCollections={officialTenantCollections}
-          values={values}
+          syncedCollections={values.collections}
         />
         <CollapsibleSettingsSection
           title={t`Advanced`}

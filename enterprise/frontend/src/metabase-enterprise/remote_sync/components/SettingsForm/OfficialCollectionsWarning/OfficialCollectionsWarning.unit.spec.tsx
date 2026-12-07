@@ -10,8 +10,6 @@ import { openInBlankWindow } from "metabase/utils/dom";
 import type { Collection, RegularCollectionId } from "metabase-types/api";
 import { createMockCollection } from "metabase-types/api/mocks";
 
-import type { SettingsFormValues } from "../../../types";
-
 import { OfficialCollectionsWarning } from "./OfficialCollectionsWarning";
 
 jest.mock("metabase/utils/dom", () => ({
@@ -60,33 +58,20 @@ const OFFICIAL_TENANT_COLLECTION = createMockCollection({
 type SetupOpts = {
   collections?: Collection[];
   tenantCollections?: Collection[];
-  syncType?: SettingsFormValues["type"];
-  protectMainBranch?: boolean;
   syncedCollections?: Record<RegularCollectionId, boolean>;
 };
 
 function setup({
   collections = [],
   tenantCollections = [],
-  syncType = "read-write",
-  protectMainBranch = false,
   syncedCollections = {},
 }: SetupOpts) {
-  const values: SettingsFormValues = {
-    url: "",
-    token: "",
-    type: syncType,
-    branch: "",
-    autoImport: true,
-    protectMainBranch,
-    collections: syncedCollections,
-  };
   mockGetBoundingClientRect();
   renderWithProviders(
     <OfficialCollectionsWarning
       collections={collections}
       tenantCollections={tenantCollections}
-      values={values}
+      syncedCollections={syncedCollections}
     />,
   );
 }
@@ -209,78 +194,6 @@ describe("OfficialCollectionsWarning", () => {
       screen.queryByText("Shared tenant collections"),
     ).not.toBeInTheDocument();
   });
-
-  it("asks to turn on sync for one top-level collection", () => {
-    setup({
-      collections: [OFFICIAL_CHILD_COLLECTION],
-      syncedCollections: { [REGULAR_COLLECTION.id]: false },
-    });
-
-    expect(
-      screen.getByText(
-        "To keep these collections where they are, turn on sync for their top-level collection in the Advanced section.",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("asks to turn on sync for many top-level collections", () => {
-    setup({
-      collections: [OFFICIAL_COLLECTION, OFFICIAL_CHILD_COLLECTION],
-      tenantCollections: [OFFICIAL_TENANT_COLLECTION],
-      syncedCollections: {
-        [OFFICIAL_COLLECTION.id]: false,
-        [REGULAR_COLLECTION.id]: false,
-        [TENANT_ROOT_COLLECTION.id]: false,
-      },
-    });
-
-    expect(
-      screen.getByText(
-        "To keep these collections where they are, turn on sync for their 3 top-level collections in the Advanced section.",
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("does not ask to turn on sync for top-level collections without sync switch", () => {
-    setup({ collections: [OFFICIAL_COLLECTION] });
-
-    expect(screen.getByText(TITLE)).toBeInTheDocument();
-    expect(screen.queryByText(/turn on sync/)).not.toBeInTheDocument();
-  });
-
-  it.each([
-    {
-      syncType: "read-only",
-      protectMainBranch: false,
-      step: 'First, choose "Use git-backed version control".',
-    },
-    {
-      syncType: "read-only",
-      protectMainBranch: true,
-      step: 'First, choose "Use git-backed version control" and turn off "Protect the main branch".',
-    },
-    {
-      syncType: "read-write",
-      protectMainBranch: true,
-      step: 'First, turn off "Protect the main branch".',
-    },
-  ] as const)(
-    "explains first step for $syncType sync with protected main branch $protectMainBranch",
-    ({ syncType, protectMainBranch, step }) => {
-      setup({
-        collections: [OFFICIAL_COLLECTION],
-        syncType,
-        protectMainBranch,
-        syncedCollections: { [OFFICIAL_COLLECTION.id]: false },
-      });
-
-      expect(
-        screen.getByText(
-          `To keep these collections where they are, turn on sync for their top-level collection in the Advanced section. ${step}`,
-        ),
-      ).toBeInTheDocument();
-    },
-  );
 
   it("sorts collections by name", () => {
     const zetaParent = createMockCollection({

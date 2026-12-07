@@ -9,10 +9,10 @@ import {
   useTreeTableInstance,
 } from "metabase/ui";
 import { openInBlankWindow } from "metabase/utils/dom";
+import type { Collection } from "metabase-types/api";
 
-import type { OfficialCollectionsTableRow } from "../types";
-
-import { getColumns, getRowId, getRowUrl, getSubRows } from "./utils";
+import type { OfficialCollectionsTableRow } from "./types";
+import { getColumns, getRowId, getRowUrl, getRows, getSubRows } from "./utils";
 
 const DEFAULT_SORTING: SortingState = [{ id: "name", desc: false }];
 
@@ -22,13 +22,14 @@ function openRow(row: Row<OfficialCollectionsTableRow>) {
 
 type OfficialCollectionsTableProps = {
   title: string;
-  rows: OfficialCollectionsTableRow[];
+  collections: Collection[];
 };
 
 export function OfficialCollectionsTable({
   title,
-  rows,
+  collections,
 }: OfficialCollectionsTableProps) {
+  const rows = useMemo(() => getRows(collections), [collections]);
   const columns = useMemo(() => getColumns(), []);
   const [sorting, setSorting] = useState<SortingState>(DEFAULT_SORTING);
 

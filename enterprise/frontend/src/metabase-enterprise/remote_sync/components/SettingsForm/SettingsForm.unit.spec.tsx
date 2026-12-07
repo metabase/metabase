@@ -822,11 +822,7 @@ describe("SettingsForm", () => {
       ],
     });
 
-    expect(
-      await screen.findByText(
-        "To keep these collections where they are, turn on sync for their top-level collection in the Advanced section.",
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Official reports")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     await userEvent.click(
       await screen.findByRole("switch", { name: "Marketing" }),
