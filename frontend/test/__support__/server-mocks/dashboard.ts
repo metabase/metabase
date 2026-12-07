@@ -55,6 +55,26 @@ export function setupUpdateDashboardEndpoint(
   );
 }
 
+/**
+ * Answers `PUT /api/dashboard/:id` with an error.
+ */
+export function setupUpdateDashboardEndpointWithError(
+  dashboardId: DashboardId,
+  { status = 500, body = {} }: { status?: number; body?: object } = {},
+) {
+  fetchMock.put(`path:/api/dashboard/${dashboardId}`, { status, body });
+}
+
+/**
+ * Answers `POST /api/dashboard/:id/copy` with `copy`.
+ */
+export function setupCopyDashboardEndpoint(
+  dashboardId: DashboardId,
+  copy: Dashboard,
+) {
+  fetchMock.post(`path:/api/dashboard/${dashboardId}/copy`, copy);
+}
+
 type DashboardStoreOpts = {
   /**
    * With `cards`, PUT also stores the dashcards of the request: it drops the
