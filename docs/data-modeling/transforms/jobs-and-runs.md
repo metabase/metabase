@@ -62,6 +62,8 @@ Admins and Data Analysts can run a job outside its schedule. The job needs at le
 2. Click the job.
 3. Click **Run now**.
 
+When you run a job manually, Metabase checks your data permissions before it runs each query-based transform in the job. If you can't query a transform's source data, that transform fails, and so do the transforms that depend on it. For a scheduled job run, Metabase checks the permissions of the transform's **Owner** instead, or of its creator if the transform has no owner.
+
 ### Disable jobs
 
 You can disable a job without deleting it. A disabled job keeps its tags and schedule but won't run until you re-enable it, which is handy when you're debugging.
