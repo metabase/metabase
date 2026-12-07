@@ -31,8 +31,8 @@ export function useAddDataState(): AddDataState {
 
   const databases = databasesResponse?.data;
 
-  // Mounted on every page through `useCanAddData` and re-run on every poll tick
-  // while storage provisions, so keep the scans off the render path.
+  // Re-run on every poll tick while storage provisions, so keep the scans off
+  // the render path.
   return useMemo(
     () => ({
       areDatabasesLoading,
