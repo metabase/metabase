@@ -120,6 +120,22 @@
                                      "SELECT * FROM old_schema.orders"
                                      {:schemas {"old_schema" "new_schema"}}))))))
 
+;;; ------------------------------------------------- swap-tables --------------------------------------------------
+
+(deftest ^:parallel swap-tables-alias-option-test
+  (testing "a replaced table takes its old name as alias unless :alias? is false"
+    (let [sql     "SELECT orders.id FROM orders"
+          tables  {{:table "orders"} "orders_v2"}
+          aliased {:sql "SELECT orders.id FROM orders_v2 AS orders"}]
+      (doseq [backend [:sqlglot :sqlglot-java]]
+        (testing backend
+          (binding [sql-tools.settings/*parser-backend-override* backend]
+            (is (= aliased (sql-tools/swap-tables :postgres sql tables)))
+            (is (= aliased (sql-tools/swap-tables :postgres sql tables {})))
+            (is (= aliased (sql-tools/swap-tables :postgres sql tables {:alias? true})))
+            (is (= {:sql "SELECT orders_v2.id FROM orders_v2"}
+                   (sql-tools/swap-tables :postgres sql tables {:alias? false})))))))))
+
 ;;; -------------------------------------------- referenced-tables-raw ---------------------------------------------
 
 (deftest ^:parallel referenced-tables-raw-test
