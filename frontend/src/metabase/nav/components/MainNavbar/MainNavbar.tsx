@@ -70,11 +70,8 @@ function NavbarContent() {
         <GettingStartedSection />
         <BookmarksSection />
         <ExternalCollectionsSection />
-        {hasSyncedCollections ? (
-          <OfficialCollectionsSection />
-        ) : (
-          <LibrarySection />
-        )}
+        <LibrarySection />
+        {hasSyncedCollections && <OfficialCollectionsSection />}
         <CollectionsSection />
         {PLUGIN_DATA_APPS.isEnabled && (
           <PLUGIN_DATA_APPS.MainNavbarSection onItemSelect={handleItemSelect} />

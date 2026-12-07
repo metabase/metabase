@@ -8,7 +8,6 @@ import {
   setupCollectionTreeItemsEndpoints,
   setupCollectionsEndpoints,
   setupDatabasesEndpoints,
-  setupLibraryEndpoints,
   setupSearchEndpoints,
   setupSettingEndpoint,
   setupStatefulBookmarksEndpoints,
@@ -74,7 +73,6 @@ export type SetupOpts = {
   /** Top-level collections of the tree, with their descendants in `children` */
   collections?: Collection[];
   failingCollectionIds?: CollectionId[];
-  libraryCollection?: Collection;
   isRemoteSyncEnabled?: boolean;
 };
 
@@ -144,7 +142,6 @@ export async function setup({
   extraCollections = [],
   collections: topLevelCollections = [TEST_COLLECTION],
   failingCollectionIds = [],
-  libraryCollection,
   isRemoteSyncEnabled = false,
 }: SetupOpts = {}) {
   if (isEmbeddingIframe) {
@@ -218,19 +215,6 @@ export async function setup({
   });
 
   setupStatefulBookmarksEndpoints(bookmarks);
-
-  if (libraryCollection) {
-    setupLibraryEndpoints({
-      hasLibrary: true,
-      library: {
-        id: Number(libraryCollection.id),
-        name: libraryCollection.name,
-        here: libraryCollection.here,
-        below: libraryCollection.below,
-        is_remote_synced: libraryCollection.is_remote_synced,
-      },
-    });
-  }
 
   if (openQuestionCard) {
     setupCardsEndpoints([openQuestionCard]);

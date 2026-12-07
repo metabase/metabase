@@ -43,22 +43,26 @@ function setupRemoteSync({
   return setup({
     enterprisePlugins: ["library", "remote_sync"],
     isRemoteSyncEnabled,
-    libraryCollection,
     collections: [TEST_COLLECTION, SYNCED_COLLECTION, libraryCollection],
   });
 }
 
 describe("nav > containers > MainNavbar > remote sync", () => {
-  it("should show library and synced collections in official collections section while remote sync is enabled", async () => {
+  it("should show library section and synced collections in official collections section while remote sync is enabled", async () => {
     await setupRemoteSync({ isRemoteSyncEnabled: true });
+
+    const librarySection = screen.getByRole("section", { name: "Library" });
+    expect(within(librarySection).getByText("Metrics")).toBeInTheDocument();
 
     const officialSection = screen.getByRole("section", {
       name: "Official collections",
     });
-    expect(within(officialSection).getByText("Library")).toBeInTheDocument();
     expect(
       within(officialSection).getByText("Synced reports"),
     ).toBeInTheDocument();
+    expect(
+      within(officialSection).queryByText("Library"),
+    ).not.toBeInTheDocument();
     expect(
       within(officialSection).queryByText(TEST_COLLECTION.name),
     ).not.toBeInTheDocument();
@@ -72,31 +76,35 @@ describe("nav > containers > MainNavbar > remote sync", () => {
     expect(
       within(collectionsSection).queryByText("Synced reports"),
     ).not.toBeInTheDocument();
-
-    expect(
-      screen.queryByRole("section", { name: "Library" }),
-    ).not.toBeInTheDocument();
   });
 
-  it("should leave out library without content from official collections section", async () => {
+  it("should show library section for library that is not synced while remote sync is enabled", async () => {
     await setupRemoteSync({
       isRemoteSyncEnabled: true,
       libraryCollection: createMockCollection({
         ...LIBRARY_COLLECTION,
-        below: [],
-        children: [],
+        is_remote_synced: false,
+        children: [
+          createMockCollection({
+            ...METRICS_COLLECTION,
+            is_remote_synced: false,
+          }),
+        ],
       }),
     });
 
-    const officialSection = screen.getByRole("section", {
-      name: "Official collections",
-    });
+    const librarySection = screen.getByRole("section", { name: "Library" });
+    expect(within(librarySection).getByText("Metrics")).toBeInTheDocument();
     expect(
-      within(officialSection).queryByText("Library"),
+      within(
+        screen.getByRole("section", { name: "Official collections" }),
+      ).queryByText("Library"),
     ).not.toBeInTheDocument();
     expect(
-      within(officialSection).getByText("Synced reports"),
-    ).toBeInTheDocument();
+      within(screen.getByRole("section", { name: "Collections" })).queryByText(
+        "Library",
+      ),
+    ).not.toBeInTheDocument();
   });
 
   it("should show library section and synced collections in collections section while remote sync is disabled", async () => {
