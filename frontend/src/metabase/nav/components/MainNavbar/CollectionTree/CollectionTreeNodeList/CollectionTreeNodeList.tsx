@@ -5,7 +5,7 @@ import { useScrollOnMount } from "metabase/common/hooks/use-scroll-on-mount";
 import { SidebarCollectionLink } from "metabase/nav/components/SidebarItems";
 import { useCloseNavbarOnSmallScreen } from "metabase/nav/hooks";
 import type { NavbarCollection } from "metabase/nav/types";
-import { Box } from "metabase/ui";
+import { Box, Flex, Skeleton } from "metabase/ui";
 
 import { getChildCollectionsRequest } from "../../utils";
 import type { CollectionTreeSelection } from "../types";
@@ -117,9 +117,13 @@ function CollectionTreeChildList({
   depth,
   selection,
 }: CollectionTreeChildListProps) {
-  const { data } = useListCollectionItemsQuery(
+  const { data, isLoading } = useListCollectionItemsQuery(
     getChildCollectionsRequest(parent),
   );
+
+  if (isLoading) {
+    return <CollectionTreeChildListSkeleton depth={depth} />;
+  }
 
   if (!data) {
     return null;
@@ -131,5 +135,29 @@ function CollectionTreeChildList({
       depth={depth}
       selection={selection}
     />
+  );
+}
+
+type CollectionTreeChildListSkeletonProps = {
+  depth: number;
+};
+
+function CollectionTreeChildListSkeleton({
+  depth,
+}: CollectionTreeChildListSkeletonProps) {
+  return (
+    <Box component="ul" aria-busy>
+      <Flex
+        component="li"
+        align="center"
+        gap="sm"
+        py="sm"
+        pl={`${depth + 1}rem`}
+        pr="sm"
+      >
+        <Skeleton radius="100%" w="1rem" h="1rem" />
+        <Skeleton h="1rem" natural />
+      </Flex>
+    </Box>
   );
 }
