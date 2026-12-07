@@ -7,7 +7,9 @@ import {
   SettingsSection,
 } from "metabase/settings-components";
 import { Text } from "metabase/ui";
-import type { Collection, RegularCollectionId } from "metabase-types/api";
+import type { Collection } from "metabase-types/api";
+
+import type { SettingsFormValues } from "../../../types";
 
 import { OfficialCollectionsTable } from "./OfficialCollectionsTable";
 import { getUnsyncedCollections } from "./utils";
@@ -15,21 +17,21 @@ import { getUnsyncedCollections } from "./utils";
 type OfficialCollectionsWarningProps = {
   collections: Collection[];
   tenantCollections: Collection[];
-  syncedCollections: Record<RegularCollectionId, boolean>;
+  values: SettingsFormValues;
 };
 
 export function OfficialCollectionsWarning({
   collections,
   tenantCollections,
-  syncedCollections,
+  values,
 }: OfficialCollectionsWarningProps) {
   const unsyncedCollections = useMemo(
-    () => getUnsyncedCollections(collections, syncedCollections),
-    [collections, syncedCollections],
+    () => getUnsyncedCollections(collections, values),
+    [collections, values],
   );
   const unsyncedTenantCollections = useMemo(
-    () => getUnsyncedCollections(tenantCollections, syncedCollections),
-    [tenantCollections, syncedCollections],
+    () => getUnsyncedCollections(tenantCollections, values),
+    [tenantCollections, values],
   );
 
   if (

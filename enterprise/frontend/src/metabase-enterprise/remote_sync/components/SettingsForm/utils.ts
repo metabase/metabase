@@ -57,6 +57,12 @@ export function getInitialValues(
   };
 }
 
+export function canChangeSyncedCollections(
+  values: SettingsFormValues,
+): boolean {
+  return values.type === "read-write" && !values.protectMainBranch;
+}
+
 export function getSettingsRequest(
   values: SettingsFormValues,
   collections: CollectionItem[],
@@ -69,10 +75,9 @@ export function getSettingsRequest(
     "remote-sync-auto-import": values.autoImport,
     "remote-sync-branch-read-only":
       values.type === "read-write" && values.protectMainBranch,
-    collections:
-      values.type === "read-write" && !values.protectMainBranch
-        ? getCollectionChanges(values, collections, library)
-        : null,
+    collections: canChangeSyncedCollections(values)
+      ? getCollectionChanges(values, collections, library)
+      : null,
   };
 }
 

@@ -833,6 +833,51 @@ describe("SettingsForm", () => {
     ).not.toBeInTheDocument();
   });
 
+  it.each([
+    {
+      name: "read-only sync",
+      changeSyncSettings: () =>
+        userEvent.click(
+          screen.getByRole("radio", { name: /Publish from Git/ }),
+        ),
+    },
+    {
+      name: "protected main branch",
+      changeSyncSettings: () =>
+        userEvent.click(
+          screen.getByRole("switch", { name: /Protect the main branch/ }),
+        ),
+    },
+  ])(
+    "lists official collections again after switching to $name",
+    async ({ changeSyncSettings }) => {
+      mockGetBoundingClientRect();
+      setup({
+        hasOfficialCollectionsFeature: true,
+        officialCollections: [
+          createMockCollection({
+            id: 60,
+            name: "Official reports",
+            authority_level: "official",
+            effective_ancestors: [
+              createMockCollection({ id: MARKETING.id, name: MARKETING.name }),
+            ],
+          }),
+        ],
+      });
+
+      expect(await screen.findByText("Official reports")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+      await userEvent.click(
+        await screen.findByRole("switch", { name: "Marketing" }),
+      );
+      expect(screen.queryByText("Official reports")).not.toBeInTheDocument();
+      await changeSyncSettings();
+
+      expect(screen.getByText("Official reports")).toBeInTheDocument();
+    },
+  );
+
   it("skips official collections request without official collections feature", async () => {
     setup({
       officialCollections: [

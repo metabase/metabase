@@ -10,6 +10,8 @@ import { openInBlankWindow } from "metabase/utils/dom";
 import type { Collection, RegularCollectionId } from "metabase-types/api";
 import { createMockCollection } from "metabase-types/api/mocks";
 
+import type { SettingsFormValues } from "../../../types";
+
 import { OfficialCollectionsWarning } from "./OfficialCollectionsWarning";
 
 jest.mock("metabase/utils/dom", () => ({
@@ -58,20 +60,33 @@ const OFFICIAL_TENANT_COLLECTION = createMockCollection({
 type SetupOpts = {
   collections?: Collection[];
   tenantCollections?: Collection[];
+  syncType?: SettingsFormValues["type"];
+  protectMainBranch?: boolean;
   syncedCollections?: Record<RegularCollectionId, boolean>;
 };
 
 function setup({
   collections = [],
   tenantCollections = [],
+  syncType = "read-write",
+  protectMainBranch = false,
   syncedCollections = {},
 }: SetupOpts) {
+  const values: SettingsFormValues = {
+    url: "",
+    token: "",
+    type: syncType,
+    branch: "",
+    autoImport: true,
+    protectMainBranch,
+    collections: syncedCollections,
+  };
   mockGetBoundingClientRect();
   renderWithProviders(
     <OfficialCollectionsWarning
       collections={collections}
       tenantCollections={tenantCollections}
-      syncedCollections={syncedCollections}
+      values={values}
     />,
   );
 }
@@ -167,6 +182,36 @@ describe("OfficialCollectionsWarning", () => {
 
     expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
   });
+
+  it.each([
+    { name: "read-only sync", syncType: "read-only", protectMainBranch: false },
+    {
+      name: "protected main branch",
+      syncType: "read-write",
+      protectMainBranch: true,
+    },
+  ] as const)(
+    "uses saved sync state with $name",
+    ({ syncType, protectMainBranch }) => {
+      setup({
+        collections: [OFFICIAL_COLLECTION, SYNCED_OFFICIAL_COLLECTION],
+        syncType,
+        protectMainBranch,
+        syncedCollections: {
+          [OFFICIAL_COLLECTION.id]: true,
+          [SYNCED_OFFICIAL_COLLECTION.id]: false,
+        },
+      });
+
+      const table = screen.getByRole("treegrid", { name: "Collections" });
+      expect(
+        within(table).getByRole("row", { name: /Sales/ }),
+      ).toBeInTheDocument();
+      expect(
+        within(table).queryByRole("row", { name: /Finance/ }),
+      ).not.toBeInTheDocument();
+    },
+  );
 
   it("shows shared tenant collections in their own table", () => {
     setup({ tenantCollections: [OFFICIAL_TENANT_COLLECTION] });
