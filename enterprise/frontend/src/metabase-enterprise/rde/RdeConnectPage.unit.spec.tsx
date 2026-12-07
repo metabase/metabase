@@ -99,12 +99,15 @@ describe("RdeConnectPage", () => {
       await screen.findByRole("button", { name: "Connect Metabase Code" }),
     );
 
-    expect(
-      await screen.findByRole("link", { name: "Open Metabase Code again" }),
-    ).toHaveAttribute(
-      "href",
-      "rde://connect?url=http%3A%2F%2F127.0.0.1%3A3101&ticket=ticket%2Fvalue%2B",
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(connection.launchConnection).not.toHaveBeenCalled();
+    await user.click(
+      screen.getByRole("button", { name: "Allow and continue" }),
     );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "open Metabase Code",
+    );
+    expect(connection.launchConnection).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -128,39 +131,23 @@ describe("RdeConnectPage", () => {
     expect(connection.launchConnection).not.toHaveBeenCalled();
   });
 
-  it("launches a freshly minted desktop link and makes it available to copy", async () => {
+  it("launches a freshly minted desktop link after explicit confirmation", async () => {
     const user = setup({
       search: "?state=state%2Fvalue%2B&callback=rde%3A%2F%2Fconnect",
     });
     const expected =
       "rde://connect?url=http%3A%2F%2F127.0.0.1%3A3101&ticket=ticket%2Fvalue%2B&state=state%2Fvalue%2B";
 
-    expect(
-      await screen.findByText(
-        "Metabase Code is requesting a connection to this instance.",
-      ),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("path:/api/ee/rde/ticket")).toBe(false);
     await user.click(
-      screen.getByRole("button", { name: "Connect Metabase Code" }),
+      screen.getByRole("button", { name: "Allow and continue" }),
     );
-
-    expect(
-      await screen.findByRole("heading", { name: "Launched Metabase Code" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("link", { name: "Open Metabase Code again" }),
-    ).toHaveAttribute("href", expected);
-    expect(connection.launchConnection).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "open Metabase Code",
+    );
     expect(connection.launchConnection).toHaveBeenCalledWith(expected);
-    expect(fetchMock.callHistory.calls("path:/api/ee/rde/ticket")).toHaveLength(
-      1,
-    );
-
-    await user.click(
-      screen.getByRole("button", { name: "Copy connection link" }),
-    );
-    await screen.findByRole("button", { name: "Copied" });
-    expect(await navigator.clipboard.readText()).toBe(expected);
+    expect(connection.launchConnection).toHaveBeenCalledTimes(1);
   });
 
   it.each(["localhost", "127.0.0.1"])(
@@ -172,7 +159,7 @@ describe("RdeConnectPage", () => {
       });
 
       await user.click(
-        await screen.findByRole("button", { name: "Connect Metabase Code" }),
+        await screen.findByRole("button", { name: "Allow and continue" }),
       );
 
       await waitFor(() => {

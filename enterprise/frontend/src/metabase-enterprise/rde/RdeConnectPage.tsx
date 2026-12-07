@@ -1,14 +1,13 @@
 /* eslint-disable metabase/no-literal-metabase-strings -- Metabase Code is the name of the companion app. */
-import { useClipboard, useWindowEvent } from "@mantine/hooks";
+import { useWindowEvent } from "@mantine/hooks";
 import { useState } from "react";
 import { msgid, ngettext, t } from "ttag";
 
 import { useDeleteApiKeyMutation } from "metabase/admin/settings/api/api-key";
-import { Link, useSearchParams } from "metabase/router";
+import { useSearchParams } from "metabase/router";
 import { useUpdateSettingMutation } from "metabase/settings";
 import {
   Alert,
-  Anchor,
   Badge,
   Button,
   Card,
@@ -16,6 +15,7 @@ import {
   Group,
   List,
   Loader,
+  Modal,
   Stack,
   Switch,
   Text,
@@ -167,11 +167,21 @@ export function RdeConnectPage() {
   useWindowEvent("focus", () => void refetch());
   const [createTicket, ticketRequest] = useCreateRdeConnectionTicketMutation();
   const [updateSetting, updateRequest] = useUpdateSettingMutation();
-  const [connectionLink, setConnectionLink] = useState<string | null>(null);
-  const clipboard = useClipboard();
+  const [dialogOpen, setDialogOpen] = useState(incoming);
+  const [redirecting, setRedirecting] = useState(false);
+
+  const closeDialog = () => {
+    setDialogOpen(false);
+    setRedirecting(false);
+    ticketRequest.reset();
+  };
 
   const handleConnect = async () => {
-    if (!summary?.handoff_enabled || callback.type === "invalid") {
+    if (
+      !summary?.handoff_enabled ||
+      callback.type === "invalid" ||
+      ticketRequest.isLoading
+    ) {
       return;
     }
 
@@ -180,7 +190,7 @@ export function RdeConnectPage() {
       return;
     }
 
-    const deepLink = getConnectionLink(result.data, state);
+    setRedirecting(true);
     ticketRequest.reset();
 
     if (callback.type === "loopback") {
@@ -188,8 +198,7 @@ export function RdeConnectPage() {
         getLoopbackConnectionLink(callback.url, result.data, state),
       );
     } else {
-      setConnectionLink(deepLink);
-      launchConnection(deepLink);
+      launchConnection(getConnectionLink(result.data, state));
     }
   };
 
@@ -207,65 +216,79 @@ export function RdeConnectPage() {
         <>
           <Card withBorder padding="lg">
             <Stack gap="md">
-              {connectionLink && summary.handoff_enabled ? (
-                <>
-                  <Title order={2}>{t`Launched Metabase Code`}</Title>
-                  <Group>
-                    <Anchor
-                      href={connectionLink}
-                    >{t`Open Metabase Code again`}</Anchor>
-                    <Button
-                      variant="default"
-                      onClick={() => clipboard.copy(connectionLink)}
-                    >
-                      {clipboard.copied ? t`Copied` : t`Copy connection link`}
-                    </Button>
-                    <Button
-                      variant="subtle"
-                      onClick={() => setConnectionLink(null)}
-                    >{t`Done`}</Button>
-                  </Group>
-                </>
-              ) : (
-                <>
-                  <Title order={2}>{t`Connect to Metabase Code`}</Title>
-                  {incoming && (
-                    <Alert role="status">{t`Metabase Code is requesting a connection to this instance.`}</Alert>
-                  )}
-                  {callback.type === "invalid" && (
-                    <Alert
-                      color="error"
-                      role="alert"
-                    >{t`This connection request contains an invalid callback URL.`}</Alert>
-                  )}
-                  {ticketRequest.isError && (
-                    <Alert
-                      color="error"
-                      role="alert"
-                    >{t`Couldn't create a connection ticket. Try again.`}</Alert>
-                  )}
-                  <ConnectionAssets summary={summary} />
-                  <Group>
-                    <Button
-                      disabled={
-                        !summary.handoff_enabled ||
-                        callback.type === "invalid" ||
-                        updateRequest.isLoading ||
-                        isFetching
-                      }
-                      loading={ticketRequest.isLoading}
-                      onClick={() => void handleConnect()}
-                    >
-                      {t`Connect Metabase Code`}
-                    </Button>
-                    <Button
-                      component={Link}
-                      to="/"
-                      variant="subtle"
-                    >{t`Cancel`}</Button>
-                  </Group>
-                </>
+              <Title order={2}>{t`Connect to Metabase Code`}</Title>
+              {callback.type === "invalid" && (
+                <Alert
+                  color="error"
+                  role="alert"
+                >{t`This connection request contains an invalid callback URL.`}</Alert>
               )}
+              <Button
+                disabled={
+                  !summary.handoff_enabled ||
+                  callback.type === "invalid" ||
+                  updateRequest.isLoading
+                }
+                onClick={() => setDialogOpen(true)}
+              >{t`Connect Metabase Code`}</Button>
+              <ConnectionAssets summary={summary} />
+              <Modal
+                opened={
+                  dialogOpen &&
+                  summary.handoff_enabled &&
+                  callback.type !== "invalid"
+                }
+                onClose={closeDialog}
+                closeOnClickOutside={!ticketRequest.isLoading}
+                closeOnEscape={!ticketRequest.isLoading}
+                withCloseButton={!ticketRequest.isLoading}
+                title={
+                  redirecting
+                    ? t`Opening Metabase Code`
+                    : t`Connect Metabase Code?`
+                }
+              >
+                {redirecting ? (
+                  <Stack>
+                    <Text role="status">
+                      {callback.type === "loopback"
+                        ? t`Redirecting to your local setup page…`
+                        : t`Your browser has been asked to open Metabase Code. If prompted, choose Open to continue in the desktop app.`}
+                    </Text>
+                    <Modal.Footer>
+                      <Button
+                        variant="subtle"
+                        onClick={closeDialog}
+                      >{t`Done`}</Button>
+                      <Button
+                        onClick={() => setRedirecting(false)}
+                      >{t`Try again`}</Button>
+                    </Modal.Footer>
+                  </Stack>
+                ) : (
+                  <Stack>
+                    <Text>{t`Allow Metabase Code to connect to ${summary.site_name} and migrate its content?`}</Text>
+                    <Text c="text-secondary">{t`This grants administrator access and shares the configured licence, AI key, Git credentials, and database connection details, including passwords.`}</Text>
+                    {ticketRequest.isError && (
+                      <Alert
+                        color="error"
+                        role="alert"
+                      >{t`Couldn't create a connection ticket. Try again.`}</Alert>
+                    )}
+                    <Modal.Footer>
+                      <Button
+                        variant="subtle"
+                        disabled={ticketRequest.isLoading}
+                        onClick={closeDialog}
+                      >{t`Cancel`}</Button>
+                      <Button
+                        loading={ticketRequest.isLoading}
+                        onClick={() => void handleConnect()}
+                      >{t`Allow and continue`}</Button>
+                    </Modal.Footer>
+                  </Stack>
+                )}
+              </Modal>
             </Stack>
           </Card>
           <Card withBorder padding="lg">
@@ -275,7 +298,7 @@ export function RdeConnectPage() {
                 checked={summary.handoff_enabled}
                 disabled={updateRequest.isLoading || isFetching}
                 onChange={({ currentTarget }) => {
-                  setConnectionLink(null);
+                  closeDialog();
                   void updateSetting({
                     key: "metabase-code-handoff-enabled",
                     value: currentTarget.checked,
