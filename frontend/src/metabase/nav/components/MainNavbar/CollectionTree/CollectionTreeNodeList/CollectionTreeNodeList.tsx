@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback } from "react";
 
 import { useListCollectionItemsQuery } from "metabase/api";
 import { useScrollOnMount } from "metabase/common/hooks/use-scroll-on-mount";
@@ -8,17 +8,17 @@ import type { NavbarCollection } from "metabase/nav/types";
 import { Box, Flex, Skeleton } from "metabase/ui";
 
 import { getChildCollectionsRequest } from "../../utils";
-import type { CollectionTreeSelection } from "../types";
-import {
-  hasChildCollections,
-  isCollectionOnSelectedPath,
-  isVisibleCollection,
-} from "../utils";
+import type {
+  CollectionTreeExpansion,
+  CollectionTreeSelection,
+} from "../types";
+import { hasChildCollections, isVisibleCollection } from "../utils";
 
 type CollectionTreeNodeListProps = {
   collections: NavbarCollection[];
   depth: number;
   selection: CollectionTreeSelection;
+  expansion: CollectionTreeExpansion;
   role?: string;
   "aria-label"?: string;
 };
@@ -27,6 +27,7 @@ export function CollectionTreeNodeList({
   collections,
   depth,
   selection,
+  expansion,
   role,
   "aria-label": ariaLabel,
 }: CollectionTreeNodeListProps) {
@@ -38,6 +39,7 @@ export function CollectionTreeNodeList({
           collection={collection}
           depth={depth}
           selection={selection}
+          expansion={expansion}
         />
       ))}
     </Box>
@@ -48,32 +50,28 @@ type CollectionTreeNodeProps = {
   collection: NavbarCollection;
   depth: number;
   selection: CollectionTreeSelection;
+  expansion: CollectionTreeExpansion;
 };
 
 function CollectionTreeNode({
   collection,
   depth,
   selection,
+  expansion,
 }: CollectionTreeNodeProps) {
   const handleSelect = useCloseNavbarOnSmallScreen();
   const selectedRef = useScrollOnMount<HTMLLIElement>();
   const isSelected = collection.id === selection.selectedId;
-  const isOnSelectedPath = isCollectionOnSelectedPath(collection, selection);
-  const [isExpanded, setIsExpanded] = useState(isOnSelectedPath);
+  const isExpanded = expansion.expandedIds.has(collection.id);
   const hasChildren =
     collection.children != null
       ? collection.children.length > 0
       : hasChildCollections(collection);
 
-  useEffect(() => {
-    if (isOnSelectedPath) {
-      setIsExpanded(true);
-    }
-  }, [isOnSelectedPath, selection.selectedId]);
-
+  const { onToggleExpand } = expansion;
   const handleToggleExpand = useCallback(() => {
-    setIsExpanded((isExpanded) => !isExpanded);
-  }, []);
+    onToggleExpand(collection.id);
+  }, [collection.id, onToggleExpand]);
 
   return (
     <>
@@ -94,12 +92,14 @@ function CollectionTreeNode({
             collections={collection.children}
             depth={depth + 1}
             selection={selection}
+            expansion={expansion}
           />
         ) : (
           <CollectionTreeChildList
             parent={collection}
             depth={depth + 1}
             selection={selection}
+            expansion={expansion}
           />
         ))}
     </>
@@ -110,12 +110,14 @@ type CollectionTreeChildListProps = {
   parent: NavbarCollection;
   depth: number;
   selection: CollectionTreeSelection;
+  expansion: CollectionTreeExpansion;
 };
 
 function CollectionTreeChildList({
   parent,
   depth,
   selection,
+  expansion,
 }: CollectionTreeChildListProps) {
   const { data, isLoading } = useListCollectionItemsQuery(
     getChildCollectionsRequest(parent),
@@ -134,6 +136,7 @@ function CollectionTreeChildList({
       collections={data.data.filter(isVisibleCollection)}
       depth={depth}
       selection={selection}
+      expansion={expansion}
     />
   );
 }

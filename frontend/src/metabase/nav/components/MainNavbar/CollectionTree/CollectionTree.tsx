@@ -1,7 +1,10 @@
 import type { NavbarCollection } from "metabase/nav/types";
 
 import { CollectionTreeNodeList } from "./CollectionTreeNodeList";
-import { useCollectionTreeSelection } from "./hooks";
+import {
+  useCollectionTreeExpansion,
+  useCollectionTreeSelection,
+} from "./hooks";
 
 type CollectionTreeProps = {
   collections: NavbarCollection[];
@@ -13,6 +16,7 @@ export function CollectionTree({
   "aria-label": ariaLabel,
 }: CollectionTreeProps) {
   const selection = useCollectionTreeSelection();
+  const expansion = useCollectionTreeExpansion(collections, selection);
 
   if (collections.length === 0) {
     return null;
@@ -23,6 +27,7 @@ export function CollectionTree({
       collections={collections}
       depth={0}
       selection={selection}
+      expansion={expansion}
       role="tree"
       aria-label={ariaLabel}
     />

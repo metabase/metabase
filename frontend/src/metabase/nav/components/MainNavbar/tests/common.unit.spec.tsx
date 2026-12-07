@@ -572,6 +572,46 @@ describe("nav > components > MainNavbar", () => {
     });
   });
 
+  describe("collection tree expansion", () => {
+    it("should keep subcollections expanded after parent collection is collapsed and expanded", async () => {
+      const deepCollection = createMockCollection({
+        id: 4,
+        name: "Deep collection",
+        location: "/2/3/",
+      });
+      await setup({
+        collections: [
+          createMockCollection({
+            ...TEST_COLLECTION,
+            children: [{ ...NESTED_COLLECTION, children: [deepCollection] }],
+          }),
+        ],
+      });
+      const toggle = async (name: string) =>
+        userEvent.click(
+          within(await screen.findByRole("treeitem", { name })).getByRole(
+            "button",
+          ),
+        );
+
+      await toggle(TEST_COLLECTION.name);
+      await toggle(NESTED_COLLECTION.name);
+      expect(
+        await screen.findByRole("treeitem", { name: deepCollection.name }),
+      ).toBeInTheDocument();
+
+      await toggle(TEST_COLLECTION.name);
+      expect(
+        screen.queryByRole("treeitem", { name: deepCollection.name }),
+      ).not.toBeInTheDocument();
+
+      await toggle(TEST_COLLECTION.name);
+      expect(
+        await screen.findByRole("treeitem", { name: deepCollection.name }),
+      ).toBeInTheDocument();
+    });
+  });
+
   describe("trash", () => {
     const TRASH_COLLECTION = createMockCollection({
       id: 20000000,
