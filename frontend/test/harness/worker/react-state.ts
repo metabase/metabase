@@ -21,8 +21,9 @@ export function isReactStuck(): boolean {
   if (!isReactDom(reactDom)) {
     return false;
   }
-  // When React is not stuck, the flush runs the work that is pending, so its
-  // messages and errors go where they would have gone.
+  // When React is not stuck, the flush runs the work that is pending. Its
+  // console messages go to the console, and an error that it throws goes to
+  // stderr without failing a test.
   const consoleError = console.error;
   let isStuck = false;
   console.error = (...args: unknown[]) => {
