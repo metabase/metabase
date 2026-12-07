@@ -458,6 +458,9 @@
 ;;; TODO -- this probably ought to live in [[metabase.lib.query]]
 (defmethod join-clause-method :mbql/query
   [another-query]
+  (when (:set-operation another-query)
+    (throw (ex-info (i18n/tru "Can''t join a set-operation query. Wrap it as a CTE first.")
+                    {:query another-query})))
   (m/assoc-some
    {:lib/type :mbql/join
     :stages   (:stages (lib.util/pipeline another-query))}

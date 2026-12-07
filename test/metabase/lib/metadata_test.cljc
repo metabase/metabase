@@ -62,6 +62,21 @@
     (is (lib.metadata/editable? query))
     (is (not (lib.metadata/editable? restritcted-query)))))
 
+(deftest ^:parallel editable?-set-op-walks-ctes-test
+  (testing "a top-level set-op with sibling :ctes must have every CTE body checked"
+    (let [venues     (lib.tu/venues-query)
+          categories (lib/query meta/metadata-provider
+                                (lib.metadata/table meta/metadata-provider (meta/id :categories)))
+          ;; building a set operation query with CTEs is not currently supported by the lib
+          query      (-> (lib/wrap-as-cte categories "cats")
+                         (dissoc :stages)
+                         (assoc :set-operation (:set-operation (lib/union-all [venues venues]))))
+          ;; make the `categories` query non-editable by removing its table from the metadata provider
+          restricted (meta/updated-metadata-provider
+                      update :tables #(into [] (remove (comp #{"CATEGORIES"} :name)) %))]
+      (is (lib.metadata/editable? query))
+      (is (not (lib.metadata/editable? (assoc query :lib/metadata restricted)))))))
+
 (deftest ^:parallel database-supports?-test
   (let [query          (lib.tu/query-with-join)
         provider-with-feature (meta/updated-metadata-provider update :features conj ::special-feature)
