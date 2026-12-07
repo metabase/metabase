@@ -20,3 +20,11 @@ export function setupRunActionTestEndpoint(
 ) {
   fetchMock.post(`path:/api/ee/action-test/${testId}/run`, response);
 }
+
+export function setupRunActionTestEndpointError(
+  testId: ActionTestId,
+  status: number,
+  body: Record<string, unknown>,
+) {
+  fetchMock.post(`path:/api/ee/action-test/${testId}/run`, { status, body });
+}

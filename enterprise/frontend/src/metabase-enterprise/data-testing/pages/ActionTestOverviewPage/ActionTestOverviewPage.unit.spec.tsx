@@ -7,6 +7,7 @@ import {
   setupDatabasesEndpoints,
   setupGetActionTestEndpoint,
   setupRunActionTestEndpoint,
+  setupRunActionTestEndpointError,
 } from "__support__/server-mocks";
 import {
   mockGetBoundingClientRect,
@@ -18,7 +19,7 @@ import {
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
-import type { ActionTest } from "metabase-types/api";
+import type { ActionTest, WritebackParameter } from "metabase-types/api";
 import {
   createMockActionTest,
   createMockCollection,
@@ -35,6 +36,8 @@ type SetupOpts = {
   test?: ActionTest;
   canRunNativeQueries?: boolean;
   hasActionsEnabled?: boolean;
+  actionParameters?: WritebackParameter[];
+  runError?: { status: number; body: Record<string, unknown> };
   initialRoute?: string;
 };
 
@@ -46,6 +49,8 @@ function setup({
   }),
   canRunNativeQueries = true,
   hasActionsEnabled = true,
+  actionParameters = [],
+  runError,
   initialRoute = Urls.dataStudioActionTest(1, test.id),
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
@@ -60,18 +65,27 @@ function setup({
     collections: [createMockCollection(ROOT_COLLECTION)],
   });
   setupActionEndpoints(
-    createMockQueryAction({ id: 1, name: "Refund order", database_id: 1 }),
+    createMockQueryAction({
+      id: 1,
+      name: "Refund order",
+      database_id: 1,
+      parameters: actionParameters,
+    }),
   );
   setupGetActionTestEndpoint(test);
   fetchMock.get("path:/api/ee/action-test/99", {
     status: 404,
     body: "No such test",
   });
-  setupRunActionTestEndpoint(test.id, {
-    status: "passed",
-    expectations: [],
-    tables: {},
-  });
+  if (runError) {
+    setupRunActionTestEndpointError(test.id, runError.status, runError.body);
+  } else {
+    setupRunActionTestEndpoint(test.id, {
+      status: "passed",
+      expectations: [],
+      tables: {},
+    });
+  }
 
   renderWithProviders(
     <Route
@@ -80,6 +94,7 @@ function setup({
     />,
     {
       withRouter: true,
+      withUndos: true,
       initialRoute,
     },
   );
@@ -216,6 +231,44 @@ describe("ActionTestOverviewPage", () => {
     expect(within(reason).getByText("damaged")).toBeInTheDocument();
     const notify = within(parameters).getByRole("row", { name: /notify/ });
     expect(within(notify).getByText("null")).toBeInTheDocument();
+  });
+
+  it("shows why the API refused a run", async () => {
+    setup({
+      runError: {
+        status: 422,
+        body: {
+          message:
+            "A test of a query that modifies tables needs a writable connection on the database.",
+          "error-code": "action-test.shared-write-login",
+        },
+      },
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Run now/ }),
+    );
+
+    expect(
+      await screen.findByText(
+        "A test of a query that modifies tables needs a writable connection on the database.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Failed to run the test"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("says that the run failed when the API gives no reason", async () => {
+    setup({ runError: { status: 500, body: {} } });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Run now/ }),
+    );
+
+    expect(
+      await screen.findByText("Failed to run the test"),
+    ).toBeInTheDocument();
   });
 
   it("says when the test sets no parameter values", async () => {
