@@ -28,8 +28,8 @@
           (testing "a query whose embedding is beyond the cosine cutoff is not-matching"
             (is (=? {:type :not-matching :details {:max-cosine-distance 0.7 :distance number? :vector-rank pos-int? :vector-arm-rank nil}}
                     (diagnose-row! (assoc all :search-string "zzzznomatchzzz") "card" card-id))))
-          (testing "under a selection rule that keeps hits past the cutoff, the same row is a candidate"
-            (is (=? {:type :candidate :details {:distance #(> % 0.7)}}
+          (testing "the ranked search decides whether a far hit survives the floor"
+            (is (=? {:type :needs-ranked-search, :details {:distance #(> % 0.7), :vector-k 10}}
                     (diagnose-row! (assoc all :search-string "zzzznomatchzzz" :vector-selection :floor)
                                    "card" card-id))))
           (testing "excluded by a structural filter, attributed to the specific filter"

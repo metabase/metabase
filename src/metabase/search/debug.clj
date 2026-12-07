@@ -45,13 +45,16 @@
        boolean))
 
 (defn- terminal-result
-  "Turn an engine `:candidate` into the terminal `:matched` (actually returned) or `:ranked-out` (would be a
-  candidate, but ranked below the result/distance limit)."
+  "Check the returned page for a row that passed the engine's individual row checks."
   [search-ctx expected-model expected-id candidate]
   (if (in-results? search-ctx expected-model expected-id)
     {:type :matched     :details (assoc (:details candidate) :would-be-candidate? true)}
-    {:type :ranked-out  :details (assoc (:details candidate) :would-be-candidate? true
-                                        :note "passes all stages; ranked below the result/distance limit")}))
+    (if (= :needs-ranked-search (:type candidate))
+      {:type    :ranked-out
+       :details (assoc (:details candidate) :note "Absent from the page after vector floor selection and ranking.")}
+      {:type    :ranked-out
+       :details (assoc (:details candidate) :would-be-candidate? true
+                       :note "passes all stages; ranked below the result/distance limit")})))
 
 (mu/defn diagnose :- DiagnosisResult
   "Explain why `expected-model`/`expected-id` does not appear in the results of the search described by `search-ctx`.
@@ -64,12 +67,12 @@
                           (archived, collection scope, created-by, models, …) — everything except the match.
   - `:not-matching`       passes the filters but does not match the fulltext/semantic query.
   - `:matched`            passes every stage and is actually present in the returned page.
-  - `:ranked-out`         passes every stage but was ranked below the result/distance limit.
+  - `:ranked-out`         absent from the page after candidate selection and ranking.
 
   Permission checks run from `search-ctx`'s `:current-user-id` perspective, so callers can diagnose on behalf of
   another user (see the `for_user_id` parameter of the API). The engine-owned stages (`:missing-from-index`,
-  `:filtered`/`:not-permitted`, `:not-matching`, `:candidate`) come from [[metabase.search.engine/diagnose]]; the
-  engine-independent stages are decided here. `:details` always carries the resolved engine. `:not-searchable`
+  `:filtered`/`:not-permitted`, `:not-matching`, `:candidate`, `:needs-ranked-search`) come from
+  [[metabase.search.engine/diagnose]]. This function decides the engine-independent stages. `:details` always carries the resolved engine. `:not-searchable`
   reflects current spec/DB truth, so it wins even if a stale index row lingers."
   [search-ctx        :- SearchContext
    expected-model    :- ms/NonBlankString
@@ -79,7 +82,7 @@
         result         (or (not-searchable-result expected-model expected-id)
                            (let [r (split-not-permitted
                                     (search.engine/diagnose search-ctx expected-model expected-id))]
-                             (if (= :candidate (:type r))
+                             (if (#{:candidate :needs-ranked-search} (:type r))
                                (terminal-result search-ctx expected-model expected-id r)
                                r)))]
     (update result :details merge engine-details)))
