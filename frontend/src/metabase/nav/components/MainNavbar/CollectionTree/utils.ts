@@ -35,6 +35,21 @@ export function isCollectionOnSelectedPath(
   );
 }
 
+export function getSelectedPathIds(
+  collections: NavbarCollection[],
+  selection: CollectionTreeSelection,
+): CollectionId[] {
+  const literalPathIds = collections.flatMap((collection) => [
+    ...(isCollectionOnSelectedPath(collection, selection)
+      ? [collection.id]
+      : []),
+    ...getSelectedPathIds(collection.children ?? [], selection),
+  ]);
+  return selection.selectedId != null
+    ? [selection.selectedId, ...selection.ancestorIds, ...literalPathIds]
+    : [...selection.ancestorIds, ...literalPathIds];
+}
+
 export function getAncestorIds(
   effectiveLocation: string | undefined,
 ): CollectionId[] {
