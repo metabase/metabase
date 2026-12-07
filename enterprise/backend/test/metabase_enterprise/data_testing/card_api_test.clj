@@ -647,6 +647,60 @@
               (when (seq @run-ids)
                 (t2/delete! :model/DataTestRun :id [:in @run-ids])))))))))
 
+(deftest can-run-is-false-for-a-test-of-an-archived-card-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Card     {card-id :id} (card)
+                     :model/CardTest {test-id :id} {:card_id card-id :inputs inputs :expectations expectations}]
+        (let [path      (str "ee/card-test/" test-id)
+              can-run   (fn []
+                          {:get  (:can_run (mt/user-http-request :crowberto :get 200 path))
+                           :list (:can_run (m/find-first #(= test-id (:id %))
+                                                         (mt/user-http-request :crowberto :get 200 "ee/card-test"
+                                                                               :card-id card-id :include-archived true)))})]
+          (try
+            (testing "before the card is archived: true, and the run is accepted"
+              (is (= {:get true :list true} (can-run)))
+              (mt/user-http-request :crowberto :post 200 (str path "/run")))
+            (t2/update! :model/Card :id card-id {:archived true})
+            (testing "after the card is archived the run is refused, so can_run is false"
+              (is (=? {:error-code "card-test.archived-subject"}
+                      (mt/user-http-request :crowberto :post 422 (str path "/run"))))
+              (is (= {:get false :list false} (can-run))))
+            (finally
+              (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id))))))))
+
+(deftest can-run-is-false-when-a-fixture-input-refuses-the-run-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Card        {card-id :id}            (card)
+                     :model/TestFixture {fixture-eid :entity_id} {:name         "people"
+                                                                  :columns      (data-testing.test-util/id+name)
+                                                                  :fixture_rows [{"id" 1 "name" "abc"}]}
+                     :model/CardTest    {rows-test-id :id}       {:card_id card-id :inputs inputs :expectations expectations}
+                     :model/CardTest    {fixture-test-id :id}    {:card_id      card-id
+                                                                  :inputs       [{:table      {:schema "public" :name "people"}
+                                                                                  :format     "fixture"
+                                                                                  :fixture_id fixture-eid}]
+                                                                  :expectations expectations}]
+        (let [can-run (fn [user test-id]
+                        (:can_run (mt/user-http-request user :get 200 (str "ee/card-test/" test-id))))
+              run     (fn [user status test-id]
+                        (mt/user-http-request user :post status (str "ee/card-test/" test-id "/run")))]
+          (try
+            (testing "a user without Data Studio access runs a test whose inputs are rows: true, and the run is accepted"
+              (is (true? (can-run :rasta rows-test-id)))
+              (run :rasta 200 rows-test-id))
+            (testing "an admin runs the test whose input names a fixture: true, and the run is accepted"
+              (is (true? (can-run :crowberto fixture-test-id)))
+              (run :crowberto 200 fixture-test-id))
+            (testing "a user without Data Studio access may not read test fixtures, so the run is refused and can_run is false"
+              (is (=? {:error-code "card-test.unreadable-fixture"}
+                      (run :rasta 403 fixture-test-id)))
+              (is (false? (can-run :rasta fixture-test-id))))
+            (finally
+              (t2/delete! :model/DataTestRun :test_type "card" :test_id [:in [rows-test-id fixture-test-id]]))))))))
+
 (deftest a-revert-cannot-move-a-test-onto-an-archived-card-test
   (mt/test-driver :postgres
     (mt/with-premium-features #{:transforms-testing}

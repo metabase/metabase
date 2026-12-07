@@ -3,8 +3,10 @@
    [java-time.api :as t]
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.models.data-test-run :as data-testing.models.data-test-run]
    [metabase-enterprise.data-testing.models.test-suite :as test-suite]
+   [metabase-enterprise.data-testing.permissions :as data-testing.permissions]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.serialization :as data-testing.serialization]
@@ -268,12 +270,20 @@
                            :subject->db-id database-id}))))
 
 (methodical/defmethod t2/batched-hydrate [::saved-test :can_run]
-  "Add whether the current user may run each saved test, as the `:can_query` hydration of its model answers it."
-  [_model k saved-tests]
-  (mapv (fn [saved-test answered]
-          (some-> saved-test (assoc k (boolean (:can_query answered)))))
-        saved-tests
-        (t2/hydrate saved-tests :can_query)))
+  "Add whether a run of each saved test by the current user is accepted: its `:can_query` holds, its subject is not
+  archived, and the user may read test fixtures when an input names one."
+  [model k saved-tests]
+  (let [{:keys [subject-key]} (saved-test-spec model)
+        archived-subject?     (into #{} (comp (filter :archived) (map :id)) (subjects-of model saved-tests))
+        may-read-fixtures?    (delay (data-testing.permissions/may-read?))]
+    (mapv (fn [saved-test answered]
+            (some-> saved-test
+                    (assoc k (boolean (and (:can_query answered)
+                                           (not (archived-subject? (subject-key saved-test)))
+                                           (or (empty? (data-testing.fixture/fixture-ids (:inputs saved-test)))
+                                               @may-read-fixtures?))))))
+          saved-tests
+          (t2/hydrate saved-tests :can_query))))
 
 (defmethod mi/can-create? ::saved-test
   [model instance]

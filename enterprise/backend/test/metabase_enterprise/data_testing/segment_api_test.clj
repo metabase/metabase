@@ -418,6 +418,29 @@
               (when (seq @run-ids)
                 (t2/delete! :model/DataTestRun :id [:in @run-ids])))))))))
 
+(deftest can-run-is-false-for-a-test-of-an-archived-segment-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features #{:transforms-testing}
+      (mt/with-temp [:model/Segment     {segment-id :id} (data-testing.test-util/from-google-segment)
+                     :model/SegmentTest {test-id :id}    (body segment-id)]
+        (let [path    (str "ee/segment-test/" test-id)
+              can-run (fn []
+                        {:get  (:can_run (mt/user-http-request :crowberto :get 200 path))
+                         :list (:can_run (m/find-first #(= test-id (:id %))
+                                                       (mt/user-http-request :crowberto :get 200 "ee/segment-test"
+                                                                             :segment-id segment-id :include-archived true)))})]
+          (try
+            (testing "before the segment is archived: true, and the run is accepted"
+              (is (= {:get true :list true} (can-run)))
+              (mt/user-http-request :crowberto :post 200 (str path "/run")))
+            (t2/update! :model/Segment :id segment-id {:archived true})
+            (testing "after the segment is archived the run is refused, so can_run is false"
+              (is (=? {:error-code "segment-test.archived-subject"}
+                      (mt/user-http-request :crowberto :post 422 (str path "/run"))))
+              (is (= {:get false :list false} (can-run))))
+            (finally
+              (t2/delete! :model/DataTestRun :test_type "segment" :test_id test-id))))))))
+
 (defn- body-of-driver
   "[[body]] with inputs under the current driver's names."
   [segment-id]
