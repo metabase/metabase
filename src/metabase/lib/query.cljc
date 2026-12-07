@@ -20,6 +20,7 @@
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.template-tag :as lib.schema.template-tag]
+   [metabase.lib.set-operation :as lib.set-operation]
    [metabase.lib.util :as lib.util]
    [metabase.util :as u]
    [metabase.util.i18n :as i18n]
@@ -38,7 +39,9 @@
 
 (defmethod lib.metadata.calculation/returned-columns-method :mbql/query
   [query stage-number a-query options]
-  (lib.metadata.calculation/returned-columns query stage-number (lib.util/query-stage a-query stage-number) options))
+  (if (lib.set-operation/set-operation? a-query)
+    (lib.set-operation/returned-columns a-query)
+    (lib.metadata.calculation/returned-columns query stage-number (lib.util/query-stage a-query stage-number) options)))
 
 (defmethod lib.metadata.calculation/display-name-method :mbql/query
   [query stage-number x style]
