@@ -488,6 +488,8 @@ interface InstanceSettings {
   "enable-nested-queries": boolean;
   "enable-public-sharing": boolean;
   "enable-xrays": boolean;
+  "mfa-enforcement": MfaEnforcement;
+  "mfa-requirement-deadline": string | null;
   "example-dashboard-id": number | null;
   "has-sample-database?"?: boolean; // Careful! This can be undefined during setup!
   "instance-creation": string;
@@ -531,6 +533,7 @@ interface AdminSettings {
   "premium-embedding-token": string | null;
   "oidc-login-providers"?: OidcAuthProvider[];
   "other-sso-enabled?"?: boolean; // yes the question mark is in the variable name
+  "session-cookie-samesite": SessionCookieSameSite;
   "show-database-syncing-modal": boolean;
   "token-status": TokenStatus | null;
   "version-info"?: VersionInfo | null;
@@ -581,7 +584,6 @@ interface SettingsManagerSettings {
   "openai-available-models"?: OpenAiModel[];
   "openai-model": string | null;
   "openai-organization": string | null;
-  "session-cookie-samesite": SessionCookieSameSite;
   "slack-app-token": string | null;
   "slack-bug-report-channel": string | null;
   "slack-token-valid?": boolean;
@@ -624,8 +626,6 @@ interface PublicSettings {
   "llm-mini-model-configured?"?: boolean | null;
   "email-configured?": boolean;
   "embedding-app-origin": string | null;
-  "mfa-enforcement": MfaEnforcement;
-  "mfa-requirement-deadline": string | null;
   "embedding-app-origins-sdk": string | null;
   "embedding-app-origins-interactive": string | null;
   "enable-password-login": boolean;

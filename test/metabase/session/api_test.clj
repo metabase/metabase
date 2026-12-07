@@ -891,26 +891,53 @@
 (deftest properties-test
   (testing "GET /session/properties"
     (testing "Unauthenticated"
-      (is (= (set (keys (setting/user-readable-values-map #{:public})))
+      (is (= (set (keys (setting/user-readable-values-map #{:public :admin-write-public-read})))
              (set (keys (mt/client :get 200 "session/properties"))))))
     (testing "Authenticated normal user"
       (mt/with-test-user :lucky
-        (is (= (set (keys (setting/user-readable-values-map #{:public :authenticated :admin-write-authed-read})))
+        (is (= (set (keys (setting/user-readable-values-map #{:public
+                                                              :authenticated
+                                                              :admin-write-public-read
+                                                              :admin-write-authed-read})))
                (set (keys (mt/user-http-request :lucky :get 200 "session/properties")))))))
     (testing "Authenticated settings manager"
       (mt/with-test-user :lucky
         (mt/with-dynamic-fn-redefs [metabase.settings.models.setting/has-advanced-setting-access? (constantly true)]
-          (is (= (set (keys (setting/user-readable-values-map #{:public :authenticated :settings-manager :admin-write-authed-read})))
+          (is (= (set (keys (setting/user-readable-values-map #{:public
+                                                                :authenticated
+                                                                :settings-manager
+                                                                :admin-write-public-read
+                                                                :admin-write-authed-read})))
                  (set (keys (mt/user-http-request :lucky :get 200 "session/properties"))))))))
     (testing "Authenticated super user"
       (mt/with-test-user :crowberto
-        (is (= (set (keys (setting/user-readable-values-map #{:public :authenticated :settings-manager :admin-write-authed-read :admin})))
+        (is (= (set (keys (setting/user-readable-values-map #{:public
+                                                              :authenticated
+                                                              :settings-manager
+                                                              :admin-write-public-read
+                                                              :admin-write-authed-read
+                                                              :admin})))
                (set (keys (mt/user-http-request :crowberto :get 200 "session/properties")))))))
     (testing "Includes user-local settings"
       (mt/with-test-user :lucky
         (is (= "FOO"
                (-> (mt/user-http-request :crowberto :get 200 "session/properties")
                    :test-session-api-setting)))))))
+
+(deftest properties-unauthenticated-includes-login-page-auth-settings-test
+  (testing "GET /api/session/properties without a session returns the authentication settings the login page reads"
+    (let [unauthenticated     (mt/client :get 200 "session/properties")
+          login-page-settings #{:enable-password-login
+                                :session-cookies
+                                :google-auth-client-id
+                                :google-auth-enabled
+                                :ldap-enabled}]
+      (testing "control: a signed-in-only authentication setting is left out"
+        (is (=? {:mfa-enforcement (symbol "nil #_\"key is not present.\"")}
+                unauthenticated))
+        (is (contains? (mt/user-http-request :rasta :get 200 "session/properties") :mfa-enforcement)))
+      (is (= login-page-settings
+             (set (keys (select-keys unauthenticated login-page-settings))))))))
 
 (defn- image-data-uri [content-type content]
   (str "data:" content-type ";base64," (u.jvm/encode-base64 content)))

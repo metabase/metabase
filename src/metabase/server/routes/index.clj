@@ -92,7 +92,8 @@
 
 (defn- template-parameters
   [embeddable? {:keys [uri params nonce]}]
-  (let [{:keys [anon-tracking-enabled google-auth-client-id], :as public-settings} (setting/user-readable-values-map #{:public})
+  (let [{:keys [anon-tracking-enabled google-auth-client-id], :as public-settings}
+        (setting/user-readable-values-map #{:public :admin-write-public-read})
         ;; We disable `locale` parameter on static embeds/public links (metabase#50313)
         should-load-locale-params? (not embeddable?)
         user-locale                (catalogue-locale (or (when should-load-locale-params? (:locale params))

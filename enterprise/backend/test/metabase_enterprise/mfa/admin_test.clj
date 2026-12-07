@@ -68,3 +68,19 @@
       (testing "unenrolled count covers active users without a confirmed enrollment"
         ;; both temp users are active + personal; only one is enrolled
         (is (pos? (:unenrolled_count overview)))))))
+
+(deftest mfa-settings-visibility-test
+  (testing "GET /api/session/properties serves the MFA settings only to signed-in users"
+    (mt/with-premium-features #{:multi-factor-auth}
+      (mt/with-temporary-setting-values [mfa-enforcement          :required
+                                         mfa-requirement-deadline "2030-01-01T00:00:00Z"]
+        (testing "unauthenticated"
+          (let [properties (mt/client :get 200 "session/properties")]
+            (is (=? {:mfa-enforcement          (symbol "nil #_\"key is not present.\"")
+                     :mfa-requirement-deadline (symbol "nil #_\"key is not present.\"")}
+                    properties))))
+        (doseq [user [:rasta :crowberto]]
+          (testing user
+            (let [properties (mt/user-http-request user :get 200 "session/properties")]
+              (is (= "required" (:mfa-enforcement properties)))
+              (is (contains? properties :mfa-requirement-deadline)))))))))

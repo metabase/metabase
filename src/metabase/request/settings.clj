@@ -57,7 +57,7 @@
 (defsetting session-cookie-samesite
   (deferred-tru "Value for the session cookie''s `SameSite` directive.")
   :type :keyword
-  :visibility :settings-manager
+  :visibility :admin
   :default :lax
   :getter #'-session-cookie-samesite
   :setter #'-session-cookie-samesite!

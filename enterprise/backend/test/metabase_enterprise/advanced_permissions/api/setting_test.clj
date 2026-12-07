@@ -6,6 +6,7 @@
    [metabase.channel.slack :as slack]
    [metabase.geojson.rest.api-test :as geojson-test]
    [metabase.permissions.models.permissions :as perms]
+   [metabase.settings.core :as setting]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]))
 
@@ -319,3 +320,63 @@
           (perms/grant-application-permissions! group :setting)
           (mt/user-http-request user :put 204 "setting/site-name" {:value "NewName"})
           (is (= "NewName" (mt/user-http-request :crowberto :get 200 "setting/site-name"))))))))
+
+(deftest settings-manager-cannot-write-authentication-settings-test
+  (testing "PUT /api/setting -- the :setting permission does not let a non-admin write authentication settings"
+    (mt/with-user-in-groups
+      [group {:name "New Group"}
+       user  [group]]
+      (perms/grant-application-permissions! group :setting)
+      (mt/with-premium-features #{:advanced-permissions :disable-password-login :multi-factor-auth}
+        (mt/with-temporary-raw-setting-values [ldap-enabled "true"]
+          (mt/with-temporary-setting-values [google-auth-client-id    "pretend-client-id.apps.googleusercontent.com"
+                                             google-auth-enabled      true
+                                             enable-password-login    true
+                                             session-cookies          false
+                                             mfa-enforcement          :optional
+                                             mfa-requirement-deadline nil
+                                             session-cookie-samesite  :lax
+                                             site-name                "Metabase"]
+            (testing "control: the user can write a settings-manager setting"
+              (mt/user-http-request user :put 204 "setting/site-name" {:value "Settings manager"})
+              (is (= "Settings manager" (setting/get :site-name))))
+            (doseq [[k v] [[:enable-password-login    false]
+                           [:session-cookies          true]
+                           [:mfa-enforcement          "off"]
+                           [:mfa-requirement-deadline "2030-01-01T00:00:00Z"]
+                           [:google-auth-client-id    "other-client-id.apps.googleusercontent.com"]
+                           [:google-auth-enabled      false]
+                           [:ldap-enabled             false]
+                           [:session-cookie-samesite  "none"]]]
+              (testing k
+                (let [before (setting/get k)]
+                  (mt/user-http-request user :put 403 (str "setting/" (name k)) {:value v})
+                  (mt/user-http-request user :put 403 "setting" {k v})
+                  (is (= before (setting/get k)))
+                  (testing "while an admin can"
+                    (mt/user-http-request :crowberto :put 204 (str "setting/" (name k)) {:value v})
+                    (is (not= before (setting/get k)))))))))))))
+
+(deftest settings-manager-cannot-read-authentication-settings-test
+  (testing "GET /api/setting -- the :setting permission does not let a non-admin read authentication settings"
+    (mt/with-user-in-groups
+      [group {:name "New Group"}
+       user  [group]]
+      (perms/grant-application-permissions! group :setting)
+      (mt/with-premium-features #{:advanced-permissions :disable-password-login :multi-factor-auth}
+        (let [listed       (set (map :key (mt/user-http-request user :get 200 "setting")))
+              admin-listed (set (map :key (mt/user-http-request :crowberto :get 200 "setting")))]
+          (testing "control: the user can read a settings-manager setting"
+            (is (contains? listed "site-name"))
+            (is (contains? #{200 204}
+                           (:status (mt/user-http-request-full-response user :get "setting/site-name")))))
+          (doseq [k ["enable-password-login" "session-cookies" "mfa-enforcement" "mfa-requirement-deadline"
+                     "google-auth-client-id" "google-auth-enabled" "ldap-enabled" "session-cookie-samesite"]]
+            (testing k
+              (mt/user-http-request user :get 403 (str "setting/" k))
+              (is (not (contains? listed k)))
+              (testing "while an admin can"
+                (is (contains? admin-listed k))
+                (is (contains? #{200 204}
+                               (:status (mt/user-http-request-full-response
+                                         :crowberto :get (str "setting/" k)))))))))))))
