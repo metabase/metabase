@@ -14,6 +14,7 @@
    [metabase-enterprise.dependencies.init]
    [metabase-enterprise.remote-sync.init]
    [metabase-enterprise.serialization.init]
+   [metabase-enterprise.sso.init]
    [metabase-enterprise.workspaces.init]
    [metabase.config.core :as config]))
 
@@ -42,7 +43,6 @@
     metabase-enterprise.search.entity-retrieval.init
     metabase-enterprise.search.semantic.init
     metabase-enterprise.security-center.init
-    metabase-enterprise.sso.init
     metabase-enterprise.stale.init
     metabase-enterprise.support-access-grants.init
     metabase-enterprise.tenants.init

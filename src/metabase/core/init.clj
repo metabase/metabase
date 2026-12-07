@@ -45,6 +45,7 @@
    [metabase.setup.init]
    [metabase.sql-parsing.init]
    [metabase.sql-tools.init]
+   [metabase.sso.init]
    [metabase.sync.init]
    [metabase.system.init]
    [metabase.transforms-base.init]
@@ -95,7 +96,6 @@
     metabase.pulse.init
     metabase.search.init
     metabase.slackbot.init
-    metabase.sso.init
     metabase.store-api.init
     metabase.task-history.init
     metabase.testing-api.init
