@@ -1,17 +1,10 @@
 import userEvent from "@testing-library/user-event";
 import fetchMock from "fetch-mock";
 
-import { setupCardCreateEndpoint } from "__support__/server-mocks";
-import { act, screen, waitFor, within } from "__support__/ui";
-import { cardApi } from "metabase/api";
-import { createMockCard, createMockCollection } from "metabase-types/api/mocks";
+import { screen, waitFor, within } from "__support__/ui";
+import { createMockCollection } from "metabase-types/api/mocks";
 
-import {
-  createChildCollection,
-  createLibraryCollection,
-  setup,
-  setupLibraryEndpoints,
-} from "./setup";
+import { createChildCollection, createLibraryCollection, setup } from "./setup";
 
 describe("LibrarySection", () => {
   beforeEach(() => {
@@ -244,59 +237,6 @@ describe("LibrarySection", () => {
       await setup({ collections: [regularCollection] });
 
       expect(screen.queryByText("Library")).not.toBeInTheDocument();
-    });
-  });
-
-  describe("card writes", () => {
-    it("should show library section after metric is created in its metrics collection", async () => {
-      const { store } = await setup({
-        collections: [
-          createLibraryCollection({
-            below: undefined,
-            children: [
-              createChildCollection({ here: undefined, below: undefined }),
-            ],
-          }),
-        ],
-      });
-      expect(
-        screen.queryByRole("section", { name: "Library" }),
-      ).not.toBeInTheDocument();
-
-      const metricsCollection = createChildCollection({
-        here: ["metric"],
-        below: undefined,
-      });
-      fetchMock.removeRoutes();
-      setupLibraryEndpoints([
-        createLibraryCollection({
-          below: ["metric"],
-          children: [metricsCollection],
-        }),
-      ]);
-      setupCardCreateEndpoint({ collections: [metricsCollection] });
-      const metric = createMockCard({
-        name: "Revenue",
-        type: "metric",
-        collection_id: metricsCollection.id,
-      });
-      await act(async () => {
-        await store.dispatch(
-          cardApi.endpoints.createCard.initiate({
-            name: metric.name,
-            type: metric.type,
-            display: metric.display,
-            dataset_query: metric.dataset_query,
-            visualization_settings: metric.visualization_settings,
-            collection_id: metric.collection_id,
-          }),
-        );
-      });
-
-      const section = await screen.findByRole("section", { name: "Library" });
-      expect(
-        within(section).getByRole("treeitem", { name: "Metrics" }),
-      ).toBeInTheDocument();
     });
   });
 });

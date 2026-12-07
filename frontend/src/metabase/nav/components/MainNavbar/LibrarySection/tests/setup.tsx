@@ -49,12 +49,6 @@ type SetupOpts = {
   collections?: Collection[];
 };
 
-export const setupLibraryEndpoints = (collections: Collection[]) => {
-  setupSettingsEndpoints([]);
-  setupCollectionsEndpoints({ collections });
-  setupCollectionTreeItemsEndpoints(collections);
-};
-
 export const setup = async ({
   collections = [createLibraryCollection()],
 }: SetupOpts = {}) => {
@@ -68,7 +62,9 @@ export const setup = async ({
   });
   setupEnterpriseOnlyPlugin("library");
 
-  setupLibraryEndpoints(collections);
+  setupSettingsEndpoints([]);
+  setupCollectionsEndpoints({ collections });
+  setupCollectionTreeItemsEndpoints(collections);
 
   const result = renderWithProviders(
     <Route path="/" element={<LibrarySection />} />,
