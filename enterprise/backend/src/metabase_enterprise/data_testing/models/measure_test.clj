@@ -59,7 +59,7 @@
   {:model      :model/MeasureTest
    :run-topics {:start   :event/measure-test-run-start
                 :timeout :event/measure-test-run-timeout}
-   ;; A suite records a typed refusal of the subject as the member's refusal.
+   ;; A suite records a typed refusal of the subject as the member's refusal, for a caller who may run the test.
    :subject    #(testable-measure (:measure_id %))
    :untested   data-testing.db/untested-measures})
 

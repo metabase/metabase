@@ -240,7 +240,7 @@
 
 (def google-measure-expectations
   "Expectations for a measure test of [[from-google-measure]], which pass when the measure counts one person."
-  [{:type "empty" :name "one person from Google" :sql "SELECT * FROM {{output}} WHERE result <> 1"}])
+  [{:type "empty" :name "one person from Google" :sql "SELECT * FROM {{output}} WHERE result IS NULL OR result <> 1"}])
 
 (defn measure-on
   "Measure attributes for a measure named `measure-name` on the table `table-id`, of any Database. The measure
