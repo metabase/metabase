@@ -87,10 +87,12 @@ list.
 
 A test can also leave React inside a commit. React stays loaded, so every later
 render in the worker would fail with `Should not already be working`. The
-runner checks for this after each test and hook, and at the end of each file.
-It then fails the test or hook that left React stuck, also if it passed, skips
-the remaining tests of the file, and starts a new worker for the next file.
-jest's own runner fails the next test of the file that renders instead.
+runner checks for this after a file loads, after each test, after the
+`beforeAll` and `afterAll` hooks of each block that has them, and at the end of
+each file. It then fails the test, hooks or file that left React stuck, also if
+it passed, skips the remaining tests of the file, and starts a new worker for
+the next file. jest's own runner fails the next test of the file that renders
+instead.
 
 Another case is handled: a package that a spec file's `jest.mock` reaches. When a
 package loads while a spec file mocks a module, and the package requires that
@@ -149,14 +151,15 @@ job and fails in the other is a difference between the two runners.
 | Module resolution and setup files                                                     | `jest.config.js`                                   | The same values, read from `jest.config.js`                                                           |
 | Timers, `process.env`, the console, keys added to the global object                   | Discarded with the sandbox of each spec file       | Reset between spec files                                                                              |
 | A test or hook that runs out of time                                                  | The next tests run                                 | The worker skips the rest of the file, with the hooks of its later blocks, and ends                   |
+| A test or hook that leaves React inside a commit                                      | The next test of the file that renders fails       | The test or hook fails, the rest of the file is skipped, and the worker ends                          |
 | JavaScript built-ins: prototypes, `Math`, `JSON`, `Date`, matchers of `expect.extend` | New for each spec file                             | Reset between spec files, except what a package changed while it loaded                               |
 | `instanceof` across realms, such as `Buffer.from("a") instanceof Uint8Array`          | `false`, because the spec runs in a separate realm | `true`, as in Node                                                                                    |
 | A file's `@jest-environment` pragma                                                   | Runs the file in that environment                  | Fails the file. Each worker serves one project and its environment. `@jest-environment-options` works |
 
 The second row is the source of the speed difference. The other rows exist so
-that a spec cannot tell which runner it is under, except the timeout and the
-realms. Code that ran out of time can still run, and here it would run in the
-same process as the next tests. No spec should depend on the separate realms of
+that a spec cannot tell which runner it is under, except the timeout, stuck
+React and the realms. Code that ran out of time can still run, and here it would
+run in the same process as the next tests. No spec should depend on the separate realms of
 jest, which other test environments do not have either.
 
 Coverage reports and the timezone suite are not available here. Use jest's own
