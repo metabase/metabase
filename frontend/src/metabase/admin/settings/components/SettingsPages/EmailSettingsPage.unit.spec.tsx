@@ -1,5 +1,4 @@
 import userEvent from "@testing-library/user-event";
-import fetchMock from "fetch-mock";
 
 import {
   countRequests,
@@ -10,6 +9,7 @@ import {
 } from "__support__/server-mocks";
 import { createMockSettingsState } from "__support__/state";
 import { renderWithProviders, screen, waitFor } from "__support__/ui";
+import { waitForRequestsToSettle } from "__support__/utils";
 import { UndoListing } from "metabase/common/components/UndoListing";
 import type { SettingKey } from "metabase-types/api";
 import {
@@ -121,7 +121,7 @@ describe("EmailSettingsPage", () => {
         settingsRequestCountBeforeSave,
       ),
     );
-    await fetchMock.callHistory.flush(true);
+    await waitForRequestsToSettle();
 
     const emailInput = await findEnabledInput("replies@metatest.com");
     await userEvent.clear(emailInput);
