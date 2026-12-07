@@ -3,6 +3,8 @@ import { t } from "ttag";
 import { useToast } from "metabase/common/hooks";
 import { useUpdateMetabotMutation } from "metabase/metabot";
 import type { MetabotVerifiedContentConfigurationPaneProps } from "metabase/plugins";
+import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { SettingHeader } from "metabase/settings-components";
 import { Stack, Switch } from "metabase/ui";
 
@@ -11,6 +13,7 @@ export function MetabotVerifiedContentConfigurationPane({
 }: MetabotVerifiedContentConfigurationPaneProps) {
   const [updateMetabot, { isLoading: isUpdating }] = useUpdateMetabotMutation();
   const [sendToast] = useToast();
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
 
   const handleVerifiedContentToggle = async (checked: boolean) => {
     const result = await updateMetabot({
@@ -25,6 +28,10 @@ export function MetabotVerifiedContentConfigurationPane({
       });
     }
   };
+
+  if (isRemoteSyncEnabled && !metabot.use_verified_content) {
+    return null;
+  }
 
   return (
     <Stack gap="sm">

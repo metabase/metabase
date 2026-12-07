@@ -3,14 +3,17 @@ import _ from "underscore";
 
 import type { RevisionOrModerationEvent } from "metabase/common/components/RevisionHistoryTimeline/types";
 import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
+import type { RemoteSyncOpts } from "metabase/settings";
 import type { ColorName } from "metabase/ui/colors/types";
 import type Question from "metabase-lib/v1/Question";
 import type { BaseUser, IconName, ModerationReview } from "metabase-types/api";
 
 import { MODERATION_STATUS_ICONS } from "./constants";
 
-export function isContentVerificationEnabled(): boolean {
-  return PLUGIN_CONTENT_VERIFICATION.isEnabled;
+export function isContentVerificationEnabled({
+  isRemoteSyncEnabled,
+}: RemoteSyncOpts): boolean {
+  return PLUGIN_CONTENT_VERIFICATION.isEnabled && !isRemoteSyncEnabled;
 }
 
 type NoIcon = Record<string, never>;
@@ -34,8 +37,9 @@ export const getStatusIcon = (
 
 export function getVisibleStatusIcon(
   status: string | null | undefined,
+  opts: RemoteSyncOpts,
 ): { name: IconName; color: ColorName } | undefined {
-  if (!isContentVerificationEnabled()) {
+  if (!isContentVerificationEnabled(opts)) {
     return undefined;
   }
   const { name, color } = getStatusIcon(status);
@@ -140,8 +144,9 @@ const getModerationReviewEventText = (
 export function getModerationTimelineEvents(
   reviews: ModerationReview[],
   currentUser: BaseUser | null,
+  opts: RemoteSyncOpts,
 ): RevisionOrModerationEvent[] {
-  if (!isContentVerificationEnabled()) {
+  if (!isContentVerificationEnabled(opts)) {
     return [];
   }
 

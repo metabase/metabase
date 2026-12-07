@@ -51,6 +51,7 @@ import { SyncTaskModal } from "../SyncTaskModal";
 import { AutoImportSwitch } from "./AutoImportSwitch";
 import { BranchInput } from "./BranchInput";
 import { MainCollectionList } from "./MainCollectionList";
+import { OfficialCollectionsWarning } from "./OfficialCollectionsWarning";
 import { ProtectMainBranchSwitch } from "./ProtectMainBranchSwitch";
 import { PullChangesButton } from "./PullChangesButton";
 import { SyncTypeRadioGroup } from "./SyncTypeRadioGroup";
@@ -276,6 +277,7 @@ function PageFormBody({
         >
           <ConnectionSection />
         </SettingsSection>
+        <OfficialCollectionsWarning />
         <CollapsibleSettingsSection
           title={t`Advanced`}
           description={getAdvancedDescription(values, autoImportRate)}

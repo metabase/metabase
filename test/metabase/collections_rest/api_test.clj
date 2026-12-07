@@ -97,6 +97,19 @@
                (filter #(#{(:id collection) "root"} (:id %))
                        (mt/user-http-request :crowberto :get 200 "collection"))))))))
 
+(deftest list-collections-authority-level-test
+  (testing "GET /api/collection?authority-level=official"
+    (mt/with-temp [:model/Collection {official-id :id} {:authority_level "official"}
+                   :model/Collection {regular-id :id}  {}]
+      (let [collections (mt/user-http-request :crowberto :get 200 "collection" :authority-level "official")
+            ids         (set (map :id collections))]
+        (testing "returns the official collections"
+          (is (contains? ids official-id))
+          (is (every? #(= "official" (:authority_level %)) collections)))
+        (testing "leaves out the other collections and the root collection"
+          (is (not (contains? ids regular-id)))
+          (is (not (contains? ids "root"))))))))
+
 (deftest list-collections-only-personal-collections-should-be-visible-test
   (testing "GET /api/collection"
     (testing "We should only see our own Personal Collections!"

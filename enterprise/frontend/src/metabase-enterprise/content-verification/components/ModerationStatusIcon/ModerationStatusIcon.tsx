@@ -1,5 +1,7 @@
 import { getStatusIcon } from "metabase/common/moderation/utils";
 import type { ModerationStatusIconProps } from "metabase/plugins";
+import { useSelector } from "metabase/redux";
+import { getIsRemoteSyncEnabled } from "metabase/settings";
 import { FixedSizeIcon } from "metabase/ui";
 
 export const ModerationStatusIcon = ({
@@ -7,11 +9,12 @@ export const ModerationStatusIcon = ({
   filled = false,
   ...iconProps
 }: ModerationStatusIconProps) => {
+  const isRemoteSyncEnabled = useSelector(getIsRemoteSyncEnabled);
   const { name: iconName, color: iconColor } = getStatusIcon(
     status ?? null,
     filled,
   );
-  if (!iconName) {
+  if (!iconName || isRemoteSyncEnabled) {
     return null;
   }
   const reformattedIconProps = {

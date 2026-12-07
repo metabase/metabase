@@ -3,7 +3,7 @@ import { useState } from "react";
 import _ from "underscore";
 
 import { useShowOtherUsersCollections } from "metabase/common/hooks/use-show-other-users-collections";
-import { isContentVerificationEnabled } from "metabase/common/moderation/utils";
+import { getIsContentVerificationEnabled } from "metabase/common/moderation/selectors";
 import { SearchFilterKeys } from "metabase/common/search/constants";
 import type {
   FilterTypeKeys,
@@ -11,6 +11,7 @@ import type {
   SearchQueryParamValue,
   URLSearchFilterQueryParams,
 } from "metabase/common/search/types";
+import { useSelector } from "metabase/redux";
 import { DropdownSidebarFilter } from "metabase/search/components/DropdownSidebarFilter";
 import { ToggleSidebarFilter } from "metabase/search/components/ToggleSidebarFilter";
 import { CreatedAtFilter } from "metabase/search/components/filters/CreatedAtFilter";
@@ -34,13 +35,17 @@ export const SearchSidebar = ({ value, onChange }: SearchSidebarProps) => {
     null,
   );
 
+  const isContentVerificationEnabled = useSelector(
+    getIsContentVerificationEnabled,
+  );
+
   const filterMap: Record<FilterTypeKeys, SearchFilterComponent | null> = {
     [SearchFilterKeys.Type]: TypeFilter,
     [SearchFilterKeys.CreatedBy]: CreatedByFilter,
     [SearchFilterKeys.CreatedAt]: CreatedAtFilter,
     [SearchFilterKeys.LastEditedBy]: LastEditedByFilter,
     [SearchFilterKeys.LastEditedAt]: LastEditedAtFilter,
-    [SearchFilterKeys.Verified]: isContentVerificationEnabled()
+    [SearchFilterKeys.Verified]: isContentVerificationEnabled
       ? VerifiedFilter
       : null,
     [SearchFilterKeys.NativeQuery]: NativeQueryFilter,
