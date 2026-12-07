@@ -316,9 +316,7 @@ describe("ActionTestListPage", () => {
     expect(
       await screen.findByTestId("action-test-overview"),
     ).toBeInTheDocument();
-    expect(router?.location.pathname).toBe(
-      Urls.dataStudioActionTest(ACTION_ID, 5),
-    );
+    expect(router?.location.pathname).toBe("/data-studio/actions/42/tests/5");
   });
 
   it("links to the runs of a test from the row menu", async () => {
@@ -333,7 +331,7 @@ describe("ActionTestListPage", () => {
 
     expect(
       await screen.findByRole("menuitem", { name: /View runs/ }),
-    ).toHaveAttribute("href", Urls.dataStudioActionTestRuns(ACTION_ID, 5));
+    ).toHaveAttribute("href", "/data-studio/actions/42/tests/5/runs");
   });
 
   it("hides the row menu from users who can't run native queries on the database", async () => {

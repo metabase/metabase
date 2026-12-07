@@ -124,7 +124,7 @@ describe("ActionTestRunsPage", () => {
 
     await waitFor(() =>
       expect(router?.location.pathname).toBe(
-        Urls.dataTestRun(Urls.dataStudioActionTest(1, 2), 1),
+        "/data-studio/actions/1/tests/2/runs/1",
       ),
     );
   });

@@ -123,7 +123,7 @@ describe("ActionTestOverviewPage", () => {
     ).toHaveLength(2);
     expect(
       await screen.findByRole("link", { name: "Refund order" }),
-    ).toHaveAttribute("href", Urls.dataStudioActionTestList(1));
+    ).toHaveAttribute("href", "/data-studio/actions/1/tests");
   });
 
   it("selects the Overview tab", async () => {
@@ -162,6 +162,16 @@ describe("ActionTestOverviewPage", () => {
     );
   });
 
+  it("disables running when the action's database is not in the database list", async () => {
+    setup({
+      action: createMockQueryAction({ id: 1, database_id: 99 }),
+    });
+
+    expect(
+      await screen.findByRole("button", { name: /Run now/ }),
+    ).toBeDisabled();
+  });
+
   it("shows the error when the test can't be loaded", async () => {
     setup({ initialRoute: Urls.dataStudioActionTest(1, 99) });
 
@@ -191,11 +201,11 @@ describe("ActionTestOverviewPage", () => {
     expect(await screen.findByText(/Last run failed/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "See all runs" })).toHaveAttribute(
       "href",
-      Urls.dataStudioActionTestRuns(1, 2),
+      "/data-studio/actions/1/tests/2/runs",
     );
     expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute(
       "href",
-      Urls.dataStudioActionTestRuns(1, 2),
+      "/data-studio/actions/1/tests/2/runs",
     );
   });
 

@@ -101,10 +101,10 @@ describe("ActionTestRunPage", () => {
     ).getByTestId("data-studio-breadcrumbs");
     expect(
       await within(breadcrumbs).findByRole("link", { name: "Runs" }),
-    ).toHaveAttribute("href", Urls.dataStudioActionTestRuns(1, 2));
+    ).toHaveAttribute("href", "/data-studio/actions/1/tests/2/runs");
     const page = screen.getByTestId("data-test-run");
     expect(
       await within(page).findByRole("link", { name: "Refund order" }),
-    ).toHaveAttribute("href", Urls.dataStudioAction(1));
+    ).toHaveAttribute("href", "/data-studio/actions/1");
   });
 });
