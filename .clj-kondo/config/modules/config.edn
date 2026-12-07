@@ -2275,18 +2275,23 @@
   {:team "Gadget"
    :api  #{metabase.prototype.init}
    :uses #{app-db
+           collections
            events
            lib
            lib.be
            lib.metadata
            lib.schema
+           metrics
+           queries
            settings
            startup
            sync
            util
            util.config
            warehouses}
-   :model-imports #{:model/Database
+   :model-imports #{:model/Card
+                    :model/Collection
+                    :model/Database
                     :model/Field
                     :model/FieldUserSettings
                     :model/Glossary

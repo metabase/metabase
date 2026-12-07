@@ -1,7 +1,9 @@
 (ns metabase.prototype.db
   "App DB queries for the prototype module."
   (:require
+   [metabase.collections.core :as collections]
    [metabase.lib.schema.id :as lib.schema.id]
+   [metabase.queries.models.card :as queries.card]
    [metabase.util.malli :as mu]
    [metabase.warehouses.schema :as warehouses.schema]
    [toucan2.core :as t2]))
@@ -53,8 +55,8 @@
   ([model settings-model settings-pk id values flags]
    (let [settings (merge values flags)]
      (t2/with-transaction [_]
-       (if (t2/exists? settings-model id)
-         (t2/update! settings-model id settings)
+       (if (t2/exists? settings-model settings-pk id)
+         (t2/update! settings-model settings-pk id settings)
          (t2/insert! settings-model (assoc settings settings-pk id)))
        (t2/update! model id values)))))
 
@@ -107,6 +109,43 @@
                                              :description description
                                              :definition  definition
                                              :creator_id  creator-id})))
+
+(defn library-metrics-collection-id!
+  "The id of the Metrics Collection of the Library. Creates the Library when there is none."
+  []
+  (let [library (or (collections/library-collection) (collections/create-library-collection!))]
+    (t2/select-one-pk :model/Collection
+                      :type     collections/library-metrics-collection-type
+                      :location (str "/" (:id library) "/"))))
+
+(defn upsert-metric!
+  "Insert or update the metric named `metric-name` on the Table `table-id` in the Collection `collection-id`.
+  `definition` is the query of the metric: the table with one aggregation. Returns its id."
+  [collection-id table-id metric-name {:keys [description definition creator-id]}]
+  (if-let [id (t2/select-one-pk :model/Card
+                                :type          :metric
+                                :collection_id collection-id
+                                :table_id      table-id
+                                :name          metric-name)]
+    (do (queries.card/update-cards! [{:id            id
+                                      :description   description
+                                      :dataset_query definition
+                                      :archived      false}])
+        id)
+    (:id (first (queries.card/create-cards! [{:name                   metric-name
+                                              :type                   :metric
+                                              :description            description
+                                              :dataset_query          definition
+                                              :display                :scalar
+                                              :visualization_settings {}
+                                              :collection_id          collection-id
+                                              :creator_id             creator-id}])))))
+
+(defn metric-dimension-id
+  "The id of the dimension of the metric `metric-id` on the column `column-name`, or nil."
+  [metric-id column-name]
+  (some (fn [dimension] (when (= column-name (:name dimension)) (:id dimension)))
+        (t2/select-one-fn :dimensions :model/Card :id metric-id)))
 
 (defn upsert-glossary-entry!
   "Insert or update the glossary entry for `term`."
