@@ -120,7 +120,7 @@
         nil))))
 
 (methodical/defmethod t2/batched-hydrate [:model/Measure :table]
-  "The Table of each of `measures`, with its id, Database id, schema and name, which an address of the Measure needs."
+  "The whole Table of each of `measures`."
   [_model k measures]
   (mi/instances-with-hydrated-data
    measures k

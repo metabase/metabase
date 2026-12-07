@@ -46,10 +46,9 @@
   (mdb/select-batched-map #(t2/select-fn->fn :id :db_id [:model/Table :id :db_id] :id [:in %]) table-ids))
 
 (mu/defn tables-by-ids :- [:map-of ::lib.schema.id/table :map]
-  "The id, Database id, schema and name of each of the Tables with `table-ids`, which a Segment's address needs, by
-  Table id."
+  "Each of the Tables with `table-ids`, by Table id."
   [table-ids :- [:sequential ::lib.schema.id/table]]
-  (mdb/select-batched-map #(t2/select-pk->fn identity [:model/Table :id :db_id :schema :name] :id [:in %]) table-ids))
+  (mdb/select-batched-map #(t2/select-pk->fn identity :model/Table :id [:in %]) table-ids))
 
 (mu/defn table-perms-columns
   "The Database id, schema, and id of the Table with `table-id`, or nil."

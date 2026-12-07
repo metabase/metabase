@@ -133,7 +133,7 @@
         nil))))
 
 (methodical/defmethod t2/batched-hydrate [:model/Segment :table]
-  "The Table of each of `segments`, with its id, Database id, schema and name, which an address of the Segment needs."
+  "The whole Table of each of `segments`."
   [_model k segments]
   (mi/instances-with-hydrated-data
    segments k
