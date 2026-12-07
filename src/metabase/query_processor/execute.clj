@@ -83,6 +83,9 @@
 
 (mu/defn- run [query :- ::lib.schema/query
                rff   :- ::qp.schema/rff]
+  ;; a routed query runs on its destination rather than on the router, so the router's connection is not used
+  (when-not (:destination-database/id query)
+    (driver.u/check-not-stub! (lib.metadata/database query)))
   (let [native-only-query (if (lib/native-only-query? query)
                             query
                             ;; keep any driver-specific keys in the compiled query, e.g. MongoDB's `:collection`

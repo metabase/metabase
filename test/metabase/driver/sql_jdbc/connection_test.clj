@@ -94,6 +94,19 @@
                (sql-jdbc.conn/with-connection-spec-for-testing-connection [_spec [driver/*driver* details]]
                  ::reached))))))))
 
+(deftest stub-database-has-no-connection-test
+  (mt/test-drivers (mt/normal-driver-select {:+parent :sql-jdbc})
+    (mt/with-temp [:model/Database {db-id :id} {:engine driver/*driver*, :details {}, :is_stub true}]
+      (testing "a query on a stub database is refused before a connection pool is made"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              #"placeholder connection details"
+                              (qp/process-query {:database db-id, :type :native, :native {:query "SELECT 1"}})))
+        (is (not (contains? (#'sql-jdbc.conn/pool-cache-key->connection-pool) [db-id :default]))))
+      (testing "a connection pool is never made for a stub database"
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              #"placeholder connection details"
+                              (#'sql-jdbc.conn/create-pool! (driver.u/lib-database db-id))))))))
+
 (deftest disallowed-connection-parameters-from-auth-provider-test
   ;; an auth provider's response is merged into the details (see [[driver/incorporate-auth-provider-details]]), so it
   ;; can set a connection parameter the user never could

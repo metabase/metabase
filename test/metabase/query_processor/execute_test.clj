@@ -5,6 +5,7 @@
    [metabase.driver :as driver]
    [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.test-util :as lib.tu]
    [metabase.query-processor.pipeline :as qp.pipeline]
    [metabase.query-processor.test :as qp]
    [metabase.test :as mt]))
@@ -89,3 +90,15 @@
                :lib/type           (symbol "nil #_\"key is not present.\"")
                :stages             (symbol "nil #_\"key is not present.\"")}
               (query-handed-to-driver ::legacy-native-query-driver (mbql-venues-query)))))))
+
+(deftest ^:parallel stub-database-query-test
+  (testing "A query on a stub database is refused before the driver is asked to run it"
+    (let [mp        (lib.tu/merged-mock-metadata-provider (mt/metadata-provider) {:database {:is-stub true}})
+          executed? (atom false)]
+      (binding [qp.pipeline/*execute* (fn [_driver _query respond]
+                                        (reset! executed? true)
+                                        (respond {:cols []} []))]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              #"placeholder connection details"
+                              (qp/process-query (lib/native-query mp "SELECT 1")))))
+      (is (false? @executed?)))))

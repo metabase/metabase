@@ -843,6 +843,30 @@
     (mt/with-temp-env-var-value! [mb-warehouse-allowed-networks "allow-all"]
       (is (nil? (driver.u/validate-connection-hosts! ::broken-hosts-driver {:host "8.8.8.8"}))))))
 
+(driver/register! ::no-hosts-driver, :abstract? true)
+
+(defmethod driver/connection-hosts ::no-hosts-driver
+  [_driver _details]
+  [])
+
+(deftest validate-connection-hosts!-no-hosts-test
+  (doseq [policy ["external-only" "allow-private"]]
+    (mt/with-temp-env-var-value! [mb-warehouse-allowed-networks policy]
+      (testing (str policy ": connection details that name no host are refused, whichever driver reads them")
+        (doseq [[driver details] [[::no-hosts-driver {:host "8.8.8.8"}]
+                                  ;; the tunnel host is the one Metabase connects to
+                                  [:postgres {:tunnel-enabled true :host "8.8.8.8"}]]]
+          (testing (pr-str driver details)
+            (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                                  #"could not apply security policy"
+                                  (driver.u/validate-connection-hosts! driver details))))))
+      (testing (str policy ": a database that is a local file names no host and is not refused")
+        (is (nil? (driver.u/validate-connection-hosts! :h2 {:db "file:/tmp/sample.db"})))
+        (is (nil? (driver.u/validate-connection-hosts! :sqlite {:db "/tmp/whatever.db"}))))))
+  (testing "allow-all extracts no hosts, so it refuses nothing"
+    (mt/with-temp-env-var-value! [mb-warehouse-allowed-networks "allow-all"]
+      (is (nil? (driver.u/validate-connection-hosts! ::no-hosts-driver {}))))))
+
 (deftest validate-connection-hosts!-allowed-test
   (testing "allow-private permits private networks but still rejects loopback and link-local addresses"
     (mt/with-temp-env-var-value! [mb-warehouse-allowed-networks "allow-private"]

@@ -556,3 +556,29 @@
                            (->> (mt/query t_0)
                                 (mt/process-query)
                                 (mt/formatted-rows [int str]))))))))))))))
+
+(deftest stub-router-database-routes-to-destinations-test
+  (mt/with-premium-features #{:database-routing}
+    (binding [driver.settings/*allow-testing-h2-connections* true]
+      (met/with-user-attributes!
+        :crowberto
+        {"db_name" "__METABASE_ROUTER__"}
+        (met/with-user-attributes!
+          :rasta
+          {"db_name" "destination-db-1"}
+          (with-routing-setup! [router-db [[destination-db-1 "destination-db-1"]]]
+            (mt/with-temp [:model/DatabaseRouter _ {:database_id    (u/the-id router-db)
+                                                    :user_attribute "db_name"}
+                           :model/Card card {:name          "Some Name"
+                                             :dataset_query {:database (u/the-id router-db)
+                                                             :type     :query
+                                                             :query    {:source-table (t2/select-one-pk :model/Table :db_id (u/the-id router-db))}}}]
+              (execute-statement! destination-db-1 "INSERT INTO \"my_database_name\" (str) VALUES ('destination-1')")
+              (t2/update! :model/Database :id (u/the-id router-db) {:is_stub true})
+              (testing "a stub router still routes a query to the user's destination"
+                (is (= [["destination-1"]]
+                       (mt/rows (mt/user-http-request :rasta :post 202 (str "card/" (u/the-id card) "/query"))))))
+              (testing "a query on the stub router itself is refused"
+                (is (=? {:status "failed"
+                         :error  #".*placeholder connection details.*"}
+                        (mt/user-http-request :crowberto :post 400 (str "card/" (u/the-id card) "/query"))))))))))))

@@ -184,6 +184,11 @@
   through the SSH tunnel -- while resolving an auth provider (see [[fetch-and-incorporate-auth-provider-details]])."
   [:http-auth-url :oauth-token-url])
 
+(def ^:private file-database-drivers
+  "The drivers whose database can be a local file, which opens no network connection and so names no host.
+  [[validate-connection-hosts!]] refuses connection details of any other driver that name no host."
+  #{:h2 :sqlite})
+
 (defn- hosts-metabase-will-connect-to
   "The hosts Metabase itself resolves and connects to for `details`. With an SSH tunnel enabled Metabase connects to
   the tunnel server and the tunnel server resolves the warehouse host on the far side, so `:host` is (legitimately)
@@ -192,21 +197,27 @@
   (BigQuery) believing them would leave the host it really connects to unchecked.
 
   Eager on purpose: [[validate-connection-hosts!]] turns a failure to extract the hosts into a refusal, which it can
-  only do if the failure happens at the call and not later, when a lazy sequence is walked."
+  only do if the failure happens at the call and not later, when a lazy sequence is walked.
+
+  Throws when the details name no host and `driver` is not one of [[file-database-drivers]]: a client handed no host
+  picks one of its own."
   [driver details]
-  (into []
-        cat
-        [(if (and (:tunnel-enabled details)
-                  (driver/routes-connection-through-ssh-tunnel? driver))
-           (driver/hosts-from-details details [:tunnel-host])
-           ;; Fail closed if loading the driver or extracting its hosts fails. Falling back to generic keys here could
-           ;; turn a bug in a driver's implementation into an unchecked connection.
-           (vec (driver/connection-hosts driver details)))
-         ;; deliberately outside the tunnel branch: a tunnel rewrites the host detail, but the client still honors a
-         ;; host named in its connection parameters, so those are checked either way
-         (driver/connection-parameter-hosts driver details)
-         (when (:use-auth-provider details)
-           (driver/hosts-from-details details auth-provider-url-detail-keys))]))
+  (let [hosts (if (and (:tunnel-enabled details)
+                       (driver/routes-connection-through-ssh-tunnel? driver))
+                (driver/hosts-from-details details [:tunnel-host])
+                ;; Fail closed if loading the driver or extracting its hosts fails. Falling back to generic keys here
+                ;; could turn a bug in a driver's implementation into an unchecked connection.
+                (vec (driver/connection-hosts driver details)))]
+    (when (and (empty? hosts)
+               (not-any? #(isa? driver/hierarchy driver %) file-database-drivers))
+      (throw (ex-info "The connection details name no host" {:driver driver})))
+    (into hosts
+          cat
+          ;; deliberately outside the tunnel branch: a tunnel rewrites the host detail, but the client still honors a
+          ;; host named in its connection parameters, so those are checked either way
+          [(driver/connection-parameter-hosts driver details)
+           (when (:use-auth-provider details)
+             (driver/hosts-from-details details auth-provider-url-detail-keys))])))
 
 (defn- blocked-network-address-exception []
   (let [message (str (deferred-tru "Cannot connect to a private or internal network address."))]
@@ -252,6 +263,17 @@
                   (:is-attached-dwh database)
                   (:is_attached_dwh database))
                 (premium-features/has-attached-dwh?))))
+
+(defn check-not-stub!
+  "Throw a 400 if `database` is a stub. A stub has no connection: its connection details were removed, or never
+  given, so there is nothing to connect to. `database` may be a Toucan row or a Lib metadata database, told apart as in
+  [[network-exempt-warehouse?]]."
+  [database]
+  (when (if (= (:lib/type database) :metadata/database)
+          (:is-stub database)
+          (:is_stub database))
+    (throw (ex-info (str (deferred-tru "This database has placeholder connection details. Replace them with actual connection details to connect to it."))
+                    {:status-code 400, :database-id (:id database)}))))
 
 (defn do-with-database-network-policy
   "Impl for [[with-database-network-policy]]."
