@@ -440,16 +440,26 @@
     {:rows [] :total 0}
     (search/with-operation :mcp
       (fn []
-        (let [results (metabot.search/search
-                       (cond-> {:term-queries     (vec term_queries)
-                                :semantic-queries (vec semantic_queries)
-                                :entity-types     (vec entity-types)
-                                :archived         (true? archived)
-                                :limit            limit
-                                :offset           offset
-                                :telemetry-caller :mcp}
-                         created_by    (assoc :created-by #{api/*current-user-id*})
-                         collection-id (assoc :collection-id collection-id)))]
+        (let [results (try
+                        (metabot.search/search
+                         (cond-> {:term-queries     (vec term_queries)
+                                  :semantic-queries (vec semantic_queries)
+                                  :entity-types     (vec entity-types)
+                                  :archived         (true? archived)
+                                  :limit            limit
+                                  :offset           offset
+                                  :telemetry-caller :mcp}
+                           created_by    (assoc :created-by #{api/*current-user-id*})
+                           collection-id (assoc :collection-id collection-id)))
+                        (catch Exception e
+                          ;; No index can serve the search yet, as in a worktree whose index is still being built.
+                          ;; Any other failure stays an internal error.
+                          (when-not (search/index-not-found? e)
+                            (throw e))
+                          (common/throw-teaching-error
+                           (message/msg [(str "Search is unavailable while the search index is being built. "
+                                              "Browse with browse_collection or browse_data instead, or search "
+                                              "again in a few minutes.")]))))]
           {:rows         (add-collection-paths (vec results))
            :total        (:total (meta results))
            :strong-total (:strong-total (meta results))})))))
