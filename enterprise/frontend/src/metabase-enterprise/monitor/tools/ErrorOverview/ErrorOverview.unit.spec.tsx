@@ -5,6 +5,7 @@ import {
   parseRequestBody,
   setupAdhocQueryEndpoint,
   setupCardQueriesEndpoint,
+  setupCardQueryEndpoints,
 } from "__support__/server-mocks";
 import {
   act,
@@ -20,6 +21,7 @@ import { Route } from "metabase/router";
 import { SEARCH_DEBOUNCE_DURATION } from "metabase/utils/constants";
 import type { RowValue } from "metabase-types/api";
 import {
+  createMockCard,
   createMockColumn,
   createMockDataset,
   createMockDatasetData,
@@ -472,14 +474,11 @@ describe("ErrorOverview", () => {
     };
     const card7 = deferred();
     const card8 = deferred();
-    const pendingReruns = new Map([
-      [7, card7],
-      [8, card8],
-    ]);
-    setupCardQueriesEndpoint(
-      ({ cardId }) =>
-        pendingReruns.get(cardId)?.promise.then(() => createMockDataset()) ??
-        404,
+    setupCardQueryEndpoints(createMockCard({ id: 7 }), () =>
+      card7.promise.then(() => createMockDataset()),
+    );
+    setupCardQueryEndpoints(createMockCard({ id: 8 }), () =>
+      card8.promise.then(() => createMockDataset()),
     );
 
     await setup({ cards: [{ id: 7 }, { id: 8 }] });
@@ -540,8 +539,8 @@ describe("ErrorOverview", () => {
     const card7 = new Promise<void>((resolve) => {
       resolveCard7 = resolve;
     });
-    setupCardQueriesEndpoint(({ cardId }) =>
-      cardId === 7 ? card7.then(() => createMockDataset()) : 404,
+    setupCardQueryEndpoints(createMockCard({ id: 7 }), () =>
+      card7.then(() => createMockDataset()),
     );
 
     await setup({ cards: [{ id: 7 }, { id: 8 }, { id: 9 }] });
