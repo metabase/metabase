@@ -10,7 +10,7 @@ import CS from "metabase/css/core/index.css";
 import DashboardS from "metabase/css/dashboard.module.css";
 import { CollapsibleDashboardParameterList } from "metabase/dashboard/components/CollapsibleDashboardParameterList";
 import { DashCardParameterMapper } from "metabase/dashboard/components/DashCard/DashCardParameterMapper/DashCardParameterMapper";
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import { useResponsiveParameterList } from "metabase/dashboard/hooks/use-responsive-parameter-list";
 import {
   getDashCardInlineValuePopulatedParameters,
@@ -55,7 +55,7 @@ export function Heading({
   onUpdateVisualizationSettings,
   isMobile,
 }: HeadingProps) {
-  const { isEditing } = useDashboardContext();
+  const { isEditing } = useDashboardStableContext();
 
   const inlineParameters = useSelector((state) =>
     getDashCardInlineValuePopulatedParameters(state, dashcard?.id),

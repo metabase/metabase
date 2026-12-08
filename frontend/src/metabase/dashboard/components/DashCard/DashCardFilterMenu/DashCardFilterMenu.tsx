@@ -9,7 +9,7 @@ import {
   setParameterValue,
   setParameterValueToDefault,
 } from "metabase/dashboard/actions";
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import { useLinkedFilterParameters } from "metabase/dashboard/hooks";
 import { ParameterDropdownWidget } from "metabase/parameters/components/ParameterDropdownWidget";
 import { WidgetStatus } from "metabase/parameters/components/WidgetStatus";
@@ -53,7 +53,7 @@ export function DashCardFilterMenu({
 }: DashCardFilterMenuProps) {
   const dispatch = useDispatch();
   const tc = useTranslateContent();
-  const { isEditing, hideParameters } = useDashboardContext();
+  const { isEditing, hideParameters } = useDashboardStableContext();
   const parameters = getVisibleParameters(allParameters, hideParameters);
   const [isOpen, setIsOpen] = useState(false);
   const [selectedParameterId, setSelectedParameterId] =
@@ -167,7 +167,7 @@ interface FilterWidgetProps {
 function FilterWidget({ parameter, onBack, onClose }: FilterWidgetProps) {
   const dispatch = useDispatch();
   const tc = useTranslateContent();
-  const { dashboard } = useDashboardContext();
+  const { dashboard } = useDashboardStableContext();
   const linkedFilterParameters = useLinkedFilterParameters();
 
   const status = getValueStatus(parameter);

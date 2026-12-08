@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 import resizeObserver from "metabase/utils/resize-observer";
 
 type Opts = {
@@ -12,7 +12,7 @@ export function useResponsiveParameterList({
   reservedWidth,
   bufferSpace = 24,
 }: Opts) {
-  const { isEditing, isEditingParameter } = useDashboardContext();
+  const { isEditing, isEditingParameter } = useDashboardStableContext();
 
   const [shouldCollapseList, setShouldCollapseList] = useState(false);
 

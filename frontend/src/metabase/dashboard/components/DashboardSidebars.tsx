@@ -1,5 +1,5 @@
 import { SIDEBAR_NAME } from "metabase/dashboard/constants";
-import { useDashboardContext } from "metabase/dashboard/context";
+import { useDashboardStableContext } from "metabase/dashboard/context";
 
 import { ActionSidebar } from "./ActionSidebar";
 import { AddCardSidebar } from "./AddCardSidebar";
@@ -11,7 +11,7 @@ import DashboardSubscriptionsSidebar from "./DashboardSubscriptionsSidebar";
 import { ParameterSidebar } from "./ParameterSidebar";
 
 export function DashboardSidebars() {
-  const { isFullscreen, sidebar } = useDashboardContext();
+  const { isFullscreen, sidebar } = useDashboardStableContext();
   if (isFullscreen) {
     return null;
   }
