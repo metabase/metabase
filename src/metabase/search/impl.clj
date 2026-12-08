@@ -660,4 +660,14 @@
   "Builds a search query that includes all the searchable entities, and runs it."
   [search-ctx :- SearchContext]
   (search.instrumentation/with-stage search-ctx :request
-    #(search-results search-ctx search.engine/model-set (ranked-results search-ctx))))
+    (fn []
+      (try
+        (search-results search-ctx search.engine/model-set (ranked-results search-ctx))
+        (catch Exception e
+          (let [{:search/keys [index-not-found?], :keys [search-engine]} (u/all-ex-data e)]
+            (if (and index-not-found? (= :search.engine/appdb search-engine))
+              (let [fallback (assoc search-ctx
+                                    :search-engine :search.engine/in-place
+                                    :models (search.in-place.filter/search-context->applicable-models search-ctx))]
+                (search-results fallback search.engine/model-set (ranked-results fallback)))
+              (throw e))))))))

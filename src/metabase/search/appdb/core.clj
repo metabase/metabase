@@ -177,12 +177,21 @@
     (search.index/index-docs! context (search.ingestion/searchable-documents) rebuild)))
 
 (defmethod search.engine/init! :search.engine/appdb
-  [_ {:keys [re-populate?] :as opts}]
+  [_ {:keys [force-reset? re-populate?] :as opts}]
   (let [index-created (search.index/when-index-created)]
-    (if (and index-created (< 3 (t/time-between (t/instant index-created) (t/instant) :days)))
+    (cond
+      (and index-created (< 3 (t/time-between (t/instant index-created) (t/instant) :days)))
       (do
         (log/info "Forcing early reindex because existing index is old")
         (search.engine/reindex! :search.engine/appdb {}))
+
+      (search.lease/leased?)
+      (when (or force-reset? re-populate?
+                (not (search.index/exists? (search.index/active-table)))
+                (not (search.index/active-index-complete?)))
+        (search.engine/reindex! :search.engine/appdb {}))
+
+      :else
       (let [created? (search.index/ensure-ready! opts)]
         (when created?
           ;; A reset may have orphaned the pending table it replaced. Drop it before populating, so a node still
@@ -205,10 +214,12 @@
 (defmethod search.engine/reindex! :search.engine/appdb
   [_ {:keys [in-place?]}]
   (try
-    (search.index/ensure-ready!)
-    (let [table (if in-place?
-                  (search.index/active-table)
-                  (search.index/maybe-create-pending!))]
+    (let [leased-staged? (and (search.lease/leased?) (not in-place?))
+          _              (when-not leased-staged?
+                           (search.index/ensure-ready!))
+          table          (if in-place?
+                           (search.index/active-table)
+                           (search.index/maybe-create-pending!))]
       (when-not table
         (throw (ex-info "No destination for search rebuild" {})))
       ;; A reset, or the fresh pending table a leased rebuild always creates, orphans the pending table it replaced.

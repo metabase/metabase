@@ -13,6 +13,7 @@
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.lease :as lease]
    [metabase.search.models.search-index-metadata :as search-index-metadata]
+   [metabase.search.spec :as search.spec]
    [metabase.test :as mt]
    [metabase.test.util :as tu]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
@@ -1129,6 +1130,47 @@
               (is (not= active-table (search.index/active-table)))
               (is (t/before? completed-at (search.db/active-index-completion coordinate)))
               (is (some? (find-lease-test-collection collection-id))))))))))
+
+(deftest ^:synchronized first-build-falls-back-to-in-place-search-test
+  (when (search.engine/supported-engine? :search.engine/appdb)
+    (let [handle (search.index/indexes-handle)]
+      (binding [search.spec/*testing-only-index-version-hash* (str (random-uuid))]
+        (mc/with-bindings {handle nil}
+          (mt/with-dynamic-fn-redefs [search.engine/active-engines (constantly [:search.engine/appdb])]
+            (let [version       (search.index/index-version)
+                  title         "First build fallback fixture"
+                  collection-id (binding [search.ingestion/*disable-updates* true]
+                                  (t2/insert-returning-pk! :model/Collection {:location "/", :name title}))
+                  search!       #(mt/user-http-request :crowberto :get 200 "search"
+                                                       :q title :models ["collection"] :search_engine "appdb")]
+              (try
+                (let [response (search!)]
+                  (is (= "search.engine/in-place" (:engine response)))
+                  (is (= [collection-id] (mapv :id (:data response)))))
+                (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
+                                            (fn []
+                                              (is (nil? (search.index/active-table)))
+                                              (is (some? (#'search.index/pending-table)))
+                                              (is (= "search.engine/in-place" (:engine (search!))))
+                                              (throw (ex-info "First population interrupted" {})))]
+                  (is (thrown-with-msg? Exception #"First population interrupted" (search/init-index!))))
+                (is (nil? (search.index/active-table)))
+                (is (= "search.engine/in-place" (:engine (search!))))
+                (let [abandoned (#'search.index/pending-table)]
+                  (is (some? abandoned))
+                  (search/init-index!)
+                  (is (not (search.index/exists? abandoned))))
+                (let [active (search.index/active-table)
+                      {:keys [coordinate]} (search.index/rebuild-context active)
+                      response (search!)]
+                  (is (some? (search.db/active-index-completion coordinate)))
+                  (is (= "search.engine/appdb" (:engine response)))
+                  (is (= [collection-id] (mapv :id (:data response)))))
+                (finally
+                  (binding [search.ingestion/*disable-updates* true]
+                    (t2/delete! :model/Collection :id collection-id))
+                  (search-index-metadata/delete-search-index-metadata-for-version! version)
+                  (search.index/delete-obsolete-tables!))))))))))
 
 (deftest release-restore-wait-is-bounded-test
   (let [coordinate (coordinate)
