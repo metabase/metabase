@@ -135,7 +135,7 @@
                  (usage :crowberto 200 chn)))
           (is (= {:notifications 1 :notifications_with_no_other_destination 0 :dashboard_subscriptions 0}
                  (usage :crowberto 200 other))))
-        (testing "a user who cannot change the channel gets a 403"
+        (testing "a user who cannot read the channel gets a 403"
           (usage :rasta 403 chn))))))
 
 (deftest channel-usage-info-dashboard-subscriptions-test

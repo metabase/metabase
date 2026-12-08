@@ -112,7 +112,7 @@
   worktree, where the channel cannot be changed."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
-  (api/write-check (channel.db/channel id))
+  (api/read-check (channel.db/channel id))
   (models.channel/check-default-worktree)
   (assoc (models.notification/channel-usage id)
          :dashboard_subscriptions (pulse/dashboard-subscription-count-for-channel id)))
