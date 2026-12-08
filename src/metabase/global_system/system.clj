@@ -361,45 +361,38 @@
   (swap! admissions assoc :halted? true)
   nil)
 
-;; the longest wait in milliseconds whose nanoseconds still fit in a long
-(def ^:private max-wait-ms (quot Long/MAX_VALUE 1000000))
+(defn- starting-keys []
+  (set (keys (:starting @admissions))))
 
-(defn- await-starts!
+(defn- await-starts
   "Wait up to `timeout-ms` for every start in flight to register or fail.
    Returns `:starting`, the keys of those still in flight, and `:interrupted?`, whether an interrupt ended the wait.
    Called after [[close-admission!]], when no more starts can be admitted, so none is missed."
   [timeout-ms]
   ;; polled rather than waited on through each start's slot lock, which has no timed wait
-  (let [start      (System/nanoTime)
-        timeout-ns (* 1000000 timeout-ms)]
-    (loop []
-      (let [starting (keys (:starting @admissions))]
-        (if (or (empty? starting) (>= (- (System/nanoTime) start) timeout-ns))
-          {:starting (set starting), :interrupted? false}
-          (if (try
-                (Thread/sleep 10)
-                true
-                (catch InterruptedException _
-                  false))
-            (recur)
-            {:starting (set (keys (:starting @admissions))), :interrupted? true}))))))
+  (try
+    (u/poll {:thunk       starting-keys
+             :done?       empty?
+             :timeout-ms  timeout-ms
+             :interval-ms 10})
+    {:starting (starting-keys), :interrupted? false}
+    (catch InterruptedException _
+      {:starting (starting-keys), :interrupted? true})))
 
 (defn- begin-halt!
   "Refuse every later start, then wait up to `start-timeout-ms` for the starts already in flight to register or fail.
    Returns whether an interrupt ended that wait, in which case the interrupt is cleared.
    Throws, before refusing anything, if called from a component's start, whose own start it could not wait for."
-  ([]
-   (begin-halt! max-wait-ms))
-  ([start-timeout-ms]
-   (when (some #(= (Thread/currentThread) (:thread %)) (vals (:starting @admissions)))
-     (throw (ex-info "A component's start cannot halt the system" {})))
-   (close-admission!)
-   (let [{:keys [starting interrupted?]} (await-starts! start-timeout-ms)]
-     (when (seq starting)
-       (log/warnf "Halting while %d components are still starting, which this halt will not stop: %s"
-                  (count starting)
-                  (pr-str (sort-by str starting))))
-     interrupted?)))
+  [start-timeout-ms]
+  (when (some #(= (Thread/currentThread) (:thread %)) (vals (:starting @admissions)))
+    (throw (ex-info "A component's start cannot halt the system" {})))
+  (close-admission!)
+  (let [{:keys [starting interrupted?]} (await-starts start-timeout-ms)]
+    (when (seq starting)
+      (log/warnf "Halting while %d components are still starting, which this halt will not stop: %s"
+                 (count starting)
+                 (pr-str (sort-by str starting))))
+    interrupted?))
 
 (defn halt!
   "Stop every running component [[start!]] started.
@@ -422,7 +415,7 @@
    (halt! dependencies {}))
   ([dependencies {:keys [start-timeout-ms], :or {start-timeout-ms Long/MAX_VALUE}}]
    (let [graph        (dependency-graph dependencies)
-         interrupted? (begin-halt! (min start-timeout-ms max-wait-ms))
+         interrupted? (begin-halt! start-timeout-ms)
          pending?     (Thread/interrupted)]
      ;; A pending interrupt would make a stop's own waits throw immediately.
      (try

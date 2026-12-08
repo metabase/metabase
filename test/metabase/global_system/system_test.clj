@@ -625,7 +625,7 @@
                                                       #(do (deliver inside true) @leave :started)
                                                       (constantly nil)))
               _       @inside
-              closing (future (#'system/begin-halt!))]
+              closing (future (#'system/begin-halt! Long/MAX_VALUE))]
           (is (= ::still-waiting (deref closing 200 ::still-waiting)))
           (deliver leave true)
           @starter
@@ -671,7 +671,7 @@
                                                       (constantly nil)))
               _       @inside
               result  (promise)
-              halter  (doto (Thread. ^Runnable #(deliver result (#'system/begin-halt!)))
+              halter  (doto (Thread. ^Runnable #(deliver result (#'system/begin-halt! Long/MAX_VALUE)))
                         (.start))]
           (.interrupt halter)
           (is (true? (deref result 5000 ::still-waiting)))
@@ -681,6 +681,12 @@
           (deliver leave true)
           (system/reopen!)
           (cleanup! [handle]))))))
+
+(deftest ^:synchronized await-starts-extreme-timeouts-test
+  (testing "the wait for starts accepts any timeout, even one whose nanoseconds do not fit in a long"
+    (is (= [{:starting #{}, :interrupted? false}
+            {:starting #{}, :interrupted? false}]
+           (mapv #(#'system/await-starts %) [Long/MIN_VALUE Long/MAX_VALUE])))))
 
 (deftest ^:synchronized halt-restores-a-pending-interrupt-test
   (let [handle (system/mutable-component-handle ::stop-with-pending-interrupt (constantly nil))
@@ -749,7 +755,7 @@
                      :a)
           ;; in flight while the halt begins, then starts b
           starter  (future (outcome #(system/ensure-started! a start-a (constantly nil))))
-          halter   (doto (Thread. ^Runnable #(#'system/begin-halt!))
+          halter   (doto (Thread. ^Runnable #(#'system/begin-halt! Long/MAX_VALUE))
                      (.setDaemon true))]
       (try
         (wait-for #(contains? (:starting @@#'system/admissions) ::waits-a))
@@ -777,7 +783,7 @@
           other  (system/mutable-component-handle ::after-refused-halt (constantly nil))]
       (try
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"A component's start cannot halt the system"
-                              (system/ensure-started! halter #(#'system/begin-halt!) (constantly nil))))
+                              (system/ensure-started! halter #(#'system/begin-halt! Long/MAX_VALUE) (constantly nil))))
         (is (= :started (system/ensure-started! other (constantly :started) (constantly nil))))
         (finally
           (system/reopen!)
