@@ -396,10 +396,12 @@
 
 (defn- normalize-path
   "`[path anchor]` of a page reference such as `docs/questions/start.md#filters`, `/questions/start.html`,
-  `questions/start` or a metabase.com docs URL of any version. The anchor is nil when there is none."
+  `questions/start` or a metabase.com docs URL of any version, also with a query string such as `?utm_source=product`.
+  The anchor is nil when there is none."
   [reference]
   (let [[path anchor] (str/split (str/trim (str reference)) #"#" 2)
         path          (-> path
+                          (str/replace #"\?.*\z" "")
                           (str/replace #"^https?://(www\.)?metabase\.com/docs/[^/]+/" "")
                           (str/replace #"^/+" "")
                           (str/replace #"^docs/" "")
