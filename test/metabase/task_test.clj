@@ -877,6 +877,24 @@
           (finally
             (delete-test-rows!)))))))
 
+(deftest startup-keeps-a-job-whose-data-another-node-may-read-test
+  (with-jdbc-scheduler!
+    (let [job-name "metabase.task-test.job"
+          table    (capitalize-if-mysql :qrtz_job_details)
+          name-col (capitalize-if-mysql :job_name)]
+      (try
+        (.addJob ^Scheduler (#'task/scheduler)
+                 (jobs/build (jobs/of-type TestJob)
+                             (jobs/with-identity (jobs/key job-name))
+                             (jobs/store-durably))
+                 true)
+        (t2/update! table name-col job-name
+                    {(capitalize-if-mysql :job_data) (absent-allowed-job-data)})
+        (#'task.impl/delete-unreadable-jobs!)
+        (is (t2/exists? table name-col job-name))
+        (finally
+          (delete-test-rows!))))))
+
 (deftest startup-survives-a-refused-job-whose-trigger-cannot-be-read-test
   (testing "a refused job that Quartz cannot delete stays, and the startup pass sets its trigger to ERROR"
     (with-jdbc-scheduler!
@@ -1017,10 +1035,11 @@
 
 (deftest ^:parallel read-trigger-job-data-jvm-filter-test
   (testing "a rejection by this node's JVM-wide filter may read on a node with another filter"
-    (mt/with-dynamic-fn-redefs [dal/jvm-serial-filter (constantly (java.io.ObjectInputFilter$Config/createFilter
-                                                                   "!java.util.ArrayList"))]
-      (is (= :maybe-readable
-             (:verdict (#'task.impl/read-trigger-job-data (serialize-job-data {"l" (java.util.ArrayList. [1])}))))))))
+    (let [data (serialize-job-data {"l" (doto (java.util.ArrayList.) (.add 1))})]
+      (mt/with-dynamic-fn-redefs [dal/jvm-serial-filter (constantly (java.io.ObjectInputFilter$Config/createFilter
+                                                                     "!java.util.ArrayList"))]
+        (is (= :maybe-readable
+               (:verdict (#'task.impl/read-trigger-job-data data))))))))
 
 (defn- fake-trigger-rows
   "`mdb/reducible-quartz-trigger-job-data` rows for `specs`, each `[trigger-name group state job-data]`."

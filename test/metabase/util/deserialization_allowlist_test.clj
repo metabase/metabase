@@ -31,6 +31,15 @@
                         (references [_] 0)
                         (streamBytes [_] 0))))
 
+(deftest missing-array-component-class-test
+  (testing "An array follows the allow-list entry for its component class"
+    (let [classify (fn [e] (#'dal/refuse-missing-class e dal/clojure-data-prefixes))]
+      (doseq [class-name ["[Ljava.lang.FutureType;" "[[Ljava.lang.FutureType;"]]
+        (let [missing-class (ClassNotFoundException. class-name)]
+          (is (identical? missing-class (classify missing-class)))))
+      (let [missing-class (ClassNotFoundException. "[[Lexample.FutureType;")]
+        (is (= "example.FutureType" (dal/refused-class-name (classify missing-class))))))))
+
 (deftest clojure-data-round-trips-test
   (testing "the Clojure-data allow-list permits the EDN value space and nothing else"
     (let [f (dal/allow-list-filter dal/clojure-data-prefixes)]
@@ -187,7 +196,7 @@
                         (if (dal/refusal? e) [:refused (dal/refused-class-name e)] :jvm-filter))))
           cases   (fn []
                     {:allowed    (read-it {:k [1 2]})
-                     :array-list (read-it {:k (java.util.ArrayList. [1 2])})
+                     :array-list (read-it {:k (doto (java.util.ArrayList.) (.add 1) (.add 2))})
                      ;; above the filter's limit of 40, which leaves room for Clojure's arrays of 32
                      :long-array (read-it {:k (int-array 50)})
                      :unlisted   (read-it {:k (java.awt.Point. 1 2)})})]
