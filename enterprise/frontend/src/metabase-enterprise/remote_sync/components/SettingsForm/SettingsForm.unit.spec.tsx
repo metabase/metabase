@@ -806,7 +806,7 @@ describe("SettingsForm", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("hides official collections when their top-level collection is turned on", async () => {
+  it("keeps listing official collections when their top-level collection is turned on", async () => {
     mockGetBoundingClientRect();
     setup({
       hasOfficialCollectionsFeature: true,
@@ -822,76 +822,19 @@ describe("SettingsForm", () => {
       ],
     });
 
-    const table = await screen.findByRole("treegrid", { name: "Collections" });
-    expect(
-      within(table).getByRole("row", { name: /Marketing/ }),
-    ).toBeInTheDocument();
+    await screen.findByRole("treegrid", { name: "Collections" });
     await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
     await userEvent.click(
       await screen.findByRole("switch", { name: "Marketing" }),
     );
 
     expect(
-      screen.queryByText("Move your old Official collections to git"),
-    ).not.toBeInTheDocument();
+      within(screen.getByRole("treegrid", { name: "Collections" })).getByRole(
+        "row",
+        { name: /Marketing/ },
+      ),
+    ).toBeInTheDocument();
   });
-
-  it.each([
-    {
-      name: "read-only sync",
-      changeSyncSettings: () =>
-        userEvent.click(
-          screen.getByRole("radio", { name: /Publish from Git/ }),
-        ),
-    },
-    {
-      name: "protected main branch",
-      changeSyncSettings: () =>
-        userEvent.click(
-          screen.getByRole("switch", { name: /Protect the main branch/ }),
-        ),
-    },
-  ])(
-    "lists official collections again after switching to $name",
-    async ({ changeSyncSettings }) => {
-      mockGetBoundingClientRect();
-      setup({
-        hasOfficialCollectionsFeature: true,
-        officialCollections: [
-          createMockCollection({
-            id: 60,
-            name: "Official reports",
-            authority_level: "official",
-            effective_ancestors: [
-              createMockCollection({ id: MARKETING.id, name: MARKETING.name }),
-            ],
-          }),
-        ],
-      });
-
-      const table = await screen.findByRole("treegrid", {
-        name: "Collections",
-      });
-      expect(
-        within(table).getByRole("row", { name: /Marketing/ }),
-      ).toBeInTheDocument();
-      await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
-      await userEvent.click(
-        await screen.findByRole("switch", { name: "Marketing" }),
-      );
-      expect(
-        screen.queryByRole("treegrid", { name: "Collections" }),
-      ).not.toBeInTheDocument();
-      await changeSyncSettings();
-
-      expect(
-        within(screen.getByRole("treegrid", { name: "Collections" })).getByRole(
-          "row",
-          { name: /Marketing/ },
-        ),
-      ).toBeInTheDocument();
-    },
-  );
 
   it("skips official collections request without official collections feature", async () => {
     setup({

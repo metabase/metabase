@@ -320,9 +320,6 @@ function PageFormBody({
           <ConnectionSection />
         </SettingsSection>
         <OfficialCollectionsWarning
-          syncType={values.type}
-          protectMainBranch={values.protectMainBranch}
-          collectionIds={values.collectionIds}
           collections={officialCollections}
           tenantCollections={officialTenantCollections}
         />

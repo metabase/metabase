@@ -7,11 +7,7 @@ import {
   within,
 } from "__support__/ui";
 import { openInBlankWindow } from "metabase/utils/dom";
-import type {
-  Collection,
-  RegularCollectionId,
-  RemoteSyncType,
-} from "metabase-types/api";
+import type { Collection } from "metabase-types/api";
 import { createMockCollection } from "metabase-types/api/mocks";
 
 import { OfficialCollectionsWarning } from "./OfficialCollectionsWarning";
@@ -60,26 +56,14 @@ const OFFICIAL_TENANT_COLLECTION = createMockCollection({
 });
 
 type SetupOpts = {
-  syncType?: RemoteSyncType;
-  protectMainBranch?: boolean;
-  collectionIds?: Record<RegularCollectionId, boolean>;
   collections?: Collection[];
   tenantCollections?: Collection[];
 };
 
-function setup({
-  syncType = "read-write",
-  protectMainBranch = false,
-  collectionIds = {},
-  collections = [],
-  tenantCollections = [],
-}: SetupOpts) {
+function setup({ collections = [], tenantCollections = [] }: SetupOpts) {
   mockGetBoundingClientRect();
   renderWithProviders(
     <OfficialCollectionsWarning
-      syncType={syncType}
-      protectMainBranch={protectMainBranch}
-      collectionIds={collectionIds}
       collections={collections}
       tenantCollections={tenantCollections}
     />,
@@ -136,82 +120,28 @@ describe("OfficialCollectionsWarning", () => {
     expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
   });
 
-  it("leaves out official collections whose top-level collection is turned on", async () => {
-    setup({
-      collections: [OFFICIAL_COLLECTION, OFFICIAL_CHILD_COLLECTION],
-      collectionIds: {
-        [OFFICIAL_COLLECTION.id]: true,
-        [REGULAR_COLLECTION.id]: false,
-      },
-    });
-
-    await userEvent.click(screen.getByRole("button", { name: "Expand" }));
+  it("leaves out synced official collections", () => {
+    setup({ collections: [OFFICIAL_COLLECTION, SYNCED_OFFICIAL_COLLECTION] });
 
     const table = screen.getByRole("treegrid", { name: "Collections" });
     expect(
-      within(table).getByRole("row", { name: /Campaigns/ }),
+      within(table).getByRole("row", { name: /Sales/ }),
     ).toBeInTheDocument();
     expect(
-      within(table).queryByRole("row", { name: /Sales/ }),
+      within(table).queryByRole("row", { name: /Finance/ }),
     ).not.toBeInTheDocument();
   });
 
-  it("shows synced official collections whose top-level collection is turned off", () => {
+  it("hides warning when every official collection is synced", () => {
     setup({
       collections: [SYNCED_OFFICIAL_COLLECTION],
-      collectionIds: { [SYNCED_OFFICIAL_COLLECTION.id]: false },
-    });
-
-    expect(
-      within(screen.getByRole("treegrid", { name: "Collections" })).getByRole(
-        "row",
-        { name: /Finance/ },
-      ),
-    ).toBeInTheDocument();
-  });
-
-  it("hides warning when every top-level collection is turned on", () => {
-    setup({
-      collections: [OFFICIAL_COLLECTION],
-      tenantCollections: [OFFICIAL_TENANT_COLLECTION],
-      collectionIds: {
-        [OFFICIAL_COLLECTION.id]: true,
-        [TENANT_ROOT_COLLECTION.id]: true,
-      },
+      tenantCollections: [
+        { ...OFFICIAL_TENANT_COLLECTION, is_remote_synced: true },
+      ],
     });
 
     expect(screen.queryByText(TITLE)).not.toBeInTheDocument();
   });
-
-  it.each([
-    { name: "read-only sync", syncType: "read-only", protectMainBranch: false },
-    {
-      name: "protected main branch",
-      syncType: "read-write",
-      protectMainBranch: true,
-    },
-  ] as const)(
-    "uses saved sync state with $name",
-    ({ syncType, protectMainBranch }) => {
-      setup({
-        collections: [OFFICIAL_COLLECTION, SYNCED_OFFICIAL_COLLECTION],
-        syncType,
-        protectMainBranch,
-        collectionIds: {
-          [OFFICIAL_COLLECTION.id]: true,
-          [SYNCED_OFFICIAL_COLLECTION.id]: false,
-        },
-      });
-
-      const table = screen.getByRole("treegrid", { name: "Collections" });
-      expect(
-        within(table).getByRole("row", { name: /Sales/ }),
-      ).toBeInTheDocument();
-      expect(
-        within(table).queryByRole("row", { name: /Finance/ }),
-      ).not.toBeInTheDocument();
-    },
-  );
 
   it("shows shared tenant collections in their own table", async () => {
     setup({ tenantCollections: [OFFICIAL_TENANT_COLLECTION] });
