@@ -227,3 +227,43 @@
     background-color: var(--mb-color-button-light-neutral-default);
   }
 }
+
+/* PROTOTYPE: the "Filter" button of a data pill, next to "Remove": hidden until the pill is pointed at */
+.PillButton {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  margin-left: var(--mantine-spacing-md);
+  border-radius: var(--mantine-radius-xxs);
+  color: var(--mb-color-text-primary);
+}
+
+.PillButton:hover {
+  background-color: var(--mb-color-background_surface-hover);
+}
+
+/* Can't be used now; its tooltip says why */
+.PillButton[data-disabled] {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.Well .Pill .PillButton {
+  display: none;
+}
+
+.Well .Pill:hover .PillButton,
+.Well .Pill:focus-within .PillButton,
+.Well .Pill[data-active] .PillButton {
+  display: flex;
+}
+
+/* A segment that filters the series above it: a little to the right of it */
+.Well .SegmentPill {
+  width: calc(100% - var(--mantine-spacing-lg));
+  margin-left: var(--mantine-spacing-lg);
+  color: var(--mb-color-text-secondary);
+}

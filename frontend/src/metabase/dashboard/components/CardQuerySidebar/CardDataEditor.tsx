@@ -1,3 +1,4 @@
+import cx from "classnames";
 import { useMemo, useState } from "react";
 import { t } from "ttag";
 
@@ -25,14 +26,17 @@ import {
   type DimensionType,
   type SeriesDraft,
   addBreakout,
+  addSeriesSegment,
   getBreakoutLabel,
   getBreakoutType,
   getColumnName,
   getColumnsOfType,
   getGroupingChoices,
   getSeriesLabel,
+  getSeriesSegments,
   removeBreakout,
   removeSeries,
+  removeSeriesSegment,
   setBreakoutColumn,
 } from "./card-draft";
 import { isSummarizedNotebookQuery } from "./summarized-query";
@@ -171,24 +175,115 @@ function getPillParts(series: SeriesDraft): {
   }
 }
 
-/** One thing the card measures. Pointing at it swaps where it comes from for "Remove". */
+/** Why a series can't be filtered by a segment, if so */
+function getNoSegmentReason(
+  series: SeriesDraft,
+  availableCount: number,
+  appliedCount: number,
+) {
+  if (series.kind === "linked") {
+    return t`A saved question keeps its own filters`;
+  }
+  if (availableCount === 0) {
+    return appliedCount > 0
+      ? t`It's filtered by every segment of its table`
+      : t`Its table has no segments`;
+  }
+  return null;
+}
+
+/**
+ * One thing the card measures. Pointing at it swaps where it comes from for "Filter" and
+ * "Remove". "Filter" picks a segment of its table; each segment it is filtered by is a row under
+ * it, a little to the right.
+ */
 function DataPill({
   series,
   draft,
   onChange,
 }: EditorProps & { series: SeriesDraft }) {
+  const [isPickingSegment, setIsPickingSegment] = useState(false);
   const label = getSeriesLabel(series);
   const { icon, origin } = getPillParts(series);
+  const { applied, available } =
+    series.kind === "built"
+      ? getSeriesSegments(series)
+      : { applied: [], available: [] };
+  const noSegmentReason = getNoSegmentReason(
+    series,
+    available.length,
+    applied.length,
+  );
+
   return (
-    <Box className={S.Pill} data-testid="data-pill">
-      <PrototypeIcon name={icon} size={SMALL_ICON_SIZE} />
-      <Text className={S.PillLabel}>{label}</Text>
-      {origin != null && <Text className={S.PillOrigin}>{origin}</Text>}
-      <RemoveButton
-        label={t`Remove ${label}`}
-        onClick={() => onChange(removeSeries(draft, series.id))}
-      />
-    </Box>
+    <>
+      <PickerPopover
+        isOpen={isPickingSegment}
+        offset={SELECT_MENU_OFFSET}
+        sections={[
+          {
+            key: "segments",
+            items: available.map(({ name }, index) => ({
+              key: String(index),
+              label: name,
+              icon: "filter",
+            })),
+          },
+        ]}
+        onOpenChange={setIsPickingSegment}
+        onPick={(key) => {
+          const picked = available[Number(key)];
+          if (picked != null) {
+            onChange(addSeriesSegment(draft, series.id, picked.segment));
+          }
+        }}
+      >
+        <Box
+          className={S.Pill}
+          data-active={isPickingSegment || undefined}
+          data-testid="data-pill"
+        >
+          <PrototypeIcon name={icon} size={SMALL_ICON_SIZE} />
+          <Text className={S.PillLabel}>{label}</Text>
+          {origin != null && <Text className={S.PillOrigin}>{origin}</Text>}
+          <Tooltip label={noSegmentReason ?? t`Filter by a segment`}>
+            <UnstyledButton
+              className={S.PillButton}
+              aria-label={t`Filter ${label} by a segment`}
+              aria-disabled={noSegmentReason != null}
+              data-disabled={noSegmentReason != null || undefined}
+              onClick={
+                noSegmentReason == null
+                  ? () => setIsPickingSegment((isOpen) => !isOpen)
+                  : undefined
+              }
+            >
+              <PrototypeIcon name="filter" size={SMALL_ICON_SIZE} />
+            </UnstyledButton>
+          </Tooltip>
+          <RemoveButton
+            label={t`Remove ${label}`}
+            onClick={() => onChange(removeSeries(draft, series.id))}
+          />
+        </Box>
+      </PickerPopover>
+      {applied.map(({ name, filterIndex }) => (
+        <Box
+          key={filterIndex}
+          className={cx(S.Pill, S.SegmentPill)}
+          data-testid="segment-pill"
+        >
+          <PrototypeIcon name="filter" size={SMALL_ICON_SIZE} />
+          <Text className={S.PillLabel}>{name}</Text>
+          <RemoveButton
+            label={t`Remove the segment ${name} from ${label}`}
+            onClick={() =>
+              onChange(removeSeriesSegment(draft, series.id, filterIndex))
+            }
+          />
+        </Box>
+      ))}
+    </>
   );
 }
 

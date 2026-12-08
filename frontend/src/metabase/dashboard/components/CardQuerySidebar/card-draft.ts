@@ -843,6 +843,83 @@ export function getGroupingChoices(draft: CardDraft): GroupingChoice[] {
   return [...choices.values()];
 }
 
+// ── segments ──
+
+/** A segment that filters a series, with the position of its filter in the series' query. */
+export type AppliedSegment = {
+  segment: Lib.SegmentMetadata;
+  name: string;
+  filterIndex: number;
+};
+
+/** The segments of the series' table: the ones it is filtered by, and the ones it isn't yet. */
+export function getSeriesSegments({
+  base: { query, stageIndex },
+}: BuiltSeries) {
+  const applied: AppliedSegment[] = [];
+  const available: { segment: Lib.SegmentMetadata; name: string }[] = [];
+  Lib.availableSegments(query, stageIndex).forEach((segment) => {
+    const { displayName, filterPositions } = Lib.displayInfo(
+      query,
+      stageIndex,
+      segment,
+    );
+    const [filterIndex] = filterPositions ?? [];
+    if (filterIndex != null) {
+      applied.push({ segment, name: displayName, filterIndex });
+    } else {
+      available.push({ segment, name: displayName });
+    }
+  });
+  return { applied, available };
+}
+
+function withSeriesQuery(
+  draft: CardDraft,
+  seriesId: string,
+  getQuery: (series: BuiltSeries) => Lib.Query,
+): CardDraft {
+  return {
+    ...draft,
+    series: draft.series.map((series) => {
+      if (series.id !== seriesId || series.kind !== "built") {
+        return series;
+      }
+      const query = getQuery(series);
+      return {
+        ...series,
+        base: { ...series.base, query },
+        sourceQuestion: series.sourceQuestion.setQuery(query),
+      };
+    }),
+  };
+}
+
+/** Filters a series by a segment of its table. */
+export function addSeriesSegment(
+  draft: CardDraft,
+  seriesId: string,
+  segment: Lib.SegmentMetadata,
+): CardDraft {
+  return withSeriesQuery(draft, seriesId, ({ base }) =>
+    Lib.filter(base.query, base.stageIndex, segment),
+  );
+}
+
+/** Stops filtering a series by a segment. */
+export function removeSeriesSegment(
+  draft: CardDraft,
+  seriesId: string,
+  filterIndex: number,
+): CardDraft {
+  return withSeriesQuery(draft, seriesId, ({ base }) => {
+    const clause = Lib.filters(base.query, base.stageIndex)[filterIndex];
+    return clause == null
+      ? base.query
+      : Lib.removeClause(base.query, base.stageIndex, clause);
+  });
+}
+
 export function setSeriesValue(
   draft: CardDraft,
   seriesId: string,
