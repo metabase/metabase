@@ -184,9 +184,10 @@
 
 (deftest concurrent-refreshes-share-one-fetch-test
   (mt/with-temporary-raw-setting-values [premium-embedding-token (tu/random-token)]
-    (let [fetching (promise)
+    (let [n-others 7
+          fetching (promise)
           release  (promise)
-          joined   (CountDownLatch. 7)
+          joined   (CountDownLatch. n-others)
           box      @(token-check/state-handle)]
       ;; a refresh that joins the fetch in flight swaps the state to an equal value
       (add-watch box ::joined (fn [_ _ old new] (when (= old new) (.countDown joined))))
@@ -196,8 +197,8 @@
                              @release
                              good-status)]
           (let [first-refresh (future (token-check/refresh-now!))
-                _             (deref fetching 5000 :timeout)
-                others        (mapv (fn [_] (future (token-check/refresh-now!))) (range 7))]
+                _             (is (true? (deref fetching 5000 :timeout)) "the first refresh starts the fetch")
+                others        (mapv (fn [_] (future (token-check/refresh-now!))) (range n-others))]
             (is (.await joined 5 TimeUnit/SECONDS) "every other refresh joins the fetch in flight")
             (deliver release true)
             (is (every? #(= (assoc good-status :canonical? true) (deref % 5000 :timeout))
