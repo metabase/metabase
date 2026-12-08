@@ -61,13 +61,21 @@ function Split() {
   return <span data-testid="split">split</span>;
 }
 
-function renderRoutesWithFallback(routes: RouteObject[], initialRoute: string) {
+function renderRoutesWithFallback(
+  routes: RouteObject[],
+  initialRoute: string,
+  onLoadingMount?: (node: HTMLSpanElement | null) => void,
+) {
   return render(
     <RouterProviderMemory
       routes={routes}
       initialRoute={initialRoute}
       chunkErrorFallback={Fallback}
-      loadingFallback={<span data-testid="loading">loading</span>}
+      loadingFallback={
+        <span ref={onLoadingMount} data-testid="loading">
+          loading
+        </span>
+      }
     />,
   );
 }
@@ -219,8 +227,9 @@ describe("a route whose chunk fails to load", () => {
   // never render.
   it("keeps the page being left on screen while the page load runs", async () => {
     const load = jest.fn().mockRejectedValue(chunkLoadTimeout());
+    const onLoadingMount = jest.fn();
 
-    renderRoutesWithFallback(homeAndSplit(load), "/");
+    renderRoutesWithFallback(homeAndSplit(load), "/", onLoadingMount);
     expect(await screen.findByTestId("home")).toBeInTheDocument();
 
     act(() => {
@@ -231,7 +240,7 @@ describe("a route whose chunk fails to load", () => {
 
     // Past the point where the wait would otherwise have run out.
     await act(() => jest.advanceTimersByTimeAsync(CHUNK_WAIT_MS + 500));
-    expect(screen.queryByTestId("loading")).not.toBeInTheDocument();
+    expect(onLoadingMount).not.toHaveBeenCalled();
     expect(screen.getByTestId("home")).toBeInTheDocument();
   });
 

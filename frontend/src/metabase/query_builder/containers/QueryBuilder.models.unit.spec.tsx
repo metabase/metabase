@@ -27,6 +27,7 @@ import {
 import { mockGetBoundingClientRect as mockGetBoundingClientRectInEachTest } from "__support__/utils";
 import { serializeCardForUrl } from "metabase/common/utils/card";
 import * as Urls from "metabase/urls";
+import { defer } from "metabase/utils/promise";
 import { checkNotNull } from "metabase/utils/types";
 import { registerVisualizations } from "metabase/visualizations/register";
 import * as Lib from "metabase-lib";
@@ -741,9 +742,11 @@ describe("QueryBuilder > structured models", () => {
         dataset: DATASET,
         initialRoute: `/model/${MODEL.id}/columns`,
       });
-      // The picker stays disabled until the ID fields arrive. `setup` registers
-      // this endpoint without a delay, so the delayed one comes after it.
-      setupDatabaseIdFieldsEndpoints({ database: SAMPLE_DB });
+      const idFields = defer();
+      setupDatabaseIdFieldsEndpoints({
+        database: SAMPLE_DB,
+        responseGate: idFields.promise,
+      });
 
       const productIdHeader = (
         await screen.findAllByTestId("header-cell")
@@ -757,6 +760,8 @@ describe("QueryBuilder > structured models", () => {
       const targetInput = await screen.findByRole("textbox", {
         name: "Foreign key target",
       });
+      expect(targetInput).toBeDisabled();
+      idFields.resolve();
       await waitFor(() => expect(targetInput).toBeEnabled());
       await user.click(targetInput);
 

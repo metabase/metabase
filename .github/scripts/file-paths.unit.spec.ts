@@ -58,6 +58,28 @@ describe("file-paths.yaml", () => {
     },
   );
 
+  it.each(["frontend", "enterprise/frontend"])(
+    "keeps unit specs and their setup in frontend checks under %s",
+    (root) => {
+      for (const name of ["Widget.unit.spec.tsx", "setup.unit.tsx"]) {
+        const path = `${root}/src/widgets/tests/${name}`;
+        expect(matches("frontend_all", path)).toBe(true);
+        for (const filter of [
+          "build_uberjar",
+          "build_embedding_sdk_package",
+          "e2e_all",
+          "frontend_loki_all",
+        ]) {
+          expect({ filter, matched: matches(filter, path) }).toEqual({
+            filter,
+            matched: false,
+          });
+          expect(matches(filter, `${root}/src/widgets/setup.tsx`)).toBe(true);
+        }
+      }
+    },
+  );
+
   it("runs CI script tests when the Node version changes", () => {
     expect(matches("ci_scripts", ".nvmrc")).toBe(true);
   });

@@ -41,7 +41,7 @@ import {
   waitForCompletions,
   waitForHelpTextExample,
   waitForValidationDebounce,
-} from "./setup";
+} from "./setup.unit";
 
 function createOrdersQuery() {
   return Lib.createTestQuery(SAMPLE_PROVIDER, {
@@ -657,19 +657,9 @@ describe("ExpressionWidget > formatting", () => {
   });
 });
 
-/**
- * Focuses the editor inside a function call and waits for the help text. Its
- * example is formatted asynchronously, so the focus happens inside `waitFor`,
- * where that update cannot escape `act`.
- */
 async function focusEditorAndWaitForHelpText() {
-  await waitFor(() => {
-    const view = getEditorView();
-    if (!view.hasFocus) {
-      view.focus();
-    }
-    expect(screen.getByTestId("helptext-example")).toHaveTextContent(/\S/);
-  });
+  await focusEditor();
+  await waitForHelpTextExample();
 }
 
 async function replaceSource(source: string) {

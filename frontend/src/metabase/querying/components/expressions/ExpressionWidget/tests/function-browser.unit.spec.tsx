@@ -13,7 +13,7 @@ import {
   typeText,
   user,
   waitForValidationDebounce,
-} from "./setup";
+} from "./setup.unit";
 
 /**
  * `FunctionBrowser` renders each group of functions in a fragment without a

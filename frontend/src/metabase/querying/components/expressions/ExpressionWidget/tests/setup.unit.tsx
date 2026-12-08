@@ -72,10 +72,8 @@ async function sleep(ms: number) {
  * schedules on timers land inside the same `act`.
  */
 async function interact(fn: () => void) {
-  await act(async () => {
-    fn();
-    await sleep(COMPLETION_SETTLE_MS);
-  });
+  act(fn);
+  await act(() => sleep(COMPLETION_SETTLE_MS));
   await waitFor(() =>
     expect(completionStatus(getEditorView().state)).not.toBe("pending"),
   );
