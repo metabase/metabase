@@ -57,7 +57,7 @@
                   (let [relative-path (str/replace (str (.relativize root p)) "\\" "/")]
                     (when (and (u.files/regular-file? p)
                                (doc-path? relative-path))
-                      [relative-path (-> (String. (Files/readAllBytes p) "UTF-8")
+                      [relative-path (-> (Files/readString p)
                                          (str/replace "\r\n" "\n"))]))))
           (iterator-seq (.iterator stream)))))
 
@@ -417,15 +417,18 @@
 
 (defn- normalize-path
   "`[path anchor]` of a page reference such as `docs/questions/start.md#filters`, `/questions/start.html`,
-  `questions/start` or a metabase.com docs URL of any version, also with a query string such as `?utm_source=product`.
-  The anchor is nil when there is none."
+  `questions/start`, a docs site path such as `/docs/latest/questions/start.html`, or a metabase.com docs URL of any
+  version, also with a query string such as `?utm_source=product`. The anchor is nil when there is none."
   [reference]
+  ;; Each step removes one optional part, so a reference with any mix of the parts gives the same path.
   (let [[path anchor] (str/split (str/trim (str reference)) #"#" 2)
         path          (-> path
                           (str/replace #"\?.*\z" "")
-                          (str/replace #"^https?://(www\.)?metabase\.com/docs/[^/]+/" "")
+                          (str/replace #"^https?://" "")
+                          (str/replace #"^(www\.)?metabase\.com(?=/|\z)" "")
                           (str/replace #"^/+" "")
-                          (str/replace #"^docs/" "")
+                          (str/replace #"^docs(/|\z)" "")
+                          (str/replace #"^(latest|v\d+\.\d+)(/|\z)" "")
                           (str/replace #"\.html$" ".md"))]
     [(cond
        (or (str/blank? path) (str/ends-with? path "/")) (str path "README.md")

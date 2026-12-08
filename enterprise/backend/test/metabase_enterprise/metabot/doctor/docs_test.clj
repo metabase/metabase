@@ -121,8 +121,7 @@
 (defn with-docs
   "Run `thunk` with the doctor's docs index built from `pages`, a map of `{relative-path text}`."
   [pages thunk]
-  (mc/with-bindings {@#'doctor.docs/docs-component (#'doctor.docs/index-pages pages)}
-    (thunk)))
+  (mc/with-bindings* {@#'doctor.docs/docs-component (#'doctor.docs/index-pages pages)} thunk))
 
 (deftest ^:parallel sections-and-anchors-test
   (with-docs fixture-pages
@@ -207,7 +206,10 @@
                            " questions/filters.md "
                            "https://www.metabase.com/docs/latest/questions/filters.html"
                            "https://www.metabase.com/docs/v0.58/questions/filters.html"
-                           "https://www.metabase.com/docs/latest/questions/filters.html?utm_source=product"]]
+                           "https://www.metabase.com/docs/latest/questions/filters.html?utm_source=product"
+                           "/docs/latest/questions/filters.html"
+                           "metabase.com/docs/v0.55/questions/filters.html"
+                           "docs/v0.55/questions/filters"]]
           (is (= "questions/filters.md" (:path (doctor.docs/read-doc reference))) reference))
         (is (= "custom-expressions"
                (:anchor (doctor.docs/read-doc
@@ -217,6 +219,8 @@
                                                    "?utm_source=x#custom-expressions"))))))
       (testing "README.md is the folder on the docs site"
         (is (= "README.md" (:path (doctor.docs/read-doc "/"))))
+        (is (= "README.md" (:path (doctor.docs/read-doc "https://www.metabase.com/docs/latest/"))))
+        (is (= "README.md" (:path (doctor.docs/read-doc "/docs/v0.55"))))
         (is (re-matches #"https://www\.metabase\.com/docs/[^/]+/" (:url (doctor.docs/read-doc "README.md")))))
       (testing "an anchor that the page does not have gives no text and lists the sections"
         (let [doc (doctor.docs/read-doc "questions/filters.md#nope")]

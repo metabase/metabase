@@ -48,14 +48,13 @@
          "No section matched. Try fewer or other keywords.")))
 
 (defn- search-docs-output [queries]
-  (let [queries  (distinct (map str/trim queries))
-        max-hits (if (next queries) max-hits-per-query Long/MAX_VALUE)]
+  (let [queries (distinct (map str/trim queries))]
     (if-not (doctor.docs/available?)
       no-docs
       (loop [[query & more] queries, listed #{}, blocks []]
         (if (nil? query)
           (str hits-header "\n\n" (str/join "\n\n" blocks))
-          (let [hits (take max-hits (doctor.docs/search query))]
+          (let [hits (cond->> (doctor.docs/search query) (next queries) (take max-hits-per-query))]
             (recur more (into listed (map hit-ref) hits) (conj blocks (query-block query hits listed)))))))))
 
 (defn- sections-text [sections]
