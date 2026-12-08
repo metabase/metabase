@@ -3086,7 +3086,8 @@
   [_model]
   {"card"    (queries.search/card-search-spec "question")
    "dataset" (queries.search/card-search-spec "model")
-   "metric"  (queries.search/card-search-spec "metric")})
+   "metric"  (queries.search/card-search-spec "metric")
+   "product-analysis" (queries.search/card-search-spec "product-analysis")})
 
 (defmethod dependencies/spec :model/Card [_model]
   {:type  :card

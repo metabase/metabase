@@ -2849,6 +2849,23 @@
             (is (=? [{:name measure-name :model "measure"}]
                     (search-request-data :crowberto :q measure-name)))))))))
 
+(deftest search-includes-product-analysis-cards
+  (let [analysis {:kind :habit
+                  :base-query {}
+                  :date-range "past1days"
+                  :columns.person "hehe"
+                  :columns.timestamp "lol"
+                  :habit.values :count
+                  :granularity :day}
+        card {:name "poppy"
+              :type :product-analysis
+              :product_analysis analysis}]
+    (mt/with-temp [:model/Card _ card
+                   :model/Card _ (assoc card :name "heyo")]
+      (search/reindex! {:async? false :in-place? true})
+      (let [results (search-request-data :crowberto :q "poppy" :models "product-analysis")]
+        (is (= ["product-analysis"] (map :model results)))))))
+
 (deftest ^:synchronized measure-appdb-engine-test
   (when (search/supports-index?)
     (testing "Measures are indexed and returned by the appdb search engine"

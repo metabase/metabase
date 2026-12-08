@@ -589,6 +589,7 @@
   translation."
   {"action"            {:db-model :model/Action             :alias :action}
    "card"              {:db-model :model/Card               :alias :card}
+   "product-analysis"  {:db-model :model/Card               :alias :card}
    "collection"        {:db-model :model/Collection         :alias :collection}
    "dashboard"         {:db-model :model/Dashboard          :alias :dashboard}
    "database"          {:db-model :model/Database           :alias :database}
