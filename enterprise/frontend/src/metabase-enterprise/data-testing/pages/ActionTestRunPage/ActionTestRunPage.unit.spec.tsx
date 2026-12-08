@@ -2,8 +2,9 @@ import {
   setupActionEndpoints,
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
-  setupGetActionTestEndpoint,
+  setupGetDataTestEndpoint,
   setupGetDataTestRunEndpoint,
+  setupGetDataTestRunEndpointWithError,
 } from "__support__/server-mocks";
 import {
   mockGetBoundingClientRect,
@@ -24,7 +25,13 @@ import {
 
 import { ActionTestRunPage } from "./ActionTestRunPage";
 
-function setup() {
+const FAILED_RUN_ID = 8;
+
+type SetupOpts = {
+  runId?: number;
+};
+
+function setup({ runId = 7 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupDatabasesEndpoints([
     createMockDatabase({
@@ -39,7 +46,8 @@ function setup() {
   setupActionEndpoints(
     createMockQueryAction({ id: 1, name: "Refund order", database_id: 1 }),
   );
-  setupGetActionTestEndpoint(
+  setupGetDataTestEndpoint(
+    "action",
     createMockActionTest({ id: 2, action_id: 1, name: "Refunds" }),
   );
   setupGetDataTestRunEndpoint(
@@ -64,6 +72,10 @@ function setup() {
       },
     }),
   );
+  setupGetDataTestRunEndpointWithError(FAILED_RUN_ID, {
+    status: 500,
+    body: { message: "The run could not be loaded" },
+  });
 
   renderWithProviders(
     <Route
@@ -72,7 +84,7 @@ function setup() {
     />,
     {
       withRouter: true,
-      initialRoute: Urls.dataTestRun(Urls.dataStudioActionTest(1, 2), 7),
+      initialRoute: Urls.dataTestRun(Urls.dataStudioActionTest(1, 2), runId),
     },
   );
 }
@@ -91,6 +103,15 @@ describe("ActionTestRunPage", () => {
         within(expectation).getByRole("row", { name: /Unexpected/ }),
       ).getByText("31"),
     ).toBeInTheDocument();
+  });
+
+  it("shows the error when the run can't be loaded", async () => {
+    setup({ runId: FAILED_RUN_ID });
+
+    expect(
+      await screen.findByText("The run could not be loaded"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("action-test-run")).not.toBeInTheDocument();
   });
 
   it("links back to the runs of the test and to the action", async () => {

@@ -8,12 +8,12 @@ import {
   setupCardQueryMetadataEndpoint,
   setupCollectionByIdEndpoint,
   setupCollectionsEndpoints,
-  setupGetCardTestEndpoint,
-  setupListCardTestsEndpoint,
-  setupListCardTestsEndpointError,
+  setupGetDataTestEndpoint,
+  setupListDataTestsEndpoint,
+  setupListDataTestsEndpointError,
   setupMetricEndpoint,
-  setupRunCardTestEndpoint,
-  setupRunCardTestEndpointError,
+  setupRunDataTestEndpoint,
+  setupRunDataTestEndpointError,
 } from "__support__/server-mocks";
 import { setupBookmarksEndpoints } from "__support__/server-mocks/bookmark";
 import { setupListNotificationEndpoints } from "__support__/server-mocks/notification";
@@ -93,13 +93,13 @@ function setup({ tests = [], listRequest = "succeeds" }: SetupOpts = {}) {
   setupBookmarksEndpoints([]);
   setupListNotificationEndpoints({ card_id: card.id }, []);
   if (listRequest === "fails") {
-    setupListCardTestsEndpointError("The tests could not be loaded");
+    setupListDataTestsEndpointError("card", "The tests could not be loaded");
   } else if (listRequest === "slow") {
-    setupListCardTestsEndpoint(tests, { delay: SLOW_RESPONSE_DELAY });
+    setupListDataTestsEndpoint("card", tests, { delay: SLOW_RESPONSE_DELAY });
   } else {
-    setupListCardTestsEndpoint(tests);
+    setupListDataTestsEndpoint("card", tests);
   }
-  tests.forEach((test) => setupGetCardTestEndpoint(test));
+  tests.forEach((test) => setupGetDataTestEndpoint("card", test));
 
   const storeInitialState = createMockState({
     settings: mockSettings({
@@ -222,7 +222,7 @@ describe("CardTestListPage", () => {
     setup({
       tests: [createMockCardTest({ id: 1, card_id: CARD_ID, name: "Refunds" })],
     });
-    setupRunCardTestEndpoint(1, {
+    setupRunDataTestEndpoint("card", 1, {
       status: "passed",
       expectations: [],
       tables: {},
@@ -254,7 +254,7 @@ describe("CardTestListPage", () => {
     setup({
       tests: [createMockCardTest({ id: 1, card_id: CARD_ID, name: "Refunds" })],
     });
-    setupRunCardTestEndpointError(1, {
+    setupRunDataTestEndpointError("card", 1, {
       status: 400,
       body: {
         message: "Add an input for public.customers.",

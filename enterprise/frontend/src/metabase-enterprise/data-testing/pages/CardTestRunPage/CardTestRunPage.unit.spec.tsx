@@ -4,7 +4,7 @@ import {
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
-  setupGetCardTestEndpoint,
+  setupGetDataTestEndpoint,
   setupGetDataTestRunEndpoint,
   setupGetDataTestRunEndpointWithError,
 } from "__support__/server-mocks";
@@ -70,7 +70,8 @@ function setup({ run = RUN, runResponse = run, runError }: SetupOpts = {}) {
   setupCardEndpoints(
     createMockCard({ id: 1, type: "metric", name: "Revenue", database_id: 1 }),
   );
-  setupGetCardTestEndpoint(
+  setupGetDataTestEndpoint(
+    "card",
     createMockCardTest({ id: 2, card_id: 1, name: "Refunds" }),
   );
   if (runError !== undefined) {

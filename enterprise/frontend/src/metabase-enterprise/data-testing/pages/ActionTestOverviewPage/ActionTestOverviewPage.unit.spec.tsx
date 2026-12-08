@@ -7,18 +7,20 @@ import {
   setupDatabaseListEndpointError,
   setupDatabasesEndpoints,
   setupGetActionEndpointError,
-  setupGetActionTestEndpoint,
-  setupGetActionTestEndpointError,
-  setupRunActionTestEndpoint,
-  setupRunActionTestEndpointError,
+  setupGetDataTestEndpoint,
+  setupGetDataTestEndpointError,
+  setupRunDataTestEndpoint,
+  setupRunDataTestEndpointError,
 } from "__support__/server-mocks";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
   waitFor,
   within,
 } from "__support__/ui";
+import { actionApi } from "metabase/api";
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
 import { Route } from "metabase/router";
 import * as Urls from "metabase/urls";
@@ -40,6 +42,9 @@ import {
 } from "metabase-types/api/mocks";
 
 import { ActionTestOverviewPage } from "./ActionTestOverviewPage";
+
+const SLOW_TEST_ID = 98;
+const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   test?: ActionTest;
@@ -90,20 +95,28 @@ function setup({
     collections: [createMockCollection(ROOT_COLLECTION)],
   });
   setupActionEndpoints(action);
-  setupGetActionTestEndpoint(test);
-  setupGetActionTestEndpointError(99, 404, "No such test");
+  setupGetDataTestEndpoint("action", test);
+  setupGetDataTestEndpointError("action", 99, {
+    status: 404,
+    body: "No such test",
+  });
   setupGetActionEndpointError(5, 403, "You can't see this action");
+  setupGetDataTestEndpoint(
+    "action",
+    createMockActionTest({ id: SLOW_TEST_ID, action_id: 1 }),
+    { delay: SLOW_RESPONSE_DELAY },
+  );
   if (runError) {
-    setupRunActionTestEndpointError(test.id, runError.status, runError.body);
+    setupRunDataTestEndpointError("action", test.id, runError);
   } else {
-    setupRunActionTestEndpoint(test.id, {
+    setupRunDataTestEndpoint("action", test.id, {
       status: "passed",
       expectations: [],
       tables: {},
     });
   }
 
-  renderWithProviders(
+  return renderWithProviders(
     <Route
       path="/data-studio/actions/:actionId/tests/:testId"
       element={<ActionTestOverviewPage />}
@@ -158,7 +171,7 @@ describe("ActionTestOverviewPage", () => {
   it("says not found without loading the test when the action id in the URL is not a number", async () => {
     setup({ initialRoute: "/data-studio/actions/nope/tests/2" });
 
-    expect(await screen.findByText("Not found.")).toBeInTheDocument();
+    expect(await screen.findByText("Action not found.")).toBeInTheDocument();
     expect(fetchMock.callHistory.called("path:/api/ee/action-test/2")).toBe(
       false,
     );
@@ -186,6 +199,15 @@ describe("ActionTestOverviewPage", () => {
     setup({ initialRoute: Urls.dataStudioActionTest(1, 99) });
 
     expect(await screen.findByText("No such test")).toBeInTheDocument();
+  });
+
+  it("shows a loading indicator while the test loads", async () => {
+    setup({ initialRoute: Urls.dataStudioActionTest(1, SLOW_TEST_ID) });
+
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("action-test-overview"),
+    ).not.toBeInTheDocument();
   });
 
   it("says when the test has never run", async () => {
@@ -236,6 +258,28 @@ describe("ActionTestOverviewPage", () => {
     await waitFor(() => {
       expect(
         fetchMock.callHistory.calls("path:/api/ee/action-test/2"),
+      ).toHaveLength(2);
+    });
+  });
+
+  it("reloads the test when its action is updated", async () => {
+    const { store } = setup();
+    await screen.findByRole("button", { name: /Run now/ });
+
+    await act(async () => {
+      await store.dispatch(
+        actionApi.endpoints.updateAction.initiate({
+          id: 1,
+          name: "Refund an order",
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(
+        fetchMock.callHistory.calls("path:/api/ee/action-test/2", {
+          method: "GET",
+        }),
       ).toHaveLength(2);
     });
   });
@@ -333,7 +377,7 @@ describe("ActionTestOverviewPage", () => {
 
     expect(
       await screen.findByText(
-        "Runs the action on the test data and checks the tables afterwards. The run is rolled back, but SQL that a rollback can't undo can still change real data.",
+        "Runs the action on the test data, then checks the test tables. The run is rolled back, but SQL that a rollback can't undo can still change real data.",
       ),
     ).toBeInTheDocument();
     expect(
@@ -545,7 +589,7 @@ describe("ActionTestOverviewPage", () => {
     const inputs = await screen.findByRole("region", { name: "Inputs" });
     expect(
       within(inputs).getByText(
-        "The action runs on this test data instead of the real tables.",
+        "The action's SQL reads and writes this test data in place of the tables it names.",
       ),
     ).toBeInTheDocument();
     const orders = within(inputs).getByLabelText("public.orders");

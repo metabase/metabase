@@ -7,10 +7,11 @@ import {
   setupCollectionByIdEndpoint,
   setupDatabaseListEndpointError,
   setupDatabasesEndpoints,
-  setupGetActionTestEndpoint,
-  setupListActionTestsEndpoint,
-  setupRunActionTestEndpoint,
-  setupRunActionTestEndpointError,
+  setupGetDataTestEndpoint,
+  setupListDataTestsEndpoint,
+  setupListDataTestsEndpointError,
+  setupRunDataTestEndpoint,
+  setupRunDataTestEndpointError,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -41,9 +42,11 @@ import { ActionTestOverviewPage } from "../ActionTestOverviewPage";
 import { ActionTestListPage } from "./ActionTestListPage";
 
 const ACTION_ID = 42;
+const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   tests?: ActionTest[];
+  listRequest?: "succeeds" | "fails" | "slow";
   canRunNativeQueries?: boolean;
   hasActionsEnabled?: boolean;
   hasDatabaseListError?: boolean;
@@ -52,6 +55,7 @@ type SetupOpts = {
 
 function setup({
   tests = [],
+  listRequest = "succeeds",
   canRunNativeQueries = true,
   hasActionsEnabled = true,
   hasDatabaseListError = false,
@@ -80,8 +84,14 @@ function setup({
   setupCollectionByIdEndpoint({
     collections: [createMockCollection(ROOT_COLLECTION)],
   });
-  setupListActionTestsEndpoint(tests);
-  tests.forEach(setupGetActionTestEndpoint);
+  if (listRequest === "fails") {
+    setupListDataTestsEndpointError("action", "The tests could not be loaded");
+  } else if (listRequest === "slow") {
+    setupListDataTestsEndpoint("action", tests, { delay: SLOW_RESPONSE_DELAY });
+  } else {
+    setupListDataTestsEndpoint("action", tests);
+  }
+  tests.forEach((test) => setupGetDataTestEndpoint("action", test));
 
   const storeInitialState = createMockState({
     settings: mockSettings({
@@ -173,6 +183,24 @@ describe("ActionTestListPage", () => {
     ).toBe(true);
   });
 
+  it("shows a loading indicator while the tests load", async () => {
+    setup({ listRequest: "slow" });
+
+    expect(
+      await screen.findByRole("tab", { name: "Tests" }),
+    ).toBeInTheDocument();
+    expect(await screen.findByTestId("loading-indicator")).toBeInTheDocument();
+    expect(screen.queryByText("No tests yet")).not.toBeInTheDocument();
+  });
+
+  it("shows the error when the tests can't be loaded", async () => {
+    setup({ listRequest: "fails" });
+
+    expect(
+      await screen.findByText("The tests could not be loaded"),
+    ).toBeInTheDocument();
+  });
+
   it("shows the Tests tab of the action as selected", async () => {
     setup();
 
@@ -188,7 +216,7 @@ describe("ActionTestListPage", () => {
         createMockActionTest({ id: 1, action_id: ACTION_ID, name: "Refunds" }),
       ],
     });
-    setupRunActionTestEndpoint(1, {
+    setupRunDataTestEndpoint("action", 1, {
       status: "passed",
       expectations: [],
       tables: {},
@@ -222,9 +250,12 @@ describe("ActionTestListPage", () => {
         createMockActionTest({ id: 1, action_id: ACTION_ID, name: "Refunds" }),
       ],
     });
-    setupRunActionTestEndpointError(1, 422, {
-      message: "The action's database has actions turned off.",
-      "error-code": "action-test.actions-disabled",
+    setupRunDataTestEndpointError("action", 1, {
+      status: 422,
+      body: {
+        message: "The action's database has actions turned off.",
+        "error-code": "action-test.actions-disabled",
+      },
     });
 
     const row = await findRow("Refunds");
@@ -261,9 +292,12 @@ describe("ActionTestListPage", () => {
         createMockActionTest({ id: 1, action_id: ACTION_ID, name: "Refunds" }),
       ],
     });
-    setupRunActionTestEndpointError(1, 422, {
-      message: "The action's query failed.",
-      "error-code": "action-test.query-failed",
+    setupRunDataTestEndpointError("action", 1, {
+      status: 422,
+      body: {
+        message: "The action's query failed.",
+        "error-code": "action-test.query-failed",
+      },
     });
 
     const row = await findRow("Refunds");

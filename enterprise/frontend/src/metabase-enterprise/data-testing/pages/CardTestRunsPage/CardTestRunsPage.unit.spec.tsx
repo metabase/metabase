@@ -4,11 +4,11 @@ import fetchMock from "fetch-mock";
 import {
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
-  setupGetCardTestEndpoint,
-  setupGetCardTestEndpointError,
-  setupGetCardTestEndpointWithResponse,
+  setupGetDataTestEndpoint,
+  setupGetDataTestEndpointError,
+  setupGetDataTestEndpointWithResponse,
   setupListDataTestRunsEndpoint,
-  setupRunCardTestEndpoint,
+  setupRunDataTestEndpoint,
 } from "__support__/server-mocks";
 import {
   act,
@@ -63,16 +63,17 @@ function setup({
   setupCardEndpoints(
     createMockCard({ id: 1, type: "metric", name: "Revenue", database_id: 1 }),
   );
-  setupGetCardTestEndpointWithResponse(test.id, () => currentTest);
-  setupGetCardTestEndpointError(MISSING_TEST_ID, {
+  setupGetDataTestEndpointWithResponse("card", test.id, () => currentTest);
+  setupGetDataTestEndpointError("card", MISSING_TEST_ID, {
     status: 404,
-    message: "No such test",
+    body: "No such test",
   });
-  setupGetCardTestEndpoint(
+  setupGetDataTestEndpoint(
+    "card",
     createMockCardTest({ id: SLOW_TEST_ID, card_id: 1 }),
     { delay: SLOW_RESPONSE_DELAY },
   );
-  setupRunCardTestEndpoint(2, {
+  setupRunDataTestEndpoint("card", 2, {
     status: "passed",
     expectations: [],
     tables: {},

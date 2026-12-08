@@ -5,11 +5,11 @@ import {
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
   setupGetCardEndpointError,
-  setupGetCardTestEndpoint,
-  setupGetCardTestEndpointError,
-  setupGetCardTestEndpointWithResponse,
-  setupRunCardTestEndpoint,
-  setupRunCardTestEndpointError,
+  setupGetDataTestEndpoint,
+  setupGetDataTestEndpointError,
+  setupGetDataTestEndpointWithResponse,
+  setupRunDataTestEndpoint,
+  setupRunDataTestEndpointError,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -74,19 +74,20 @@ function setup({
   setupCardEndpoints(
     createMockCard({ id: 1, type: "metric", name: "Revenue", database_id: 1 }),
   );
-  setupGetCardTestEndpointWithResponse(test.id, () => currentTest);
-  setupGetCardTestEndpointError(MISSING_TEST_ID, {
+  setupGetDataTestEndpointWithResponse("card", test.id, () => currentTest);
+  setupGetDataTestEndpointError("card", MISSING_TEST_ID, {
     status: 404,
-    message: "No such test",
+    body: "No such test",
   });
-  setupGetCardTestEndpoint(
+  setupGetDataTestEndpoint(
+    "card",
     createMockCardTest({ id: SLOW_TEST_ID, card_id: 1 }),
     { delay: SLOW_RESPONSE_DELAY },
   );
   if (runError) {
-    setupRunCardTestEndpointError(test.id, runError);
+    setupRunDataTestEndpointError("card", test.id, runError);
   } else {
-    setupRunCardTestEndpoint(test.id, {
+    setupRunDataTestEndpoint("card", test.id, {
       status: "passed",
       expectations: [],
       tables: {},
@@ -153,6 +154,15 @@ describe("CardTestOverviewPage", () => {
     setup({ initialRoute: "/data-studio/library/metrics/1/tests/nope" });
 
     expect(await screen.findByText("Not found.")).toBeInTheDocument();
+  });
+
+  it("says not found without loading the test when the metric id in the URL is not a number", async () => {
+    setup({ initialRoute: "/data-studio/library/metrics/nope/tests/2" });
+
+    expect(await screen.findByText("Not found.")).toBeInTheDocument();
+    expect(fetchMock.callHistory.called("path:/api/ee/card-test/2")).toBe(
+      false,
+    );
   });
 
   it("shows the error when the test can't be loaded", async () => {
