@@ -165,9 +165,17 @@
         (delete-coordinate! coordinate)))))
 
 (deftest persistent-heartbeat-errors-eventually-stop-local-work-test
-  (let [coordinate (coordinate)]
+  (let [coordinate (coordinate)
+        acquire!   (mt/original-fn #'lease/try-acquire!)]
     (try
-      (mt/with-dynamic-fn-redefs [lease/renew! (fn [_claim] (throw (Exception. "db unavailable")))]
+      (mt/with-dynamic-fn-redefs [lease/try-acquire!
+                                  (fn [coordinate _opts]
+                                    ;; Start the short local deadline after the database has granted the lease.
+                                    (when-let [claim (acquire! coordinate {})]
+                                      (assoc claim
+                                             :lease-duration (t/millis 40)
+                                             :last-renewal-start-ns (System/nanoTime))))
+                                  lease/renew! (fn [_claim] (throw (Exception. "db unavailable")))]
         (is (thrown-with-msg?
              Exception
              #"lease was lost"
@@ -176,8 +184,7 @@
               (fn []
                 (tu/poll-until 5000 @(:lost? lease/*lease-context*))
                 (lease/throw-if-lost!))
-              {:lease-duration        (t/millis 40)
-               :heartbeat-interval-ms 5}))))
+              {:heartbeat-interval-ms 5}))))
       (finally
         (delete-coordinate! coordinate)))))
 
