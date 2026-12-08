@@ -9,6 +9,7 @@ import {
   setupRunTransformTestEndpoint,
 } from "__support__/server-mocks";
 import {
+  getScrollIntoViewMock,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -46,6 +47,7 @@ const QUERY_SOURCE: QueryTransformSource = {
 type SetupOpts = {
   test?: TransformTest;
   canWrite?: boolean;
+  hash?: string;
 };
 
 function setup({
@@ -55,6 +57,7 @@ function setup({
     name: "Refunded orders are excluded",
   }),
   canWrite = true,
+  hash = "",
 }: SetupOpts = {}) {
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   const transform = createMockTransform({
@@ -92,7 +95,7 @@ function setup({
     />,
     {
       withRouter: true,
-      initialRoute: Urls.transformTest(transform.id, test.id),
+      initialRoute: `${Urls.transformTest(transform.id, test.id)}${hash}`,
     },
   );
 }
@@ -272,6 +275,10 @@ describe("TransformTestOverviewPage", () => {
     ).toBeInTheDocument();
 
     const equals = within(output).getByLabelText("revenue per customer");
+    expect(equals).toHaveAttribute(
+      "id",
+      "expectation-revenue%20per%20customer",
+    );
     expect(
       within(equals).getByText("Must hold exactly these rows"),
     ).toBeInTheDocument();
@@ -284,5 +291,77 @@ describe("TransformTestOverviewPage", () => {
     expect(
       await within(empty).findByText(/WHERE revenue < 0/),
     ).toBeInTheDocument();
+  });
+
+  it("shows an empty text and the text null differently from NULL in the rows of a check", async () => {
+    setup({
+      test: createMockTransformTest({
+        id: 2,
+        transform_id: 1,
+        expectations: [
+          createMockDataTestEqualsExpectation({
+            name: "order status",
+            columns: [{ name: "status", cast_type: "text" }],
+            rows: [{ status: "" }, { status: "null" }, { status: null }],
+          }),
+        ],
+      }),
+    });
+
+    const output = await screen.findByRole("region", { name: "Output" });
+    const rows = within(
+      within(output).getByLabelText("order status"),
+    ).getAllByRole("row");
+    const cellTexts = rows.map((row) => row.textContent);
+    expect(cellTexts).toEqual(expect.arrayContaining(['""', '"null"', "null"]));
+  });
+
+  it("shows a check whose name holds an unpaired surrogate", async () => {
+    setup({
+      test: createMockTransformTest({
+        id: 2,
+        transform_id: 1,
+        expectations: [
+          createMockDataTestEmptyExpectation({
+            name: "broken \uD800 name",
+            sql: "SELECT 1",
+          }),
+        ],
+      }),
+    });
+
+    const output = await screen.findByRole("region", { name: "Output" });
+    expect(within(output).getByLabelText("broken \uD800 name")).toHaveAttribute(
+      "id",
+      "expectation-broken%20%EF%BF%BD%20name",
+    );
+  });
+
+  it("scrolls to the check that the URL fragment names", async () => {
+    const scrollIntoView = jest.mocked(getScrollIntoViewMock());
+    scrollIntoView.mockClear();
+    setup({
+      test: createMockTransformTest({
+        id: 2,
+        transform_id: 1,
+        expectations: [
+          createMockDataTestEmptyExpectation({
+            name: "no negative revenue",
+            sql: "SELECT 1",
+          }),
+          createMockDataTestEmptyExpectation({
+            name: "no refunds",
+            sql: "SELECT 2",
+          }),
+        ],
+      }),
+      hash: "#expectation-no%20refunds",
+    });
+
+    const output = await screen.findByRole("region", { name: "Output" });
+    const named = within(output).getByLabelText("no refunds");
+    const other = within(output).getByLabelText("no negative revenue");
+    expect(scrollIntoView.mock.contexts).toContain(named);
+    expect(scrollIntoView.mock.contexts).not.toContain(other);
   });
 });
