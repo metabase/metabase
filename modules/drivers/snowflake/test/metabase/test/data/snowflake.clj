@@ -135,7 +135,7 @@
 (defn- old-temp-database-names
   "Database names from the `SHOW TERSE DATABASES` rows of [[gc-orphans!]] that are more than `hours` old."
   [hours rows]
-  (filter (partial sql.tu.unique-prefix/old-temp-dataset? hours) (map :name rows)))
+  (into [] (comp (map :name) (filter (partial sql.tu.unique-prefix/old-temp-dataset? hours))) rows))
 
 (defn- gc-orphans! [conn {:keys [hours dry-run?]}]
   (with-open [^PreparedStatement stmt (sql-jdbc.execute/prepared-statement

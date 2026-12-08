@@ -392,7 +392,7 @@
 (defn- old-temp-dataset-names
   "Dataset names from the `schema_name` rows of [[tx/gc-orphans!]] that are more than `hours` old."
   [hours rows]
-  (filter (partial sql.tu.unique-prefix/old-temp-dataset? hours) (map first rows)))
+  (into [] (comp (map first) (filter (partial sql.tu.unique-prefix/old-temp-dataset? hours))) rows))
 
 (defmethod tx/gc-orphans! :bigquery-cloud-sdk
   [_driver {:keys [hours tracked? dry-run?]}]
