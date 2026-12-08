@@ -1,3 +1,5 @@
+import { t } from "ttag";
+
 import { isDate, isNumeric } from "metabase-lib/v1/types/utils/isa";
 import type {
   DatasetColumn,
@@ -8,8 +10,14 @@ import type {
   VisualizationSettings,
 } from "metabase-types/api";
 
+import { getCartesianChartModel } from "../echarts/cartesian/model";
+import { getLegendItems } from "../echarts/cartesian/model/legend";
 import { formatBreakoutValue } from "../echarts/cartesian/model/series";
+import type { LegendItem } from "../echarts/cartesian/model/types";
 import type { ComputedVisualizationSettings } from "../types";
+import type { RenderingContext } from "../types/rendering";
+
+import { extractRemappings } from "./remapping";
 
 export const MAX_SMALL_MULTIPLES = 20;
 
@@ -133,9 +141,29 @@ const padEntries = ({
   });
 };
 
+export const getSmallMultiplesNote = (chartCount: number, groupCount: number) =>
+  t`Showing the first ${chartCount} of ${groupCount} groups`;
+
+// "Stack series" splits a chart into panels, which a chart of one group
+// can't have, and turns stacking off for the whole chart.
+export const withoutSplitPanels = (series: SingleSeries): SingleSeries =>
+  series.card.visualization_settings["graph.split_panels"] === true
+    ? {
+        ...series,
+        card: {
+          ...series.card,
+          visualization_settings: {
+            ...series.card.visualization_settings,
+            "graph.split_panels": false,
+          },
+        },
+      }
+    : series;
+
 export const getSmallMultiples = (
   rawSeries: RawSeries,
   settings: ComputedVisualizationSettings,
+  maxCharts = MAX_SMALL_MULTIPLES,
 ): SmallMultiples | null => {
   const columnName = getSmallMultiplesColumn(settings);
   if (columnName === null || rawSeries.length !== 1) {
@@ -195,7 +223,7 @@ export const getSmallMultiples = (
     (displayColumn) => displayColumn.remapped_from === column.name,
   );
   const charts = [...entriesByGroup.entries()]
-    .slice(0, MAX_SMALL_MULTIPLES)
+    .slice(0, maxCharts)
     .map(([value, groupedEntries]) => {
       const [{ row }] = groupedEntries;
       const chartEntries = canPad
@@ -230,4 +258,36 @@ export const getSmallMultiples = (
     });
 
   return { column, charts, groupCount: entriesByGroup.size };
+};
+
+type LegendOpts = {
+  rawSeries: RawSeries;
+  settings: ComputedVisualizationSettings;
+  column: DatasetColumn;
+  renderingContext: RenderingContext;
+  showAllLegendItems?: boolean;
+};
+
+/**
+ * The series of the whole result. Empty when the groups are the series, since
+ * each chart's label names its one series.
+ */
+export const getSharedLegendItems = ({
+  rawSeries,
+  settings,
+  column,
+  renderingContext,
+  showAllLegendItems,
+}: LegendOpts): LegendItem[] => {
+  const [, breakoutDimension] = settings["graph.dimensions"] ?? [];
+  if (breakoutDimension === column.name) {
+    return [];
+  }
+  const { seriesModels } = getCartesianChartModel(
+    extractRemappings(rawSeries),
+    settings,
+    [],
+    renderingContext,
+  );
+  return getLegendItems(seriesModels, showAllLegendItems);
 };
