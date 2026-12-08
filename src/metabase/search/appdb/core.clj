@@ -177,7 +177,7 @@
 (defmethod search.engine/reindex! :search.engine/appdb
   [_ {:keys [in-place?]}]
   (try
-    (search.index/delete-obsolete-tables!)
+    (search.index/delete-obsolete-tables-now!)
     (search.index/ensure-ready!)
     (if in-place?
       (when-let [table (search.index/active-table)]
@@ -186,7 +186,7 @@
       (search.index/maybe-create-pending!))
     (u/prog1 (populate-index! (if in-place? :search/updating :search/reindexing))
       (search.index/activate-table!)
-      (search.index/delete-obsolete-tables!))
+      (search.index/delete-obsolete-tables-now!))
     (catch Throwable e
       (log/errorf "Error during reindexing: %s" (ex-message e))
       (throw e))))
