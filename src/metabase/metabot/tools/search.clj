@@ -389,7 +389,24 @@
   concurrently."
   10)
 
-(defn- search*
+(defn search
+  "Search for data sources (tables, models, cards, dashboards, metrics, measures, segments, transforms) in Metabase.
+  Abstracted from the API endpoint logic.
+
+  Optional filter keys threaded straight into the search context: `created-by` (set of user ids),
+  `archived`, `collection-id` (numeric, scopes to the collection subtree; overrides the metabot's
+  own confined collection), `offset`. `filters-only?` makes a call with no queries run a single
+  nil-query search — a pure listing over the active filters — instead of returning nothing.
+  `partial-results?` keeps the other queries' results when a query's search fails, unless every
+  search failed; without it, any failure fails the call.
+  `vector-selection` overrides the configured vector selection rule for this caller.
+
+  Each query fetches its full ranked pool (`ranked-results`), the pools are fused by rank, and the
+  fused ranking is paginated (`offset`/`limit`) exactly once (`search-results`) — so paging a
+  multi-query search is coherent. The result carries the size of the fused, deduped match set as
+  `:total` metadata, the number of strong matches as `:strong-total`, and the queries whose
+  search failed as `:failed-queries`.
+  Throws a 400 when `term-queries` or `semantic-queries` holds more than [[max-queries-per-list]] distinct queries."
   [{:keys [term-queries semantic-queries database-id created-at last-edited-at
            entity-types limit metabot profile-id weights
            created-by archived collection-id offset filters-only? partial-results? vector-selection debug? telemetry-caller]}]
@@ -567,29 +584,6 @@
                                               :page_candidates  (count data)
                                               :visible          (count visible)
                                               :beyond_page      (max 0 (- total (or offset 0) (count data)))})))))
-
-(defn search
-  "Search for data sources (tables, models, cards, dashboards, metrics, measures, segments, transforms) in Metabase.
-  Abstracted from the API endpoint logic.
-
-  Optional filter keys threaded straight into the search context: `created-by` (set of user ids),
-  `archived`, `collection-id` (numeric, scopes to the collection subtree; overrides the metabot's
-  own confined collection), `offset`. `filters-only?` makes a call with no queries run a single
-  nil-query search — a pure listing over the active filters — instead of returning nothing.
-  `partial-results?` keeps the other queries' results when a query's search fails, unless every
-  search failed; without it, any failure fails the call.
-  `vector-selection` overrides the configured vector selection rule for this caller.
-
-  Each query fetches its full ranked pool (`ranked-results`), the pools are fused by rank, and the
-  fused ranking is paginated (`offset`/`limit`) exactly once (`search-results`) — so paging a
-  multi-query search is coherent. The result carries the size of the fused, deduped match set as
-  `:total` metadata, the number of strong matches as `:strong-total`, and the queries whose
-  search failed as `:failed-queries`.
-  Throws a 400 when `term-queries` or `semantic-queries` holds more than [[max-queries-per-list]] distinct queries."
-  [{:keys [telemetry-caller] :as opts}]
-  (if telemetry-caller
-    (search/with-operation telemetry-caller #(search* opts))
-    (search* opts)))
 
 (defn- table-refs->results
   [ids]
@@ -859,7 +853,8 @@
   "No search index can serve the query: the search threw an error that `search/index-not-found?` accepts.
 
   Every failure gets [[no-retry-step]], because each retry uses an iteration and logs a stack trace."
-  {:payload ::search-scope}
+  {:payload     ::search-scope
+   :status-code 503}
   [scope]
   {:message  "Search failed."
    :recovery (conj (browse-steps scope) no-retry-step)})
@@ -885,18 +880,20 @@
                          ;; The runtime logs a recoverable error at debug level, without its cause.
                          (log/error e "Metabot search failed")
                          (search-failed! (search-scope (:metabot opts) (:profile-id opts) (:database-id opts)))))
-        restrictions (search-restrictions default-types search-opts args)]
-    {:output (format-search-output results limit restrictions)
-     :structured-output (cond-> {:result-type :search
-                                 :data results
-                                 :total_count (count results)}
-                          (empty? results) (assoc :empty_reason (cond
-                                                                  (seq (:failed-queries (meta results))) "incomplete"
-                                                                  (seq restrictions)                     "restricted"
-                                                                  :else                                  "no_match")))
-     :data-parts [(streaming/search-results-part
-                   {:total_count (count results)
-                    :results (mapv search-result->item results)})]}))
+        restrictions (search-restrictions default-types search-opts args)
+        failed-queries (:failed-queries (meta results))]
+    (with-meta {:output            (format-search-output results limit restrictions)
+                :structured-output (cond-> {:result-type :search
+                                            :data        results
+                                            :total_count (count results)}
+                                     (empty? results) (assoc :empty_reason (cond
+                                                                             (seq failed-queries) "incomplete"
+                                                                             (seq restrictions)  "restricted"
+                                                                             :else               "no_match")))
+                :data-parts        [(streaming/search-results-part
+                                     {:total_count (count results)
+                                      :results     (mapv search-result->item results)})]}
+               {:failed-queries failed-queries})))
 
 (def ^:private semantic-queries-schema
   [:sequential {:max           max-queries-per-list
@@ -983,15 +980,17 @@
      :scope scope/agent-search
      :metabot/title-fn search-display})
   (handle [_ {:keys [database_id semantic_queries keyword_queries] :as args} {:keys [metabot]}]
-    (let [queries (concat semantic_queries keyword_queries)]
-      (when (or (empty? queries) (some str/blank? queries))
-        (missing-query! {})))
-    (when (contains? args :database_id)
-      (check-search-database! database_id))
-    (do-search default-types
-               (cond-> (assoc search-opts :metabot metabot)
-                 (contains? args :database_id) (assoc :database-id database_id))
-               args)))
+    (search/with-operation :metabot
+      (fn []
+        (let [queries (concat semantic_queries keyword_queries)]
+          (when (or (empty? queries) (some str/blank? queries))
+            (missing-query! {})))
+        (when (contains? args :database_id)
+          (check-search-database! database_id))
+        (do-search default-types
+                   (cond-> (assoc search-opts :metabot metabot)
+                     (contains? args :database_id) (assoc :database-id database_id))
+                   args)))))
 
 (def search-tool
   "The general `search` tool."

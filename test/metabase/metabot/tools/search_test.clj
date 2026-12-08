@@ -1865,39 +1865,41 @@
 (deftest search-operation-and-permit-metrics-test
   (mt/with-test-user :crowberto
     (mt/with-prometheus-system! [_ system]
-      (mt/with-dynamic-fn-redefs [perms/impersonated-user?       (constantly false)
-                                  perms/sandboxed-user?          (constantly false)
-                                  perms/routed-user?             (constantly false)
-                                  search.engine/active-engines
-                                  (constantly [:search.engine/semantic :search.engine/appdb])
-                                  search.engine/default-engine   (constantly :search.engine/semantic)
-                                  search.engine/fallback-engine  (constantly :search.engine/appdb)
-                                  search-core/ranked-results     (fn [{:keys [search-string]}]
-                                                                   (if (= search-string "broken")
-                                                                     (throw (ex-info "Failed" {}))
-                                                                     []))]
-        (is (empty? (search/search {:term-queries ["orders"]
-                                    :semantic-queries ["broken"]
-                                    :partial-results? true
-                                    :telemetry-caller :metabot})))
-        (is (empty? (search/search {:term-queries ["orders"]})))
-        (is (= 1.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms
-                                            {:caller "metabot", :outcome "partial"}))))
-        (is (zero? (:count (mt/metric-value system :metabase-search/operation-duration-ms
-                                            {:caller "metabot", :outcome "success"}))))
-        (is (= 3.0 (:count (mt/metric-value system :metabase-metabot/search-permit-wait-ms
-                                            {:outcome "acquired"}))))))))
+      (with-redefs [search.engine/disjunction (fn [_ terms] terms)]
+        (do-with-search-stub!
+         [:search.engine/appdb]
+         {"orders" []}
+         (fn []
+           (is (= "incomplete"
+                  (get-in (invoke-search [#'search/search-tool] {:keyword_queries ["orders" "broken"]})
+                          [:structured-output :empty_reason])))
+           (is (= ::search/missing-query
+                  (get-in (invoke-search [#'search/search-tool] {}) [:error :code])))
+           (is (= ::search/search-failed
+                  (get-in (invoke-search [#'search/search-tool] {:keyword_queries ["broken"]}) [:error :code])))
+           (is (empty? (search/search {:term-queries ["orders"]})))
+           (doseq [[outcome expected] [["partial" 1.0] ["rejected" 1.0] ["error" 1.0] ["success" 0.0]]]
+             (is (= expected (:count (mt/metric-value system :metabase-search/operation-duration-ms
+                                                      {:caller "metabot", :outcome outcome})))))
+           (is (= 4.0 (:count (mt/metric-value system :metabase-metabot/search-permit-wait-ms
+                                               {:outcome "acquired"}))))))))))
 
-(deftest portable-id-lookup-is-timed-as-enrichment-test
+(deftest tool-response-formatting-failure-counts-as-search-error-test
   (mt/with-test-user :crowberto
     (mt/with-prometheus-system! [_ system]
-      (let [failure (ex-info "Portable ID lookup failed" {})]
-        (mt/with-dynamic-fn-redefs [search.engine/default-engine           (constantly :search.engine/appdb)
-                                    search.engine/active-engines           (constantly [:search.engine/appdb])
-                                    search-core/ranked-results
-                                    (constantly [{:model "card", :id 1, :name "Ibis"}])
-                                    search/enrich-with-portable-entity-ids (fn [_] (throw failure))]
-          (is (identical? failure (try (search/search {:term-queries ["ibis"], :telemetry-caller :metabot})
-                                       (catch Exception e e))))
-          (is (= 1.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms
-                                              {:caller "metabot", :outcome "error"})))))))))
+      (mt/with-dynamic-fn-redefs [search/search (constantly [])
+                                  search/format-search-output (fn [& _] (throw (ex-info "Formatting failed" {})))]
+        (is (= :internal (get-in (invoke-search [#'search/search-tool] {:keyword_queries ["orders"]}) [:error :code])))
+        (is (= 1.0 (:count (mt/metric-value system :metabase-search/operation-duration-ms
+                                            {:caller "metabot", :outcome "error"}))))))))
+
+(deftest portable-id-lookup-failure-propagates-test
+  (mt/with-test-user :crowberto
+    (let [failure (ex-info "Portable ID lookup failed" {})]
+      (mt/with-dynamic-fn-redefs [search.engine/default-engine           (constantly :search.engine/appdb)
+                                  search.engine/active-engines           (constantly [:search.engine/appdb])
+                                  search-core/ranked-results
+                                  (constantly [{:model "card", :id 1, :name "Ibis"}])
+                                  search/enrich-with-portable-entity-ids (fn [_] (throw failure))]
+        (is (identical? failure (try (search/search {:term-queries ["ibis"]})
+                                     (catch Exception e e))))))))
