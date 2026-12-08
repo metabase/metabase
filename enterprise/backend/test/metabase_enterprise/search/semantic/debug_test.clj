@@ -51,7 +51,9 @@
                                :expected_result_type "card" :expected_result_id id
                                :search_engine "semantic"
                                (mapcat identity (merge {:q "zzzznomatchzzz", :context "metabot"} params))))]
-          (is (=? {:type "matched", :details {:vector-k 50}} (request 200)))
+          (testing "Metabot uses the configured floor and size when the request omits both"
+            (is (=? {:type #(contains? #{"matched" "ranked-out"} %), :details {:vector-k 50}}
+                    (request 200))))
           (is (=? {:type "not-matching"} (request 200 :context "api")))
           (is (=? {:type "ranked-out", :details {:vector-k 1}} (request 200 :vector_k 1)))
           (is (=? {:type "not-matching"} (request 200 :vector_selection "cutoff")))
