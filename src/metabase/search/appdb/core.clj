@@ -79,14 +79,49 @@
     view-count-percentiles*))
 
 (defn- query-index
-  [table {:keys [search-string] :as search-ctx}]
+  "The results of `search-ctx` from the index `table`, best first, kept to the rows `restriction` admits when given."
+  [table {:keys [search-string] :as search-ctx} & [restriction]]
   (let [weights     (search.config/weights search-ctx)
         percentiles (when-not (scoring/no-scoring-required? search-ctx)
                       (view-count-percentiles table search.config/view-count-scaling-percentile))
         scorers     (search.scoring/scorers search-ctx percentiles)]
     (->> (search.instrumentation/with-stage search-ctx :query
-           #(search.db/scored-search-rows table search-ctx search-string scorers))
+           #(search.db/scored-search-rows table search-ctx search-string scorers restriction))
          (map (partial rehydrate weights (keys scorers))))))
+
+(defn- shared-documents-clause
+  "A WHERE clause over the default worktree's index, read in a remote sync worktree whose index is `worktree-table`: its
+  documents of Databases, and of the Tables `worktree-table` holds no document of itself."
+  [worktree-table]
+  [:or
+   [:= :search_index.model "database"]
+   [:and
+    [:= :search_index.model "table"]
+    [:not-in :search_index.model_id ^:allow-subquery {:select [:model_id]
+                                                      :from   [(keyword (name worktree-table))]
+                                                      :where  [:= :model "table"]}]]])
+
+(defn- merge-by-score
+  "The results of `xs` and `ys`, each best first, merged best first."
+  [xs ys]
+  (lazy-seq
+   (cond
+     (empty? xs) ys
+     (empty? ys) xs
+     (>= (:score (first xs)) (:score (first ys))) (cons (first xs) (merge-by-score (rest xs) ys))
+     :else (cons (first ys) (merge-by-score xs (rest ys))))))
+
+(defn- worktree-results
+  "The results of `search-ctx` in a remote sync worktree other than the default one, from the worktree's index, which
+  holds its own documents, and from the default worktree's index, for its documents that every worktree shares.
+  Relevance scores do not depend on the rest of an index on Postgres, so the two merge by score."
+  [search-ctx]
+  (search.index/do-with-active-table
+   (fn [worktree-table]
+     (let [main-table (mdb/with-default-worktree-scope (search.index/active-table))]
+       (merge-by-score (query-index worktree-table search-ctx)
+                       (when main-table
+                         (query-index main-table search-ctx (shared-documents-clause worktree-table))))))))
 
 (defn- results
   [{:keys [search-string] :as search-ctx}]
@@ -94,7 +129,9 @@
     (when (setting/string->boolean (:mb-experimental-search-block-on-queue env/env))
       (when-not (search.ingestion/await-pending-updates! 2000)
         (log/warn "Returning search results before pending index updates finished.")))
-    (search.index/do-with-active-table #(query-index % search-ctx))))
+    (if (mdb/non-default-worktree?)
+      (worktree-results search-ctx)
+      (search.index/do-with-active-table #(query-index % search-ctx)))))
 
 (defmethod search.engine/results :search.engine/appdb
   [search-ctx]
@@ -107,7 +144,12 @@
         applicable-models  (search.filter/search-context->applicable-models unfiltered-context)
         search-ctx         (assoc search-ctx :models (set applicable-models))]
     (if-let [index-table (search.index/active-table)]
-      (into #{} (map :model) (search.db/distinct-model-rows index-table search-ctx))
+      (into #{}
+            (map :model)
+            (concat (search.db/distinct-model-rows index-table search-ctx nil)
+                    (when-let [main-table (when (mdb/non-default-worktree?)
+                                            (mdb/with-default-worktree-scope (search.index/active-table)))]
+                      (search.db/distinct-model-rows main-table search-ctx (shared-documents-clause index-table)))))
       #{})))
 
 (defn- row-present?
@@ -174,6 +216,9 @@
 
 (defmethod search.engine/indexes-worktree? :search.engine/appdb [_]
   (search.index/tracks-a-table?))
+
+(defmethod search.engine/serves-worktree? :search.engine/appdb [_]
+  (search.index/has-active-table?))
 
 (defmethod search.engine/build-worktree-index! :search.engine/appdb [_]
   ;; The table becomes active only once it holds every document, so a search never reads a partial index.

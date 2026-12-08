@@ -20,6 +20,7 @@
    [metabase.search.in-place.legacy :as search.legacy]
    [metabase.search.ingestion :as search.ingestion]
    [metabase.search.test-util :as search.tu]
+   [metabase.search.worktree :as search.worktree]
    [metabase.test :as mt]
    [metabase.tracing.core :as tracing]
    [metabase.tracing.test-util :as tracing.tu]
@@ -421,30 +422,35 @@
 
 (deftest search-in-worktree-reads-worktree-content-in-place-test
   (when config/ee-available?
-    (let [search-term "Worktree search test card"]
+    (let [search-term "Worktree search test card"
+          requests    (atom 0)]
       (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "test-branch"}
                      :model/Card               {main-card-id :id} {:name search-term}]
         (mdb/with-worktree-scope worktree-id
           (mt/with-temp [:model/Card {card-id :id} {:name search-term}]
-            (testing "search in worktree uses in-place engine whatever engine it asks for"
-              (is (= :search.engine/in-place (#'search.impl/parse-engine "appdb"))))
-            (testing "search in worktree finds its content and not default worktree's"
-              (mt/with-current-user (mt/user->id :crowberto)
-                (is (= #{card-id}
-                       (->> (search.impl/search (search.impl/search-context
-                                                 {:search-string         search-term
-                                                  :search-engine         "appdb"
-                                                  :archived              false
-                                                  :models                #{"card"}
-                                                  :current-user-id       (mt/user->id :crowberto)
-                                                  :is-superuser?         true
-                                                  :is-impersonated-user? false
-                                                  :is-sandboxed-user?    false
-                                                  :is-routed-user?       false}))
-                            :data
-                            (map :id)
-                            (filter #{main-card-id card-id})
-                            set)))))))))))
+            ;; a real build would run on another thread, outside the transaction that holds this test's rows
+            (mt/with-dynamic-fn-redefs [search.worktree/request-index-build! #(swap! requests inc)]
+              (testing "search in a worktree with no index uses the in-place engine, and requests the index's build"
+                (is (= {:engine :search.engine/in-place, :requests 1}
+                       {:engine   (#'search.impl/parse-engine "appdb")
+                        :requests @requests})))
+              (testing "search in worktree finds its content and not default worktree's"
+                (mt/with-current-user (mt/user->id :crowberto)
+                  (is (= #{card-id}
+                         (->> (search.impl/search (search.impl/search-context
+                                                   {:search-string         search-term
+                                                    :search-engine         "appdb"
+                                                    :archived              false
+                                                    :models                #{"card"}
+                                                    :current-user-id       (mt/user->id :crowberto)
+                                                    :is-superuser?         true
+                                                    :is-impersonated-user? false
+                                                    :is-sandboxed-user?    false
+                                                    :is-routed-user?       false}))
+                              :data
+                              (map :id)
+                              (filter #{main-card-id card-id})
+                              set))))))))))))
 
 (defn- timing-search-context [overrides]
   (merge {:search-engine                  :search.engine/appdb
