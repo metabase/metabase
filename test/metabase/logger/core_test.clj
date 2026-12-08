@@ -214,7 +214,7 @@
 (defn- with-empty-buffer
   "Calls `thunk` with an empty log buffer of its own, so other threads do not add events to it."
   [thunk]
-  (mc/binding @#'logger/buffer (atom @#'logger/empty-buffer) thunk))
+  (mc/with-bindings* {@#'logger/buffer (atom @#'logger/empty-buffer)} thunk))
 
 (deftest memory-log-limits-messages
   (testing "The memory log buffer limits the characters of messages and their length"
