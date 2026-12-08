@@ -114,17 +114,14 @@
     (case (mdb/db-type)
       (:postgres :mysql)
       ;; WARNING: this is likely to diverge between appdb types as we support more.
-      (testing "Preferences according to textual matches"
-        ;; Note that, ceteris paribus, the ordering in the database is currently stable - this might change!
-        ;; Due to stemming, we do not distinguish between exact matches and those that differ slightly.
-        (is (= [["card" 1 "orders"]
-                ["card" 4 "order"]
-                ;; We do not currently normalize the score based on the number of words in the vector / the coverage.
-                ["card" 5 "orders, invoices, other stuff"]
-                ["card" 6 "ordering"]
-                ;; If the match is only in a secondary field, it is less preferred.
-                ["card" 3 "classified"]]
-               (search-results :text "order"))))
+      (testing "Title matches rank ahead of description matches"
+        (let [[best rest] (split-at 2 (search-results :text "order"))]
+          ;; The stemmer gives these two titles the same score.
+          (is (= #{["card" 1 "orders"] ["card" 4 "order"]} (set best)))
+          (is (= [["card" 5 "orders, invoices, other stuff"]
+                  ["card" 6 "ordering"]
+                  ["card" 3 "classified"]]
+                 rest))))
       :h2
       ;; TODO text ranking (probably in-memory
       nil)))
