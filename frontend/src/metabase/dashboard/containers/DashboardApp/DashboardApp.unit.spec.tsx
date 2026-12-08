@@ -3,6 +3,7 @@ import fetchMock from "fetch-mock";
 
 import { callMockEvent } from "__support__/events";
 import {
+  parseRequestBody,
   setupActionsEndpoints,
   setupAuditInfoEndpoint,
   setupBookmarksEndpoints,
@@ -22,10 +23,7 @@ import {
   setupUsersEndpoints,
 } from "__support__/server-mocks";
 import type { DashboardStoreOpts } from "__support__/server-mocks/dashboard";
-import {
-  setupDashcardQueriesEndpoint,
-  setupDashcardQueryEndpoints,
-} from "__support__/server-mocks/dashcard";
+import { setupDashcardQueryEndpoints } from "__support__/server-mocks/dashcard";
 import {
   setupNotificationChannelsEndpoints,
   setupSubscriptionsEndpoint,
@@ -913,7 +911,7 @@ describe("DashboardApp", () => {
                     timestamp: new Date().toISOString(),
                   },
                 }
-              : storedDashboard,
+              : null,
         },
       });
     }
@@ -1169,7 +1167,8 @@ describe("DashboardApp", () => {
 
     // Like the backend, only rows matching both variables come back
     function setupSqlDashcardQueryEndpoint() {
-      setupDashcardQueriesEndpoint(1, ({ body }) => {
+      setupDashcardQueryEndpoints(1, SQL_DASHCARD, (call) => {
+        const body = parseRequestBody(call);
         const parameters: unknown[] =
           isObject(body) && Array.isArray(body.parameters)
             ? body.parameters
@@ -1211,10 +1210,11 @@ describe("DashboardApp", () => {
     function updateSqlDashboard(
       storedDashboard: Dashboard,
       body: Record<string, unknown>,
-    ): Dashboard {
-      const dashcards: unknown[] = Array.isArray(body.dashcards)
-        ? body.dashcards
-        : [];
+    ): Dashboard | null {
+      if (!Array.isArray(body.dashcards)) {
+        return null;
+      }
+      const dashcards: unknown[] = body.dashcards;
       return {
         ...storedDashboard,
         dashcards: dashcards
@@ -1412,7 +1412,8 @@ describe("DashboardApp", () => {
     function setupRevertedDashboardEndpoints(): DashboardStoreOpts {
       let savedDashcards: DashboardCard[] = [REVIEWS_DASHCARD];
       let lastUsedParamValues: Dashboard["last_used_param_values"] | undefined;
-      setupDashcardQueriesEndpoint(1, ({ body }) => {
+      setupDashcardQueryEndpoints(1, REVIEWS_DASHCARD, (call) => {
+        const body = parseRequestBody(call);
         const parameters: unknown[] =
           isObject(body) && Array.isArray(body.parameters)
             ? body.parameters
@@ -1461,9 +1462,10 @@ describe("DashboardApp", () => {
 
       return {
         updateDashboard: (storedDashboard, body) => {
-          const updates: unknown[] = Array.isArray(body.dashcards)
-            ? body.dashcards
-            : [];
+          if (!Array.isArray(body.dashcards)) {
+            return null;
+          }
+          const updates: unknown[] = body.dashcards;
           savedDashcards = updates.filter(isObject).map((dashcard) =>
             Object.assign({}, REVIEWS_DASHCARD, dashcard, {
               card: REVIEWS_CARD,
@@ -1683,10 +1685,11 @@ describe("DashboardApp", () => {
     function updateStructuredDashboard(
       storedDashboard: Dashboard,
       body: Record<string, unknown>,
-    ): Dashboard {
-      const updates: unknown[] = Array.isArray(body.dashcards)
-        ? body.dashcards
-        : [];
+    ): Dashboard | null {
+      if (!Array.isArray(body.dashcards) || !Array.isArray(body.parameters)) {
+        return null;
+      }
+      const updates: unknown[] = body.dashcards;
       return Object.assign({}, storedDashboard, {
         parameters: body.parameters,
         dashcards: storedDashboard.dashcards.map((saved) =>

@@ -84,12 +84,13 @@ export type DashboardStoreOpts = {
   cards?: Card[];
   /**
    * Builds the dashboard that PUT stores from the stored dashboard and the
-   * request body. It replaces the default merge.
+   * request body. It replaces the default merge. When it returns `null`, PUT
+   * answers with 400 and the store does not change.
    */
   updateDashboard?: (
     storedDashboard: Dashboard,
     body: Record<string, unknown>,
-  ) => Dashboard;
+  ) => Dashboard | null;
   /**
    * Builds the dashboard that GET and PUT answer with from the stored
    * dashboard, such as one with values that other requests change. By
@@ -140,10 +141,14 @@ export function setupDashboardStoreEndpoints(
     `path:/api/dashboard/${dashboard.id}`,
     (call) => {
       const fields = parseObjectRequestBody(call);
-      storedDashboard =
+      const updatedDashboard =
         updateDashboard != null
           ? updateDashboard(storedDashboard, fields)
           : mergeDashboard(storedDashboard, fields);
+      if (updatedDashboard == null) {
+        return { status: 400, body: {} };
+      }
+      storedDashboard = updatedDashboard;
       return serveDashboard(storedDashboard);
     },
     { name: updateRouteName },
