@@ -37,7 +37,8 @@
    (com.mchange.v2.c3p0 ConnectionTester UnifiedConnectionTester)
    (com.mchange.v2.c3p0.impl DefaultConnectionTester)
    (java.sql Connection ResultSet ResultSetMetaData SQLException Statement Types)
-   (java.time LocalDateTime LocalTime OffsetDateTime OffsetTime ZoneOffset)))
+   (java.time LocalDateTime LocalTime OffsetDateTime OffsetTime ZoneOffset)
+   (org.postgresql.core BaseConnection TypeInfo)))
 
 (set! *warn-on-reflection* true)
 
@@ -140,6 +141,68 @@
    {"connectionTesterClassName" (.getName ResetDatabaseConnectionTester)
     "testConnectionOnCheckout"  true
     "idleConnectionTestPeriod"  0}))
+
+;;; pgjdbc's type lookups
+;;;
+;;; To name a result column's type, pgjdbc looks up any type OID it doesn't know in `pg_catalog.pg_type`, once per
+;;; connection. From pgjdbc 42.7.15 those lookups compare with `OPERATOR(pg_catalog.=)`, which the endpoint can't bind
+;;; ("Referenced column \"pg_catalog\" not found"). So any result with such a column failed: INTERVAL, the DuckDB-only
+;;; types the endpoint sends as `duckdb_*` (TIMESTAMP_NS, STRUCT, MAP, nested lists and so on), and arrays of them.
+;;;
+;;; The endpoint's `pg_type` is fixed: DuckDB's own types, all in `pg_catalog`, with no user-defined ones (an ENUM column
+;;; is `duckdb_enum`). So register the ones pgjdbc doesn't know on every connection before use, with the answers the
+;;; lookup would have given, and pgjdbc never runs it. `pgjdbc-knows-every-endpoint-type-test` fails if the endpoint
+;;; gains a type that's missing here.
+
+(def ^:private endpoint-types
+  "The endpoint's types that pgjdbc doesn't know, as `[name oid array-oid jdbc-type]`. `array-oid` is 0 when the type
+  has no array type. `jdbc-type` is what pgjdbc's lookup reports: DISTINCT for the `duckdb_*` domains and OTHER for the
+  rest."
+  [["regproc"               24    1008  Types/OTHER]
+   ["interval"              1186  1187  Types/OTHER]
+   ["regclass"              2205  2210  Types/OTHER]
+   ["record"                2249  2287  Types/OTHER]
+   ["duckdb_nested_list"    17000 0     Types/DISTINCT]
+   ["duckdb_struct"         17001 17002 Types/DISTINCT]
+   ["duckdb_map"            17003 17004 Types/DISTINCT]
+   ["duckdb_enum"           17005 17006 Types/DISTINCT]
+   ["duckdb_union"          17007 17008 Types/DISTINCT]
+   ["duckdb_timestamp_ns"   17009 17010 Types/DISTINCT]
+   ["duckdb_variant"        17011 17012 Types/DISTINCT]
+   ["duckdb_time_ns"        17013 17014 Types/DISTINCT]
+   ["duckdb_geometry"       17015 17016 Types/DISTINCT]
+   ["duckdb_type"           17017 17018 Types/DISTINCT]
+   ["duckdb_timestamptz_ns" 17019 17020 Types/DISTINCT]])
+
+(defn- register-endpoint-types!
+  "Add [[endpoint-types]] to the type cache of `conn`'s pgjdbc connection. `addCoreType` is how pgjdbc registers the
+  types it adds at connection time, such as `uuid`, and it also registers the array type as `_<name>`, the endpoint's
+  name for it. The Java class is the one pgjdbc reports for the type without the lookup: the class it reads the type
+  into when it has one (`PGInterval` for `interval`), and otherwise a string. `addCoreType` also maps that class's Java
+  arrays to the type's array type, but pgjdbc only consults that map for arrays it has no encoder for, and `String[]`
+  has one. Registering is a few map writes, with no round trip, and repeating it changes nothing. A connection that
+  isn't pgjdbc's underneath, such as a test's stub, has no type cache and is left alone."
+  [^Connection conn]
+  (when (.isWrapperFor conn BaseConnection)
+    (let [^TypeInfo type-info (.getTypeInfo ^BaseConnection (.unwrap conn BaseConnection))]
+      (doseq [[^String type-name oid array-oid jdbc-type] endpoint-types]
+        (.addCoreType type-info
+                      type-name
+                      (int oid)
+                      (int jdbc-type)
+                      (or (some-> (.getPGobject type-info type-name) .getName)
+                          "java.lang.String")
+                      (int array-oid))))))
+
+(defmethod sql-jdbc.execute/do-with-connection-with-options :motherduck
+  [driver db-or-id-or-spec options f]
+  ((get-method sql-jdbc.execute/do-with-connection-with-options :postgres)
+   driver
+   db-or-id-or-spec
+   options
+   (fn [conn]
+     (register-endpoint-types! conn)
+     (f conn))))
 
 ;; The endpoint's messages for a bad token or database name don't match Postgres's, so map them here to highlight the
 ;; field in the connection form.
@@ -376,6 +439,10 @@
         (recur (conj! pks (.getString rs 1)))
         (persistent! pks)))))
 
+;; The inherited method reads pgjdbc's `getColumns()`. From pgjdbc 42.7.15 its query compares with
+;; `OPERATOR(pg_catalog.=)`, which the endpoint can't bind, so `describe-table` failed (transforms call it on their
+;; targets). Read the fields with the `describe-fields-sql` query above instead, for just this table. Primary keys are
+;; added afterwards from `get-table-pks`, as for the inherited method, so drop the query's `:pk?`.
 (defmethod sql-jdbc.describe-table/describe-table-fields :motherduck
   [driver ^Connection conn table _db-name-or-nil]
   (let [[sql & params] (sql-jdbc.sync/describe-fields-sql driver

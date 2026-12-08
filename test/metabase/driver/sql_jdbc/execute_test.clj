@@ -111,6 +111,7 @@
             new-conn (proxy [Connection] []
                        (isClosed [] false)
                        (close [] nil)
+                       (isWrapperFor [_iface] false)
                        (isReadOnly [] true)
                        (getMetaData []
                          (reify DatabaseMetaData

@@ -41,6 +41,7 @@
    (java.sql Connection PreparedStatement ResultSet ResultSetMetaData SQLException Statement Types)
    (java.time LocalDateTime OffsetDateTime OffsetTime ZoneId ZonedDateTime)
    (metabase.driver.motherduck ResetDatabaseConnectionTester)
+   (org.postgresql.core BaseConnection)
    (org.postgresql.util PSQLException PSQLState)))
 
 (set! *warn-on-reflection* true)
@@ -726,6 +727,35 @@
                          (lib/aggregate (lib/count))
                          (lib/breakout (lib/with-temporal-bucket ts :month))
                          run))))))))))
+
+;; pgjdbc looks up a result column's type in pg_type when it doesn't know the OID, and from 42.7.15 the endpoint
+;; can't run that lookup. The driver registers the endpoint's types instead, so every one must be known without it.
+;; When the endpoint gains a type, this fails on the lookup; add the type to `endpoint-types`.
+(deftest pgjdbc-knows-every-endpoint-type-test
+  (mt/test-driver :motherduck
+    (sql-jdbc.execute/do-with-connection-with-options
+     :motherduck (mt/id) nil
+     (fn [^Connection conn]
+       (let [type-info      (.getTypeInfo ^BaseConnection (.unwrap conn BaseConnection))
+             endpoint-names (with-open [stmt (.createStatement conn)
+                                        rs   (.executeQuery stmt "SELECT oid, typname FROM pg_catalog.pg_type")]
+                              (into {}
+                                    (map (juxt :oid :typname))
+                                    (jdbc/result-set-seq rs)))]
+         (is (< 60 (count endpoint-names)))
+         (is (= endpoint-names
+                (into {}
+                      (for [oid (keys endpoint-names)]
+                        [oid (.getPGType type-info (int oid))])))))))))
+
+(deftest read-endpoint-only-types-test
+  (mt/test-driver :motherduck
+    (testing "results with types that pgjdbc doesn't know read without its type lookup"
+      (is (= [["1 days" "{'a': 1}" "[[1, 2], [3]]"]]
+             (mt/rows
+              (qp/process-query
+               (mt/native-query
+                {:query "SELECT INTERVAL 1 DAY AS i, {'a': 1} AS s, [[1, 2], [3]] AS n"}))))))))
 
 (defn- execute-statements! [& statements]
   (with-pooled-connection
