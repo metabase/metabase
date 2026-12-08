@@ -344,6 +344,21 @@
                :target [:dimension [:template-tag "checkin_date"]]
                :value  "2015-07-01"}])))))
 
+(deftest ^:parallel field-filter-false-value-test
+  (testing "a false value is a value, not the absence of one"
+    (is (=? {:field {:id (meta/id :venues :price)}
+             :value {:type  :category
+                     :value false}}
+            (value-for-tag
+             {:name         "price"
+              :display-name "Price"
+              :type         :dimension
+              :widget-type  :category
+              :dimension    [:field (meta/id :venues :price) nil]}
+             [{:type   :category
+               :target [:dimension [:template-tag "price"]]
+               :value  false}])))))
+
 (deftest ^:parallel field-filter-default-values-test
   (mt/with-metadata-provider meta/metadata-provider
     (testing "Make sure defaults values get picked up for field filter clauses"

@@ -42,6 +42,8 @@
    #'qp.add-rows-truncated/add-rows-truncated
    #'qp.add-timezone-info/add-timezone-info
    #'row-restricted-metadata/strip-row-restricted-fingerprints
+   ;; runs after `merge-sandboxing-metadata`, which merges the unsandboxed query's remap info back into the cols
+   #'qp.add-remaps/strip-remap-dictionaries
    #'qp.middleware.enterprise/merge-sandboxing-metadata
    #'qp.add-remaps/remap-results
    #'pivot-export/add-data-for-pivot-export
