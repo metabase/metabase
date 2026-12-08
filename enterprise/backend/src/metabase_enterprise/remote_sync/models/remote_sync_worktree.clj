@@ -12,6 +12,7 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.schema :as ms]
+   [metabase.workspaces.core :as workspaces]
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
@@ -118,9 +119,13 @@
     created))
 
 (mu/defn delete-remote-sync-worktrees! :- :nil
-  "Deletes the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them."
+  "Deletes the worktrees with `worktree-ids`, the database deleting their content and the checkouts of them. Once the
+  delete commits, this process forgets the connection details of their workspaces."
   [worktree-ids :- [:sequential ms/PositiveInt]]
-  (remote-sync.db/delete-worktrees! worktree-ids))
+  (t2/with-transaction [_conn]
+    (remote-sync.db/delete-worktrees! worktree-ids)
+    (mdb/do-after-commit #(workspaces/worktrees-deleted! worktree-ids)))
+  nil)
 
 (mu/defn check-out-worktree! :- :nil
   "Makes the user with `user-id` work in the worktree with `worktree-id`, the default one when it is nil."

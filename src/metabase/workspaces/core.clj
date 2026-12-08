@@ -62,6 +62,13 @@
   [_db-id]
   mdb/default-worktree-id)
 
+(defenterprise worktrees-deleted!
+  "Forget what this process keeps for the remote sync worktrees with `worktree-ids`, whose delete committed: the
+  connection details of their workspaces, and the connection pools opened with them. The OSS fallback does nothing."
+  metabase-enterprise.workspaces.core
+  [_worktree-ids]
+  nil)
+
 (defenterprise workspace-database-exists?
   "True if any workspace has a database row for the Database with `database-id`. The OSS
    fallback returns false, since OSS has no workspaces."

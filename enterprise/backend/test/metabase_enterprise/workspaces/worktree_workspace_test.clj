@@ -6,7 +6,9 @@
    [clojure.test :refer [deftest is testing use-fixtures]]
    [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
    [metabase-enterprise.workspaces.core :as ws]
+   [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase-enterprise.workspaces.models.workspace-instance-database :as workspace-instance-database]
    [metabase-enterprise.workspaces.remapping-cleanup :as ws.remapping-cleanup]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase-enterprise.workspaces.settings :as ws.settings]
@@ -309,13 +311,66 @@
     (let [{worktree-id :id} (remote-sync-worktree/create-remote-sync-worktree! {:branch "ws-delete-test"})]
       (try
         (own-workspace! worktree-id "ws_tree" (guest-details))
-        (is (= 1 (mdb/with-worktree-scope worktree-id (t2/count :model/WorkspaceInstanceDatabase))))
-        (remote-sync-worktree/delete-remote-sync-worktrees! [worktree-id])
-        (is (zero? (mdb/with-all-worktrees-scope (t2/count :model/WorkspaceInstanceDatabase))))
-        (is (nil? (mdb/with-worktree-scope worktree-id (ws/db-workspace-namespace-of-worktree (mt/id)))))
+        (testing "outside a transaction, so that this process keeps the worktree's details"
+          (is (not (mdb/in-transaction?))))
+        (let [worktree-pool (mdb/with-worktree-scope worktree-id
+                              (is (= {:schema "ws_tree"} (ws/db-workspace-namespace-of-worktree (mt/id))))
+                              (pool))]
+          (remote-sync-worktree/delete-remote-sync-worktrees! [worktree-id])
+          (is (zero? (mdb/with-all-worktrees-scope (t2/count :model/WorkspaceInstanceDatabase))))
+          (testing "this process forgets the deleted worktree's details at once, and closes its pools"
+            (is (nil? (mdb/with-worktree-scope worktree-id (ws/db-workspace-namespace-of-worktree (mt/id)))))
+            (is (closed? worktree-pool))))
         (finally
           (when (t2/exists? :model/RemoteSyncWorktree :id worktree-id)
             (remote-sync-worktree/delete-remote-sync-worktrees! [worktree-id])))))))
+
+(defn- do-with-committed-worktrees!
+  "Call `f` with the ids of two worktrees made outside a transaction, so that this process keeps their workspaces'
+  details, as it does outside the tests."
+  [f]
+  (mt/with-additional-premium-features #{:remote-sync}
+    (let [ids (mapv #(:id (remote-sync-worktree/create-remote-sync-worktree! {:branch (str "ws-cache-test-" %)}))
+                    [1 2])]
+      (try
+        (is (not (mdb/in-transaction?)))
+        (apply f ids)
+        (finally
+          (remote-sync-worktree/delete-remote-sync-worktrees! ids))))))
+
+(defn- schema-and-reads
+  "The output schema of the test Database in the workspace of the worktree with `worktree-id`, and the number of app-DB
+  statements its read ran."
+  [worktree-id]
+  (mdb/with-worktree-scope worktree-id
+    (t2/with-call-count [call-count]
+      [(get-in (ws/instance-workspace) [:databases (mt/id)]) (call-count)])))
+
+(deftest this-process-keeps-each-worktrees-details-test
+  (do-with-committed-worktrees!
+   (fn [tree-a tree-b]
+     (own-workspace! tree-a "ws_a" (guest-details))
+     (own-workspace! tree-b "ws_b" (guest-details))
+     (testing "each worktree reads its own details once, and then from this process"
+       (is (=? ["ws_a" pos-int?] (schema-and-reads tree-a)))
+       (is (= ["ws_a" 0] (schema-and-reads tree-a)))
+       (is (=? ["ws_b" pos-int?] (schema-and-reads tree-b)))
+       (is (= ["ws_b" 0] (schema-and-reads tree-b))))
+     (testing "a write of a worktree's details drops what this process keeps"
+       (own-workspace! tree-a "ws_a_2" (guest-details))
+       (is (=? ["ws_a_2" pos-int?] (schema-and-reads tree-a))))
+     (testing "a read that a write overtook keeps nothing"
+       (let [read-rows (mt/original-fn #'ws.db/worktree-workspace-databases)]
+         (mt/with-dynamic-fn-redefs [ws.db/worktree-workspace-databases
+                                     (fn []
+                                       (u/prog1 (read-rows)
+                                         (workspace-instance-database/drop-cache!)))]
+           (is (=? ["ws_b" pos-int?] (schema-and-reads tree-b)))))
+       (is (=? ["ws_b" pos-int?] (schema-and-reads tree-b))))
+     (testing "what this process keeps expires"
+       (is (= ["ws_b" 0] (schema-and-reads tree-b)))
+       (with-redefs [workspace-instance-database/max-age-ns 0]
+         (is (=? ["ws_b" pos-int?] (schema-and-reads tree-b))))))))
 
 (deftest key-rotation-encrypts-the-details-again-test
   (mt/with-temp-empty-app-db [_conn :h2]

@@ -442,6 +442,14 @@
     (app-db/worktree-id)
     app-db/default-worktree-id))
 
+(defenterprise worktrees-deleted!
+  "EE impl: drop this process's copy of the workspaces of remote sync worktrees, and close the connection pools of the
+   worktrees with `worktree-ids`. Ungated like [[workspace-mode?]]: the cleanup does not depend on the token."
+  :feature :none
+  [worktree-ids]
+  (workspace-instance-database/drop-cache!)
+  (run! sql-jdbc/invalidate-worktree-pools! worktree-ids))
+
 (defenterprise worktree-workspace-details
   "EE impl: the connection details that the remote sync worktree this thread works in uses in place of those of the
    Database with `db-id`, or nil when it has no workspace of its own for it. Ungated like [[workspace-mode?]]: a

@@ -46,7 +46,7 @@
   it read."
   (system/mutable-component-handle ::cache (constantly {:generation 0, :by-worktree {}})))
 
-(defn- drop-cache!
+(defn drop-cache!
   "Drop every worktree's rows from this process's cache."
   []
   (mc/swap! cache-component (fn [{:keys [generation]}] {:generation (inc generation), :by-worktree {}})))
