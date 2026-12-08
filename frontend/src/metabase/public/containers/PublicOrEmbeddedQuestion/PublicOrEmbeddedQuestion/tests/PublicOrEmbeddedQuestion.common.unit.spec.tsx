@@ -50,6 +50,18 @@ describe("PublicOrEmbeddedQuestion", () => {
   it("should render data", async () => {
     await setupCommon();
     expect(await screen.findByText("John W.")).toBeInTheDocument();
+    expect(screen.queryByTestId("small-multiples")).not.toBeInTheDocument();
+  });
+
+  it("should render a chart per group for a question with small multiples", async () => {
+    await setupCommon({
+      card: {
+        display: "table",
+        visualization_settings: { "small_multiples.column": "NAME" },
+      },
+    });
+
+    expect(await screen.findByTestId("small-multiples")).toBeInTheDocument();
   });
 
   it("should update card settings when visualization component changes them (metabase#37429)", async () => {

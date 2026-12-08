@@ -35,6 +35,7 @@ import * as dashboardSelectors from "metabase/dashboard/selectors";
 import { registerDashboardVisualizations } from "metabase/dashboard/visualizations/register";
 import { reinitialize } from "metabase/plugins";
 import { SERVER_ERROR_TYPES } from "metabase/utils/errors";
+import { createSmallMultiplesSeries } from "metabase/visualizations/components/SmallMultiplesVisualization/test-utils";
 import { registerVisualizations } from "metabase/visualizations/register";
 import { loadVisualizationComponents } from "metabase/viz-core";
 import * as Lib from "metabase-lib";
@@ -304,6 +305,34 @@ describe("DashCard", () => {
     expect(within(visualizationRoot).getByText("NAME")).toBeVisible();
     expect(within(visualizationRoot).getByText("Davy Crocket")).toBeVisible();
     expect(within(visualizationRoot).getByText("Daniel Boone")).toBeVisible();
+  });
+
+  it("should show a card without small multiples as one chart", () => {
+    setup();
+    act(() => {
+      jest.runAllTimers();
+    });
+
+    expect(screen.getByTestId("visualization-root")).toBeInTheDocument();
+    expect(screen.queryByTestId("small-multiples")).not.toBeInTheDocument();
+  });
+
+  it("should show a chart per group for a card with small multiples", () => {
+    const { card, data } = createSmallMultiplesSeries();
+    const dashcard = createMockDashboardCard({ card });
+
+    setup({
+      dashcard,
+      dashcardData: {
+        [dashcard.id]: { [card.id]: createMockDataset({ data }) },
+      },
+    });
+    act(() => {
+      jest.runAllTimers();
+    });
+
+    expect(screen.getByTestId("small-multiples")).toBeInTheDocument();
+    expect(screen.getByText("States by plan")).toBeInTheDocument();
   });
 
   it.each([true, false])(

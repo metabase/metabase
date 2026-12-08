@@ -462,6 +462,9 @@ export type VisualizationSettings = {
   /** Render compatible series in separate panels instead of one chart. */
   "graph.split_panels"?: boolean;
 
+  /** Result column name: draws a chart per value of it, one above another. Not user-editable. */
+  "small_multiples.column"?: string;
+
   /**
    * Where the legend sits on charts that have one: cartesian, row, scatter,
    * and box plot charts with several series or a breakout, pies, bar-type
