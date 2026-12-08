@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.events.audit-log]
+   [metabase.config.core :as config]
    [metabase.events.core :as events]
    [metabase.global-system.mutable-component :as mc]
    [metabase.lib.core :as lib]
@@ -181,3 +182,24 @@
                                     (when-let [outcome (get attrs "search.outcome")]
                                       [name outcome])))
                          (tracing.tu/finished-spans exporter))))))))))
+
+(deftest rebuilds-in-a-worktree-index-main-rows-test
+  (when config/ee-available?
+    (search.tu/with-temp-index-table
+      (let [term "Worktree rebuild test card"]
+        (mt/with-temp [:model/RemoteSyncWorktree {worktree-id :id}  {:branch "rebuild-test-branch"}
+                       :model/Card               {main-card-id :id} {:name term}]
+          (let [indexed-cards (fn []
+                                (mdb/with-default-worktree-scope
+                                  (t2/select-fn-set :model_id (search.index/active-table)
+                                                    :model "card"
+                                                    :name  term)))]
+            (mdb/with-worktree-scope worktree-id
+              (mt/with-temp [:model/Card _ {:name term}]
+                (testing "a reindex started in a worktree indexes the rows of the default worktree"
+                  ;; the future of an async reindex conveys the worktree binding, as in a serdes import
+                  @(future @(search/reindex!))
+                  (is (= #{(str main-card-id)} (indexed-cards))))
+                (testing "a forced reset started in a worktree indexes the rows of the default worktree"
+                  (search/init-index! {:force-reset? true})
+                  (is (= #{(str main-card-id)} (indexed-cards))))))))))))
