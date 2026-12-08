@@ -30,6 +30,7 @@
    [metabase.util.malli.schema :as ms]
    [metabase.util.string :as u.str])
   (:import
+   (java.time OffsetDateTime ZonedDateTime)
    (java.util.regex Pattern)))
 
 (api-scope/defscope agent-doctor-read "agent:doctor:read"
@@ -62,8 +63,8 @@
   (str name " (id " id ")"))
 
 (mu/defn format-time :- :string
-  "`time` to the second, or `not yet` when it is nil."
-  [time :- [:maybe ms/TemporalInstant]]
+  "`time` to the second, with its offset, or `not yet` when it is nil."
+  [time :- [:maybe [:or (ms/InstanceOfClass OffsetDateTime) (ms/InstanceOfClass ZonedDateTime)]]]
   (if time
     (str (t/truncate-to (t/offset-date-time time) :seconds))
     "not yet"))
