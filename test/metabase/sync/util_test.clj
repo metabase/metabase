@@ -450,28 +450,31 @@
             get-inactive-table #(t2/select-one :model/Table :id inactive-table-id)]
         (mt/with-temp-vals-in-db :model/Table active-table-id {:initial_sync_status "complete" :active true}
           (mt/with-temp-vals-in-db :model/Table inactive-table-id {:initial_sync_status "complete" :active false}
-            (let [syncing-chan   (a/chan)
-                  completed-chan (a/chan)]
-              (let [sync-fields! (mt/original-fn #'sync-fields/sync-fields!)
-                    db-id        (mt/id)]
-                (mt/with-dynamic-fn-redefs [sync-fields/sync-fields! (fn [database]
-                                                                       (when (= db-id (:id database))
-                                                                         (a/>!! syncing-chan ::syncing))
-                                                                       (sync-fields! database))]
-                  (future
-                    (sync/sync-database! (mt/id))
-                    (a/>!! completed-chan ::sync-completed))
-                  (a/<!! syncing-chan)
-                  (testing "for existing tables initial_sync_status is complete while sync is running"
-                    (is (= "complete"   (:initial_sync_status (get-active-table)))))
-                  (testing "for new or previously inactive tables, initial_sync_status is incomplete while sync is running"
-                    (is (= "incomplete" (:initial_sync_status (get-inactive-table)))))
-                  (a/<!! completed-chan)
-                  (testing "initial_sync_status is complete after the sync is finished"
-                    (is (= "complete"   (:initial_sync_status (get-active-table))))
-                    (is (= "complete"   (:initial_sync_status (get-inactive-table)))))))
-              (a/close! syncing-chan)
-              (a/close! completed-chan))))))))
+            (mt/with-temp [:model/Table {stale-table-id :id} {:db_id (mt/id) :name (mt/random-name) :active false}]
+              (let [syncing-chan   (a/chan)
+                    completed-chan (a/chan)]
+                (let [sync-fields! (mt/original-fn #'sync-fields/sync-fields!)
+                      db-id        (mt/id)]
+                  (mt/with-dynamic-fn-redefs [sync-fields/sync-fields! (fn [database]
+                                                                         (when (= db-id (:id database))
+                                                                           (a/>!! syncing-chan ::syncing))
+                                                                         (sync-fields! database))]
+                    (future
+                      (sync/sync-database! (mt/id))
+                      (a/>!! completed-chan ::sync-completed))
+                    (a/<!! syncing-chan)
+                    (testing "for existing tables initial_sync_status is complete while sync is running"
+                      (is (= "complete"   (:initial_sync_status (get-active-table)))))
+                    (testing "for new or previously inactive tables, initial_sync_status is incomplete while sync is running"
+                      (is (= "incomplete" (:initial_sync_status (get-inactive-table)))))
+                    (a/<!! completed-chan)
+                    (testing "initial_sync_status is complete after the sync is finished"
+                      (is (= "complete"   (:initial_sync_status (get-active-table))))
+                      (is (= "complete"   (:initial_sync_status (get-inactive-table)))))
+                    (testing "a Table row that the warehouse does not have stays inactive after the sync"
+                      (is (=? {:active false} (t2/select-one :model/Table :id stale-table-id))))))
+                (a/close! syncing-chan)
+                (a/close! completed-chan)))))))))
 
 (deftest sync-failure-increments-prometheus-counter-test
   (testing "When a sync operation fails, the :metabase-sync/failures counter is incremented"
