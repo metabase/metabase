@@ -58,3 +58,17 @@
     (is (= (set user-ids) (set (keys single))))
     (is (= single (mt/with-partition-size 2
                     (api-keys.db/user-types user-ids))))))
+
+(deftest lock-admin-listed-api-keys-partitions-test
+  (mt/with-temp [:model/ApiKey {active-1 :id} (temp-key-opts)
+                 :model/ApiKey {active-2 :id} (temp-key-opts)
+                 :model/ApiKey {active-3 :id} (temp-key-opts)
+                 :model/ApiKey {paused-1 :id} (assoc (temp-key-opts) :paused_at (now) :paused_by_id (mt/user->id :crowberto))
+                 :model/ApiKey {paused-2 :id} (assoc (temp-key-opts) :paused_at (now) :paused_by_id (mt/user->id :crowberto))
+                 :model/ApiKey {paused-3 :id} (assoc (temp-key-opts) :paused_at (now) :paused_by_id (mt/user->id :crowberto))]
+    (let [ids    [active-1 paused-1 active-2 paused-2 active-3 paused-3]
+          locked (fn [lock-fn] (t2/with-transaction [_conn] (set (map :id (lock-fn ids)))))]
+      (doseq [[lock-fn expected] [[api-keys.db/lock-active-admin-listed-api-keys #{active-1 active-2 active-3}]
+                                  [api-keys.db/lock-paused-admin-listed-api-keys #{paused-1 paused-2 paused-3}]]]
+        (is (= expected (locked lock-fn)))
+        (is (= expected (mt/with-partition-size 2 (locked lock-fn))))))))

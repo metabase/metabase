@@ -6,9 +6,11 @@ import ApiKeysEmptyIllustration from "assets/img/api-keys-empty.svg?component";
 import { EmptyState } from "metabase/common/components/EmptyState";
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { DelayedLoadingAndErrorWrapper } from "metabase/common/components/LoadingAndErrorWrapper/DelayedLoadingAndErrorWrapper";
+import { useMetadataToasts } from "metabase/common/hooks";
 import { SettingsPageWrapper } from "metabase/settings-components";
 import {
   ActionIcon,
+  Badge,
   Box,
   Button,
   Card,
@@ -19,6 +21,7 @@ import {
   Menu,
   Text,
   Title,
+  Tooltip,
   TreeTable,
   type TreeTableColumnDef,
   useTreeTableInstance,
@@ -27,17 +30,46 @@ import * as Urls from "metabase/urls";
 import { formatDateTimeWithUnit } from "metabase/value-formatting";
 import type { ApiKey } from "metabase-types/api";
 
-import { useListApiKeysQuery } from "../../api/api-key";
+import {
+  useListApiKeysQuery,
+  usePauseApiKeyMutation,
+  useResumeApiKeyMutation,
+} from "../../api/api-key";
 
 import { CreateApiKeyModal } from "./CreateApiKeyModal";
 import { DeleteApiKeyModal } from "./DeleteApiKeyModal";
 import { EditApiKeyModal } from "./EditApiKeyModal";
 import S from "./ManageApiKeys.module.css";
+import { PauseAllApiKeysModal } from "./PauseAllApiKeysModal";
 import { formatMaskedKey } from "./utils";
 
-type Modal = null | "create" | "edit" | "delete";
+type Modal = null | "create" | "edit" | "delete" | "pause-all";
 
 const getNodeId = (apiKey: ApiKey) => String(apiKey.id);
+
+function PausedBadge({
+  pausedAt,
+  pausedBy,
+}: {
+  pausedAt: string;
+  pausedBy: ApiKey["paused_by"];
+}) {
+  const pausedOn = formatDateTimeWithUnit(pausedAt, "minute");
+
+  return (
+    <Tooltip
+      label={
+        pausedBy
+          ? t`Paused on ${pausedOn} by ${pausedBy.common_name}`
+          : t`Paused on ${pausedOn}`
+      }
+    >
+      <Badge variant="light" color="warning" flex="0 0 auto">
+        {t`Paused`}
+      </Badge>
+    </Tooltip>
+  );
+}
 
 function ApiKeyActionsMenu({
   apiKey,
@@ -48,6 +80,24 @@ function ApiKeyActionsMenu({
   onEdit: (apiKey: ApiKey) => void;
   onDelete: (apiKey: ApiKey) => void;
 }) {
+  const [pauseApiKey] = usePauseApiKeyMutation();
+  const [resumeApiKey] = useResumeApiKeyMutation();
+  const { sendErrorToast } = useMetadataToasts();
+
+  const handlePause = async () => {
+    const { error } = await pauseApiKey(apiKey.id);
+    if (error) {
+      sendErrorToast(t`Failed to pause API key`);
+    }
+  };
+
+  const handleResume = async () => {
+    const { error } = await resumeApiKey(apiKey.id);
+    if (error) {
+      sendErrorToast(t`Failed to resume API key`);
+    }
+  };
+
   return (
     <Menu shadow="sm" position="bottom-end">
       <Menu.Target>
@@ -66,6 +116,15 @@ function ApiKeyActionsMenu({
         >
           {t`Edit`}
         </Menu.Item>
+        {apiKey.paused_at ? (
+          <Menu.Item leftSection={<Icon name="play" />} onClick={handleResume}>
+            {t`Resume`}
+          </Menu.Item>
+        ) : (
+          <Menu.Item leftSection={<Icon name="pause" />} onClick={handlePause}>
+            {t`Pause`}
+          </Menu.Item>
+        )}
         <Menu.Item
           leftSection={<Icon name="trash" />}
           onClick={() => onDelete(apiKey)}
@@ -92,7 +151,17 @@ function useApiKeyColumns({
         minWidth: 140,
         enableSorting: true,
         accessorFn: (apiKey) => apiKey.name,
-        cell: ({ row }) => <Ellipsified>{row.original.name}</Ellipsified>,
+        cell: ({ row }) => (
+          <Group gap="sm" wrap="nowrap" miw={0}>
+            <Ellipsified>{row.original.name}</Ellipsified>
+            {row.original.paused_at && (
+              <PausedBadge
+                pausedAt={row.original.paused_at}
+                pausedBy={row.original.paused_by}
+              />
+            )}
+          </Group>
+        ),
       },
       {
         id: "group_name",
@@ -223,6 +292,9 @@ export const ManageApiKeys = () => {
   }, []);
 
   const hasKeys = sortedApiKeys.length > 0;
+  const activeKeyCount = sortedApiKeys.filter(
+    (apiKey) => !apiKey.paused_at,
+  ).length;
   const showLoadingOrError = isLoading || Boolean(error);
 
   return (
@@ -231,6 +303,7 @@ export const ManageApiKeys = () => {
         onClose={handleClose}
         modal={modal}
         activeApiKey={activeApiKey}
+        activeKeyCount={activeKeyCount}
       />
       <Group
         justify="space-between"
@@ -252,6 +325,12 @@ export const ManageApiKeys = () => {
             leftSection={<Icon name="key" />}
           >
             {t`View API key usage`}
+          </Button>
+          <Button
+            disabled={activeKeyCount === 0}
+            onClick={() => setModal("pause-all")}
+          >
+            {t`Pause all`}
           </Button>
           <Button variant="filled" onClick={() => setModal("create")}>
             {t`Create an API key`}
@@ -291,10 +370,12 @@ function ApiKeyModals({
   onClose,
   modal,
   activeApiKey,
+  activeKeyCount,
 }: {
   onClose: () => void;
   modal: Modal;
   activeApiKey: ApiKey | null;
+  activeKeyCount: number;
 }) {
   if (modal === "create") {
     return <CreateApiKeyModal onClose={onClose} />;
@@ -306,6 +387,12 @@ function ApiKeyModals({
 
   if (modal === "delete" && activeApiKey) {
     return <DeleteApiKeyModal apiKey={activeApiKey} onClose={onClose} />;
+  }
+
+  if (modal === "pause-all") {
+    return (
+      <PauseAllApiKeysModal activeKeyCount={activeKeyCount} onClose={onClose} />
+    );
   }
 
   return null;

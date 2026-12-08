@@ -7,6 +7,17 @@ summary: Breaking changes to the Metabase API, listed by release.
 
 ## Metabase 0.67.0
 
+- API keys can be paused and resumed. `PUT /api/api-key/:id/pause` pauses a key: requests that present it are
+  answered as if the key did not exist, until `PUT /api/api-key/:id/resume` resumes it. Both are admin-only, return
+  `404 Not Found` for an unknown key and for the SCIM key, and return the key in the shape of `PUT /api/api-key/:id`.
+  The responses of `GET /api/api-key`, `POST /api/api-key`, `PUT /api/api-key/:id` and the two new endpoints contain
+  `paused_at`, when the key was paused, and `paused_by`, the `id` and `common_name` of the user who paused it; both
+  are `null` for an active key. A pause or a resume that changes a key sets its `updated_at` and sets `updated_by` to
+  the user who made it. `PUT /api/api-key/:id` returns `400 Bad Request` for `paused`, `paused_at`,
+  `paused_by` or `paused_by_id` in its body; before, it ignored them. `POST /api/api-key/pause-all`, admin-only and
+  without a body, pauses every active key that `GET /api/api-key` lists, the caller's own key included, and returns
+  `{"paused": n}`, the number of keys it paused. It leaves the SCIM key and keys created afterwards active.
+
 - `PUT /api/table/:id`, `PUT /api/table`, and `POST /api/data-studio/table/edit` no longer accept `authoritative` for
   `data_authority`, and return `400 Bad Request` for it. A migration changes the existing `authoritative` tables:
   uploaded tables become `ingested`, and other tables become `unconfigured`. Responses no longer contain

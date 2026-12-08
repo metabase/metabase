@@ -85,7 +85,7 @@
 
 (def ^:private oss-topics
   "The topics that the audit specs of the models of Metabase store, which are public: they are what the Audit Log keeps."
-  #{:api-key-create :api-key-delete :api-key-regenerate :api-key-update
+  #{:api-key-create :api-key-delete :api-key-pause :api-key-regenerate :api-key-resume :api-key-update
     :cache-config-update
     :card-create :card-delete :card-public-link-created :card-public-link-deleted :card-update
     :channel-create :channel-update

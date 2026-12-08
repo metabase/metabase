@@ -106,6 +106,8 @@
    [:scope                {:optional true} [:maybe [:ref ::scope]]]
    [:single_collection_id {:optional true} [:maybe pos-int?]]
    [:last_used_at         {:optional true} [:maybe [:ref ::timestamp]]]
+   [:paused_at            {:optional true} [:maybe [:ref ::timestamp]]]
+   [:paused_by_id         {:optional true} [:maybe pos-int?]]
    ;; added by the model's after-select hook
    [:masked_key           {:optional true} :string]])
 

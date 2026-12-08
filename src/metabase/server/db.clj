@@ -107,7 +107,10 @@
                                          [:user.locale :user-locale]]
                              :from      [[(t2/table-name :model/ApiKey) :api_key]]
                              :left-join [[(t2/table-name :model/User) :user] [:= :api_key.user_id :user.id]]
-                             :where     [:and [:= :user.is_active true] [:= :api_key.key_prefix placeholder]]
+                             :where     [:and
+                                         [:= :user.is_active true]
+                                         [:= :api_key.paused_at nil]
+                                         [:= :api_key.key_prefix placeholder]]
                              :limit     [:inline 1]}
                             :user.id
                             enable-advanced-permissions?)))))
@@ -129,7 +132,8 @@
 (mu/defn api-key-user-info
   "The API key id, the id of the human who created the key (`api-key-creator-id`, distinct from `metabase-user-id`, the
   key's own service-account user that permission checks use), api key, key scope, superuser/data-analyst/group-manager
-  flags, and locale for the active User whose ApiKey starts with `key-prefix`, or nil if there is none."
+  flags, and locale for the active User whose active (not paused) ApiKey starts with `key-prefix`, or nil if there is
+  none."
   [key-prefix                   :- :string
    enable-advanced-permissions? :- :boolean]
   (when-not (string? key-prefix)

@@ -52,6 +52,8 @@
       (for [api-key api-keys]
         (assoc api-key :group (api-key-id->group (u/the-id api-key)))))))
 
+(methodical/defmethod t2/model-for-automagic-hydration [:model/ApiKey :paused_by] [_original-model _k] :model/User)
+
 (doto :model/ApiKey
   (derive :metabase/model)
   (derive :hook/timestamped?))
@@ -341,17 +343,68 @@
      :masked-key   (mask new-key)
      :prefix       new-prefix}))
 
+(mr/def ::pause-state
+  [:map {:closed true}
+   [:paused_at    [:maybe ::api-keys.schema/timestamp]]
+   [:paused_by_id  [:maybe pos-int?]]
+   [:updated_by_id pos-int?]])
+
+(mu/defn- write-pause-state! :- :int
+  "Write `changes` to the locked ApiKeys `api-keys` and publish their update event. Returns their count."
+  [api-keys :- [:sequential ::api-keys.schema/api-key]
+   changes  :- ::pause-state]
+  (when (seq api-keys)
+    (let [updates (mapv #(assoc changes :id (:id %)) api-keys)]
+      (mdb/update-grouped! :model/ApiKey updates)
+      (events/publish-event! :event/api-key-update
+                             (events/update-event (u/index-by :id api-keys) updates))))
+  (count api-keys))
+
+(defn- pause-state
+  [paused-by-id]
+  {:paused_at (t/offset-date-time) :paused_by_id paused-by-id :updated_by_id paused-by-id})
+
+;; The three writes below don't use `mdb/update-batched!`: each reads its rows with a lock in the statement that
+;; leaves out keys already in the target state, so two concurrent writes cannot both change one key.
+
+(mu/defn pause-api-keys! :- :nil
+  "Pause the active managed ApiKeys with `ids`, recording the time and the User with `paused-by-id`, who also becomes
+  the User that last updated them. A key in `ids` that is already paused keeps its pause time and its Users."
+  [ids          :- [:sequential ::api-keys.schema/id]
+   paused-by-id :- pos-int?]
+  (t2/with-transaction [_conn]
+    (write-pause-state! (api-keys.db/lock-active-admin-listed-api-keys ids) (pause-state paused-by-id)))
+  nil)
+
+(mu/defn resume-api-keys! :- :nil
+  "Resume the paused managed ApiKeys with `ids`, recording the User with `resumed-by-id` as the one that last updated
+  them."
+  [ids           :- [:sequential ::api-keys.schema/id]
+   resumed-by-id :- pos-int?]
+  (t2/with-transaction [_conn]
+    (write-pause-state! (api-keys.db/lock-paused-admin-listed-api-keys ids)
+                        {:paused_at nil :paused_by_id nil :updated_by_id resumed-by-id}))
+  nil)
+
+(mu/defn pause-all-api-keys! :- :int
+  "Pause every active managed ApiKey as [[pause-api-keys!]] does, and return how many."
+  [paused-by-id :- pos-int?]
+  (t2/with-transaction [_conn]
+    (write-pause-state! (api-keys.db/lock-all-active-admin-listed-api-keys) (pause-state paused-by-id))))
+
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/ApiKey [_model]
   {:skip? false})
 
 (defmethod audit/spec :model/ApiKey [_model]
-  {:track          [:name :key_prefix :user_id]
+  {:track          [:name :key_prefix :user_id :paused_at :paused_by_id]
    :track-redacted [:creator_id :key :scope :updated_by_id]
    :skip           [:last_used_at]
    :hydrate        api-keys.audit/hydrate
    :details        api-keys.audit/details
    :topics         {:create :api-key-create
                     :update api-keys.audit/update-topic
-                    :delete :api-key-delete}})
+                    :delete :api-key-delete}
+   :moments        [{:topic :api-key-pause, :when api-keys.audit/paused?, :details api-keys.audit/moment-details}
+                    {:topic :api-key-resume, :when api-keys.audit/resumed?, :details api-keys.audit/moment-details}]})

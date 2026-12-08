@@ -1,0 +1,57 @@
+## Pausing an API key: when it was paused and by whom
+
+databaseChangeLog:
+  - changeSet:
+      id: qhe4o6
+      author: johnswanson
+      comment: Add api_key.paused_at
+      changes:
+        - addColumn:
+            tableName: api_key
+            columns:
+              - column:
+                  name: paused_at
+                  type: ${timestamp_type}
+                  remarks: When the key was paused, null while it is active
+                  constraints:
+                    nullable: true
+
+  - changeSet:
+      id: km5g1j
+      author: johnswanson
+      comment: Add api_key.paused_by_id
+      changes:
+        - addColumn:
+            tableName: api_key
+            columns:
+              - column:
+                  name: paused_by_id
+                  type: int
+                  remarks: The user who paused the key, null while it is active or after that user is deleted
+                  constraints:
+                    nullable: true
+
+  - changeSet:
+      id: xl55sa
+      author: johnswanson
+      comment: Index api_key.paused_by_id
+      changes:
+        - createIndex:
+            tableName: api_key
+            indexName: idx_api_key_paused_by_id
+            columns:
+              - column:
+                  name: paused_by_id
+
+  - changeSet:
+      id: qjuqmn
+      author: johnswanson
+      comment: FK api_key.paused_by_id -> core_user.id
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: api_key
+            baseColumnNames: paused_by_id
+            referencedTableName: core_user
+            referencedColumnNames: id
+            constraintName: fk_api_key_paused_by_id
+            onDelete: SET NULL

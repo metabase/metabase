@@ -12,8 +12,8 @@
    [toucan2.core :as t2]))
 
 (def ^:private admin-listed
-  "The ApiKeys an admin lists and manages through the API keys endpoints: unscoped keys and `:workspace-manager` keys.
-  SCIM keys are managed by the SCIM endpoints."
+  "The managed ApiKeys (aka `admin-listed`, i.e. appearing in the admin panel under API Keys): unscoped keys and
+  `:workspace-manager` keys. SCIM keys belong to the SCIM endpoints."
   [:or [:= :scope nil] [:= :scope "workspace-manager"]])
 
 (mu/defn admin-listed-api-key-count
@@ -37,6 +37,31 @@
   "The ApiKey with `id`, or nil."
   [id :- ms/PositiveInt]
   (t2/select-one :model/ApiKey :id id))
+
+(mu/defn admin-listed-api-key
+  "The ApiKey with `id` when it has no scope or the `:workspace-manager` scope, or nil."
+  [id :- ms/PositiveInt]
+  (t2/select-one :model/ApiKey {:where [:and [:= :id id] admin-listed]}))
+
+(mu/defn lock-active-admin-listed-api-keys :- [:sequential ::api-keys.schema/api-key]
+  "The active managed ApiKeys among those with `ids`, locked for update until the transaction ends."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select :model/ApiKey {:where [:and [:in :id %] admin-listed [:= :paused_at nil]]
+                                                 :for   [:update]})
+                      ids))
+
+(mu/defn lock-paused-admin-listed-api-keys :- [:sequential ::api-keys.schema/api-key]
+  "The paused managed ApiKeys among those with `ids`, locked for update until the transaction ends."
+  [ids :- [:sequential ms/PositiveInt]]
+  (mdb/select-batched #(t2/select :model/ApiKey {:where [:and [:in :id %] admin-listed [:not= :paused_at nil]]
+                                                 :for   [:update]})
+                      ids))
+
+(mu/defn lock-all-active-admin-listed-api-keys :- [:sequential ::api-keys.schema/api-key]
+  "Every active managed ApiKey, locked for update until the transaction ends."
+  []
+  (t2/select :model/ApiKey {:where [:and admin-listed [:= :paused_at nil]]
+                            :for   [:update]}))
 
 (mu/defn api-key-exists?
   "Whether an ApiKey with `id` exists."

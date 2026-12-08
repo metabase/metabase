@@ -113,6 +113,45 @@
           (counted 1)
           (is (= (counted 2) (counted 6))))))))
 
+(deftest pause-write-function-statement-counts-do-not-grow-with-rows-test
+  (mt/with-temp [:model/User {admin-id :id} {:is_superuser true}]
+    (mt/with-model-cleanup [:model/ApiKey]
+      (let [create-keys! (fn [n]
+                           (mapv :id (api-key/create-api-keys!
+                                      (vec (repeatedly n #(hash-map ::api-keys/unhashed-key (api-key/key-with-unique-prefix)
+                                                                    :name                  (mt/random-name)
+                                                                    :user_id               admin-id
+                                                                    :creator_id            admin-id
+                                                                    :updated_by_id         admin-id))))))]
+        (testing "pausing keys"
+          (let [counted (fn [n]
+                          (let [ids (create-keys! n)]
+                            (events.tu/statement-count! #(api-key/pause-api-keys! ids admin-id))))]
+            (counted 1)
+            (is (= (counted 2) (counted 6)))))
+        (testing "resuming keys"
+          (let [counted (fn [n]
+                          (let [ids (create-keys! n)]
+                            (api-key/pause-api-keys! ids admin-id)
+                            (events.tu/statement-count! #(api-key/resume-api-keys! ids admin-id))))]
+            (counted 1)
+            (is (= (counted 2) (counted 6)))))))))
+
+(deftest pause-all-statement-count-does-not-grow-with-rows-test
+  (mt/with-empty-h2-app-db!
+    (mt/with-temp [:model/User {admin-id :id} {:is_superuser true}]
+      (mt/with-model-cleanup [:model/ApiKey]
+        (let [counted (fn [n]
+                        (api-key/create-api-keys!
+                         (vec (repeatedly n #(hash-map ::api-keys/unhashed-key (api-key/key-with-unique-prefix)
+                                                       :name                  (mt/random-name)
+                                                       :user_id               admin-id
+                                                       :creator_id            admin-id
+                                                       :updated_by_id         admin-id))))
+                        (events.tu/statement-count! #(api-key/pause-all-api-keys! admin-id)))]
+          (counted 1)
+          (is (= (counted 2) (counted 6))))))))
+
 (deftest update-and-delete-api-keys-publish-one-event-test
   (mt/with-temp [:model/User {admin-id :id} {:is_superuser true}]
     (mt/with-model-cleanup [:model/ApiKey]

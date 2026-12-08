@@ -130,3 +130,22 @@
          (is (= 404 (:status row))))
        (testing "and the key is still marked as used — the request did authenticate"
          (is (some? (last-used-at! api-key-id))))))))
+
+(deftest a-paused-key-leaves-no-trace-test
+  (testing "a request with a paused key does not move last_used_at and writes no usage-log row"
+    (do-with-api-key!
+     (fn [unmasked-key api-key-id]
+       (let [last-used-at (fn []
+                            (#'ee-usage/flush-last-used-at!)
+                            (->> (mt/user-http-request :crowberto :get 200 "api-key")
+                                 (some #(when (= api-key-id (:id %)) %))
+                                 :last_used_at))]
+         (client/client :get 200 "user/current" (api-key-headers unmasked-key))
+         (let [used-at (last-used-at)
+               rows    (count (rows-for! api-key-id))]
+           (is (some? used-at))
+           (is (= 1 rows))
+           (mt/user-http-request :crowberto :put 200 (format "api-key/%s/pause" api-key-id))
+           (client/client :get 401 "user/current" (api-key-headers unmasked-key))
+           (is (= used-at (last-used-at)))
+           (is (= rows (count (rows-for! api-key-id))))))))))

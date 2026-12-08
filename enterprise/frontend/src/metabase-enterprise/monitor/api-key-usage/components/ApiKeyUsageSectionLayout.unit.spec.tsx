@@ -140,6 +140,8 @@ const createApiKey = (id: number, name: string): ApiKey => ({
   created_at: "2026-11-01T00:00:00Z",
   updated_at: "2026-11-01T00:00:00Z",
   updated_by: { id: ADMIN_USER_ID, common_name: ADMIN_DISPLAY_NAME },
+  paused_at: null,
+  paused_by: null,
   last_used_at: null,
 });
 
