@@ -8,13 +8,16 @@ export function getConnectionCallback(callback: string | null) {
   try {
     const url = new URL(callback);
 
-    if (callback.startsWith("rde://")) {
+    if (callback === "rde://connect") {
       return { type: "desktop" } as const;
     }
 
     if (
       url.protocol === "http:" &&
-      (url.hostname === "127.0.0.1" || url.hostname === "localhost") &&
+      ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) &&
+      url.pathname === "/api/setup/rde-callback" &&
+      !url.search &&
+      !url.hash &&
       !url.username &&
       !url.password
     ) {

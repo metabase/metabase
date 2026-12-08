@@ -35,10 +35,8 @@ import {
 } from "./connection";
 
 function ConnectionAssets({ summary }: { summary: RdeConnectionSummary }) {
-  const { databases, git_sync, llm_provider } = summary;
+  const { databases, git_sync } = summary;
   const databaseCount = databases.length;
-  const model =
-    llm_provider && `${llm_provider.provider}/${llm_provider.model}`;
 
   return (
     <Stack gap="md">
@@ -52,12 +50,6 @@ function ConnectionAssets({ summary }: { summary: RdeConnectionSummary }) {
         <Text fw={600}>{t`Enterprise licence`}</Text>
         <Text>
           {summary.has_licence_token ? t`Included` : t`None configured`}
-        </Text>
-      </div>
-      <div>
-        <Text fw={600}>{t`AI model credential`}</Text>
-        <Text>
-          {model ? t`Included (${model})` : t`Not configured on this instance`}
         </Text>
       </div>
       <div>
@@ -151,6 +143,16 @@ function ConnectionKeys({
 export function RdeConnectPage() {
   const [searchParams] = useSearchParams();
   const state = searchParams.get("state");
+  const publicKey = searchParams.get("public_key");
+  const codeChallenge = searchParams.get("code_challenge");
+  const recipientBound = !!state && !!publicKey && !!codeChallenge;
+  const invalidRequest =
+    (searchParams.has("public_key") ||
+      searchParams.has("code_challenge") ||
+      searchParams.has("state")) &&
+    (!recipientBound ||
+      !/^[A-Za-z0-9_-]{43}$/.test(codeChallenge ?? "") ||
+      !/^[A-Za-z0-9_-]{1,1024}$/.test(publicKey ?? ""));
   const callback = getConnectionCallback(searchParams.get("callback"));
   const incoming =
     searchParams.get("connect") === "1" ||
@@ -180,12 +182,27 @@ export function RdeConnectPage() {
     if (
       !summary?.handoff_enabled ||
       callback.type === "invalid" ||
+      invalidRequest ||
       ticketRequest.isLoading
     ) {
       return;
     }
 
-    const result = await createTicket();
+    if (!recipientBound || !publicKey || !codeChallenge || !state) {
+      if (summary.site_url) {
+        setRedirecting(true);
+        launchConnection(
+          `rde://connect?url=${encodeURIComponent(summary.site_url)}`,
+        );
+      }
+      return;
+    }
+
+    const result = await createTicket({
+      public_key: publicKey,
+      code_challenge: codeChallenge,
+      state,
+    });
     if (!result.data) {
       return;
     }
@@ -223,10 +240,17 @@ export function RdeConnectPage() {
                   role="alert"
                 >{t`This connection request contains an invalid callback URL.`}</Alert>
               )}
+              {invalidRequest && (
+                <Alert
+                  color="error"
+                  role="alert"
+                >{t`This connection request is incomplete. Start a new connection from Metabase Code.`}</Alert>
+              )}
               <Button
                 disabled={
                   !summary.handoff_enabled ||
                   callback.type === "invalid" ||
+                  invalidRequest ||
                   updateRequest.isLoading
                 }
                 onClick={() => setDialogOpen(true)}
@@ -236,7 +260,8 @@ export function RdeConnectPage() {
                 opened={
                   dialogOpen &&
                   summary.handoff_enabled &&
-                  callback.type !== "invalid"
+                  callback.type !== "invalid" &&
+                  !invalidRequest
                 }
                 onClose={closeDialog}
                 closeOnClickOutside={!ticketRequest.isLoading}
@@ -267,8 +292,14 @@ export function RdeConnectPage() {
                   </Stack>
                 ) : (
                   <Stack>
-                    <Text>{t`Allow Metabase Code to connect to ${summary.site_name} and migrate its content?`}</Text>
-                    <Text c="text-secondary">{t`This grants administrator access and shares the configured licence, AI key, Git credentials, and database connection details, including passwords.`}</Text>
+                    <Text>
+                      {recipientBound
+                        ? t`Allow Metabase Code to connect to ${summary.site_name} and migrate its content?`
+                        : t`Open Metabase Code to enter your AI API key and start a secure connection?`}
+                    </Text>
+                    {recipientBound && (
+                      <Text c="text-secondary">{t`This grants administrator access and shares the configured licence, Git credentials, and database connection details, including passwords, encrypted for your app.`}</Text>
+                    )}
                     {ticketRequest.isError && (
                       <Alert
                         color="error"

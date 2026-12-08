@@ -24,13 +24,15 @@ jest.mock("./connection", () => ({
 }));
 
 const PATH = "/admin/settings/metabase-code";
+const PUBLIC_KEY = "testPublicKey";
+const CHALLENGE = "a".repeat(43);
+const BINDING = `&public_key=${PUBLIC_KEY}&code_challenge=${CHALLENGE}`;
 const SUMMARY: RdeConnectionSummary = {
   site_url: "http://127.0.0.1:3101",
   site_name: "Production (demo)",
   user_email: "admin@prod.test",
   handoff_enabled: true,
   has_licence_token: true,
-  llm_provider: { provider: "anthropic", model: "claude-sonnet-4-6" },
   git_sync: {
     enabled: true,
     url: "https://github.com/org/repo.git",
@@ -80,9 +82,7 @@ describe("RdeConnectPage", () => {
       screen.getByText("Signed in as admin@prod.test"),
     ).toBeInTheDocument();
     expect(screen.getByText("Included")).toBeInTheDocument();
-    expect(
-      screen.getByText("Included (anthropic/claude-sonnet-4-6)"),
-    ).toBeInTheDocument();
+    expect(screen.queryByText("AI model credential")).not.toBeInTheDocument();
     expect(
       screen.getByText("Git sync: https://github.com/org/repo.git (main)"),
     ).toBeInTheDocument();
@@ -107,7 +107,10 @@ describe("RdeConnectPage", () => {
     expect(await screen.findByRole("status")).toHaveTextContent(
       "open Metabase Code",
     );
-    expect(connection.launchConnection).toHaveBeenCalledTimes(1);
+    expect(connection.launchConnection).toHaveBeenCalledWith(
+      "rde://connect?url=http%3A%2F%2F127.0.0.1%3A3101",
+    );
+    expect(fetchMock.callHistory.called("path:/api/ee/rde/ticket")).toBe(false);
   });
 
   it.each([
@@ -116,6 +119,11 @@ describe("RdeConnectPage", () => {
     "http://localhost@external.example/callback",
     "https://localhost:1234/callback",
     "//localhost:1234/callback",
+    "rde://unexpected",
+    "rde://connect?extra=1",
+    "http://127.0.0.1:4321/unexpected",
+    "http://127.0.0.1:4321/api/setup/rde-callback?extra=1",
+    "http://127.0.0.1:4321/api/setup/rde-callback#fragment",
   ])("rejects callback %s", async (callback) => {
     const user = setup({ search: `?callback=${encodeURIComponent(callback)}` });
 
@@ -133,7 +141,7 @@ describe("RdeConnectPage", () => {
 
   it("launches a freshly minted desktop link after explicit confirmation", async () => {
     const user = setup({
-      search: "?state=state%2Fvalue%2B&callback=rde%3A%2F%2Fconnect",
+      search: `?state=state%2Fvalue%2B&callback=rde%3A%2F%2Fconnect${BINDING}`,
     });
     const expected =
       "rde://connect?url=http%3A%2F%2F127.0.0.1%3A3101&ticket=ticket%2Fvalue%2B&state=state%2Fvalue%2B";
@@ -148,14 +156,23 @@ describe("RdeConnectPage", () => {
     );
     expect(connection.launchConnection).toHaveBeenCalledWith(expected);
     expect(connection.launchConnection).toHaveBeenCalledTimes(1);
+    expect(
+      fetchMock.callHistory.lastCall("path:/api/ee/rde/ticket")?.options.body,
+    ).toBe(
+      JSON.stringify({
+        public_key: PUBLIC_KEY,
+        code_challenge: CHALLENGE,
+        state: "state/value+",
+      }),
+    );
   });
 
   it.each(["localhost", "127.0.0.1"])(
     "returns a ticket to %s",
     async (hostname) => {
-      const callback = `http://${hostname}:4321/ready?keep=1&ticket=stale`;
+      const callback = `http://${hostname}:4321/api/setup/rde-callback`;
       const user = setup({
-        search: `?connect=1&state=abc&callback=${encodeURIComponent(callback)}`,
+        search: `?connect=1&state=abc&callback=${encodeURIComponent(callback)}${BINDING}`,
       });
 
       await user.click(
@@ -164,11 +181,22 @@ describe("RdeConnectPage", () => {
 
       await waitFor(() => {
         expect(connection.launchConnection).toHaveBeenCalledWith(
-          `http://${hostname}:4321/ready?keep=1&ticket=ticket%2Fvalue%2B&url=http%3A%2F%2F127.0.0.1%3A3101&state=abc`,
+          `http://${hostname}:4321/api/setup/rde-callback?url=http%3A%2F%2F127.0.0.1%3A3101&ticket=ticket%2Fvalue%2B&state=abc`,
         );
       });
     },
   );
+
+  it("rejects an incomplete recipient binding", async () => {
+    setup({ search: "?connect=1&state=test-state&public_key=testPublicKey" });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "connection request is incomplete",
+    );
+    expect(
+      screen.getByRole("button", { name: "Connect Metabase Code" }),
+    ).toBeDisabled();
+    expect(fetchMock.callHistory.called("path:/api/ee/rde/ticket")).toBe(false);
+  });
 
   it("enables connecting after the handoff setting is turned on", async () => {
     const settings = setupStatefulSettingsEndpoints({

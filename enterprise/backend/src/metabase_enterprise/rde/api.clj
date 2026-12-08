@@ -14,8 +14,6 @@
    [metabase.driver.util :as driver.u]
    [metabase.global-system.mutable-component :as mc]
    [metabase.global-system.system :as global-system]
-   [metabase.llm.provider :as llm.provider]
-   [metabase.llm.settings :as llm.settings]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
    [metabase.request.core :as request]
@@ -23,33 +21,104 @@
    [metabase.system.core :as system]
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]]
+   [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.secret :as u.secret]))
+   [metabase.util.secret :as u.secret])
+  (:import
+   (java.net URI)
+   (java.nio.charset StandardCharsets)
+   (java.security KeyFactory MessageDigest SecureRandom)
+   (java.security.interfaces RSAPublicKey)
+   (java.security.spec MGF1ParameterSpec X509EncodedKeySpec)
+   (java.util Arrays Base64)
+   (javax.crypto Cipher)
+   (javax.crypto.spec GCMParameterSpec OAEPParameterSpec PSource$PSpecified SecretKeySpec)))
+
+(set! *warn-on-reflection* true)
 
 (def ^:private ticket-lifetime-seconds 120)
 
 (def ^:private tickets
   (global-system/mutable-component-handle ::tickets (constantly {})))
 
-(def ^:private provider-order ["anthropic" "openai" "openrouter" "mistral"])
+(defn- utf8 [^String value]
+  (.getBytes value StandardCharsets/UTF_8))
+
+(defn- base64url [^bytes value]
+  (.encodeToString (.withoutPadding (Base64/getUrlEncoder)) value))
+
+(defn- decode-base64url [^String value]
+  (.decode (Base64/getUrlDecoder) value))
+
+(defn- recipient-key [encoded]
+  (api/check-400 (and (string? encoded) (<= (count encoded) 1024)
+                      (re-matches #"[A-Za-z0-9_-]+" encoded))
+                 (tru "Start a new connection from Metabase Code."))
+  (let [key (try
+              (.generatePublic (KeyFactory/getInstance "RSA") (X509EncodedKeySpec. (decode-base64url encoded)))
+              (catch Exception _ nil))]
+    (api/check-400 (and (instance? RSAPublicKey key)
+                        (= 2048 (.bitLength (.getModulus ^RSAPublicKey key))))
+                   (tru "Metabase Code must provide a 2048-bit RSA public key."))
+    key))
+
+(defn- secure-site-url [url]
+  (let [uri (try (URI. url) (catch Exception _ nil))]
+    (api/check-400 (and uri (.getHost uri)
+                        (nil? (.getUserInfo uri)) (nil? (.getQuery uri)) (nil? (.getFragment uri))
+                        (or (= "https" (.getScheme uri))
+                            (and (= "http" (.getScheme uri))
+                                 (contains? #{"127.0.0.1" "localhost" "[::1]"} (.getHost uri)))))
+                   (tru "Metabase Code requires an HTTPS site URL. HTTP is allowed only for local development.")))
+  url)
+
+(defn- proof-matches? [{:keys [code-challenge]} verifier]
+  (and (string? verifier) (re-matches #"[A-Za-z0-9_-]{43,128}" verifier)
+       (MessageDigest/isEqual (utf8 code-challenge)
+                              (utf8 (base64url (.digest (MessageDigest/getInstance "SHA-256") (utf8 verifier)))))))
 
 (defn- prune-expired-tickets [entries now-ms]
   (into {} (filter (fn [[_ {:keys [expires-at-ms]}]] (>= expires-at-ms now-ms))) entries))
 
-(defn- mint-ticket! [user-id]
+(defn- mint-ticket! [user-id binding]
   (let [ticket (str (random-uuid))
         now-ms (t/to-millis-from-epoch (t/instant))]
     (mc/swap! tickets
               #(assoc (prune-expired-tickets % now-ms) ticket
-                      {:user-id user-id, :expires-at-ms (+ now-ms (u/seconds->ms ticket-lifetime-seconds))}))
+                      (assoc binding :user-id user-id :expires-at-ms (+ now-ms (u/seconds->ms ticket-lifetime-seconds)))))
     ticket))
 
-(defn- consume-ticket! [ticket]
+(defn- consume-ticket! [ticket verifier]
   (let [now-ms (t/to-millis-from-epoch (t/instant))
-        [before] (mc/swap-vals! tickets #(prune-expired-tickets (dissoc % ticket) now-ms))
+        [before after] (mc/swap-vals! tickets
+                                      (fn [entries]
+                                        (let [entries (prune-expired-tickets entries now-ms)]
+                                          (if (some-> (get entries ticket) (proof-matches? verifier))
+                                            (dissoc entries ticket)
+                                            entries))))
         entry (get before ticket)]
-    (when (and entry (>= (:expires-at-ms entry) now-ms))
+    (when (and entry (not (contains? after ticket)) (>= (:expires-at-ms entry) now-ms)
+               (proof-matches? entry verifier))
       entry)))
+
+(defn- encrypt-bundle [ticket {:keys [public-key state site-url]} bundle]
+  (let [random        (SecureRandom.)
+        key           (byte-array 32)
+        iv            (byte-array 12)
+        _             (.nextBytes random key)
+        _             (.nextBytes random iv)
+        cipher        (Cipher/getInstance "AES/GCM/NoPadding")
+        _             (.init cipher Cipher/ENCRYPT_MODE (SecretKeySpec. key "AES") (GCMParameterSpec. 128 iv))
+        _             (.updateAAD cipher (utf8 (str ticket "\n" state "\n" site-url)))
+        ciphertext    (.doFinal cipher (utf8 (json/encode bundle)))
+        rsa           (Cipher/getInstance "RSA/ECB/OAEPWithSHA-256AndMGF1Padding")
+        _             (.init rsa Cipher/ENCRYPT_MODE ^RSAPublicKey public-key
+                             (OAEPParameterSpec. "SHA-256" "MGF1" MGF1ParameterSpec/SHA256 PSource$PSpecified/DEFAULT))]
+    {:version       1
+     :encrypted_key (base64url (.doFinal rsa key))
+     :iv            (base64url iv)
+     :ciphertext    (base64url (Arrays/copyOfRange ciphertext 0 (- (alength ciphertext) 16)))
+     :tag           (base64url (Arrays/copyOfRange ciphertext (- (alength ciphertext) 16) (alength ciphertext)))}))
 
 (defn- check-handoff-enabled []
   (api/check (rde.settings/metabase-code-handoff-enabled) 403
@@ -61,20 +130,11 @@
 (defn- site-url []
   (some-> (system/site-url) (str/replace #"/+$" "")))
 
-(defn- llm-credential [provider model api-key]
-  (when (and (some #{provider} provider-order) (nonblank model) (nonblank api-key))
-    {:provider provider, :model model, :api_key api-key}))
-
-(defn- llm-config []
-  (let [{:keys [type model credentials]} (llm.provider/resolve-model-ref (setting/get :llm-metabot-provider))]
-    (or (llm-credential type model (:api-key credentials))
-        (let [by-type (group-by :type (llm.provider/connections))]
-          (some (fn [provider]
-                  (let [model (if (= provider "openai")
-                                (llm.settings/llm-openai-model)
-                                (llm.provider/default-model provider))]
-                    (some #(llm-credential provider model (get-in % [:config :api-key])) (get by-type provider))))
-                provider-order)))))
+(defn- check-secure-request [http-request]
+  (let [url (secure-site-url (site-url))]
+    (when (= "https" (.getScheme (URI. url)))
+      (api/check (= :https (request/https-state http-request)) 403
+                 (tru "Metabase Code requires an HTTPS connection.")))))
 
 (defn- git-sync-config []
   {:enabled (boolean (setting/get :remote-sync-enabled))
@@ -113,10 +173,6 @@
   "Database metadata included in the Metabase Code handoff."
   [:map [:id pos-int?] [:name :string] [:engine :string] [:workspaces :boolean]])
 
-(mr/def ::llm-provider
-  "The selected LLM provider and model for the Metabase Code handoff."
-  [:map [:provider :string] [:model :string]])
-
 (mr/def ::git-sync
   "Git integration settings shown in the Metabase Code handoff."
   [:map [:enabled :boolean] [:url [:maybe :string]] [:branch [:maybe :string]]])
@@ -128,7 +184,6 @@
       [:user_email :string]
       [:handoff_enabled :boolean]
       [:has_licence_token :boolean]
-      [:llm_provider [:maybe ::llm-provider]]
       [:git_sync [:merge ::git-sync [:map [:has_token :boolean]]]]
       [:databases [:sequential ::database-summary]]
       [:api_keys [:sequential [:map
@@ -144,7 +199,6 @@
    :user_email        (:email @api/*current-user*)
    :handoff_enabled   (rde.settings/metabase-code-handoff-enabled)
    :has_licence_token (some? (nonblank (premium-features/premium-embedding-token)))
-   :llm_provider      (some-> (llm-config) (dissoc :api_key))
    :git_sync          (assoc (git-sync-config) :has_token (some? (nonblank (setting/get :remote-sync-token))))
    :databases         (mapv database-summary (rde.db/databases))
    :api_keys          (rde.db/handoff-api-keys api-key-name-prefix)})
@@ -159,12 +213,19 @@
 (api.macros/defendpoint :post "/ticket"
   :- [:map {:openapi/response-schema ::ticket-response} [:status [:= 200]] [:body ::ticket-response]]
   "Mint a single-use Metabase Code connection ticket for the current administrator."
-  []
+  [_route-params _query-params
+   {:keys [public_key code_challenge state]} :- [:map
+                                                 [:public_key :string]
+                                                 [:code_challenge [:re #"[A-Za-z0-9_-]{43}"]]
+                                                 [:state [:string {:min 1 :max 256}]]]
+   http-request]
   (api/check-superuser)
   (check-handoff-enabled)
-  (let [url (site-url)]
+  (check-secure-request http-request)
+  (let [url (secure-site-url (site-url))
+        key (recipient-key public_key)]
     (api/check-400 (nonblank url) (tru "Set the site URL before connecting to Metabase Code."))
-    (private-response {:ticket     (mint-ticket! api/*current-user-id*)
+    (private-response {:ticket     (mint-ticket! api/*current-user-id* {:public-key key :code-challenge code_challenge :state state :site-url url})
                        :site_url   url
                        :expires_in ticket-lifetime-seconds})))
 
@@ -173,28 +234,37 @@
   [:map
    [:instance [:map [:url [:maybe :string]] [:site_name :string] [:user_email :string] [:api_key :string]]]
    [:licence_token [:maybe :string]]
-   [:llm [:maybe [:merge ::llm-provider [:map [:api_key :string]]]]]
    [:git_sync [:merge ::git-sync [:map [:type :string] [:token [:maybe :string]]]]]
    [:databases [:sequential [:merge ::database-summary
                              [:map [:details [:maybe :map]] [:write_details [:maybe :map]]]]]]])
 
+(mr/def ::encrypted-bundle
+  "The recipient-bound authenticated encrypted onboarding bundle."
+  [:map [:version [:= 1]] [:encrypted_key :string] [:iv :string] [:ciphertext :string] [:tag :string]])
+
 (api.macros/defendpoint :post "/exchange"
-  :- [:or {:openapi/response-schema ::onboarding-bundle}
-      [:map [:status [:= 200]] [:body ::onboarding-bundle]]
+  :- [:or {:openapi/response-schema ::encrypted-bundle}
+      [:map [:status [:= 200]] [:body ::encrypted-bundle]]
       [:map [:status [:= 401]] [:body [:map [:error :string] [:message :string]]]]]
-  "Exchange a single-use connection ticket for the Metabase Code onboarding bundle."
-  [_route-params _query-params {:keys [ticket]} :- [:maybe [:map [:ticket {:optional true} [:maybe :string]]]]]
+  "Redeem an administrator-approved ticket using the requesting app's proof key."
+  [_route-params _query-params
+   {:keys [ticket code_verifier]} :- [:maybe [:map
+                                              [:ticket {:optional true} [:maybe :string]]
+                                              [:code_verifier {:optional true} [:maybe :string]]]]
+   http-request]
   (check-handoff-enabled)
-  (if-let [{:keys [user-id]} (consume-ticket! ticket)]
+  (check-secure-request http-request)
+  (if-let [{:keys [user-id site-url] :as binding} (consume-ticket! ticket code_verifier)]
     (let [email  (api/check-403 (rde.db/active-admin-email user-id))
-          bundle {:instance      {:url (site-url), :site_name (appearance/site-name), :user_email email}
+          _      (api/check-400 (= site-url (secure-site-url (metabase-enterprise.rde.api/site-url)))
+                                (tru "The site URL changed. Start a new connection from Metabase Code."))
+          bundle {:instance      {:url site-url, :site_name (appearance/site-name), :user_email email}
                   :licence_token (nonblank (premium-features/premium-embedding-token))
-                  :llm           (llm-config)
                   :git_sync      (assoc (git-sync-config)
                                         :type (name (or (setting/get :remote-sync-type) :read-only))
                                         :token (nonblank (setting/get :remote-sync-token)))
                   :databases     (mapv database-config (rde.db/databases))}]
-      (private-response (assoc-in bundle [:instance :api_key] (create-admin-api-key! user-id))))
+      (private-response (encrypt-bundle ticket binding (assoc-in bundle [:instance :api_key] (create-admin-api-key! user-id)))))
     {:status 401
      :body   {:error   "invalid_or_expired_ticket"
               :message "This connection ticket is invalid or expired. Try connecting again."}}))
@@ -202,9 +272,11 @@
 (defn- +auth-except-exchange [handler]
   (let [authenticated-handler (+auth handler)]
     (fn [{:keys [request-method path-info] :as request} respond raise]
-      (if (and (= request-method :post) (= path-info "/exchange"))
-        (handler request respond raise)
-        (authenticated-handler request respond raise)))))
+      (let [respond (fn [response]
+                      (respond (assoc-in response [:headers "Cache-Control"] "no-store")))]
+        (if (and (= request-method :post) (= path-info "/exchange"))
+          (handler request respond raise)
+          (authenticated-handler request respond raise))))))
 
 (def ^{:arglists '([request respond raise])} routes
   "Ring routes for `/api/ee/rde`."

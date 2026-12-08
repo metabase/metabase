@@ -9,7 +9,6 @@ export type RdeConnectionSummary = {
   user_email: string;
   handoff_enabled: boolean;
   has_licence_token: boolean;
-  llm_provider: { provider: string; model: string } | null;
   git_sync: {
     enabled: boolean;
     url: string | null;
@@ -37,8 +36,11 @@ const rdeApi = EnterpriseApi.injectEndpoints({
       query: () => "/api/ee/rde/summary",
       providesTags: [tag("session-properties"), listTag("api-key")],
     }),
-    createRdeConnectionTicket: builder.mutation<RdeConnectionTicket, void>({
-      query: () => ({ method: "POST", url: "/api/ee/rde/ticket" }),
+    createRdeConnectionTicket: builder.mutation<
+      RdeConnectionTicket,
+      { public_key: string; code_challenge: string; state: string }
+    >({
+      query: (body) => ({ method: "POST", url: "/api/ee/rde/ticket", body }),
     }),
   }),
 });
