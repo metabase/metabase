@@ -3,6 +3,11 @@ name: Driver Tests
 on:
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       skip:
         type: boolean
         default: false
@@ -23,10 +28,19 @@ env:
   CI_CONDUCTOR_WEBHOOK_SECRET: ${{ secrets.CI_CONDUCTOR_WEBHOOK_SECRET }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: drivers.yml
+      map: ${{ inputs.runner-map }}
+
   # This job determines which driver tests should run based on PR context.
   # All decision logic is consolidated in mage driver-decisions.
   determine-driver-skips:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - determine-driver-skips'] }}
     outputs:
       # All driver run decisions (from mage driver-decisions)
       h2-should-run: ${{ steps.driver-decisions.outputs.h2-should-run }}
@@ -85,9 +99,9 @@ jobs:
         shell: bash
 
   be-tests-athena-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.athena-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-athena-ee'] }}
     timeout-minutes: 60
     env:
       CI: 'true'
@@ -115,9 +129,9 @@ jobs:
         quarantine-engine: ${{ vars.QUARANTINE_ENGINE }}
 
   be-tests-bigquery-cloud-sdk-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.bigquery-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-bigquery-cloud-sdk-ee'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -176,9 +190,9 @@ jobs:
         logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-clickhouse-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.clickhouse-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-clickhouse-ee'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -238,9 +252,9 @@ jobs:
         logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-druid-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.druid-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-druid-ee'] }}
     timeout-minutes: 60
     env:
       CI: 'true'
@@ -266,9 +280,9 @@ jobs:
         quarantine-engine: ${{ vars.QUARANTINE_ENGINE }}
 
   be-tests-druid-jdbc-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.druid-jdbc-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-druid-jdbc-ee'] }}
     timeout-minutes: 60
     env:
       CI: 'true'
@@ -294,9 +308,9 @@ jobs:
         quarantine-engine: ${{ vars.QUARANTINE_ENGINE }}
 
   be-tests-databricks-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.databricks-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-databricks-ee'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -344,9 +358,9 @@ jobs:
   # but for the time being let's just get rid of the full duplication and just
   # run the tests that are affected by the multi-catalog behavior.
   be-tests-databricks-multi-catalog-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.databricks-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-databricks-multi-catalog-ee'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -381,9 +395,9 @@ jobs:
         quarantine-engine: ${{ vars.QUARANTINE_ENGINE }}
 
   be-tests-h2:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.h2-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-h2'] }}
     timeout-minutes: 60
     env:
       CI: 'true'
@@ -401,9 +415,9 @@ jobs:
         quarantine-engine: ${{ vars.QUARANTINE_ENGINE }}
 
   be-tests-h2-oss:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.h2-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-h2-oss'] }}
     timeout-minutes: 60
     env:
       CI: 'true'
@@ -422,9 +436,9 @@ jobs:
         quarantine-engine: ${{ vars.QUARANTINE_ENGINE }}
 
   be-tests-mysql-mariadb:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mysql-mariadb-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mysql-mariadb'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -559,9 +573,9 @@ jobs:
           logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-mongo:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -619,9 +633,9 @@ jobs:
         logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-mongo-ssl:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-ssl-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo-ssl'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -675,9 +689,9 @@ jobs:
           quarantine-engine: ${{ vars.QUARANTINE_ENGINE }}
 
   be-tests-mongo-sharded-cluster-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.mongo-sharded-cluster-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-mongo-sharded-cluster-ee'] }}
     timeout-minutes: 60
     env:
       CI: 'true'
@@ -700,9 +714,9 @@ jobs:
         quarantine-engine: ${{ vars.QUARANTINE_ENGINE }}
 
   be-tests-oracle:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.oracle-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-oracle'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -765,9 +779,9 @@ jobs:
         quarantine-engine: ${{ vars.QUARANTINE_ENGINE }}
 
   be-tests-postgres:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.postgres-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-postgres'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -876,9 +890,9 @@ jobs:
           logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-presto-jdbc-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.presto-jdbc-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-presto-jdbc-ee'] }}
     timeout-minutes: 60
     env:
       CI: 'true'
@@ -937,9 +951,9 @@ jobs:
         quarantine-engine: ${{ vars.QUARANTINE_ENGINE }}
 
   be-tests-redshift-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.redshift-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-redshift-ee'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -1034,9 +1048,9 @@ jobs:
         logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-snowflake-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.snowflake-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-snowflake-ee'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -1096,9 +1110,9 @@ jobs:
         logs-artifact-suffix: ${{ matrix.job.name }} ${{ matrix.version.name }}
 
   be-tests-sparksql-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.sparksql-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-sparksql-ee'] }}
     timeout-minutes: 60
     env:
       CI: 'true'
@@ -1122,9 +1136,9 @@ jobs:
         quarantine-engine: ${{ vars.QUARANTINE_ENGINE }}
 
   be-tests-sqlite-ee:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.sqlite-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-sqlite-ee'] }}
     timeout-minutes: 60
     env:
       CI: 'true'
@@ -1143,9 +1157,9 @@ jobs:
         quarantine-engine: ${{ vars.QUARANTINE_ENGINE }}
 
   be-tests-sqlserver:
-    needs: determine-driver-skips
+    needs: [determine-driver-skips, runners]
     if: ${{ needs.determine-driver-skips.outputs.sqlserver-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-sqlserver'] }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -1263,9 +1277,9 @@ jobs:
       docker_password: ${{ steps.login-ecr.outputs.docker_password }}
 
   be-tests-vertica-ee:
-    needs: [determine-driver-skips, login-to-ecr]
+    needs: [determine-driver-skips, login-to-ecr, runners]
     if: ${{ needs.determine-driver-skips.outputs.vertica-should-run == 'true' }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['drivers - be-tests-vertica-ee'] }}
     timeout-minutes: 60
     env:
       CI: 'true'

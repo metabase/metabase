@@ -3,6 +3,11 @@ name: Backend
 on:
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       skip:
         type: boolean
         default: false
@@ -23,9 +28,18 @@ env:
   CI_CONDUCTOR_WEBHOOK_SECRET: ${{ secrets.CI_CONDUCTOR_WEBHOOK_SECRET }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: backend.yml
+      map: ${{ inputs.runner-map }}
+
   be-linter-clj-kondo:
     if: ${{ !inputs.skip }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-linter-clj-kondo'] }}
     timeout-minutes: 10
     name: Clj-Kondo
     steps:
@@ -37,7 +51,8 @@ jobs:
 
   be-linter-eastwood:
     if: ${{ !inputs.skip }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-linter-eastwood'] }}
     timeout-minutes: 20
     name: Eastwood
     steps:
@@ -49,7 +64,8 @@ jobs:
 
   be-tests:
     if: ${{ !inputs.skip }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-tests'] }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -198,7 +214,8 @@ jobs:
   # as `:dev` dependencies). See #27009 for more context.
   be-check:
     if: ${{ !inputs.skip }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-check'] }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -214,7 +231,8 @@ jobs:
 
   be-cljfmt:
     if: ${{ !inputs.skip }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-cljfmt'] }}
     timeout-minutes: 10
     name: Cljfmt
     steps:

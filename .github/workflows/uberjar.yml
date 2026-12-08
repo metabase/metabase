@@ -14,6 +14,11 @@ on:
         required: false
   workflow_call:
     inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
       commit:
         description: "Optional full-length commit SHA-1 hash"
         type: string
@@ -21,8 +26,17 @@ on:
         required: false
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: uberjar.yml
+      map: ${{ inputs.runner-map }}
+
   setup:
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    needs: runners
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['uberjar - setup'] }}
     timeout-minutes: 5
     outputs:
       build_editions: ${{ steps.matrix.outputs.build_editions }}
@@ -82,10 +96,10 @@ jobs:
             core.setOutput('node_version', requirements.node);
 
   build:
-    needs: [setup]
+    needs: [setup, runners]
     if: ${{ needs.setup.outputs.build_editions != '[]' }}
     name: build (${{ matrix.edition }})
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['uberjar - build'] }}
     timeout-minutes: 20
     strategy:
       matrix:
