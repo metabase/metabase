@@ -319,7 +319,9 @@
     (testing "the published parameters hold no `reasoning`, which no code reads"
       (is (not (contains? (:properties parameters) :reasoning))))
     (testing "the description holds no repository path"
-      (is (not (str/includes? description "resources/"))))))
+      (is (not (str/includes? description "resources/"))))
+    (testing "the description says that the tool takes an MBQL 5 query"
+      (is (str/includes? description "MBQL 5")))))
 
 (deftest construct-notebook-query-accepts-reasoning-test
   (testing "a call that still sends `reasoning` passes the argument check"

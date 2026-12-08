@@ -1517,7 +1517,8 @@
 (def ^:private tool-description
   "What the model is told `construct_notebook_query` is."
   (str
-   "Construct and visualize a notebook query from a metric, model, or table.\n"
+   "Construct and visualize a notebook query from a metric, model, or table. "
+   "Prefer it whenever a notebook query can answer the question; it takes an MBQL 5 query as a JSON object.\n"
    "\n"
    "`title` is shown above the chart. `description` says in one or two sentences what the chart shows "
    "(metric, grouping, notable filter); if the chart is saved, the saved question keeps it."))
