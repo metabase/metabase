@@ -1014,11 +1014,11 @@ describe("notifications", { tags: "@external" }, () => {
     cy.log("should confirm the delete and say that no alert uses the webhook");
     cy.findByTestId("confirm-modal").within(() => {
       cy.findByRole("heading", { name: "Delete this webhook?" }).should(
-        "exist",
+        "be.visible",
       );
       cy.findByText(
         "No alerts or dashboard subscriptions send to this webhook. You can't undo this.",
-      ).should("exist");
+      ).should("be.visible");
       cy.button("Delete").click();
     });
 
