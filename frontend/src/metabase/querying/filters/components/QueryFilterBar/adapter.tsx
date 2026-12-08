@@ -23,6 +23,7 @@ import {
 } from "./columns";
 import { buildFilterClause, findOperator, getOperators } from "./operators";
 import { toFilterClause } from "./query-to-stages";
+import { renderValuePicker } from "./value-pickers";
 
 const toFilter = (
   query: Lib.Query,
@@ -155,7 +156,7 @@ export const createQueryAdapter = (
       formatValues: ({ values }) => values.map(String).join(", "),
       renderExternalEditor: (props) =>
         renderExternalEditor(query, stageIndex, props),
-      renderValuePicker: () => null, // TODO: unimplemented
+      renderValuePicker: (props) => renderValuePicker(query, props),
     }),
   };
 };

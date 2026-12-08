@@ -9,7 +9,10 @@ import {
   getTiptapEditor,
   typeText,
 } from "__support__/filter-bar";
-import { setupDatabaseEndpoints } from "__support__/server-mocks";
+import {
+  setupDatabaseEndpoints,
+  setupFieldValuesEndpoint,
+} from "__support__/server-mocks";
 import {
   act,
   renderWithProviders,
@@ -19,7 +22,10 @@ import {
 } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
-import { createSampleDatabase } from "metabase-types/api/mocks/presets";
+import {
+  PRODUCT_CATEGORY_VALUES,
+  createSampleDatabase,
+} from "metabase-types/api/mocks/presets";
 
 import {
   createQuery,
@@ -211,5 +217,81 @@ describe("QueryFilterBar", () => {
 
     expect(onChange).toHaveBeenCalledTimes(1);
     expect(within(getEditor()).getByText("(")).toBeInTheDocument();
+  });
+
+  describe("value list", () => {
+    const goToValues = async (column: string, operator: string) => {
+      await focusBar();
+      await typeText(column);
+      await userEvent.keyboard("{Enter}");
+      await userEvent.click(screen.getByText(operator, { exact: true }));
+    };
+
+    const getValueOption = (name: string) =>
+      screen.findByRole("option", { name });
+
+    const getFilterValues = (query: Lib.Query) =>
+      Lib.filters(query, 0).map((filter) => {
+        const parts = Lib.filterParts(query, 0, filter);
+        return parts && "values" in parts ? parts.values : null;
+      });
+
+    beforeEach(() => {
+      setupFieldValuesEndpoint(PRODUCT_CATEGORY_VALUES);
+    });
+
+    it("adds the checked values on Enter", async () => {
+      const { onChange, getNewQuery } = await setup();
+      await goToValues("category", "Is");
+
+      await userEvent.click(await getValueOption("Gadget"));
+      await userEvent.click(await getValueOption("Widget"));
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(await getValueOption("Gadget")).toBeChecked();
+
+      await userEvent.keyboard("{Enter}");
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(getFilterValues(getNewQuery())).toEqual([["Gadget", "Widget"]]);
+    });
+
+    it("checks the first match of the typed text on Enter", async () => {
+      const { onChange, getNewQuery } = await setup();
+      await goToValues("category", "Is not");
+      await getValueOption("Gadget");
+
+      await typeText("wid");
+      await userEvent.keyboard("{Enter}");
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(await getValueOption("Widget")).toBeChecked();
+
+      await userEvent.keyboard("{Enter}");
+
+      expect(getFilterNames(getNewQuery(), 0)).toEqual([
+        "Category is not Widget",
+      ]);
+    });
+
+    it("adds a typed value the list does not have", async () => {
+      const { getNewQuery } = await setup();
+      await goToValues("category", "Is");
+      await getValueOption("Gadget");
+
+      await typeText("Gear");
+
+      expect(screen.getByText("Press Enter to use “Gear”")).toBeInTheDocument();
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterValues(getNewQuery())).toEqual([["Gear"]]);
+    });
+
+    it("does not show a list for an operator that matches part of a value", async () => {
+      await setup();
+
+      await goToValues("category", "Contains");
+
+      expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    });
   });
 });
