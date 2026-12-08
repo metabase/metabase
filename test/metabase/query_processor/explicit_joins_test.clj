@@ -1538,7 +1538,7 @@
                                [:asc &o.orders.id]]
                  :limit       3})))))))
 
-(deftest datetime-diff-with-card-join-test
+(deftest ^:mb/report-timezone-parallel datetime-diff-with-card-join-test
   (testing "datetime-diff between a table field and a joined card field should produce correct results (#71551)"
     (mt/test-drivers (mt/normal-drivers-with-feature :left-join :expressions :datetime-diff)
       (mt/with-report-timezone-id! "US/Pacific"
