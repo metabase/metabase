@@ -15,15 +15,24 @@
 (defn- collect-freshness! []
   ;; Drop stale labels even if reading the new active identity fails.
   (analytics.interface/clear! :metabase-search/last-successful-reindex-timestamp-seconds)
-  (let [coordinate {:engine    :appdb
-                    :lang-code (i18n/site-locale-string)
-                    :version   (search.index/index-version)}
-        completed  (when (some #{:search.engine/appdb} (search.engine/active-engines))
-                     (search.db/active-index-completion coordinate))]
-    (when completed
-      (analytics.interface/set-gauge! :metabase-search/last-successful-reindex-timestamp-seconds
-                                      {:engine "appdb", :locale (:lang-code coordinate), :version (:version coordinate)}
-                                      (/ (.toEpochMilli ^java.time.Instant (t/instant completed)) 1000.0)))))
+  (analytics.interface/clear! :metabase-search/appdb-freshness-lookup-success)
+  (when (some #{:search.engine/appdb} (search.engine/active-engines))
+    (let [coordinate {:engine    :appdb
+                      :lang-code (i18n/site-locale-string)
+                      :version   (search.index/index-version)}
+          labels     {:engine  "appdb"
+                      :locale  (:lang-code coordinate)
+                      :version (:version coordinate)}
+          completed  (try
+                       (search.db/active-index-completion coordinate)
+                       (catch Exception e
+                         (analytics.interface/set-gauge! :metabase-search/appdb-freshness-lookup-success labels 0)
+                         (throw e)))]
+      (when completed
+        (analytics.interface/set-gauge! :metabase-search/last-successful-reindex-timestamp-seconds
+                                        labels
+                                        (/ (.toEpochMilli ^java.time.Instant (t/instant completed)) 1000.0)))
+      (analytics.interface/set-gauge! :metabase-search/appdb-freshness-lookup-success labels 1))))
 
 (defmethod analytics/pull-collector ::freshness [_]
   {:f collect-freshness!, :min-interval-s 60})
