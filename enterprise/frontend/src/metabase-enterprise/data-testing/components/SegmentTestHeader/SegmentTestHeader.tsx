@@ -10,10 +10,19 @@ import {
 } from "metabase/common/data-studio/components/PaneHeader";
 import { DataModelBreadcrumbs } from "metabase/data-studio/common/components/DataModelBreadcrumbs";
 import { PublishedTableBreadcrumbs } from "metabase/data-studio/common/components/PublishedTableBreadcrumbs";
-import type { Segment, SegmentTest, Table } from "metabase-types/api";
+import type {
+  DataTestRun,
+  Segment,
+  SegmentTest,
+  Table,
+} from "metabase-types/api";
 
 import type { SegmentTestUrls } from "../../hooks/use-segment-test-urls";
 import type { DataTestTab } from "../../types";
+import {
+  DataTestRunTitle,
+  getDataTestRunBreadcrumbs,
+} from "../DataTestRunTitle";
 
 type SegmentTestHeaderProps = {
   segment: Segment;
@@ -21,6 +30,7 @@ type SegmentTestHeaderProps = {
   test: SegmentTest;
   urls: SegmentTestUrls;
   selectedTab: DataTestTab;
+  run?: DataTestRun;
 };
 
 export function SegmentTestHeader({
@@ -29,6 +39,7 @@ export function SegmentTestHeader({
   test,
   urls,
   selectedTab,
+  run,
 }: SegmentTestHeaderProps) {
   const tabs: PillTab[] = [
     {
@@ -49,9 +60,17 @@ export function SegmentTestHeader({
 
   return (
     <PaneHeader
-      title={<PanelHeaderTitle>{test.name}</PanelHeaderTitle>}
+      title={
+        <PanelHeaderTitle>
+          {run !== undefined ? (
+            <DataTestRunTitle startTime={run.start_time} />
+          ) : (
+            test.name
+          )}
+        </PanelHeaderTitle>
+      }
       icon="test_tube"
-      tabs={<PillTabNavigation tabs={tabs} />}
+      tabs={run === undefined ? <PillTabNavigation tabs={tabs} /> : undefined}
       breadcrumbs={
         <Breadcrumbs
           table={table}
@@ -59,8 +78,16 @@ export function SegmentTestHeader({
           newEntityLabel={t`New segment`}
           tableListUrl={urls.segmentListUrl}
           entityUrl={urls.getTestListUrl(segment.id)}
-          entityChildName={test.name}
-        />
+        >
+          {run !== undefined
+            ? getDataTestRunBreadcrumbs({
+                testName: test.name,
+                testUrl: urls.getTestUrl(segment.id, test.id),
+                runsUrl: urls.getTestRunsUrl(segment.id, test.id),
+                run,
+              })
+            : test.name}
+        </Breadcrumbs>
       }
       data-testid="segment-test-header"
     />

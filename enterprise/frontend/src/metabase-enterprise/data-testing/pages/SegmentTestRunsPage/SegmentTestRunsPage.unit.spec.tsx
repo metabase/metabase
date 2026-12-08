@@ -37,6 +37,7 @@ const DATABASE_ID = 1;
 const TABLE_ID = 42;
 const SEGMENT_ID = 7;
 const TEST_ID = 2;
+const RUN_ID = 5;
 const MISSING_TEST_ID = 99;
 const SLOW_TEST_ID = 98;
 const SLOW_RESPONSE_DELAY = 500;
@@ -107,7 +108,7 @@ function setup({
     createMockListDataTestRunsResponse({
       data: [
         createMockDataTestRunWithUser({
-          id: 1,
+          id: RUN_ID,
           test_type: "segment",
           test_id: TEST_ID,
           status: "failed",
@@ -129,7 +130,7 @@ function setup({
           testId,
         );
 
-  renderWithProviders(
+  const { router } = renderWithProviders(
     <>
       <Route
         path="/data-studio/library/tables/:tableId/segments/:segmentId/tests/:testId/runs"
@@ -145,6 +146,7 @@ function setup({
       initialRoute: trailingSlash ? `${runsUrl}/` : runsUrl,
     },
   );
+  return { router };
 }
 
 describe("SegmentTestRunsPage", () => {
@@ -198,35 +200,41 @@ describe("SegmentTestRunsPage", () => {
     });
   });
 
-  it("links the selected run back to the published table segment", async () => {
-    setup();
+  it("opens the page of a run of a published table segment test", async () => {
+    const { router } = setup();
 
     await userEvent.click(
       await screen.findByRole("row", { name: /Ada Admin/ }),
     );
 
-    const sidebar = await screen.findByTestId("data-test-run-sidebar");
-    expect(
-      await within(sidebar).findByRole("link", { name: "Paid orders" }),
-    ).toHaveAttribute(
-      "href",
-      Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe(
+        "/data-studio/library/tables/42/segments/7/tests/2/runs/5",
+      ),
     );
   });
 
-  it("links the selected run back to the data model segment", async () => {
-    setup({ location: "data-model" });
+  it("opens the page of a run of a data model segment test", async () => {
+    const { router } = setup({ location: "data-model" });
+    const runUrl =
+      "/data-studio/data/database/1/schema/1:PUBLIC/table/42/segments/7/tests/2/runs/5";
 
-    await userEvent.click(
-      await screen.findByRole("row", { name: /Ada Admin/ }),
-    );
-
-    const sidebar = await screen.findByTestId("data-test-run-sidebar");
     expect(
-      await within(sidebar).findByRole("link", { name: "Paid orders" }),
+      await screen.findByRole("link", { name: /Ada Admin/ }),
+    ).toHaveAttribute("href", runUrl);
+    await userEvent.click(screen.getByRole("row", { name: /Ada Admin/ }));
+
+    await waitFor(() => expect(router?.location.pathname).toBe(runUrl));
+  });
+
+  it("links a run to the URL of its page", async () => {
+    setup();
+
+    expect(
+      await screen.findByRole("link", { name: /Ada Admin/ }),
     ).toHaveAttribute(
       "href",
-      Urls.dataStudioDataModelSegment(DATA_MODEL_PARAMS),
+      "/data-studio/library/tables/42/segments/7/tests/2/runs/5",
     );
   });
 

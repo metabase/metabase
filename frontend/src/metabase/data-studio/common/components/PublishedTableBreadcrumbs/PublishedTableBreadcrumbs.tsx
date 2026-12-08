@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { Link } from "metabase/common/components/Link";
 import { DataStudioBreadcrumbs } from "metabase/common/data-studio/components/DataStudioBreadcrumbs";
 import { useCollectionPath } from "metabase/common/data-studio/hooks/use-collection-path/useCollectionPath";
@@ -11,7 +13,7 @@ type PublishedTableBreadcrumbsProps = {
   newEntityLabel: string;
   tableListUrl: string;
   entityUrl?: string;
-  entityChildName?: string;
+  children?: ReactNode;
 };
 
 export function PublishedTableBreadcrumbs({
@@ -20,7 +22,7 @@ export function PublishedTableBreadcrumbs({
   newEntityLabel,
   tableListUrl,
   entityUrl,
-  entityChildName,
+  children,
 }: PublishedTableBreadcrumbsProps) {
   const { path, isLoadingPath } = useCollectionPath({
     collectionId: table.collection?.id ?? null,
@@ -44,7 +46,7 @@ export function PublishedTableBreadcrumbs({
       ) : (
         <span>{entityName ?? newEntityLabel}</span>
       )}
-      {entityChildName !== undefined && <span>{entityChildName}</span>}
+      {children}
     </DataStudioBreadcrumbs>
   );
 }

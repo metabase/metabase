@@ -1,0 +1,74 @@
+import type { ReactNode } from "react";
+
+import { matchPath, toRouteObjects } from "metabase/router";
+import * as Urls from "metabase/urls";
+
+import {
+  getDataModelSegmentTestRoutes,
+  getMetricTestRoutes,
+  getPublishedTableSegmentTestRoutes,
+  getTransformTestRoutes,
+} from "./routes";
+
+function getMatchedRoutePaths(
+  routes: ReactNode,
+  parentPath: string,
+  url: string,
+) {
+  return toRouteObjects(routes)
+    .map((route) => route.path)
+    .filter(
+      (path) =>
+        path !== undefined && matchPath(`${parentPath}/${path}`, url) !== null,
+    );
+}
+
+describe("data test routes", () => {
+  it.each([
+    {
+      description: "a transform test",
+      routes: getTransformTestRoutes(),
+      parentPath: "/data-studio/transforms",
+      runUrl: Urls.dataTestRun(Urls.transformTest(1, 2), 7),
+      routePath: ":transformId/tests/:testId/runs/:runId",
+    },
+    {
+      description: "a metric test",
+      routes: getMetricTestRoutes(),
+      parentPath: "/data-studio/library/metrics",
+      runUrl: Urls.dataTestRun(Urls.dataStudioMetricTest(1, 2), 7),
+      routePath: ":cardId/tests/:testId/runs/:runId",
+    },
+    {
+      description: "a segment test of a published table",
+      routes: getPublishedTableSegmentTestRoutes(),
+      parentPath: "/data-studio/library/tables",
+      runUrl: Urls.dataTestRun(
+        Urls.dataStudioPublishedTableSegmentTest(42, 3, 2),
+        7,
+      ),
+      routePath: ":tableId/segments/:segmentId/tests/:testId/runs/:runId",
+    },
+    {
+      description: "a segment test of a data model table",
+      routes: getDataModelSegmentTestRoutes(),
+      parentPath: "/data-studio/data",
+      runUrl: Urls.dataTestRun(
+        Urls.dataStudioDataModelSegmentTest(
+          { databaseId: 1, schemaName: "PUBLIC", tableId: 42, segmentId: 3 },
+          2,
+        ),
+        7,
+      ),
+      routePath:
+        "database/:databaseId/schema/:schemaId/table/:tableId/segments/:segmentId/tests/:testId/runs/:runId",
+    },
+  ])(
+    "has a page for the URL of a run of $description",
+    ({ routes, parentPath, runUrl, routePath }) => {
+      expect(getMatchedRoutePaths(routes, parentPath, runUrl)).toEqual([
+        routePath,
+      ]);
+    },
+  );
+});

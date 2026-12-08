@@ -81,12 +81,55 @@ export type ListTransformTestsRequest = {
 
 export type TransformTestResultStatus = "passed" | "failed" | "error";
 
-export type TransformTestExpectationResult = {
+export type DataTestResultColumn = {
   name: string;
-  type: DataTestExpectation["type"];
-  status: TransformTestResultStatus;
-  error?: { type: string; message: string };
+  database_type: string;
 };
+
+export type DataTestCellMismatch = {
+  column: string;
+  expected: DataTestRowValue;
+  actual: DataTestRowValue;
+};
+
+type DataTestExpectationResultBase<TType extends DataTestExpectation["type"]> =
+  {
+    name: string;
+    type: TType;
+  };
+
+type DataTestExpectationErrorResult<TType extends DataTestExpectation["type"]> =
+  DataTestExpectationResultBase<TType> & {
+    status: "error";
+    columns?: DataTestResultColumn[];
+    error?: { type: string; message: string };
+  };
+
+export type DataTestEqualsExpectationResult =
+  | DataTestExpectationErrorResult<"equals">
+  | (DataTestExpectationResultBase<"equals"> & {
+      status: "passed" | "failed";
+      columns: DataTestResultColumn[];
+      "row-counts": { actual: number; expected: number };
+      "extra-rows": DataTestRow[];
+      "missing-rows": DataTestRow[];
+      "cell-mismatches": DataTestCellMismatch[];
+      truncated: number;
+    });
+
+export type DataTestEmptyExpectationResult =
+  | DataTestExpectationErrorResult<"empty">
+  | (DataTestExpectationResultBase<"empty"> & { status: "passed" })
+  | (DataTestExpectationResultBase<"empty"> & {
+      status: "failed";
+      columns: DataTestResultColumn[];
+      sample: DataTestRow[];
+      truncated: number;
+    });
+
+export type TransformTestExpectationResult =
+  | DataTestEqualsExpectationResult
+  | DataTestEmptyExpectationResult;
 
 export type RunTransformTestResponse = {
   status: TransformTestResultStatus;

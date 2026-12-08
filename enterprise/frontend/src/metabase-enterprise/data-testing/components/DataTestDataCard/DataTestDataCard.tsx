@@ -7,7 +7,6 @@ import {
   Box,
   Card,
   Divider,
-  Ellipsified,
   Group,
   Icon,
   Text,
@@ -17,12 +16,14 @@ import {
 import type {
   DataTestInputData,
   DataTestRow,
-  DataTestRowValue,
   DataTestRowsData,
   IconName,
 } from "metabase-types/api";
 
+import { getDataTestRowColumns } from "../DataTestRowColumns";
+
 type DataTestDataCardProps = {
+  readonly id?: string;
   readonly name: string;
   readonly icon: IconName;
   readonly description: string;
@@ -30,13 +31,14 @@ type DataTestDataCardProps = {
 };
 
 export function DataTestDataCard({
+  id,
   name,
   icon,
   description,
   data,
 }: DataTestDataCardProps) {
   return (
-    <Card withBorder p={0} aria-label={name}>
+    <Card id={id} withBorder p={0} aria-label={name}>
       <Group gap="sm" px="lg" py="md" wrap="nowrap">
         <Icon name={icon} c="core-brand" />
         <Text fw="bold">{name}</Text>
@@ -78,14 +80,7 @@ function RowsTable({ name, data }: RowsTableProps) {
     [data.rows],
   );
   const columns = useMemo(
-    (): TreeTableColumnDef<RowEntry>[] =>
-      data.columns.map((column) => ({
-        id: column.name,
-        header: column.name,
-        accessorFn: (entry) => formatValue(entry.row[column.name]),
-        minWidth: 80,
-        cell: ({ getValue }) => <Ellipsified>{String(getValue())}</Ellipsified>,
-      })),
+    (): TreeTableColumnDef<RowEntry>[] => getDataTestRowColumns(data.columns),
     [data.columns],
   );
 
@@ -98,8 +93,4 @@ function RowsTable({ name, data }: RowsTableProps) {
   return (
     <TreeTable instance={instance} static ariaLabel={t`Rows of ${name}`} />
   );
-}
-
-function formatValue(value: DataTestRowValue | undefined): string {
-  return value === undefined ? "" : String(value);
 }

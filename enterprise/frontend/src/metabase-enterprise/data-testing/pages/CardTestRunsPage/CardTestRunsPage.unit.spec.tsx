@@ -34,6 +34,7 @@ import {
 
 import { CardTestRunsPage } from "./CardTestRunsPage";
 
+const RUN_ID = 5;
 const MISSING_TEST_ID = 99;
 const SLOW_TEST_ID = 98;
 const SLOW_RESPONSE_DELAY = 500;
@@ -80,7 +81,7 @@ function setup({
     createMockListDataTestRunsResponse({
       data: [
         createMockDataTestRunWithUser({
-          id: 1,
+          id: RUN_ID,
           test_type: "card",
           test_id: 2,
           status: "failed",
@@ -93,7 +94,7 @@ function setup({
     }),
   );
 
-  renderWithProviders(
+  const { router } = renderWithProviders(
     <Route
       path="/data-studio/library/metrics/:cardId/tests/:testId/runs"
       element={<CardTestRunsPage />}
@@ -105,6 +106,7 @@ function setup({
   );
 
   return {
+    router,
     setTest: (test: CardTest) => {
       currentTest = test;
     },
@@ -162,29 +164,26 @@ describe("CardTestRunsPage", () => {
     });
   });
 
-  it("links the selected run back to the metric", async () => {
-    setup();
+  it("opens the page of a run", async () => {
+    const { router } = setup();
 
     await userEvent.click(
       await screen.findByRole("row", { name: /Ada Admin/ }),
     );
 
-    const sidebar = await screen.findByTestId("data-test-run-sidebar");
-    expect(
-      await within(sidebar).findByRole("link", { name: "Revenue" }),
-    ).toHaveAttribute("href", Urls.dataStudioMetric(1));
+    await waitFor(() =>
+      expect(router?.location.pathname).toBe(
+        "/data-studio/library/metrics/1/tests/2/runs/5",
+      ),
+    );
   });
 
-  it("opens a run from the keyboard", async () => {
+  it("links a run to the URL of its page", async () => {
     setup();
-    await screen.findByRole("row", { name: /Ada Admin/ });
-
-    screen.getByRole("treegrid", { name: "Test runs" }).focus();
-    await userEvent.keyboard("{ArrowDown}{Enter}");
 
     expect(
-      await screen.findByTestId("data-test-run-sidebar"),
-    ).toBeInTheDocument();
+      await screen.findByRole("link", { name: /Ada Admin/ }),
+    ).toHaveAttribute("href", "/data-studio/library/metrics/1/tests/2/runs/5");
   });
 
   it("enables running when a run that was in progress ends", async () => {
