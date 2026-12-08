@@ -148,10 +148,12 @@ function setup({
       initialRoute:
         initialRoute ??
         (location === "data-model"
-          ? Urls.dataStudioDataModelSegmentTest(DATA_MODEL_PARAMS, test.id)
-          : Urls.dataStudioPublishedTableSegmentTest(
-              urlTableId,
-              SEGMENT_ID,
+          ? Urls.dataTest(
+              Urls.dataStudioDataModelSegment(DATA_MODEL_PARAMS),
+              test.id,
+            )
+          : Urls.dataTest(
+              Urls.dataStudioPublishedTableSegment(urlTableId, SEGMENT_ID),
               test.id,
             )),
     },
@@ -190,7 +192,12 @@ describe("SegmentTestOverviewPage", () => {
     );
     expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute(
       "href",
-      Urls.dataStudioDataModelSegmentTestRuns(DATA_MODEL_PARAMS, TEST_ID),
+      Urls.dataTestRuns(
+        Urls.dataTest(
+          Urls.dataStudioDataModelSegment(DATA_MODEL_PARAMS),
+          TEST_ID,
+        ),
+      ),
     );
   });
 
@@ -224,9 +231,8 @@ describe("SegmentTestOverviewPage", () => {
 
   it("shows the error when the test can't be loaded", async () => {
     setup({
-      initialRoute: Urls.dataStudioPublishedTableSegmentTest(
-        TABLE_ID,
-        SEGMENT_ID,
+      initialRoute: Urls.dataTest(
+        Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
         MISSING_TEST_ID,
       ),
     });
@@ -236,9 +242,8 @@ describe("SegmentTestOverviewPage", () => {
 
   it("shows a loading indicator while the test loads", async () => {
     setup({
-      initialRoute: Urls.dataStudioPublishedTableSegmentTest(
-        TABLE_ID,
-        SEGMENT_ID,
+      initialRoute: Urls.dataTest(
+        Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
         SLOW_TEST_ID,
       ),
     });
@@ -292,10 +297,11 @@ describe("SegmentTestOverviewPage", () => {
       }),
     });
 
-    const runsUrl = Urls.dataStudioPublishedTableSegmentTestRuns(
-      TABLE_ID,
-      SEGMENT_ID,
-      TEST_ID,
+    const runsUrl = Urls.dataTestRuns(
+      Urls.dataTest(
+        Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
+        TEST_ID,
+      ),
     );
     expect(await screen.findByText(/Last run failed/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "See all runs" })).toHaveAttribute(

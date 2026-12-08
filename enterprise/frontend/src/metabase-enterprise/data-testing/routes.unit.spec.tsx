@@ -5,8 +5,10 @@ import * as Urls from "metabase/urls";
 
 import {
   getActionTestRoutes,
+  getDataModelMeasureTestRoutes,
   getDataModelSegmentTestRoutes,
   getMetricTestRoutes,
+  getPublishedTableMeasureTestRoutes,
   getPublishedTableSegmentTestRoutes,
   getTransformTestRoutes,
 } from "./routes";
@@ -45,7 +47,7 @@ describe("data test routes", () => {
       routes: getPublishedTableSegmentTestRoutes(),
       parentPath: "/data-studio/library/tables",
       runUrl: Urls.dataTestRun(
-        Urls.dataStudioPublishedTableSegmentTest(42, 3, 2),
+        Urls.dataTest(Urls.dataStudioPublishedTableSegment(42, 3), 2),
         7,
       ),
       routePath: ":tableId/segments/:segmentId/tests/:testId/runs/:runId",
@@ -55,14 +57,48 @@ describe("data test routes", () => {
       routes: getDataModelSegmentTestRoutes(),
       parentPath: "/data-studio/data",
       runUrl: Urls.dataTestRun(
-        Urls.dataStudioDataModelSegmentTest(
-          { databaseId: 1, schemaName: "PUBLIC", tableId: 42, segmentId: 3 },
+        Urls.dataTest(
+          Urls.dataStudioDataModelSegment({
+            databaseId: 1,
+            schemaName: "PUBLIC",
+            tableId: 42,
+            segmentId: 3,
+          }),
           2,
         ),
         7,
       ),
       routePath:
         "database/:databaseId/schema/:schemaId/table/:tableId/segments/:segmentId/tests/:testId/runs/:runId",
+    },
+    {
+      description: "a measure test of a published table",
+      routes: getPublishedTableMeasureTestRoutes(),
+      parentPath: "/data-studio/library/tables",
+      runUrl: Urls.dataTestRun(
+        Urls.dataTest(Urls.dataStudioPublishedTableMeasure(42, 3), 2),
+        7,
+      ),
+      routePath: ":tableId/measures/:measureId/tests/:testId/runs/:runId",
+    },
+    {
+      description: "a measure test of a data model table",
+      routes: getDataModelMeasureTestRoutes(),
+      parentPath: "/data-studio/data",
+      runUrl: Urls.dataTestRun(
+        Urls.dataTest(
+          Urls.dataStudioDataModelMeasure({
+            databaseId: 1,
+            schemaName: "PUBLIC",
+            tableId: 42,
+            measureId: 3,
+          }),
+          2,
+        ),
+        7,
+      ),
+      routePath:
+        "database/:databaseId/schema/:schemaId/table/:tableId/measures/:measureId/tests/:testId/runs/:runId",
     },
     {
       description: "an action test",

@@ -135,10 +135,12 @@ function setup({
       withRouter: true,
       initialRoute: Urls.dataTestRun(
         location === "data-model"
-          ? Urls.dataStudioDataModelSegmentTest(DATA_MODEL_PARAMS, TEST_ID)
-          : Urls.dataStudioPublishedTableSegmentTest(
-              TABLE_ID,
-              SEGMENT_ID,
+          ? Urls.dataTest(
+              Urls.dataStudioDataModelSegment(DATA_MODEL_PARAMS),
+              TEST_ID,
+            )
+          : Urls.dataTest(
+              Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
               TEST_ID,
             ),
         run.id,
@@ -177,10 +179,11 @@ describe("SegmentTestRunPage", () => {
       await within(breadcrumbs).findByRole("link", { name: "Runs" }),
     ).toHaveAttribute(
       "href",
-      Urls.dataStudioPublishedTableSegmentTestRuns(
-        TABLE_ID,
-        SEGMENT_ID,
-        TEST_ID,
+      Urls.dataTestRuns(
+        Urls.dataTest(
+          Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
+          TEST_ID,
+        ),
       ),
     );
     const page = screen.getByTestId("data-test-run");
@@ -202,7 +205,12 @@ describe("SegmentTestRunPage", () => {
       await within(breadcrumbs).findByRole("link", { name: "Runs" }),
     ).toHaveAttribute(
       "href",
-      Urls.dataStudioDataModelSegmentTestRuns(DATA_MODEL_PARAMS, TEST_ID),
+      Urls.dataTestRuns(
+        Urls.dataTest(
+          Urls.dataStudioDataModelSegment(DATA_MODEL_PARAMS),
+          TEST_ID,
+        ),
+      ),
     );
     const page = screen.getByTestId("data-test-run");
     expect(
@@ -222,16 +230,20 @@ describe("SegmentTestRunPage", () => {
       await within(breadcrumbs).findByRole("link", { name: "Refunds" }),
     ).toHaveAttribute(
       "href",
-      Urls.dataStudioPublishedTableSegmentTest(TABLE_ID, SEGMENT_ID, TEST_ID),
+      Urls.dataTest(
+        Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
+        TEST_ID,
+      ),
     );
     expect(
       within(breadcrumbs).getByRole("link", { name: "Runs" }),
     ).toHaveAttribute(
       "href",
-      Urls.dataStudioPublishedTableSegmentTestRuns(
-        TABLE_ID,
-        SEGMENT_ID,
-        TEST_ID,
+      Urls.dataTestRuns(
+        Urls.dataTest(
+          Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
+          TEST_ID,
+        ),
       ),
     );
     expect(within(breadcrumbs).getByText(/^Run from /)).toBeInTheDocument();

@@ -78,6 +78,7 @@ export function usePublishedTableMeasurePage(
         tableId,
         measureId,
       ),
+      tests: Urls.dataStudioPublishedTableMeasureTestList(tableId, measureId),
     };
   }, [tableId, measureId]);
 

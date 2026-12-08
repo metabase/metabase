@@ -28,10 +28,12 @@ export function useDataModelMeasurePage(
   const { sendSuccessToast, sendErrorToast } = useMetadataToasts();
   const [updateMeasure] = useUpdateMeasureMutation();
 
-  const databaseId = Number(params.databaseId);
+  const databaseId = Urls.extractEntityId(params.databaseId);
   const schemaName = getSchemaName(params.schemaId);
   const tableId = Urls.extractEntityId(params.tableId);
   const measureId = Urls.extractEntityId(params.measureId);
+  const hasTableRoute =
+    databaseId !== undefined && tableId != null && schemaName != null;
 
   const {
     data: measure,
@@ -48,7 +50,7 @@ export function useDataModelMeasurePage(
   });
 
   const handleRemove = useCallback(async () => {
-    if (measure == null || tableId == null || schemaName == null) {
+    if (measure == null || !hasTableRoute) {
       return;
     }
 
@@ -73,6 +75,7 @@ export function useDataModelMeasurePage(
     }
   }, [
     measure,
+    hasTableRoute,
     tableId,
     schemaName,
     databaseId,
@@ -86,7 +89,7 @@ export function useDataModelMeasurePage(
   const error = measureError ?? tableError;
 
   const tabUrls: MeasureTabUrls | null = useMemo(() => {
-    if (tableId == null || schemaName == null || measureId == null) {
+    if (!hasTableRoute || measureId == null) {
       return null;
     }
     const urlParams = { databaseId, schemaName, tableId, measureId };
@@ -94,8 +97,9 @@ export function useDataModelMeasurePage(
       definition: Urls.dataStudioDataModelMeasure(urlParams),
       revisions: Urls.dataStudioDataModelMeasureRevisions(urlParams),
       dependencies: Urls.dataStudioDataModelMeasureDependencies(urlParams),
+      tests: Urls.dataStudioDataModelMeasureTestList(urlParams),
     };
-  }, [databaseId, schemaName, tableId, measureId]);
+  }, [hasTableRoute, databaseId, schemaName, tableId, measureId]);
 
   return {
     isLoading,

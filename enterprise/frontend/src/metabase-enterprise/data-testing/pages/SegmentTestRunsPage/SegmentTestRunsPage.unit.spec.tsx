@@ -123,11 +123,17 @@ function setup({
 
   const runsUrl =
     location === "data-model"
-      ? Urls.dataStudioDataModelSegmentTestRuns(DATA_MODEL_PARAMS, testId)
-      : Urls.dataStudioPublishedTableSegmentTestRuns(
-          TABLE_ID,
-          SEGMENT_ID,
-          testId,
+      ? Urls.dataTestRuns(
+          Urls.dataTest(
+            Urls.dataStudioDataModelSegment(DATA_MODEL_PARAMS),
+            testId,
+          ),
+        )
+      : Urls.dataTestRuns(
+          Urls.dataTest(
+            Urls.dataStudioPublishedTableSegment(TABLE_ID, SEGMENT_ID),
+            testId,
+          ),
         );
 
   const { router } = renderWithProviders(
