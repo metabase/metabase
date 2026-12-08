@@ -15,8 +15,7 @@
   (:import
    (java.io FileNotFoundException)
    (java.net URI URL)
-   (java.nio.file CopyOption Files FileSystem FileSystemAlreadyExistsException
-                  FileSystems LinkOption OpenOption Path Paths StandardCopyOption)
+   (java.nio.file CopyOption Files FileSystem FileSystems LinkOption OpenOption Path Paths StandardCopyOption)
    (java.nio.file.attribute FileAttribute)
    (java.util Collections)
    (java.util.zip ZipInputStream)))
@@ -105,27 +104,29 @@
 
 ;;; ------------------------------------------ Opening filesystems for URLs ------------------------------------------
 
-(defn- url-inside-jar? [^URL url]
-  (when url
-    (str/includes? (.getFile url) ".jar!/")))
+(defn code-location->path
+  "Convert a code-source location URI into a native filesystem path string."
+  ^String [^URI uri]
+  ;; Paths/get decodes %-escapes AND yields the platform-native form. URI.getPath only decodes: on Windows it returns
+  ;; `/C:/...`, which java.nio.file.Path rejects (#81733).
+  (str (Paths/get uri)))
 
-(defn- jar-file-system-from-url ^FileSystem [^URL url]
-  (let [uri (.toURI url)]
-    (try
-      (FileSystems/newFileSystem uri Collections/EMPTY_MAP)
-      (catch FileSystemAlreadyExistsException _
-        (log/info "File system at" uri "already exists")
-        (FileSystems/getFileSystem uri)))))
+(defn- jar-path-of-url
+  "The filesystem path of the jar that the resource at `url` is in, as for `jar:file:/app/metabase.jar!/x.yaml`. Nil when
+  the resource is not in a jar."
+  ^String [^URL url]
+  (let [file (.getFile url)]
+    (when-let [separator (str/index-of file ".jar!/")]
+      (code-location->path (URI. (subs file 0 (+ separator (count ".jar"))))))))
 
 (defn nio-fs
   "Open a fresh NIO zip filesystem for the file at `path`."
   ^FileSystem [^String path]
-  ;; Use the Path-based FileSystems/newFileSystem overload, NOT the URI-based one (see jar-file-system-from-url above
-  ;; for the URI-based pattern). NIO maintains a global cache of zip filesystems keyed by URI; the URI-based overload
-  ;; registers in that cache, so other code (e.g. with-open-path-to-resource, find-in-current-jar) can obtain the
-  ;; cached instance via FileSystems/getFileSystem and close it inside a with-open block, killing the original
-  ;; filesystem and breaking any long-lived consumer (e.g. GraalPy contexts pinned to that filesystem). The Path-based
-  ;; overload bypasses the cache, giving an independent instance whose lifecycle the caller fully controls.
+  ;; Use the Path-based FileSystems/newFileSystem overload, NOT the URI-based one. NIO keeps a global cache of zip
+  ;; filesystems keyed by URI, and the URI-based overload registers in it. Other code can then get the cached instance
+  ;; with FileSystems/getFileSystem and close it inside a with-open block, which kills it for each other reader and for
+  ;; long-lived consumers (e.g. GraalPy contexts pinned to that filesystem). The Path-based overload bypasses the cache,
+  ;; giving an independent instance whose lifecycle the caller fully controls.
   (-> (Path/of path (u/varargs String))
       (FileSystems/newFileSystem Collections/EMPTY_MAP)))
 
@@ -136,8 +137,10 @@
   (let [url (io/resource resource)]
     (when-not url
       (throw (FileNotFoundException. (trs "Resource does not exist."))))
-    (if (url-inside-jar? url)
-      (with-open [fs (jar-file-system-from-url url)]
+    (if-let [jar-path (jar-path-of-url url)]
+      ;; Each call opens its own filesystem ([[nio-fs]]), so that closing it cannot close the filesystem of another
+      ;; reader of the same jar.
+      (with-open [fs (nio-fs jar-path)]
         (f (get-path-in-filesystem fs "/" resource)))
       (f (get-path (.toString (Paths/get (.toURI url))))))))
 
@@ -207,13 +210,6 @@
                getContextClassLoader
                (getResource ".keep-me")
                getProtocol)))
-
-(defn code-location->path
-  "Convert a code-source location URI into a native filesystem path string."
-  ^String [^URI uri]
-  ;; Paths/get decodes %-escapes AND yields the platform-native form. URI.getPath only decodes: on Windows it returns
-  ;; `/C:/...`, which java.nio.file.Path rejects (#81733).
-  (str (Paths/get uri)))
 
 (defn get-jar-path
   "Returns the path to the currently running jar file.

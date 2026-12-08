@@ -6,9 +6,9 @@
    [metabase.util.files :as u.files])
   (:import
    (com.google.common.jimfs Configuration Jimfs)
-   (java.io FileOutputStream)
-   (java.net URI)
-   (java.nio.file ClosedFileSystemException FileSystem Files)
+   (java.io File FileOutputStream)
+   (java.net URI URL URLClassLoader)
+   (java.nio.file ClosedFileSystemException FileSystem Files Path)
    (java.util.zip ZipEntry ZipOutputStream)))
 
 (set! *warn-on-reflection* true)
@@ -54,6 +54,29 @@
       ;; Subsequent opens still work after previous instance closes — not in a permanently-broken state.
       (with-open [fs (u.files/nio-fs zip-path)]
         (is (= "hi" (read-hello fs)))))))
+
+(deftest overlapping-readers-of-a-jar-resource-test
+  (testing "each reader of a resource in a jar gets its own filesystem, so the first to close does not close the other's"
+    (mt/with-temp-file [jar-path "files test resource.jar"]
+      (with-open [zos (ZipOutputStream. (FileOutputStream. ^String jar-path))]
+        ;; A class loader finds a folder of a jar only when the jar has an entry for the folder.
+        (.putNextEntry zos (ZipEntry. "files-test-resource/"))
+        (.closeEntry zos)
+        (.putNextEntry zos (ZipEntry. "files-test-resource/hello.txt"))
+        (.write zos (.getBytes "hi"))
+        (.closeEntry zos))
+      (let [before (.getContextClassLoader (Thread/currentThread))
+            loader (URLClassLoader. (into-array URL [(.toURL (.toURI (File. ^String jar-path)))]) before)
+            read   (fn [^Path dir] (Files/readString (.resolve dir "hello.txt")))]
+        (try
+          (.setContextClassLoader (Thread/currentThread) loader)
+          (u.files/with-open-path-to-resource [outer "files-test-resource"]
+            (is (= "hi" (u.files/with-open-path-to-resource [inner "files-test-resource"]
+                          (read inner))))
+            (is (= "hi" (read outer))
+                "the inner reader closed only its own filesystem"))
+          (finally
+            (.setContextClassLoader (Thread/currentThread) before)))))))
 
 (deftest ^:parallel code-location->path-test
   (testing "%-escapes decode to native paths"

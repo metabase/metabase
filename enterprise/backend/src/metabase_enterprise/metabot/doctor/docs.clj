@@ -22,8 +22,7 @@
    [metabase.util.malli.registry :as mr]
    [metabase.util.yaml :as yaml])
   (:import
-   (java.net JarURLConnection URL)
-   (java.nio.file FileSystem FileVisitOption Files Path Paths)
+   (java.nio.file FileVisitOption Files Path)
    (java.util.regex Pattern)))
 
 (set! *warn-on-reflection* true)
@@ -62,15 +61,12 @@
                                          (str/replace "\r\n" "\n"))]))))
           (iterator-seq (.iterator stream)))))
 
-(defn- read-resource-tree
-  "[[read-md-tree]] of the resource folder at `url`. In a jar, the read uses its own zip filesystem
-  ([[u.files/nio-fs]]), not the shared one that other resource readers open and close."
-  [^URL url]
-  (if (= "jar" (.getProtocol url))
-    (let [jar-path (str (Paths/get (.toURI (.getJarFileURL ^JarURLConnection (.openConnection url)))))]
-      (with-open [^FileSystem fs (u.files/nio-fs jar-path)]
-        (read-md-tree (.getPath fs bundle-dir (u/varargs String)))))
-    (read-md-tree (Paths/get (.toURI url)))))
+(defn- read-bundle
+  "[[read-md-tree]] of the resource folder [[bundle-dir]], or nil when there is no such resource."
+  []
+  (when (io/resource bundle-dir)
+    (u.files/with-open-path-to-resource [root bundle-dir]
+      (read-md-tree root))))
 
 (defn- read-files
   "The text of each doc file, from the repo's `docs/` when Metabase runs from source, else from the uberjar. An empty
@@ -79,9 +75,7 @@
   (let [repo-docs (io/file "docs")]
     (if (and (not (u.files/running-from-jar?)) (.isDirectory repo-docs))
       (read-md-tree (.toPath repo-docs))
-      (if-let [url (io/resource bundle-dir)]
-        (read-resource-tree url)
-        {}))))
+      (or (read-bundle) {}))))
 
 ;;; ------------------------------------------------ Parsing pages ------------------------------------------------
 
