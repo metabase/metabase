@@ -195,24 +195,59 @@ function toIssueSummary(node: unknown): IssueSummary | null {
   };
 }
 
+type IssueBatchResult = {
+  repository: unknown;
+  failedAliases: ReadonlySet<string>;
+};
+
+function getFailedAliases(errors: unknown): Set<string> | null {
+  if (!Array.isArray(errors)) {
+    return null;
+  }
+
+  const failedAliases = new Set<string>();
+  for (const error of errors) {
+    const path = isRecord(error) ? error.path : undefined;
+    if (
+      !Array.isArray(path) ||
+      path[0] !== "repository" ||
+      typeof path[1] !== "string"
+    ) {
+      return null;
+    }
+    failedAliases.add(path[1]);
+  }
+
+  return failedAliases;
+}
+
 async function fetchIssueBatch({
   github,
   owner,
   repo,
   issueNumbers,
-}: GithubProps & { issueNumbers: readonly number[] }): Promise<unknown> {
+}: GithubProps & {
+  issueNumbers: readonly number[];
+}): Promise<IssueBatchResult> {
   try {
     const response: unknown = await github.graphql(
       buildIssuesQuery(issueNumbers),
       { owner, repo },
     );
-    return response;
+    return {
+      repository: isRecord(response) ? response.repository : undefined,
+      failedAliases: new Set(),
+    };
   } catch (err) {
     console.log(
       "GraphQL issue read failed:",
       err instanceof Error ? err.message : err,
     );
-    return isRecord(err) ? err.data : undefined;
+    const failedAliases = isRecord(err) ? getFailedAliases(err.errors) : null;
+    if (!isRecord(err) || !isRecord(err.data) || !failedAliases) {
+      return { repository: undefined, failedAliases: new Set() };
+    }
+    return { repository: err.data.repository, failedAliases };
   }
 }
 
@@ -232,17 +267,19 @@ export async function prefetchIssues({
     start += ISSUE_BATCH_SIZE
   ) {
     const batch = uncachedNumbers.slice(start, start + ISSUE_BATCH_SIZE);
-    const response = await fetchIssueBatch({
+    const { repository, failedAliases } = await fetchIssueBatch({
       github,
       owner,
       repo,
       issueNumbers: batch,
     });
-    const repository = isRecord(response) ? response.repository : undefined;
 
     if (isRecord(repository)) {
       for (const issueNumber of batch) {
-        const issue = toIssueSummary(repository[`i${issueNumber}`]);
+        const alias = `i${issueNumber}`;
+        const issue = failedAliases.has(alias)
+          ? null
+          : toIssueSummary(repository[alias]);
         if (issue) {
           _issueCache[issueNumber] = issue;
         }

@@ -254,6 +254,7 @@ describe("milestones", () => {
           data: {
             repository: { i301: buildNode({ number: 301 }), i302: null },
           },
+          errors: [{ type: "NOT_FOUND", path: ["repository", "i302"] }],
         }),
       );
       github.rest.issues.get.mockResolvedValue({
@@ -283,6 +284,90 @@ describe("milestones", () => {
         expect.objectContaining({ issue_number: 302 }),
       );
       expect(getUpdatedNumbers(github)).toEqual([301, 302]);
+    });
+
+    it("reads an item with REST when one of its GraphQL fields fails", async () => {
+      const github = buildGithub();
+      github.graphql.mockRejectedValueOnce(
+        Object.assign(new Error("Something went wrong"), {
+          data: {
+            repository: {
+              i401: buildNode({ number: 401 }),
+              i402: buildNode({ number: 402 }),
+            },
+          },
+          errors: [{ path: ["repository", "i401", "milestone"] }],
+        }),
+      );
+      github.rest.issues.get.mockResolvedValue({
+        data: {
+          number: 401,
+          title: "Item 401",
+          body: "",
+          labels: [],
+          milestone: { number: 600, title: "0.60" },
+          pull_request: {
+            html_url: "https://github.com/metabase/metabase/pull/401",
+          },
+        },
+      });
+
+      await setMilestoneForCommits({
+        github: asOctokit(github),
+        owner: "metabase",
+        repo: "metabase",
+        branchName: "release-x.57.x",
+        commitMessages: ["Change (#401)", "Change (#402)"],
+        ignoreExistingMilestones: true,
+      });
+
+      expect(github.rest.issues.get).toHaveBeenCalledTimes(1);
+      expect(github.rest.issues.get).toHaveBeenCalledWith(
+        expect.objectContaining({ issue_number: 401 }),
+      );
+      expect(getUpdatedNumbers(github)).toEqual([402]);
+    });
+
+    it("reads the whole batch with REST when a GraphQL error has no path", async () => {
+      const github = buildGithub();
+      github.graphql.mockRejectedValueOnce(
+        Object.assign(new Error("Timeout"), {
+          data: {
+            repository: {
+              i501: buildNode({ number: 501 }),
+              i502: buildNode({ number: 502 }),
+            },
+          },
+          errors: [{ message: "Timeout" }],
+        }),
+      );
+      github.rest.issues.get.mockImplementation(
+        ({ issue_number }: { issue_number: number }) =>
+          Promise.resolve({
+            data: {
+              number: issue_number,
+              title: `Item ${issue_number}`,
+              body: "",
+              labels: [],
+              milestone: { number: 600, title: "0.60" },
+              pull_request: {
+                html_url: `https://github.com/metabase/metabase/pull/${issue_number}`,
+              },
+            },
+          }),
+      );
+
+      await setMilestoneForCommits({
+        github: asOctokit(github),
+        owner: "metabase",
+        repo: "metabase",
+        branchName: "release-x.57.x",
+        commitMessages: ["Change (#501)", "Change (#502)"],
+        ignoreExistingMilestones: true,
+      });
+
+      expect(github.rest.issues.get).toHaveBeenCalledTimes(2);
+      expect(github.rest.issues.update).not.toHaveBeenCalled();
     });
   });
 });
