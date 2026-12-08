@@ -1,8 +1,6 @@
 import { t } from "ttag";
 
-import { skipToken, useGetMeasureQuery, useGetTableQuery } from "metabase/api";
-import { useListDatabasesQuery } from "metabase/api/database";
-import { hasNativeWritePermissions } from "metabase/common/utils/database";
+import { skipToken } from "metabase/api";
 import {
   useGetMeasureTestQuery,
   useListMeasureTestsQuery,
@@ -10,11 +8,9 @@ import {
 } from "metabase-enterprise/api";
 import type { MeasureId, MeasureTest } from "metabase-types/api";
 
-import type {
-  DataTestReadOnlyResult,
-  DataTestTypeDefinition,
-} from "../../types";
+import type { DataTestTypeDefinition } from "../../types";
 import { MeasureLink, useTableItemTestUrlsByTest } from "../table-item";
+import { useCanRunReadOnly } from "../use-can-run-read-only";
 
 import { MeasureTestDefinition } from "./MeasureTestDefinition";
 
@@ -26,41 +22,6 @@ function useListMeasureTestsBySubjectQuery(
       ? skipToken
       : { "measure-id": measureId, "include-archived": true },
   );
-}
-
-function useMeasureReadOnly({
-  subjectId: measureId,
-}: {
-  subjectId: MeasureId | typeof skipToken;
-}): DataTestReadOnlyResult {
-  const {
-    data: measure,
-    isLoading: isLoadingMeasure,
-    error: measureError,
-  } = useGetMeasureQuery(measureId);
-  const {
-    data: table,
-    isLoading: isLoadingTable,
-    error: tableError,
-  } = useGetTableQuery(measure ? { id: measure.table_id } : skipToken);
-  const {
-    data: databases,
-    isLoading: isLoadingDatabases,
-    error: databasesError,
-  } = useListDatabasesQuery();
-  const database = databases?.data.find(
-    (database) => database.id === table?.db_id,
-  );
-
-  return {
-    readOnly:
-      !measure ||
-      measure.archived ||
-      !database ||
-      !hasNativeWritePermissions(database),
-    isLoading: isLoadingMeasure || isLoadingTable || isLoadingDatabases,
-    error: measureError ?? tableError ?? databasesError,
-  };
 }
 
 function getMeasureId(test: MeasureTest) {
@@ -75,7 +36,7 @@ export const measureTestDefinition: DataTestTypeDefinition<MeasureTest> = {
   useGetTestQuery: useGetMeasureTestQuery,
   useListTestsQuery: useListMeasureTestsBySubjectQuery,
   useRunTestMutation: useRunMeasureTestMutation,
-  useReadOnly: useMeasureReadOnly,
+  useReadOnly: useCanRunReadOnly,
   getSubjectId: getMeasureId,
   useTestUrls: useMeasureTestUrlsByTest,
   testType: "measure",

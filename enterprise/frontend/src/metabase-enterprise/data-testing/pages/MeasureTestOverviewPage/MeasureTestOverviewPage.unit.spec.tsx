@@ -3,8 +3,6 @@ import fetchMock from "fetch-mock";
 
 import {
   setupCollectionByIdEndpoint,
-  setupDatabaseListEndpointError,
-  setupDatabasesEndpoints,
   setupForbiddenMeasureEndpoint,
   setupGetDataTestEndpoint,
   setupGetDataTestEndpointError,
@@ -12,7 +10,6 @@ import {
   setupRunDataTestEndpoint,
   setupRunDataTestEndpointError,
   setupSchemaEndpoints,
-  setupTableEndpointError,
   setupTableEndpoints,
   setupTableQueryMetadataEndpointError,
   setupUpdateMeasureEndpoint,
@@ -64,16 +61,10 @@ const { trackSimpleEvent } = jest.requireMock<{
 
 const SLOW_RESPONSE_DELAY = 500;
 const FORBIDDEN_MEASURE_ID = 8;
-const UNLISTED_DATABASE_ID = 99;
 
 type SetupOpts = {
   test?: MeasureTest;
-  canRunNativeQueries?: boolean;
-  isMeasureArchived?: boolean;
-  tableDatabaseId?: number;
   tableMetadataError?: string;
-  tableError?: string;
-  hasDatabaseListError?: boolean;
   location?: "published-table" | "data-model";
   initialRoute?: string;
   reloadError?: string;
@@ -89,12 +80,7 @@ function setup({
     measure_id: MEASURE_ID,
     name: "Refunds are not counted",
   }),
-  canRunNativeQueries = true,
-  isMeasureArchived = false,
-  tableDatabaseId = DATABASE_ID,
   tableMetadataError,
-  tableError,
-  hasDatabaseListError = false,
   location = "published-table",
   initialRoute,
   reloadError,
@@ -104,16 +90,7 @@ function setup({
   const database = createMockDatabase({
     id: DATABASE_ID,
     name: "Warehouse",
-    native_permissions: canRunNativeQueries ? "write" : "none",
   });
-  if (hasDatabaseListError) {
-    setupDatabaseListEndpointError({
-      status: 500,
-      body: { message: "Databases are unavailable" },
-    });
-  } else {
-    setupDatabasesEndpoints([database]);
-  }
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });
@@ -121,13 +98,10 @@ function setup({
   if (tableMetadataError) {
     setupTableQueryMetadataEndpointError(TABLE_ID, tableMetadataError);
   }
-  if (tableError) {
-    setupTableEndpointError(TABLE_ID, tableError);
-  }
   setupTableEndpoints(
     createMockTable({
       id: TABLE_ID,
-      db_id: tableDatabaseId,
+      db_id: DATABASE_ID,
       db: database,
       schema: "PUBLIC",
       display_name: "Orders",
@@ -137,7 +111,6 @@ function setup({
     id: MEASURE_ID,
     name: "Total revenue",
     table_id: TABLE_ID,
-    archived: isMeasureArchived,
   });
   setupMeasureEndpoint(measure);
   setupForbiddenMeasureEndpoint(FORBIDDEN_MEASURE_ID);
@@ -484,45 +457,7 @@ describe("MeasureTestOverviewPage", () => {
     });
   });
 
-  it("disables running for users who can't run native queries on the database", async () => {
-    setup({ canRunNativeQueries: false });
-
-    expect(
-      await screen.findByRole("button", { name: /Run now/ }),
-    ).toBeDisabled();
-  });
-
-  it("disables running when the measure's database is not in the database list", async () => {
-    setup({ tableDatabaseId: UNLISTED_DATABASE_ID });
-
-    expect(
-      await screen.findByRole("button", { name: /Run now/ }),
-    ).toBeDisabled();
-  });
-
-  it("shows the error when the databases can't be loaded", async () => {
-    setup({ hasDatabaseListError: true });
-
-    expect(
-      await screen.findByText("Databases are unavailable"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Run now/ }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("shows the error when the table of the measure can't be read for the run rule", async () => {
-    setup({ tableError: "The table is unavailable" });
-
-    expect(
-      await screen.findByText("The table is unavailable"),
-    ).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: /Run now/ }),
-    ).not.toBeInTheDocument();
-  });
-
-  it("enables running for a measure that is not archived", async () => {
+  it("enables running for users who can run the test", async () => {
     setup();
 
     expect(
@@ -530,8 +465,14 @@ describe("MeasureTestOverviewPage", () => {
     ).toBeEnabled();
   });
 
-  it("disables running for an archived measure", async () => {
-    setup({ isMeasureArchived: true });
+  it("disables running for users who can't run the test", async () => {
+    setup({
+      test: createMockMeasureTest({
+        id: TEST_ID,
+        measure_id: MEASURE_ID,
+        can_run: false,
+      }),
+    });
 
     expect(
       await screen.findByRole("button", { name: /Run now/ }),

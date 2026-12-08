@@ -4,7 +4,6 @@ import fetchMock from "fetch-mock";
 import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
 import {
   setupCollectionByIdEndpoint,
-  setupDatabasesEndpoints,
   setupListDataTestsEndpoint,
   setupListDataTestsEndpointError,
   setupMeasureEndpoint,
@@ -79,7 +78,6 @@ const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   tests?: MeasureTest[];
-  canRunNativeQueries?: boolean;
   location?: "published-table" | "data-model";
   definition?: Measure["definition"];
   listRequest?: "succeeds" | "fails" | "slow";
@@ -88,7 +86,6 @@ type SetupOpts = {
 
 function setup({
   tests = [],
-  canRunNativeQueries = true,
   location = "published-table",
   definition,
   listRequest = "succeeds",
@@ -97,7 +94,6 @@ function setup({
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   const database = createMockDatabase({
     id: DATABASE_ID,
-    native_permissions: canRunNativeQueries ? "write" : "none",
   });
   const table = createMockTable({
     id: TABLE_ID,
@@ -106,7 +102,6 @@ function setup({
     schema: "PUBLIC",
     display_name: "Orders",
   });
-  setupDatabasesEndpoints([database]);
   setupCollectionByIdEndpoint({
     collections: [createMockCollection({ id: "root" })],
   });
@@ -398,22 +393,52 @@ describe("MeasureTestListPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("hides the row menu from users who can't run native queries on the database", async () => {
+  it("hides the row menu when the user can run none of the tests", async () => {
     setup({
       tests: [
         createMockMeasureTest({
           id: 1,
           measure_id: MEASURE_ID,
           name: "Refunds",
+          can_run: false,
         }),
       ],
-      canRunNativeQueries: false,
     });
 
     const row = await findRow("Refunds");
     expect(
       within(row).queryByLabelText("Test options"),
     ).not.toBeInTheDocument();
+  });
+
+  it("offers to run a test only in the rows of tests the user can run", async () => {
+    setup({
+      tests: [
+        createMockMeasureTest({
+          id: 1,
+          measure_id: MEASURE_ID,
+          name: "Refunds",
+          can_run: true,
+        }),
+        createMockMeasureTest({
+          id: 2,
+          measure_id: MEASURE_ID,
+          name: "Discounts",
+          can_run: false,
+        }),
+      ],
+    });
+
+    const runnableRow = await findRow("Refunds");
+    const refusedRow = await findRow("Discounts");
+    expect(
+      within(refusedRow).queryByLabelText("Test options"),
+    ).not.toBeInTheDocument();
+
+    await userEvent.click(within(runnableRow).getByLabelText("Test options"));
+    expect(
+      await screen.findByRole("menuitem", { name: /Run test/ }),
+    ).toBeInTheDocument();
   });
 });
 
