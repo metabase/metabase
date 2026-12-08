@@ -32,6 +32,7 @@ import {
   type SourceReplacementRun,
   type SupportAccessGrant,
   type TableDependencyNode,
+  type TestFixture,
   type TransformDependencyNode,
   type TransformTest,
 } from "metabase-types/api";
@@ -65,6 +66,7 @@ export const ENTERPRISE_TAG_TYPES = [
   "action-test",
   "measure-test",
   "data-test-run",
+  "test-fixture",
 ] as const;
 
 export type EnterpriseTagType = TagType | (typeof ENTERPRISE_TAG_TYPES)[number];
@@ -380,4 +382,16 @@ export function provideDataTestRunListTags(
   runs: DataTestRun[],
 ): TagDescription<EnterpriseTagType>[] {
   return [listTag("data-test-run"), ...runs.flatMap(provideDataTestRunTags)];
+}
+
+export function provideTestFixtureTags(
+  fixture: TestFixture,
+): TagDescription<EnterpriseTagType>[] {
+  return [idTag("test-fixture", fixture.id)];
+}
+
+export function provideTestFixtureListTags(
+  fixtures: TestFixture[],
+): TagDescription<EnterpriseTagType>[] {
+  return [listTag("test-fixture"), ...fixtures.flatMap(provideTestFixtureTags)];
 }
