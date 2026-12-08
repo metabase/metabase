@@ -15,7 +15,10 @@ import {
 import type { MetabaseEmbeddingSessionToken } from "metabase/embedding-sdk/types/refresh-token";
 
 import { getIsLocalhost } from "./get-is-localhost";
-import { getHostReactMajorVersion } from "./host-react-version";
+import {
+  getHostReactVersion,
+  isDeprecatedReactVersion,
+} from "./host-react-version";
 
 interface SdkProblemOptions {
   authConfig: MetabaseAuthConfig;
@@ -45,8 +48,11 @@ export const USAGE_PROBLEM_MESSAGES = {
   // eslint-disable-next-line metabase/no-literal-metabase-strings -- only shown in development.
   DEVELOPMENT_MODE_CLOUD_INSTANCE: `This Metabase is in development mode intended exclusively for testing. Using this Metabase for everyday BI work or when embedding in production is considered unfair usage.`,
   JWT_EXP_NULL: `The JWT token is missing the "exp" (expiration) claim. We will disallow tokens without "exp" in a future release. Please add "exp" to the token payload.`,
-  // eslint-disable-next-line metabase/no-literal-metabase-strings -- only shown to developers of the host app.
-  REACT_18_DEPRECATED: `This application uses React 18. The Metabase modular embedding SDK will require React 19 in a future release, and this embed will stop working once your Metabase instance is upgraded to it. Please upgrade your application to React 19.`,
+  // A getter, so the message names the React version the host app runs.
+  get REACT_VERSION_DEPRECATED() {
+    // eslint-disable-next-line metabase/no-literal-metabase-strings -- only shown to developers of the host app.
+    return `This application uses React ${getHostReactVersion()}. The Metabase modular embedding SDK will require React 19.2 in a future release, and this embed will stop working once your Metabase instance is upgraded to it. Please upgrade your application to React 19.2.`;
+  },
 } as const;
 
 export const SDK_AUTH_DOCS_URL =
@@ -71,7 +77,7 @@ export const USAGE_PROBLEM_DOC_URLS: Record<SdkUsageProblemKey, string> = {
   EMBEDDING_SDK_NOT_ENABLED: SDK_INTRODUCTION_DOCS_URL,
   DEVELOPMENT_MODE_CLOUD_INSTANCE: METABASE_UPGRADE_URL,
   JWT_EXP_NULL: SDK_AUTH_DOCS_URL,
-  REACT_18_DEPRECATED: SDK_PREREQUISITES_DOCS_URL,
+  REACT_VERSION_DEPRECATED: SDK_PREREQUISITES_DOCS_URL,
 } as const;
 
 /**
@@ -130,7 +136,7 @@ export function getSdkUsageProblem(
       session,
       isMcpApp,
       isDevelopmentHost,
-      hostReactMajorVersion: getHostReactMajorVersion(),
+      isReactVersionDeprecated: isDeprecatedReactVersion(getHostReactVersion()),
       isEajs: isEmbeddingEajs(),
       isServedDataApp: isDataApp() && !isDataAppDev(),
     })
@@ -157,12 +163,12 @@ export function getSdkUsageProblem(
       // so it keeps the warning.
       .with(
         {
-          hostReactMajorVersion: 18,
+          isReactVersionDeprecated: true,
           isDevelopmentHost: true,
           isEajs: false,
           isServedDataApp: false,
         },
-        () => toWarning("REACT_18_DEPRECATED"),
+        () => toWarning("REACT_VERSION_DEPRECATED"),
       )
       // For API keys, we allow evaluation usage without a license in localhost.
       // This allows them to test-drive the SDK in development.

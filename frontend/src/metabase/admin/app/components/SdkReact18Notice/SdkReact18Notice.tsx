@@ -15,7 +15,8 @@ import { Button, Group, Paper, Stack, Text } from "metabase/ui";
 
 import S from "./SdkReact18Notice.module.css";
 
-const ACKNOWLEDGEMENT_KEY = "sdk-react-18-notice";
+// Not "sdk-react-18-notice": admins who dismissed the React 18 notice should see this one.
+const ACKNOWLEDGEMENT_KEY = "sdk-react-19-2-notice";
 
 export function SdkReact18Notice() {
   const isAdmin = useSelector(getUserIsAdmin);
@@ -45,7 +46,7 @@ export function SdkReact18Notice() {
     >
       <Stack gap="md">
         <Text fw="bold" fz="lg">
-          {t`Update host apps to React 19`}
+          {t`Update host apps to React 19.2`}
         </Text>
         <SdkReact18WarningBody hosts={hosts} />
         <Group justify="flex-end" gap="md" pt="xxs">

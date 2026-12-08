@@ -130,7 +130,7 @@ function setup({
   setupSdkReact18HostsEndpoint([]);
   setupUserKeyValueEndpoints({
     namespace: "user_acknowledgement",
-    key: "sdk-react-18-notice",
+    key: "sdk-react-19-2-notice",
     value: false,
   });
   setupSearchEndpoints([]);

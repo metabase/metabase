@@ -43,7 +43,7 @@ describe("SdkReact18Alert", () => {
     jest.useRealTimers();
   });
 
-  it("warns about React 18 and lists the host apps", async () => {
+  it("warns about React below 19.2 and lists the host apps", async () => {
     setup({
       hosts: [
         createHost({ id: 3, host: "app.example.com" }),
@@ -53,7 +53,7 @@ describe("SdkReact18Alert", () => {
     });
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Update host apps to React 19");
+    expect(alert).toHaveTextContent("Update host apps to React 19.2");
     expect(within(alert).getByText("app.example.com")).toBeInTheDocument();
     expect(within(alert).getByText("admin.example.com")).toBeInTheDocument();
     expect(within(alert).getByText("Unknown host app")).toBeInTheDocument();
@@ -62,7 +62,7 @@ describe("SdkReact18Alert", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders nothing when no host application uses React 18", async () => {
+  it("renders nothing when no host application uses React below 19.2", async () => {
     setup({ hosts: [] });
 
     await waitForRequests();

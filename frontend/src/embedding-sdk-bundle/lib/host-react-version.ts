@@ -21,6 +21,20 @@ export function isHostReactVersionSupported(): boolean {
   );
 }
 
+export function getHostReactVersion(): string {
+  return reactVersion;
+}
+
+export function isDeprecatedReactVersion(version: string): boolean {
+  const [, major, minor] = /^(\d+)\.(\d+)/.exec(version) ?? [];
+
+  if (major === undefined || minor === undefined) {
+    return false;
+  }
+
+  return Number(major) < 19 || (Number(major) === 19 && Number(minor) < 2);
+}
+
 export function getUnsupportedReactVersionMessage(): string {
   // eslint-disable-next-line metabase/no-literal-metabase-strings -- only shown on an unsupported host React version
   return `The Metabase modular embedding SDK requires React ${MINIMUM_SUPPORTED_REACT_MAJOR_VERSION} or newer, but this application is running React ${getHostReactMajorVersion()}. Upgrade your application to React ${MINIMUM_SUPPORTED_REACT_MAJOR_VERSION} to display embedded content.`;

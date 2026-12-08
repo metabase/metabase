@@ -8,11 +8,10 @@ import { signInAsAdminAndEnableEmbeddingSdk } from "e2e/support/helpers/embeddin
 import { mockAuthProviderAndJwtSignIn } from "e2e/support/helpers/embedding-sdk-testing/embedding-sdk-helpers";
 
 // In .github/workflows/embedding-sdk-component-tests.yml, we run tests
-// across multiple React versions, including React 19.
+// across React 18 and the latest React 19, which is 19.2 or newer.
 const hostReactMajorVersion = parseInt(reactVersion, 10);
 
-const REACT_18_WARNING =
-  "This application uses React 18. The Metabase modular embedding SDK will require React 19 in a future release, and this embed will stop working once your Metabase instance is upgraded to it. Please upgrade your application to React 19.";
+const REACT_VERSION_WARNING = `This application uses React ${reactVersion}. The Metabase modular embedding SDK will require React 19.2 in a future release, and this embed will stop working once your Metabase instance is upgraded to it. Please upgrade your application to React 19.2.`;
 
 describe("scenarios > embedding-sdk > react-18-deprecation-warning", () => {
   beforeEach(() => {
@@ -28,7 +27,7 @@ describe("scenarios > embedding-sdk > react-18-deprecation-warning", () => {
   });
 
   (hostReactMajorVersion === 18 ? it : it.skip)(
-    "warns about React 18 on localhost when the host app runs React 18",
+    "warns about the React version on localhost when the host app runs React 18",
     () => {
       mountSdkContent(<StaticQuestion questionId={ORDERS_QUESTION_ID} />);
 
@@ -38,18 +37,18 @@ describe("scenarios > embedding-sdk > react-18-deprecation-warning", () => {
 
       cy.findByTestId("sdk-usage-problem-card").should(
         "contain.text",
-        REACT_18_WARNING,
+        REACT_VERSION_WARNING,
       );
 
       cy.get("@consoleWarn").should(
         "have.been.calledWithMatch",
-        REACT_18_WARNING,
+        REACT_VERSION_WARNING,
       );
     },
   );
 
   (hostReactMajorVersion > 18 ? it : it.skip)(
-    "does not warn about React 18 when the host app runs a newer React",
+    "does not warn about the React version when the host app runs React 19.2 or newer",
     () => {
       mountSdkContent(<StaticQuestion questionId={ORDERS_QUESTION_ID} />);
 
@@ -59,7 +58,7 @@ describe("scenarios > embedding-sdk > react-18-deprecation-warning", () => {
 
       cy.get("@consoleWarn").should(
         "not.have.been.calledWithMatch",
-        REACT_18_WARNING,
+        REACT_VERSION_WARNING,
       );
     },
   );

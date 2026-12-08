@@ -16,7 +16,7 @@
            uri           "/api/user/current"
            user-id       1
            client        "embedding-sdk-react"
-           react-version "18.3.1"
+           react-version "19.1.0"
            referrer      "https://app.example.com/page"}}]
   (cond-> (ring.mock/request method uri)
     client        (ring.mock/header "x-metabase-client" client)
@@ -45,7 +45,13 @@
               [["logged-in user"           {}                                                         200 true]
                ["valid guest token"        {:user-id nil, :uri "/api/embed/card/token"}               200 true]
                ["streaming response"       {}                                                         202 true]
-               ["React 19"                 {:react-version "19.1.0"}                                  200 false]
+               ["React 18"                 {:react-version "18.3.1"}                                  200 true]
+               ["React 19.0"               {:react-version "19.0.0"}                                  200 true]
+               ["React 19.1 canary"        {:react-version "19.1.0-canary-abc"}                       200 true]
+               ["React 19.2"               {:react-version "19.2.0"}                                  200 false]
+               ["React 19.10"              {:react-version "19.10.0"}                                 200 false]
+               ["React 20"                 {:react-version "20.0.0"}                                  200 false]
+               ["unreadable React version" {:react-version "next"}                                    200 false]
                ["no React version"         {:react-version nil}                                       200 false]
                ["EAJS"                     {:client "embedding-simple"}                               200 false]
                ["embed preview"            {:preview? true}                                           200 false]
@@ -168,7 +174,7 @@
       (mt/with-model-cleanup [:model/EmbeddingSdkReact18Host]
         (let [headers (fn [host]
                         {"x-metabase-client"               "embedding-sdk-react"
-                         "x-metabase-client-react-version" "18.3.1"
+                         "x-metabase-client-react-version" "19.1.0"
                          "x-metabase-embed-referrer"       (str "https://" host "/page")})]
           ;; so a row left by an earlier run can't make the assertions below pass
           (t2/delete! :model/EmbeddingSdkReact18Host :host [:in ["anonymous.example.com" "handler.example.com"]])
