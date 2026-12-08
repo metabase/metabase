@@ -598,6 +598,64 @@
   (and (not (metabot.settings/metabot-query-execution-enabled?))
        (metabot.tools/query-result-tool? (schema.v2/tool-part-name part))))
 
+(def ^:private hidden-build-rows-note
+  "Replayed after the text of a query build that ran, in place of its rows, while query execution is off.
+  The kept instructions say the rows follow, so the note says they are not here."
+  (str hidden-query-results " The rows that the instructions above name are not here, so you have none of this query's"
+       " values."))
+
+(def ^:private hidden-build-failure-note
+  "Replayed after the text of a query build whose run failed or was refused, in place of the reason, while query
+  execution is off. The kept instructions say the reason follows, so the note says it is hidden."
+  "The reason it did not run is hidden: query execution is turned off.")
+
+(def ^:private build-cuts
+  "Where a query build's output stops while query execution is off, and the note that replaces the rest.
+  The run text of a build comes after its instructions and starts with one of these markers."
+  [["<query_results query_id=\"" hidden-build-rows-note]
+   ["\nThe query did not run: "    (str "\n" hidden-build-failure-note)]])
+
+(defn- input-row-limit
+  "The `row_limit` of the stored tool `input`, a map or its JSON text. An input that is not a map, or the JSON text of
+  one, counts as one with a `row_limit`, so its rows stay hidden."
+  [input]
+  (let [args (if (string? input)
+               (try (json/decode input) (catch Exception _ ::unreadable))
+               input)]
+    (if (map? args)
+      (or (get args :row_limit) (get args "row_limit"))
+      ::unreadable)))
+
+(defn- hidden-build-rows?
+  "Whether `part` is a query build that was asked to run its query, while query execution is off."
+  [part]
+  (and (not (metabot.settings/metabot-query-execution-enabled?))
+       (contains? metabot.tools/query-generation-tool-names (schema.v2/tool-part-name part))
+       (some? (input-row-limit (:input part)))))
+
+(defn- first-build-cut
+  "The `[index note]` of the [[build-cuts]] marker that comes first in `text`, or nil when `text` holds none."
+  [text]
+  (->> build-cuts
+       (keep (fn [[marker note]]
+               (when-let [i (str/index-of text marker)]
+                 [i note])))
+       (sort-by first)
+       first))
+
+(defn- build-text-without-rows
+  "The text of a build's stored `output` without its run text, followed by a note.
+  The text stops at the first marker of its rows or of its failure. With neither marker, as when `row_limit` was
+  ignored, only a note with the query ID is left."
+  [output]
+  (let [text (self.core/tool-result-text output)]
+    (if-let [[i note] (first-build-cut text)]
+      (str (subs text 0 i) note)
+      (str (if-let [query-id (get-in output [:structured_output :query-id])]
+             (str "Query " query-id)
+             "A query")
+           " was built. Its results are hidden: query execution is turned off."))))
+
 (defn tool-part->llm-messages
   "A stored v2 tool part → LLM history pair: the assistant tool call plus its
   tool result. An unresolved (`input-available`) call is paired with a
@@ -612,7 +670,8 @@
   The result text is the text that the adapters sent in the turn that stored the part (see
   [[metabase.metabot.self.core/tool-result-text]]), so the next turn's request starts with the same bytes. There are
   three exceptions:
-  - While query execution is off, a stored query result is replaced with a note that it is hidden.
+  - While query execution is off, a stored query result is replaced with a note that it is hidden. A query build
+    with a `row_limit` keeps its text before its rows or its failure, or only a note when it holds neither.
   - A row stored while persistence kept only the first sentence of an undeclared failure's text, not the text that was
     sent, replays that stored sentence.
   - A successful result whose `:output` (or the result itself, when it is not a map) is not a string replays as the
@@ -624,9 +683,10 @@
      (let [{:keys [state input output errorText toolCallId]} part
            error   (when (= "output-error" state) (replayed-error part))
            content (case state
-                     "output-available" (if (hidden-query-results? part)
-                                          hidden-query-results
-                                          (self.core/tool-result-text output))
+                     "output-available" (cond
+                                          (hidden-query-results? part) hidden-query-results
+                                          (hidden-build-rows? part)    (build-text-without-rows output)
+                                          :else                        (self.core/tool-result-text output))
                      "output-error"     (if (str/blank? errorText)
                                           self.core/failed-tool-result-text
                                           errorText)
