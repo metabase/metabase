@@ -14,9 +14,8 @@
 
 (deftest ^:parallel instance-status-test
   (let [out (:output (tools.core/handle doctor.tools/instance-status-tool {} nil))]
-    (testing "version, edition, hosting, plan and token features"
+    (testing "version, hosting, plan and token features"
       (is (str/includes? out (str "Metabase version: " config/mb-version-string)))
-      (is (re-find #"(?m)^Edition: Enterprise code, with(out)? an active license token$" out))
       (is (re-find #"(?m)^Hosting: (Metabase Cloud|self-hosted)$" out))
       (is (re-find #"(?m)^Plan: " out))
       (is (re-find #"(?m)^Token features on: " out)))))

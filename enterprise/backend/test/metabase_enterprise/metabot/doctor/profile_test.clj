@@ -85,7 +85,7 @@
                                 {:type :tool-input :id "call-1" :function "instance_status" :arguments {}}
                                 {:type :usage :model "m" :id "msg-1" :usage {:promptTokens 1 :completionTokens 1}}]
                                [{:type :start :id "msg-2"}
-                                {:type :text :text "Nothing failed in the last 7 days."}
+                                {:type :text :text "The license has the doctor feature."}
                                 {:type :usage :model "m" :id "msg-2" :usage {:promptTokens 1 :completionTokens 1}}]])]
           (mt/with-dynamic-fn-redefs [openrouter/openrouter (fn [opts]
                                                               (swap! sent conj opts)

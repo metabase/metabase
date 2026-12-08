@@ -59,8 +59,8 @@
   true)
 
 (mu/defn register-profile! :- :nil
-  "Register new profile configuration. Enterprise modules call this from their `init` namespace to add a profile
-  that only an EE build has.
+  "Register new profile configuration. An Enterprise module calls this from a namespace that its `init` namespace
+  loads, to add a profile that only an EE build has.
 
   Each profile includes:
   - :name - Keyword identifier for the profile (e.g. :internal)
@@ -84,13 +84,14 @@
     opt in.
   - :superusers-only? - Optional boolean (default false). When true, only a superuser can use the profile, whatever
     Metabot permissions the user has (see [[check-profile-access!]]).
-  - :required-permission - Optional Metabot permission (one of `metabase.metabot.scope/perm-types`) that must be
+  - :required-permission - Optional Metabot permission (one of [[scope/perm-types]]) that must be
     `:yes`, next to `:permission/metabot`, for a user to use the profile (see [[check-profile-access!]]). The agent
     loop also tracks each turn under it.
   - :required-feature - Optional token feature. Without it, the instance refuses the profile as an unknown one
     (see [[profile-available?]]).
   - :eval-only? - Optional boolean (default false). When true, the profile may run only where
-    `metabot-eval-profiles-enabled?` is set; elsewhere it is refused as an unknown one (see [[profile-available?]]).
+    [[metabot.settings/metabot-eval-profiles-enabled?]] is set; elsewhere it is refused as an unknown one (see
+    [[profile-available?]]).
   - :usage-log? - Optional boolean (default true). When false, `ai_usage_log` holds no rows under the profile's id
     (see [[usage-logged-profile-ids]]).
 
@@ -284,16 +285,16 @@
   :required-tool-call? true
   ;; Producing a chart draft is the answer; a successful construct ends the turn (schema collection
   ;; is a non-terminal preparatory step). Failed constructs don't terminate, so the model retries.
-  :terminal-tools  #{"document_construct_model_chart" "document_construct_sql_chart"}
+  :terminal-tools      #{"document_construct_model_chart" "document_construct_sql_chart"}
   ;; `list_available_data_sources` lists only the models and metrics in the Metabot's scope. `read_resource` lets the
   ;; model find a database and its tables, for example for a SQL chart when the user mentioned no database.
-  :tools           [#'tools/list-available-data-sources-tool
-                    #'tools/read-resource-tool
-                    #'tools/list-available-fields-tool
-                    #'tools/get-field-values-tool
-                    #'tools/document-schema-collect-tool
-                    #'tools/document-construct-model-chart-tool
-                    #'tools/document-construct-sql-chart-tool]})
+  :tools               [#'tools/list-available-data-sources-tool
+                        #'tools/read-resource-tool
+                        #'tools/list-available-fields-tool
+                        #'tools/get-field-values-tool
+                        #'tools/document-schema-collect-tool
+                        #'tools/document-construct-model-chart-tool
+                        #'tools/document-construct-sql-chart-tool]})
 
 (register-profile!
  {:name            :slackbot
@@ -308,23 +309,23 @@
                     #'tools/slackbot-create-dashboard-subscription-tool]})
 
 (register-profile!
- {:name                :explorations
-  :prompt-template     "explorations.selmer"
-  :max-iterations      20
-  :required-permission :permission/metabot-nlq
-  :temperature         0.3
+ {:name                  :explorations
+  :prompt-template       "explorations.selmer"
+  :max-iterations        20
+  :required-permission   :permission/metabot-nlq
+  :temperature           0.3
   :system-prompt-context #'tools.explorations/research-plan-system-context
-  :skills?         false
-  :tools           [#'tools/search-tool
-                    #'tools/read-resource-tool
-                    #'tools/list-research-metrics-tool
-                    #'tools/get-research-candidates-tool
-                    #'tools/add-research-groups-tool
-                    #'tools/remove-from-research-plan-tool
-                    #'tools/set-exploration-name-tool
-                    #'tools/list-timelines-tool
-                    #'tools/get-timeline-details-tool
-                    #'tools/select-exploration-timelines-tool]})
+  :skills?               false
+  :tools                 [#'tools/search-tool
+                          #'tools/read-resource-tool
+                          #'tools/list-research-metrics-tool
+                          #'tools/get-research-candidates-tool
+                          #'tools/add-research-groups-tool
+                          #'tools/remove-from-research-plan-tool
+                          #'tools/set-exploration-name-tool
+                          #'tools/list-timelines-tool
+                          #'tools/get-timeline-details-tool
+                          #'tools/select-exploration-timelines-tool]})
 
 (defn- filter-by-capabilities
   "Filter tools by user capabilities.
@@ -377,7 +378,9 @@
   "The ids of the registered profiles that `ai_usage_log` holds rows under: each one without `:usage-log? false`,
   Enterprise profiles included once their module has loaded."
   []
-  (into #{} (keep (fn [[id profile]] (when (:usage-log? profile true) id))) @*profiles))
+  (set (for [[id profile] @*profiles
+             :when (:usage-log? profile true)]
+         id)))
 
 (mu/defn required-permission :- [:maybe :keyword]
   "The Metabot permission, next to `:permission/metabot`, that a user needs for the profile `profile-id`, or nil."
@@ -386,8 +389,8 @@
 
 (defn profile-available?
   "Whether `profile-id` is registered and may run on this instance.
-  A profile with `:eval-only?` may run only where `metabot-eval-profiles-enabled?` is set, and a profile with a
-  `:required-feature` only where the token has that feature."
+  A profile with `:eval-only?` may run only where [[metabot.settings/metabot-eval-profiles-enabled?]] is set, and a
+  profile with a `:required-feature` only where the token has that feature."
   [profile-id]
   (when-let [{:keys [eval-only? required-feature]} (get @*profiles profile-id)]
     (and (or (not eval-only?)
@@ -401,12 +404,11 @@
   - a 400 when the profile is not available on this instance. It has the message of an unknown profile, so an
     eval-only profile refused here looks like one that does not exist;
   - a 403 when only a superuser can use the profile and the current user is not one;
-  - a 403 when `perms` do not grant `:permission/metabot` or the profile's `:required-permission`.
-
-  A user can name any profile in a request, so this check is the gate, not the UI. The streaming API runs it before
-  it saves a turn, and the agent loop runs it again."
+  - a 403 when `perms` do not grant `:permission/metabot` or the profile's `:required-permission`."
   [profile-id :- :keyword
    perms      :- [:maybe :map]]
+  ;; A user can name any profile in a request, so this check is the gate, not the UI. The streaming API runs it before
+  ;; it saves a turn, and the agent loop runs it again.
   (when-not (profile-available? profile-id)
     (throw (ex-info (tru "Unknown profile") {:status-code 400 :profile-id profile-id})))
   (let [{:keys [superusers-only? required-permission]} (get @*profiles profile-id)]

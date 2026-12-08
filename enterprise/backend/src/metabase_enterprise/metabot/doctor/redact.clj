@@ -5,6 +5,7 @@
    [metabase.util.malli :as mu]))
 
 (mu/defn redact :- :string
-  "It does not change the text yet: the redaction rules come with BOT-2820."
+  "The text `s` to send to the AI provider, or `\"\"` for nil. It has no redaction rules yet, so it returns `s`
+  unchanged."
   [s :- [:maybe :string]]
   (str s))
