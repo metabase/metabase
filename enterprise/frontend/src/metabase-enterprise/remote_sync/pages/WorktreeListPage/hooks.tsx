@@ -3,6 +3,7 @@ import { t } from "ttag";
 
 import { getErrorMessage } from "metabase/api/utils";
 import { useToast } from "metabase/common/hooks";
+import { getCurrentWorktree } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import {
   useCheckoutWorktreeMutation,
@@ -15,7 +16,6 @@ import type {
 } from "metabase-types/api";
 
 import { SyncTaskModal } from "../../components/SyncTaskModal";
-import { getCurrentWorktree } from "../../selectors";
 
 type WorktreeCheckout = {
   currentWorktree: RemoteSyncWorktree | null;

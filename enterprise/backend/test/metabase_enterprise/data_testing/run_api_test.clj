@@ -170,12 +170,15 @@
                      :model/CardTest      {card-test-id :id}      {:card_id card-id :created_at created-at}
                      :model/Segment       {segment-id :id}        (data-testing.test-util/from-google-segment)
                      :model/SegmentTest   {segment-test-id :id}   {:segment_id segment-id :created_at created-at}
+                     :model/Measure       {measure-id :id}        (data-testing.test-util/from-google-measure)
+                     :model/MeasureTest   {measure-test-id :id}   {:measure_id measure-id :created_at created-at}
                      :model/Card          {model-id :id}          {:type :model}
                      :model/Action        {action-id :id}         {:model_id model-id :type :query}
                      :model/ActionTest    {action-test-id :id}    {:action_id action-id :created_at created-at}]
         (let [type->test-id {:transform transform-test-id
                              :card      card-test-id
                              :segment   segment-test-id
+                             :measure   measure-test-id
                              :action    action-test-id}
               listed-ids    (fn [test-type test-id & params]
                               (->> (apply mt/user-http-request :crowberto :get 200 "ee/data-test-run"

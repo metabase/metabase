@@ -14,6 +14,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.audit-app.core :as audit]
+   [metabase.eid-translation.spec :as eid-translation]
    [metabase.events.core :as events]
    [metabase.lib.core :as lib]
    [metabase.models.interface :as mi]
@@ -93,7 +94,7 @@
   (contains? (query-perms/native-query-database-ids [db-id]) db-id))
 
 (defn query-database-id
-  "The id of the Database of `query`, a card's or a segment's query, or nil when it has none."
+  "The id of the Database of `query`, a card's, a segment's or a measure's query, or nil when it has none."
   [query]
   (some-> (not-empty query) lib/database-id))
 
@@ -300,7 +301,10 @@
                          :delete :event/action-test-delete}
    :model/SegmentTest   {:create :event/segment-test-create
                          :update :event/segment-test-update
-                         :delete :event/segment-test-delete}})
+                         :delete :event/segment-test-delete}
+   :model/MeasureTest   {:create :event/measure-test-create
+                         :update :event/measure-test-update
+                         :delete :event/measure-test-delete}})
 
 (mu/defn create-saved-tests! :- [:sequential ::data-testing.schema/saved-test]
   "Insert the `rows` of the saved tests of `model` in one transaction, publishing their create event, and return the
@@ -474,6 +478,9 @@
   [_model]
   {:synced-items         data-testing.db/synced-transform-test-items
    :synced-filter-clause data-testing.db/synced-transform-tests-clause})
+
+(defmethod eid-translation/spec :model/TransformTest [_model]
+  {:names [:transform-test]})
 
 (defmethod revisions/spec :model/TransformTest [_model]
   {:track         revision-columns

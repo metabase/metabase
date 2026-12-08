@@ -15,6 +15,7 @@
    [metabase.lib.metadata :as lib.metadata]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
+   [metabase.permissions.test-util :as perms.tu]
    [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
    [metabase.util :as u]
@@ -233,6 +234,47 @@
                       (is (= runs-before (t2/count :model/DataTestRun :test_type "card" :test_id test-id))))))
                 (finally
                   (t2/delete! :model/DataTestRun :test_type "card" :test_id test-id))))))))))
+
+(deftest run-suite-forbids-member-before-its-subject-is-refused-test
+  (mt/test-driver :postgres
+    (mt/with-premium-features data-testing.test-util/data-analyst-features
+      (mt/with-temp [:model/Measure     {measure-id :id}             (data-testing.test-util/from-google-measure)
+                     :model/MeasureTest {test-id :id eid :entity_id} {:measure_id   measure-id
+                                                                      :name         "Member"
+                                                                      :inputs       (data-testing.test-util/google-segment-inputs-of-driver)
+                                                                      :expectations data-testing.test-util/google-measure-expectations}
+                     :model/TestSuite   {suite-id :id}               {}]
+        (data-testing.test-util/add-members! suite-id [[:measure eid]])
+        (try
+          (testing "premise: with the measure's table inactive, an admin's run of the test is refused"
+            (mt/with-temp-vals-in-db :model/Table (mt/id :people) {:active false}
+              (is (=? {:members [{:status "refused" :error {:error_code "measure-test.uncompilable-subject"}}]}
+                      (mt/user-http-request :crowberto :post 200 (run-path suite-id))))))
+          (perms.tu/with-no-data-perms-for-all-users!
+            (mt/with-db-perms-for-group! (perms-group/all-users) (mt/id) {:perms/view-data             :unrestricted
+                                                                          :perms/create-queries        :no
+                                                                          :perms/manage-table-metadata :yes}
+              (mt/with-data-analyst-role! (mt/user->id :lucky)
+                (letfn [(member []
+                          (-> (mt/user-http-request :lucky :post 200 (run-path suite-id)) :members first
+                              (select-keys [:status :test_id :error])))]
+                  (testing "premise: the caller may not run the test, and is not refused as an impersonated user"
+                    (is (nil? (:error-code (mt/user-http-request :lucky :post 403 (str "ee/measure-test/" test-id "/run"))))))
+                  (testing "control: with the measure's table active, the member is forbidden"
+                    (is (= {:status "forbidden" :test_id test-id} (member))))
+                  (mt/with-temp-vals-in-db :model/Table (mt/id :people) {:active false}
+                    (testing "premise: with the measure's table inactive, the run endpoint still gives the caller a plain 403"
+                      (is (nil? (:error-code (mt/user-http-request :lucky :post 403 (str "ee/measure-test/" test-id "/run"))))))
+                    (testing "with the measure's table inactive, the member is forbidden, without the refusal"
+                      (is (= {:status "forbidden" :test_id test-id} (member)))))))))
+          (testing "a member whose measure has an empty definition, which no one may run, is forbidden for an admin too"
+            (data-testing.test-util/empty-definition! :model/Measure measure-id)
+            (mt/user-http-request :crowberto :post 403 (str "ee/measure-test/" test-id "/run"))
+            (is (= {:status "forbidden" :test_id test-id}
+                   (-> (mt/user-http-request :crowberto :post 200 (run-path suite-id)) :members first
+                       (select-keys [:status :test_id :error])))))
+          (finally
+            (t2/delete! :model/DataTestRun :test_type "measure" :test_id test-id)))))))
 
 (deftest run-suite-member-on-audit-database-is-forbidden-test
   (mt/test-driver :postgres

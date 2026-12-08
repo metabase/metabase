@@ -6,6 +6,7 @@
    [metabase-enterprise.advanced-config.db :as advanced-config.db]
    [metabase-enterprise.advanced-config.file.interface :as advanced-config.file.i]
    [metabase-enterprise.advanced-config.settings :as advanced-config.settings]
+   [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
    [metabase.lib.core :as lib]
    [metabase.sample-data.core :as sample-data]
@@ -106,6 +107,14 @@
     (quick-task/submit-task! (fn [] (sync/sync-database! (u/the-id database))))
     (log/info "Sync on database creation when initializing from file is disabled. Skipping sync.")))
 
+(defn- check-connection-details
+  "Throw when the connection details of `database` are unsafe to store."
+  [{:keys [engine details] :as database}]
+  (let [driver (keyword engine)]
+    (driver.u/with-database-network-policy database
+      (driver/validate-db-details! driver details)
+      (driver.u/validate-connection-hosts! driver details))))
+
 (defn- init-from-config-file!
   [database]
   (cond
@@ -127,11 +136,9 @@
 
     :else
     (let [database (lib/normalize ::warehouses.schema/database.create database)]
-      ;; assert that we are able to connect to this Database. Otherwise, throw an Exception.
-      ;; Stubs are placeholders with no usable details, so we skip the connection test.
+      ;; Stubs are placeholders with no usable details, so we skip the details check.
       (when-not (:is_stub database)
-        (driver.u/with-database-network-policy database
-          (driver.u/can-connect-with-details? (keyword (:engine database)) (:details database) :throw-exceptions)))
+        (check-connection-details database))
       (let [existing (advanced-config.db/database-by-name (:name database))]
         (cond
           (and existing (:is_stub database))

@@ -1,7 +1,7 @@
 (ns metabase.collections.curation
   "Canonical definition of \"curated\" content for Metabot's \"verified or curated content\" setting.
   Curated content is verified cards/dashboards, official-collection content, or library/published content.
-  [[curated?]] is the predicate; [[curated-honeysql]] is its SQL mirror for migrations.
+  [[curated?]] and [[curated-honeysql]] apply the rule in Clojure and SQL.
   (The source-of-truth variant that reads signals from cards/dashboards/tables lives in
   `metabase.metabot.curation`, since this foundational module shouldn't reference those higher-level models.)"
   (:require
@@ -29,7 +29,7 @@
   Text signals may be strings or keywords.
 
   Several places re-encode or apply this rule and MUST be kept in sync when it changes:
-    - [[curated-honeysql]] — SQL mirror of this predicate (used by the semantic backfill)
+    - [[curated-honeysql]] — SQL mirror used by Metabot schema browsing and the semantic backfill
     - metabase.search.in-place.filter/build-optional-filter-query (the `[:curated …]` methods) — in-place
       engine SQL filter
     - metabase.metabot.tools.util/metabot-metrics-and-models-query — suggested-prompt source filter

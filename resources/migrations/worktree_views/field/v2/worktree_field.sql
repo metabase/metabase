@@ -42,7 +42,8 @@ select
     b.unique_field_helper,
     b.updated_at,
     coalesce(u.visibility_type, b.visibility_type) as visibility_type,
-    b.fingerprint_origin
+    b.fk_target_field_id as field_fk_target_field_id,
+    u.fk_target_field_id as settings_fk_target_field_id
 from metabase_field b
 cross join remote_sync_worktree w
 left join metabase_field_user_settings u on u.field_id = b.id and u.worktree_id = w.id;
