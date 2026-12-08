@@ -9,10 +9,10 @@ import {
   replaceCardDatasetEndpoint,
   setupAdhocQueryDownloadEndpoint,
   setupAdhocQueryEndpoint,
+  setupCardCreateEndpoint,
   setupCardQueryDownloadEndpoint,
   setupCardQueryEndpoints,
   setupCardQueryMetadataEndpoint,
-  setupCardStoreEndpoints,
   setupCardsEndpoints,
   setupCollectionItemsEndpoint,
   setupFieldValuesEndpoint,
@@ -409,7 +409,10 @@ describe("QueryBuilder", () => {
       ];
 
       beforeEach(() => {
-        setupUpdateSettingEndpoint({ status: 200 });
+        setupUpdateSettingEndpoint({
+          status: 200,
+          key: "non-table-chart-generated",
+        });
         setupSettingsEndpoints([]);
       });
 
@@ -1739,7 +1742,7 @@ describe("QueryBuilder", () => {
     });
 
     it("should save the chart settings when the question is saved from the raw table view (metabase#41612)", async () => {
-      setupCardStoreEndpoints({ createdCardId: 41612 });
+      setupCardCreateEndpoint({ createdCardId: 41612 });
       setupCardQueryMetadataEndpoint(
         createMockCard({ id: 41612 }),
         createMockCardQueryMetadata({ databases: [createSampleDatabase()] }),

@@ -201,10 +201,23 @@ export function setupCardsForTableEndpoint(
   });
 }
 
-export function setupCardCreateEndpoint() {
+/**
+ * Answers `POST /api/card` with a card built from the request body. With
+ * `createdCardId`, the card gets that id.
+ */
+export function setupCardCreateEndpoint({
+  createdCardId,
+}: { createdCardId?: CardId } = {}) {
   fetchMock.post(
     "path:/api/card",
     async (call) => {
+      if (createdCardId != null) {
+        return createMockCard(
+          Object.assign({}, parseObjectRequestBody(call), {
+            id: createdCardId,
+          }),
+        );
+      }
       const lastCall = fetchMock.callHistory.lastCall(call.url);
       return createMockCard(await lastCall?.request?.json());
     },
