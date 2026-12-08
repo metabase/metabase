@@ -467,7 +467,7 @@
                                     :search-string "orders"} true]
                                   [{:telemetry-caller :api, :search-string nil} false]
                                   [{:telemetry-caller :api, :search-engine :search.engine/semantic
-                                    :search-string "orders"} false]
+                                    :search-string "orders"} true]
                                   [{:search-string "orders"} false]]
           fail? [false true]]
     (let [observed (atom [])
@@ -479,9 +479,11 @@
             (is (identical? failure (try (search.impl/ranked-results ctx)
                                          (catch Exception e e))))
             (is (empty? (search.impl/ranked-results ctx))))
-          (if (and timed? (not fail?))
-            (is (=? [[:metabase-search/keyword-rank-duration-ms
-                      {:caller (name (:telemetry-caller ctx)), :selected-engine (name (:search-engine ctx))}
+          (if timed?
+            (is (=? [[:metabase-search/rank-duration-ms
+                      {:caller  (name (:telemetry-caller ctx))
+                       :engine  (name (:search-engine ctx))
+                       :outcome (if fail? "error" "success")}
                       #(<= 0 %)]]
                     @observed))
             (is (empty? @observed))))))))
@@ -508,4 +510,5 @@
       (mt/with-dynamic-fn-redefs [analytics/observe! (fn [& args] (swap! observed conj (vec args)))]
         (is (identical? failure (try (search.impl/search (timing-search-context {:telemetry-caller :api, :search-string "orders"}))
                                      (catch Exception e e))))
-        (is (empty? @observed))))))
+        (is (=? [[:metabase-search/rank-duration-ms {:caller "api", :engine "appdb", :outcome "error"} #(<= 0 %)]]
+                @observed))))))

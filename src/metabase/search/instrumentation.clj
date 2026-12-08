@@ -62,14 +62,14 @@
         (observe! :metabase-metabot/search-permit-wait-ms {:outcome @outcome} (u/since-ms started))))))
 
 (mu/defn with-stage :- :any
-  "Trace a search stage and observe successful keyword rank executions for the instrumented callers."
+  "Trace a search stage, and time the rank stage of a nonblank query from an instrumented caller, failures included."
   [{:keys [search-engine telemetry-engine search-string telemetry-caller telemetry-query-length models]} :- :map
    stage :- [:enum :request :queue :rank :page :enrich :query :model-set]
    thunk :- fn?]
   (let [engine      (engine-label (or telemetry-engine search-engine))
         timed-rank? (and (= stage :rank)
                          (#{:api :metabot} telemetry-caller)
-                         (#{"appdb" "in-place"} engine)
+                         (#{"appdb" "in-place" "semantic"} engine)
                          (not (str/blank? search-string)))
         started     (when timed-rank? (u/start-timer))
         outcome     (volatile! "error")]
@@ -81,10 +81,6 @@
          :search/model-count  (count models)})
       (try
         (let [result (thunk)]
-          (when timed-rank?
-            (observe! :metabase-search/keyword-rank-duration-ms
-                      {:caller (name telemetry-caller), :selected-engine engine}
-                      (u/since-ms started)))
           (when-not (#{:model-set :queue} stage)
             (let [row-count (count (if (#{:request :page} stage) (:data result) result))]
               (tracing/add-span-attrs! :search {:search/row-count row-count})))
@@ -94,4 +90,8 @@
           (vreset! outcome (exception-outcome e))
           (throw e))
         (finally
+          (when timed-rank?
+            (observe! :metabase-search/rank-duration-ms
+                      {:caller (name telemetry-caller), :engine engine, :outcome @outcome}
+                      (u/since-ms started)))
           (tracing/add-span-attrs! :search {:search/outcome @outcome}))))))

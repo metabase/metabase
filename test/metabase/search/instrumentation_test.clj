@@ -40,13 +40,18 @@
                       {:caller "metabot", :outcome "error"}]]
         (is (= 1.0 (:count (mt/metric-value system metric labels))))))))
 
-(deftest keyword-rank-histogram-test
+(deftest rank-histogram-test
   (mt/with-prometheus-system! [port system]
-    (let [ctx (assoc (search-context :search.engine/appdb) :telemetry-caller :api :search-string "orders")]
+    (let [ctx      (assoc (search-context :search.engine/appdb) :telemetry-caller :api :search-string "orders")
+          rejected (ex-info "Invalid filter" {:status-code 400})]
       (is (= [] (instrumentation/with-stage ctx :rank (constantly []))))
-      (is (= 1.0 (:count (mt/metric-value system :metabase-search/keyword-rank-duration-ms
-                                          {:caller "api", :selected-engine "appdb"}))))
-      (is (re-find #"metabase_search_keyword_rank_duration_ms_count\{[^}]*selected_engine=\"appdb\""
+      (is (identical? rejected (try (instrumentation/with-stage ctx :rank #(throw rejected))
+                                    (catch Exception e e))))
+      (is (thrown? ArithmeticException (instrumentation/with-stage ctx :rank #(/ 1 0))))
+      (doseq [outcome ["success" "rejected" "error"]]
+        (is (= 1.0 (:count (mt/metric-value system :metabase-search/rank-duration-ms
+                                            {:caller "api", :engine "appdb", :outcome outcome})))))
+      (is (re-find #"metabase_search_rank_duration_ms_count\{[^}]*engine=\"appdb\""
                    (slurp (str "http://localhost:" port "/metrics")))))))
 
 (deftest permit-wait-histogram-test
