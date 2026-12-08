@@ -5,6 +5,7 @@
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.lib.schema.visualization :as lib.schema.visualization]
    [metabase.models.interface :as mi]
@@ -80,8 +81,7 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
-                      :metabase/validate-defendpoint-has-response-schema]}
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id"
   "Get `Field` with ID."
   {:scope api-scope/data-app}
@@ -137,7 +137,7 @@
 
 (mu/defn- update-field!
   "Update the Field with `id` from `body`, returning what `PUT /api/field/:id` returns."
-  [id :- ms/PositiveInt
+  [id :- ::lib.schema.id/field
    {coercion-strategy :coercion_strategy
     json-unfolding    :json_unfolding
     :as body} :- UpdateFieldBody]

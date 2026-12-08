@@ -3673,7 +3673,11 @@
       (testing "takes the query params of GET /api/database/:id"
         (is (=? {:id     (mt/id)
                  :tables (mt/malli=? [:sequential {:min 1} :map])}
-                (mt/user-http-request :crowberto :get 200 "database/by-name" :db db-name :include "tables"))))
+                (mt/user-http-request :crowberto :get 200 "database/by-name" :db db-name :include "tables")))
+        (are [param] (= (mt/user-http-request :crowberto :get 200 (str "database/" (mt/id)) param true)
+                        (mt/user-http-request :crowberto :get 200 "database/by-name" :db db-name param true))
+          :include_editable_data_model
+          :exclude_uneditable_details))
       (testing "an unknown name is a 404"
         (is (= "Not found."
                (mt/user-http-request :crowberto :get 404 "database/by-name" :db "no such database"))))
@@ -3707,6 +3711,42 @@
                 (mt/user-http-request :rasta :get 200 "database/by-name" :db "by-name twin")))
         (is (= "You don't have permissions to do that."
                (mt/user-http-request :rasta :put 403 "database/by-name" {:description "No"} :db "by-name twin")))))))
+
+(deftest database-by-name-exact-name-test
+  (testing "a name names only the Database with exactly that name, where the app DB's collation ignores case and
+           trailing spaces"
+    (mt/with-temp [:model/Database {upper :id}   {:name "By-Name Exact" :engine :h2 :details {}}
+                   :model/Database {lower :id}   {:name "by-name exact" :engine :h2 :details {}}
+                   :model/Table    _             {:db_id upper :schema "S" :name "UPPER"}
+                   :model/Table    {lower-t :id} {:db_id lower :schema "S" :name "LOWER"}]
+      (is (=? {:id lower}
+              (mt/user-http-request :crowberto :get 200 "database/by-name" :db "by-name exact")))
+      (is (= "Not found."
+             (mt/user-http-request :crowberto :get 404 "database/by-name" :db "by-name exact ")))
+      (testing "so a PUT changes that Database, and the other one does not make its name ambiguous"
+        (is (=? {:id lower}
+                (mt/user-http-request :crowberto :put 200 "database/by-name" {:description "Exact"}
+                                      :db "by-name exact")))
+        (is (= {upper nil, lower "Exact"}
+               (t2/select-pk->fn :description :model/Database :id [:in [upper lower]]))))
+      (testing "and GET /api/database/by-name/schema returns only its Tables"
+        (is (=? [{:id lower-t}]
+                (mt/user-http-request :crowberto :get 200 "database/by-name/schema"
+                                      :db "by-name exact" :schema "S"))))))
+  (testing "GET /api/database/by-name/schema returns only the Tables with exactly the schema"
+    (mt/with-temp [:model/Database {db-id :id}   {:name "by-name padded schemas" :engine :h2 :details {}}
+                   :model/Table    {empty-t :id} {:db_id db-id :schema "" :name "EMPTY"}
+                   :model/Table    {space-t :id} {:db_id db-id :schema " " :name "SPACE"}
+                   :model/Table    {named-t :id} {:db_id db-id :schema "S" :name "NAMED"}
+                   :model/Table    _             {:db_id db-id :schema "S " :name "PADDED"}]
+      (is (=? [{:id empty-t}]
+              (mt/user-http-request :crowberto :get 200 "database/by-name/schema" :db "by-name padded schemas")))
+      (is (=? [{:id space-t}]
+              (mt/user-http-request :crowberto :get 200 "database/by-name/schema"
+                                    :db "by-name padded schemas" :schema " ")))
+      (is (=? [{:id named-t}]
+              (mt/user-http-request :crowberto :get 200 "database/by-name/schema"
+                                    :db "by-name padded schemas" :schema "S"))))))
 
 (deftest database-by-name-schema-test
   (testing "GET /api/database/by-name/schema returns the Tables of a schema, like GET /api/database/:id/schema/:schema"
@@ -3759,10 +3799,20 @@
             (get-in [:paths path method :parameters]))))
 
 (deftest ^:parallel by-name-routes-document-their-query-params-test
-  (testing "the OpenAPI spec documents the query params of the by-name routes and of GET /api/database/:id"
+  (testing "the OpenAPI spec documents the query params of the by-name routes and of the routes by id they share a
+           query schema with"
     (are [nmspace path method params] (= params (query-param-names nmspace path method))
       'metabase.warehouses-rest.api "/{id}" :get
       #{"include" "include_editable_data_model" "exclude_uneditable_details"}
+
+      'metabase.warehouses-rest.api "/{id}/schema" :get
+      #{"schema" "include_hidden" "include_editable_data_model" "can-query" "include_measures"}
+
+      'metabase.warehouse-schema-rest.api.table "/{id}" :get
+      #{"include_editable_data_model"}
+
+      'metabase.warehouse-schema-rest.api.field "/{id}" :get
+      #{"include_editable_data_model"}
 
       'metabase.warehouses-rest.api "/by-name" :get
       #{"db" "include" "include_editable_data_model" "exclude_uneditable_details"}

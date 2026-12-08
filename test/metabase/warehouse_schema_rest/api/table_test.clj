@@ -1667,8 +1667,9 @@
   (mt/with-temp [:model/Database {older-db :id}  {:name "by-name twin tables" :engine :h2 :details {}}
                  :model/Database {newer-db :id}  {:name "by-name twin tables" :engine :h2 :details {}}
                  :model/Table    {only-newer :id} {:db_id newer-db :schema "S" :name "ONLY_NEWER"}
-                 :model/Table    {older-t :id}   {:db_id older-db :schema "S" :name "T"}
-                 :model/Table    {newer-t :id}   {:db_id newer-db :schema "S" :name "T"}]
+                 ;; the Table of the newer Database is the older row, so the age of the row alone names the wrong one
+                 :model/Table    {newer-t :id}   {:db_id newer-db :schema "S" :name "T"}
+                 :model/Table    {older-t :id}   {:db_id older-db :schema "S" :name "T"}]
     (testing "a Table name is looked up in every Database with the name, not only the oldest"
       (is (=? {:id only-newer}
               (mt/user-http-request :crowberto :get 200 "table/by-name"
@@ -1689,6 +1690,29 @@
         (is (=? {:id newer-t}
                 (mt/user-http-request :rasta :get 200 "table/by-name"
                                       :db "by-name twin tables" :schema "S" :table "T")))))))
+
+(deftest table-by-name-exact-name-test
+  (testing "a name names only the Table with exactly that Database name, schema and name, where the app DB's collation
+           ignores case and trailing spaces"
+    (mt/with-temp [:model/Database {upper-db :id} {:name "By-Name Exact Tables" :engine :h2 :details {}}
+                   :model/Database {lower-db :id} {:name "by-name exact tables" :engine :h2 :details {}}
+                   :model/Table    {upper-t :id}  {:db_id upper-db :schema "S" :name "T"}
+                   :model/Table    {lower-t :id}  {:db_id lower-db :schema "S" :name "T"}
+                   :model/Table    _              {:db_id lower-db :schema "" :name "NO_SCHEMA"}]
+      (let [params [:db "by-name exact tables" :schema "S" :table "T"]]
+        (is (=? {:id lower-t}
+                (apply mt/user-http-request :crowberto :get 200 "table/by-name" params)))
+        (testing "so a PUT changes that Table, and the one of the other Database does not make its name ambiguous"
+          (is (=? {:id lower-t}
+                  (apply mt/user-http-request :crowberto :put 200 "table/by-name" {:description "Exact"} params)))
+          (is (= {upper-t nil, lower-t "Exact"}
+                 (t2/select-pk->fn :description :model/Table :id [:in [upper-t lower-t]])))))
+      (are [schema table] (= "Not found."
+                             (mt/user-http-request :crowberto :get 404 "table/by-name"
+                                                   :db "by-name exact tables" :schema schema :table table))
+        "S"  "T "
+        "S " "T"
+        " "  "NO_SCHEMA"))))
 
 (deftest table-by-name-query-params-test
   (testing "GET /api/table/by-name passes the query params of GET /api/table/:id on"
@@ -1726,18 +1750,35 @@
 
 (deftest table-by-name-whitespace-schema-test
   (testing "a schema of whitespace names the Table with that schema, not the one with no schema, as in serialization"
-    (mt/with-temp [:model/Database {db-id :id}         {:name "by-name whitespace schema" :engine :h2 :details {}}
-                   :model/Table    {schemaless :id}    {:db_id db-id :schema nil :name "T"}
-                   :model/Table    {whitespace :id}    {:db_id db-id :schema " " :name "T"}
+    ;; a Database for each Table: the unique key of a MySQL app DB takes no schema and a schema of whitespace as one
+    (mt/with-temp [:model/Database {schemaless-db :id} {:name "by-name schemaless" :engine :h2 :details {}}
+                   :model/Database {whitespace-db :id} {:name "by-name whitespace schema" :engine :h2 :details {}}
+                   :model/Table    {schemaless :id}    {:db_id schemaless-db :schema nil :name "T"}
+                   :model/Table    {whitespace :id}    {:db_id whitespace-db :schema " " :name "T"}
                    :model/Field    {field-id :id}      {:table_id whitespace :name "F" :base_type :type/Integer}]
       (is (=? {:id whitespace}
               (mt/user-http-request :crowberto :get 200 "table/by-name"
                                     :db "by-name whitespace schema" :schema " " :table "T")))
       (is (=? {:id schemaless}
-              (mt/user-http-request :crowberto :get 200 "table/by-name" :db "by-name whitespace schema" :table "T")))
+              (mt/user-http-request :crowberto :get 200 "table/by-name" :db "by-name schemaless" :table "T")))
       (is (=? {:id field-id}
               (mt/user-http-request :crowberto :get 200 "field/by-name" :db "by-name whitespace schema" :schema " "
-                                    :table "T" :field "F"))))))
+                                    :table "T" :field "F")))
+      (testing "and neither Table has the other's name"
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :get 404 "table/by-name" :db "by-name whitespace schema" :table "T")))
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :get 404 "table/by-name"
+                                     :db "by-name schemaless" :schema " " :table "T")))
+        (is (= "Not found."
+               (mt/user-http-request :crowberto :get 404 "field/by-name"
+                                     :db "by-name whitespace schema" :table "T" :field "F"))))
+      (testing "and a PUT changes that Table"
+        (is (=? {:id whitespace}
+                (mt/user-http-request :crowberto :put 200 "table/by-name" {:description "Whitespace"}
+                                      :db "by-name whitespace schema" :schema " " :table "T")))
+        (is (= {schemaless nil, whitespace "Whitespace"}
+               (t2/select-pk->fn :description :model/Table :id [:in [schemaless whitespace]])))))))
 
 (defn- insert-fk-star!
   "Inserts a Database with a center Table and `n` other Tables, each other Table with an FK Field to the center's PK

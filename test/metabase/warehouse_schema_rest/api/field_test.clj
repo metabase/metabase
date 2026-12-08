@@ -1170,11 +1170,13 @@
 (deftest field-by-name-twins-test
   (mt/with-temp [:model/Database {older-db :id}   {:name "by-name twin fields" :engine :h2 :details {}}
                  :model/Database {newer-db :id}   {:name "by-name twin fields" :engine :h2 :details {}}
-                 :model/Table    {older-t :id}    {:db_id older-db :schema "S" :name "T"}
+                 ;; the Table and Field of the newer Database are the older rows, so the age of a row alone names the
+                 ;; wrong one
                  :model/Table    {newer-t :id}    {:db_id newer-db :schema "S" :name "T"}
+                 :model/Table    {older-t :id}    {:db_id older-db :schema "S" :name "T"}
                  :model/Field    {only-newer :id} {:table_id newer-t :name "ONLY_NEWER"}
-                 :model/Field    {older-f :id}    {:table_id older-t :name "F"}
-                 :model/Field    {newer-f :id}    {:table_id newer-t :name "F"}]
+                 :model/Field    {newer-f :id}    {:table_id newer-t :name "F"}
+                 :model/Field    {older-f :id}    {:table_id older-t :name "F"}]
     (let [params [:db "by-name twin fields" :schema "S" :table "T"]]
       (testing "a Field name is looked up in every Database with the name, not only the oldest"
         (is (=? {:id only-newer}
@@ -1193,6 +1195,30 @@
           (data-perms/set-database-permission! (perms-group/all-users) newer-db :perms/create-queries :query-builder)
           (is (=? {:id newer-f}
                   (apply mt/user-http-request :rasta :get 200 "field/by-name" :field "F" params))))))))
+
+(deftest field-by-name-exact-name-test
+  (testing "a name names only the Field with exactly that Database name and name, where the app DB's collation ignores
+           case and trailing spaces"
+    (mt/with-temp [:model/Database {upper-db :id} {:name "By-Name Exact Fields" :engine :h2 :details {}}
+                   :model/Database {lower-db :id} {:name "by-name exact fields" :engine :h2 :details {}}
+                   :model/Table    {upper-t :id}  {:db_id upper-db :schema "S" :name "T"}
+                   :model/Table    {lower-t :id}  {:db_id lower-db :schema "S" :name "T"}
+                   :model/Field    {upper-f :id}  {:table_id upper-t :name "address"}
+                   :model/Field    {lower-f :id}  {:table_id lower-t :name "address"}
+                   :model/Field    _              {:table_id lower-t :name "city" :parent_id lower-f}]
+      (let [params [:db "by-name exact fields" :schema "S" :table "T"]]
+        (is (=? {:id lower-f}
+                (apply mt/user-http-request :crowberto :get 200 "field/by-name" :field "address" params)))
+        (testing "so a PUT changes that Field, and the one of the other Database does not make its name ambiguous"
+          (is (=? {:id lower-f}
+                  (apply mt/user-http-request :crowberto :put 200 "field/by-name" {:description "Exact"}
+                         :field "address" params)))
+          (is (= {upper-f nil, lower-f "Exact"}
+                 (t2/select-pk->fn :description :model/Field :id [:in [upper-f lower-f]]))))
+        (are [field] (= "Not found."
+                        (apply mt/user-http-request :crowberto :get 404 "field/by-name" :field field params))
+          "address "
+          ["address" "city "])))))
 
 (deftest field-by-name-defective-duplicate-test
   (testing "a Field name never names a defective duplicate, which the live Field with the name replaced"

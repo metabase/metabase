@@ -108,38 +108,52 @@
   [database-id :- ::lib.schema.id/database]
   (t2/select-one :model/Database :id database-id :router_database_id nil))
 
-(mu/defn database-ids-named :- [:maybe [:sequential ::lib.schema.id/database]]
-  "The ids of the Databases named `db-name` that are not routing destinations, oldest first, or nil when none are."
+(defn- named
+  "Those of `rows` whose `:name` is exactly `row-name`. A query by name alone does not give this: the app DB's
+  collation can ignore case and trailing spaces."
+  [row-name rows]
+  (filterv #(= row-name (:name %)) rows))
+
+(mu/defn database-ids-named :- [:sequential ::lib.schema.id/database]
+  "The ids of the Databases named exactly `db-name` that are not routing destinations, oldest first."
   [db-name :- :string]
-  (t2/select-pks-vec :model/Database :name db-name :router_database_id nil {:order-by [[:id :asc]]}))
+  (mapv :id (named db-name (t2/select [:model/Database :id :name]
+                                      :name db-name
+                                      :router_database_id nil
+                                      {:order-by [[:id :asc]]}))))
 
 (mu/defn tables-named
-  "The Tables named `table-name` of the Databases with `database-ids` whose schema is one of `schemas`, nil for no
-  schema, leaving out defective duplicates."
+  "The Tables named exactly `table-name` of the Databases with `database-ids` whose schema is exactly one of `schemas`,
+  nil for no schema, leaving out defective duplicates."
   [database-ids :- [:sequential {:min 1} ::lib.schema.id/database]
    schemas      :- [:sequential {:min 1} [:maybe :string]]
    table-name   :- :string]
-  (t2/select :model/Table {:where [:and
-                                   [:in :db_id database-ids]
-                                   (into [:or] (map #(vector := :schema %)) schemas)
-                                   [:= :name table-name]
-                                   [:= :is_defective_duplicate false]]}))
+  (into []
+        (filter #(contains? (set schemas) (:schema %)))
+        (named table-name (t2/select :model/Table {:where [:and
+                                                           [:in :db_id database-ids]
+                                                           (into [:or] (map #(vector := :schema %)) schemas)
+                                                           [:= :name table-name]
+                                                           [:= :is_defective_duplicate false]]}))))
 
 (mu/defn top-level-fields-named
-  "The Fields with no parent named `field-name` of the Tables with `table-ids`, leaving out defective duplicates."
+  "The Fields with no parent named exactly `field-name` of the Tables with `table-ids`, leaving out defective
+  duplicates."
   [table-ids  :- [:sequential {:min 1} ::lib.schema.id/table]
    field-name :- :string]
-  (t2/select :model/Field
-             :table_id               [:in table-ids]
-             :parent_id              nil
-             :name                   field-name
-             :is_defective_duplicate false))
+  (named field-name (t2/select :model/Field
+                               :table_id               [:in table-ids]
+                               :parent_id              nil
+                               :name                   field-name
+                               :is_defective_duplicate false)))
 
 (mu/defn child-fields-named
-  "The Fields named `field-name` whose parent is one of the Fields with `parent-ids`, leaving out defective duplicates."
+  "The Fields named exactly `field-name` whose parent is one of the Fields with `parent-ids`, leaving out defective
+  duplicates."
   [parent-ids :- [:sequential {:min 1} ::lib.schema.id/field]
    field-name :- :string]
-  (t2/select :model/Field :parent_id [:in parent-ids] :name field-name :is_defective_duplicate false))
+  (named field-name
+         (t2/select :model/Field :parent_id [:in parent-ids] :name field-name :is_defective_duplicate false)))
 
 (mu/defn collection
   "The Collection with `collection-id`, or nil."

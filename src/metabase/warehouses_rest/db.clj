@@ -200,9 +200,11 @@
   (t2/select-one :model/Database :id database-id))
 
 (mu/defn databases-named
-  "The Databases named `db-name` that are not routing destinations, oldest first."
+  "The Databases named exactly `db-name` that are not routing destinations, oldest first."
   [db-name :- :string]
-  (t2/select :model/Database :name db-name :router_database_id nil {:order-by [[:id :asc]]}))
+  ;; the name is compared again here: the app DB's collation can ignore case and trailing spaces
+  (filterv #(= db-name (:name %))
+           (t2/select :model/Database :name db-name :router_database_id nil {:order-by [[:id :asc]]})))
 
 (mu/defn destination-database-ids :- [:sequential ::lib.schema.id/database]
   "The ids of the routing destination Databases of the Database with `router-database-id`."

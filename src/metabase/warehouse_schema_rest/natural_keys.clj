@@ -51,9 +51,8 @@
   "The Tables that `db`, `schema` and `table` name, those of the oldest Database first."
   [db schema table]
   (when-let [database-ids (not-empty (warehouse-schema-rest.db/database-ids-named db))]
-    (in-parent-order database-ids
-                     :db_id
-                     (warehouse-schema-rest.db/tables-named database-ids (if (no-schema? schema) [nil ""] [schema]) table))))
+    (let [schemas (if (no-schema? schema) [nil ""] [schema])]
+      (in-parent-order database-ids :db_id (warehouse-schema-rest.db/tables-named database-ids schemas table)))))
 
 (defn- fields
   "The Fields that `db`, `schema`, `table` and `field-names`, root first, name, those of the first of [[tables]] first."

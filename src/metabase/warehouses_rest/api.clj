@@ -392,8 +392,7 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
-                      :metabase/validate-defendpoint-has-response-schema]}
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id"
   "Get a single Database with `id`. Optionally pass `?include=tables` or `?include=tables.fields` to include the Tables
   belonging to this database, or the Tables and Fields, respectively. If the requestor has write permissions for the
@@ -940,7 +939,7 @@
 
 (mu/defn- update-database!
   "Update the Database with `id` from `body`, returning what `PUT /api/database/:id` returns."
-  [id :- ms/PositiveInt
+  [id :- ::lib.schema.id/database
    {:keys [name engine details write_data_details admin_details is_full_sync is_on_demand description caveats
            points_of_interest schedules auto_run_queries refingerprint cache_ttl settings]
     :as   body} :- UpdateDatabaseBody]
@@ -1275,17 +1274,19 @@
    [:include_measures            {:optional true} [:maybe :boolean]]])
 
 (defn- schema-tables
-  "The Tables of the Database with `db-id` whose schema is `schema`, or no schema or an empty one when `no-schema?`
-  holds for `schema`, as `GET /api/database/:id/schema/` returns them; throws a 404 when there are none."
+  "The Tables of the Database with `db-id` whose schema is exactly `schema`, or no schema or an empty one when
+  `no-schema?` holds for `schema`, as `GET /api/database/:id/schema/` returns them; throws a 404 when there are none."
   [db-id {:keys [schema include_hidden include_editable_data_model can-query include_measures]} no-schema?]
-  (let [opts {:include-hidden?              include_hidden
-              :include-editable-data-model? include_editable_data_model
-              :can-query?                   can-query
-              :include-measures?            include_measures}]
-    (api/check-404 (seq (if (no-schema? schema)
-                          (concat (schema.table/schema-tables-list db-id nil opts)
-                                  (schema.table/schema-tables-list db-id "" opts))
-                          (schema.table/schema-tables-list db-id schema opts))))))
+  (let [opts    {:include-hidden?              include_hidden
+                 :include-editable-data-model? include_editable_data_model
+                 :can-query?                   can-query
+                 :include-measures?            include_measures}
+        schemas (if (no-schema? schema) [nil ""] [schema])]
+    ;; the schema is compared again here: the app DB's collation can ignore trailing spaces
+    (api/check-404 (seq (into []
+                              (comp (mapcat #(schema.table/schema-tables-list db-id % opts))
+                                    (filter #(contains? (set schemas) (:schema %))))
+                              schemas)))))
 
 ;; TODO (Cam 10/28/25) -- fix this endpoint so it uses kebab-case for query parameters for consistency with the rest
 ;; of the REST API
@@ -1327,8 +1328,7 @@
 ;; TODO (Cam 2025-11-25) please add a response schema to this API endpoint, it makes it easier for our customers to
 ;; use our API + we will need it when we make auto-TypeScript-signature generation happen
 ;;
-#_{:clj-kondo/ignore [:metabase/validate-defendpoint-query-params-use-kebab-case
-                      :metabase/validate-defendpoint-has-response-schema]}
+#_{:clj-kondo/ignore [:metabase/validate-defendpoint-has-response-schema]}
 (api.macros/defendpoint :get "/:id/schema/"
   "Return a list of Tables for a Database whose schema is the `schema` query parameter, or `nil` or an
   empty string when no `schema` is given. Unlike the `/:id/schema/:schema` route, the query parameter
