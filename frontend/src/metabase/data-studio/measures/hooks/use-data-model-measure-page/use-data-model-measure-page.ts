@@ -32,8 +32,7 @@ export function useDataModelMeasurePage(
   const schemaName = getSchemaName(params.schemaId);
   const tableId = Urls.extractEntityId(params.tableId);
   const measureId = Urls.extractEntityId(params.measureId);
-  const hasTableRoute =
-    databaseId !== undefined && tableId != null && schemaName != null;
+  const hasTableRoute = databaseId !== undefined && tableId !== undefined;
 
   const {
     data: measure,
@@ -50,7 +49,7 @@ export function useDataModelMeasurePage(
   });
 
   const handleRemove = useCallback(async () => {
-    if (measure == null || !hasTableRoute) {
+    if (!measure || !hasTableRoute) {
       return;
     }
 
@@ -89,7 +88,7 @@ export function useDataModelMeasurePage(
   const error = measureError ?? tableError;
 
   const tabUrls: MeasureTabUrls | null = useMemo(() => {
-    if (!hasTableRoute || measureId == null) {
+    if (!hasTableRoute || measureId === undefined) {
       return null;
     }
     const urlParams = { databaseId, schemaName, tableId, measureId };

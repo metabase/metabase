@@ -13,7 +13,7 @@ type TableItemTestRouteParams = {
   measureId: string;
 };
 
-export function useRouteTableItemTest<K extends TableItemKind>(kind: K) {
+export function useRouteTableItemTest(kind: TableItemKind) {
   const config = TABLE_ITEMS[kind];
   const params = useParams<TableItemTestRouteParams>();
   const tableId = Urls.extractEntityId(params.tableId);

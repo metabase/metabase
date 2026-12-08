@@ -4,6 +4,20 @@ import { matchPath, toRouteObjects } from "metabase/router";
 import * as Urls from "metabase/urls";
 
 import {
+  DataModelMeasureTestListPage,
+  PublishedTableMeasureTestListPage,
+} from "./pages/MeasureTestListPage";
+import { MeasureTestOverviewPage } from "./pages/MeasureTestOverviewPage";
+import { MeasureTestRunPage } from "./pages/MeasureTestRunPage";
+import { MeasureTestRunsPage } from "./pages/MeasureTestRunsPage";
+import {
+  DataModelSegmentTestListPage,
+  PublishedTableSegmentTestListPage,
+} from "./pages/SegmentTestListPage";
+import { SegmentTestOverviewPage } from "./pages/SegmentTestOverviewPage";
+import { SegmentTestRunPage } from "./pages/SegmentTestRunPage";
+import { SegmentTestRunsPage } from "./pages/SegmentTestRunsPage";
+import {
   getActionTestRoutes,
   getDataModelMeasureTestRoutes,
   getDataModelSegmentTestRoutes,
@@ -13,18 +27,97 @@ import {
   getTransformTestRoutes,
 } from "./routes";
 
+function getMatchedRoutes(routes: ReactNode, parentPath: string, url: string) {
+  return toRouteObjects(routes).filter(
+    (route) =>
+      route.path !== undefined &&
+      matchPath(`${parentPath}/${route.path}`, url) !== null,
+  );
+}
+
 function getMatchedRoutePaths(
   routes: ReactNode,
   parentPath: string,
   url: string,
 ) {
-  return toRouteObjects(routes)
-    .map((route) => route.path)
-    .filter(
-      (path) =>
-        path !== undefined && matchPath(`${parentPath}/${path}`, url) !== null,
-    );
+  return getMatchedRoutes(routes, parentPath, url).map((route) => route.path);
 }
+
+const TEST_ID = 2;
+const RUN_ID = 7;
+const DATA_MODEL_TABLE = { databaseId: 1, schemaName: "PUBLIC", tableId: 42 };
+
+const TABLE_ITEM_TEST_ROUTES = [
+  {
+    description: "a segment test of a published table",
+    routes: getPublishedTableSegmentTestRoutes(),
+    parentPath: "/data-studio/library/tables",
+    itemUrl: Urls.dataStudioPublishedTableSegment(42, 3),
+    listPage: PublishedTableSegmentTestListPage,
+    overviewPage: SegmentTestOverviewPage,
+    runsPage: SegmentTestRunsPage,
+    runPage: SegmentTestRunPage,
+  },
+  {
+    description: "a segment test of a data model table",
+    routes: getDataModelSegmentTestRoutes(),
+    parentPath: "/data-studio/data",
+    itemUrl: Urls.dataStudioDataModelSegment({
+      ...DATA_MODEL_TABLE,
+      segmentId: 3,
+    }),
+    listPage: DataModelSegmentTestListPage,
+    overviewPage: SegmentTestOverviewPage,
+    runsPage: SegmentTestRunsPage,
+    runPage: SegmentTestRunPage,
+  },
+  {
+    description: "a measure test of a published table",
+    routes: getPublishedTableMeasureTestRoutes(),
+    parentPath: "/data-studio/library/tables",
+    itemUrl: Urls.dataStudioPublishedTableMeasure(42, 3),
+    listPage: PublishedTableMeasureTestListPage,
+    overviewPage: MeasureTestOverviewPage,
+    runsPage: MeasureTestRunsPage,
+    runPage: MeasureTestRunPage,
+  },
+  {
+    description: "a measure test of a data model table",
+    routes: getDataModelMeasureTestRoutes(),
+    parentPath: "/data-studio/data",
+    itemUrl: Urls.dataStudioDataModelMeasure({
+      ...DATA_MODEL_TABLE,
+      measureId: 3,
+    }),
+    listPage: DataModelMeasureTestListPage,
+    overviewPage: MeasureTestOverviewPage,
+    runsPage: MeasureTestRunsPage,
+    runPage: MeasureTestRunPage,
+  },
+].flatMap(
+  ({
+    description,
+    routes,
+    parentPath,
+    itemUrl,
+    listPage,
+    overviewPage,
+    runsPage,
+    runPage,
+  }) => {
+    const testUrl = Urls.dataTest(itemUrl, TEST_ID);
+    return [
+      { page: "the list", url: Urls.dataTestList(itemUrl), Page: listPage },
+      { page: "the overview", url: testUrl, Page: overviewPage },
+      { page: "the runs", url: Urls.dataTestRuns(testUrl), Page: runsPage },
+      {
+        page: "the run page",
+        url: Urls.dataTestRun(testUrl, RUN_ID),
+        Page: runPage,
+      },
+    ].map((route) => ({ ...route, description, routes, parentPath }));
+  },
+);
 
 describe("data test routes", () => {
   it.each([
@@ -113,6 +206,19 @@ describe("data test routes", () => {
       expect(getMatchedRoutePaths(routes, parentPath, runUrl)).toEqual([
         routePath,
       ]);
+    },
+  );
+
+  it.each(TABLE_ITEM_TEST_ROUTES)(
+    "loads $page of $description",
+    async ({ routes, parentPath, url, Page }) => {
+      const matchedRoutes = getMatchedRoutes(routes, parentPath, url);
+      expect(matchedRoutes).toHaveLength(1);
+
+      const [{ lazy }] = matchedRoutes;
+      expect(typeof lazy === "function" ? await lazy() : undefined).toEqual({
+        Component: Page,
+      });
     },
   );
 });

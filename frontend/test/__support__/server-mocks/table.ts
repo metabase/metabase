@@ -59,6 +59,10 @@ export function setupGetTableEndpoint(
   fetchMock.get(`path:/api/table/${table.id}`, response, { delay });
 }
 
+export function setupTableEndpointError(tableId: TableId, message: string) {
+  fetchMock.get(`path:/api/table/${tableId}`, { status: 500, body: message });
+}
+
 export function setupTableQueryMetadataEndpoint(
   table: Table,
   { response = table }: { response?: MockResponse<Table> } = {},

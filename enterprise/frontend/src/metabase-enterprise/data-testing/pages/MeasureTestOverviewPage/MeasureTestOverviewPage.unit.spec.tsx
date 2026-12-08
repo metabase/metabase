@@ -12,6 +12,7 @@ import {
   setupRunDataTestEndpoint,
   setupRunDataTestEndpointError,
   setupSchemaEndpoints,
+  setupTableEndpointError,
   setupTableEndpoints,
   setupTableQueryMetadataEndpointError,
   setupUpdateMeasureEndpoint,
@@ -57,6 +58,10 @@ const DATA_MODEL_PARAMS = {
 
 const MISSING_TEST_ID = 99;
 const SLOW_TEST_ID = 98;
+const { trackSimpleEvent } = jest.requireMock<{
+  trackSimpleEvent: jest.Mock;
+}>("metabase/analytics");
+
 const SLOW_RESPONSE_DELAY = 500;
 const FORBIDDEN_MEASURE_ID = 8;
 const UNLISTED_DATABASE_ID = 99;
@@ -67,6 +72,7 @@ type SetupOpts = {
   isMeasureArchived?: boolean;
   tableDatabaseId?: number;
   tableMetadataError?: string;
+  tableError?: string;
   hasDatabaseListError?: boolean;
   location?: "published-table" | "data-model";
   initialRoute?: string;
@@ -87,6 +93,7 @@ function setup({
   isMeasureArchived = false,
   tableDatabaseId = DATABASE_ID,
   tableMetadataError,
+  tableError,
   hasDatabaseListError = false,
   location = "published-table",
   initialRoute,
@@ -113,6 +120,9 @@ function setup({
   setupSchemaEndpoints(database);
   if (tableMetadataError) {
     setupTableQueryMetadataEndpointError(TABLE_ID, tableMetadataError);
+  }
+  if (tableError) {
+    setupTableEndpointError(TABLE_ID, tableError);
   }
   setupTableEndpoints(
     createMockTable({
@@ -273,6 +283,17 @@ describe("MeasureTestOverviewPage", () => {
     expect(await screen.findByText("Not found.")).toBeInTheDocument();
   });
 
+  it("says not found when the database id in the URL is not a number", async () => {
+    setup({
+      initialRoute: `/data-studio/data/database/abc/schema/abc:PUBLIC/table/${TABLE_ID}/measures/${MEASURE_ID}/tests/${TEST_ID}`,
+    });
+
+    expect(await screen.findByText("Not found.")).toBeInTheDocument();
+    expect(
+      fetchMock.callHistory.called(`path:/api/ee/measure-test/${TEST_ID}`),
+    ).toBe(false);
+  });
+
   it("shows the error when the test can't be loaded", async () => {
     setup({
       initialRoute: Urls.dataTest(
@@ -417,6 +438,12 @@ describe("MeasureTestOverviewPage", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: /Run now/ }),
     );
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_trigger_manual_run",
+      event_detail: "measure",
+      target_id: TEST_ID,
+      triggered_from: "test_overview",
+    });
 
     await waitFor(() => {
       expect(
@@ -478,6 +505,17 @@ describe("MeasureTestOverviewPage", () => {
 
     expect(
       await screen.findByText("Databases are unavailable"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Run now/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the error when the table of the measure can't be read for the run rule", async () => {
+    setup({ tableError: "The table is unavailable" });
+
+    expect(
+      await screen.findByText("The table is unavailable"),
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: /Run now/ }),

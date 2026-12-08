@@ -6,7 +6,7 @@ import type { DatabaseId, SchemaName, TableId } from "metabase-types/api";
 
 export type TableItemKind = "segment" | "measure";
 
-export type DataModelTableParams = {
+type DataModelTableParams = {
   readonly databaseId: DatabaseId;
   readonly schemaName: SchemaName;
   readonly tableId: TableId;

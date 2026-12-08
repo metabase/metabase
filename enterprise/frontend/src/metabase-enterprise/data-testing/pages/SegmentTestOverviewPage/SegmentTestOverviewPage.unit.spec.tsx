@@ -190,6 +190,15 @@ describe("SegmentTestOverviewPage", () => {
       "href",
       Urls.dataStudioData({ databaseId: DATABASE_ID }),
     );
+    expect(screen.getByRole("link", { name: "Orders" })).toHaveAttribute(
+      "href",
+      Urls.dataStudioData({
+        databaseId: DATABASE_ID,
+        schemaName: "PUBLIC",
+        tableId: TABLE_ID,
+        tab: "segments",
+      }),
+    );
     expect(screen.getByRole("tab", { name: "Runs" })).toHaveAttribute(
       "href",
       Urls.dataTestRuns(

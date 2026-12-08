@@ -11,7 +11,7 @@ type TableItemLinkProps = {
   readonly itemId: number;
 };
 
-export function TableItemLink({ kind, itemId }: TableItemLinkProps) {
+function TableItemLink({ kind, itemId }: TableItemLinkProps) {
   const { data: item } = TABLE_ITEMS[kind].useGetItemQuery(itemId);
   const urls = useTableItemTestUrls(kind);
 

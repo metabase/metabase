@@ -211,7 +211,7 @@ describe("MeasureTestListPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("asks only for the tests of this measure", async () => {
+  it("asks for the tests of this measure, also when it is archived", async () => {
     setup();
 
     expect(await screen.findByText("No tests yet")).toBeInTheDocument();
@@ -380,7 +380,7 @@ describe("MeasureTestListPage", () => {
     expect(router?.location.pathname).toBe(`${DATA_MODEL_TEST_LIST_PATH}/5`);
   });
 
-  it("doesn't list tests that can't be opened when the database id in the URL is not a number", async () => {
+  it("shows no tests when the database id in the URL is not a number", async () => {
     setup({
       initialRoute: `/data-studio/data/database/abc/schema/abc:PUBLIC/table/${TABLE_ID}/measures/${MEASURE_ID}/tests`,
       tests: [
