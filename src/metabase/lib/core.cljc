@@ -1636,7 +1636,7 @@
   orderable-columns]
  [lib.notebook
   hidden-clauses
-  summary-restriction]
+  step-restriction]
  [lib.normalize
   normalize
   ->normalized-stage-metadata]

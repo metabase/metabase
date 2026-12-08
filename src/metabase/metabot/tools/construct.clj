@@ -1270,6 +1270,7 @@
 (defn- notebook-warning [repaired-query {:keys [path reason]}]
   (str "The notebook has no control for " (repr/query-path (repr/original-query-path repaired-query path)) ". "
        (case reason
+         :later-stage-fields      "The notebook's Data step can select columns only in the first stage."
          :join-source             "To make this join input editable, save its steps as a question and join to that question."
          :after-ungrouped-summary "This step follows a summary with no grouping columns."
          :ungrouped-summary       "The notebook hides sorting and row limits on summaries with no grouping columns.")))

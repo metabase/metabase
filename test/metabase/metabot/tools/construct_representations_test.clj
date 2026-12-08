@@ -3614,6 +3614,22 @@
           (is (=? {:agent-error? true :status-code 400} (ex-data e)))
           (is (str/includes? (ex-message e) "join \"First\" doesn't return \"nope\"")))))))
 
+(deftest projected-fields-in-later-stage-warning-test
+  (with-mp-and-stubs!
+    (fn []
+      (let [source     {:lib/type "mbql.stage/mbql", :source-table ["Sample" "PUBLIC" "ORDERS"]}
+            projection {:lib/type "mbql.stage/mbql", :fields [["field" {} ["Sample" "PUBLIC" "ORDERS" "TOTAL"]]]}
+            construct  (fn [stages]
+                         (:structured-output
+                          (construct/execute-representations-query
+                           {:lib/type "mbql/query", :database "Sample", :stages stages})))
+            first-only (construct [(merge source projection)])
+            later      (construct [source projection])]
+        (is (empty? (:notebook-warnings first-only)))
+        (is (= ["TOTAL"] (mapv :name (:result-columns later))))
+        (is (= 1 (count (:notebook-warnings later))))
+        (is (some #(str/includes? % "stages[1].fields") (:notebook-warnings later)))))))
+
 (deftest hidden-join-clauses-in-model-output-test
   (with-mp-and-stubs!
     (fn []

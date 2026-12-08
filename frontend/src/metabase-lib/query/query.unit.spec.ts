@@ -43,7 +43,7 @@ describe("suggestedName", () => {
   });
 });
 
-describe("notebookSummaryAllowsStep", () => {
+describe("notebookAllowsStep", () => {
   it("applies summary restrictions with negative stage indexes", () => {
     const query = Lib.createTestQuery(SAMPLE_PROVIDER, {
       stages: [
@@ -54,8 +54,8 @@ describe("notebookSummaryAllowsStep", () => {
         {},
       ],
     });
-    expect(Lib.notebookSummaryAllowsStep(query, -2, "limit")).toBe(false);
-    expect(Lib.notebookSummaryAllowsStep(query, -1, "filters")).toBe(false);
+    expect(Lib.notebookAllowsStep(query, -2, "limit")).toBe(false);
+    expect(Lib.notebookAllowsStep(query, -1, "filters")).toBe(false);
   });
 });
 

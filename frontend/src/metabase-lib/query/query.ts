@@ -49,12 +49,12 @@ export function stageCount(query: Query): number {
   return ML.stage_count(query);
 }
 
-export function notebookSummaryAllowsStep(
+export function notebookAllowsStep(
   query: Query,
   stageIndex: number,
   clauseType: ClauseType,
 ): boolean {
-  return ML.notebook_summary_allows_step(query, stageIndex, clauseType);
+  return ML.notebook_allows_step(query, stageIndex, clauseType);
 }
 
 export function stageIndexes(query: Query): number[] {
