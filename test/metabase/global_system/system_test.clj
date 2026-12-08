@@ -673,8 +673,6 @@
               result  (promise)
               halter  (doto (Thread. ^Runnable #(deliver result (#'system/begin-halt!)))
                         (.start))]
-          ;; the halter is polling the start by now, with no timeout to end the wait
-          (Thread/sleep 50)
           (.interrupt halter)
           (is (true? (deref result 5000 ::still-waiting)))
           (deliver leave true)
@@ -683,6 +681,27 @@
           (deliver leave true)
           (system/reopen!)
           (cleanup! [handle]))))))
+
+(deftest ^:synchronized halt-restores-a-pending-interrupt-test
+  (let [handle (system/mutable-component-handle ::stop-with-pending-interrupt (constantly nil))
+        stopped? (promise)]
+    (try
+      (system/start! handle (constantly :started)
+                     (fn [_]
+                       (Thread/sleep 1)
+                       (deliver stopped? true)))
+      (with-redefs-fn {#'system/halt-order (constantly [handle])}
+        (fn []
+          (.interrupt (Thread/currentThread))
+          (try
+            (system/halt!)
+            (is (Thread/interrupted))
+            (is (true? (deref stopped? 1000 false)))
+            (finally
+              (Thread/interrupted)))))
+      (finally
+        (system/reopen!)
+        (cleanup! [handle])))))
 
 (deftest ^:synchronized stop-failures-are-logged-as-they-happen-test
   (testing "each failed stop is logged before the next stop runs"

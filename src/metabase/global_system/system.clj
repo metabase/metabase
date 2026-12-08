@@ -8,8 +8,8 @@
    An unbound component reads through to its root, so binding or changing one component never affects another.
 
    A component can also be started on first use with [[ensure-started!]], which records how to stop it.
-   A halt with [[halt!]] stops every started component, each before the components it uses, and otherwise last
-   started first."
+   A halt with [[halt!]] stops components that finished starting before the halt's wait ends.
+   It stops each component before the components it uses, and otherwise stops the most recently started ones first."
   (:require
    [clojure.pprint :as pprint]
    [metabase.global-system.mutable-component :as mc]
@@ -411,7 +411,8 @@
    It first waits up to `:start-timeout-ms` milliseconds, unbounded by default, for the starts already running, holding
    no lock, so it stops those too; one still running after that is logged and left running.
    It does not wait for a stop already running elsewhere, so it can stop what that component uses while that stop runs.
-   An interrupt during the wait for starts ends that wait; the halt still stops every component, then restores it.
+   An interrupt during the wait for starts ends that wait.
+   The halt clears any pending interrupt before running stops and restores the interrupt flag afterward.
 
    Throws before stopping anything if `dependencies` has a cycle, or if called from a component's start.
    Throws after trying every stop if any threw, with each failure under `:failures` of the ex-data."
@@ -421,12 +422,13 @@
    (halt! dependencies {}))
   ([dependencies {:keys [start-timeout-ms], :or {start-timeout-ms Long/MAX_VALUE}}]
    (let [graph        (dependency-graph dependencies)
-         interrupted? (begin-halt! (min start-timeout-ms max-wait-ms))]
-     ;; restored only once the stops have run, since a stop's own waits would throw at once while it is set
+         interrupted? (begin-halt! (min start-timeout-ms max-wait-ms))
+         pending?     (Thread/interrupted)]
+     ;; A pending interrupt would make a stop's own waits throw immediately.
      (try
        (stop-all! (halt-order graph))
        (finally
-         (when interrupted?
+         (when (or interrupted? pending?)
            (.interrupt (Thread/currentThread))))))))
 
 (defn reopen!
