@@ -13,7 +13,7 @@ import { SidesheetEditableDescription } from "metabase/common/components/Sideshe
 import { ActivityTimeline } from "metabase/common/data-studio/components/ActivityTimelineCard";
 import { useToast } from "metabase/common/hooks";
 import { useQuestionFromCard } from "metabase/metadata-store";
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { QuestionDetails } from "metabase/questions/components/QuestionDetails";
 import { Stack } from "metabase/ui";
 import type { Card } from "metabase-types/api";
@@ -75,7 +75,7 @@ export const AnalysisInfoSidesheet = ({
               onChange={handleDescriptionChange}
               canWrite={canWrite}
             />
-            <PLUGIN_MODERATION.ModerationReviewTextForQuestion
+            <PLUGIN_CONTENT_VERIFICATION.ModerationReviewTextForQuestion
               question={question}
             />
           </Stack>

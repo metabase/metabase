@@ -7,15 +7,19 @@
   resulting svg."
   (:require
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.channel.render.js.svg :as js.svg])
   (:import
+   (com.sun.net.httpserver HttpHandler HttpServer)
    (java.awt Color)
    (java.awt.image BufferedImage)
-   (java.io ByteArrayInputStream ByteArrayOutputStream File)
+   (java.io ByteArrayInputStream ByteArrayOutputStream File FileOutputStream)
+   (java.net InetAddress InetSocketAddress)
    (java.util Base64)
+   (java.util.jar JarEntry JarOutputStream)
    (javax.imageio ImageIO)
-   (org.apache.batik.anim.dom SVGOMDocument)
+   (org.apache.batik.anim.dom SAXSVGDocumentFactory SVGOMDocument)
    (org.apache.batik.transcoder TranscoderException)
    (org.w3c.dom Element Node)))
 
@@ -109,6 +113,121 @@
     (let [data-uri (str "data:image/png;base64,"
                         (.encodeToString (Base64/getEncoder) (solid-png-bytes Color/GREEN)))]
       (is (= [0 255 0] (render-center-pixel (image-svg data-uri)))))))
+
+(defn- data-uri ^String [^String mime ^bytes bs]
+  (str "data:" mime ";base64," (.encodeToString (Base64/getEncoder) bs)))
+
+(defn- svg-data-uri ^String [^String svg]
+  (data-uri "image/svg+xml" (.getBytes svg "UTF-8")))
+
+(def ^:private red-svg
+  (str "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">"
+       "<rect id=\"r\" width=\"10\" height=\"10\" fill=\"red\"/>"
+       "<linearGradient id=\"g\"><stop offset=\"0\" stop-color=\"red\"/></linearGradient></svg>"))
+
+(defn- do-with-spy-server
+  "Returns `[(f base-url) paths-requested]`; every request is answered with something red."
+  [f]
+  (let [hits   (atom [])
+        server (HttpServer/create (InetSocketAddress. (InetAddress/getLoopbackAddress) 0) 0)]
+    (.createContext server "/"
+                    (reify HttpHandler
+                      (handle [_ exchange]
+                        (let [path  (.. exchange getRequestURI getPath)
+                              svg?  (str/ends-with? path ".svg")
+                              ^bytes body (if svg?
+                                            (.getBytes ^String red-svg "UTF-8")
+                                            (solid-png-bytes Color/RED))]
+                          (swap! hits conj path)
+                          (.add (.getResponseHeaders exchange) "Content-Type" (if svg? "image/svg+xml" "image/png"))
+                          (.sendResponseHeaders exchange 200 (alength body))
+                          (with-open [os (.getResponseBody exchange)]
+                            (.write os body))))))
+    (.start server)
+    (try
+      (let [result (f (str "http://127.0.0.1:" (.getPort (.getAddress server))))]
+        [result @hits])
+      (finally
+        (.stop server 0)))))
+
+(defn- red-jar-entry-url
+  ^String []
+  (let [f (doto ^File (File/createTempFile "metabase-svg-test" ".jar") (.deleteOnExit))]
+    (with-open [jos (JarOutputStream. (FileOutputStream. f))]
+      (.putNextEntry jos (JarEntry. "x.png"))
+      (.write jos (solid-png-bytes Color/RED))
+      (.closeEntry jos))
+    (str "jar:file:" (.getAbsolutePath f) "!/x.png")))
+
+(defn- svg-10x10 [& body]
+  (apply str
+         "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" "
+         "width=\"10\" height=\"10\">"
+         (concat body ["</svg>"])))
+
+(defn- shape-svg [attrs]
+  (svg-10x10 "<rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" " attrs "/>"))
+
+(def ^:private http-reference-svgs
+  {"fill=url(http:)"
+   (fn [base] (shape-svg (str "fill=\"url(" base "/paint.svg#g)\"")))
+
+   "style=fill:url(http:)"
+   (fn [base] (shape-svg (str "style=\"fill:url(" base "/style.svg#g)\"")))
+
+   "<image> with an http: href"
+   (fn [base] (image-svg (str base "/image.png")))
+
+   "<use> of an http: svg"
+   (fn [base] (svg-10x10 "<use xlink:href=\"" base "/use.svg#r\"/>"))
+
+   "a data: svg <image> that itself holds an http: image"
+   (fn [base] (image-svg (svg-data-uri (image-svg (str base "/nested.png")))))
+
+   "an <image> between chart paths"
+   (fn [base]
+     (svg-10x10 "<path d=\"M0 0h10v10H0z\" fill=\"#fff\"></path>"
+                "<image xlink:href=\"" (svg-data-uri (image-svg (str base "/between.png")))
+                "\" x=\"0\" y=\"0\" width=\"10\" height=\"10\"/>"
+                "<path d=\"M0 0\" fill=\"#fff\"></path>"))})
+
+(deftest ^:parallel svg-string->bytes-fetches-nothing-test
+  (testing "no reference in a static-viz svg makes the server fetch anything, and rendering still ends cleanly"
+    (doseq [[label make-svg] http-reference-svgs]
+      (testing label
+        (let [[pixel hits] (do-with-spy-server (comp render-center-pixel make-svg))]
+          (is (= [] hits)
+              "the local listener must not be contacted")
+          (is (not= [255 0 0] pixel)
+              "nothing external may be painted into the output")))))
+  (testing "file: and jar:file: hrefs are not read, whether direct or nested in a data: svg"
+    (let [secret (doto ^File (File/createTempFile "metabase-svg-test" ".png") (.deleteOnExit))
+          _      (io/copy (solid-png-bytes Color/RED) secret)
+          file   (str "file://" (.getAbsolutePath secret))
+          jar    (red-jar-entry-url)]
+      (doseq [href [file jar (svg-data-uri (image-svg file)) (svg-data-uri (image-svg jar))]]
+        (testing (subs href 0 (min 40 (count href)))
+          (is (not= [255 0 0] (render-center-pixel (image-svg href)))))))))
+
+(deftest ^:parallel svg-string->bytes-renders-data-images-test
+  (let [green (data-uri "image/png" (solid-png-bytes Color/GREEN))]
+    (is (= [0 255 0] (render-center-pixel (image-svg green))))
+    (testing "inside a nested data: svg"
+      (is (= [0 255 0] (render-center-pixel (image-svg (svg-data-uri (image-svg green)))))))))
+
+(deftest ^:parallel transcoder-refuses-external-resources-even-with-a-document-uri-test
+  (testing "the transcoder's own policy refuses external resources; it does not lean on the document having no URI"
+    (doseq [[label make-svg] http-reference-svgs]
+      (testing label
+        (let [[_ hits] (do-with-spy-server
+                        (fn [base]
+                          (let [factory  (SAXSVGDocumentFactory. "org.apache.xerces.parsers.SAXParser")
+                                svg      (ByteArrayInputStream. (.getBytes ^String (make-svg base) "UTF-8"))
+                                document (.createDocument factory (str base "/chart.svg") svg)]
+                            (try
+                              (#'js.svg/render-svg document)
+                              (catch TranscoderException _ ::blocked)))))]
+          (is (= [] hits)))))))
 
 (deftest ^:parallel parse-svg-sanitizes-characters-test
   (testing "Characters discouraged or not permitted by the xml 1.0 specification are removed. (#"

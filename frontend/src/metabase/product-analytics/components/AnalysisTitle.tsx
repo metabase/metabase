@@ -3,7 +3,7 @@ import { c, t } from "ttag";
 
 import { EditableText } from "metabase/common/components/EditableText";
 import { QUESTION_NAME_MAX_LENGTH } from "metabase/common/utils/card";
-import { PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { getAnalysisKindInfo } from "metabase/product-analytics-core";
 import { Flex, Title } from "metabase/ui";
 import type {
@@ -48,7 +48,7 @@ export const AnalysisTitle = ({
         {savedName ?? getNewAnalysisTitle(kind, tableName)}
       </Title>
     )}
-    <PLUGIN_MODERATION.EntityModerationIcon
+    <PLUGIN_CONTENT_VERIFICATION.EntityModerationIcon
       moderationReviews={moderationReviews}
     />
   </Flex>

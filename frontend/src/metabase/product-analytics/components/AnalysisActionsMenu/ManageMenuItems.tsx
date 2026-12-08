@@ -1,6 +1,6 @@
 import { c, t } from "ttag";
 
-import { PLUGIN_CACHING, PLUGIN_MODERATION } from "metabase/plugins";
+import { PLUGIN_CACHING, PLUGIN_CONTENT_VERIFICATION } from "metabase/plugins";
 import { Icon, Menu } from "metabase/ui";
 import * as Lib from "metabase-lib";
 import type { Card } from "metabase-types/api";
@@ -18,7 +18,7 @@ export const ManageMenuItems = ({
   baseQuery,
   onOpenModal,
 }: ManageMenuItemsProps) => {
-  const moderationItems = PLUGIN_MODERATION.useCardMenuItems(card);
+  const moderationItems = PLUGIN_CONTENT_VERIFICATION.useCardMenuItems(card);
   const canWrite = card.can_write;
   const canDuplicate =
     baseQuery !== undefined && Lib.queryDisplayInfo(baseQuery).isEditable;

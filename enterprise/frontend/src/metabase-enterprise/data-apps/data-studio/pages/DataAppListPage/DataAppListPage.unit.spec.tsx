@@ -70,12 +70,13 @@ describe("DataAppListPage", () => {
     setup({ apps: [] });
 
     expect(
-      await screen.findByRole("heading", { name: INTRO_TITLE }),
+      await screen.findByRole("heading", { name: "How to build a data app" }),
     ).toBeInTheDocument();
-    expect(screen.getByText(INTRO_DESCRIPTION)).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Learn how to build data apps" }),
-    ).toHaveAttribute("href", BUILD_DOCS_URL);
+      screen.getByRole("heading", {
+        name: "1. Install the Metabase CLI and log in:",
+      }),
+    ).toBeInTheDocument();
   });
 
   it("shows the build guide above the apps", async () => {

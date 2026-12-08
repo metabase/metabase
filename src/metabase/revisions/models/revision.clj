@@ -52,15 +52,13 @@
   15)
 
 (defn- invalid-snapshot
-  "Throws the 400 for the `snapshot` of `model` that its schema refuses, with what the `explanation` of malli says is
-  wrong with it."
-  [model snapshot explanation]
-  (let [error (mu.humanize/humanize explanation)]
-    (throw (ex-info (tru "This revision of a {0} can no longer be restored: {1}" (name model) (pr-str error))
-                    {:status-code 400
-                     :model       model
-                     :snapshot    snapshot
-                     :error       error}))))
+  "Throws the 400 for the `snapshot` of `model` that cannot be decoded, saying what is wrong with it in `error`."
+  [model snapshot error]
+  (throw (ex-info (tru "This revision of a {0} can no longer be restored: {1}" (name model) (pr-str error))
+                  {:status-code 400
+                   :model       model
+                   :snapshot    snapshot
+                   :error       error})))
 
 (defn- snapshot-coercer
   "The function that decodes a snapshot of `model` with the schema of its spec and throws for one that is still invalid."
@@ -75,13 +73,18 @@
                                               (mtx/strip-extra-keys-transformer)
                                               (mtx/default-value-transformer))
                              identity
-                             (fn [error] (invalid-snapshot model (:value error) (:explain error))))))))
+                             (fn [error] (invalid-snapshot model (:value error) (mu.humanize/humanize (:explain error)))))))))
 
 (defn normalize-snapshot
   "The `snapshot` of `model` that a Revision stores, decoded with the schema of its spec into the current format of
-  what an older format recorded, throwing a 400 for a snapshot that is invalid after that."
+  what an older format recorded, throwing a 400 for a snapshot that fails to decode or is invalid after that."
   [model snapshot]
-  ((snapshot-coercer model) snapshot))
+  (try
+    ((snapshot-coercer model) snapshot)
+    (catch clojure.lang.ExceptionInfo e
+      (throw e))
+    (catch Exception e
+      (invalid-snapshot model snapshot (ex-message e)))))
 
 (defn- stripped
   "The `snapshot` of `model` without the top-level keys that its schema does not list, which an older snapshot may
@@ -108,11 +111,11 @@
   "The snapshots of the `rows` of `model`, in order, each a value of the schema of its spec: the tracked columns, and
   whatever its `:snapshot` adds."
   [model rows]
-  (let [{:keys [track snapshot]} (revisions.spec/spec model)
+  (let [{:keys [track], add-to-snapshots :snapshot} (revisions.spec/spec model)
         rows       (vec rows)
         snapshots* (mapv #(select-keys % track) rows)]
-    (validate-snapshots! model (if snapshot
-                                 (snapshot rows snapshots*)
+    (validate-snapshots! model (if add-to-snapshots
+                                 (add-to-snapshots rows snapshots*)
                                  snapshots*))))
 
 (defn snapshot
@@ -129,10 +132,10 @@
 (defn- revert-snapshot!
   "Return the row of `model` with `id` to the state that the decoded `snapshot` recorded."
   [model id user-id snapshot]
-  (let [{:keys [before-revert revert!]} (revisions.spec/spec model)]
-    (when-not revert!
+  (let [{:keys [before-revert], revert-row! :revert!} (revisions.spec/spec model)]
+    (when-not revert-row!
       (throw (ex-info (format "%s has no :revert! in its revisions spec" model) {:model model})))
-    (revert! id user-id (if before-revert (before-revert id user-id snapshot) snapshot))))
+    (revert-row! id user-id (if before-revert (before-revert id user-id snapshot) snapshot))))
 
 (defn revert-to-revision!
   "Return the row of `model` with `id` to the state that the `snapshot` of a Revision recorded, once decoded with the
@@ -288,6 +291,13 @@
 
       model (update :object (partial mi/do-after-select model)))))
 
+(defn- normalized-or-nil
+  "The `snapshot` of `model` decoded with the schema of its spec, nil when it is invalid."
+  [model snapshot]
+  (try
+    (normalize-snapshot model snapshot)
+    (catch clojure.lang.ExceptionInfo _ nil)))
+
 (defn- revision-changes
   [model prev-revision revision names]
   (cond
@@ -315,14 +325,16 @@
      :has_multiple_changes (> (count changes) 1)}))
 
 (defn add-revision-details
-  "Add enriched revision data such as `:diff` and `:description` as well as filter out some unnecessary props, naming
-  Collections and Dashboards from `names`, the [[readable-names]] of the two revisions when not given."
+  "Add enriched revision data such as `:diff`, `:description` and whether the snapshot still decodes as
+  `:is_revertible`, as well as filter out some unnecessary props, naming Collections and Dashboards from `names`, the
+  [[readable-names]] of the two revisions when not given."
   ([model revision prev-revision]
    (add-revision-details model revision prev-revision
                          (readable-names (into [] (keep :object) [revision prev-revision]))))
   ([model revision prev-revision names]
    (-> revision
-       (assoc :diff (diff model (:object prev-revision) (:object revision)))
+       (assoc :diff (diff model (:object prev-revision) (:object revision))
+              :is_revertible (some? (normalized-or-nil model (:object revision))))
        (merge (revision-description-info model prev-revision revision names))
        ;; add revision user details
        (t2/hydrate :user)
@@ -343,17 +355,14 @@
   through an adjacent revision's diff."
   [model :- [:fn toucan-model?]
    id    :- pos-int?]
-  (when-let [revisions (revisions model id)]
-    (let [visible (t2/hydrate (into []
+  (let [revisions (revisions model id)
+        visible   (t2/hydrate (into []
                                     (comp (filter first) (map second))
                                     (map vector (revisions-readable? model (map :object revisions)) revisions))
                               :user)
-          names   (readable-names (into [] (keep :object) visible))]
-      (loop [acc [], [r1 r2 & more] visible]
-        (if-not r2
-          (conj acc (add-revision-details model r1 nil names))
-          (recur (conj acc (add-revision-details model r1 r2 names))
-                 (conj more r2)))))))
+        names     (readable-names (into [] (keep :object) visible))]
+    (mapv (fn [[r1 r2]] (add-revision-details model r1 r2 names))
+          (partition-all 2 1 visible))))
 
 (def ^:private PushRevisionInput
   [:map {:closed true}
@@ -385,13 +394,6 @@
   [model :- [:fn toucan-model?]
    infos :- [:sequential PushRevisionInput]]
   (mapv row infos (snapshots model (mapv :object infos))))
-
-(defn- normalized-or-nil
-  "The `snapshot` of `model` decoded with the schema of its spec, nil when it is invalid."
-  [model snapshot]
-  (try
-    (normalize-snapshot model snapshot)
-    (catch clojure.lang.ExceptionInfo _ nil)))
 
 (mu/defn revert!
   "Revert `entity` with `id` to a given Revision, refusing with a 400 a Revision whose snapshot cannot be decoded."

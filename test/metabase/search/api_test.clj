@@ -108,11 +108,9 @@
   (cond-> (dissoc (u/remove-nils result) :database_id :table_id :last_editor_id :last_edited_at
                   :creator_common_name :creator_id
                   ;; Metabot curation signals now ride in search results: curated on every model, and
-                  ;; table data_authority/data_layer (DB-specific defaults, e.g. data_authority
-                  ;; "unconfigured" on H2/Postgres vs NULL on MySQL; data_layer nil on H2 vs "internal" on
-                  ;; MySQL/MariaDB) — all incidental to these assertions.
+                  ;; table data_layer (a DB-specific default: nil on H2 vs "internal" on MySQL/MariaDB) —
+                  ;; both incidental to these assertions.
                   :curated
-                  :data_authority
                   :data_layer
                   ;; false for new search segments... not sure why
                   :created_at)
@@ -612,7 +610,7 @@
         (is (= #{"dashboard" "table" "dataset" "segment" "measure" "collection" "database" "action" "metric" "card"}
                (get-available-models :q search-term))))
       (testing "return a subset of model for created-by filter"
-        (is (= #{"dashboard" "dataset" "card" "metric" "action" "measure"}
+        (is (= #{"dashboard" "dataset" "card" "metric" "action" "measure" "segment"}
                (get-available-models :q search-term :created_by (mt/user->id :rasta)))))
       (testing "return a subset of model for verified filter"
         (mt/with-model-cleanup [:model/Card]
@@ -1304,6 +1302,27 @@
                    (filter #(= (:name %) "RoundTable")
                            (binding [*search-request-results-database-id* db-id]
                              (search-request-data :rasta :q "RoundTable")))))))))))
+
+(deftest queryable-table-found-past-db-max-results-test
+  (testing "A table the user can query is found when tables the user cannot query fill the row limit (#59086)"
+    (let [search-term (mt/random-name)
+          table-row   (fn [db-id schema table-name]
+                        (assoc (dissoc (mt/with-temp-defaults :model/Table) :created_at :updated_at)
+                               :db_id db-id :schema schema :name table-name :display_name table-name))]
+      (mt/with-temp [:model/Database {denied-db-id :id} {}
+                     :model/Database {allowed-db-id :id} {}]
+        (mt/with-model-cleanup [:model/Table]
+          (table/create-tables! [(table-row denied-db-id "s1" search-term)
+                                 (table-row denied-db-id "s2" search-term)])
+          (let [[{allowed-id :id}] (table/create-tables! [(table-row allowed-db-id "s1" (str search-term " allowed"))])]
+            (mt/with-no-data-perms-for-all-users!
+              (perms/set-database-permission! (perms/all-users-group) allowed-db-id :perms/view-data :unrestricted)
+              (perms/set-database-permission! (perms/all-users-group) allowed-db-id :perms/create-queries :query-builder)
+              (search.tu/with-appdb-search-and-legacy-search
+                (with-redefs [search.config/*db-max-results* 2]
+                  (let [response (mt/user-http-request :rasta :get 200 "search" :q search-term :models "table")]
+                    (testing (:engine response)
+                      (is (contains? (into #{} (map :id) (:data response)) allowed-id)))))))))))))
 
 (deftest collection-namespaces-test
   (testing "Search should only return Collections in the 'default' namespace"
@@ -2897,3 +2916,18 @@
             (is (= #{wt-card-id} (found opts :q search-term :models "card" :search_engine "appdb"))))
           (testing "search in main app finds its content and not worktree's"
             (is (= #{main-id} (found :q search-term :models "card")))))))))
+
+(deftest ^:synchronized segment-created-by-filter-test
+  (testing "Segments are filtered by their creator"
+    (let [segment-name "Creator Filter Segment Probe"
+          search       (fn [user-id]
+                         (search-request-data :crowberto :q segment-name :models "segment" :created_by user-id))]
+      (search.tu/with-appdb-search-and-legacy-search
+        (mt/with-model-cleanup [:model/Segment]
+          (segment/create-segments! [(assoc (dissoc (mt/with-temp-defaults :model/Segment) :created_at :updated_at :entity_id)
+                                            :name       segment-name
+                                            :creator_id (mt/user->id :rasta))])
+          (is (=? [{:model "segment" :name segment-name}]
+                  (search (mt/user->id :rasta))))
+          (is (= []
+                 (search (mt/user->id :crowberto)))))))))

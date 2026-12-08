@@ -1530,10 +1530,9 @@
  [lib.common
   external-op]
  [lib.convert
-  ->legacy-MBQL
   ->legacy-MBQL-ref
+  ->legacy-native-query
   ->mbql5
-  legacy-default-join-alias
   without-cleaning]
  [metabase.lib.convert.metadata-to-legacy
   lib-metadata-column->legacy-metadata-column
@@ -1698,6 +1697,7 @@
   uses-metric?
   uses-segment?
   with-different-table
+  with-parameters
   with-wrapped-native-query
   wrap-native-query-with-mbql]
  [lib.query.test-spec

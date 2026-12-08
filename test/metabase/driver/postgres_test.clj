@@ -74,7 +74,7 @@
    [taoensso.nippy :as nippy]
    [toucan2.core :as t2])
   (:import
-   (java.sql Connection)
+   (java.sql Connection SQLException)
    (org.postgresql.util PGobject PSQLException PSQLState)))
 
 (set! *warn-on-reflection* true)
@@ -358,6 +358,107 @@
           (is (=? [(default-table-result "foreign_table")
                    (default-table-result "local_table" {:estimated_row_count nil})]
                   (describe-database->tables :postgres (driver.u/lib-database (:id database))))))))))
+
+(defn- end-session!
+  "Ends the server session of `conn`, as a server that terminates the session does."
+  [^Connection conn]
+  (try
+    (with-open [stmt (.createStatement conn)]
+      (.execute stmt "SELECT pg_terminate_backend(pg_backend_pid())"))
+    (catch SQLException _)))
+
+(deftest sync-hides-only-foreign-table-whose-probe-ends-its-session-test
+  (mt/test-driver :postgres
+    (tx/drop-if-exists-and-create-db! driver/*driver* "fdw_probe_test")
+    (let [details (mt/dbdef->connection-details :postgres :db {:database-name "fdw_probe_test"})]
+      (exec! (sql-jdbc.conn/connection-details->spec :postgres details)
+             (into ["CREATE EXTENSION IF NOT EXISTS postgres_fdw"
+                    (format "CREATE SERVER foreign_server FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host '%s', port '%s', dbname 'fdw_probe_test')"
+                            (:host details) (:port details))
+                    (format "CREATE USER MAPPING FOR %s SERVER foreign_server OPTIONS (user '%s')" (:user details) (:user details))
+                    "CREATE TABLE local_table (data text)"]
+                   (for [table-name ["foreign_a" "foreign_b" "foreign_c"]]
+                     (format "CREATE FOREIGN TABLE %s (data text) SERVER foreign_server OPTIONS (table_name 'local_table')"
+                             table-name))))
+      (mt/with-temp [:model/Database database {:engine :postgres, :details (assoc details :dbname "fdw_probe_test")}]
+        (let [probe      (mt/original-fn #'sql-jdbc.describe-database/execute-select-probe-query)
+              sync!      (fn [before-probe]
+                           (mt/with-dynamic-fn-redefs [sql-jdbc.describe-database/execute-select-probe-query
+                                                       (fn [driver conn [sql :as query]]
+                                                         (when (str/includes? sql "\"foreign_b\"")
+                                                           (before-probe conn))
+                                                         (probe driver conn query))]
+                             (binding [sync-util/*log-exceptions-and-continue?* true]
+                               (sync/sync-db-metadata! (:id database)))))
+              step-error (fn [results]
+                           (some (fn [[step-name {:keys [throwable]}]]
+                                   (when (= "sync-tables" step-name)
+                                     throwable))
+                                 (:steps results)))
+              active     #(t2/select-fn->fn :name :active :model/Table :db_id (:id database))]
+          (testing "the first sync of a database hides the foreign table whose probe ends its session, and completes"
+            (let [results (sync! end-session!)]
+              (is (nil? (step-error results)))
+              (is (= {"foreign_a" true, "foreign_c" true, "local_table" true}
+                     (active)))
+              (is (= "complete" (t2/select-one-fn :initial_sync_status :model/Database :id (:id database))))))
+          (testing "a later sync retires the foreign table whose probe ends its session, and keeps the next one"
+            (sync/sync-db-metadata! (:id database))
+            (is (true? (get (active) "foreign_b")))
+            (let [results (sync! end-session!)]
+              (is (nil? (step-error results)))
+              (is (= {"foreign_a" true, "foreign_b" false, "foreign_c" true, "local_table" true}
+                     (active)))))
+          (testing "a probe that ends its session while no new connection opens fails table sync and keeps every table (#61709)"
+            (sync/sync-db-metadata! (:id database))
+            (is (true? (get (active) "foreign_b")))
+            (let [outage?     (volatile! false)
+                  data-source (mt/original-fn #'sql-jdbc.execute/do-with-resolved-connection-data-source)
+                  results     (mt/with-dynamic-fn-redefs [sql-jdbc.execute/do-with-resolved-connection-data-source
+                                                          (fn [driver db options]
+                                                            (when @outage?
+                                                              (throw (PSQLException. "Connection refused"
+                                                                                     PSQLState/CONNECTION_UNABLE_TO_CONNECT)))
+                                                            (data-source driver db options))]
+                                (sync! (fn [conn]
+                                         (vreset! outage? true)
+                                         (end-session! conn))))]
+              (is (some? (step-error results)))
+              (is (= {"foreign_a" true, "foreign_b" true, "foreign_c" true, "local_table" true}
+                     (active)))))
+          (testing "with a pool of two connections, a sync that probes ends, and hides only the foreign table whose probe ends its session"
+            (is (true? (get (active) "foreign_b")))
+            (mt/with-temporary-setting-values [jdbc-data-warehouse-max-connection-pool-size          2
+                                               jdbc-data-warehouse-connection-pool-checkout-timeout-ms 0]
+              (sql-jdbc.conn/invalidate-pool-for-db! (:id database))
+              (let [sync-result (future (sync! end-session!))
+                    results     (deref sync-result 60000 ::timed-out)]
+                (sql-jdbc.conn/invalidate-pool-for-db! (:id database))
+                (deref sync-result 60000 nil)
+                (is (not= ::timed-out results))
+                (is (nil? (step-error results)))
+                (is (= {"foreign_a" true, "foreign_b" false, "foreign_c" true, "local_table" true}
+                       (active))))))
+          (testing "a probe that falls back to the sync's own connection and ends its session, while no other connection opens until then, hides only that foreign table"
+            (sync/sync-db-metadata! (:id database))
+            (is (true? (get (active) "foreign_b")))
+            (let [refusing?   (volatile! true)
+                  refused     (volatile! 0)
+                  data-source (mt/original-fn #'sql-jdbc.execute/do-with-resolved-connection-data-source)
+                  results     (mt/with-dynamic-fn-redefs [sql-jdbc.execute/do-with-resolved-connection-data-source
+                                                          (fn [driver db options]
+                                                            (when (and @refusing? (:keep-open? options))
+                                                              (vswap! refused inc)
+                                                              (throw (PSQLException. "Connection refused"
+                                                                                     PSQLState/CONNECTION_UNABLE_TO_CONNECT)))
+                                                            (data-source driver db options))]
+                                (sync! (fn [conn]
+                                         (end-session! conn)
+                                         (vreset! refusing? false))))]
+              (is (pos? @refused))
+              (is (nil? (step-error results)))
+              (is (= {"foreign_a" true, "foreign_b" false, "foreign_c" true, "local_table" true}
+                     (active))))))))))
 
 (deftest estimated-row-count-hides-zero-test
   (mt/test-driver :postgres
@@ -3099,5 +3200,5 @@
        (fn [^java.sql.Connection conn]
          (is (false? (.getAutoCommit conn)))
          (is (thrown-with-msg? Exception #"more parameters than we can handle"
-                               (with-open [_stmt (sql-jdbc.execute/prepared-statement
-                                                  :postgres conn "SELECT 1 -- ?" [1])]))))))))
+                               (.close ^java.sql.PreparedStatement (sql-jdbc.execute/prepared-statement
+                                                                    :postgres conn "SELECT 1 -- ?" [1])))))))))

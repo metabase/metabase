@@ -6,7 +6,9 @@
    [clojure.test :refer :all]
    [metabase-enterprise.test :as met]
    [metabase.permissions.core :as perms]
-   [metabase.test :as mt]))
+   [metabase.query-processor.preprocess :as qp.preprocess]
+   [metabase.test :as mt]
+   [toucan2.core :as t2]))
 
 (deftest dataset-parameter-test
   (testing "POST /api/dataset/parameter/values should respect sandboxing"
@@ -112,8 +114,8 @@
     (met/with-gtaps! {:gtaps {:venues {:query (mt/mbql-query venues {:filter [:= $category_id 50]})}}}
       (perms/set-database-permission! &group (mt/id) :perms/create-queries :query-builder-and-native)
       (testing "POST /api/dataset refuses ad-hoc native SQL"
-        (is (=? {:status "failed"
-                 :error  "You do not have permissions to run this query."}
+        (is (=? {:status     "failed"
+                 :error_type "missing-required-permissions"}
                 (mt/user-http-request :rasta :post "dataset"
                                       (mt/native-query {:query "SELECT COUNT(*) FROM VENUES"})))))
       (testing "POST /api/dataset/native refuses to compile a query to SQL"
@@ -132,3 +134,84 @@
           (is (= [[100]]
                  (mt/rows (mt/user-http-request :rasta :post 202 "dataset"
                                                 (mt/native-query {:query "SELECT COUNT(*) FROM VENUES"}))))))))))
+
+(def ^:private policy-secret "SANDBOX_POLICY_SECRET_7F93")
+
+(defn- failing-policy-sandbox []
+  {:query (mt/native-query {:query (str "SELECT * FROM VENUES WHERE " policy-secret " = 1")})})
+
+(defn- scrubbed-error? [response]
+  (and (= "failed" (:status response))
+       (not (str/includes? (pr-str response) policy-secret))
+       (not-any? #(contains? response %) [:stacktrace :via :preprocessed :native :class :state])
+       (every? #{:status-code} (keys (:ex-data response)))))
+
+(deftest sandboxed-query-error-scrubbed-test
+  (testing "POST /api/dataset doesn't show a sandboxed user the policy SQL or diagnostics of a failing query"
+    (met/with-gtaps! {:gtaps {:venues (failing-policy-sandbox)}}
+      (let [response (mt/user-http-request :rasta :post "dataset" (mt/mbql-query venues {:limit 1}))]
+        (is (scrubbed-error? response))
+        (is (=? {:error string?} response)))
+      (testing "an admin running the same failing policy SQL still gets full diagnostics"
+        (let [response (mt/user-http-request :crowberto :post "dataset"
+                                             (mt/mbql-query nil
+                                               {:source-table (format "card__%d" (t2/select-one-fn :card_id :model/Sandbox
+                                                                                                   :table_id (mt/id :venues)))
+                                                :limit        1}))]
+          (is (=? {:status     "failed"
+                   :error      (re-pattern (str "(?s).*" policy-secret ".*"))
+                   :stacktrace sequential?}
+                  response)))))))
+
+(deftest sandboxed-preprocessing-error-scrubbed-test
+  (testing "a sandbox failure while preprocessing is scrubbed too, and logged in full on the server"
+    (met/with-gtaps! {:gtaps {:venues {:query (mt/mbql-query venues {:filter [:!= $name policy-secret]})}}}
+      ;; an MBQL sandbox card isn't run for metadata, so only the sandbox's own preprocessing sees the secret
+      (let [preprocess (mt/original-fn #'qp.preprocess/preprocess)]
+        (mt/with-dynamic-fn-redefs [qp.preprocess/preprocess
+                                    (fn [query]
+                                      (if (str/includes? (pr-str query) policy-secret)
+                                        (throw (ex-info (str "Cannot preprocess " policy-secret) {}))
+                                        (preprocess query)))]
+          (mt/with-log-messages-for-level [messages [metabase.query-processor.middleware.catch-exceptions :error]]
+            (let [response (mt/user-http-request :rasta :post "dataset" (mt/mbql-query venues {:limit 1}))]
+              (is (scrubbed-error? response))
+              (is (=? [{:message (re-pattern (str ".*" policy-secret))}]
+                      (messages))))))))))
+
+(deftest sandboxed-curated-error-test
+  (testing "a curated error message still reaches a sandboxed user"
+    (met/with-gtaps! {:gtaps {:checkins {:query (mt/mbql-query checkins {:filter [:= $user_id 1]})}}}
+      (is (=? {:status           "failed"
+               :error            "This chart can not be broken out by the selected unit of time: minute."
+               :error_is_curated true}
+              (mt/user-http-request :rasta :post "dataset"
+                                    (mt/mbql-query checkins
+                                      {:aggregation [[:count]]
+                                       :breakout    [!day.date]
+                                       :parameters  [{:type   :temporal-unit
+                                                      :target [:dimension !day.date]
+                                                      :value  "minute"}]})))))))
+
+(deftest sandboxed-query-remap-dictionary-test
+  (testing "POST /api/dataset doesn't send a sandboxed user the labels of remapped values outside their rows"
+    (met/with-gtaps-for-user! :rasta
+      {:gtaps      {:venues {:remappings {"price" ["variable" [:field (mt/id :venues :price) nil]]}}}
+       :attributes {"price" "1"}}
+      (let [label (fn [category-id] (format "CATEGORY-LABEL-%03d" category-id))]
+        (mt/with-column-remappings [venues.category_id (into {} (map (juxt identity label)) (range 1 101))]
+          (let [visible  (->> (mt/mbql-query venues {:fields [$category_id], :filter [:= $price 1]})
+                              (mt/user-http-request :crowberto :post 202 "dataset")
+                              mt/rows
+                              (into #{} (map first)))
+                hidden   (remove visible (range 1 101))
+                response (mt/user-http-request :rasta :post 202 "dataset"
+                                               (mt/mbql-query venues {:fields [$category_id $price]}))]
+            (is (seq visible))
+            (testing "only the sandboxed rows come back, with their remapped labels"
+              (is (= #{1} (into #{} (map second) (mt/rows response))))
+              (is (= (into #{} (map label) visible)
+                     (into #{} (map #(nth % 2)) (mt/rows response)))))
+            (testing "no other category's label appears anywhere in the response"
+              (let [body (pr-str response)]
+                (is (= [] (filterv #(str/includes? body (label %)) hidden)))))))))))

@@ -1,5 +1,4 @@
-import { renderHook } from "@testing-library/react";
-
+import { renderHookWithProviders } from "__support__/ui";
 import {
   type VisualizationDefinition,
   registerVisualization,
@@ -32,13 +31,20 @@ describe("useGetIcon", () => {
   });
 
   const createGetIcon = () => {
-    const { result } = renderHook(() => useGetIcon());
+    const { result } = renderHookWithProviders(() => useGetIcon(), {});
     return result.current;
   };
 
   it("should return the correct icon for a collection", () => {
     const getIcon = createGetIcon();
     expect(getIcon({ model: "collection" })).toEqual({ name: "folder" });
+  });
+
+  it("should return folder icon for library collection without library feature", () => {
+    const getIcon = createGetIcon();
+    expect(
+      getIcon({ model: "collection", type: "library", is_library_root: true }),
+    ).toEqual({ name: "folder" });
   });
 
   it("should return the correct icon for a database", () => {

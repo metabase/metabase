@@ -115,7 +115,8 @@ jobs:
   i18n:
     needs: files-changed
     if: needs.files-changed.outputs.i18n == 'true'
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    # Github runners come with gettext installed which is required by this job.
+    runs-on: ${{ vars.DEFAULT_RUNNER_KEY_GITHUB }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7

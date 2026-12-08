@@ -1,55 +1,71 @@
 (ns metabase-enterprise.data-testing.runner
   "Orchestrates a test run over the module's separated concerns. Callers hand the runner the saved subject, and the
-  saved test to run or the inputs and expectations to validate; the runner owns the connection lifecycle, hands
-  ordinary arguments to each concern (no marshaled plan object), and owns the HTTP decisions.
+  saved test to run or the test definition to validate; the runner owns the connection lifecycle, hands
+  ordinary arguments to each concern, and owns the HTTP decisions.
 
     subject      — app-db: the subject's database and its query compiled to SQL, one method per subject type
     compile      — pure: referenced tables (once), then rewrites to temp tables
     validator    — pure: may this test run? every read faked, every rewritten query on temp tables
-    executor     — the one place warehouse I/O lives: create/drop temp tables, run read-backs
-    expectations — check each expectation against the output temp table (via executor)
+    executor     — the one place warehouse I/O lives: create/drop temp tables, run a write, run read-backs
+    expectations — check each expectation against the output temp table, or the input temp tables after a write
+                   (via executor)
 
   Flow — compile the subject once, then thread that one result so the guard and the rewrite agree:
 
     subject-plan (app-db)     : the database, the subject's SQL, the names of its output
-      → referenced tables (pure): the tables the SQL reads
+      → user (app-db)           : refuse a user whose connection to the database is impersonated
+      → write login (app-db)    : refuse a subject that modifies tables on a database with no writable connection
+      → comments (pure)         : refuse SQL with a comment form that the database reads differently
+      → referenced tables (pure): the tables the SQL reads or writes
+      → statements (pure)       : refuse SQL that holds a statement the parser keeps as text
+      → catalogs (pure)         : refuse SQL that names one table under two catalogs
       → name + rewrite (pure)   : a temp table per input, and the source reading them
       → validate (pure)         : reject a test that is incomplete, or whose queries would still
                                   read a real table
-      → run (executor)          : one connection — create the temp tables, check, drop on exit
+      → run (executor)          : one connection — create the temp tables, run the subject into its
+                                  output table or, when it modifies tables, run its write statement; check; drop on exit
 
   Only the app database is read before the connection, and no warehouse I/O happens; a bad test is rejected before any
   temp table exists."
   (:require
    [clojure.string :as str]
    [java-time.api :as t]
+   [malli.core :as mc]
    [metabase-enterprise.data-testing.compile :as data-testing.compile]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
    [metabase-enterprise.data-testing.executor :as data-testing.executor]
    [metabase-enterprise.data-testing.expectations.empty]
    [metabase-enterprise.data-testing.expectations.equals]
    [metabase-enterprise.data-testing.expectations.protocol :as expectations.protocol]
+   [metabase-enterprise.data-testing.fixture :as data-testing.fixture]
    [metabase-enterprise.data-testing.run-tracking :as data-testing.run-tracking]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
    [metabase-enterprise.data-testing.subject :as data-testing.subject]
+   [metabase-enterprise.data-testing.subject.action]
    [metabase-enterprise.data-testing.subject.card]
+   [metabase-enterprise.data-testing.subject.measure]
    [metabase-enterprise.data-testing.subject.segment]
    [metabase-enterprise.data-testing.subject.transform]
    [metabase-enterprise.data-testing.util :as data-testing.u]
    [metabase-enterprise.data-testing.validator :as data-testing.validator]
    [metabase.api.common :as api]
    [metabase.driver :as driver]
+   [metabase.driver.connection :as driver.conn]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.common :as lib.schema.common]
+   [metabase.lib.schema.id :as lib.schema.id]
    [metabase.lib.schema.metadata :as lib.schema.metadata]
+   [metabase.permissions.core :as perms]
+   [metabase.query-permissions.core :as query-perms]
    [metabase.query-processor.timezone :as qp.timezone]
    [metabase.sql-parsing.core :as sql-parsing]
    [metabase.sql-tools.core :as sql-tools]
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
-   [metabase.util.malli.schema :as ms]))
+   [metabase.util.malli.schema :as ms]
+   [metabase.workspaces.core :as workspaces]))
 
 (set! *warn-on-reflection* true)
 
@@ -58,7 +74,9 @@
 (comment
   metabase-enterprise.data-testing.expectations.empty/keep-me
   metabase-enterprise.data-testing.expectations.equals/keep-me
+  metabase-enterprise.data-testing.subject.action/keep-me
   metabase-enterprise.data-testing.subject.card/keep-me
+  metabase-enterprise.data-testing.subject.measure/keep-me
   metabase-enterprise.data-testing.subject.segment/keep-me
   metabase-enterprise.data-testing.subject.transform/keep-me)
 
@@ -69,28 +87,41 @@
 (mr/def ::plan
   "What [[validated-plan]] hands the run that follows it."
   [:map {:closed true}
-   [:driver       :keyword]
-   [:database     ::lib.schema.metadata/database]
-   [:input->table [:map-of ::data-testing.schema/input :string]]
-   [:output-table :string]
-   [:labels       ::labels]
-   [:replacements ::data-testing.compile/table-replacements]
-   [:output-token [:maybe ::data-testing.compile/output-token]]
-   [:compiled     ::data-testing.compile/compiled-query]])
+   [:driver             :keyword]
+   [:database           ::lib.schema.metadata/database]
+   [:input->table       [:map-of ::data-testing.schema/input :string]]
+   [:input->query       [:map-of ::data-testing.schema/input ::data-testing.compile/compiled-query]]
+   [:output-table       [:maybe :string]]
+   [:labels             ::labels]
+   [:expectation->query [:map-of :string :string]]
+   [:compiled           ::data-testing.compile/compiled-query]
+   [:writes?            :boolean]])
+
+(mr/def ::definition
+  "What a run reads of a test."
+  ::data-testing.subject/definition)
+
+(def definition-keys
+  "The keys of a [[::definition]]."
+  (mc/explicit-keys (mr/resolve-schema ::definition)))
+
+(defn test-definition
+  "The [[::definition]] of `test-fields`, a saved test or a request body that may hold other keys."
+  [test-fields]
+  (select-keys test-fields definition-keys))
 
 (mr/def ::built-expectation
   "An expectation built by [[expectations.protocol/build]]."
   [:fn #(satisfies? expectations.protocol/Expectation %)])
 
 (mr/def ::context
-  "What an expectation is given to build its queries and read their answers: the driver, the output temp table and
-  the columns it has, the input-table replacements, the token its SQL may write for the output, and the expectation's
-  own temp tables and their columns once they exist."
+  "What an expectation is given to build its queries and read their answers: the driver; the output temp table and
+  the columns it has, or a nil table and no columns when the subject modifies tables; the SQL the run executes for an
+  expectation written in SQL; and the expectation's own temp tables and their columns once they exist."
   [:map {:closed true}
    [:driver             :keyword]
-   [:output-table       :string]
-   [:replacements       ::data-testing.compile/table-replacements]
-   [:output-token       {:optional true} [:maybe ::data-testing.compile/output-token]]
+   [:output-table       [:maybe :string]]
+   [:expectation-query  {:optional true} :string]
    [:output-columns     {:optional true} [:sequential ::data-testing.schema/result-column]]
    [:temp-tables        {:optional true} [:map-of :string :string]]
    [:temp-table-columns {:optional true} [:map-of :string [:sequential ::data-testing.schema/result-column]]]])
@@ -123,11 +154,11 @@
 
 (mu/defn- table-labels :- ::labels
   "The map from each temp table of the run to the name the author wrote, for rewriting warehouse error messages that
-  can only speak in generated names."
-  [output-label :- :string
+  can only speak in generated names. `output-table` and `output-label` are nil when the subject has no output."
+  [output-label :- [:maybe :string]
    input->table :- [:map-of ::data-testing.schema/input :string]
-   output-table :- :string]
-  (into {output-table output-label}
+   output-table :- [:maybe :string]]
+  (into (if output-table {output-table output-label} {})
         (map (fn [[input table]] [table (data-testing.validator/table-label (:table input))]))
         input->table))
 
@@ -214,7 +245,7 @@
             (concat used-fields returned-fields)))))
 
 (mu/defn- source-tables :- [:set ::data-testing.schema/table]
-  "The tables the subject's `sql` reads, or a refusal naming what would not parse."
+  "The tables the subject's `sql` reads or writes, or a refusal naming what would not parse."
   [driver :- :keyword
    sql    :- :string]
   (try
@@ -229,15 +260,15 @@
         (throw e)))))
 
 (mu/defn- create-inputs! :- :nil
-  "Materialize each input of `input->table` as its temp table on `conn`."
+  "Materialize each input of `input->table` as its temp table on `conn`, filled by its query in `input->query`."
   [driver       :- :keyword
    conn         :- ::data-testing.schema/connection
    input->table :- [:map-of ::data-testing.schema/input :string]
+   input->query :- [:map-of ::data-testing.schema/input ::data-testing.compile/compiled-query]
    labels       :- ::labels]
   (doseq [[input table] input->table]
     (try
-      (data-testing.executor/create-temp-table!
-       driver conn table (data-testing.compile/compile-input driver input))
+      (data-testing.executor/create-temp-table! driver conn table (input->query input))
       (catch Exception e
         (rethrow-remapped e ::data-testing.errors/setup-failed
                           (tru "Could not create the test input for {0}:"
@@ -260,6 +291,18 @@
               {:columns       (vec repeated)
                :response/keys #{:columns}})))))
 
+(mu/defn- run-subject! :- :any
+  "Call `thunk`, which runs the query under test, and return what `thunk` returns. Rethrows a failure of `thunk` as
+  `::data-testing.errors/query-failed`, quoting the warehouse with each temp table of `labels` named as the author
+  wrote it."
+  [labels :- ::labels
+   thunk  :- ifn?]
+  ;; The query names only the inputs' temp tables, as the parser read it.
+  (try
+    (thunk)
+    (catch Exception e
+      (rethrow-remapped e ::data-testing.errors/query-failed (tru "The query under test failed to run:") labels))))
+
 (mu/defn- create-output! :- :nil
   "Run the query under test on `conn`, materializing its output as the temp table `output-table`. Throws
   `::data-testing.errors/duplicate-output-columns` when two columns of the output share a name, as `driver` compares
@@ -269,61 +312,64 @@
    output-table :- :string
    compiled     :- ::data-testing.compile/compiled-query
    labels       :- ::labels]
-  (let [run-query! (fn [thunk]
-                     (try
-                       (thunk)
-                       (catch Exception e
-                         (rethrow-remapped e ::data-testing.errors/query-failed
-                                           (tru "The query under test failed to run:")
-                                           labels))))]
-    ;; The query reads only the inputs' temp tables, which hold the test's fixture data.
-    (check-output-columns!
-     driver
-     (:columns (run-query! #(data-testing.executor/run-query driver conn
-                                                             [(:query compiled) (vec (:params compiled))] 1))))
-    (run-query! #(data-testing.executor/create-temp-table! driver conn output-table compiled))
-    nil))
+  (check-output-columns!
+   driver
+   (:columns (run-subject! labels #(data-testing.executor/run-query driver conn
+                                                                    [(:query compiled) (vec (:params compiled))] 1))))
+  (run-subject! labels #(data-testing.executor/create-temp-table! driver conn output-table compiled))
+  nil)
 
 (mu/defn- check-expectations :- [:sequential ::data-testing.schema/expectation-result]
-  "The result of every expectation against the output temp table, passing ones included."
-  [driver       :- :keyword
-   conn         :- ::data-testing.schema/connection
-   context      :- ::context
-   expectations :- ::data-testing.schema/expectations
-   labels       :- ::labels]
-  (let [context (assoc context
-                       :output-columns
-                       (data-testing.executor/table-columns driver conn (:output-table context)))]
-    (mapv (fn [expectation]
-            (check-expectation driver conn context (expectations.protocol/build expectation) labels))
+  "The result of every expectation, passing ones included, against the output temp table, or against the input temp
+  tables when the subject modifies tables. `expectation->query` is the SQL the run executes for each expectation
+  written in SQL, by name."
+  [driver             :- :keyword
+   conn               :- ::data-testing.schema/connection
+   context            :- ::context
+   expectations       :- ::data-testing.schema/expectations
+   expectation->query :- [:map-of :string :string]
+   labels             :- ::labels]
+  (let [context (cond-> context
+                  (:output-table context)
+                  (assoc :output-columns
+                         (data-testing.executor/table-columns driver conn (:output-table context))))]
+    (mapv (fn [{:keys [name] :as expectation}]
+            (check-expectation driver conn
+                               (if-let [query (expectation->query name)]
+                                 (assoc context :expectation-query query)
+                                 context)
+                               (expectations.protocol/build expectation) labels))
           expectations)))
 
-(def definition-keys
-  "The keys of a test that a run reads: its inputs, its expectations, and the moment its subject reads as the current
-  time."
-  [:inputs :expectations :now])
+(defn runnable-database-ids
+  "Those of `db-ids` where the current user may run native SQL and their connection is not impersonated. A run sends
+  a test's SQL outside the query processor, which is what refuses an impersonated user's SQL that could leave the
+  impersonation role."
+  [db-ids]
+  (let [native (query-perms/native-query-database-ids db-ids)]
+    ;; `impersonated-user?` reads the user's policies once, so a user with none costs no statement per Database.
+    (cond->> native
+      (and (seq native) (perms/impersonated-user?)) (into #{} (remove perms/impersonation-enforced-for-db?)))))
 
-(mr/def ::definition
-  "What a run reads of a test."
-  [:select-keys ::data-testing.schema/test.definition definition-keys])
-
-(defn test-definition
-  "The [[::definition]] of `test-fields`, a saved test or a request body that may hold other keys."
-  [test-fields]
-  (select-keys test-fields definition-keys))
+(mu/defn- check-runnable :- :nil
+  "Throw `::data-testing.errors/impersonated-user` when the current user's connection to the Database with `db-id` is
+  impersonated, and a 403 unless [[runnable-database-ids]] holds it, as it never does when `db-id` is nil."
+  [db-id :- [:maybe ::lib.schema.id/database]]
+  (data-testing.subject/check-not-impersonated db-id)
+  (api/check-403 (and db-id (contains? (runnable-database-ids [db-id]) db-id)))
+  nil)
 
 (mu/defn- subject-plan :- ::data-testing.subject/subject-plan
-  "The [[data-testing.subject/subject-plan]] of `subject` for a test with `inputs`, compiled with `now` standing for the
-  current time when it is given. Throws `::data-testing.errors/now-on-native-sql` when `now` is given and the subject's
-  SQL includes SQL written by hand."
-  [subject-type :- ::data-testing.subject/subject-type
-   subject      :- ::data-testing.subject/subject
-   inputs       :- ::data-testing.schema/inputs
-   now          :- [:maybe ::data-testing.schema/now]]
+  "The [[data-testing.subject/subject-plan]] of `subject` for a test with `definition`, compiled with its `now` standing
+  for the current time when it is given. Throws `::data-testing.errors/now-on-native-sql` when `now` is given and the
+  subject's SQL includes SQL written by hand."
+  [subject-type                 :- ::data-testing.subject/subject-type
+   subject                      :- ::data-testing.subject/subject
+   {:keys [now] :as definition} :- ::definition]
   (if-not now
-    (data-testing.subject/subject-plan subject-type subject inputs)
+    (data-testing.subject/subject-plan subject-type subject definition)
     (let [plan (qp.timezone/with-pinned-now (t/instant now)
-                 (data-testing.subject/subject-plan subject-type subject inputs))]
+                 (data-testing.subject/subject-plan subject-type subject definition))]
       (when (:native? plan)
         (throw (data-testing.errors/ex
                 ::data-testing.errors/now-on-native-sql
@@ -331,67 +377,113 @@
                 {})))
       plan)))
 
+(mu/defn- check-own-write-connection
+  "Refuse a test of a subject that modifies tables unless `database` has a writable connection.
+
+  A data test runs on the database's default connection. An action runs on the writable connection, and falls back
+  to the default one when none is configured: the login the test runs on is then one that can write to the real
+  tables. A workspace instance is not refused: it runs no action."
+  [database :- ::lib.schema.metadata/database]
+  (when-not (or (workspaces/workspace-mode?)
+                (seq (driver.conn/details-for-exact-type database :write-data)))
+    (throw (data-testing.errors/ex
+            ::data-testing.errors/shared-write-login
+            (tru "A test of a query that modifies tables needs a writable connection on the database. Without one, the query writes through the connection that its tests run on.")
+            {}))))
+
 (mu/defn- validated-plan :- ::plan
   "Everything a run needs, resolved and checked but not yet executed: the database and driver the subject runs
-  against, a temp table per input and one for its output, the subject's query rewritten to read them, and the labels a
-  message renders them as.
+  against, a temp table per input and one for its output unless it modifies tables, the subject's query rewritten to
+  read them, and the labels a message renders them as. `check-user` is called with the id of the database, or nil,
+  after the subject's query is compiled and before its SQL is parsed or checked, and throws when the current user may
+  not go on.
 
-  Throws the run's typed refusals — an archived or untestable subject, an untestable driver, SQL that will not parse,
-  a test the validator rejects — so a caller that only wants the answer to \"could this run?\" gets it by asking for
-  the plan and discarding it."
-  [subject-type                         :- ::data-testing.subject/subject-type
-   subject                              :- ::data-testing.subject/subject
-   {:keys [inputs expectations now]}    :- ::definition]
+  Throws the run's typed refusals — an archived subject, an input that names a fixture the current user may not read
+  or this instance lacks, parameter values that the subject does not take, a `now` on SQL written by hand, a current
+  user whose connection to the database is impersonated, an untestable subject or driver, a subject that modifies
+  tables on a database with no writable connection, SQL that holds a comment form the database reads differently, SQL
+  that will not parse, SQL that holds a statement the parser keeps as text, SQL that names one table under two
+  catalogs, a table reference that cannot be replaced in the SQL's text, a test the validator rejects — so a caller
+  that only wants the answer to \"could this run?\" gets it by asking for the plan and discarding it. Throws a 403
+  when no current user is bound.
+
+  An input that names a fixture is read as the fixture's rows written in the test, so every check on rows applies to
+  it, and the subject's plan reads it as those rows."
+  [subject-type                          :- ::data-testing.subject/subject-type
+   subject                               :- ::data-testing.subject/subject
+   {:keys [expectations] :as definition} :- ::definition
+   check-user                            :- ifn?]
   (data-testing.subject/check-not-archived subject-type subject)
-  (let [{:keys [database compiled output-tables output-token output-label]}
-        (subject-plan subject-type subject inputs now)
+  (let [inputs         (data-testing.fixture/resolve-inputs (:inputs definition))
+        {:keys [database compiled writes? output-tables output-token output-label]}
+        (subject-plan subject-type subject (assoc definition :inputs inputs))
+        _              (check-user (:id database))
+        writes?        (boolean writes?)
+        _              (when writes? (check-own-write-connection database))
         driver         (keyword (:engine database))
+        _              (data-testing.validator/check-comments driver nil (:query compiled))
         source-tables  (source-tables driver (:query compiled))
+        _              (data-testing.validator/check-statements driver nil (:query compiled))
         input->table   (into {} (map (fn [input] [input (driver/temp-table-name driver)])) inputs)
-        output-table   (driver/temp-table-name driver)
+        output-table   (when-not writes? (driver/temp-table-name driver))
         default-schema (:default-schema database)
-        replacements   (data-testing.compile/table-replacements output-tables input->table output-table default-schema)
-        rewritten      (data-testing.compile/rewrite-query driver compiled replacements)]
-    (data-testing.validator/validate
-     driver
-     {:inputs              inputs
-      :expectations        expectations
-      :referenced-tables   source-tables
-      :rewritten-query (:query rewritten)
-      :replacements        replacements
-      :output-token        output-token
-      :default-schema      default-schema
-      :columns-read        (columns-read driver (lib-be/application-database-metadata-provider (:id database))
-                                         (:query compiled))
-      :ignore-case?        (data-testing.u/column-names-ignore-case? driver)})
-    {:driver       driver
-     :database     database
-     :input->table input->table
-     :output-table output-table
-     :labels       (table-labels output-label input->table output-table)
-     :replacements replacements
-     :output-token output-token
-     :compiled     rewritten}))
+        _              (data-testing.validator/check-catalogs driver nil (:query compiled) default-schema)
+        replacements   (data-testing.compile/table-replacements (or output-tables []) input->table output-table
+                                                                default-schema)
+        rewritten      (data-testing.compile/rewrite-query driver compiled replacements)
+        input->query   (into {} (map (fn [input] [input (data-testing.compile/compile-input driver input)])) inputs)
+        expectation->query
+        (data-testing.validator/validate
+         driver
+         {:inputs              inputs
+          :expectations        expectations
+          :referenced-tables   source-tables
+          :rewritten-query (:query rewritten)
+          :replacements        replacements
+          :output-token        output-token
+          :default-schema      default-schema
+          :writes?             writes?
+          :columns-read        (columns-read driver (lib-be/application-database-metadata-provider (:id database))
+                                             (:query compiled))
+          :ignore-case?        (data-testing.u/column-names-ignore-case? driver)})]
+    {:driver             driver
+     :database           database
+     :input->table       input->table
+     :input->query       input->query
+     :output-table       output-table
+     :labels             (table-labels output-label input->table output-table)
+     :expectation->query expectation->query
+     :compiled           rewritten
+     :writes?            writes?}))
 
 (mu/defn validate-test :- :nil
-  "Refuse a test of `subject`, a `subject-type`, with the inputs, expectations and `now` of `definition` unless it could
-  run: the same checks a run makes, up to but not including the connection.
+  "Refuse a test of `subject`, a `subject-type`, with `definition` unless it could run: the same checks a run makes,
+  up to but not including the connection.
 
   Returns nil when there is nothing to refuse, and otherwise throws the refusal the run would have thrown, so a test
   is turned away as it is authored rather than only when somebody runs it."
   [subject-type :- ::data-testing.subject/subject-type
    subject      :- ::data-testing.subject/subject
    definition   :- ::definition]
-  (validated-plan subject-type subject definition)
+  (validated-plan subject-type subject definition data-testing.subject/check-not-impersonated)
   nil)
+
+(mu/defn- run-refusal :- [:maybe ::data-testing.schema/run-refusal]
+  "The message and error code the run endpoint of `subject-type` gives for `e` when it is a typed refusal, else nil."
+  [subject-type :- ::data-testing.subject/subject-type
+   e            :- (ms/InstanceOfClass Throwable)]
+  (when-let [error-type (:error-type (ex-data e))]
+    {:message    (ex-message e)
+     :error-code (data-testing.errors/code (str (name subject-type) "-test") error-type)}))
 
 (mu/defn run-test! :- ::data-testing.schema/run-result
   "Run `saved-test` against `subject`, a `subject-type`, on temp tables and report what each expectation found,
-  recording the run under the test. The optional last argument is a map; its `:on-start`, when given, is called with
-  the run's id once the run is recorded.
+  recording the run under the test with its result, or with the typed refusal that ended it. The optional last argument
+  is a map; its `:on-start`, when given, is called with the run's id once the run is recorded.
 
-  Throws a typed refusal from [[metabase-enterprise.data-testing.errors]] when the run cannot happen. A
-  failing expectation is not a refusal: it rides back as that expectation's own result."
+  Throws a typed refusal from [[metabase-enterprise.data-testing.errors]] when the run cannot happen, and a 403, with
+  nothing recorded or sent, unless [[runnable-database-ids]] holds the database the subject runs against. A failing
+  expectation is not a refusal: it rides back as that expectation's own result."
   ([subject-type :- ::data-testing.subject/subject-type
     subject      :- ::data-testing.subject/subject
     saved-test   :- ::data-testing.schema/saved-test]
@@ -401,10 +493,11 @@
     {test-id :id :keys [expectations] :as saved-test}         :- ::data-testing.schema/saved-test
     {:keys [on-start]}                                       :- [:map {:closed true}
                                                                  [:on-start {:optional true} ifn?]]]
-   (let [{:keys [driver database input->table output-table labels replacements output-token compiled]}
-         (validated-plan subject-type subject (test-definition saved-test))
-         {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id*)
-         final-status (atom :error)]
+   (let [{:keys [driver database input->table input->query output-table labels expectation->query compiled writes?]}
+         (validated-plan subject-type subject (test-definition saved-test) check-runnable)
+         {run-id :id} (data-testing.run-tracking/start-run! subject-type test-id api/*current-user-id* (:id database))
+         final-status (atom :error)
+         stored       (atom nil)]
      (try
        (when on-start
          (on-start run-id))
@@ -413,21 +506,25 @@
               driver database
               (fn [conn]
                 (try
-                  (create-inputs! driver conn input->table labels)
-                  (create-output! driver conn output-table compiled labels)
+                  (create-inputs! driver conn input->table input->query labels)
+                  (if writes?
+                    (run-subject! labels #(data-testing.executor/execute! driver conn compiled))
+                    (create-output! driver conn output-table compiled labels))
                   (let [results (check-expectations driver conn
-                                                    {:driver driver
-                                                     :output-table output-table
-                                                     :replacements replacements
-                                                     :output-token output-token}
-                                                    expectations labels)]
+                                                    {:driver       driver
+                                                     :output-table output-table}
+                                                    expectations expectation->query labels)]
                     {:status       (if (every? #(= :passed (:status %)) results) :passed :failed)
                      :expectations results
                      :tables       labels})
                   (finally
-                    (doseq [table (cons output-table (vals input->table))]
+                    (doseq [table (cond->> (vals input->table) output-table (cons output-table))]
                       (data-testing.executor/drop-temp-table! driver conn table))))))]
          (reset! final-status (:status result))
+         (reset! stored result)
          result)
+       (catch Throwable e
+         (reset! stored (run-refusal subject-type e))
+         (throw e))
        (finally
-         (data-testing.run-tracking/finish-run! run-id @final-status))))))
+         (data-testing.run-tracking/finish-run! run-id @final-status @stored))))))
