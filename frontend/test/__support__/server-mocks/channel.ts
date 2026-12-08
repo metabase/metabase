@@ -21,3 +21,20 @@ export const setupChannelUsageInfoEndpoint = (
 export const setupUpdateChannelEndpoint = (channel: NotificationChannel) => {
   fetchMock.put(`path:/api/channel/${channel.id}`, channel);
 };
+
+export const setupChannelUsageInfoErrorEndpoint = (
+  channelId: NotificationChannel["id"],
+  { status = 400, message }: { status?: number; message: string },
+) => {
+  fetchMock.get(`path:/api/channel/${channelId}/usage-info`, {
+    status,
+    body: message,
+  });
+};
+
+export const setupUpdateChannelErrorEndpoint = (
+  channel: NotificationChannel,
+  { status = 400, message }: { status?: number; message: string },
+) => {
+  fetchMock.put(`path:/api/channel/${channel.id}`, { status, body: message });
+};

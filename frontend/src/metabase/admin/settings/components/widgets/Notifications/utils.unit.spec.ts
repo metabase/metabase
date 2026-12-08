@@ -99,12 +99,6 @@ describe("Notification Utils", () => {
   });
 
   describe("getDeleteWebhookMessage", () => {
-    it("should say what happens in general when the counts are missing", () => {
-      expect(getDeleteWebhookMessage(undefined)).toBe(
-        "Alerts and dashboard subscriptions that send only to this webhook will stop. You can't undo this.",
-      );
-    });
-
     it("should say that nothing sends to the webhook", () => {
       expect(getDeleteWebhookMessage(createMockChannelUsageInfo({}))).toBe(
         "No alerts or dashboard subscriptions send to this webhook. You can't undo this.",

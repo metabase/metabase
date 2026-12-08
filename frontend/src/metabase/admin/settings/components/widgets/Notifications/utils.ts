@@ -9,17 +9,12 @@ import type { WebhookFormProps } from "./WebhookForm";
 
 /**
  * The message of the confirmation before a webhook is deleted: which alerts lose it, which of them stop, and how many
- * dashboard subscriptions send to it. Without `usageInfo`, when the counts could not be loaded, it says what happens
- * in general.
+ * dashboard subscriptions send to it.
  */
 export const getDeleteWebhookMessage = (
-  usageInfo: NotificationChannelUsageInfo | undefined,
+  usageInfo: NotificationChannelUsageInfo,
 ): string => {
   const cannotUndo = t`You can't undo this.`;
-
-  if (usageInfo === undefined) {
-    return `${t`Alerts and dashboard subscriptions that send only to this webhook will stop.`} ${cannotUndo}`;
-  }
 
   const {
     notifications,

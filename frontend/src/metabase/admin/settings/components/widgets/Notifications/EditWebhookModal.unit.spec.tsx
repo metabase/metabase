@@ -3,9 +3,12 @@ import fetchMock from "fetch-mock";
 
 import {
   setupChannelUsageInfoEndpoint,
+  setupChannelUsageInfoErrorEndpoint,
   setupUpdateChannelEndpoint,
+  setupUpdateChannelErrorEndpoint,
 } from "__support__/server-mocks/channel";
 import { renderWithProviders, screen, waitFor, within } from "__support__/ui";
+import { UndoListing } from "metabase/common/components/UndoListing";
 import type {
   NotificationChannel,
   NotificationChannelUsageInfo,
@@ -18,18 +21,37 @@ import {
 import { EditWebhookModal } from "./EditWebhookModal";
 
 interface SetupOpts {
-  usageInfo: NotificationChannelUsageInfo;
+  usageInfo?: NotificationChannelUsageInfo;
+  usageInfoErrorMessage?: string;
+  deleteErrorMessage?: string;
 }
 
-const setup = ({ usageInfo }: SetupOpts) => {
+const setup = ({
+  usageInfo = createMockChannelUsageInfo(),
+  usageInfoErrorMessage,
+  deleteErrorMessage,
+}: SetupOpts = {}) => {
   const channel = createMockChannel();
   const onClose = jest.fn<void, []>();
 
-  setupChannelUsageInfoEndpoint(channel.id, usageInfo);
-  setupUpdateChannelEndpoint(channel);
+  if (usageInfoErrorMessage === undefined) {
+    setupChannelUsageInfoEndpoint(channel.id, usageInfo);
+  } else {
+    setupChannelUsageInfoErrorEndpoint(channel.id, {
+      message: usageInfoErrorMessage,
+    });
+  }
+  if (deleteErrorMessage === undefined) {
+    setupUpdateChannelEndpoint(channel);
+  } else {
+    setupUpdateChannelErrorEndpoint(channel, { message: deleteErrorMessage });
+  }
 
   renderWithProviders(
-    <EditWebhookModal isOpen onClose={onClose} channel={channel} />,
+    <>
+      <EditWebhookModal isOpen onClose={onClose} channel={channel} />
+      <UndoListing />
+    </>,
   );
 
   return { channel, onClose };
@@ -96,6 +118,47 @@ describe("EditWebhookModal", () => {
       expect(screen.queryByTestId("confirm-modal")).not.toBeInTheDocument(),
     );
     expect(getDeleteRequests(channel)).toHaveLength(0);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("should show the error and no confirmation when the counts cannot be loaded", async () => {
+    const { channel } = setup({
+      usageInfoErrorMessage:
+        "Webhooks can only be changed in the default worktree.",
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Delete this destination/ }),
+    );
+
+    expect(
+      await within(await screen.findByTestId("toast-undo")).findByText(
+        "Webhooks can only be changed in the default worktree.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("confirm-modal")).not.toBeInTheDocument();
+    expect(getDeleteRequests(channel)).toHaveLength(0);
+  });
+
+  it("should show the error and keep the webhook modal open when the delete fails", async () => {
+    const { onClose } = setup({
+      deleteErrorMessage: "The webhook could not be deleted.",
+    });
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Delete this destination/ }),
+    );
+    await userEvent.click(
+      within(await screen.findByTestId("confirm-modal")).getByRole("button", {
+        name: "Delete",
+      }),
+    );
+
+    expect(
+      await within(await screen.findByTestId("toast-undo")).findByText(
+        "The webhook could not be deleted.",
+      ),
+    ).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
   });
 });

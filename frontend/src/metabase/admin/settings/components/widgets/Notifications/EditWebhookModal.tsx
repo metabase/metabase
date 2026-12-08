@@ -6,7 +6,8 @@ import {
   useEditChannelMutation,
   useLazyGetChannelUsageInfoQuery,
 } from "metabase/api/channel";
-import { useConfirmation } from "metabase/common/hooks/use-confirmation";
+import { getErrorMessage } from "metabase/api/utils/errors";
+import { useConfirmation, useMetadataToasts } from "metabase/common/hooks";
 import { Modal } from "metabase/ui";
 import type { NotificationChannel } from "metabase-types/api";
 
@@ -33,6 +34,7 @@ export const EditWebhookModal = ({
   const [fetchUsageInfo] = useLazyGetChannelUsageInfoQuery();
   const { modalContent: confirmationModal, show: showConfirmation } =
     useConfirmation();
+  const { sendErrorToast } = useMetadataToasts();
 
   const handleSumbit = async (vals: WebhookFormProps) => {
     return editChannel({
@@ -56,7 +58,11 @@ export const EditWebhookModal = ({
   };
 
   const handleDelete = async () => {
-    const { data: usageInfo } = await fetchUsageInfo(channel.id);
+    const { data: usageInfo, error } = await fetchUsageInfo(channel.id);
+    if (error || !usageInfo) {
+      sendErrorToast(getErrorMessage(error));
+      return;
+    }
 
     showConfirmation({
       title: t`Delete this webhook?`,
@@ -64,8 +70,12 @@ export const EditWebhookModal = ({
       confirmButtonText: t`Delete`,
       confirmButtonProps: { color: "negative" },
       onConfirm: async () => {
-        await deleteChannel(channel.id).unwrap();
-        onClose();
+        try {
+          await deleteChannel(channel.id).unwrap();
+          onClose();
+        } catch (deleteError) {
+          sendErrorToast(getErrorMessage(deleteError));
+        }
       },
     });
   };
