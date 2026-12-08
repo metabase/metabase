@@ -2,6 +2,9 @@
   (:require
    [medley.core :as m]
    [metabase.api.common :as api]
+   [metabase.lib-be.core :as lib-be]
+   [metabase.lib.metadata :as lib.metadata]
+   [metabase.lib.metadata.protocols :as lib.metadata.protocols]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features :refer [defenterprise]]
@@ -75,6 +78,38 @@
     (into #{} (map :id) (filter-tables-by-data-model-perms tables))
     #{}))
 
+(defn- nested-field? [{:keys [parent_id nfc_path]}]
+  (or (some? parent_id) (seq nfc_path)))
+
+(defn- fields-in-sensitive-columns
+  "IDs of the `:fields` of `tables` that are nested in a column marked \"Do not include\". Reads the Fields of each
+  Database at once, and only for the tables with nested Fields."
+  [tables]
+  (into #{}
+        (mapcat (fn [[db-id tables]]
+                  (let [tables (filter #(some nested-field? (:fields %)) tables)]
+                    (when (seq tables)
+                      (let [mp (lib-be/application-database-metadata-provider db-id)]
+                        ;; warm the cache that `lib.metadata/nested-in-sensitive-column-pred` reads
+                        (lib.metadata.protocols/metadatas mp {:lib/type           :metadata/column
+                                                              :table-ids          (into #{} (map :id) tables)
+                                                              :include-sensitive? true})
+                        (for [table tables
+                              :let  [hidden? (lib.metadata/nested-in-sensitive-column-pred mp (:id table))]
+                              {:keys [id parent_id nfc_path]} (:fields table)
+                              :when (hidden? {:id id, :parent-id parent_id, :nfc-path nfc_path})]
+                          id))))))
+        (group-by :db_id tables)))
+
+(defn- remove-fields-in-sensitive-columns
+  "Remove from `tables` the Fields nested in a column marked \"Do not include\", except in the tables with
+  `sensitive-table-ids`, whose sensitive Fields the current user can see."
+  [sensitive-table-ids tables]
+  (let [hidden (fields-in-sensitive-columns (remove (comp sensitive-table-ids :id) tables))]
+    (cond->> tables
+      (seq hidden) (map (fn [table]
+                          (update table :fields #(remove (comp hidden :id) %)))))))
+
 (defn fetch-query-metadata*
   "Returns the query metadata used to power the Query Builder for the given `table`. `include-sensitive-fields?`,
   `include-hidden-fields?` and `include-editable-data-model?` can be either booleans or boolean strings."
@@ -91,6 +126,7 @@
     (-> table
         (update :collection nil-if-unreadable)
         (#(apply t2/hydrate % hydration-keys))
+        (#(first (remove-fields-in-sensitive-columns (if include-sensitive-fields? #{(:id table)} #{}) [%])))
         (m/dissoc-in [:db :details])
         format-fields-for-response
         present-table
@@ -113,7 +149,8 @@
      (let [tables (t2/hydrate (warehouse-schema.db/tables ids) :can_read)
            tables (filter can-access-table-for-query-metadata? tables)
            sensitive-table-ids (sensitive-fields-table-ids include-sensitive-fields? tables)
-           tables (t2/hydrate tables [:fields [:target :has_field_values] :has_field_values :dimensions :name_field] :segments :measures :metrics)]
+           tables (->> (t2/hydrate tables [:fields [:target :has_field_values] :has_field_values :dimensions :name_field] :segments :measures :metrics)
+                       (remove-fields-in-sensitive-columns sensitive-table-ids))]
        (for [table tables
              :let [excluded-visibility-types (cond-> #{}
                                                (not include-hidden-fields?)

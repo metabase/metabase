@@ -1731,3 +1731,38 @@
               (is (=? {:display_name "Main name" :description "Main description"}
                       (mt/user-http-request :crowberto :get 200 path)))
               (is (= "Main name" (user-table-fn :display_name table-id))))))))))
+
+(deftest nested-fields-of-sensitive-column-not-included-test
+  (mt/with-premium-features #{}
+    (testing "Fields nested in a column marked \"Do not include\" are not included either (SEC-1442)"
+      (mt/with-temp [:model/Field _ {:table_id  (mt/id :users)
+                                     :parent_id (mt/id :users :password)
+                                     :name      "inner"
+                                     :base_type :type/Text}
+                     :model/Field _ {:table_id  (mt/id :users)
+                                     :nfc_path  ["PASSWORD" "inner"]
+                                     :name      "PASSWORD → inner"
+                                     :base_type :type/Text}
+                     :model/Field _ {:table_id  (mt/id :users)
+                                     :nfc_path  ["NAME" "inner"]
+                                     :name      "NAME → inner"
+                                     :base_type :type/Text}]
+        (let [field-names (fn [user query-params]
+                            (->> (mt/user-http-request user :get 200 (format "table/%d/query_metadata%s" (mt/id :users) query-params))
+                                 :fields
+                                 (map :name)
+                                 set))]
+          (testing "GET /api/table/:id/query_metadata"
+            (is (= #{"ID" "NAME" "LAST_LOGIN" "NAME → inner"}
+                   (field-names :rasta ""))))
+          (testing "GET /api/table/:id/query_metadata?include_sensitive_fields=true, for an admin"
+            (is (= #{"ID" "NAME" "LAST_LOGIN" "PASSWORD" "inner" "PASSWORD → inner" "NAME → inner"}
+                   (field-names :crowberto "?include_sensitive_fields=true"))))
+          (testing "the batch fetch of query metadata"
+            (mt/with-current-user (mt/user->id :rasta)
+              (is (= #{"ID" "NAME" "LAST_LOGIN" "NAME → inner"}
+                     (->> (schema.table/batch-fetch-query-metadatas* [(mt/id :users)])
+                          first
+                          :fields
+                          (map :name)
+                          set))))))))))
