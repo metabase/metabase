@@ -12,7 +12,7 @@ export function CreateModalTitle({
 }: {
   icon: "segment" | "ruler";
   title: string;
-  table: string;
+  table?: string;
 }) {
   return (
     <Group gap="sm" wrap="nowrap">
@@ -25,14 +25,16 @@ export function CreateModalTitle({
         <Text fw="bold" fz="lg" lh={1.2}>
           {title}
         </Text>
-        <Text
-          size="sm"
-          c="text-secondary"
-          mt={4}
-          style={{ whiteSpace: "nowrap" }}
-        >
-          In the <strong>{table}</strong> table
-        </Text>
+        {table && (
+          <Text
+            size="sm"
+            c="text-secondary"
+            mt={4}
+            style={{ whiteSpace: "nowrap" }}
+          >
+            In the <strong>{table}</strong> table
+          </Text>
+        )}
       </Box>
     </Group>
   );

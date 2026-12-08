@@ -38,8 +38,26 @@ const NEW_MEASURE_SEP = "::";
  * The measure options with a New measure action under each table, so a
  * measure can be made on the spot. Every term of a metric is a named measure.
  */
-export function withNewMeasures(items: BarItem[], query: string): BarItem[] {
+export function withNewMeasures(
+  items: BarItem[],
+  query: string,
+  isV5 = false,
+): BarItem[] {
   const matching = search(items, query);
+  if (isV5) {
+    const name = query.trim();
+    return [
+      ...matching,
+      {
+        id: `${NEW_MEASURE_PREFIX}${NEW_MEASURE_SEP}${name}`,
+        label: name ? `New measure “${name}”` : "New measure",
+        icon: "add",
+        section: "Create",
+        isSectionUntitled: true,
+        isAction: true,
+      },
+    ];
+  }
   const tables = [
     ...new Set(
       items.flatMap((item) =>
@@ -211,11 +229,10 @@ export function DefinitionEditor({
         isSymbol: true,
       }),
     );
-    return [
-      ...withNewMeasures(measureItems, query),
-      ...search(logic, query),
-      // Panel placement: segments are picked in the row under the bar.
-    ];
+    const measures = withNewMeasures(measureItems, query, isV5);
+    const matchingLogic = search(logic, query);
+    // Panel placement: segments are picked in the row under the bar.
+    return [...measures, ...matchingLogic];
   };
 
   const handleFormulaChar = (char: string, caret: number): number | null => {
@@ -402,7 +419,7 @@ export function DefinitionEditor({
           <span className={cx(S.seg, S.segEditing)}>
             <InlineSuggest
               placeholder={name}
-              getItems={(query) => withNewMeasures(measureItems, query)}
+              getItems={(query) => withNewMeasures(measureItems, query, isV5)}
               onPick={(item) => {
                 if (item.id.startsWith(NEW_MEASURE_PREFIX)) {
                   const { table, name: suggested } = parseNewMeasure(item.id);

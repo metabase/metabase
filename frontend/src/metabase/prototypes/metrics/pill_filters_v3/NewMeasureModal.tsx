@@ -12,6 +12,7 @@ import { useMetadataProvider } from "metabase/metadata-store";
 import {
   Button,
   Group,
+  Icon,
   Modal,
   Select,
   Stack,
@@ -40,6 +41,7 @@ export function NewMeasureModal({
   onCreated: (measureId: string) => void;
 }) {
   const isV5 = useIsV5();
+  const [selectedTableId, setSelectedTableId] = useState<string | null>(null);
   const [typedName, setName] = useState(initialName);
   /** V5: until it's typed in, the name follows the aggregation. */
   const [isNameTyped, setIsNameTyped] = useState(!isV5 || initialName !== "");
@@ -55,7 +57,10 @@ export function NewMeasureModal({
   );
   const table = tables.find(
     (candidate) =>
-      candidate.db_id === sample?.id && candidate.display_name === tableName,
+      candidate.db_id === sample?.id &&
+      (isV5
+        ? String(candidate.id) === selectedTableId
+        : candidate.display_name === tableName),
   );
   useGetTableQueryMetadataQuery(table ? { id: table.id } : skipToken);
   const provider = useMetadataProvider(sample?.id ?? null);
@@ -121,7 +126,7 @@ export function NewMeasureModal({
       setError("Couldn’t save this measure.");
       return;
     }
-    MEASURE_TABLES[name.trim()] = tableName;
+    MEASURE_TABLES[name.trim()] = table?.display_name ?? tableName;
     onCreated(`measure:${result.data.id}`);
   };
 
@@ -145,27 +150,58 @@ export function NewMeasureModal({
       opened
       onClose={onClose}
       title={
-        <CreateModalTitle icon="ruler" title="New measure" table={tableName} />
+        <CreateModalTitle
+          icon="ruler"
+          title="New measure"
+          table={isV5 ? undefined : tableName}
+        />
       }
       size="lg"
       density="relaxed"
     >
       <Stack gap="xl">
         {!isV5 && nameInput}
+        {isV5 && (
+          <Select
+            label="Table"
+            leftSection={<Icon name="table" />}
+            size="md"
+            classNames={{ input: M.field }}
+            placeholder="Pick a table"
+            searchable
+            data={tables
+              .filter((candidate) => candidate.db_id === sample?.id)
+              .map((candidate) => ({
+                value: String(candidate.id),
+                label: candidate.display_name,
+              }))}
+            value={selectedTableId}
+            data-autofocus
+            onChange={(value) => {
+              setSelectedTableId(value);
+              setOperatorName(null);
+              setColumnName(null);
+            }}
+          />
+        )}
         <Group gap="md" grow align="flex-start">
           <Select
             label="Aggregation"
             size="md"
             classNames={{ input: M.field }}
             placeholder={
-              baseQuery ? "Pick an aggregation function" : "Loading…"
+              baseQuery
+                ? "Pick an aggregation function"
+                : table
+                  ? "Loading…"
+                  : "Select a table first"
             }
             data={operators.map(({ info }) => ({
               value: info.shortName,
               label: info.displayName,
             }))}
             value={operatorName}
-            data-autofocus={isV5 || undefined}
+            disabled={!baseQuery}
             onChange={(value) => {
               setOperatorName(value);
               setColumnName(null);
