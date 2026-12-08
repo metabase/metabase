@@ -19,13 +19,13 @@
 
 (def ^:private ci-only-tags
   "The tags that CI jobs give to `:only-tags`."
-  [:mb/driver-tests :mb/transforms-python-test])
+  [:mb/driver-tests :mb/transforms-python-test :mb/upload-tests])
 
 (deftest ^:parallel may-have-only-tags?-test
   (let [file (doto (java.io.File/createTempFile "tagged" ".clj") .deleteOnExit)]
     (spit file "(ns a-test)\n\n(deftest ^:mb/driver-tests b-test)\n")
     (is (test-runner/may-have-only-tags? file [:mb/driver-tests]))
-    (is (not (test-runner/may-have-only-tags? file [:mb/driver-tests :mb/transforms-python-test])))))
+    (is (not (test-runner/may-have-only-tags? file [:mb/driver-tests :mb/transforms-python-test :mb/upload-tests])))))
 
 (deftest ^:parallel loaded-tagged-tests-have-tag-text-test
   (testing "The runner skips the files without the text of a tag. Each loaded test with a CI tag must have that text in its file."
