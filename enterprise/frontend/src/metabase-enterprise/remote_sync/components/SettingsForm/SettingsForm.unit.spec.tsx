@@ -359,19 +359,69 @@ describe("SettingsForm", () => {
     ).toBeChecked();
   });
 
-  it("allows publishing from git and protecting main branch while changes aren't pushed", async () => {
+  it("warns about unpushed changes without blocking protecting main branch", async () => {
     setup({
       isEnabled: true,
       dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
     });
 
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Advanced" }),
+    );
     expect(
-      await screen.findByRole("radio", { name: /Publish from Git/ }),
-    ).toBeEnabled();
-    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
-    expect(
+      screen.queryByText("You have changes that aren't pushed yet"),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
       await screen.findByRole("switch", { name: /Protect the main branch/ }),
-    ).toBeEnabled();
+    );
+
+    expect(
+      screen.getByText("You have changes that aren't pushed yet"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Once the main branch is protected, they can't be pushed/,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
+
+  it("warns about unpushed changes without blocking publishing from git", async () => {
+    setup({
+      isEnabled: true,
+      dirty: [createMockRemoteSyncDirtyItem({ model: "card" })],
+    });
+
+    await userEvent.click(
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
+    );
+
+    expect(
+      screen.getByText("You have changes that aren't pushed yet"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Publishing from git discards them when you save/),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
+
+  it("does not warn about unpushed changes when every change is pushed", async () => {
+    setup({ isEnabled: true });
+
+    await userEvent.click(
+      await screen.findByRole("radio", { name: /Publish from Git/ }),
+    );
+    await userEvent.click(
+      screen.getByRole("radio", { name: /Use git-backed version control/ }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Advanced" }));
+    await userEvent.click(
+      await screen.findByRole("switch", { name: /Protect the main branch/ }),
+    );
+
+    expect(
+      screen.queryByText("You have changes that aren't pushed yet"),
+    ).not.toBeInTheDocument();
   });
 
   it("sets up read-write sync by default while sync is off, whatever type is saved", async () => {
