@@ -1,7 +1,7 @@
-import type { TestFixture } from "metabase-types/api";
+import type { TestFixture, TestFixtureId } from "metabase-types/api";
 
 import { EnterpriseApi } from "./api";
-import { provideTestFixtureListTags } from "./tags";
+import { provideTestFixtureListTags, provideTestFixtureTags } from "./tags";
 
 export const testFixtureApi = EnterpriseApi.injectEndpoints({
   endpoints: (builder) => ({
@@ -12,7 +12,16 @@ export const testFixtureApi = EnterpriseApi.injectEndpoints({
       }),
       providesTags: (fixtures = []) => provideTestFixtureListTags(fixtures),
     }),
+    getTestFixture: builder.query<TestFixture, TestFixtureId>({
+      query: (id) => ({
+        method: "GET",
+        url: `/api/ee/test-fixture/${id}`,
+      }),
+      providesTags: (fixture) =>
+        fixture ? provideTestFixtureTags(fixture) : [],
+    }),
   }),
 });
 
-export const { useListTestFixturesQuery } = testFixtureApi;
+export const { useListTestFixturesQuery, useGetTestFixtureQuery } =
+  testFixtureApi;

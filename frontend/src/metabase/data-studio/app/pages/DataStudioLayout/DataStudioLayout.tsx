@@ -15,7 +15,11 @@ import {
   AreaTab,
   AreaTabGroup,
 } from "metabase/nav/components/AreaLayout";
-import { PLUGIN_DATA_APPS, PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import {
+  PLUGIN_DATA_APPS,
+  PLUGIN_DATA_TESTING,
+  PLUGIN_REMOTE_SYNC,
+} from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Outlet, useLocation } from "metabase/router";
 import { useSetting } from "metabase/settings";
@@ -104,6 +108,15 @@ export function DataStudioLayout() {
           isSelected={currentTab === "snippets"}
           showLabel={isNavbarOpened}
         />
+        {PLUGIN_DATA_TESTING.isEnabled && (
+          <AreaTab
+            label={t`Test fixtures`}
+            icon="test_tube"
+            to={Urls.dataStudioTestFixtures()}
+            isSelected={currentTab === "test-fixtures"}
+            showLabel={isNavbarOpened}
+          />
+        )}
         <AreaTab
           label={t`Data actions`}
           icon="bolt"

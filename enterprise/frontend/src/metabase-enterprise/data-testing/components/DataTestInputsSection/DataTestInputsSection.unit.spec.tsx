@@ -52,6 +52,7 @@ describe("DataTestInputsSection", () => {
       inputs: [ORDERS_FIXTURE_INPUT],
       fixtures: [
         createMockTestFixture({
+          id: 7,
           entity_id: "fixture-entity-id",
           name: "Two orders",
           columns: [{ name: "total", cast_type: "int" }],
@@ -62,7 +63,10 @@ describe("DataTestInputsSection", () => {
 
     const card = screen.getByLabelText("public.orders");
     expect(
-      await within(card).findByText("2 rows of test fixture Two orders"),
+      await within(card).findByRole("link", { name: "Two orders" }),
+    ).toHaveAttribute("href", "/data-studio/test-fixtures/7");
+    expect(
+      within(card).getByText(/2 rows of test fixture/),
     ).toBeInTheDocument();
     expect(within(card).getByText("25")).toBeInTheDocument();
   });
