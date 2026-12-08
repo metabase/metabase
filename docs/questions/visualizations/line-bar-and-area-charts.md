@@ -215,7 +215,7 @@ Here you'll find additional settings for configuring your x and y axes (as in ax
 - Auto y-axis range. When not toggled on, you can set the y-axis range (its **Min** and **Max** values).
 - Scale: **Linear**, **Power**, or **Log**. Use a log scale to show the rate of change over time, like when your data grows or shrinks exponentially.
 - Show lines and tick marks: **Hide** or **Show**.
-- Number of tick marks.
+- Number of tick marks. If the y-axis shows a [duration](../../data-modeling/metadata/formatting.md#format) on a **Linear** scale, Metabase places tick marks at round durations, like every 15 minutes, so the chart can show fewer tick marks than you set.
 
 ## Chart legend
 

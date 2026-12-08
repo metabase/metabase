@@ -110,7 +110,7 @@ Use the following options for the y-axis:
 - **Auto y-axis range:** When enabled, Metabase sets the y-axis range automatically based on your data. When disabled, use the **Min** and **Max** fields to set custom values.
 - **Scale:** Choose how values are spaced along the y-axis. Choose between **Linear**, **Power**, and **Log**.
 - **Show lines and tick marks:** Display the y-axis line and tick marks.
-- **Number of tick marks:** Set how many tick marks appear on the y-axis. Defaults to **auto**.
+- **Number of tick marks:** Set how many tick marks appear on the y-axis. Defaults to **auto**. If the y-axis shows a [duration](../../data-modeling/metadata/formatting.md#format) on a **Linear** scale, Metabase places tick marks at round durations, like every 15 minutes, so the chart can show fewer tick marks than you set.
 
 ## Limitations and alternatives
 

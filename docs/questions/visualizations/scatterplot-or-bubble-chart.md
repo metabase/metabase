@@ -146,7 +146,7 @@ Use the following options for the y-axis:
 - **Unpin from zero:** When enabled, the y-axis can start at a value other than zero.
 - **Scale:** Select how values are spaced along the y-axis. Choose between **Linear**, **Power**, and **Log**.
 - **Show lines and tick marks:** Select how to display the y-axis line, tick marks, and labels. Choose between **Hide**, **Show**, **Compact**, **Rotate 45°**, and **Rotate 90°**.
-- **Number of tick marks:** Set how many tick marks appear on the y-axis. Defaults to **auto**.
+- **Number of tick marks:** Set how many tick marks appear on the y-axis. Defaults to **auto**. If the y-axis shows a [duration](../../data-modeling/metadata/formatting.md#format) on a **Linear** scale, Metabase places tick marks at round durations, like every 15 minutes, so the chart can show fewer tick marks than you set.
 
 ## Limitations and alternatives
 
