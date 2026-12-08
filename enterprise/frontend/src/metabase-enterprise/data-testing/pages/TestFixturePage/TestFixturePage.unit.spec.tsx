@@ -27,6 +27,10 @@ import { createMockTestFixture } from "metabase-types/api/mocks";
 
 import { TestFixturePage } from "./TestFixturePage";
 
+const { trackSimpleEvent } = jest.requireMock<{
+  trackSimpleEvent: jest.Mock;
+}>("metabase/analytics");
+
 const FIXTURE = createMockTestFixture({
   id: 7,
   name: "Two orders",
@@ -96,7 +100,11 @@ async function openDeleteModal() {
 }
 
 describe("TestFixturePage", () => {
-  it("shows the fixture's columns with their types in one grid", async () => {
+  beforeEach(() => {
+    trackSimpleEvent.mockClear();
+  });
+
+  it("shows the fixture's columns with their types", async () => {
     setup();
 
     const grid = await screen.findByRole("grid");
@@ -188,6 +196,13 @@ describe("TestFixturePage", () => {
 
     expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
     expect(fetchMock.callHistory.called("update-test-fixture")).toBe(true);
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_updated",
+      target_id: FIXTURE.id,
+      event_detail: "table",
+      result: "success",
+    });
     expect(screen.getByRole("button", { name: /Edit/ })).toBeInTheDocument();
     await waitFor(() =>
       expect(
@@ -234,6 +249,39 @@ describe("TestFixturePage", () => {
       await screen.findByText("Column types are wrong."),
     ).toBeInTheDocument();
     expect(screen.getByLabelText("Row 1, total")).toHaveValue("12.5");
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_updated",
+      target_id: FIXTURE.id,
+      event_detail: "table",
+      result: "failure",
+    });
+  });
+
+  it("records the view a fixture was saved from", async () => {
+    setupUpdateTestFixtureEndpoint(
+      {
+        id: FIXTURE.id,
+        name: FIXTURE.name,
+        columns: FIXTURE.columns,
+        rows: FIXTURE.rows,
+      },
+      FIXTURE,
+    );
+    setup();
+
+    await userEvent.click(await screen.findByRole("button", { name: /Edit/ }));
+    await userEvent.click(screen.getByText("JSON"));
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Test fixture updated")).toBeInTheDocument();
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_updated",
+      target_id: FIXTURE.id,
+      event_detail: "json",
+      result: "success",
+    });
   });
 
   it("asks before leaving with unsaved edits", async () => {
@@ -277,6 +325,7 @@ describe("TestFixturePage", () => {
     const rows = screen.getByRole("region", { name: "Rows" });
     expect(within(rows).getByText("10.5")).toBeInTheDocument();
     expect(fetchMock.callHistory.called("update-test-fixture")).toBe(false);
+    expect(trackSimpleEvent).not.toHaveBeenCalled();
   });
 
   it("deletes the fixture and goes back to the list", async () => {
@@ -290,6 +339,12 @@ describe("TestFixturePage", () => {
 
     expect(await screen.findByText("Fixture list")).toBeInTheDocument();
     expect(fetchMock.callHistory.called("delete-test-fixture")).toBe(true);
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_deleted",
+      target_id: FIXTURE.id,
+      result: "success",
+    });
   });
 
   it("shows why a fixture that tests use cannot be deleted", async () => {
@@ -310,6 +365,12 @@ describe("TestFixturePage", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Fixture list")).not.toBeInTheDocument();
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_deleted",
+      target_id: FIXTURE.id,
+      result: "failure",
+    });
   });
 
   it("cannot be edited or deleted when synced content is read-only", async () => {

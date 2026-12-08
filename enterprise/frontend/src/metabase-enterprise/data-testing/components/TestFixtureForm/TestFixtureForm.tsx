@@ -12,6 +12,7 @@ import type { CreateTestFixtureRequest } from "metabase-types/api";
 
 import {
   TestFixtureEditor,
+  type TestFixtureEditorMode,
   type TestFixtureValues,
   getDraftError,
   getFixtureDraft,
@@ -25,7 +26,10 @@ type TestFixtureFormProps = {
   breadcrumbs: ReactNode;
   isSaving: boolean;
   isSaved?: boolean;
-  onSave: (request: CreateTestFixtureRequest) => void;
+  onSave: (
+    request: CreateTestFixtureRequest,
+    editorMode: TestFixtureEditorMode,
+  ) => void;
   onCancel: () => void;
 };
 
@@ -42,6 +46,7 @@ export function TestFixtureForm({
   const [name, setName] = useState(initialName);
   const [initialDraft] = useState(() => getFixtureDraft(initialValues));
   const [draft, setDraft] = useState(initialDraft);
+  const [editorMode, setEditorMode] = useState<TestFixtureEditorMode>("table");
   const [textError, setTextError] = useState<string>();
 
   const nameError =
@@ -50,7 +55,7 @@ export function TestFixtureForm({
   const isDirty = name !== initialName || !_.isEqual(draft, initialDraft);
 
   const handleSave = () =>
-    onSave({ name: name.trim(), ...getFixtureValues(draft) });
+    onSave({ name: name.trim(), ...getFixtureValues(draft) }, editorMode);
 
   return (
     <>
@@ -78,8 +83,10 @@ export function TestFixtureForm({
       />
       <TestFixtureEditor
         draft={draft}
+        mode={editorMode}
         textError={textError}
         onChange={setDraft}
+        onModeChange={setEditorMode}
         onTextErrorChange={setTextError}
       />
       <LeaveRouteConfirmModal isEnabled={isDirty && !isSaving && !isSaved} />

@@ -18,6 +18,8 @@ import {
 } from "metabase/ui";
 import type { DataTestColumn } from "metabase-types/api";
 
+import { trackTestFixtureCsvUploaded } from "../../analytics";
+
 import S from "./TestFixtureEditor.module.css";
 import {
   CAST_TYPE_SUGGESTIONS,
@@ -37,7 +39,7 @@ import {
   setColumnCastType,
 } from "./utils";
 
-type EditorMode = "table" | "csv" | "json";
+export type TestFixtureEditorMode = "table" | "csv" | "json";
 
 type TestFixtureDraftProps = {
   draft: TestFixtureDraft;
@@ -45,17 +47,20 @@ type TestFixtureDraftProps = {
 };
 
 type TestFixtureEditorProps = TestFixtureDraftProps & {
+  mode: TestFixtureEditorMode;
   textError: string | undefined;
+  onModeChange: (mode: TestFixtureEditorMode) => void;
   onTextErrorChange: (error: string | undefined) => void;
 };
 
 export function TestFixtureEditor({
   draft,
+  mode,
   textError,
   onChange,
+  onModeChange,
   onTextErrorChange,
 }: TestFixtureEditorProps) {
-  const [mode, setMode] = useState<EditorMode>("table");
   const isSwitchDisabled = textError !== undefined;
 
   return (
@@ -63,7 +68,7 @@ export function TestFixtureEditor({
       <SegmentedControl
         w="fit-content"
         value={mode}
-        onChange={(value) => setMode(getEditorMode(value))}
+        onChange={(value) => onModeChange(getEditorMode(value))}
         data={[
           { value: "table", label: t`Table`, disabled: isSwitchDisabled },
           { value: "csv", label: t`CSV`, disabled: isSwitchDisabled },
@@ -93,7 +98,7 @@ export function TestFixtureEditor({
   );
 }
 
-function getEditorMode(value: string): EditorMode {
+function getEditorMode(value: string): TestFixtureEditorMode {
   return value === "csv" || value === "json" ? value : "table";
 }
 
@@ -268,6 +273,7 @@ function useTextDraft({
     if (result.draft !== undefined) {
       onChange(result.draft);
     }
+    return result;
   };
 
   return { text, handleTextChange };
@@ -284,7 +290,10 @@ function TestFixtureCsvEditor(props: TextEditorProps) {
 
   const handleFileChange = async (file: File | null) => {
     if (file !== null) {
-      handleTextChange(await file.text());
+      const { error } = handleTextChange(await file.text());
+      trackTestFixtureCsvUploaded({
+        result: error === undefined ? "success" : "failure",
+      });
     }
   };
 

@@ -43,9 +43,14 @@ import type {
   TestFixture,
 } from "metabase-types/api";
 
+import {
+  trackTestFixtureDeleted,
+  trackTestFixtureUpdated,
+} from "../../analytics";
 import { DataTestDataCard } from "../../components/DataTestDataCard";
 import { DataTestSection } from "../../components/DataTestSection";
 import { TestFixtureBreadcrumbs } from "../../components/TestFixtureBreadcrumbs";
+import type { TestFixtureEditorMode } from "../../components/TestFixtureEditor";
 import { TestFixtureForm } from "../../components/TestFixtureForm";
 
 type TestFixtureRouteParams = {
@@ -140,8 +145,16 @@ function TestFixtureEditView({ fixture, onDone }: TestFixtureEditViewProps) {
   const [updateTestFixture, { isLoading: isSaving }] =
     useUpdateTestFixtureMutation();
 
-  const handleSave = async (request: CreateTestFixtureRequest) => {
+  const handleSave = async (
+    request: CreateTestFixtureRequest,
+    editorMode: TestFixtureEditorMode,
+  ) => {
     const { error } = await updateTestFixture({ id: fixture.id, ...request });
+    trackTestFixtureUpdated({
+      fixtureId: fixture.id,
+      editorMode,
+      result: error ? "failure" : "success",
+    });
     if (error) {
       sendErrorToast(
         getErrorMessage(error, t`Failed to update the test fixture`),
@@ -188,6 +201,10 @@ function TestFixtureMenu({ fixture }: TestFixtureMenuProps) {
 
   const handleDelete = async () => {
     const { error } = await deleteTestFixture(fixture.id);
+    trackTestFixtureDeleted({
+      fixtureId: fixture.id,
+      result: error ? "failure" : "success",
+    });
     if (error) {
       setDeleteError(
         getErrorMessage(error, t`Failed to delete the test fixture`),

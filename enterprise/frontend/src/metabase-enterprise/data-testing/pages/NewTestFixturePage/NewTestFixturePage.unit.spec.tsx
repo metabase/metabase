@@ -19,6 +19,10 @@ import { createMockTestFixture } from "metabase-types/api/mocks";
 
 import { NewTestFixturePage } from "./NewTestFixturePage";
 
+const { trackSimpleEvent } = jest.requireMock<{
+  trackSimpleEvent: jest.Mock;
+}>("metabase/analytics");
+
 const CREATED_FIXTURE = createMockTestFixture({ id: 9, name: "People" });
 
 type SetupOpts = {
@@ -61,6 +65,10 @@ async function typeName(name: string) {
 }
 
 describe("NewTestFixturePage", () => {
+  beforeEach(() => {
+    trackSimpleEvent.mockClear();
+  });
+
   it("creates a fixture from the table and opens it", async () => {
     setupCreateTestFixtureEndpoint(
       {
@@ -89,6 +97,13 @@ describe("NewTestFixturePage", () => {
 
     expect(await screen.findByText("Fixture page")).toBeInTheDocument();
     expect(fetchMock.callHistory.called("create-test-fixture")).toBe(true);
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_created",
+      target_id: CREATED_FIXTURE.id,
+      event_detail: "table",
+      result: "success",
+    });
   });
 
   it("creates a fixture from pasted CSV", async () => {
@@ -117,6 +132,13 @@ describe("NewTestFixturePage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Fixture page")).toBeInTheDocument();
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_created",
+      target_id: CREATED_FIXTURE.id,
+      event_detail: "csv",
+      result: "success",
+    });
   });
 
   it("creates a fixture from JSON", async () => {
@@ -141,6 +163,13 @@ describe("NewTestFixturePage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Fixture page")).toBeInTheDocument();
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_created",
+      target_id: CREATED_FIXTURE.id,
+      event_detail: "json",
+      result: "success",
+    });
   });
 
   it("shows why JSON cannot be read, and blocks saving and switching views until it can", async () => {
@@ -198,9 +227,42 @@ describe("NewTestFixturePage", () => {
     await waitFor(() =>
       expect(screen.getByLabelText("Rows as CSV")).toHaveValue("id\n5\n"),
     );
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_csv_uploaded",
+      result: "success",
+    });
     await userEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Fixture page")).toBeInTheDocument();
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(2);
+    expect(trackSimpleEvent).toHaveBeenLastCalledWith({
+      event: "data_test_fixture_created",
+      target_id: CREATED_FIXTURE.id,
+      event_detail: "csv",
+      result: "success",
+    });
+  });
+
+  it("shows why an uploaded CSV file cannot be read", async () => {
+    setup();
+
+    await userEvent.click(screen.getByText("CSV"));
+    const file = new File(["id,name\n5\n"], "people.csv", {
+      type: "text/csv",
+    });
+    file.text = async () => "id,name\n5\n";
+    await userEvent.upload(screen.getByLabelText("CSV file"), file);
+
+    expect(
+      await screen.findByText(
+        "Line 2 has a different number of values than the first line.",
+      ),
+    ).toBeInTheDocument();
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_csv_uploaded",
+      result: "failure",
+    });
   });
 
   it("saves the name trimmed", async () => {
@@ -231,6 +293,13 @@ describe("NewTestFixturePage", () => {
       await screen.findByText("A fixture named People exists."),
     ).toBeInTheDocument();
     expect(screen.queryByText("Fixture page")).not.toBeInTheDocument();
+    expect(trackSimpleEvent).toHaveBeenCalledTimes(1);
+    expect(trackSimpleEvent).toHaveBeenCalledWith({
+      event: "data_test_fixture_created",
+      target_id: null,
+      event_detail: "table",
+      result: "failure",
+    });
   });
 
   it("asks before leaving with unsaved changes", async () => {

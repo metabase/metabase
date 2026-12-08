@@ -16,8 +16,12 @@ import type {
   TestFixtureId,
 } from "metabase-types/api";
 
+import { trackTestFixtureCreated } from "../../analytics";
 import { TestFixtureBreadcrumbs } from "../../components/TestFixtureBreadcrumbs";
-import type { TestFixtureValues } from "../../components/TestFixtureEditor";
+import type {
+  TestFixtureEditorMode,
+  TestFixtureValues,
+} from "../../components/TestFixtureEditor";
 import { TestFixtureForm } from "../../components/TestFixtureForm";
 
 const INITIAL_VALUES: TestFixtureValues = {
@@ -40,8 +44,16 @@ export function NewTestFixturePage() {
     }
   }, [createdFixtureId, navigate]);
 
-  const handleSave = async (request: CreateTestFixtureRequest) => {
+  const handleSave = async (
+    request: CreateTestFixtureRequest,
+    editorMode: TestFixtureEditorMode,
+  ) => {
     const { data: fixture, error } = await createTestFixture(request);
+    trackTestFixtureCreated({
+      fixtureId: fixture?.id ?? null,
+      editorMode,
+      result: fixture !== undefined ? "success" : "failure",
+    });
     if (fixture !== undefined) {
       setCreatedFixtureId(fixture.id);
     } else {
