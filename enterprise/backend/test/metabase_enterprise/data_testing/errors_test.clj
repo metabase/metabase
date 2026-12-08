@@ -46,10 +46,12 @@
    ::errors/unknown-placeholder        400
    ::errors/missing-input-columns      400
    ::errors/colliding-columns          400
+   ::errors/missing-fixture            400
    ::errors/no-output                  400
    ::errors/invalid-parameters         400
    ::errors/parameters-not-taken       400
    ::errors/impersonated-user          403
+   ::errors/unreadable-fixture         403
    ::errors/unsupported-transform      422
    ::errors/unsupported-driver         422
    ::errors/uncompilable-subject       422
@@ -93,12 +95,14 @@
              ::errors/unknown-placeholder
              ::errors/missing-input-columns
              ::errors/colliding-columns
+             ::errors/missing-fixture
              ::errors/no-output
              ::errors/invalid-parameters
              ::errors/parameters-not-taken}
            (types-with-status 400))))
-  (testing "permission refusals — the current user may not save or run the test — are 403"
-    (is (= #{::errors/impersonated-user}
+  (testing "permission refusals — the current user may not save or run the test, or read what it reads — are 403"
+    (is (= #{::errors/impersonated-user
+             ::errors/unreadable-fixture}
            (types-with-status 403))))
   (testing "environment errors — the subject or its database prevents a run here — are 422"
     (is (= #{::errors/unsupported-transform
@@ -148,6 +152,8 @@
    ::errors/unknown-placeholder        "transform-test.unknown-placeholder"
    ::errors/missing-input-columns      "transform-test.missing-input-columns"
    ::errors/colliding-columns          "transform-test.colliding-columns"
+   ::errors/missing-fixture            "transform-test.missing-fixture"
+   ::errors/unreadable-fixture         "transform-test.unreadable-fixture"
    ::errors/no-output                  "transform-test.no-output"
    ::errors/parameters-not-taken       "transform-test.parameters-not-taken"
    ::errors/invalid-parameters         "transform-test.invalid-parameters"
