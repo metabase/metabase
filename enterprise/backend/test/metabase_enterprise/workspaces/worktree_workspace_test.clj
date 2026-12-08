@@ -7,6 +7,7 @@
    [metabase-enterprise.remote-sync.models.remote-sync-worktree :as remote-sync-worktree]
    [metabase-enterprise.workspaces.core :as ws]
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase-enterprise.workspaces.remapping-cleanup :as ws.remapping-cleanup]
    [metabase-enterprise.workspaces.remapping.core :as ws.remapping]
    [metabase-enterprise.workspaces.settings :as ws.settings]
    [metabase-enterprise.workspaces.table-remapping :as ws.table-remapping]
@@ -367,6 +368,48 @@
           (is (zero? (mdb/with-worktree-scope other-id (t2/count :model/TableRemapping :database_id (mt/id)))))
           (is (= {orders (copy-in "ws_main")} (remappings mdb/default-worktree-id))))))))
 
+(defn- remapping-rows
+  "The remappings of the test Database in every worktree, as `[worktree-id to-schema]`."
+  []
+  (mdb/with-all-worktrees-scope
+    (t2/select-fn-set (juxt :worktree_id :to_schema) [:table_remapping :worktree_id :to_schema]
+                      :database_id (mt/id))))
+
+(defmacro ^:private with-instance-and-worktree-remappings
+  "Run `body` with the test Database a workspace of the instance (schema `ws_main`) and of a worktree (schema
+  `ws_tree`), each with a remapping of its own. Binds `worktree-id` to the worktree."
+  [[worktree-id] & body]
+  `(with-clean-remappings
+     (worktree.tu/with-worktree [~worktree-id]
+       (own-workspace! ~worktree-id "ws_tree" (guest-details))
+       (ws/set-instance-workspace! {(mt/id) "ws_main"})
+       (add-remapping! mdb/default-worktree-id "ws_main")
+       (add-remapping! ~worktree-id "ws_tree")
+       ~@body)))
+
+(deftest instance-cleanups-delete-the-default-worktrees-remappings-test
+  (testing "a cleanup of the instance's workspace, called in a worktree, deletes the default worktree's remappings and
+            keeps the worktree's"
+    (testing "when workspace mode is turned off"
+      (with-instance-and-worktree-remappings [worktree-id]
+        (mdb/with-worktree-scope worktree-id (ws.settings/workspaces-enabled! false))
+        (is (= #{[worktree-id "ws_tree"]} (remapping-rows)))))
+    (testing "when an update of the Database changes its workspace schema"
+      (with-instance-and-worktree-remappings [worktree-id]
+        (mt/user-http-request :crowberto :put 200 (str "database/" (mt/id))
+                              (worktree.tu/worktree-request-options worktree-id)
+                              {:settings {:database-workspace-schema "ws_main_2"}})
+        (is (= #{[worktree-id "ws_tree"]} (remapping-rows)))))
+    (testing "when the instance's workspace gets another schema"
+      (with-instance-and-worktree-remappings [worktree-id]
+        (mdb/with-worktree-scope worktree-id (ws/set-instance-workspace! {(mt/id) "ws_main_2"}))
+        (is (= #{[worktree-id "ws_tree"]} (remapping-rows)))))
+    (testing "when a workspace database that writes to the schema is deprovisioned"
+      (with-instance-and-worktree-remappings [worktree-id]
+        (mdb/with-worktree-scope worktree-id
+          (ws.remapping-cleanup/clear-mappings-for-iso! (mt/db) (mt/id) "ws_main"))
+        (is (= #{[worktree-id "ws_tree"]} (remapping-rows)))))))
+
 ;;; --------------------------------------------- Cached results --------------------------------------------------
 
 (deftest cached-results-follow-the-worktree-test
@@ -453,15 +496,15 @@
 
 (deftest can-execute-follows-the-worktrees-workspace-test
   (mt/with-premium-features #{:workspaces :transforms-basic}
-   (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-    (worktree.tu/with-worktree [owner-id]
-      (worktree.tu/with-worktree [reader-id]
-        (own-workspace! owner-id "ws_tree" (guest-details))
-        (testing "a transform can run in the default worktree, and in a worktree that owns a workspace for its database"
-          (is (true? (insert-and-check-can-execute! mdb/default-worktree-id)))
-          (is (true? (insert-and-check-can-execute! owner-id))))
-        (testing "it can not run in a worktree with no workspace of its own for its database"
-          (is (false? (insert-and-check-can-execute! reader-id)))))))))
+    (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+      (worktree.tu/with-worktree [owner-id]
+        (worktree.tu/with-worktree [reader-id]
+          (own-workspace! owner-id "ws_tree" (guest-details))
+          (testing "a transform can run in the default worktree, and in a worktree that owns a workspace for its database"
+            (is (true? (insert-and-check-can-execute! mdb/default-worktree-id)))
+            (is (true? (insert-and-check-can-execute! owner-id))))
+          (testing "it can not run in a worktree with no workspace of its own for its database"
+            (is (false? (insert-and-check-can-execute! reader-id)))))))))
 
 (defn- wait-for-run
   "The TransformRun of the transform with `transform-id` in the worktree with `worktree-id`, once it is finished."
@@ -478,27 +521,27 @@
 (deftest run-in-a-worktree-test
   (with-clean-remappings
     (mt/with-premium-features #{:workspaces :transforms-basic}
-     (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
-      (worktree.tu/with-worktree [owner-id]
-        (worktree.tu/with-worktree [reader-id]
-          (own-workspace! owner-id "ws_tree" (guest-details))
-          (let [owner-opts (worktree.tu/worktree-request-options owner-id)
-                transform  (mdb/with-worktree-scope owner-id (insert-transform! "worktree-run"))]
-            (try
-              (with-redefs [transforms-base.i/execute-base! (fn [& _] {:status :succeeded})]
-                (testing "POST /run in the worktree that owns a workspace runs the transform there"
-                  (mt/user-http-request :crowberto :post 202 (format "transform/%d/run" (:id transform)) owner-opts)
-                  (is (= :succeeded (keyword (:status (wait-for-run owner-id (:id transform))))))
-                  (testing "and records the remapping to its copy in that worktree only"
-                    (is (= {{:db "" :schema "PUBLIC" :table "WORKTREE_RUN"}
-                            {:db "" :schema "ws_tree" :table "PUBLIC__WORKTREE_RUN"}}
-                           (remappings owner-id)))
-                    (is (= {} (remappings mdb/default-worktree-id)))
-                    (is (= {} (remappings reader-id))))))
-              (testing "a DAG run stays refused in a worktree"
-                (mt/user-http-request :crowberto :post 403 (format "transform/%d/run-dag" (:id transform)) owner-opts
-                                      {:direction "upstream"}))
-              (finally
-                (mdb/with-worktree-scope owner-id
-                  (t2/delete! :model/TransformRun :transform_id (:id transform))
-                  (t2/delete! :model/Transform :id (:id transform))))))))))))
+      (mt/with-temporary-raw-setting-values [transforms-enabled "true"]
+        (worktree.tu/with-worktree [owner-id]
+          (worktree.tu/with-worktree [reader-id]
+            (own-workspace! owner-id "ws_tree" (guest-details))
+            (let [owner-opts (worktree.tu/worktree-request-options owner-id)
+                  transform  (mdb/with-worktree-scope owner-id (insert-transform! "worktree-run"))]
+              (try
+                (with-redefs [transforms-base.i/execute-base! (fn [& _] {:status :succeeded})]
+                  (testing "POST /run in the worktree that owns a workspace runs the transform there"
+                    (mt/user-http-request :crowberto :post 202 (format "transform/%d/run" (:id transform)) owner-opts)
+                    (is (= :succeeded (keyword (:status (wait-for-run owner-id (:id transform))))))
+                    (testing "and records the remapping to its copy in that worktree only"
+                      (is (= {{:db "" :schema "PUBLIC" :table "WORKTREE_RUN"}
+                              {:db "" :schema "ws_tree" :table "PUBLIC__WORKTREE_RUN"}}
+                             (remappings owner-id)))
+                      (is (= {} (remappings mdb/default-worktree-id)))
+                      (is (= {} (remappings reader-id))))))
+                (testing "a DAG run stays refused in a worktree"
+                  (mt/user-http-request :crowberto :post 403 (format "transform/%d/run-dag" (:id transform)) owner-opts
+                                        {:direction "upstream"}))
+                (finally
+                  (mdb/with-worktree-scope owner-id
+                    (t2/delete! :model/TransformRun :transform_id (:id transform))
+                    (t2/delete! :model/Transform :id (:id transform))))))))))))

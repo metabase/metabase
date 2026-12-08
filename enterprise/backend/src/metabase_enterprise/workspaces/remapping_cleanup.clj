@@ -10,6 +10,7 @@
    has no workspace deps beyond the model registration."
   (:require
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase.app-db.core :as mdb]
    [metabase.driver.sql :as driver.sql]))
 
 (defn- iso-db-slot
@@ -22,7 +23,7 @@
   (or (driver.sql/db-slot-value (:engine database) database) ""))
 
 (defn clear-mappings-for-iso!
-  "Delete every `TableRemapping` row on `database`'s id whose `to_*` slots match
+  "Delete every `TableRemapping` row of the default worktree on `database`'s id whose `to_*` slots match
    the iso namespace `(iso-db, iso-schema)` for this workspace_database row.
 
    Idempotent — 0 rows deleted is a valid outcome when nothing was registered
@@ -36,4 +37,5 @@
    Returns the count of rows deleted."
   [database database-id output-namespace]
   (long
-   (table-remapping/delete-table-remappings-into! database-id (iso-db-slot database) (or output-namespace ""))))
+   (mdb/with-default-worktree-scope
+     (table-remapping/delete-table-remappings-into! database-id (iso-db-slot database) (or output-namespace "")))))

@@ -246,7 +246,8 @@
           (database/update-databases! (mapv #(workspace-schema-row % (get schemas (:id %))) changed) {:databases changed})
           ;; Rows pointing at the old schema would keep redirecting reads there.
           (when (seq changed)
-            (table-remapping/delete-table-remappings-of-databases! (mapv :id changed))))
+            (app-db/with-default-worktree-scope
+              (table-remapping/delete-table-remappings-of-databases! (mapv :id changed)))))
         (ws.settings/workspaces-enabled! true)))
     (catch Throwable e
       ;; The setter puts the flag in this process's settings cache before the commit, and a rollback does not
@@ -315,9 +316,9 @@
   (close-worktree-pools!))
 
 (defn delete-stale-table-remappings!
-  "Delete, in one statement, the remap rows of each Database of `changes`, `{:previous-object :object}` maps of its
-  row before and after a write, whose `database-workspace-schema` the write changed from one it had. Those rows point
-  at the old schema and would keep redirecting reads there. A database that had no schema has no rows of its own, and
+  "Delete, in one statement, the default worktree's remap rows of each Database of `changes`, `{:previous-object
+  :object}` maps of its row before and after a write, whose `database-workspace-schema` the write changed from one it
+  had. Those rows point at the old schema and would keep redirecting reads there. A database that had no schema has no rows of its own, and
   keeps the ones an upgrade carried over."
   [changes]
   (when-let [database-ids (not-empty (into []
@@ -327,7 +328,8 @@
                                                                       (database-workspace-schema object)))))
                                                  (map (comp :id :object)))
                                            changes))]
-    (table-remapping/delete-table-remappings-of-databases! database-ids))
+    (app-db/with-default-worktree-scope
+      (table-remapping/delete-table-remappings-of-databases! database-ids)))
   nil)
 
 (defn- clear-instance-workspace-of-default-worktree!
@@ -336,7 +338,8 @@
   (ws.settings/workspaces-enabled! false)
   ;; The setting's setter deletes the remap rows only when the value changes. Delete
   ;; them here too, so that rows left while the setting was already off also go.
-  (table-remapping/delete-all-table-remappings!)
+  (app-db/with-default-worktree-scope
+    (table-remapping/delete-all-table-remappings!))
   nil)
 
 (defn clear-instance-workspace!

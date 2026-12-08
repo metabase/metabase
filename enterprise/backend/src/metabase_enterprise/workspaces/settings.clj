@@ -2,6 +2,7 @@
   (:require
    [metabase-enterprise.workspaces.db :as ws.db]
    [metabase-enterprise.workspaces.models.table-remapping :as table-remapping]
+   [metabase.app-db.core :as mdb]
    [metabase.settings.core :as setting :refer [defsetting]]
    [metabase.util.i18n :refer [deferred-tru tru]]))
 
@@ -40,11 +41,13 @@
                                     {:status-code 400})))
                   ;; Delete here, once, on the node that turns workspace mode off, and before the write: a delete that
                   ;; failed after it would leave the rows with workspace mode off. Not in :on-change, which runs on
-                  ;; every node inside whatever transaction first reads the new value.
+                  ;; every node inside whatever transaction first reads the new value. The rows are the default
+                  ;; worktree's: a worktree's own workspace keeps its remappings.
                   (when (and (nil? env-value)
                              (not (true? new-value))
                              (setting/get-value-of-type :boolean :workspaces-enabled))
-                    (table-remapping/delete-all-table-remappings!))
+                    (mdb/with-default-worktree-scope
+                      (table-remapping/delete-all-table-remappings!)))
                   (setting/set-value-of-type! :boolean :workspaces-enabled new-value)))
   ;; Outside workspace mode a node trusts its cache of the Databases with remappings, and rows may have changed
   ;; while it was in workspace mode. Fires on every node when its settings cache picks up the change.
