@@ -749,6 +749,33 @@ describe("TransformTestRunPage", () => {
     expect(screen.queryAllByText(/Run from/)).toHaveLength(0);
   });
 
+  it("stops asking for a run in progress once the server answers that it is not found", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+    const run = createMockDataTestRunDetail({
+      id: 7,
+      test_id: 2,
+      status: "started",
+    });
+    setup({ run });
+    expect(
+      await screen.findByText("This run is still in progress."),
+    ).toBeInTheDocument();
+
+    setupGetDataTestRunEndpointWithError(run.id, {
+      status: 404,
+      body: "No such run",
+    });
+    act(() => jest.advanceTimersByTime(POLLING_INTERVAL));
+    expect(await screen.findByText("No such run")).toBeInTheDocument();
+    const requestsAtTheError = getRunRequests().length;
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(POLLING_INTERVAL * 3);
+    });
+
+    expect(getRunRequests()).toHaveLength(requestsAtTheError);
+  });
+
   it("shows a run in progress again when a poll succeeds after a failed one", async () => {
     jest.useFakeTimers({ advanceTimers: true });
     const run = createMockDataTestRunDetail({

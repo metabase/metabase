@@ -1,6 +1,7 @@
 import { t } from "ttag";
 
 import { skipToken } from "metabase/api";
+import { getErrorStatus } from "metabase/api/client/errors";
 import { useParams } from "metabase/router";
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import * as Urls from "metabase/urls";
@@ -20,11 +21,12 @@ export function useRouteDataTestRun(
 ) {
   const params = useParams<DataTestRunRouteParams>();
   const runId = Urls.extractEntityId(params.runId);
-  const { data: cachedRun } =
+  const { data: cachedRun, error: cachedError } =
     dataTestRunApi.endpoints.getDataTestRun.useQueryState(runId ?? skipToken);
   const isCachedRunInProgress =
     cachedRun?.status === "started" &&
-    !isRunOfAnotherTest(cachedRun, testType, testId);
+    !isRunOfAnotherTest(cachedRun, testType, testId) &&
+    !isClientError(cachedError);
   const {
     data: run,
     isLoading,
@@ -44,6 +46,11 @@ export function useRouteDataTestRun(
     isLoading,
     error: runError,
   };
+}
+
+function isClientError(error: unknown) {
+  const status = getErrorStatus(error);
+  return status !== undefined && status >= 400 && status < 500;
 }
 
 function isRunOfAnotherTest(
