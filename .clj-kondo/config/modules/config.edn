@@ -4697,6 +4697,7 @@
    :uses #{api
            api-scope
            app-db
+           channel
            driver
            global-system
            logger
