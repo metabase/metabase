@@ -1,3 +1,5 @@
+import fetchMock from "fetch-mock";
+
 import {
   setupGetTestFixtureEndpoint,
   setupGetTestFixtureEndpointError,
@@ -76,5 +78,14 @@ describe("TestFixturePage", () => {
     setup({ initialRoute: Urls.dataStudioTestFixture(99) });
 
     expect(await screen.findByText("Not found.")).toBeInTheDocument();
+  });
+
+  it("says a fixture URL without a numeric id is not found", async () => {
+    setup({ initialRoute: "/data-studio/test-fixtures/not-a-number" });
+
+    expect(await screen.findByText("Not found.")).toBeInTheDocument();
+    expect(
+      fetchMock.callHistory.called("path:/api/ee/test-fixture/not-a-number"),
+    ).toBe(false);
   });
 });

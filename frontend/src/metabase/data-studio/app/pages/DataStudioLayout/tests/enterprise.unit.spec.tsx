@@ -68,6 +68,49 @@ describe("DataStudioLayout", () => {
     });
   });
 
+  describe("test fixtures tab visibility", () => {
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("shows the Test fixtures tab with the transforms-testing feature", async () => {
+      setup({
+        ...DEFAULT_EE_SETTINGS,
+        enterprisePlugins: [
+          ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+          "data-testing",
+        ],
+        tokenFeatures: {
+          ...DEFAULT_EE_SETTINGS.tokenFeatures,
+          "transforms-testing": true,
+        },
+      });
+
+      const nav = await screen.findByTestId("data-studio-nav");
+      expect(
+        within(nav).getByRole("link", { name: /Test fixtures/ }),
+      ).toHaveAttribute("href", "/data-studio/test-fixtures");
+    });
+
+    it("hides the Test fixtures tab without the transforms-testing feature", async () => {
+      setup({
+        ...DEFAULT_EE_SETTINGS,
+        enterprisePlugins: [
+          ...(DEFAULT_EE_SETTINGS.enterprisePlugins ?? []),
+          "data-testing",
+        ],
+      });
+
+      const nav = await screen.findByTestId("data-studio-nav");
+      expect(
+        within(nav).getByRole("link", { name: /SQL snippets/ }),
+      ).toBeInTheDocument();
+      expect(
+        within(nav).queryByRole("link", { name: /Test fixtures/ }),
+      ).not.toBeInTheDocument();
+    });
+  });
+
   describe("transforms tab visibility", () => {
     const transformsReadySettings = {
       transformsSetupComplete: true,

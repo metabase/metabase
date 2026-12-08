@@ -43,10 +43,11 @@ const FIXTURES = [
     columns: [
       { name: "id", cast_type: "int" },
       { name: "total", cast_type: "decimal" },
+      { name: "status", cast_type: "text" },
     ],
     rows: [
-      { id: 1, total: 10 },
-      { id: 2, total: 25 },
+      { id: 1, total: 10, status: "paid" },
+      { id: 2, total: 25, status: "open" },
     ],
   }),
   createMockTestFixture({ id: 2, name: "One person" }),
@@ -57,10 +58,12 @@ describe("TestFixtureListPage", () => {
     setup({ fixtures: FIXTURES });
 
     const row = await screen.findByRole("row", { name: /Two orders/ });
-    expect(within(row).getAllByText("2")).toHaveLength(2);
-    expect(
-      within(screen.getByRole("row", { name: /One person/ })).getAllByText("1"),
-    ).toHaveLength(2);
+    const cells = within(row).getAllByRole("gridcell");
+    const headers = screen
+      .getAllByRole("columnheader")
+      .map((header) => header.textContent);
+    expect(cells[headers.indexOf("Columns")]).toHaveTextContent("3");
+    expect(cells[headers.indexOf("Rows")]).toHaveTextContent("2");
   });
 
   it("filters the fixtures by name", async () => {

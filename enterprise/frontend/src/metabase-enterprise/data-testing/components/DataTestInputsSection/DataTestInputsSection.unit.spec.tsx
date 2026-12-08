@@ -150,7 +150,8 @@ describe("DataTestInputsSection", () => {
     });
 
     expect(
-      await screen.findByText("1,500 rows of test fixture Many orders"),
+      await screen.findByRole("link", { name: "Many orders" }),
     ).toBeInTheDocument();
+    expect(screen.getByText(/1,500 rows of test fixture/)).toBeInTheDocument();
   });
 });
