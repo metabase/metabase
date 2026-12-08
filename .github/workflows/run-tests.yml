@@ -20,9 +20,16 @@ jobs:
   # Force-cancel is the only decision left here. The jobs below read `matched`;
   # each suite that owns its gating calls the gate itself with the filters it cares about.
   gate:
+    # `actions: write` lets master slow mode cancel a skipped run.
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: write
+      actions: write
     uses: ./.github/workflows/test.gate.yml
     with:
       filters: build_embedding_sdk_package build_uberjar e2e_all
+      throttle: true
 
   # The plan only ever narrows a PR's suites; every other run skips this and they run in full. A
   # planner failure does the same, so it must not fail the run either.
