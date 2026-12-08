@@ -581,44 +581,12 @@
   (t2/select-one-fn :index_name :conn conn :model/SearchIndexMetadata
                     :engine engine :version version :lang_code lang-code :status :active))
 
-(defn- recent-index-versions-query [limit]
-  {:select   [:version]
-   :from     [(t2/table-name :model/SearchIndexMetadata)]
-   :group-by [:version]
-   ;; use pk as a tie-breaker
-   :order-by [[[:max :updated_at] :desc]
-              [[:max :id] :desc]]
-   :limit    limit})
-
-(mu/defn recent-index-versions
-  "The `:version`s of the `limit` most recently updated SearchIndexMetadata versions, read on `conn`."
-  [conn  :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
-   limit :- ms/PositiveInt]
-  (t2/query conn (recent-index-versions-query limit)))
-
-(defn- obsolete-index-metadata-query [recent-versions keep-versions updated-before]
-  {:delete-from [(t2/table-name :model/SearchIndexMetadata)]
-   :where       [:or
-                 [:not-in :version recent-versions]
-                 [:and
-                  [:not-in :version keep-versions]
-                  [:< :updated_at updated-before]]]})
-
-(mu/defn delete-obsolete-index-metadata!
-  "Delete the SearchIndexMetadata rows whose version is not in `recent-versions`, or not in `keep-versions` and last
-  updated before `updated-before`, on `conn`."
-  [conn            :- [:maybe (ms/InstanceOfClass java.sql.Connection)]
-   recent-versions :- [:sequential :string]
-   keep-versions   :- [:sequential :string]
-   updated-before  :- ms/TemporalInstant]
-  (t2/query-one conn (obsolete-index-metadata-query recent-versions keep-versions updated-before)))
-
 (mu/defn lease-times
   "The app database's current time, and the lease expiry `duration-millis` later, read on `conn` without
   converting JDBC time types."
   [conn            :- (ms/InstanceOfClass java.sql.Connection)
    duration-millis :- :int]
-  (t2/query-one conn {:select [[[:current-timestamp 6] :now]
+  (t2/query-one conn {:select [[[:clock-timestamp] :now]
                                [[:current-timestamp-plus-ms duration-millis] :expires_at]]}))
 
 (def ^:private LeaseCoordinate
@@ -666,7 +634,7 @@
    owner :- :string]
   (t2/exists? :conn conn :search_index_lease
               :engine engine :lang_code lang_code :version version :owner owner
-              :expires_at [:> [:current-timestamp 6]]))
+              :expires_at [:> [:clock-timestamp]]))
 
 (mu/defn renew-lease!
   "Extend the unexpired lease at `coordinate` held by `owner` by `duration-millis`, on `conn`.
@@ -675,10 +643,10 @@
    coordinate      :- LeaseCoordinate
    owner           :- :string
    duration-millis :- :int]
-  ;; One statement, so a per-batch fence costs a single round trip.
+  ;; PostgreSQL's CURRENT_TIMESTAMP is fixed at transaction start, before the fenced write can run.
   (t2/update! :conn conn :search_index_lease
-              (assoc coordinate :owner owner :expires_at [:> [:current-timestamp 6]])
-              {:last_renewed_at [:current-timestamp 6]
+              (assoc coordinate :owner owner :expires_at [:> [:clock-timestamp]])
+              {:last_renewed_at [:clock-timestamp]
                :expires_at      [:current-timestamp-plus-ms duration-millis]}))
 
 (mu/defn delete-lease!
@@ -695,7 +663,7 @@
 (defn collect-expired-leases!
   "Collect at most eight expired leases other than `coordinate`, with a one-second query timeout."
   [conn {engine :engine, version :version, lang-code :lang_code}]
-  (let [now [:current-timestamp 6]]
+  (let [now [:clock-timestamp]]
     (binding [jdbc.options/*options* (assoc jdbc.options/*options* :timeout 1)]
       (doseq [{expired-engine :engine, expired-version :version, expired-locale :lang_code, owner :owner}
               (t2/query conn {:select [:engine :version :lang_code :owner]

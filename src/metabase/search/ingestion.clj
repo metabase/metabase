@@ -94,16 +94,19 @@
 (defn- display-data [m]
   (perf/select-keys m [:name :display_name :description :collection_name]))
 
+(defn- check-attribute-error! [error omit-on-error?]
+  (when-let [interruption (some #(when (instance? InterruptedException %) %) (u/full-exception-chain error))]
+    (throw interruption))
+  (when (and *fail-on-error* (not omit-on-error?))
+    (throw error)))
+
 (defn- execute-function-attr
   "Compute an attribute. During rebuilds, errors propagate unless the spec allows omission."
   [attr-key {f :fn, :keys [fields omit-on-error?]} record]
   (try
     (f (if fields (select-keys record fields) record))
     (catch Exception e
-      (when-let [interruption (some #(when (instance? InterruptedException %) %) (u/full-exception-chain e))]
-        (throw interruption))
-      (when (and *fail-on-error* (not omit-on-error?))
-        (throw e))
+      (check-attribute-error! e omit-on-error?)
       (log/warn "Function execution failed for attribute" attr-key ":" (ex-message e))
       nil)))
 
@@ -122,13 +125,14 @@
    (:attrs spec)))
 
 (defn- execute-batch-function-attr
-  "The values of the batch function attribute `attr-def` for `records`, in order, or nils when the function throws."
-  [attr-key {f :batch-fn fields :fields} records]
+  "Compute a batch attribute in record order. During rebuilds, errors propagate unless the spec allows omission."
+  [attr-key {f :batch-fn, :keys [fields omit-on-error?]} records]
   (try
     (vec (f (if fields
               (mapv #(select-keys % fields) records)
               (vec records))))
     (catch Exception e
+      (check-attribute-error! e omit-on-error?)
       (log/warn "Batch function execution failed for attribute" attr-key ":" (ex-message e))
       (vec (repeat (count records) nil)))))
 

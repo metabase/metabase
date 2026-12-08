@@ -298,17 +298,13 @@
     dropped))
 
 (defn delete-obsolete-tables!
-  "Prune obsolete index metadata, then drop the index tables that leaves unreferenced.
+  "Drop index tables with no metadata. Retain metadata for other versions while those versions may still be in use.
   Best effort: failures are logged and never propagate.
   Does nothing while mocking tables, where the pending table lives in the tracked index state with no metadata row.
   Skips the drops while the caller holds a transaction, leaving those tables to a later sweep."
   []
   (when-not *mocking-tables*
     (try
-      ;; Delete metadata around indexes that are no longer needed.
-      (search.lease/do-with-ddl-connection
-       #(search-index-metadata/delete-obsolete! % (index-version)))
-      ;; Drop any indexes that are no longer referenced.
       ;; The drops run on their own DDL connection and commit there, so inside a caller's transaction they would
       ;; outlive its rollback on every database. A sweep outside the caller's transaction gets the rest.
       (if (mdb/in-transaction?)
@@ -605,7 +601,13 @@
 (defn clear-active-table!
   "Delete the active table's contents on the lease's mutation connection."
   [table]
-  (search.lease/do-with-mutation-connection #(search.db/delete-all-rows! % table)))
+  (search.lease/do-with-mutation-connection
+   (fn [conn]
+     (when (and (search.lease/leased?)
+                (not *mocking-tables*)
+                (not= (name table) (search.db/active-index-name conn :appdb (index-version) (i18n/site-locale-string))))
+       (throw (ex-info "Search rebuild destination is no longer active" {:table table})))
+     (search.db/delete-all-rows! conn table))))
 
 (mu/defn index-docs! :- [:maybe [:map-of :string :int]]
   "Indexes the documents. The context should be :search/updating or :search/reindexing.
@@ -683,7 +685,8 @@
   ;; Be extra careful against races on initializing the setting
   (mc/with-slot-lock indexes-component
     (when-not *mocking-tables*
-      (when (nil? (active-table))
+      ;; A lease covers one locale and version, while the table cache is shared by the process.
+      (when (or (search.lease/leased?) (nil? (active-table)))
         (sync-tracking-atoms!)))
     (when (or force-reset? (not (exists? (active-table))))
       (reset-index!))))

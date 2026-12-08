@@ -475,6 +475,25 @@
               @events)
           "the refusal is visible in the lease-events metric"))))
 
+(deftest postgres-fence-rejects-lease-that-expired-in-open-transaction-test
+  (when (= :postgres (mdb/db-type))
+    (let [coordinate (coordinate)
+          claim      (lease/try-acquire! coordinate)]
+      (try
+        (t2/with-connection [conn (mdb/app-db)]
+          (mdb/do-with-independent-connection-transaction
+           conn
+           (fn [conn]
+             (let [expired-at (:now (search.db/lease-times conn 0))]
+               ;; Expire the row from another connection after this transaction has started.
+               (t2/with-connection [other (mdb/app-db)]
+                 (t2/update! :conn other :search_index_lease
+                             :engine (:engine coordinate) :version (:version coordinate) :lang_code (:lang_code coordinate)
+                             {:expires_at expired-at}))
+               (is (false? (lease/renew! conn claim)))))))
+        (finally
+          (delete-coordinate! coordinate))))))
+
 (deftest successful-fence-advances-heartbeat-deadline-test
   (let [coordinate (coordinate)
         claim      (lease/try-acquire! coordinate)
