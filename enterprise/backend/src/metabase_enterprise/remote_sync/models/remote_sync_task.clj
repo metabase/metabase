@@ -180,10 +180,12 @@
                                      :cancelled false}))
 
 (mu/defn fail-sync-task!
-  "Ends the sync task with `task-id` with `error-msg`, the message for people of why it failed."
+  "Ends the sync task with `task-id` with `error-msg`, the message for people of why it failed, and `outcome`, what
+  an agent can fix the content from, if any."
   [task-id   :- ms/PositiveInt
-   error-msg :- [:maybe :string]]
-  (remote-sync.db/end-task! task-id {:error_message error-msg :cancelled false}))
+   error-msg :- [:maybe :string]
+   outcome   :- [:maybe :map]]
+  (remote-sync.db/end-task! task-id {:error_message error-msg :outcome outcome :cancelled false}))
 
 (mu/defn conflict-sync-task!
   "Ends the sync task with `task-id` with `conflicts`, the labels of the entities both sides changed, and `outcome`."

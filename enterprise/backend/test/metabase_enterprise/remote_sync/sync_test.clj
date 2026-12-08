@@ -4,6 +4,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.dependencies.task.remote-sync-object :as task.remote-sync-object]
    [metabase-enterprise.remote-sync.content :as content]
+   [metabase-enterprise.remote-sync.problems :as remote-sync.problems]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase-enterprise.remote-sync.sync :as sync]
    [metabase-enterprise.remote-sync.tasks :as tasks]
@@ -394,3 +395,150 @@
                               (tasks/error-message e)))]
               (is (re-find #"does not match this Metabase's query schema" message))
               (is (not (re-find #"continue_on_error|MB_SERIALIZATION_SKIP_SCHEMA_VALIDATION" message))))))))))
+
+(defn- card-yaml
+  "The YAML of a card in the collection with `collection-eid` with the entity id `eid`, and `changes` merged in, a nil
+  value leaving its key out."
+  [collection-eid eid changes]
+  (serialization/yaml-content
+   (into {}
+         (remove (comp nil? val))
+         (merge {:serdes/meta            [{:model "Card"}]
+                 :name                   (str "Card " eid)
+                 :entity_id              eid
+                 :creator_id             "rasta@metabase.com"
+                 :display                "table"
+                 :type                   "question"
+                 :collection_id          collection-eid
+                 :visualization_settings {}
+                 :dataset_query          {:database "test-data (h2)"
+                                          :lib/type "mbql/query"
+                                          :stages   [{:lib/type     "mbql.stage/mbql"
+                                                      :source-table ["test-data (h2)" "PUBLIC" "VENUES"]}]}}
+                changes))))
+
+(defn- pull-files!
+  "Pushes a synced collection, commits the files `files-of` returns for its entity id, a map from path to content, and
+  pulls them, returning `{:message :outcome}`, the words for people and the outcome of the error that stops the pull,
+  or `{:result}`, what the pull returns."
+  [files-of]
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}]
+        (let [{v1 :version} (remote-sync.tu/push! url nil)]
+          (remote-sync.tu/commit! url "main" (files-of (:entity_id synced)))
+          (try
+            {:result (remote-sync.tu/pull! url v1)}
+            (catch Exception e
+              {:message (tasks/error-message e) :outcome (remote-sync.problems/outcome e)})))))))
+
+(deftest pull-names-every-unreadable-file-test
+  (testing "a pull reads every file before it stops, naming each it cannot read, where, and why"
+    (is (= {:message "Couldn't read collections/main/synced/a.yaml. The file isn't valid YAML at line 3, column 1."
+            :outcome {:kind     "import-failed"
+                      :problems [{:path      "collections/main/synced/a.yaml"
+                                  :model     nil
+                                  :entity_id nil
+                                  :kind      "unreadable-yaml"
+                                  :key_path  []
+                                  :message   "The file isn't valid YAML at line 3, column 1."}
+                                 {:path      "collections/main/synced/b.yaml"
+                                  :model     nil
+                                  :entity_id nil
+                                  :kind      "unreadable-yaml"
+                                  :key_path  []
+                                  :message   "The file doesn't hold a map of keys and values."}]}}
+           (pull-files! (fn [_] {"collections/main/synced/a.yaml" "name: Not YAML\ndisplay: [table\n"
+                                 "collections/main/synced/b.yaml" "- just\n- a list\n"}))))))
+
+(deftest pull-names-every-refused-file-test
+  (let [{:keys [message outcome]} (pull-files! (fn [c] {"collections/main/synced/a.yaml" (card-yaml c "PullMissingName000000" {:name nil})
+                                                        "collections/main/synced/b.yaml" (card-yaml c "PullDisplayNumber0000" {:display 42})
+                                                        "collections/main/synced/c.yaml" (card-yaml c "PullTypeEnum000000000" {:type "chart"})}))]
+    (testing "a pull loads every file before it stops, naming the problem of each it refuses"
+      (is (= #{{:path      "collections/main/synced/a.yaml"
+                :model     "Card"
+                :entity_id "PullMissingName000000"
+                :kind      "schema"
+                :key_path  ["name"]
+                :message   "is required"}
+               {:path      "collections/main/synced/b.yaml"
+                :model     "Card"
+                :entity_id "PullDisplayNumber0000"
+                :kind      "schema"
+                :key_path  ["display"]
+                :message   "should be a string"}
+               {:path      "collections/main/synced/c.yaml"
+                :model     "Card"
+                :entity_id "PullTypeEnum000000000"
+                :kind      "schema"
+                :key_path  ["type"]
+                :message   "should be one of: question, metric, model"}}
+             (set (:problems outcome)))))
+    (testing "while the words for people stay those of the first it loads"
+      (is (= (str "Couldn't load Card Card PullDisplayNumber0000 from the repository: "
+                  "Invalid Card \"PullDisplayNumber0000\": {:display \"should be a keyword\"}")
+             message)))
+    (testing "and nothing loads"
+      (is (not (t2/exists? :model/Card :entity_id [:in ["PullMissingName000000" "PullDisplayNumber0000"
+                                                        "PullTypeEnum000000000"]]))))))
+
+(deftest pull-names-every-unresolved-reference-of-a-card-test
+  (testing "a pull names every reference of a card that resolves to nothing, at its place in the file"
+    (is (= {:message (str "Couldn't load Card Card PullMissingRefs000000 from the repository: "
+                          "Collection \"NoSuchCollection00000\" was not found")
+            :outcome {:kind     "import-failed"
+                      :problems [{:path      "collections/main/synced/a.yaml"
+                                  :model     "Card"
+                                  :entity_id "PullMissingRefs000000"
+                                  :kind      "unresolved-reference"
+                                  :key_path  ["collection_id"]
+                                  :message   "Collection \"NoSuchCollection00000\" was not found"}
+                                 {:path      "collections/main/synced/a.yaml"
+                                  :model     "Card"
+                                  :entity_id "PullMissingRefs000000"
+                                  :kind      "unresolved-reference"
+                                  :key_path  ["dataset_query" "stages" 0 "source-card"]
+                                  :message   "Card \"NoSuchCard00000000000\" was not found"}]}}
+           (pull-files! (fn [_] {"collections/main/synced/a.yaml"
+                                 (card-yaml "NoSuchCollection00000" "PullMissingRefs000000"
+                                            {:dataset_query {:database "test-data (h2)"
+                                                             :lib/type "mbql/query"
+                                                             :stages   [{:lib/type    "mbql.stage/mbql"
+                                                                         :source-card "NoSuchCard00000000000"}]}})}))))))
+
+(deftest pull-leaves-out-references-to-refused-files-test
+  (testing "a reference to a card the pull refuses too is no problem of its own"
+    (is (=? {:outcome {:problems [{:entity_id "PullBrokenSource00000" :kind "schema" :key_path ["display"]}]}}
+            (pull-files! (fn [c] {"collections/main/synced/a.yaml" (card-yaml c "PullBrokenSource00000" {:display 42})
+                                  "collections/main/synced/b.yaml"
+                                  (card-yaml c "PullDependent00000000"
+                                             {:dataset_query {:database "test-data (h2)"
+                                                              :lib/type "mbql/query"
+                                                              :stages   [{:lib/type    "mbql.stage/mbql"
+                                                                          :source-card "PullBrokenSource00000"}]}})}))))))
+
+(deftest pull-names-where-a-query-is-invalid-test
+  (let [stage (fn [m] {:database "test-data (h2)"
+                       :lib/type "mbql/query"
+                       :stages   [(merge {:lib/type "mbql.stage/mbql" :source-table ["test-data (h2)" "PUBLIC" "VENUES"]} m)]})
+        {:keys [message outcome]} (pull-files! (fn [c] {"collections/main/synced/a.yaml"
+                                                        (card-yaml c "PullBogusClause000000" {:dataset_query (stage {:filters [["not-a-clause" {} 1]]})})
+                                                        "collections/main/synced/b.yaml"
+                                                        (card-yaml c "PullBogusStage0000000" {:dataset_query (stage {:lib/type "mbql.stage/not-a-stage"})})}))]
+    (testing "a pull names the place of a query this instance's schema refuses, and what it expected there"
+      (is (= #{{:path      "collections/main/synced/a.yaml"
+                :model     "Card"
+                :entity_id "PullBogusClause000000"
+                :kind      "invalid-query"
+                :key_path  ["dataset_query" "stages" 0 "filters" 0]
+                :message   "not a known MBQL clause"}
+               {:path      "collections/main/synced/b.yaml"
+                :model     "Card"
+                :entity_id "PullBogusStage0000000"
+                :kind      "invalid-query"
+                :key_path  ["dataset_query" "stages" 0]
+                :message   "Invalid stage :lib/type: expected :mbql.stage/native or :mbql.stage/mbql"}}
+             (set (:problems outcome)))))
+    (testing "while the words for people stay the same"
+      (is (re-find #"Refusing to import a query that does not match this Metabase's query schema" message)))))

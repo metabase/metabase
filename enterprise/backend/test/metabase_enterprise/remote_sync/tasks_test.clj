@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase-enterprise.remote-sync.db :as remote-sync.db]
    [metabase-enterprise.remote-sync.models.remote-sync-task :as remote-sync.task]
+   [metabase-enterprise.remote-sync.problems :as remote-sync.problems]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase.settings.core :as setting]
    [metabase.test :as mt]
@@ -47,6 +48,22 @@
                (t2/select-one-fn :error_message :model/RemoteSyncTask :id (:id crashed)))))
       (testing "and does not change the version last synced"
         (is (= "v1" (tasks/base-version)))))))
+
+(deftest import-failed-task-test
+  (with-no-tasks
+    (let [problem {:path      "collections/main/synced/a.yaml"
+                   :model     nil
+                   :entity_id nil
+                   :kind      "unreadable-yaml"
+                   :key_path  []
+                   :message   "The file isn't valid YAML at line 3, column 1."}
+          task    (tasks/run-now! {:type "import" :branch "main"}
+                                  (fn [_report]
+                                    (throw (remote-sync.problems/import-failed "Couldn't read the file." [problem]))))]
+      (testing "a task an import's problems stop records them as its outcome, beside the words for people"
+        (is (=? {:error_message "Couldn't read the file."
+                 :outcome       {:kind "import-failed" :problems [problem]}}
+                (t2/select-one :model/RemoteSyncTask :id (:id task))))))))
 
 (deftest conflict-task-test
   (with-no-tasks

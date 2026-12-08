@@ -209,6 +209,34 @@
                       (remote-sync.tu/wait-for-task! task_id))))
             (is (= "Renamed remotely" (t2/select-one-fn :name :model/Card :id (:id card))))))))))
 
+(deftest failed-import-names-its-problems-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       card   {:name "Synced card" :collection_id (:id synced) :display :table}]
+          (is (=? {:status "successful"} (push!)))
+          (let [path (remote-sync.tu/entity-path! url "main" card)]
+            (remote-sync.tu/commit! url "main" {path (str/replace (remote-sync.tu/read-file! url "main" path)
+                                                                  "display: table" "display: 42")})
+            (testing "the task of an import its files stop names each problem, its file, entity and place"
+              (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/import" {})]
+                (remote-sync.tu/wait-for-task! task_id)
+                (is (=? {:id            task_id
+                         :status        "errored"
+                         :error_message (str "Couldn't load Card Synced card from the repository: Invalid Card "
+                                             "\"" (:entity_id card) "\": {:display \"should be a keyword\"}")
+                         :outcome       {:kind     "import-failed"
+                                         :problems [{:path      path
+                                                     :model     "Card"
+                                                     :entity_id (:entity_id card)
+                                                     :kind      "schema"
+                                                     :key_path  ["display"]
+                                                     :message   "should be a string"}]}}
+                        (mt/user-http-request :crowberto :get 200 "ee/remote-sync/current-task")))))
+            (testing "and changes nothing"
+              (is (= :table (t2/select-one-fn :display :model/Card :id (:id card)))))))))))
+
 (deftest dirty-parents-test
   (remote-sync.tu/with-repository [url]
     (remote-sync.tu/with-remote-sync [url :read-write]

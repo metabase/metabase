@@ -7,6 +7,7 @@
    [metabase-enterprise.remote-sync.content :as content]
    [metabase-enterprise.remote-sync.dependencies :as remote-sync.dependencies]
    [metabase-enterprise.remote-sync.merge :as remote-sync.merge]
+   [metabase-enterprise.remote-sync.problems :as problems]
    [metabase-enterprise.remote-sync.protocol :as protocol]
    [metabase.serialization.core :as serialization]
    [metabase.util.i18n :refer [tru]]))
@@ -72,9 +73,20 @@
   (doseq [{:keys [model keys]} (reverse (serialization/load-order ks #(mapv (comp content/entity ours) %)))]
     (serialization/delete! model (mapv (comp second :row ours) keys))))
 
+(defn- import-failed
+  "The error of an import of the loaded documents `docs` that the load errors `errors` stop, with the problems of their
+  files, and the first error, which people read, as its cause."
+  [docs errors]
+  (problems/import-failed (format "Couldn't load %d entities from the repository" (count errors))
+                          (mapv (fn [{k :key :as problem}]
+                                  (merge {:path (:path (get docs k))} (dissoc problem :key)))
+                                (serialization/load-problems errors #(some-> (get docs %) content/entity)))
+                          (first errors)))
+
 (defn- apply!
   "Makes the app DB, whose documents are `ours`, hold the `merged` documents, documents of `repo`, loading the documents
-  that change, returning how many entities changed."
+  that change, returning how many entities changed. Loads every document it can before it throws a [[problems/import-failed]] error naming the problems of all
+  those it cannot, and changes nothing then."
   [repo ours merged]
   (let [ks      (changed-keys ours merged)
         loaded  (filterv #(contains? merged %) ks)
@@ -83,7 +95,9 @@
         ours    (content/load-documents repo ours removed)]
     (serialization/with-import-transaction
       (when (seq loaded)
-        (serialization/load-all loaded #(mapv (comp content/entity merged) %)))
+        (when-let [errors (seq (serialization/load-all loaded #(mapv (comp content/entity merged) %)
+                                                       :continue-on-error true))]
+          (throw (import-failed merged errors))))
       (when (seq removed)
         (delete-rows! ours removed)))
     (count ks)))

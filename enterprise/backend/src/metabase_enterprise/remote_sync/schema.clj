@@ -178,6 +178,20 @@
   [:map
    [:status [:= :success]]])
 
+(mr/def ::import-problem.key-path
+  "A path into the YAML file of an entity: strings for keys, integers for positions."
+  [:sequential [:or :string :int]])
+
+(mr/def ::import-problem
+  "A problem of a file that stops an import."
+  [:map {:closed true}
+   [:path      [:maybe :string]]
+   [:model     [:maybe :string]]
+   [:entity_id [:maybe :string]]
+   [:kind      [:enum "unreadable-yaml" "schema" "unresolved-reference" "invalid-query" "other"]]
+   [:key_path  ::import-problem.key-path]
+   [:message   :string]])
+
 (mr/def ::remote-sync-task.outcome
   "The `:outcome` column of a RemoteSyncTask, decoded."
   [:multi {:dispatch :kind}
@@ -185,6 +199,9 @@
                     [:kind   [:= "pulled"]]
                     [:count  :int]
                     [:branch [:maybe :string]]]]
+   ["import-failed" [:map {:closed true}
+                     [:kind     [:= "import-failed"]]
+                     [:problems [:sequential ::import-problem]]]]
    ["pull-skipped" [:map {:closed true}
                     [:kind [:= "pull-skipped"]]]]
    ["pushed"       [:map {:closed true}
