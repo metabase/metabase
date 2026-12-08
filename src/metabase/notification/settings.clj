@@ -34,10 +34,12 @@
                   (-> (or seconds default-shutdown-timeout-seconds)
                       (max 0)
                       (min 86400))))
-  :doc "Metabase stops sending notifications when it shuts down. It sends what is already queued for up to this many
-  seconds, then abandons the rest and logs how many were left. The default leaves room for the other shutdown steps
-  within the 30-second grace period Kubernetes gives a pod by default. Raise it if your deployment allows a longer
-  shutdown and you'd rather wait for slow subscriptions to finish.")
+  :doc "Metabase stops accepting notifications at shutdown.
+  Both dispatchers share this many seconds to finish sending queued notifications.
+  When the time runs out, Metabase abandons the rest and logs how many were left.
+  Metabase clamps whole numbers to the range 0 to 86400 and uses 20 seconds for other input.
+  The default leaves time for other shutdown steps within the default 30-second Kubernetes grace period.
+  Raise it to give slow subscriptions more time if your deployment allows a longer shutdown.")
 
 (defsetting notification-system-event-thread-pool-size
   "The size of the thread pool used to send system event notifications."

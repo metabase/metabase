@@ -465,9 +465,12 @@
         (catch Throwable e
           (log/warn e "Could not end the task run work of a replaced notification"))))))
 
+(defn- remaining-drain-nanos [end]
+  (max 0 (unchecked-subtract (long end) (System/nanoTime))))
+
 (defn- drain-expired? [deadline]
   (when-let [end @deadline]
-    (>= (unchecked-subtract (System/nanoTime) (long end)) 0)))
+    (zero? (remaining-drain-nanos end))))
 
 (defn- run-notification-worker! [queue deadline discarded]
   (while (and (not (Thread/interrupted))
@@ -487,27 +490,31 @@
         (log/warn "Notification worker interrupted, shutting down")
         (throw e))
       (catch Throwable e
-        (log/errorf "Error in notification worker: %s" (ex-message e))))))
+        (log/error e "Error in notification worker")))))
 
-(defn- await-drain! [^ExecutorService executor queue deadline discarded timeout-ms]
-  (let [terminated? (try
-                      (.awaitTermination executor timeout-ms TimeUnit/MILLISECONDS)
-                      (catch InterruptedException _
-                        (log/warn "Interrupted while waiting for notification executor to terminate")
-                        false))
-        queued      (queue-size queue)]
-    (if terminated?
-      (let [abandoned (+ queued @discarded)]
+(defn- interrupt-notification-workers! [^ExecutorService executor queue deadline discarded]
+  ;; A send can swallow the interrupt. The expired deadline stops its worker from taking another.
+  (reset! deadline (System/nanoTime))
+  (.shutdownNow executor)
+  (log/warnf "Interrupted notification workers at shutdown. Still queued: %d. Discarded so far: %d"
+             (queue-size queue) @discarded)
+  false)
+
+(defn- await-drain! [^ExecutorService executor queue deadline discarded]
+  (try
+    (if (.awaitTermination executor (remaining-drain-nanos @deadline) TimeUnit/NANOSECONDS)
+      (let [abandoned (+ (queue-size queue) @discarded)]
         (if (zero? abandoned)
           (log/info "Notification worker shut down successfully")
           (log/warnf "Notifications abandoned at shutdown: %d" abandoned))
         (zero? abandoned))
-      (do
-        ;; A send can swallow the interrupt. The expired deadline stops its worker from taking another.
-        (reset! deadline (System/nanoTime))
-        (.shutdownNow executor)
-        (log/warnf "Interrupting notification workers with %d notifications still queued" queued)
-        false))))
+      (interrupt-notification-workers! executor queue deadline discarded))
+    (catch InterruptedException _
+      (try
+        (interrupt-notification-workers! executor queue deadline discarded)
+        (finally
+          ;; A later dispatcher must also stop waiting.
+          (.interrupt (Thread/currentThread)))))))
 
 (defn- create-notification-dispatcher
   "Create a thread pool for sending notifications.
@@ -521,8 +528,9 @@
 
   `:dispatch-fn` queues a notification while the dispatcher is open.
   `:close-fn` refuses new work and sets the shared drain deadline in [[System/nanoTime]] units.
-  `:shutdown-fn` closes the dispatcher and waits up to the supplied timeout in milliseconds. It returns
-  true if the workers stopped and drained the queue, and interrupts workers still running at timeout."
+  Call `:shutdown-fn` after `:close-fn` to wait until the deadline.
+  It returns true if the workers stop and drain the queue.
+  It interrupts any remaining workers if the wait expires or is interrupted."
   [pool-size queue]
   (let [^ThreadPoolExecutor executor (Executors/newFixedThreadPool
                                       pool-size
@@ -548,10 +556,7 @@
                         (queue-notification! queue notification)
                         ::ok)))
      :close-fn    close!
-     :shutdown-fn (fn [timeout-ms]
-                    (log/infof "Shutting down notification dispatcher with %d notifications queued" (queue-size queue))
-                    (close! (unchecked-add (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS timeout-ms)))
-                    (await-drain! executor queue deadline discarded timeout-ms))}))
+     :shutdown-fn #(await-drain! executor queue deadline discarded)}))
 
 (defonce ^:private dedup-priority-dispatcher
   (delay (create-notification-dispatcher (notification.settings/notification-thread-pool-size) (create-dedup-priority-queue))))
@@ -638,14 +643,10 @@
       (log/info "Shutting down notification dispatchers...")
       (try
         (let [timeout-s (notification.settings/notification-shutdown-timeout-seconds)
-              deadline  (unchecked-add (System/nanoTime) (.toNanos TimeUnit/SECONDS timeout-s))]
-          (run! #((:close-fn %) deadline) workers)
-          ;; Wait on both dispatchers even when the first times out.
-          (let [drained (mapv (fn [{:keys [shutdown-fn]}]
-                                (shutdown-fn (max 0 (.toMillis TimeUnit/NANOSECONDS
-                                                               (unchecked-subtract deadline (System/nanoTime))))))
-                              workers)]
-            (when (every? true? drained)
-              (log/info "All notification workers shut down successfully"))))
+              deadline  (unchecked-add (System/nanoTime) (.toNanos TimeUnit/SECONDS timeout-s))
+              _         (run! #((:close-fn %) deadline) workers)
+              drained   (mapv #((:shutdown-fn %)) workers)]
+          (when (every? true? drained)
+            (log/info "All notification workers shut down successfully")))
         (catch Exception e
           (log/error e "Error shutting down notification workers"))))))
