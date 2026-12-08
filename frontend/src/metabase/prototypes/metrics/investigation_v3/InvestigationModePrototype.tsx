@@ -47,6 +47,7 @@ import {
   Skeleton,
   Stack,
   Text,
+  Tooltip,
   UnstyledButton,
   useColorScheme,
 } from "metabase/ui";
@@ -878,6 +879,15 @@ function SidePanel({
         <Text fw={700} fz="lg" lh={1.2} flex={1} miw={0} truncate>
           {node.name}
         </Text>
+        <Tooltip label="Open in Metric Explorer">
+          <ActionIcon
+            variant="subtle"
+            aria-label="Open in Metric Explorer"
+            onClick={() => setIsExplorerOpen(true)}
+          >
+            <FixedSizeIcon name="external" />
+          </ActionIcon>
+        </Tooltip>
         <ActionIcon variant="subtle" aria-label="Close" onClick={onClose}>
           <FixedSizeIcon name="close" />
         </ActionIcon>
@@ -1008,15 +1018,6 @@ function SidePanel({
         </Stack>
       </Stack>
 
-      <Stack className={S.panelFooter} px="xl" py="md" gap="xs">
-        <Button
-          variant="default"
-          leftSection={<FixedSizeIcon name="external" />}
-          onClick={() => setIsExplorerOpen(true)}
-        >
-          Open in Metric Explorer
-        </Button>
-      </Stack>
       {isExplorerOpen && (
         <ExplorerModal
           node={node}

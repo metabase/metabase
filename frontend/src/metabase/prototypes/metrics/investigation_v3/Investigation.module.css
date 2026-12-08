@@ -114,10 +114,6 @@
   border-top: 2px dashed var(--mb-color-text-secondary);
 }
 
-.panelFooter {
-  border-top: 1px solid var(--mb-color-border-neutral);
-}
-
 /* A breakdown: run it, then click it to see only its values. */
 .chip {
   display: flex;
