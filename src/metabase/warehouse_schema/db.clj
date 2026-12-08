@@ -698,9 +698,12 @@
   (t2/update! :model/FieldValues :id field-values-id {:last_used_at [:current-timestamp]}))
 
 (mu/defn app-db-now :- ms/TemporalInstant
-  "The current time according to the application database."
+  "The current time according to the application database. On Postgres it is the time this statement runs, also
+  inside a transaction, where `now()` stays at the start of the transaction."
   []
-  (app-db/current-timestamp))
+  (if (= :postgres (app-db/db-type))
+    (:now (t2/query-one {:select [[[:statement_timestamp] :now]]}))
+    (app-db/current-timestamp)))
 
 (mu/defn stamp-full-field-values-scanned!
   "Set `last_scanned_at` to `scanned-at` on the full FieldValues of the Fields with `field-ids`, and return the number

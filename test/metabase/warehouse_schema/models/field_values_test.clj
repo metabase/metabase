@@ -701,6 +701,15 @@
           (is (= (t/instant updated-at)
                  (t/instant (t2/select-one-fn :updated_at :model/FieldValues :id full-1)))))))))
 
+(deftest scan-time-inside-a-transaction-test
+  ;; H2's clock stays at the start of a transaction, and it has no clock that moves on
+  (when (#{:postgres :mysql} (mdb/db-type))
+    (testing "a scan inside another transaction, such as a card save, reads the time at which it runs"
+      (t2/with-transaction [_conn]
+        (let [first-time  (field-values/scan-time)
+              second-time (field-values/scan-time)]
+          (is (t/before? first-time second-time)))))))
+
 (deftest select-coherence-test
   (testing "We cannot perform queries with invalid mixes of type and hash_key, which would return nothing"
     (let [field-id (mt/id :venues :id)]
