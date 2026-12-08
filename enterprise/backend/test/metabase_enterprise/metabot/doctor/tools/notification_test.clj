@@ -3,7 +3,10 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase-enterprise.metabot.doctor.tools.notification :as doctor.notification]
+   [metabase.channel.core :as channel]
    [metabase.metabot.tools.core :as tools.core]
+   [metabase.notification.core :as notification]
+   [metabase.notification.send :as notification.send]
    [metabase.notification.test-util :as notification.tu]
    [metabase.task-history.core :as task-history]
    [metabase.test :as mt]
@@ -282,6 +285,35 @@
           (testing "the email failure has its channel-send row, so it is not listed again"
             (is (re-find #"(?m)^  - email: 1 send, 1 failed\." out))
             (is (not (re-find #"(?m)^  - email: .*failed before the send" out)))))))))
+
+(deftest notification-sends-real-send-test
+  (testing "the rows that a real send writes are read back: a failed channel send, and a message that failed before
+           the send"
+    (notification.tu/with-notification-testing-setup!
+      (mt/with-model-cleanup [:model/TaskHistory :model/TaskRun]
+        (mt/with-temp [:model/Channel {hook-id :id} {:name "Real hook" :type :channel/http :details hook-details}]
+          (notification.tu/with-card-notification
+            [n {:card     {:name "Real send card"}
+                :handlers [{:channel_type :channel/http :channel_id hook-id}]}]
+            (mt/with-dynamic-fn-redefs [notification.send/should-skip-retry? (constantly true)]
+              (with-redefs [channel/render-notification (constantly [{:message "stub"}])
+                            channel/send!               (fn [& _] (throw (ex-info "receiver is down" {})))]
+                (u/ignore-exceptions (notification/send-notification! n :notification/sync? true))))
+            (with-redefs [channel/render-notification (fn [& _] (throw (ex-info "cannot build the message" {})))]
+              (u/ignore-exceptions (notification/send-notification! n :notification/sync? true)))
+            (let [out  (sends-out)
+                  hook (str "  - webhook " (quoting/quoted "Real hook") " (channel id " hook-id ")")]
+              (testing "the alert names its question"
+                (is (str/includes? out (str "- Alert " (:id n) " on question " (quoting/quoted "Real send card")
+                                            " (id " (-> n :payload :card_id) ")"))))
+              (testing "the failed channel send is on the line of its webhook, with its error"
+                (is (re-find (re-pattern (str "(?m)^" (java.util.regex.Pattern/quote hook)
+                                              ": 1 send, 1 failed\\..*: receiver is down"))
+                             out)))
+              (testing "the message that failed before the send has its own line"
+                (is (re-find (re-pattern (str "(?m)^" (java.util.regex.Pattern/quote hook)
+                                              ": 1 message failed before the send.*: cannot build the message"))
+                             out))))))))))
 
 (deftest notification-sends-inactive-channel-test
   (testing "a send to a gone or inactive webhook is listed once, under its channel id"
