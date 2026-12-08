@@ -244,21 +244,20 @@
   will throw."
   [registry-name]
   (log/info "Starting prometheus metrics collector")
-  (let [registry (prometheus/collector-registry registry-name)
-        registry (apply prometheus/register
-                        (collector.ring/initialize registry)
-                        (concat (metrics/collectors)
-                                [@c3p0-collector
-                                 @product-pull-collectors]))]
-    (when @jvm-hiccup-thread (@jvm-hiccup-thread))
-    (reset! jvm-hiccup-thread
-            (hiccup-meter/start-hiccup-meter
-             #(some-> (:registry system) (prometheus/observe :metabase_application/jvm_hiccups (/ % 1e6)))))
-    (when @jvm-alloc-rate-thread (@jvm-alloc-rate-thread))
-    (reset! jvm-alloc-rate-thread
-            (alloc-rate-meter/start-alloc-rate-meter
-             #(some-> (:registry system) (prometheus/observe :metabase_application/jvm_allocation_rate %))))
-    registry))
+  (let [registry (prometheus/collector-registry registry-name)]
+    (apply prometheus/register
+           (collector.ring/initialize registry)
+           (concat (metrics/collectors)
+                   [@c3p0-collector
+                    @product-pull-collectors]))))
+
+(defn- start-jvm-meters! [registry]
+  (reset! jvm-hiccup-thread
+          (hiccup-meter/start-hiccup-meter
+           #(prometheus/observe registry :metabase_application/jvm_hiccups (/ % 1e6))))
+  (reset! jvm-alloc-rate-thread
+          (alloc-rate-meter/start-alloc-rate-meter
+           #(prometheus/observe registry :metabase_application/jvm_allocation_rate %))))
 
 (defn- without-created-sample
   "`family` without its `<name>_created` sample. The Prometheus client adds one to each counter, histogram and summary
@@ -345,16 +344,18 @@
 
 (defn- start-system!
   "Start a Prometheus system on `port`, set the `system` var to it, and return it.
-  If installing the reporter fails, stops the system again and rethrows."
+  Clean up if starting a JVM meter or installing the reporter fails."
   [port]
+  (when-not port
+    (log/info "Running prometheus metrics without a webserver"))
   (let [sys (make-prometheus-system port "metabase-registry")]
     (try
+      (start-jvm-meters! (:registry sys))
       (install-real-reporter!)
       (catch Throwable e
         (stop-system! sys)
         (throw e)))
-    ;; set last: a concurrent [[setup!]] skips the start when it finds the var set, so setting it earlier would let that
-    ;; call return before a start that then fails
+    ;; Metric readers can see the registry once both the meters and reporter are ready.
     (alter-var-root #'system (constantly sys))
     sys))
 
@@ -367,11 +368,8 @@
   "Start the prometheus metric collector and web-server. Port is optional, read from `MB_PROMETHEUS_SERVER_PORT`"
   ([] (setup! (parse (System/getenv "MB_PROMETHEUS_SERVER_PORT"))))
   ([port]
-   (when (not system)
-     (when-not port
-       (log/info "Running prometheus metrics without a webserver"))
-     (global-system/start! system-component #(start-system! port) #(stop-system! %))
-     nil)))
+   (global-system/start! system-component #(start-system! port) #(stop-system! %))
+   nil))
 
 (defn observe-initial-values
   "Observe initial values. Some values need a baseline otherwise their first observed value won't register as a

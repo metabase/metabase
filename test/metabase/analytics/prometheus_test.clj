@@ -407,11 +407,21 @@
         (is (approx= 1 (mt/metric-value system :metabase-embedding-public/response {:status "200"})))
         (is (approx= 1 (mt/metric-value system :metabase-embedding-simple/response {:status "200"})))))))
 
+(deftest start-system-does-not-start-meters-if-the-metrics-port-is-in-use-test
+  (mt/with-prometheus-system! [port _]
+    (let [started? (atom false)]
+      (mt/with-dynamic-fn-redefs [prometheus/start-jvm-meters! (fn [_] (reset! started? true))]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                              #"Failed to initialize Prometheus on port"
+                              (#'prometheus/start-system! port)))
+        (is (false? @started?))))))
+
 (deftest start-system-stops-a-system-whose-reporter-fails-test
   (testing "a start that fails after creating the system stops it again and rethrows"
     (let [stopped (atom [])]
       (with-redefs [prometheus/system nil]
         (mt/with-dynamic-fn-redefs [prometheus/make-prometheus-system (constantly ::system)
+                                    prometheus/start-jvm-meters!      (constantly nil)
                                     prometheus/install-real-reporter! #(throw (ex-info "reporter failed" {}))
                                     prometheus/stop-system!           #(swap! stopped conj %)]
           (is (thrown-with-msg? clojure.lang.ExceptionInfo #"reporter failed" (#'prometheus/start-system! 0)))
@@ -449,6 +459,7 @@
     (let [seen-while-installing (atom ::not-installed)]
       (with-redefs [prometheus/system nil]
         (mt/with-dynamic-fn-redefs [prometheus/make-prometheus-system (constantly ::system)
+                                    prometheus/start-jvm-meters!      (constantly nil)
                                     prometheus/install-real-reporter! #(reset! seen-while-installing
                                                                                @#'prometheus/system)]
           (is (= {:returned ::system, :seen-while-installing nil, :after ::system}
