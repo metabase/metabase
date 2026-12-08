@@ -9,7 +9,6 @@
    [metabase-enterprise.search.semantic.settings :as semantic.settings]
    [metabase-enterprise.search.semantic.test-util :as semantic.tu]
    [metabase.permissions.core :as perms]
-   [metabase.search.core :as search]
    [metabase.search.test-util :as search.tu]
    [metabase.test :as mt]
    [toucan2.core :as t2]))
@@ -80,12 +79,66 @@
               other                 (t2/select-one-pk :model/Collection :name "Cryptozoology")]
           (testing "a keyword hit survives a distant embedding"
             (is (=? {:type "matched", :details {:distance #(> % 0.7)}}
-                    (debug-card id "training"))))
+                    (debug-card id "training" :vector_selection "cutoff"))))
           (testing "the collection filter includes a hit in its own collection"
             (is (=? {:type "matched"} (debug-card id "puppy" :collection home))))
           (testing "the collection filter excludes an otherwise matching hit"
             (is (=? {:type "filtered", :details {:excluded-by "collection"}}
                     (debug-card id "puppy" :collection other)))))))))
+
+(deftest ^:synchronized semantic-debug-keyword-arm-limit-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-temporary-setting-values [additional-search-engines ["semantic"]
+                                       semantic.settings/semantic-search-results-limit 1]
+      (semantic.tu/with-mock-embeddings {"Shared review keyword" [1.0 0.0 0.0 0.0]
+                                         "shared"                [0.0 1.0 0.0 0.0]}
+        (semantic.tu/with-test-db! {:mode :mock-initialized}
+          (mt/with-temp [:model/Collection {collection-id :id} {}
+                         :model/Card       {a :id}             {:name "First fixture", :collection_id collection-id}
+                         :model/Card       {b :id}             {:name "Second fixture", :collection_id collection-id}]
+            (let [[first-id second-id] (sort-by str [a b])]
+              (semantic.tu/upsert-index!
+               (for [id [a b]]
+                 (assoc (first (semantic.tu/mock-documents))
+                        :id id
+                        :name "Shared review keyword"
+                        :searchable_text "Shared review keyword"
+                        :embeddable_text "Shared review keyword"
+                        :collection_id collection-id
+                        :legacy_input {:model "card", :id id, :collection_id collection-id})))
+              (is (=? {:type "matched"}
+                      (debug-card first-id "shared" :vector_selection "cutoff")))
+              (is (=? {:type "ranked-out", :details {:would-be-candidate? true, :distance #(> % 0.7)}}
+                      (debug-card second-id "shared" :vector_selection "cutoff"))))))))))
+
+(deftest ^:synchronized semantic-debug-fallback-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-temporary-setting-values [additional-search-engines ["semantic"]
+                                       search-language "english"
+                                       semantic-search-min-results-threshold 3]
+      (search.tu/with-temp-index-table
+        (semantic.tu/with-mock-embeddings {"Capacity planner"   [1.0 0.0 0.0 0.0]
+                                           "Workforce planning" [0.0 1.0 0.0 0.0]
+                                           "plann"              [1.0 0.0 0.0 0.0]}
+          (semantic.tu/with-test-db! {:mode :mock-initialized}
+            (mt/with-temp [:model/Collection {collection-id :id} {}
+                           :model/Card {planner-id :id :as planner} {:name "Capacity planner", :collection_id collection-id}
+                           :model/Card {id :id :as planning} {:name "Workforce planning", :collection_id collection-id}]
+              (search.tu/index-labelled-documents! {:planner planner, :planning planning}
+                                                   {:planner planner-id, :planning id})
+              (semantic.tu/upsert-index!
+               (for [{:keys [id name collection_id]} [planner planning]]
+                 {:model "card", :id id, :name name, :searchable_text name, :embeddable_text name
+                  :archived false, :collection_id collection_id
+                  :legacy_input {:model "card", :id id, :name name, :collection_id collection_id}}))
+              (let [params   [:q "plann" :search_engine "semantic" :models ["card"] :vector_selection "cutoff"]
+                    diagnose (fn [context]
+                               (apply mt/user-http-request :crowberto :get 200 "search/debug"
+                                      :expected_result_id id :expected_result_type "card" :context context params))]
+                (is (some #(= id (:id %)) (:data (apply mt/user-http-request :crowberto :get 200 "search"
+                                                        :context "api" params))))
+                (is (=? {:type "matched", :details {:distance #(> % 0.7)}} (diagnose "api")))
+                (is (=? {:type "not-matching"} (diagnose "metabot")))))))))))
 
 (deftest ^:synchronized nested-collection-debug-test
   (mt/with-premium-features #{:semantic-search}
@@ -95,9 +148,8 @@
           (mt/with-temp [:model/Collection {root :id} {}
                          :model/Collection {parent :id} {:location (str "/" root "/")}]
             (let [{id :id, child :collection_id} (t2/select-one :model/Card :name "Dog Training Guide")
-                  params [:collection parent :search_engine "semantic" :models ["card"]]]
+                  params [:q "puppy" :context "metabot" :collection parent :search_engine "semantic" :models ["card"]]]
               (t2/update! :model/Collection :id child {:location (str "/" root "/" parent "/")})
-              (search/reindex! {:async? false, :in-place? true})
               (is (some #(= id (:id %)) (:data (apply mt/user-http-request :crowberto :get 200 "search" params))))
               (is (=? {:type "matched"}
                       (apply mt/user-http-request :crowberto :get 200 "search/debug"
