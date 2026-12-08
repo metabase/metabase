@@ -25,6 +25,15 @@ summary: Changes to the Metabase driver interface, listed by release.
   PUBLIC, through a server-level permission of its login, through an object it owns, or through a view or routine in a
   schema it keeps, and a permission that lets the user give itself access, such as ALTER on a role.
 
+- New multimethod `metabase.driver/table-statistics` and feature flag `:table-statistics`, false by default. A driver
+  that supports the flag gives what its database's catalog knows about a table and its fields, at a cost no higher
+  than `:max-cost` (`:metadata`, catalog reads only, or `:scan`, which may read the table's data): `{:row-count {:value
+  n :origin o}, :fields {field-id {:fingerprint <partial>, :values {:complete? b :declared? b :values [...]}, :origin
+  o, :parts {part o}}}}`, with only the parts it has. The schemas are `:metabase.driver/table-statistics.options` and
+  `:metabase.driver/table-statistics.result`. The default returns `{}`. Declare the flag for the driver itself only,
+  as `(= driver :my-driver)`. Sync calls it once for each table in the fingerprint step, with a time limit; when it
+  throws or takes longer, sync uses the sample alone for that database for the rest of the run.
+
 - `metabase.driver.sql-jdbc.sync/sample-json-row-honeysql` `[driver table-identifier json-field-identifiers
   pk-identifiers]` -- new multimethod that returns the query sync uses to sample rows of JSON columns, to find their
   nested field columns. Each JSON value must come back as JSON text. Override it if the driver reads JSON values as
