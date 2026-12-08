@@ -23,6 +23,16 @@ import {
 } from "metabase/querying/filters/utils/dates";
 import type * as Lib from "metabase-lib";
 
+const DATE_PICKER_TYPES: readonly string[] = [
+  "specific",
+  "relative",
+  "exclude",
+];
+
+/** Whether a date operator key is one of the listed "…" options that open a date picker */
+export const isDatePickerType = (key: string): key is DatePickerValueType =>
+  DATE_PICKER_TYPES.includes(key);
+
 const getShortcutGroups = () =>
   getShortcutOptionGroups(
     [...DATE_PICKER_SHORTCUTS],
