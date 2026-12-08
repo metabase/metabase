@@ -22,7 +22,7 @@
   (setting/get-value-of-type :keyword :search-engine))
 
 (defsetting search-engine
-  (i18n/deferred-tru "The engine that serves search. Supported values are :in-place, :appdb, and :semantic. When unset, the best supported engine is used.")
+  (i18n/deferred-tru "The engine that serves search. Supported values are :appdb and :semantic, and :in-place, which is deprecated and will be removed in Metabase 68. When unset, the best supported engine is used.")
   :visibility :authenticated
   :export?    false
   :setter     :none
