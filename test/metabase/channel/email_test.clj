@@ -17,6 +17,7 @@
    [metabase.test.util :as tu]
    [metabase.test.util.dynamic-redefs :as dynamic-redefs]
    [metabase.util :as u :refer [prog1]]
+   [metabase.util.encryption :as encryption]
    [metabase.util.retry :as retry]
    [postal.core :as postal]
    [postal.message :as message]
@@ -654,3 +655,52 @@
                              [[csv]            ["multipart/mixed" "text/csv"]]]]
       (testing (mapv :type body)
         (is (= expected (mime-tree (sent-jmessage! body))))))))
+
+(deftest smtp-settings-digest-password-test
+  (letfn [(digest [secret-key]
+            (with-redefs [encryption/default-secret-key secret-key]
+              (email/smtp-settings-digest)))]
+    (tu/with-temporary-setting-values [email-smtp-host     "smtp.example.com"
+                                       email-smtp-port     587
+                                       email-smtp-username "mailer@example.com"
+                                       email-smtp-password nil]
+      (let [secret-key (encryption/secret-key->hash "Orw0AAyzkO/kPTLJRxiyKoBHXa/d6ZcO+p+gpZO/wSQ=")]
+        (testing "an env password is left out of the digest without an encryption key"
+          (is (= (tu/with-temp-env-var-value! [mb-email-smtp-password "Summer2026!"] (digest nil))
+                 (tu/with-temp-env-var-value! [mb-email-smtp-password "hunter2"] (digest nil)))))
+        (testing "an env password is in the digest with an encryption key"
+          (is (not= (tu/with-temp-env-var-value! [mb-email-smtp-password "Summer2026!"] (digest secret-key))
+                    (tu/with-temp-env-var-value! [mb-email-smtp-password "hunter2"] (digest secret-key)))))
+        (testing "a password saved in the app DB is in the digest without an encryption key"
+          (is (not= (tu/with-temporary-setting-values [email-smtp-password "Summer2026!"] (digest nil))
+                    (tu/with-temporary-setting-values [email-smtp-password "hunter2"] (digest nil)))))))))
+
+(deftest check-smtp-connection-test
+  (testing "throws without connecting when no SMTP host is set"
+    (let [connected? (atom false)]
+      (dynamic-redefs/with-dynamic-fn-redefs [email/smtp-connect (fn [& _] (reset! connected? true))]
+        (tu/with-temporary-setting-values [email-smtp-host nil]
+          (is (thrown-with-msg? Exception #"SMTP host is not set"
+                                (email/check-smtp-connection)))))
+      (is (false? @connected?))))
+  (testing "connects with the settings that sending uses, and sends nothing"
+    (let [connected (atom nil)
+          sent?     (atom false)]
+      (dynamic-redefs/with-dynamic-fn-redefs [email/smtp-connect (fn [settings & _] (reset! connected settings))
+                                              email/send-email!   (fn [& _] (reset! sent? true))]
+        (tu/with-temporary-setting-values [email-smtp-host     "smtp.example.com"
+                                           email-smtp-port     587
+                                           email-smtp-username "user"
+                                           email-smtp-password "pass"
+                                           email-smtp-security :starttls]
+          (email/check-smtp-connection)))
+      (is (=? {:host "smtp.example.com", :port 587, :user "user", :pass "pass", :starttls.required true}
+              @connected))
+      (is (false? @sent?))))
+  (testing "throws when the server can't be reached"
+    (tu/with-temporary-setting-values [email-smtp-host     "localhost"
+                                       ;; nothing listens on port 1
+                                       email-smtp-port     1
+                                       email-smtp-security :none]
+      (is (thrown? javax.mail.MessagingException
+                   (email/check-smtp-connection))))))

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import { type RouteObject, toRouteObjects } from "metabase/router";
+import { Outlet, type RouteObject, toRouteObjects } from "metabase/router";
 import {
   getAiControlsRoutes,
   getAiControlsUpsellRoutes,
@@ -52,7 +52,7 @@ const FACTORIES: [string, ReactNode, number][] = [
   ["python transforms", getPythonTransformsRoutes(), 2],
   ["model replacement", getTransformToolsRoutes(), 1],
   ["data studio dependencies", getDataStudioDependencyRoutes(), 1],
-  ["data apps", getDataAppRoutes(), 3],
+  ["data apps", getDataAppRoutes(Outlet), 4],
 ];
 
 describe("lazy plugin routes", () => {

@@ -103,7 +103,7 @@ To connect to Azure SQL, set the port to 1433. Under **Authentication method**, 
 - **Azure AD - Service principal (certificate)**: Same as service principal, but authenticates with the app registration's certificate.  Upload the **Client certificate**.
   - If the certificate needs a password, provide the password in **Certificate password**.
   - If the private key is stored in a separate file, provide the key in **Client key**. If the key is encrypted, fill in its password in **Client key password**.
-- **Azure AD - Managed identity**: This mode only works when Metabase runs inside Azure. Metabase authenticates using the [managed identity](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview) assigned to the compute that your Metabase is running on (App Service, Container Apps, VM, AKS). To use the default identity, leave **Managed identity client ID** blank. You can also fill in a specific user-assigned managed identity. 
+- **Azure AD - Managed identity**: Only available on self-hosted Metabase that runs inside Azure, not on Metabase Cloud. Metabase authenticates using the [managed identity](https://learn.microsoft.com/en-us/entra/identity/managed-identities-azure-resources/overview) assigned to the compute that your Metabase is running on (App Service, Container Apps, VM, AKS). To use the default identity, leave **Managed identity client ID** blank. You can also fill in a specific user-assigned managed identity. 
 
 ## Writable connection
 

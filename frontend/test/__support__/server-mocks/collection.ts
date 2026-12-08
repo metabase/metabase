@@ -1,6 +1,7 @@
 import fetchMock from "fetch-mock";
 
 import { ROOT_COLLECTION } from "metabase/common/collections/constants";
+import type { StaleCollectionItem } from "metabase-enterprise/clean_up/types";
 import type {
   Collection,
   CollectionId,
@@ -9,10 +10,15 @@ import type {
   Dashboard,
   DashboardQuestionCandidate,
 } from "metabase-types/api";
-import { createMockCollection } from "metabase-types/api/mocks";
+import {
+  createMockCard,
+  createMockCollection,
+  createMockDashboard,
+} from "metabase-types/api/mocks";
 
 import { PERMISSION_ERROR } from "./constants";
 import type { MockResponse } from "./types";
+import { parseObjectRequestBody } from "./util";
 
 const mockTrashCollection = createMockCollection({
   id: 20000000,
@@ -241,6 +247,32 @@ export function setupCollectionItemsEndpoint({
   );
 }
 
+/**
+ * Serves `GET /api/collection/:id/items` and its `metadata` for every
+ * collection, from the items that `getItems` returns for the collection when
+ * the request arrives. Thus a write that moves an item shows in the next
+ * request. It filters and paginates the items like
+ * `setupCollectionItemsEndpoint`.
+ */
+export function setupCollectionItemsByIdEndpoints(
+  getItems: (collectionId: CollectionId) => CollectionItem[],
+) {
+  const getCollectionId = (id: string | undefined): CollectionId =>
+    id === "root" ? "root" : Number(id);
+  fetchMock.get("express:/api/collection/:id/items", (call) =>
+    handleCollectionItemsResponse({
+      call,
+      collectionItems: getItems(getCollectionId(call.expressParams?.id)),
+    }),
+  );
+  fetchMock.get("express:/api/collection/:id/items/metadata", (call) =>
+    collectionItemsMetadata(
+      call,
+      getItems(getCollectionId(call.expressParams?.id)),
+    ),
+  );
+}
+
 export function setupTenantCollectionItemsEndpoint({
   collection,
   collectionItems = [],
@@ -311,6 +343,61 @@ export function setupRootCollectionItemsEndpoint({
       };
     },
     { name: "root-collection-items" },
+  );
+}
+
+/**
+ * Serves the root collection of each namespace. `GET /api/collection/root`
+ * returns `rootCollection` with the requested `namespace`.
+ * `GET /api/collection/root/items` returns `rootCollectionItems` without a
+ * `namespace`, the items in `namespaceRootItems` for a listed namespace, and no
+ * items for other namespaces.
+ *
+ * Register it before `setupCollectionsEndpoints` and
+ * `setupCollectionByIdEndpoint`: fetch-mock answers with the first route that
+ * matches.
+ */
+export function setupNamespacedRootCollectionEndpoints({
+  rootCollection,
+  rootCollectionItems,
+  namespaceRootItems = {},
+  delay,
+}: {
+  rootCollection: Collection;
+  rootCollectionItems: CollectionItem[];
+  namespaceRootItems?: Partial<
+    Record<NonNullable<CollectionNamespace>, CollectionItem[]>
+  >;
+  delay?: number;
+}) {
+  const getNamespace = (url: string) =>
+    new URL(url).searchParams.get("namespace");
+  const itemsByNamespace = new Map<string, CollectionItem[]>(
+    Object.entries(namespaceRootItems),
+  );
+
+  fetchMock.get(
+    "path:/api/collection/root",
+    (call) => ({ ...rootCollection, namespace: getNamespace(call.url) }),
+    { name: "namespaced-collection-root", delay },
+  );
+  fetchMock.get(
+    "path:/api/collection/root/items",
+    (call) => {
+      const namespace = getNamespace(call.url);
+      const items =
+        namespace == null
+          ? rootCollectionItems
+          : (itemsByNamespace.get(namespace) ?? []);
+      return {
+        data: items,
+        total: items.length,
+        models: [],
+        limit: null,
+        offset: null,
+      };
+    },
+    { name: "namespaced-root-collection-items", delay },
   );
 }
 
@@ -439,6 +526,8 @@ export function setupDashboardQuestionCandidatesEndpoint(
   });
 }
 
+const STALE_ITEMS_ROUTE_NAME = "stale-items";
+
 /**
  * Mocks the stale item count request (`GET /api/ee/stale/:id?limit=0`). When
  * `collectionId` or `beforeDate` is given, a request for another collection or
@@ -463,8 +552,125 @@ export function setupStaleItemsEndpoint(
         params.get("limit") === "0";
       return { data: [], total: isMatch ? total : 0, limit: 0, offset: 0 };
     },
-    { name: "stale-items" },
+    { name: STALE_ITEMS_ROUTE_NAME },
   );
+}
+
+/**
+ * Serves `GET /api/ee/stale/:id` from a store of stale items, the way the
+ * backend does: it lists the unarchived items of the collection that were last
+ * used before `before_date`, sorts them by `sort_column` and `sort_direction`,
+ * and paginates them by `limit` and `offset`. With `is_recursive`, it also
+ * lists the items whose collection `location` contains the collection. An item
+ * with a `collection_id` of `null` is in the root collection.
+ *
+ * `PUT /api/card/:id` and `PUT /api/dashboard/:id` store the `archived` flag of
+ * the request on the stored item. A request for an id that is not in the store
+ * gets a 404.
+ */
+export function setupStaleItemsStoreEndpoints(
+  initialItems: StaleCollectionItem[],
+) {
+  const items = initialItems.map((item) => ({ ...item }));
+
+  fetchMock.get(
+    "express:/api/ee/stale/:id",
+    ({ url, expressParams }) => {
+      const params = new URL(url).searchParams;
+      const collectionId = expressParams?.id ?? "";
+      const beforeDate = params.get("before_date") ?? "";
+      const isRecursive = params.get("is_recursive") === "true";
+      const limit = Number(params.get("limit") ?? 50);
+      const offset = Number(params.get("offset") ?? 0);
+      const sortColumn = params.get("sort_column") ?? "name";
+      const sortDirection = params.get("sort_direction") ?? "asc";
+
+      const isInCollection = (item: StaleCollectionItem) =>
+        String(item.collection_id ?? "root") === collectionId ||
+        (isRecursive &&
+          (collectionId === "root" ||
+            (item.collection?.location ?? "").includes(`/${collectionId}/`)));
+      const compareItems = (a: StaleCollectionItem, b: StaleCollectionItem) => {
+        const order =
+          sortColumn === "last_used_at"
+            ? a.last_used_at.localeCompare(b.last_used_at)
+            : a.name.localeCompare(b.name);
+        return sortDirection === "desc" ? -order : order;
+      };
+      const matchingItems = items
+        .filter((item) => !item.archived)
+        .filter(isInCollection)
+        .filter((item) => item.last_used_at < beforeDate)
+        .sort(compareItems);
+
+      return {
+        data: matchingItems.slice(offset, offset + limit),
+        total: matchingItems.length,
+        limit,
+        offset,
+      };
+    },
+    { name: STALE_ITEMS_ROUTE_NAME },
+  );
+
+  const archiveItem = ({
+    id,
+    models,
+    body,
+  }: {
+    id: number;
+    models: CollectionItem["model"][];
+    body: Record<string, unknown>;
+  }) => {
+    const item = items.find(
+      (item) => item.id === id && models.includes(item.model),
+    );
+    if (item == null) {
+      return undefined;
+    }
+    item.archived = body.archived === true;
+    return item.archived;
+  };
+
+  fetchMock.put("express:/api/card/:id", (call) => {
+    const id = Number(call.expressParams?.id);
+    const archived = archiveItem({
+      id,
+      models: ["card", "dataset", "metric"],
+      body: parseObjectRequestBody(call),
+    });
+    return archived == null ? 404 : createMockCard({ id, archived });
+  });
+  fetchMock.put("express:/api/dashboard/:id", (call) => {
+    const id = Number(call.expressParams?.id);
+    const archived = archiveItem({
+      id,
+      models: ["dashboard"],
+      body: parseObjectRequestBody(call),
+    });
+    return archived == null ? 404 : createMockDashboard({ id, archived });
+  });
+
+  return {
+    /** The items as the store keeps them now. */
+    getItems: () => items.map((item) => ({ ...item })),
+    /** The URL of the last request for stale items. */
+    getLastRequestUrl: () => {
+      const call = fetchMock.callHistory.lastCall(STALE_ITEMS_ROUTE_NAME);
+      return call == null ? undefined : new URL(call.url);
+    },
+  };
+}
+
+/**
+ * Replaces the route of `setupStaleItemsStoreEndpoints` or
+ * `setupStaleItemsEndpoint` with one that answers with `status`.
+ */
+export function setupStaleItemsEndpointWithError(status = 500) {
+  fetchMock.removeRoute(STALE_ITEMS_ROUTE_NAME);
+  fetchMock.get("express:/api/ee/stale/:id", status, {
+    name: STALE_ITEMS_ROUTE_NAME,
+  });
 }
 
 export function setupCreateCollectionEndpoint(

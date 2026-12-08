@@ -500,6 +500,23 @@
           (finally
             (t2/delete! :model/User :email email)))))))
 
+(deftest stand-in-email-domain-is-only-for-stand-ins-test
+  (let [stand-in-email (str "permission-preview-group-1@" user/stand-in-email-domain)]
+    (testing "a personal user can't be created with a stand-in address, in any case"
+      (doseq [email [stand-in-email (u/upper-case-en stand-in-email)]]
+        (is (thrown-with-msg? Exception #"Invalid email"
+                              (user/create-users! [{:email email}])))
+        (is (not (t2/exists? :model/User :email (u/lower-case-en email))))))
+    (testing "a personal user can't change their email to a stand-in address"
+      (mt/with-temp [:model/User {user-id :id} {}]
+        (is (thrown-with-msg? Exception #"Invalid email"
+                              (user/update-users! [{:id user-id :email stand-in-email}])))
+        (is (not= stand-in-email (t2/select-one-fn :email :model/User :id user-id)))))
+    (testing "guard: a stand-in can be created and keeps its address on update"
+      (mt/with-model-cleanup [:model/User]
+        (let [[{user-id :id}] (user/create-users! [{:email stand-in-email :type :permission-preview :is_active false}])]
+          (is (nil? (user/update-users! [{:id user-id :email stand-in-email :first_name "Stand-in"}]))))))))
+
 (deftest create-users-with-different-columns-keeps-defaults-test
   (mt/with-model-cleanup [:model/User]
     (let [emails [(mt/random-email) (mt/random-email)]
@@ -1091,8 +1108,18 @@
 
 (deftest demoted-admin-loses-worktree-checkout-test
   (when config/ee-available?
-    (mt/with-temp [:model/User                   {user-id :id}     {:is_superuser true}
-                   :model/RemoteSyncWorktree     {worktree-id :id} {:branch "test-branch"}
-                   :model/RemoteSyncWorktreeUser _                 {:user_id user-id :worktree_id worktree-id}]
-      (user/update-users! [{:id user-id :is_superuser false}])
-      (is (not (t2/exists? :model/RemoteSyncWorktreeUser :user_id user-id))))))
+    (testing "admin demoted by user update"
+      (mt/with-temp [:model/User                   {user-id :id}     {:is_superuser true}
+                     :model/RemoteSyncWorktree     {worktree-id :id} {:branch "test-branch"}
+                     :model/RemoteSyncWorktreeUser _                 {:user_id user-id :worktree_id worktree-id}]
+        (user/update-users! [{:id user-id :is_superuser false}])
+        (is (not (t2/exists? :model/RemoteSyncWorktreeUser :user_id user-id)))))
+    (testing "admin removed from Administrators group"
+      (mt/with-temp [:model/User                   {user-id :id}     {}
+                     :model/RemoteSyncWorktree     {worktree-id :id} {:branch "test-branch"}
+                     :model/RemoteSyncWorktreeUser _                 {:user_id user-id :worktree_id worktree-id}]
+        (perms-group-membership/add-users-to-groups! [{:user user-id :group (perms-group/admin)}])
+        (is (true? (t2/select-one-fn :is_superuser :model/User :id user-id)))
+        (perms-group-membership/remove-users-from-groups! [user-id] [(perms-group/admin)])
+        (is (false? (t2/select-one-fn :is_superuser :model/User :id user-id)))
+        (is (not (t2/exists? :model/RemoteSyncWorktreeUser :user_id user-id)))))))

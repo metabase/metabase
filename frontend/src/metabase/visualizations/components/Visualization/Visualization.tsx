@@ -48,6 +48,7 @@ import {
   type OnBrush,
   type OnOpenChartSettings,
   type OnUpdateGoalWarning,
+  type OnUpdateVisualizationSettings,
   type VisualizationPassThroughProps,
   isRegularClickAction,
 } from "metabase/visualizations/types";
@@ -184,10 +185,7 @@ type VisualizationOwnProps = {
   onHeaderColumnReorder?: (columnIndex: number) => void;
   onChangeLocation?: (location: Location) => void;
   onUpdateQuestion?: (question: Question) => void;
-  onUpdateVisualizationSettings?: (
-    settings: VisualizationSettings,
-    question?: Question,
-  ) => void;
+  onUpdateVisualizationSettings?: OnUpdateVisualizationSettings;
   onUpdateWarnings?: (warnings: string[]) => void;
   onUpdateGoalWarning?: OnUpdateGoalWarning;
   onVisualizationRendered?: (series: Series) => void;

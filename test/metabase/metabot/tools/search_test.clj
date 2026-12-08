@@ -182,6 +182,102 @@
          (is (= {:class :recoverable :code ::search/search-failed}
                 (:error (invoke-search [#'search/search-tool] {:keyword_queries ["broken" "also broken"]})))))))))
 
+(def ^:private weak-note
+  (str "Results marked weak_match=\"true\" are only loosely related by meaning to the semantic queries. "
+       "Check their names and descriptions before using one."))
+
+(deftest weak-matches-follow-strong-ones-test
+  (mt/with-premium-features #{:semantic-search}
+    (mt/with-test-user :rasta
+      (do-with-search-stub!
+       [:search.engine/semantic]
+       ;; Leads ranks above Pipeline, so only listing weak hits last puts Pipeline first.
+       {"sales pipeline" [{:id 2 :model "card" :name "Leads" :weak_match true}
+                          {:id 1 :model "card" :name "Pipeline"}
+                          {:id 3 :model "card" :name "Opportunities" :weak_match true}]
+        "opportunities"  [{:id 3 :model "card" :name "Opportunities"}]
+        "far away"       [{:id 4 :model "card" :name "Holidays" :weak_match true}]}
+       (fn []
+         (testing "a hit a keyword search also found is not weak, and weak hits come last"
+           (let [{:keys [output structured-output data-parts]}
+                 (invoke-search [#'search/search-tool] {:semantic_queries ["sales pipeline"]
+                                                        :keyword_queries  ["opportunities"]})]
+             ;; Pipeline and Opportunities each lead one strong list, so they tie and either may come first.
+             (is (= #{[3 nil] [1 nil]} (set (take 2 (map (juxt :id :weak_match) (:data structured-output))))))
+             (is (= [2 true] ((juxt :id :weak_match) (last (:data structured-output)))))
+             (let [items (get-in data-parts [0 :data :results])]
+               (is (= 3 (count items)))
+               (is (= [2] (mapv :id (filter :weak_match items)))))
+             (is (str/includes? output "name=\"Leads\" weak_match=\"true\""))
+             (is (not (str/includes? output "name=\"Pipeline\" weak_match")))
+             (is (= ["Total results: 3" weak-note] (result-notes output)))))
+         (testing "weak hits page with the others, but don't count towards the total that promises more results"
+           (is (=? {:total 3 :strong-total 1}
+                   (meta (search/search {:semantic-queries ["sales pipeline"] :limit 1})))))
+         (testing "a page of only weak hits says that nothing is a close match"
+           (let [notes (result-notes (:output (invoke-search [#'search/search-tool]
+                                                             {:semantic_queries ["far away"]})))]
+             (is (= ["Total results: 1" "<no-close-matches>"] (take 2 notes)))
+             (is (= "</no-close-matches>" (last notes))))))))))
+
+(deftest weak-hits-do-not-reorder-strong-ones-test
+  (testing "a weak hit ranked above strong ones in a query's list leaves their fused order as it is without it"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-test-user :rasta
+        (let [card       (fn [id] {:id id :model "card" :name (str "Card " id)})
+              weak       (assoc (card 9) :weak_match true)
+              ids        (fn [lists]
+                           (do-with-search-stub!
+                            [:search.engine/semantic]
+                            lists
+                            #(mapv :id (search/search {:semantic-queries ["first query" "second query"]}))))
+              ;; Folding the weak hit into the first list's ranks would put card 2 ahead of card 3.
+              lists      {"first query"  [(card 1) (card 2) weak (card 3)]
+                          "second query" [(card 3) (card 2)]}
+              strong-ids (ids (update lists "first query" #(vec (remove :weak_match %))))]
+          (is (= [1 3 2] strong-ids))
+          (is (= (conj strong-ids 9) (ids lists))))))))
+
+(deftest strong-hits-take-no-place-in-the-weak-ranking-test
+  (testing "a hit strong for one query and weak for others takes no rank among the weak hits"
+    (mt/with-premium-features #{:semantic-search}
+      (mt/with-test-user :rasta
+        (let [card  (fn [id] {:id id :model "card" :name (str "Card " id)})
+              weak  (fn [id] (assoc (card id) :weak_match true))
+              ;; Card 7 is strong for the last query. Ranked ahead of card 9 in two weak lists, it would leave card 9
+              ;; second in each, behind card 8, which is first in one list and second in another.
+              lists {"a" [(weak 7) (weak 9)]
+                     "b" [(weak 7) (weak 9)]
+                     "c" [(weak 8)]
+                     "d" [(weak 10) (weak 8)]
+                     "e" [(card 7)]}]
+          (is (= [7 9 8 10]
+                 (do-with-search-stub!
+                  [:search.engine/semantic]
+                  lists
+                  #(mapv :id (search/search {:semantic-queries ["a" "b" "c" "d" "e"]}))))))))))
+
+(deftest vector-selection-setting-reaches-the-search-context-test
+  (mt/with-test-user :rasta
+    (let [contexts (atom [])]
+      (mt/with-dynamic-fn-redefs [perms/impersonated-user?     (constantly false)
+                                  perms/sandboxed-user?        (constantly false)
+                                  search.engine/active-engines (constantly [:search.engine/semantic])
+                                  search-core/ranked-results   (fn [ctx] (swap! contexts conj ctx) [])]
+        (testing "the default rule tops searches up to 10"
+          (search/search {:semantic-queries ["orders"]})
+          (is (=? [{:vector-selection :floor :vector-k 10}] @contexts)))
+        (reset! contexts [])
+        (testing "a changed vector count reaches the search context"
+          (mt/with-temporary-setting-values [metabot-search-vector-k 20]
+            (search/search {:semantic-queries ["orders"]})
+            (is (=? [{:vector-selection :floor, :vector-k 20}] @contexts))))
+        (reset! contexts [])
+        (testing "the cutoff rule leaves the context as it was"
+          (mt/with-temporary-setting-values [metabot-search-vector-selection :cutoff]
+            (search/search {:semantic-queries ["orders"]})
+            (is (not-any? :vector-selection @contexts))))))))
+
 (deftest empty-search-explains-itself-test
   (let [explain (fn [tool-var args metabot]
                   (let [{:keys [output structured-output]} (invoke-search [tool-var] args metabot nil)]
@@ -382,7 +478,7 @@
   "Call `(thunk permits)` with Metabot's search turns bound to a fresh fair semaphore of `n` permits and `wait-ms`."
   [n wait-ms thunk]
   (let [permits (Semaphore. n true)]
-    (mc/binding @#'search/search-turns {:permits permits :wait-ms wait-ms} #(thunk permits))))
+    (mc/with-bindings* {@#'search/search-turns {:permits permits, :wait-ms wait-ms}} thunk permits)))
 
 (defn- term-search!
   "Start a keyword search for `queries` on another thread."
@@ -557,7 +653,7 @@
                (mt/with-log-messages-for-level [logs [metabase.metabot.tools.search :error]]
                  (let [results (search* {:partial-results? true})]
                    (is (= [1] (map :id results)))
-                   (is (= {:total 1 :failed-queries ["broken"]} (meta results)))
+                   (is (= {:total 1 :strong-total 1 :failed-queries ["broken"]} (meta results)))
                    (is (=? [{:level :error :e #(= "Search index unavailable" (ex-message %))}] (logs))))))
              (testing "without partial-results?, any failure fails the search"
                (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Search index unavailable" (search* {}))))
@@ -575,7 +671,7 @@
                                                    (if (= :search.engine/appdb engine)
                                                      [(str/join " OR " terms)]
                                                      terms))]
-           (is (= {:total 1 :failed-queries ["a" "b"]}
+           (is (= {:total 1 :strong-total 1 :failed-queries ["a" "b"]}
                   (meta (search/search {:semantic-queries ["orders"]
                                         :term-queries     ["a" "b"]
                                         :entity-types     ["question"]

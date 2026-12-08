@@ -972,7 +972,7 @@
    Metric results also identify the source to use with `[metric, {}, <portable_entity_id>]` in an aggregation.
    `base_table_fully_qualified_name` and `database_name` identify a table source; `source_card_portable_entity_id`
    identifies a card source. `source_unavailable` means that no usable source can be offered."
-  [{:keys [id type name description verified official curated can_write data_layer collection
+  [{:keys [id type name description verified official curated can_write data_layer collection weak_match
            database_id database_name database_engine database_schema portable_entity_id
            base_table_portable_fk source_card_name source_card_portable_entity_id source_unavailable]}]
   (let [fqn (cond
@@ -996,6 +996,7 @@
                     (when-let [uri-type (search-result-uri-type type)]
                       (metabase-uri uri-type id)))
       :search_name name
+      :search_weak_match (boolean weak_match)
       :search_has_verified (some? verified)
       :search_verified verified
       :search_has_official (some? official)

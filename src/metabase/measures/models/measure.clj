@@ -119,6 +119,14 @@
         (log/errorf "Error calculating Measure description: %s" (ex-message e))
         nil))))
 
+(methodical/defmethod t2/batched-hydrate [:model/Measure :table]
+  "The whole Table of each of `measures`."
+  [_model k measures]
+  (mi/instances-with-hydrated-data
+   measures k
+   #(measures.db/tables-by-ids (distinct (keep :table_id measures)))
+   :table_id))
+
 (methodical/defmethod t2.hydrate/batched-hydrate [:model/Measure :definition_description]
   [_model _key measures]
   (for [measure measures]
@@ -126,10 +134,18 @@
 
 ;;; ----------------------------------------------------- Writes -----------------------------------------------------
 
+(defn- check-definition
+  "Throws a 400 unless `definition` fits a Measure."
+  [definition]
+  (mu/validate-throw ::measures.schema/measure.definition (lib-be/normalize-query definition)))
+
 (defn- check-definitions-of-new-measures
-  "Throws unless every Measure that the definition of each of the new Measure `rows` refers to exists."
+  "Throws unless the definition of each of the new Measure `rows` fits a Measure and every Measure it refers to exists."
   [rows]
-  (run! #(lib/check-measure-overwrite nil (lib-be/normalize-query (:definition %))) rows))
+  (run! (fn [{:keys [definition]}]
+          (check-definition definition)
+          (lib/check-measure-overwrite nil (lib-be/normalize-query definition)))
+        rows))
 
 (mu/defn create-measures! :- [:sequential (ms/InstanceOf :model/Measure)]
   "Insert the Measure `rows` and return the inserted instances, in one transaction, publishing their create event, a
@@ -152,9 +168,12 @@
 (defn- check-measure-updates
   "Throw a 400 unless every one of `updates`, over the Measures `id->stored`, satisfies these rules:
 
+  - a new definition fits a Measure
   - a new definition does not refer to the Measure itself or make a cycle of Measures"
   [updates id->stored]
   (doseq [{:keys [id] :as row} updates]
+    (when (contains? row :definition)
+      (check-definition (:definition row)))
     (check-changed-definition [id] (dissoc row :id) id->stored)))
 
 (defn- assoc-measure-tables

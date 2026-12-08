@@ -82,4 +82,17 @@ describe("scenarios > models list view", () => {
       .should("be.visible");
     cy.findByTestId("list-view").should("be.visible");
   });
+
+  it("should not scroll main element while customizing list layout (metabase#76997)", () => {
+    H.openQuestionActions();
+    H.popover().findByTextEnsureVisible("Edit metadata").click();
+    cy.findByTestId("dataset-edit-bar").findByText("Settings").click();
+    cy.findByTestId("sidebar-right").findByText("List").click();
+    cy.findByRole("button", { name: "Customize the List layout" }).click();
+    cy.findByTestId("list-view-left-columns").should("be.visible");
+
+    cy.get("main").should(($main) => {
+      expect($main[0].scrollHeight).to.be.at.most($main[0].clientHeight);
+    });
+  });
 });

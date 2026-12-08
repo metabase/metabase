@@ -1,12 +1,15 @@
 (ns metabase-enterprise.dependencies.task.util-test
   (:require
    [clojure.test :refer :all]
+   [metabase-enterprise.dependencies.db :as dependencies.db]
    [metabase-enterprise.dependencies.settings :as deps.settings]
    [metabase-enterprise.dependencies.task.analysis-finding]
-   [metabase-enterprise.dependencies.task.dependency]
+   [metabase-enterprise.dependencies.task.dependency :as task.dependency]
    [metabase-enterprise.dependencies.task.result-metadata :as task.result-metadata]
    [metabase-enterprise.dependencies.task.util :as task.util]
    [metabase.app-db.core :as mdb]
+   [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.remote-sync.worktree-test-util :as worktree.tu]
    [metabase.task.core :as task]
    [metabase.task.test-util :as task.tu]
@@ -27,7 +30,7 @@
 (defn- seconds-until-next-run ^long []
   (let [fire-time (.getNextFireTime (.getTrigger ^Scheduler (task/scheduler)
                                                  (TriggerKey. "metabase.dependencies.task.result-metadata.trigger")))]
-    (quot (- (.getTime ^Date fire-time) (System/currentTimeMillis)) 1000)))
+    (quot (- (.getTime ^Date fire-time) (u/now-epoch-ms)) 1000)))
 
 (deftest schedule-run-keeps-earlier-run-test
   (testing "scheduling a later run keeps a run already pending earlier, and an earlier run replaces a later one"
@@ -72,7 +75,7 @@
   "Run a batch of `job` the way a `kind` of runner does."
   [kind job]
   (case kind
-    :in-place  (task.util/run-batch-in-place! job)
+    :in-place  (task.util/run-batch-in-place! job {})
     :scheduled (task.util/run-and-reschedule! nil job)))
 
 (defn- runner-waiting?
@@ -83,18 +86,20 @@
 
 (deftest run-batch-in-place-test
   (testing "a batch run in place says whether it took anything"
-    (is (= :worked (task.util/run-batch-in-place! (test-job "test.worked" 1 (constantly 1)))))
-    (is (= :idle (task.util/run-batch-in-place! (test-job "test.idle" 1 (constantly nil))))))
+    (is (= :worked (task.util/run-batch-in-place! (test-job "test.worked" 1 (constantly 1)) {})))
+    (is (= :idle (task.util/run-batch-in-place! (test-job "test.idle" 1 (constantly nil)) {}))))
   (testing "a batch size that isn't positive disables the job"
-    (is (= :disabled (task.util/run-batch-in-place! (test-job "test.disabled" 0 #(throw (ex-info "ran" {})))))))
+    (is (= :disabled (task.util/run-batch-in-place! (test-job "test.disabled" 0 #(throw (ex-info "ran" {}))) {}))))
   (testing "a batch does not hold up a batch of another job"
     (let [inner (promise)]
       (task.util/run-batch-in-place!
        (test-job "test.outer" 1 (fn [_]
                                   (deliver inner (deref (future (task.util/run-batch-in-place!
-                                                                 (test-job "test.inner" 1 (constantly nil))))
+                                                                 (test-job "test.inner" 1 (constantly nil))
+                                                                 {}))
                                                         10000 :blocked))
-                                  nil)))
+                                  nil))
+       {})
       (is (= :idle @inner)))))
 
 (deftest batches-of-one-job-do-not-overlap-test
@@ -138,6 +143,53 @@
       (is (not= ::timed-out (deref drain 10000 ::timed-out)))
       (is (not= ::timed-out (deref scheduled 10000 ::timed-out)))
       (is (= [:drain :scheduled :drain :drain] @events)))))
+
+(defn- venues-query
+  "A query of the venues table."
+  []
+  (let [mp (mt/metadata-provider)]
+    (lib/query mp (lib.metadata/table mp (mt/id :venues)))))
+
+(deftest ^:synchronized runners-on-different-nodes-claim-the-same-entity-test
+  (testing "two runners on nodes that share the app DB but no JVM lock both read an entity without a status before
+           either inserts one, and both claim it without failing"
+    (mt/with-premium-features #{:dependencies}
+      (mt/with-temp [:model/Card {card-id :id} {:dataset_query (venues-query)}]
+        (mt/with-model-cleanup [:model/Dependency :model/DependencyStatus]
+          (let [pending-statuses (mt/original-fn #'dependencies.db/pending-statuses)
+                both-read        (CountDownLatch. 2)
+                arrivals         (atom 0)
+                has-status?      #(t2/exists? :model/DependencyStatus :entity_type "card" :entity_id card-id)
+                read-together    (fn [entity-type & args]
+                                   ;; only this test's card, so each runner reads it as missing
+                                   (let [statuses (filterv #(and (= :card entity-type) (= card-id (:entity_id %)))
+                                                           (apply pending-statuses entity-type args))]
+                                     (when (and (seq statuses) (pos? (.getCount both-read)))
+                                       (.countDown both-read)
+                                       (.await both-read 30 TimeUnit/SECONDS)
+                                       ;; the second runner to get here inserts only once the first one's status
+                                       ;; exists, so its insert always meets it
+                                       (when (= 2 (swap! arrivals inc))
+                                         (u/poll {:thunk has-status? :done? true? :timeout-ms 30000 :interval-ms 5})))
+                                     statuses))
+                run-in-place!    #(try
+                                    (task.util/run-batch-in-place! @#'task.dependency/job {})
+                                    (catch Throwable e e))]
+            (mt/with-dynamic-fn-redefs [;; each node has a lock of its own
+                                        task.util/batch-lock             (fn [_job] (ReentrantLock. true))
+                                        dependencies.db/pending-statuses read-together]
+              (let [runs (doall (repeatedly 2 #(future (run-in-place!))))]
+                (is (= [:worked :worked] (map #(deref % 60000 ::timed-out) runs))
+                    "both runners take the card without failing or hanging")
+                (is (= 0 (.getCount both-read)) "both runners read the card before either inserted its status"))
+              (testing "later batches compute the card until its count is clear"
+                (is (= :drained (task.util/drain! [run-in-place!])))))
+            (is (= [{:stale 0 :fail_count 0}]
+                   (t2/select [:model/DependencyStatus :stale :fail_count] :entity_type "card" :entity_id card-id))
+                "the card has one status, cleared")
+            (is (= [[:table (mt/id :venues)]]
+                   (t2/select-fn-vec (juxt :to_entity_type :to_entity_id) :model/Dependency
+                                     :from_entity_type "card" :from_entity_id card-id)))))))))
 
 (deftest ^:synchronized jobs-run-in-every-worktree-test
   (worktree.tu/with-worktree [worktree-id]

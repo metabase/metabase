@@ -441,6 +441,37 @@
                                     [3 "Artisan"]]}
                         (mt/user-http-request :crowberto :get 200 (format "field/%d/values" (mt/id :venues :category_id))))))))))
 
+(deftest field-values-requests-share-in-flight-scan-test
+  (testing "GET /api/field/:id/values requests made while the values of the Field are being fetched wait on that fetch instead of each scanning the warehouse again (#66342)"
+    (mt/test-driver :h2
+      (mt/with-temp-copy-of-db
+        (let [field-id             (mt/id :categories :name)
+              scans                (atom 0)
+              started              (promise)
+              release              (promise)
+              real-distinct-values (mt/original-fn #'field-values/distinct-values)
+              request              #(mt/user-http-request :crowberto :get 200 (format "field/%d/values" field-id))]
+          (mt/user-http-request :crowberto :post 200 (format "field/%d/discard_values" field-id))
+          (mt/with-dynamic-fn-redefs [field-values/distinct-values (fn [field]
+                                                                     (swap! scans inc)
+                                                                     (deliver started true)
+                                                                     @release
+                                                                     (real-distinct-values field))]
+            (try
+              (let [first-request (future (request))]
+                (is (true? (deref started 30000 ::timed-out)))
+                (let [later-requests (doall (repeatedly 3 #(future (request))))]
+                  (testing "no request returns while the scan is running"
+                    (is (every? #{::waiting} (map #(deref % 1000 ::waiting) later-requests))))
+                  (deliver release true)
+                  (is (=? (repeat 4 {:field_id field-id, :values seq})
+                          (map #(deref % 30000 ::timed-out) (cons first-request later-requests))))
+                  (is (= 1 @scans))
+                  (testing "the fetched values are saved"
+                    (is (seq (:values (t2/select-one :model/FieldValues :field_id field-id :type :full)))))))
+              (finally
+                (deliver release true)))))))))
+
 (def ^:private list-field {:name "Field Test", :base_type :type/Integer, :has_field_values "list"})
 
 (deftest update-field-values-no-human-readable-values-test
@@ -670,6 +701,17 @@
       (is (= "Target field must belong to the same database"
              (-> (create-dimension-via-API! (:id field1)
                                             {:name "test dim" :type "external" :human_readable_field_id (:id field2)}
+                                            :expected-status-code 400)
+                 :errors vals first))))))
+
+(deftest dimension-human-readable-field-missing-test
+  (testing "POST /api/field/:id/dimension rejects human_readable_field_id of a Field that does not exist"
+    (mt/with-temp [:model/Database db1    {:name "db1" :engine :h2}
+                   :model/Table    table1 {:schema "PUBLIC" :name "t1" :db_id (:id db1)}
+                   :model/Field    field1 {:name "Field 1" :table_id (:id table1) :base_type :type/Integer}]
+      (is (= "Invalid target field"
+             (-> (create-dimension-via-API! (:id field1)
+                                            {:name "test dim" :type "external" :human_readable_field_id Integer/MAX_VALUE}
                                             :expected-status-code 400)
                  :errors vals first))))))
 

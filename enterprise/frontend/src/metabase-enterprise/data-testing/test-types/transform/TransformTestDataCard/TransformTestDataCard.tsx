@@ -15,7 +15,7 @@ import {
   useTreeTableInstance,
 } from "metabase/ui";
 import type {
-  DataTestData,
+  DataTestInputData,
   DataTestRow,
   DataTestRowValue,
   DataTestRowsData,
@@ -26,7 +26,7 @@ type TransformTestDataCardProps = {
   name: string;
   icon: IconName;
   description: string;
-  data: DataTestData;
+  data: DataTestInputData;
 };
 
 export function TransformTestDataCard({
@@ -44,13 +44,19 @@ export function TransformTestDataCard({
           {description}
         </Text>
       </Group>
-      <Divider />
-      {data.format === "rows" ? (
-        <RowsTable name={name} data={data} />
-      ) : (
-        <Box bg="background_page-secondary" py="sm">
-          <CodeEditor value={data.sql} language="sql" readOnly />
-        </Box>
+      {data.format === "rows" && (
+        <>
+          <Divider />
+          <RowsTable name={name} data={data} />
+        </>
+      )}
+      {data.format === "sql" && (
+        <>
+          <Divider />
+          <Box bg="background_page-secondary" py="sm">
+            <CodeEditor value={data.sql} language="sql" readOnly />
+          </Box>
+        </>
       )}
     </Card>
   );
