@@ -2,6 +2,12 @@ name: Backend
 
 on:
   workflow_call:
+    inputs:
+      runner-map:
+        description: The caller's runners map. When set, this workflow makes no runner-select request of its own.
+        required: false
+        type: string
+        default: ""
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref && github.ref || github.run_id }}-backend
@@ -15,6 +21,14 @@ env:
   CI_CONDUCTOR_WEBHOOK_SECRET: ${{ secrets.CI_CONDUCTOR_WEBHOOK_SECRET }}
 
 jobs:
+  runners:
+    uses: ./.github/workflows/select-runners.yml
+    permissions:
+      contents: read
+    with:
+      workflow: backend.yml
+      map: ${{ inputs.runner-map }}
+
   gate:
     uses: ./.github/workflows/test.gate.yml
     with:
@@ -24,11 +38,11 @@ jobs:
   # it too. Only worth probing when nothing else has already decided the suite.
   static-viz-files-changed:
     name: Check whether static-viz files changed
-    needs: gate
+    needs: [gate, runners]
     if: >-
       ${{ needs.gate.outputs.verdict == 'defer'
       && !contains(fromJSON(needs.gate.outputs.matched), 'backend_all') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - static-viz-files-changed'] }}
     timeout-minutes: 10
     outputs:
       static_viz: ${{ steps.static_viz.outputs.static_viz }}
@@ -53,12 +67,12 @@ jobs:
 
   project-checks:
     name: 'Project tests: Suites'
-    needs: gate
+    needs: [gate, runners]
     if: >-
       ${{ contains(fromJSON(needs.gate.outputs.matched), 'project_backend_checks')
       || contains(fromJSON(needs.gate.outputs.matched), 'project_migration_checks')
       || contains(fromJSON(needs.gate.outputs.matched), 'project_ratchet_checks') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - project-checks'] }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
@@ -143,7 +157,7 @@ jobs:
             process.exit(1);
 
   be-linter-clj-kondo:
-    needs: &backend-gate-needs [gate, static-viz-files-changed]
+    needs: &backend-gate-needs [gate, runners, static-viz-files-changed]
     # `!cancelled()` so a skipped static-viz probe -- the suite was already decided -- does not skip
     # this job; its failure still does.
     if: &backend-gate >-
@@ -151,7 +165,7 @@ jobs:
       && needs.static-viz-files-changed.result != 'failure'
       && (contains(fromJSON(needs.gate.outputs.matched), 'backend_all')
       || needs.static-viz-files-changed.outputs.static_viz == 'true') }}
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-linter-clj-kondo'] }}
     timeout-minutes: 10
     name: Clj-Kondo
     steps:
@@ -164,7 +178,7 @@ jobs:
   be-linter-eastwood:
     needs: *backend-gate-needs
     if: *backend-gate
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-linter-eastwood'] }}
     timeout-minutes: 30
     name: Eastwood
     steps:
@@ -266,7 +280,7 @@ jobs:
   be-tests:
     needs: *backend-gate-needs
     if: *backend-gate
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-tests'] }}
     timeout-minutes: 40
     strategy:
       fail-fast: false
@@ -474,7 +488,7 @@ jobs:
   be-check:
     needs: *backend-gate-needs
     if: *backend-gate
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-check'] }}
     timeout-minutes: 10
     strategy:
       matrix:
@@ -491,7 +505,7 @@ jobs:
   be-cljfmt:
     needs: *backend-gate-needs
     if: *backend-gate
-    runs-on: ${{ vars.DEFAULT_RUNNER_KEY }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.map)['backend - be-cljfmt'] }}
     timeout-minutes: 10
     name: Cljfmt
     steps:
