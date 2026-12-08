@@ -1,0 +1,56 @@
+(ns metabase.search.appdb.worktree-test
+  (:require
+   [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
+   [metabase.config.core :as config]
+   [metabase.search.appdb.index :as search.index]
+   [metabase.search.engine :as search.engine]
+   [metabase.test.fixtures :as fixtures]
+   [toucan2.core :as t2]))
+
+(set! *warn-on-reflection* true)
+
+(use-fixtures :once (fixtures/initialize :db))
+
+(defn- metadata-worktree-ids
+  "The worktree of each SearchIndexMetadata row naming one of `tables`, read across every worktree."
+  [tables]
+  (mdb/with-all-worktrees-scope
+    (into {}
+          (map (juxt (comp keyword :index_name) :worktree_id))
+          (t2/query {:select [:index_name :worktree_id]
+                     :from   [:search_index_metadata]
+                     :where  [:in :index_name (map name tables)]}))))
+
+(deftest ^:synchronized worktree-indexes-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (let [main-table     (search.index/active-table)
+          ;; Committed, unlike a row of `mt/with-temp`, because the index metadata that references it is written on
+          ;; a connection of its own.
+          worktree-id    (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch "search-index-test-branch"})
+          worktree-table (try
+                           (let [worktree-table (mdb/with-worktree-scope worktree-id
+                                                  (search.index/reset-index!)
+                                                  (search.index/active-table))]
+                             (testing "a worktree builds and activates its own index, and main keeps its own"
+                               (is (=? {:main-active     main-table
+                                        :worktree-active (every-pred some? #(not= main-table %))
+                                        :worktree-table  true
+                                        :metadata        {main-table     mdb/default-worktree-id
+                                                          worktree-table worktree-id}}
+                                       {:main-active     (:active (#'search.index/sync-tracking-atoms!))
+                                        :worktree-active worktree-table
+                                        :worktree-table  (search.index/exists? worktree-table)
+                                        :metadata        (metadata-worktree-ids [main-table worktree-table])})))
+                             worktree-table)
+                           (finally
+                             (t2/delete! :model/RemoteSyncWorktree :id worktree-id)))]
+      (testing "deleting a worktree deletes its index metadata, and the sweep then drops its table"
+        (search.index/delete-obsolete-tables!)
+        (is (= {:metadata       {main-table mdb/default-worktree-id}
+                :main-table     true
+                :worktree-table false}
+               {:metadata       (metadata-worktree-ids [main-table worktree-table])
+                :main-table     (search.index/exists? main-table)
+                :worktree-table (boolean (search.index/exists? worktree-table))}))))))
