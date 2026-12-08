@@ -113,6 +113,7 @@ export type CardTest = {
 
 export type ListCardTestsRequest = {
   "card-id"?: CardId;
+  "include-archived"?: boolean;
 };
 
 export type RunCardTestResponse = RunTransformTestResponse;

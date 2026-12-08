@@ -1,3 +1,4 @@
+import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { getErrorMessage } from "metabase/api/utils/errors";
@@ -64,10 +65,17 @@ export function isFailedDataTestRunStatus(status: DataTestRunStatus) {
 
 export function getRunErrorMessage(error: unknown) {
   const fallback = t`Failed to run the test`;
-  // only a refusal has a code; other errors can hold a raw exception or an HTML page
-  const isRefusal =
+  // only a typed API error (a refusal or a failed run) has a code; other errors can hold a raw exception or an HTML page
+  const isTypedError =
     isObject(error) && isObject(error.data) && "error-code" in error.data;
-  return isRefusal ? getErrorMessage(error, fallback) : fallback;
+  return isTypedError ? getErrorMessage(error, fallback) : fallback;
+}
+
+export function isMeteredDataTestType(testType: DataTestType) {
+  return match(testType)
+    .with("transform", () => true)
+    .with("card", () => false)
+    .exhaustive();
 }
 
 export function getRunDataTestCacheKey(

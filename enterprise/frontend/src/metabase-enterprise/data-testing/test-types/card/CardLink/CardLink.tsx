@@ -5,7 +5,7 @@ import * as Urls from "metabase/urls";
 import type { CardTest } from "metabase-types/api";
 
 type CardLinkProps = {
-  test: CardTest;
+  readonly test: CardTest;
 };
 
 export function CardLink({ test }: CardLinkProps) {

@@ -23,10 +23,10 @@ import type {
 } from "metabase-types/api";
 
 type DataTestDataCardProps = {
-  name: string;
-  icon: IconName;
-  description: string;
-  data: DataTestInputData;
+  readonly name: string;
+  readonly icon: IconName;
+  readonly description: string;
+  readonly data: DataTestInputData;
 };
 
 export function DataTestDataCard({
@@ -68,8 +68,8 @@ type RowEntry = {
 };
 
 type RowsTableProps = {
-  name: string;
-  data: DataTestRowsData;
+  readonly name: string;
+  readonly data: DataTestRowsData;
 };
 
 function RowsTable({ name, data }: RowsTableProps) {

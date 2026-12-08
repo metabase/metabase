@@ -16,9 +16,9 @@ import type { Card, CardTest } from "metabase-types/api";
 import type { DataTestTab } from "../../types";
 
 type CardTestHeaderProps = {
-  card: Card;
-  test: CardTest;
-  selectedTab: DataTestTab;
+  readonly card: Card;
+  readonly test: CardTest;
+  readonly selectedTab: DataTestTab;
 };
 
 export function CardTestHeader({

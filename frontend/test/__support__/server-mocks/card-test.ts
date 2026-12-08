@@ -41,3 +41,17 @@ export function setupRunCardTestEndpoint(
 ) {
   fetchMock.post(`path:/api/ee/card-test/${testId}/run`, response);
 }
+
+export function setupGetCardTestEndpointWithResponse(
+  testId: CardTestId,
+  getTest: () => CardTest,
+) {
+  fetchMock.get(`path:/api/ee/card-test/${testId}`, () => getTest());
+}
+
+export function setupRunCardTestEndpointError(
+  testId: CardTestId,
+  { status, body }: { status: number; body: Record<string, unknown> },
+) {
+  fetchMock.post(`path:/api/ee/card-test/${testId}/run`, { status, body });
+}

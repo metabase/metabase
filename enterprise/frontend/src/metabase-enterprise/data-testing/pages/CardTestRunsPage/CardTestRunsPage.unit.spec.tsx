@@ -7,10 +7,12 @@ import {
   setupDatabasesEndpoints,
   setupGetCardTestEndpoint,
   setupGetCardTestEndpointError,
+  setupGetCardTestEndpointWithResponse,
   setupListDataTestRunsEndpoint,
   setupRunCardTestEndpoint,
 } from "__support__/server-mocks";
 import {
+  act,
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
@@ -18,11 +20,14 @@ import {
   within,
 } from "__support__/ui";
 import { Route } from "metabase/router";
+import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import * as Urls from "metabase/urls";
+import type { CardTest } from "metabase-types/api";
 import {
   createMockCard,
   createMockCardTest,
   createMockCollection,
+  createMockDataTestRun,
   createMockDataTestRunUser,
   createMockDataTestRunWithUser,
   createMockDatabase,
@@ -37,11 +42,14 @@ const SLOW_RESPONSE_DELAY = 500;
 
 type SetupOpts = {
   initialRoute?: string;
+  test?: CardTest;
 };
 
 function setup({
   initialRoute = Urls.dataStudioMetricTestRuns(1, 2),
+  test = createMockCardTest({ id: 2, card_id: 1, name: "Refunds" }),
 }: SetupOpts = {}) {
+  let currentTest = test;
   mockGetBoundingClientRect({ width: 1000, height: 600 });
   setupDatabasesEndpoints([
     createMockDatabase({ id: 1, native_permissions: "write" }),
@@ -52,9 +60,7 @@ function setup({
   setupCardEndpoints(
     createMockCard({ id: 1, type: "metric", name: "Revenue", database_id: 1 }),
   );
-  setupGetCardTestEndpoint(
-    createMockCardTest({ id: 2, card_id: 1, name: "Refunds" }),
-  );
+  setupGetCardTestEndpointWithResponse(test.id, () => currentTest);
   setupGetCardTestEndpointError(MISSING_TEST_ID, {
     status: 404,
     message: "No such test",
@@ -95,6 +101,12 @@ function setup({
       initialRoute,
     },
   );
+
+  return {
+    setTest: (test: CardTest) => {
+      currentTest = test;
+    },
+  };
 }
 
 describe("CardTestRunsPage", () => {
@@ -151,6 +163,55 @@ describe("CardTestRunsPage", () => {
     expect(
       await within(sidebar).findByRole("link", { name: "Revenue" }),
     ).toHaveAttribute("href", Urls.dataStudioMetric(1));
+  });
+
+  it("opens a run from the keyboard", async () => {
+    setup();
+    await screen.findByRole("row", { name: /Ada Admin/ });
+
+    screen.getByRole("treegrid", { name: "Test runs" }).focus();
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+
+    expect(
+      await screen.findByTestId("data-test-run-sidebar"),
+    ).toBeInTheDocument();
+  });
+
+  it("enables running when a run that was in progress ends", async () => {
+    jest.useFakeTimers({ advanceTimers: true });
+
+    try {
+      const test = createMockCardTest({ id: 2, card_id: 1 });
+      const { setTest } = setup({
+        test: {
+          ...test,
+          last_run: createMockDataTestRun({
+            test_type: "card",
+            status: "started",
+          }),
+        },
+      });
+      expect(
+        await screen.findByRole("button", { name: /Running now/ }),
+      ).toBeDisabled();
+
+      setTest({
+        ...test,
+        last_run: createMockDataTestRun({
+          test_type: "card",
+          status: "passed",
+        }),
+      });
+      act(() => {
+        jest.advanceTimersByTime(POLLING_INTERVAL);
+      });
+
+      await waitFor(() =>
+        expect(screen.getByTestId("run-button")).toBeEnabled(),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("selects the Runs tab on a runs URL that ends in a slash", async () => {

@@ -5,9 +5,12 @@ import {
   setupCardEndpoints,
   setupCollectionByIdEndpoint,
   setupDatabasesEndpoints,
+  setupGetCardEndpointError,
   setupGetCardTestEndpoint,
   setupGetCardTestEndpointError,
+  setupGetCardTestEndpointWithResponse,
   setupRunCardTestEndpoint,
+  setupRunCardTestEndpointError,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -77,7 +80,7 @@ function setup({
   setupCardEndpoints(
     createMockCard({ id: 1, type: "metric", name: "Revenue", database_id: 1 }),
   );
-  fetchMock.get(`path:/api/ee/card-test/${test.id}`, () => currentTest);
+  setupGetCardTestEndpointWithResponse(test.id, () => currentTest);
   setupGetCardTestEndpointError(MISSING_TEST_ID, {
     status: 404,
     message: "No such test",
@@ -87,7 +90,7 @@ function setup({
     { delay: SLOW_RESPONSE_DELAY },
   );
   if (runError) {
-    fetchMock.post(`path:/api/ee/card-test/${test.id}/run`, runError);
+    setupRunCardTestEndpointError(test.id, runError);
   } else {
     setupRunCardTestEndpoint(test.id, {
       status: "passed",
@@ -162,6 +165,22 @@ describe("CardTestOverviewPage", () => {
     setup({ initialRoute: Urls.dataStudioMetricTest(1, MISSING_TEST_ID) });
 
     expect(await screen.findByText("No such test")).toBeInTheDocument();
+  });
+
+  it("shows the error when the metric can't be loaded", async () => {
+    setupGetCardEndpointError(5, {
+      status: 403,
+      message: "You can't see this metric",
+    });
+    setup({
+      test: createMockCardTest({ id: 2, card_id: 5 }),
+      initialRoute: Urls.dataStudioMetricTest(5, 2),
+    });
+
+    expect(
+      await screen.findByText("You can't see this metric"),
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId("card-test-overview")).not.toBeInTheDocument();
   });
 
   it("shows a loading indicator while the test loads", async () => {

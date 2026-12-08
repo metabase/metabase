@@ -6,7 +6,7 @@ import { DataTestInputsSection } from "../../../components/DataTestInputsSection
 import { DataTestOutputSection } from "../../../components/DataTestOutputSection";
 
 type CardTestDefinitionProps = {
-  test: CardTest;
+  readonly test: CardTest;
 };
 
 export function CardTestDefinition({ test }: CardTestDefinitionProps) {

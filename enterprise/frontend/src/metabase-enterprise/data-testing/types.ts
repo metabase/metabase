@@ -54,7 +54,7 @@ export type DataTestReadOnlyResult = {
 
 /**
  * What the generic data test pages need from one test type: its API hooks,
- * URLs, permissions, analytics, copy, and the parts of its pages that show
+ * URLs, permissions, copy, and the parts of its pages that show
  * type-specific data.
  */
 export type DataTestTypeDefinition<T extends DataTest> = {

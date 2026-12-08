@@ -21,7 +21,9 @@ import { CardTestDefinition } from "./CardTestDefinition";
 
 function useListCardTestsBySubjectQuery(cardId: CardId | typeof skipToken) {
   return useListCardTestsQuery(
-    cardId === skipToken ? skipToken : { "card-id": cardId },
+    cardId === skipToken
+      ? skipToken
+      : { "card-id": cardId, "include-archived": true },
   );
 }
 
@@ -43,7 +45,7 @@ function useCardReadOnly(
   );
 
   return {
-    readOnly: database == null || !hasNativeWritePermissions(database),
+    readOnly: database === undefined || !hasNativeWritePermissions(database),
     isLoading: isLoadingCard || isLoadingDatabases,
     error: cardError ?? databasesError,
   };

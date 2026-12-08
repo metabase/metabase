@@ -14,6 +14,7 @@ import {
   getRunDataTestCacheKey,
   getRunErrorMessage,
   getRunStatusInfo,
+  isMeteredDataTestType,
 } from "../../utils";
 
 type DataTestRunButtonProps = {
@@ -54,7 +55,7 @@ export function DataTestRunButton({
       run={run}
       isLoading={isLoading}
       isDisabled={readOnly}
-      isMetered={testType === "transform"}
+      isMetered={isMeteredDataTestType(testType)}
       onRun={handleRun}
     />
   );

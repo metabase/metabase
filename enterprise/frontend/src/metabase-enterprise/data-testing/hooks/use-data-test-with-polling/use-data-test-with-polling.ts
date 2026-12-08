@@ -1,5 +1,3 @@
-import { useState } from "react";
-
 import { POLLING_INTERVAL } from "metabase/transforms/constants";
 import type { DataTestId } from "metabase-types/api";
 
@@ -9,15 +7,10 @@ export function useDataTestWithPolling<T extends DataTest>(
   definition: DataTestTypeDefinition<T>,
   testId: DataTestId,
 ) {
-  const [isPolling, setIsPolling] = useState(false);
-  const result = definition.useGetTestQuery(testId, {
-    pollingInterval: isPolling ? POLLING_INTERVAL : undefined,
+  const { data: test } = definition.useGetTestQuery(testId);
+  const isRunInProgress = test?.last_run?.status === "started";
+
+  return definition.useGetTestQuery(testId, {
+    pollingInterval: isRunInProgress ? POLLING_INTERVAL : undefined,
   });
-
-  const shouldPoll = result.data?.last_run?.status === "started";
-  if (isPolling !== shouldPoll) {
-    setIsPolling(shouldPoll);
-  }
-
-  return result;
 }

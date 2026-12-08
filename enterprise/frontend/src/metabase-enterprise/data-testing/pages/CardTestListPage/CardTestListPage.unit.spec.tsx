@@ -14,6 +14,7 @@ import {
   setupListCardTestsEndpointError,
   setupMetricEndpoint,
   setupRunCardTestEndpoint,
+  setupRunCardTestEndpointError,
 } from "__support__/server-mocks";
 import { setupBookmarksEndpoints } from "__support__/server-mocks/bookmark";
 import { setupListNotificationEndpoints } from "__support__/server-mocks/notification";
@@ -187,14 +188,14 @@ describe("CardTestListPage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("asks only for the tests of this metric", async () => {
+  it("asks for the tests of this metric, also when it is archived", async () => {
     setup();
 
     expect(await screen.findByText("No tests yet")).toBeInTheDocument();
     expect(
       fetchMock.callHistory.called("path:/api/ee/card-test", {
         method: "GET",
-        query: { "card-id": String(CARD_ID) },
+        query: { "card-id": String(CARD_ID), "include-archived": "true" },
       }),
     ).toBe(true);
   });
@@ -262,7 +263,7 @@ describe("CardTestListPage", () => {
     setup({
       tests: [createMockCardTest({ id: 1, card_id: CARD_ID, name: "Refunds" })],
     });
-    fetchMock.post("path:/api/ee/card-test/1/run", {
+    setupRunCardTestEndpointError(1, {
       status: 400,
       body: {
         message: "Add an input for public.customers.",

@@ -1,3 +1,5 @@
+import { match } from "ts-pattern";
+
 import { trackSimpleEvent } from "metabase/analytics";
 import type { DataTestId, DataTestType } from "metabase-types/api";
 
@@ -15,19 +17,21 @@ export function trackDataTestTriggerManualRun({
   testId: DataTestId;
   triggeredFrom: DataTestRunTriggeredFrom;
 }) {
-  if (testType === "transform") {
-    trackSimpleEvent({
-      event: "transform_test_trigger_manual_run",
-      target_id: testId,
-      triggered_from: triggeredFrom,
-    });
-    return;
-  }
-
-  trackSimpleEvent({
-    event: "data_test_trigger_manual_run",
-    event_detail: testType,
-    target_id: testId,
-    triggered_from: triggeredFrom,
-  });
+  match(testType)
+    .with("transform", () =>
+      trackSimpleEvent({
+        event: "transform_test_trigger_manual_run",
+        target_id: testId,
+        triggered_from: triggeredFrom,
+      }),
+    )
+    .with("card", (cardTestType) =>
+      trackSimpleEvent({
+        event: "data_test_trigger_manual_run",
+        event_detail: cardTestType,
+        target_id: testId,
+        triggered_from: triggeredFrom,
+      }),
+    )
+    .exhaustive();
 }
