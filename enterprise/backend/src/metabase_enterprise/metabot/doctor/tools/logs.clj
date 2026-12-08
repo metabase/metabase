@@ -16,6 +16,7 @@
    [metabase.util :as u]
    [metabase.util.i18n :refer [tru]])
   (:import
+   (java.util.regex Pattern)
    (org.apache.logging.log4j Level)
    (org.apache.logging.log4j.core.config LoggerConfig)))
 
@@ -60,8 +61,9 @@
 (defn- text-pred
   "A predicate that is true for an event whose message or exception holds `text`, in any case."
   [text]
-  (let [needle (u/lower-case-en text)]
-    (fn [event] (str/includes? (u/lower-case-en (event-text event)) needle))))
+  ;; a case-insensitive pattern, so the search makes no lower-case copy of each event
+  (let [pattern (re-pattern (str "(?iu)" (Pattern/quote text)))]
+    (fn [event] (boolean (re-find pattern (event-text event))))))
 
 (defn- database-pred
   "A predicate that is true for an event whose message or exception names the database with `database-id` as
