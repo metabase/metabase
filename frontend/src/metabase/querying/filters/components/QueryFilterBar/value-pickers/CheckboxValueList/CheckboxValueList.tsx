@@ -20,6 +20,7 @@ type CheckboxValueListProps = {
   query: string;
   /** key handler routed from the input */
   keys: Ref<(event: KeyboardEvent) => boolean>;
+  allowSelectAll: boolean;
   onChange: (values: string[]) => void;
 };
 
@@ -65,6 +66,7 @@ export const CheckboxValueList = ({
   selectedValues,
   query,
   keys,
+  allowSelectAll,
   onChange,
 }: CheckboxValueListProps) => {
   const store = useCombobox();
@@ -126,7 +128,7 @@ export const CheckboxValueList = ({
       >
         <ScrollArea.Autosize mah="25rem" type="auto">
           <Combobox.Options px="lg" py="md">
-            {!isSearching && (
+            {allowSelectAll && !isSearching && (
               <Row
                 label={t`Select all`}
                 isChecked={isSelectedAll}

@@ -4,11 +4,17 @@ import type { ValuePickerProps } from "metabase/filter-bar";
 import * as Lib from "metabase-lib";
 import type { FieldId } from "metabase-types/api";
 
-import { canListFieldValues } from "../../FilterPicker/FilterValuePicker/utils";
+import {
+  canListFieldValues,
+  canSearchFieldValues,
+} from "../../FilterPicker/FilterValuePicker/utils";
 
 import { FieldValuesList } from "./FieldValuesList";
 
-type ValuePickerType = { type: "field-values-list"; fieldId: FieldId };
+type ValuePickerType = {
+  type: "field-values";
+  fieldInfo: Lib.FieldSearchInfo & { fieldId: FieldId };
+};
 
 const LIST_OPERATORS = ["=", "!="];
 
@@ -25,16 +31,18 @@ const getValuePickerType = (
   }
   const fieldInfo = Lib.fieldSearchInfo(query, column);
   const { fieldId } = fieldInfo;
-  if (fieldId == null || !canListFieldValues(fieldInfo)) {
+  const hasValues =
+    canListFieldValues(fieldInfo) || canSearchFieldValues(fieldInfo);
+  if (fieldId == null || !hasValues) {
     return null;
   }
-  return { type: "field-values-list", fieldId };
+  return { type: "field-values", fieldInfo: { ...fieldInfo, fieldId } };
 };
 
 export const renderValuePicker = (query: Lib.Query, props: ValuePickerProps) =>
   match(getValuePickerType(query, props.parts))
-    .with({ type: "field-values-list" }, ({ fieldId }) => (
-      <FieldValuesList {...props} fieldId={fieldId} />
+    .with({ type: "field-values" }, ({ fieldInfo }) => (
+      <FieldValuesList {...props} fieldInfo={fieldInfo} />
     ))
     .with(null, () => null)
     .exhaustive();

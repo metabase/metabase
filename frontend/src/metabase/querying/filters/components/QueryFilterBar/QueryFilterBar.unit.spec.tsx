@@ -11,6 +11,7 @@ import {
 } from "__support__/filter-bar";
 import {
   setupDatabaseEndpoints,
+  setupFieldSearchValuesEndpoint,
   setupFieldValuesEndpoint,
 } from "__support__/server-mocks";
 import {
@@ -22,7 +23,10 @@ import {
 } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
+import { createMockFieldValues } from "metabase-types/api/mocks";
 import {
+  PEOPLE,
+  PRODUCTS,
   PRODUCT_CATEGORY_VALUES,
   createSampleDatabase,
 } from "metabase-types/api/mocks/presets";
@@ -244,6 +248,7 @@ describe("QueryFilterBar", () => {
       const { onChange, getNewQuery } = await setup();
       await goToValues("category", "Is");
 
+      expect(await getValueOption("Select all")).toBeInTheDocument();
       await userEvent.click(await getValueOption("Gadget"));
       await userEvent.click(await getValueOption("Widget"));
 
@@ -292,6 +297,64 @@ describe("QueryFilterBar", () => {
       await goToValues("category", "Contains");
 
       expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    });
+
+    it("searches the values of a column that is too large to list", async () => {
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, "bob", [
+        ["bob@example.com"],
+        ["bobby@example.com"],
+      ]);
+      const { onChange, getNewQuery } = await setup();
+      await goToValues("email", "Is");
+
+      expect(screen.getByText(/^Search by .*Email$/)).toBeInTheDocument();
+
+      await typeText("bob");
+      await userEvent.click(await getValueOption("bobby@example.com"));
+      await userEvent.keyboard("{Enter}");
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(getFilterValues(getNewQuery())).toEqual([["bobby@example.com"]]);
+    });
+
+    it("adds a typed value the search does not find", async () => {
+      setupFieldSearchValuesEndpoint(PEOPLE.EMAIL, PEOPLE.EMAIL, "zed");
+      const { getNewQuery } = await setup();
+      await goToValues("email", "Is");
+
+      await typeText("zed");
+
+      expect(
+        await screen.findByText("Press Enter to use “zed”"),
+      ).toBeInTheDocument();
+      await userEvent.keyboard("{Enter}");
+      expect(getFilterValues(getNewQuery())).toEqual([["zed"]]);
+    });
+
+    it("searches the values of a list that has more values than it loaded", async () => {
+      setupFieldValuesEndpoint(
+        createMockFieldValues({
+          field_id: PRODUCTS.VENDOR,
+          values: [["Acme"], ["Balistreri"]],
+          has_more_values: true,
+        }),
+      );
+      setupFieldSearchValuesEndpoint(PRODUCTS.VENDOR, PRODUCTS.VENDOR, "nol", [
+        ["Nolan Inc"],
+      ]);
+      const { getNewQuery } = await setup();
+      await goToValues("vendor", "Is");
+
+      expect(await getValueOption("Acme")).toBeInTheDocument();
+      expect(
+        screen.queryByRole("option", { name: "Select all" }),
+      ).not.toBeInTheDocument();
+
+      await typeText("nol");
+      await userEvent.click(await getValueOption("Nolan Inc"));
+      await userEvent.keyboard("{Enter}");
+
+      expect(getFilterValues(getNewQuery())).toEqual([["Nolan Inc"]]);
     });
   });
 });

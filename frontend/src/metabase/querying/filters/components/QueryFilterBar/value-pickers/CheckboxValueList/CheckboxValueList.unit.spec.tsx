@@ -34,6 +34,7 @@ const setup = ({
       query={props.query}
       keys={keys}
       onChange={onChange}
+      allowSelectAll
     />
   );
   const { rerender } = renderWithProviders(renderList(initialProps));
