@@ -962,11 +962,12 @@
         database (driver.u/lib-database db-id)
         ;; Sync the canonical target the run recorded at its start, not the workspace copy mapped back through the
         ;; remap row: a schema change may have deleted that row since the run recorded it.
-        ;; Not in a worktree with connection details of its own for the database: the run wrote the worktree's copy,
-        ;; which sync, with the Database's own details, does not see, and the Table of the canonical target would be
-        ;; listed in every worktree.
-        table (when-not (driver.conn/connection-worktree-id database)
-                (sync-target! (canonical-sync-target db-id transform) database))]
+        ;; In a worktree with connection details of its own for the database, the run wrote the worktree's copy, which
+        ;; sync, with the Database's own details, does not see: record the copy for that worktree instead.
+        sync-target (canonical-sync-target db-id transform)
+        table       (if (driver.conn/connection-worktree-id database)
+                      (sync/record-worktree-copy! database sync-target)
+                      (sync-target! sync-target database))]
     ;; Sync target table and set target_table_id on transform
     (when table
       (update-transform! (:id transform) {:target_table_id (:id table)}))

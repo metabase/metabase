@@ -74,6 +74,8 @@
     :model/Field                             metabase.warehouse-schema.models.field
     :model/FieldUserSettings                 metabase.warehouse-schema.models.field-user-settings
     :model/TableUserSettings                 metabase.warehouse-schema.models.table-user-settings
+    :model/TableWorkspaceCopy                metabase.warehouse-schema.models.workspace-copy
+    :model/FieldWorkspaceCopy                metabase.warehouse-schema.models.workspace-copy
     :model/FieldValues                       metabase.warehouse-schema.models.field-values
     :model/Glossary                          metabase.glossary.models.glossary
     :model/Sandbox                           metabase-enterprise.sandbox.models.sandbox

@@ -15,6 +15,7 @@
    [metabase.sync.sync-metadata.fields :as sync-metadata.fields]
    [metabase.sync.sync-metadata.tables :as sync-metadata.tables]
    [metabase.sync.task.sync-database :as task.sync-database]
+   [metabase.sync.worktree-copy :as worktree-copy]
    [metabase.util.malli :as mu]
    [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.warehouses.schema :as warehouses.schema]))
@@ -118,6 +119,15 @@
    table    :- ::sync.schema/table-metadata]
   (mdb/with-default-worktree-scope
     (sync-metadata.tables/create-table! database table)))
+
+(mu/defn record-worktree-copy! :- [:maybe ::warehouse-schema.schema/table]
+  "Record the copy of `target`, a table of `database`, that a transform run in the remote sync worktree this thread
+  works in wrote into the worktree's own workspace, so that only that worktree sees the copy's columns, and return the
+  shared Table row of `target`. Unlike the other functions here, it runs in the worktree of its caller: the copy and
+  its records are that worktree's."
+  [database :- ::lib.schema.metadata/database
+   target   :- [:map [:schema {:optional true} [:maybe :string]] [:name :string]]]
+  (worktree-copy/record-worktree-copy! database target))
 
 (mu/defn schedule-database-sync!
   "Request a sync and analysis of the Database with `database-id`."

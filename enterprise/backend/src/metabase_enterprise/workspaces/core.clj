@@ -93,6 +93,7 @@
    [metabase.util.malli :as mu]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
+   [metabase.warehouse-schema.core :as warehouse-schema]
    [metabase.warehouses.core :as warehouses]
    [metabase.warehouses.models.database :as database]
    [metabase.warehouses.schema :as warehouses.schema]
@@ -285,8 +286,8 @@
    own, and its transforms on it write to that output schema. Throws a 400, and changes nothing, in the default
    worktree, for an unknown database id, for a database named twice, for a schema that another worktree or the
    instance's own workspace writes to for the database, for details that do not connect, and when this instance
-   manages workspaces. Trims each schema. Deletes the worktree's remappings of each database whose schema changes or that leaves the
-   workspace, since they name copies in a schema the worktree no longer writes to."
+   manages workspaces. Trims each schema. Deletes the worktree's remappings and copy records of each database whose schema changes or that
+   leaves the workspace, since they are of copies in a schema the worktree no longer writes to."
   [databases :- [:sequential ::worktree-workspace-database]]
   (when-not (app-db/non-default-worktree?)
     (throw (ex-info (tru "Only a remote sync worktree other than the default one has connection details of its own.")
@@ -326,7 +327,8 @@
                        (ws.db/worktree-workspace-databases))]
     (t2/with-transaction [_conn]
       (when (seq replaced)
-        (table-remapping/delete-table-remappings-of-databases! replaced))
+        (table-remapping/delete-table-remappings-of-databases! replaced)
+        (warehouse-schema/delete-copies-of-databases! replaced))
       (workspace-instance-database/replace-worktree-workspace-databases! rows)))
   (close-worktree-pools!))
 
@@ -363,12 +365,13 @@
    while the instance is not a workspace. Throws a 400 when `MB_WORKSPACES_ENABLED=true`,
    since that value wins over the stored one.
 
-   In a remote sync worktree other than the default one, deletes that worktree's workspace
-   and its remappings instead, and leaves the instance's alone."
+   In a remote sync worktree other than the default one, deletes that worktree's workspace,
+   its remappings and its copy records instead, and leaves the instance's alone."
   []
   (if (app-db/non-default-worktree?)
     (do (t2/with-transaction [_conn]
           (table-remapping/delete-all-table-remappings!)
+          (warehouse-schema/delete-copies-of-databases! (mapv :database_id (ws.db/worktree-workspace-databases)))
           (workspace-instance-database/delete-worktree-workspace-databases!))
         (close-worktree-pools!))
     (clear-instance-workspace-of-default-worktree!)))

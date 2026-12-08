@@ -68,6 +68,8 @@
     :model/FieldValues
     :model/FieldUserSettings
     :model/TableUserSettings
+    :model/TableWorkspaceCopy
+    :model/FieldWorkspaceCopy
     :model/Segment
     :model/ModerationReview
     :model/Revision

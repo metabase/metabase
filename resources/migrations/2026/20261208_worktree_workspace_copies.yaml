@@ -1,0 +1,260 @@
+## The tables and columns that a remote sync worktree's transforms wrote into the worktree's own workspace. A table
+## record turns a shared Table row on or off for the worktree. A Field of that Table is active in the worktree only when
+## a column record says that the copy has it, with the types of the copy. v_worktree_table and v_worktree_field read the
+## records of each worktree. On MySQL and MariaDB no expression over two BIT columns is a BIT, so the views compute
+## `active` as a number there, which the models read back as a boolean.
+
+databaseChangeLog:
+  - changeSet:
+      id: ncdg8x
+      author: nvoxland
+      comment: Create metabase_table_workspace_copy
+      changes:
+        - createTable:
+            tableName: metabase_table_workspace_copy
+            remarks: A table that a remote sync worktree's transform wrote into the worktree's own workspace
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  autoIncrement: true
+                  remarks: Unique ID
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: table_id
+                  type: int
+                  remarks: The shared Table row that the copy stands for
+                  constraints:
+                    nullable: false
+              - column:
+                  name: active
+                  type: ${boolean.type}
+                  remarks: Whether the table is active in the worktree
+                  constraints:
+                    nullable: false
+              - column:
+                  name: worktree_id
+                  type: int
+                  defaultValueNumeric: 1
+                  remarks: The remote sync worktree of the row
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  defaultValueComputed: current_timestamp
+                  remarks: When the row was created
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  defaultValueComputed: current_timestamp
+                  remarks: When the row was last updated
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: ev1r8x
+      author: nvoxland
+      comment: One metabase_table_workspace_copy per Table and worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: metabase_table_workspace_copy
+            columnNames: table_id, worktree_id
+            constraintName: uq_metabase_table_workspace_copy_table_worktree
+
+  - changeSet:
+      id: s67gvj
+      author: nvoxland
+      comment: Index the rows of each worktree in metabase_table_workspace_copy, which deleting a worktree deletes
+      changes:
+        - createIndex:
+            tableName: metabase_table_workspace_copy
+            indexName: idx_metabase_table_workspace_copy_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: gyjcpz
+      author: nvoxland
+      comment: Delete the metabase_table_workspace_copy rows of a worktree with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table_workspace_copy
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_metabase_table_workspace_copy_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: e776lo
+      author: nvoxland
+      comment: Delete the metabase_table_workspace_copy rows of a Table with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_table_workspace_copy
+            baseColumnNames: table_id
+            referencedTableName: metabase_table
+            referencedColumnNames: id
+            constraintName: fk_metabase_table_workspace_copy_table_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: fno2nn
+      author: nvoxland
+      comment: Create metabase_field_workspace_copy
+      changes:
+        - createTable:
+            tableName: metabase_field_workspace_copy
+            remarks: A column of a table that a remote sync worktree's transform wrote into the worktree's own workspace
+            columns:
+              - column:
+                  name: id
+                  type: int
+                  autoIncrement: true
+                  remarks: Unique ID
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+              - column:
+                  name: field_id
+                  type: int
+                  remarks: The shared Field row that the column stands for
+                  constraints:
+                    nullable: false
+              - column:
+                  name: active
+                  type: ${boolean.type}
+                  remarks: Whether the column is active in the worktree
+                  constraints:
+                    nullable: false
+              - column:
+                  name: base_type
+                  type: varchar(255)
+                  remarks: The base type of the column in the copy, when the copy has it
+              - column:
+                  name: effective_type
+                  type: varchar(255)
+                  remarks: The effective type of the column in the copy, when the copy has it
+              - column:
+                  name: database_type
+                  type: ${text.type}
+                  remarks: The warehouse type of the column in the copy, when the copy has it
+              - column:
+                  name: database_position
+                  type: int
+                  remarks: The position of the column in the copy, when the copy has it
+              - column:
+                  name: worktree_id
+                  type: int
+                  defaultValueNumeric: 1
+                  remarks: The remote sync worktree of the row
+                  constraints:
+                    nullable: false
+              - column:
+                  name: created_at
+                  type: ${timestamp_type}
+                  defaultValueComputed: current_timestamp
+                  remarks: When the row was created
+                  constraints:
+                    nullable: false
+              - column:
+                  name: updated_at
+                  type: ${timestamp_type}
+                  defaultValueComputed: current_timestamp
+                  remarks: When the row was last updated
+                  constraints:
+                    nullable: false
+
+  - changeSet:
+      id: xmk0gs
+      author: nvoxland
+      comment: One metabase_field_workspace_copy per Field and worktree
+      changes:
+        - addUniqueConstraint:
+            tableName: metabase_field_workspace_copy
+            columnNames: field_id, worktree_id
+            constraintName: uq_metabase_field_workspace_copy_field_worktree
+
+  - changeSet:
+      id: j97mda
+      author: nvoxland
+      comment: Index the rows of each worktree in metabase_field_workspace_copy, which deleting a worktree deletes
+      changes:
+        - createIndex:
+            tableName: metabase_field_workspace_copy
+            indexName: idx_metabase_field_workspace_copy_worktree_id
+            columns:
+              - column:
+                  name: worktree_id
+
+  - changeSet:
+      id: 0u5ong
+      author: nvoxland
+      comment: Delete the metabase_field_workspace_copy rows of a worktree with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_field_workspace_copy
+            baseColumnNames: worktree_id
+            referencedTableName: remote_sync_worktree
+            referencedColumnNames: id
+            constraintName: fk_metabase_field_workspace_copy_worktree_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: dt8nti
+      author: nvoxland
+      comment: Delete the metabase_field_workspace_copy rows of a Field with it
+      changes:
+        - addForeignKeyConstraint:
+            baseTableName: metabase_field_workspace_copy
+            baseColumnNames: field_id
+            referencedTableName: metabase_field
+            referencedColumnNames: id
+            constraintName: fk_metabase_field_workspace_copy_field_id
+            onDelete: CASCADE
+
+  - changeSet:
+      id: 5sev64
+      author: nvoxland
+      comment: v_worktree_table reads whether each worktree's copy of a Table is active
+      changes:
+        - sqlFile:
+            dbms: postgresql,h2
+            path: ../worktree_views/table/v3/worktree_table.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../worktree_views/table/v3/worktree_table_mysql.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_table
+        - sqlFile:
+            path: ../worktree_views/table/v2/worktree_table.sql
+            relativeToChangelogFile: true
+
+  - changeSet:
+      id: b95xlk
+      author: nvoxland
+      comment: v_worktree_field reads each worktree's copy of a Field, whether it is active and its types
+      changes:
+        - sqlFile:
+            dbms: postgresql,h2
+            path: ../worktree_views/field/v3/worktree_field.sql
+            relativeToChangelogFile: true
+        - sqlFile:
+            dbms: mysql,mariadb
+            path: ../worktree_views/field/v3/worktree_field_mysql.sql
+            relativeToChangelogFile: true
+      rollback:
+        - sql:
+            sql: DROP VIEW v_worktree_field
+        - sqlFile:
+            path: ../worktree_views/field/v2/worktree_field.sql
+            relativeToChangelogFile: true

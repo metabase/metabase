@@ -5271,6 +5271,7 @@
            sql-tools
            util
            warehouses
+           warehouses.schema
            warehouses.secrets
            workspaces}
    :model-exports #{:model/Workspace :model/WorkspaceDatabase}

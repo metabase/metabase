@@ -215,4 +215,6 @@
    :model/ViewLog
    :model/Workspace
    :model/WorkspaceDatabase
-   :model/WorkspaceInstanceDatabase])
+   :model/WorkspaceInstanceDatabase
+   :model/TableWorkspaceCopy
+   :model/FieldWorkspaceCopy])

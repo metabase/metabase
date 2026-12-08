@@ -75,8 +75,10 @@
     :model/TaskHistory
     :model/TaskRun
     ;; The connection details and output schema of a worktree that is a workspace of its own, and the copies its
-    ;; transforms wrote.
+    ;; transforms wrote, with their metadata.
+    :model/FieldWorkspaceCopy
     :model/TableRemapping
+    :model/TableWorkspaceCopy
     :model/WorkspaceInstanceDatabase})
 
 (def ^:private unscoped-tables

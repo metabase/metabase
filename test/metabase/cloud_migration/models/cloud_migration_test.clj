@@ -268,6 +268,7 @@
           :model/ExplorationThreadTimeline
           :model/Field
           :model/FieldUserSettings
+          :model/FieldWorkspaceCopy
           :model/Glossary
           :model/ImplicitAction
           :model/McpFeedback
@@ -311,6 +312,7 @@
           :model/Segment
           :model/Table
           :model/TableUserSettings
+          :model/TableWorkspaceCopy
           :model/Timeline
           :model/TimelineEvent
           :model/Transform

@@ -682,8 +682,8 @@
                              (remappings owner-id)))
                       (is (= {} (remappings mdb/default-worktree-id)))
                       (is (= {} (remappings reader-id))))
-                    (testing "and makes no Table of the target, which the default worktree would list"
-                      (is (not (t2/exists? :model/Table :db_id (mt/id) :name "WORKTREE_RUN")))
+                    (testing "and lists no Table of the target in the default worktree"
+                      (is (not (t2/exists? :model/Table :db_id (mt/id) :name "WORKTREE_RUN" :active true)))
                       (is (nil? (mdb/with-worktree-scope owner-id
                                   (t2/select-one-fn :target_table_id :model/Transform :id (:id transform))))))))
                 (testing "a DAG run stays refused in a worktree"

@@ -1109,3 +1109,34 @@
   statement that publishes no event, returning the number updated."
   [count->ids :- [:map-of ms/PositiveInt [:sequential ms/PositiveInt]]]
   (app-db/increment-counts! :model/Table :view_count count->ids))
+
+;;; ------------------------------------------------- Workspace copies ------------------------------------------------
+
+(mu/defn delete-table-workspace-copies! :- :int
+  "Delete the copy records of the Tables with `table-ids` in the remote sync worktree this thread works in, returning
+  the number deleted."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/TableWorkspaceCopy :table_id [:in %]) table-ids))
+
+(mu/defn delete-field-workspace-copies! :- :int
+  "Delete the copy records of the Fields with `field-ids` in the remote sync worktree this thread works in, returning
+  the number deleted."
+  [field-ids :- [:sequential ::lib.schema.id/field]]
+  (app-db/sum-batched app-db/delete-partition-size #(t2/delete! :model/FieldWorkspaceCopy :field_id [:in %]) field-ids))
+
+(mu/defn insert-table-workspace-copies! :- :nil
+  "Insert the Table copy records `rows` in the remote sync worktree this thread works in."
+  [rows :- [:sequential :map]]
+  (t2/insert! :model/TableWorkspaceCopy rows)
+  nil)
+
+(mu/defn insert-field-workspace-copies! :- :nil
+  "Insert the Field copy records `rows` in the remote sync worktree this thread works in."
+  [rows :- [:sequential :map]]
+  (t2/insert! :model/FieldWorkspaceCopy rows)
+  nil)
+
+(mu/defn table-ids-of-databases :- [:set ::lib.schema.id/table]
+  "The ids of the Tables of the Databases with `database-ids`."
+  [database-ids :- [:sequential ::lib.schema.id/database]]
+  (set (app-db/select-batched #(t2/select-pks-set :model/Table :db_id [:in %]) database-ids)))

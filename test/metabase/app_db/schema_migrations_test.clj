@@ -35,6 +35,7 @@
    [metabase.cmd.load-from-h2-test :as load-from-h2-test]
    [metabase.collections.models.collection :as collection]
    [metabase.config.core :as config]
+   [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.permissions.models.permissions-group :as perms-group]
    [metabase.permissions.models.permissions-group-membership :as perms-group-membership]
@@ -4920,6 +4921,82 @@
           (roll-back-to-deployment! boundary)
           (testing "the rollback drops workspace_instance_database"
             (is (thrown? Exception (t2/select :workspace_instance_database)))))))))
+
+(deftest workspace-copy-tables-test
+  (testing "ncdg8x..b95xlk: a worktree's copy records turn a Table and its Fields on or off in that worktree's views,
+            go with the worktree, the Table or the Field, and the rollback drops them"
+    (impl/test-migrations ["ncdg8x" "b95xlk"] [migrate!]
+      (let [db-id    (t2/insert-returning-pk! :metabase_database {:name       "Copy DB"
+                                                                  :engine     "h2"
+                                                                  :created_at [:now]
+                                                                  :updated_at [:now]
+                                                                  :details    "{}"})
+            table-id (t2/insert-returning-pk! :metabase_table {:db_id       db-id
+                                                               :schema      "PUBLIC"
+                                                               :name        "ORDERS"
+                                                               :active      false
+                                                               :created_at  [:now]
+                                                               :updated_at  [:now]})
+            field    (fn [field-name]
+                       (t2/insert-returning-pk! :metabase_field {:table_id      table-id
+                                                                 :name          field-name
+                                                                 :base_type     "type/Integer"
+                                                                 :database_type "INTEGER"
+                                                                 :active        true
+                                                                 :created_at    [:now]
+                                                                 :updated_at    [:now]}))
+            id-id    (field "ID")
+            total-id (field "TOTAL")
+            boundary (deployment-boundary)]
+        (migrate!)
+        (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "copy-branch"})
+              ;; MySQL and MariaDB compute `active` as a number, which the models read back as a boolean
+              active      (:out mi/transform-boolean)
+              view-table  #(active (t2/select-one-fn :active :v_worktree_table :worktree_id % :id table-id))
+              view-fields #(into {}
+                                 (map (juxt :id (juxt (comp active :active) :base_type :database_type)))
+                                 (t2/select :v_worktree_field :worktree_id % :table_id table-id))]
+          (t2/insert! :metabase_table_workspace_copy {:table_id table-id :worktree_id worktree-id :active true})
+          (t2/insert! :metabase_field_workspace_copy {:field_id      id-id
+                                                      :worktree_id   worktree-id
+                                                      :active        true
+                                                      :base_type     "type/Text"
+                                                      :database_type "VARCHAR"})
+          (testing "the worktree sees its copy: the Table is active, a Field the copy has has the copy's types, and a
+                    Field the copy lacks is inactive"
+            (is (true? (view-table worktree-id)))
+            (is (= {id-id    [true "type/Text" "VARCHAR"]
+                    total-id [false "type/Integer" "INTEGER"]}
+                   (view-fields worktree-id))))
+          (testing "another worktree sees the shared rows"
+            (is (false? (view-table 1)))
+            (is (= {id-id    [true "type/Integer" "INTEGER"]
+                    total-id [true "type/Integer" "INTEGER"]}
+                   (view-fields 1))))
+          (testing "a worktree has one record per Table and per Field"
+            (is (thrown? Exception (t2/insert! :metabase_table_workspace_copy
+                                               {:table_id table-id :worktree_id worktree-id :active false})))
+            (is (thrown? Exception (t2/insert! :metabase_field_workspace_copy
+                                               {:field_id id-id :worktree_id worktree-id :active false}))))
+          (testing "deleting a Field deletes its records"
+            (t2/insert! :metabase_field_workspace_copy {:field_id total-id :worktree_id worktree-id :active true})
+            (t2/delete! :metabase_field :id total-id)
+            (is (= #{id-id} (t2/select-fn-set :field_id :metabase_field_workspace_copy))))
+          (testing "deleting the worktree deletes its records"
+            (t2/delete! :remote_sync_worktree :id worktree-id)
+            (is (zero? (t2/count :metabase_table_workspace_copy)))
+            (is (zero? (t2/count :metabase_field_workspace_copy))))
+          (testing "deleting the Table deletes its records"
+            (let [worktree-id (t2/insert-returning-pk! :remote_sync_worktree {:branch "copy-branch-2"})]
+              (t2/insert! :metabase_table_workspace_copy {:table_id table-id :worktree_id worktree-id :active true})
+              (t2/delete! :metabase_table :id table-id)
+              (is (zero? (t2/count :metabase_table_workspace_copy)))))
+          (roll-back-to-deployment! boundary)
+          (testing "the rollback drops the copy tables and puts back views that read without them"
+            (is (thrown? Exception (t2/select :metabase_table_workspace_copy)))
+            (is (thrown? Exception (t2/select :metabase_field_workspace_copy)))
+            (is (= [] (t2/select :v_worktree_table :id table-id)))
+            (is (= [] (t2/select :v_worktree_field :table_id table-id)))))))))
 
 (deftest recreate-workspace-tables-test
   (testing "ucb8em..xj2pfn recreate workspace and workspace_database as 064's drop left them"
