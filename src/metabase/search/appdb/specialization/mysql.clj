@@ -111,20 +111,24 @@
 (defn- packet-too-large? [e]
   (boolean (some #(some->> (ex-message %) (re-find #"max_allowed_packet")) (take-while some? (iterate ex-cause e)))))
 
-(defmethod specialization/batch-upsert! :mysql [table entries]
-  ;; The server rejects a statement larger than `max_allowed_packet`, 16 MiB by default on MariaDB, and the whole
-  ;; batch fails with it. A quarter of the limit leaves room for escaping and the rest of the statement.
-  (when (seq entries)
-    (doseq [batch (byte-batches (quot (max-allowed-packet) 4) entries)]
-      (try
-        (search.db/mysql-batch-upsert! table batch)
-        (catch Exception e
-          ;; A document whose row alone is too large is left out, rather than the documents after it.
-          (if (and (= 1 (count batch)) (packet-too-large? e))
-            (let [{:keys [model model_id]} (first batch)]
-              (log/warnf "Skipping search document %s %s: its index row is larger than max_allowed_packet"
-                         model model_id))
-            (throw e)))))))
+(defmethod specialization/batch-upsert! :mysql
+  ([table entries] (specialization/batch-upsert! nil table entries))
+  ([conn table entries]
+   ;; The server rejects a statement larger than `max_allowed_packet`, 16 MiB by default on MariaDB, and the whole
+   ;; batch fails with it. A quarter of the limit leaves room for escaping and the rest of the statement.
+   (when (seq entries)
+     (doseq [batch (byte-batches (quot (max-allowed-packet) 4) entries)]
+       (try
+         (if conn
+           (search.db/mysql-batch-upsert! conn table batch)
+           (search.db/mysql-batch-upsert! table batch))
+         (catch Exception e
+           ;; A document whose row alone is too large is left out, rather than the documents after it.
+           (if (and (= 1 (count batch)) (packet-too-large? e))
+             (let [{:keys [model model_id]} (first batch)]
+               (log/warnf "Skipping search document %s %s: its index row is larger than max_allowed_packet"
+                          model model_id))
+             (throw e))))))))
 
 (defn- normalize-text [text]
   (-> text u/lower-case-en (str/replace #"[_']" " ")))

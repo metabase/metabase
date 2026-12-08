@@ -45,6 +45,8 @@
   do-before-commit
   do-after-commit
   do-after-rollback
+  do-with-independent-connection-transaction
+  gated-data-source
   in-transaction?
   mariadb?
   quartz-data-source
@@ -54,7 +56,9 @@
   with-unshared-connection]
  [mdb.connection-pool-setup
   application-db-max-pool-size
-  recent-activity?]
+  c3p0-pool-monitor
+  recent-activity?
+  single-connection-pool-data-source]
  [mdb.data-source
   broken-out-details->DataSource]
  [mdb.env
