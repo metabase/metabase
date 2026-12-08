@@ -232,6 +232,24 @@
                           :where  [:<= :rn per-task]}]
               :order-by [[:started_at :desc] [:id :desc]]}))
 
+(mu/defn task-histories-with-runs
+  "Up to `limit` TaskHistory rows with the task names `tasks` that started at `since` or later, newest first, optionally
+  narrowed to `status`. Each row has its `run_id`, and the `run_type`, `entity_type` and `entity_id` of its TaskRun, nil
+  when it has no run."
+  [tasks  :- [:set {:min 1} ms/NonBlankString]
+   since  :- ms/TemporalInstant
+   status :- [:maybe ::task-history.schema/task-history.status]
+   limit  :- ms/PositiveInt]
+  (let [th (fn [k] (u/qualified-key (t2/table-name :model/TaskHistory) k))
+        tr (fn [k] (u/qualified-key (t2/table-name :model/TaskRun) k))]
+    (t2/select (into [:model/TaskHistory] (concat (map th (conj database-task-columns :run_id))
+                                                  (map tr [:run_type :entity_type :entity_id])))
+               {:left-join [(t2/table-name :model/TaskRun) [:= (th :run_id) (tr :id)]]
+                :where     (cond-> [:and [:in (th :task) tasks] [:>= (th :started_at) since]]
+                             status (conj [:= (th :status) (name status)]))
+                :order-by  [[(th :started_at) :desc] [(th :id) :desc]]
+                :limit     limit})))
+
 (mu/defn database-sync-summaries
   "One row for each of the Databases with `db-ids` that has TaskHistory rows: its `db_id`, the newest `ended_at` of its
   successful rows named `sync-task`, and the count and the newest `started_at` of its failed rows that started at

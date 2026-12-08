@@ -31,6 +31,7 @@
 (mr/def ::task-details.notification-send
   [:map {:closed true}
    [:notification_id       [:maybe ms/PositiveInt]]
+   [:notification_type     {:optional true} :keyword]
    [:notification_handlers [:sequential [:map {:closed true}
                                          [:id           {:optional true} [:maybe ms/PositiveInt]]
                                          [:channel_type {:optional true} [:maybe :keyword]]

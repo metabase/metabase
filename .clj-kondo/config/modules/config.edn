@@ -4706,6 +4706,7 @@
    :uses #{api
            api-scope
            app-db
+           channel
            driver
            logger
            metabot

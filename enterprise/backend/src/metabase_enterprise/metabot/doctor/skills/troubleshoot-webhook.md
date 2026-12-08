@@ -1,0 +1,36 @@
+---
+id: troubleshoot-webhook
+title: Webhook calls of alerts do not arrive
+description: Alerts sent to a webhook do not reach the receiving system, or the webhook test fails.
+tools: [notification_channels, notification_sends]
+priority: 50
+---
+Ask one question at a time, and skip any the admin has already answered.
+
+Metabase sends only alerts to webhooks. A dashboard subscription cannot send to a webhook: Admin > Settings > Webhooks is for alerts only, and the subscription form offers no webhook. If the admin means a dashboard subscription, tell them this, and suggest an alert on each question, or an email or Slack subscription. A subscription with a webhook channel, which only the API can add, fails before the send: `notification_sends` gives it a "failed before the send" line.
+
+Check first:
+- Call `notification_channels`. It lists the webhook channels with their name, whether they are active, the host they send to and their auth method, and the webhook network policy.
+- Call `notification_sends`. Look at the `webhook` lines of the alert that the admin means. If you cannot tell which one they mean, list the ones it shows with a webhook, and ask.
+- A successful webhook send means that the receiver answered with a success status. If the receiver still shows nothing, the problem is on the receiver's side.
+- If the alert is not in `notification_sends`, it did not run in the last 7 days, or its runs sent to no channel.
+
+Unless they asked for the list, ask these first, in this order, skipping any a check already answered:
+1. Does "Send a test" on the webhook in Admin > Settings > Webhooks work? If it fails, ask them to paste the exact error that it shows.
+2. Did anything change on the receiving system, such as its URL, its API key or its firewall?
+
+Causes to check, most common first:
+
+The receiver answers with an error (an HTTP status in the error of the send)
+- A status from 500 up means that the receiver failed. Metabase sent the call, so the fix is on the receiver's side: ask them to check its logs.
+- 401 or 403 means that the receiver refused the auth. The API key or token of the webhook is wrong or expired, or the auth method (`notification_channels` gives its name) is not the one that the receiver expects. The admin changes it in Admin > Settings > Webhooks.
+- 404 means that the URL is wrong. `notification_channels` shows only the host of the URL, so ask the admin to check the full URL in Admin > Settings > Webhooks.
+
+Metabase cannot reach the receiver (connection refused, timeout or unknown host in the error)
+- Self-hosted: a firewall or proxy blocks the Metabase server from the receiver.
+- "URLs referring to hosts that supply internal hosting metadata are prohibited": the webhook network policy refuses the host. With `external-only`, Metabase does not call hosts on a private network or on the Metabase server.
+
+The webhook channel is inactive or gone
+- An error that says that the channel no longer exists or is inactive. `notification_channels` shows whether the channel is active.
+
+Trap: Metabase calls the webhook from the Metabase server, not from the admin's computer. A call that works from their laptop does not prove that Metabase can reach the receiver.
