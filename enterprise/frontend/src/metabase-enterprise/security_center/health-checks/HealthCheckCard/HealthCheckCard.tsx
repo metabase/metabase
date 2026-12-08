@@ -3,7 +3,6 @@ import { t } from "ttag";
 
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { Link } from "metabase/common/components/Link";
-import { useDocsUrl } from "metabase/common/hooks";
 import { getUserIsAdmin } from "metabase/current-user";
 import { useSelector } from "metabase/redux";
 import {
@@ -19,7 +18,7 @@ import {
 import type { HealthCheck } from "metabase-types/api";
 
 import { SeverityBadge } from "../../components/SeverityBadge/SeverityBadge";
-import { useShowMetabaseLinks } from "../../hooks/use-show-metabase-links";
+import { useSecurityCenterDocsUrl } from "../../hooks/use-security-center-docs-url";
 import { HealthCheckItems } from "../HealthCheckItems/HealthCheckItems";
 import { getHealthCheckSettingsUrl } from "../utils";
 
@@ -29,11 +28,10 @@ type HealthCheckCardProps = {
 
 export const HealthCheckCard = ({ check }: HealthCheckCardProps) => {
   const [isShowingDetails, setIsShowingDetails] = useState(false);
-  // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Rendered only when useShowMetabaseLinks allows it.
-  const { url: docsUrl } = useDocsUrl(check.docs.page, {
-    anchor: check.docs.anchor,
-  });
-  const showMetabaseLinks = useShowMetabaseLinks();
+  const { url: docsUrl, showMetabaseLinks } = useSecurityCenterDocsUrl(
+    check.docs.page,
+    { anchor: check.docs.anchor },
+  );
   const isAdmin = useSelector(getUserIsAdmin);
   const isFailing = check.status === "fail";
   const settingsUrl =

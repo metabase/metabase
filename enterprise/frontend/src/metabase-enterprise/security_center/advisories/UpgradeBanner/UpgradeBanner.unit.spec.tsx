@@ -38,7 +38,10 @@ describe("UpgradeBanner", () => {
     expect(screen.getByTestId("upgrade-banner")).toBeInTheDocument();
     expect(
       screen.getByRole("link", { name: /View upgrade instructions/ }),
-    ).toBeInTheDocument();
+    ).toHaveAttribute(
+      "href",
+      expect.stringContaining("/installation-and-operation/upgrading-metabase"),
+    );
   });
 
   it("hides the link from non-admins on white-label instances", () => {

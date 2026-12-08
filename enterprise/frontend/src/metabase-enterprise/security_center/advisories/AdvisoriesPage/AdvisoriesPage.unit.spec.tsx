@@ -537,7 +537,7 @@ describe("AdvisoriesPage", () => {
       const link = screen.getByText("View upgrade instructions");
       expect(link).toHaveAttribute(
         "href",
-        "https://www.metabase.com/docs/latest/installation-and-operation/upgrading-metabase",
+        "https://www.metabase.com/docs/v0.59/installation-and-operation/upgrading-metabase.html",
       );
       expect(link).toHaveAttribute("target", "_blank");
     });

@@ -3,20 +3,18 @@ import { c, t } from "ttag";
 import { ExternalLink } from "metabase/common/components/ExternalLink";
 import { Anchor } from "metabase/ui";
 
-import { useShowMetabaseLinks } from "../../hooks/use-show-metabase-links";
+import { useSecurityCenterDocsUrl } from "../../hooks/use-security-center-docs-url";
 import { WarningBanner } from "../WarningBanner/WarningBanner";
 import S from "../WarningBanner/WarningBanner.module.css";
-
-const UPGRADE_DOCS_URL =
-  // eslint-disable-next-line metabase/no-unconditional-metabase-links-render -- Rendered only when useShowMetabaseLinks allows it.
-  "https://www.metabase.com/docs/latest/installation-and-operation/upgrading-metabase";
 
 interface UpgradeBannerProps {
   targetVersion: string | null;
 }
 
 export function UpgradeBanner({ targetVersion }: UpgradeBannerProps) {
-  const showMetabaseLinks = useShowMetabaseLinks();
+  const { url: upgradeDocsUrl, showMetabaseLinks } = useSecurityCenterDocsUrl(
+    "installation-and-operation/upgrading-metabase",
+  );
 
   if (!targetVersion) {
     return null;
@@ -33,7 +31,7 @@ export function UpgradeBanner({ targetVersion }: UpgradeBannerProps) {
         showMetabaseLinks && (
           <Anchor
             component={ExternalLink}
-            href={UPGRADE_DOCS_URL}
+            href={upgradeDocsUrl}
             className={S.link}
             fw="bold"
             size="md"
