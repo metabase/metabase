@@ -20,6 +20,7 @@
    [metabase.util.deserialization-allowlist :as deserialization-allowlist]
    [metabase.util.log :as log])
   (:import
+   (java.io IOException)
    (java.net URL)
    (java.sql Blob ResultSet)))
 
@@ -36,6 +37,13 @@
   ;; depth limits: raise a limit in one release, and write job data past the old limit only in a later one.
   (conj deserialization-allowlist/clojure-data-prefixes "org.quartz."))
 
+(defn- read-job-data [^bytes bs]
+  (try
+    (deserialization-allowlist/read-object-bytes bs blob-allowed-prefixes)
+    (catch ClassNotFoundException e
+      ;; Quartz also throws ClassNotFoundException for a missing job class. Startup removes those jobs.
+      (throw (IOException. "Missing class in Quartz job data" e)))))
+
 (defn object-from-blob-std
   "`getObjectFromBlob` for `StdJDBCDelegate` (H2/MySQL) — reads via `getBlob` like the base class, but
   through the allow-list."
@@ -43,13 +51,13 @@
   (let [^Blob blob (.getBlob rs col)]
     (when (and blob (pos? (.length blob)))
       ;; Read the bytes first, so a database failure is a `SQLException` and every `IOException` comes from the bytes.
-      (deserialization-allowlist/read-object-bytes (.getBytes blob 1 (int (.length blob))) blob-allowed-prefixes))))
+      (read-job-data (.getBytes blob 1 (int (.length blob)))))))
 
 (defn object-from-blob-postgres
   "`getObjectFromBlob` for `PostgreSQLDelegate` — reads via `getBytes` like the base class, but through
   the allow-list."
   [^ResultSet rs ^String col]
-  (deserialization-allowlist/read-object-bytes (.getBytes rs col) blob-allowed-prefixes))
+  (read-job-data (.getBytes rs col)))
 
 ;;; ------------------------------------------------ installation ------------------------------------------------
 ;;;
