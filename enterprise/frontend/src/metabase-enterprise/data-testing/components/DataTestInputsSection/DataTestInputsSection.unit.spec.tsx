@@ -8,6 +8,7 @@ import {
   mockGetBoundingClientRect,
   renderWithProviders,
   screen,
+  waitFor,
   within,
 } from "__support__/ui";
 import type { DataTestInput, TestFixture } from "metabase-types/api";
@@ -79,25 +80,31 @@ describe("DataTestInputsSection", () => {
     ).toBeInTheDocument();
   });
 
-  it("names a fixture by its entity id when fixtures cannot be read", async () => {
-    setup({ inputs: [ORDERS_FIXTURE_INPUT], fixturesStatus: 403 });
+  it("says a fixture could not be loaded when the fixture list fails", async () => {
+    setup({ inputs: [ORDERS_FIXTURE_INPUT], fixturesStatus: 500 });
 
+    const card = screen.getByLabelText("public.orders");
+    expect(within(card).getByText("Loading test fixture…")).toBeInTheDocument();
     expect(
-      await within(screen.getByLabelText("public.orders")).findByText(
-        "Rows of test fixture fixture-entity-id",
+      await within(card).findByText(
+        "Couldn't load test fixture fixture-entity-id",
       ),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText("Missing test fixture fixture-entity-id"),
+      within(card).queryByText("Missing test fixture fixture-entity-id"),
     ).not.toBeInTheDocument();
   });
 
-  it("does not request fixtures when no input names one", () => {
+  it("does not request fixtures when no input names one", async () => {
     setup({
       inputs: [
         {
           table: { schema: "public", name: "orders" },
           ...createMockDataTestRowsData({ rows: [{ id: 1 }, { id: 2 }] }),
+        },
+        {
+          table: { schema: "public", name: "people" },
+          ...createMockDataTestRowsData({ rows: [{ id: 1 }] }),
         },
       ],
     });
@@ -105,8 +112,41 @@ describe("DataTestInputsSection", () => {
     expect(
       within(screen.getByLabelText("public.orders")).getByText("2 rows"),
     ).toBeInTheDocument();
+    await waitFor(() =>
+      expect(
+        within(screen.getByLabelText("public.people")).getByText("1 row"),
+      ).toBeInTheDocument(),
+    );
     expect(fetchMock.callHistory.called("path:/api/ee/test-fixture")).toBe(
       false,
     );
+  });
+
+  it("requests fixtures when an input names one", async () => {
+    setup({ inputs: [ORDERS_FIXTURE_INPUT], fixtures: [] });
+
+    await waitFor(() =>
+      expect(fetchMock.callHistory.called("path:/api/ee/test-fixture")).toBe(
+        true,
+      ),
+    );
+  });
+
+  it("groups the digits of a large row count", async () => {
+    setup({
+      inputs: [ORDERS_FIXTURE_INPUT],
+      fixtures: [
+        createMockTestFixture({
+          entity_id: "fixture-entity-id",
+          name: "Many orders",
+          columns: [{ name: "id", cast_type: "integer" }],
+          rows: Array.from({ length: 1500 }, (_, id) => ({ id })),
+        }),
+      ],
+    });
+
+    expect(
+      await screen.findByText("1,500 rows of test fixture Many orders"),
+    ).toBeInTheDocument();
   });
 });
