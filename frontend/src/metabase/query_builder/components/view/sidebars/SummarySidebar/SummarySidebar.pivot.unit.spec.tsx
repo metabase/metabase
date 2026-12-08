@@ -335,6 +335,25 @@ describe("SummarySidebar", () => {
         expect(getChipLabels("rows")).toEqual([]);
         expect(getWell("columns").getByText("Columns")).toBeInTheDocument();
       });
+
+      it("moves a Rows grouping to Columns when a change outside the wells gives the query a value", async () => {
+        setup({ query });
+        await userEvent.click(
+          screen.getByRole("button", { name: "Pivot into rows and columns" }),
+        );
+        await userEvent.click(
+          screen.getByRole("button", { name: "Remove Count" }),
+        );
+        drop({ kind: "dimension", item: createdAt, wellId: "columns" }, "rows");
+        expect(getChipLabels("rows")).toEqual(["Created At: Month"]);
+
+        await userEvent.click(
+          screen.getByRole("button", { name: "Go back to the first query" }),
+        );
+
+        expect(getChipLabels("rows")).toEqual([]);
+        expect(getChipLabels("columns")).toEqual(["Created At: Month"]);
+      });
     });
 
     it("moves the Rows groupings to Group by when the pivot mode ends", async () => {

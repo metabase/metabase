@@ -3,6 +3,8 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [java-time.api :as t]
+   [metabase-enterprise.remote-sync.protocol :as protocol]
+   [metabase-enterprise.remote-sync.protocol.git :as git]
    [metabase-enterprise.remote-sync.settings :as remote-sync.settings]
    [metabase-enterprise.remote-sync.tasks :as tasks]
    [metabase-enterprise.remote-sync.test-util :as remote-sync.tu]
@@ -406,6 +408,24 @@
               (is (= version (tasks/base-version)))
               (is (= {:is_dirty true} (mt/user-http-request :crowberto :get 200 "ee/remote-sync/is-dirty"))))))))))
 
+(deftest stash-refuses-branch-created-elsewhere-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask]
+        (mt/with-temp [:model/Collection synced {:name "Synced" :is_remote_synced true :location "/"}
+                       :model/Card       _card  {:name "Synced card" :collection_id (:id synced)}]
+          (let [initial (remote-sync.tu/tip! url "main")]
+            (is (=? {:status "successful"} (push!)))
+            (testing "another instance creates the branch on the remote, from a clone of its own"
+              (with-open [elsewhere (git/repository url "another-instance")]
+                (protocol/create-branch! elsewhere "taken" initial)))
+            (testing "stashing to that name fails its task and leaves the branch where it was"
+              (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/stash"
+                                                            {:new_branch "taken" :message "Stash"})]
+                (is (=? {:status "errored" :error_message "The branch taken already exists. Choose another name."}
+                        (remote-sync.tu/wait-for-task! task_id))))
+              (is (= initial (remote-sync.tu/tip! url "taken"))))))))))
+
 (deftest cancel-without-task-test
   (testing "there is nothing to cancel when no task runs"
     (mt/with-model-cleanup [:model/RemoteSyncTask]
@@ -761,6 +781,55 @@
           (testing "default worktree content is untouched"
             (is (t2/exists? :model/Card :id main-card-id))
             (is (t2/exists? :model/Collection :id main-collection-id))))))))
+
+(deftest create-branch-refuses-names-git-cannot-use-test
+  (remote-sync.tu/with-repository [url]
+    (remote-sync.tu/with-remote-sync [url :read-write]
+      (mt/with-model-cleanup [:model/RemoteSyncTask]
+        (let [create! #(mt/user-http-request :crowberto :post %1 "ee/remote-sync/create-branch" {:name %2})
+              ascii   (apply str (repeat 250 "l"))]
+          (testing "names git accepts are created"
+            (doseq [branch ["dfx/y" "CaseTest" "a./b" "café" ascii "feature/origin-x" "feature/tags/v1" "origins/x"]]
+              (is (=? {:status "success"} (create! 200 branch))))
+            (is (= (sort ["main" "dfx/y" "CaseTest" "a./b" "café" ascii
+                          "feature/origin-x" "feature/tags/v1" "origins/x"])
+                   (:items (mt/user-http-request :crowberto :get 200 "ee/remote-sync/branches")))))
+          (testing "names git refuses are refused before anything is created"
+            (doseq [branch ["-asd" "HEAD" "a~b" "a:b" "main~0" "main^{commit}" "a b" "a..b" "x.lock" "a.lock/b" "a@{b"]]
+              (is (= (str branch " isn't a valid branch name in git.") (create! 400 branch)))))
+          (testing "names git reads as HEAD or a commit are refused"
+            (doseq [branch ["@" "0123456789abcdef0123456789ABCDEF01234567" (apply str (repeat 16 "beef"))]]
+              (is (= (str "Git reads " branch " as a commit rather than a branch. Choose another name.")
+                     (create! 400 branch)))))
+          (testing "names git reads as another branch or tag are refused"
+            (doseq [branch ["origin/main" "refs/heads/x" "heads/x" "remotes/origin/main" "tags/v1" "Origin/main"]]
+              (is (= (str "Git reads " branch " as another branch or tag. Choose another name.")
+                     (create! 400 branch)))))
+          (testing "names with invisible characters are refused"
+            (doseq [branch ["main\u200b" "a\u202eb" "a\u00a0b"]]
+              (is (= "Branch names can't have invisible characters like zero-width spaces or direction marks."
+                     (create! 400 branch)))))
+          (testing "names longer than 250 bytes are refused"
+            (doseq [branch [(str ascii "l") (apply str (repeat 126 "é"))]]
+              (is (= "Branch names can be at most 250 bytes long." (create! 400 branch)))))
+          (testing "names git can't store beside an existing branch are refused"
+            (is (= "The branch dfx conflicts with the existing branch dfx/y. Choose another name." (create! 400 "dfx")))
+            (is (= "The branch main/x conflicts with the existing branch main. Choose another name."
+                   (create! 400 "main/x")))
+            (is (= "The branch DFX conflicts with the existing branch dfx/y. Choose another name." (create! 400 "DFX")))
+            (testing "a name that differs only in case is refused, as existing where the file system ignores case"
+              (is (contains? #{"The branch casetest conflicts with the existing branch CaseTest. Choose another name."
+                               "The branch casetest already exists. Choose another name."}
+                             (create! 400 "casetest")))))
+          (testing "stashing to a name git refuses fails its task with the cause"
+            (let [{:keys [task_id]} (mt/user-http-request :crowberto :post 200 "ee/remote-sync/stash"
+                                                          {:new_branch "a b" :message "Stash"})]
+              (is (=? {:status "errored" :error_message "a b isn't a valid branch name in git."}
+                      (remote-sync.tu/wait-for-task! task_id)))))
+          (testing "refused names leave the branches of the repository as they were"
+            (is (= (sort ["main" "dfx/y" "CaseTest" "a./b" "café" ascii
+                          "feature/origin-x" "feature/tags/v1" "origins/x"])
+                   (:items (mt/user-http-request :crowberto :get 200 "ee/remote-sync/branches"))))))))))
 
 (defn- worktree-card
   "The copy of `card` in the worktree with `worktree-id`."

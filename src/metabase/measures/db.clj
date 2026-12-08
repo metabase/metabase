@@ -40,6 +40,11 @@
   [table-id :- [:maybe ::lib.schema.id/table]]
   (t2/select-one :model/Table :id table-id))
 
+(mu/defn tables-by-ids :- [:map-of ::lib.schema.id/table :map]
+  "Each of the Tables with `table-ids`, by Table id."
+  [table-ids :- [:sequential ::lib.schema.id/table]]
+  (mdb/select-batched-map #(t2/select-pk->fn identity :model/Table :id [:in %]) table-ids))
+
 (mu/defn table-perms-columns
   "The Database id, schema, and id of the Table with `table-id`, or nil."
   [table-id :- ::lib.schema.id/table]

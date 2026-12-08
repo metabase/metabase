@@ -355,9 +355,9 @@
     (let [task (started (tasks/start! {:type "export" :branch new-branch :user-id user :event :event/remote-sync-stash}
                                       (fn [report]
                                         (with-open [repo (remote-sync.settings/repository)]
+                                          (protocol/fetch! repo)
                                           (let [base (or (tasks/base-version)
-                                                         (do (protocol/fetch! repo)
-                                                             (protocol/version repo (remote-sync.settings/branch))))]
+                                                         (protocol/version repo (remote-sync.settings/branch)))]
                                             (protocol/create-branch! repo new-branch base)
                                             (dissoc (sync/push! repo new-branch base {:message message :report report})
                                                     :version))))))]
@@ -446,8 +446,6 @@
     (let [base-branch (remote-sync.settings/remote-sync-branch)
           base        (api/check-400 (protocol/version repo base-branch)
                                      (tru "The synced branch {0} doesn''t exist in the repository." base-branch))]
-      (api/check-400 (nil? (protocol/version repo branch-name))
-                     (tru "The branch {0} already exists in the repository." branch-name))
       (try
         (protocol/create-branch! repo branch-name base)
         (events/publish-event! :event/remote-sync-create-branch
