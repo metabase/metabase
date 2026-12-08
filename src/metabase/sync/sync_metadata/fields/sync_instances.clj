@@ -62,11 +62,38 @@
   (when (seq new-field-metadatas)
     (sync.db/inactive-fields-by-lower-name (u/the-id table) parent-id (map common/canonical-name new-field-metadatas))))
 
+(def ^:private ParentVisibility
+  "Schema for a function of the metadata of a new Field that returns the visibility of the column it is nested in, or
+  nil."
+  fn?)
+
+(defn- parent-visibility-fn
+  "A [[ParentVisibility]] function for new Fields at one level of `table`. The Fields at this level are in
+  `db-metadata` and `our-metadata`. A new Field with an `:nfc-path` is nested in the Field at this level named by the
+  first element of its path (unfolded JSON). Any other new Field is nested in the parent with `parent-visibility`, if
+  there is a parent."
+  [db-metadata our-metadata parent-visibility]
+  (let [name->visibility (into {} (map (juxt :name :visibility-type)) (concat db-metadata our-metadata))]
+    (fn [{:keys [nfc-path]}]
+      (or (when (seq nfc-path)
+            (get name->visibility (first nfc-path)))
+          parent-visibility))))
+
+(defn- new-field-visibility
+  "A new nested Field gets the visibility of the column it is nested in, for example \"Do not include\". After that,
+  sync does not change it, so an admin can show the Field again."
+  [visibility-type parent-visibility]
+  (or (when-not (contains? #{nil :normal :retired} parent-visibility)
+        parent-visibility)
+      visibility-type
+      :normal))
+
 (mu/defn- new-field-rows :- [:sequential :map]
   "The rows to insert for all the Fields of `table` described by `new-field-metadatas`, in database position order."
   [table               :- ::warehouse-schema.schema/table
    new-field-metadatas :- [:maybe [:sequential ::sync.schema/table-metadata-field]]
-   parent-id           :- common/ParentID]
+   parent-id           :- common/ParentID
+   parent-visibility   :- ParentVisibility]
   (vec (for [{:keys [base-type coercion-strategy database-is-auto-increment database-partitioned database-position
                      database-is-generated database-is-nullable database-default pk?
                      database-required database-type effective-type field-comment json-unfolding nfc-path visibility-type]
@@ -109,23 +136,25 @@
             :database_required          (or database-required false)
             :database_partitioned       database-partitioned ;; nullable for database that doesn't support partitioned fields
             :has_field_values           has-field-values
-            :visibility_type            (or visibility-type :normal)}))))
+            :visibility_type            (new-field-visibility visibility-type (parent-visibility field))}))))
 
 (mu/defn- insert-new-fields! :- [:maybe [:sequential ::lib.schema.id/field]]
   "Insert new Field rows for for all the Fields described by `new-field-metadatas`. Returns IDs of newly inserted
   Fields."
   [table               :- ::warehouse-schema.schema/table
    new-field-metadatas :- [:maybe [:sequential ::sync.schema/table-metadata-field]]
-   parent-id           :- common/ParentID]
+   parent-id           :- common/ParentID
+   parent-visibility   :- ParentVisibility]
   (when (seq new-field-metadatas)
-    (mapv :id (sync.updates/create-fields! (new-field-rows table new-field-metadatas parent-id)))))
+    (mapv :id (sync.updates/create-fields! (new-field-rows table new-field-metadatas parent-id parent-visibility)))))
 
 (mu/defn- create-or-reactivate-fields! :- [:maybe [:sequential ::warehouse-schema.schema/field]]
   "Create (or reactivate) Metabase Field object(s) for any Fields in `new-field-metadatas`. Does *NOT* recursively
   handle nested Fields."
   [table               :- ::warehouse-schema.schema/table
    new-field-metadatas :- [:maybe [:sequential ::sync.schema/table-metadata-field]]
-   parent-id           :- common/ParentID]
+   parent-id           :- common/ParentID
+   parent-visibility   :- ParentVisibility]
   (let [fields-to-reactivate (matching-inactive-fields table new-field-metadatas parent-id)]
     ;; if the fields already exist but were just marked inactive then reäctivate them
     (when (seq fields-to-reactivate)
@@ -133,7 +162,7 @@
     (let [reactivated?  (comp (set (map common/canonical-name fields-to-reactivate))
                               common/canonical-name)
           ;; If we reactivated the fields, no need to insert them; insert new rows for any that weren't reactivated
-          new-field-ids (insert-new-fields! table (remove reactivated? new-field-metadatas) parent-id)]
+          new-field-ids (insert-new-fields! table (remove reactivated? new-field-metadatas) parent-id parent-visibility)]
       ;; now return the newly created or reactivated Fields
       (when-let [new-and-updated-fields (seq (map u/the-id (concat fields-to-reactivate new-field-ids)))]
         (sync.db/fields new-and-updated-fields)))))
@@ -157,9 +186,11 @@
   [table        :- ::warehouse-schema.schema/table
    db-metadata  :- [:set ::sync.schema/table-metadata-field]
    our-metadata :- [:set common/TableMetadataFieldWithID]
-   parent-id    :- common/ParentID]
-  (let [known-fields (m/index-by common/canonical-name our-metadata)
-        our-metadata (atom our-metadata)]
+   parent-id    :- common/ParentID
+   parent-visibility :- [:maybe :keyword]]
+  (let [known-fields      (m/index-by common/canonical-name our-metadata)
+        parent-visibility (parent-visibility-fn db-metadata our-metadata parent-visibility)
+        our-metadata      (atom our-metadata)]
     {:num-updates
      ;; Field sync logic below is broken out into chunks of 1000 fields for huge star schemas or other situations
      ;; where we don't want to be updating way too many rows at once
@@ -168,7 +199,7 @@
                                               (pr-str (map :name db-field-chunk)))
          (let [known-field?        (comp known-fields common/canonical-name)
                new-fields          (remove known-field? db-field-chunk)
-               new-field-instances (create-or-reactivate-fields! table new-fields parent-id)]
+               new-field-instances (create-or-reactivate-fields! table new-fields parent-id parent-visibility)]
            ;; save any updates to `our-metadata`
            (swap! our-metadata into (fields.our-metadata/fields->our-metadata new-field-instances parent-id))
            ;; now return count of rows updated
@@ -220,7 +251,8 @@
        table
        (set nested-fields-metadata)
        (set metabase-nested-fields)
-       (some-> metabase-field u/the-id)))))
+       (some-> metabase-field u/the-id)
+       (:visibility-type metabase-field)))))
 
 (mu/defn- sync-nested-field-instances! :- [:maybe ms/IntGreaterThanOrEqualToZero]
   "Recursively sync Field instances (i.e., rows in application DB) for *all* the nested Fields of all Fields in
@@ -244,12 +276,13 @@
   ([table        :- ::warehouse-schema.schema/table
     db-metadata  :- [:set ::sync.schema/table-metadata-field]
     our-metadata :- [:set common/TableMetadataFieldWithID]]
-   (sync-instances! table db-metadata our-metadata nil))
+   (sync-instances! table db-metadata our-metadata nil nil))
 
-  ([table        :- ::warehouse-schema.schema/table
-    db-metadata  :- [:set ::sync.schema/table-metadata-field]
-    our-metadata :- [:set common/TableMetadataFieldWithID]
-    parent-id    :- common/ParentID]
+  ([table             :- ::warehouse-schema.schema/table
+    db-metadata       :- [:set ::sync.schema/table-metadata-field]
+    our-metadata      :- [:set common/TableMetadataFieldWithID]
+    parent-id         :- common/ParentID
+    parent-visibility :- [:maybe :keyword]]
    (let [db-metadata (remove-fields-with-too-long-names table db-metadata)]
      ;; syncing the active instances makes important changes to `our-metadata` that need to be passed to recursive
      ;; calls, such as adding new Fields or making inactive ones active again. Keep updated version returned by
@@ -258,7 +291,7 @@
                  (sync-util/name-for-logging table)
                  (pr-str (sort (map common/canonical-name db-metadata)))
                  (pr-str (sort (map common/canonical-name our-metadata))))
-     (let [{:keys [num-updates our-metadata]} (sync-active-instances! table db-metadata our-metadata parent-id)]
+     (let [{:keys [num-updates our-metadata]} (sync-active-instances! table db-metadata our-metadata parent-id parent-visibility)]
        (+ num-updates
           (retire-fields! table db-metadata our-metadata)
           (sync-nested-field-instances! table db-metadata our-metadata))))))
@@ -276,6 +309,7 @@
    [:table         ::warehouse-schema.schema/table]
    [:new-fields    [:sequential ::sync.schema/table-metadata-field]]
    [:to-retire     [:sequential common/TableMetadataFieldWithID]]
+   [:parent-visibility ParentVisibility]
    [:to-reactivate {:optional true} [:sequential ::warehouse-schema.schema/field]]
    [:to-insert     {:optional true} [:sequential ::sync.schema/table-metadata-field]]])
 
@@ -291,7 +325,8 @@
         known-fields (m/index-by common/canonical-name our-metadata)]
     {:table      table
      :new-fields (into [] (remove (comp known-fields common/canonical-name)) db-metadata)
-     :to-retire  (filterv #(not (common/matching-field-metadata % db-metadata)) our-metadata)}))
+     :to-retire  (filterv #(not (common/matching-field-metadata % db-metadata)) our-metadata)
+     :parent-visibility (parent-visibility-fn db-metadata our-metadata nil)}))
 
 (mu/defn- inactive-fields-by-table-and-name :- InactiveFields
   "The inactive top-level Fields named like the new Fields of `plans`, by `[table-id lower-name]`."
@@ -324,7 +359,8 @@
   [entries :- [:sequential TableEntry]]
   (let [plans    (mapv table-plan entries)
         plans    (mapv (partial add-reactivations (inactive-fields-by-table-and-name plans)) plans)
-        new-rows (into [] (mapcat (fn [{:keys [table to-insert]}] (new-field-rows table to-insert nil))) plans)
+        new-rows (into [] (mapcat (fn [{:keys [table to-insert parent-visibility]}]
+                                    (new-field-rows table to-insert nil parent-visibility))) plans)
         updates  (into []
                        (mapcat (fn [{:keys [to-reactivate to-retire]}]
                                  (concat (for [field to-reactivate] {:id (u/the-id field) :active true})

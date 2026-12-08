@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [metabase.sync.sync-metadata :as sync-metadata]
    [metabase.sync.sync-metadata.fields :as sync-fields]
+   [metabase.sync.sync-metadata.fields.our-metadata :as fields.our-metadata]
    [metabase.sync.sync-metadata.fields.sync-instances :as sync-instances]
    [metabase.test :as mt]
    [metabase.test.mock.toucanery :as toucanery]
@@ -183,6 +184,69 @@
         (finally
           (testing "removes the nested Fields it synced through delete-databases!, since on MySQL a plain delete cannot: their parent reference is ON DELETE RESTRICT"
             (database/delete-databases! [(:id db)])))))))
+
+(deftest new-nested-field-gets-parent-visibility-test
+  (testing "A new Field nested by `parent_id` gets the visibility of its parent, and keeps a visibility an admin sets later (SEC-1442)"
+    (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery}]
+      (try
+        (sync-metadata/sync-db-metadata! (:id db))
+        (let [table-id   (t2/select-one-pk :model/Table :db_id (u/the-id db), :name "transactions")
+              field-id   (fn [field-name parent-id]
+                           (t2/select-one-pk :model/Field :table_id table-id, :name field-name, :parent_id parent-id))
+              toucan-id  (field-id "toucan" nil)
+              details-id (field-id "details" toucan-id)
+              visibility (fn [field-name parent-id]
+                           (t2/select-one-fn :visibility_type :model/Field
+                                             :table_id table-id, :name field-name, :parent_id parent-id))]
+          (t2/update! :model/Field :id toucan-id {:visibility_type :sensitive})
+          ;; `details` and its children are new at the next sync
+          (t2/delete! :model/Field :parent_id details-id)
+          (t2/delete! :model/Field :id details-id)
+          (sync-metadata/sync-db-metadata! (:id db))
+          (let [details-id (field-id "details" toucan-id)]
+            (testing "new nested Fields, at any depth"
+              (is (= :sensitive (visibility "details" toucan-id)))
+              (is (= :sensitive (visibility "age" details-id)))
+              (is (= :sensitive (visibility "weight" details-id))))
+            (testing "a nested Field that already existed keeps its own visibility"
+              (is (= :normal (visibility "name" toucan-id))))
+            (testing "sync does not change the visibility of a nested Field after an admin changes it"
+              (t2/update! :model/Field :id details-id {:visibility_type :normal})
+              (sync-metadata/sync-db-metadata! (:id db))
+              (is (= :normal (visibility "details" toucan-id))))))
+        (finally
+          (database/delete-databases! [(:id db)]))))))
+
+(deftest new-unfolded-json-field-gets-parent-visibility-test
+  (testing "A new Field nested by `nfc_path` gets the visibility of the top-level column it is in (SEC-1442)"
+    (doseq [[label sync!] {"sync-instances!"           (fn [table db-metadata]
+                                                         (sync-instances/sync-instances!
+                                                          table db-metadata (fields.our-metadata/our-metadata table)))
+                           "sync-instances-of-tables!" (fn [table db-metadata]
+                                                         (sync-instances/sync-instances-of-tables!
+                                                          [{:table        table
+                                                            :db-metadata  db-metadata
+                                                            :our-metadata (fields.our-metadata/our-metadata table)}]))}]
+      (testing label
+        (mt/with-temp [:model/Database db    {:engine :h2}
+                       :model/Table    table {:db_id (u/the-id db), :name "t"}
+                       :model/Field    _     {:table_id (u/the-id table), :name "secret", :visibility_type :sensitive
+                                              :base_type :type/Structured, :database_type "JSON"}
+                       :model/Field    _     {:table_id (u/the-id table), :name "plain"
+                                              :base_type :type/Structured, :database_type "JSON"}]
+          (let [field (fn [field-name nfc-path position]
+                        (cond-> {:name field-name, :database-type "JSON", :base-type :type/Structured
+                                 :database-position position}
+                          nfc-path (assoc :nfc-path nfc-path)))]
+            (sync! table #{(field "secret" nil 0)
+                           (field "plain" nil 1)
+                           (field "secret → a" ["secret" "a"] 2)
+                           (field "plain → a" ["plain" "a"] 3)})
+            (is (= {"secret → a" :sensitive
+                    "plain → a"  :normal}
+                   (t2/select-fn->fn :name :visibility_type :model/Field
+                                     :table_id (u/the-id table)
+                                     :name [:in ["secret → a" "plain → a"]])))))))))
 
 (defn run-cruft-test! [patterns freqs]
   (mt/with-temp [:model/Database db {:engine ::toucanery/toucanery
