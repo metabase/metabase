@@ -663,11 +663,10 @@
     (mt/test-driver :postgres
       ;; Postgres 19 refuses a connection that turns standard_conforming_strings off.
       (when (some-> (mt/db) :dbms_version :semantic-version first (< 19))
-        (mt/with-temp [:model/Database {db-id :id} {:engine             :postgres
-                                                    :details            (assoc (:details (mt/db))
-                                                                               :additional-options
-                                                                               "options=-c%20standard_conforming_strings%3Doff")
-                                                    :write_data_details (:details (mt/db))}]
+        (mt/with-temp [:model/Database {db-id :id} {:engine  :postgres
+                                                    :details (assoc (:details (mt/db))
+                                                                    :additional-options
+                                                                    "options=-c%20standard_conforming_strings%3Doff")}]
           (let [sequence-name "data_test_string_setting_probe"
                 hidden-call   (str "SELECT 'a\\'' , setval($z$" sequence-name "$z$, 4242) --' AS id")
                 last-value    #(-> (execute-on-test-data! (str "SELECT last_value FROM " sequence-name)) first vals first)]
@@ -687,8 +686,11 @@
                                {:card_id      card-id
                                 :inputs       [{:table {:schema "public" :name "people"} :format :sql :sql hidden-call}]
                                 :expectations [{:type :empty :name "none" :sql "SELECT * FROM {{output}} WHERE 1 = 0"}]}]
-                  (is (= :passed (:status (data-testing.test-util/run-as-admin!
-                                           :card (t2/select-one :model/Card :id card-id) card-test))))
+                  ;; The run needs the read-only default login on this Database too, beside the test database's.
+                  (is (= :passed (:status (data-testing.test-util/do-with-writable-connection!
+                                           db-id
+                                           #(data-testing.test-util/run-as-admin!
+                                             :card (t2/select-one :model/Card :id card-id) card-test)))))
                   (is (= 7 (last-value)))))
               (finally
                 (execute-on-test-data! (str "DROP SEQUENCE " sequence-name))))))))))
