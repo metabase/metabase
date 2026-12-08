@@ -203,16 +203,49 @@
                     (common/ellipsize (common/mu-humanize-detail (mu.humanize/humanize error)) 500))))
     resolved))
 
+(defn- sql-template-tag-defaults
+  "Extract SQL defaults using the snippet IDs in the supplied references."
+  [query references]
+  (let [mp          (lib-be/application-database-metadata-provider (lib/database-id query))
+        sql         (lib/raw-native-query query)
+        direct-tags (mapv (fn [tag]
+                            (if-let [snippet-id (:snippet-id (get references (:name tag)))]
+                              (assoc tag :snippet-id snippet-id)
+                              tag))
+                          (lib/recognize-template-tags sql))]
+    (lib/extract-template-tags mp sql direct-tags)))
+
+(defn- tags-for-retained-snippets
+  "Re-extract tags when the saved snippet reference differs from the one resolved by the incoming SQL."
+  [query stored configured]
+  (let [incoming (lib/template-tags query)
+        retained (into {}
+                       (keep (fn [{tag-name :name, :keys [snippet-id], :as tag}]
+                               (let [{stored-id :snippet-id, :as stored-tag} (get stored tag-name)]
+                                 (when (and (= :snippet (:type tag))
+                                            stored-id
+                                            (not (contains? configured tag-name))
+                                            (not= snippet-id stored-id))
+                                   [tag-name stored-tag]))))
+                       incoming)]
+    (if (seq retained)
+      (let [incoming-by-name (u/index-by :name incoming)
+            configured-tags  (select-keys incoming-by-name configured)]
+        (mapv (fn [tag] (get configured-tags (:name tag) tag))
+              (sql-template-tag-defaults query (merge incoming-by-name retained))))
+      incoming)))
+
 (defn- resolve-query-source
   "Resolve exactly one query source to a `dataset_query` map. `query_handle` re-runs the
    save-path guards (native allowed); `query` is inline MBQL 5; `native` is built from raw SQL
-   once `token-scopes` clears [[check-native-source-gates!]].
+   once `token-scopes` clears [[check-native-source-gates!]]. For a native update, resolve retained
+   snippets from `stored-query` before applying the caller's tag settings.
 
    Every branch returns genuine normalized MBQL 5: the save path feeds `dataset_query` into
    strictly schema-checked functions (`queries/check-allowed-to-create-card!` and friends), so
    the JSON-shaped maps a handle or inline source yields — keyword *values* flattened to strings
    by the JSON round-trip — must be restored first."
-  [{:keys [query_handle query native]} session-id token-scopes]
+  [{:keys [query_handle query native]} session-id token-scopes & [stored-query]]
   (let [sources (cond-> []
                   query_handle (conj :query_handle)
                   query        (conj :query)
@@ -246,9 +279,16 @@
       (do
         (check-native-source-gates! token-scopes)
         (let [{:keys [database_id sql template_tags]} native
-              mp (lib-be/application-database-metadata-provider database_id)]
-          (-> (lib/native-query mp sql)
-              (apply-template-tags template_tags)))))))
+              mp    (lib-be/application-database-metadata-provider database_id)
+              query (lib/native-query mp sql)
+              query (if (and stored-query
+                             (lib/native-only-query? stored-query)
+                             (= database_id (lib/database-id stored-query)))
+                      (let [stored (u/index-by :name (lib/template-tags stored-query))
+                            tags   (tags-for-retained-snippets query stored #{})]
+                        (lib/update-query-stage query 0 #(assoc % :template-tags tags)))
+                      query)]
+          (apply-template-tags query template_tags))))))
 
 ;;; ------------------------------------------------------ Create --------------------------------------------------
 
@@ -523,35 +563,13 @@
           (:template_tags native))
     ;; An execute_sql handle can contain the default tags extracted from raw SQL. The tag ID alone
     ;; cannot tell those apart from configured tags because the SQL extractor assigns a fresh ID.
-    (let [mp       (lib-be/application-database-metadata-provider (lib/database-id query))
-          defaults (u/index-by :name (lib/extract-template-tags mp (lib/raw-native-query query)))]
+    (let [incoming (lib/template-tags query)
+          defaults (u/index-by :name (sql-template-tag-defaults query (u/index-by :name incoming)))]
       (into #{}
             (keep (fn [{tag-name :name :as tag}]
                     (when (not= (dissoc tag :id) (some-> (get defaults tag-name) (dissoc :id)))
                       tag-name)))
-            (lib/template-tags query)))))
-
-(defn- tags-for-retained-snippets
-  "Re-extract tags when the saved snippet reference differs from the one resolved by the incoming SQL."
-  [query stored configured]
-  (let [incoming (lib/template-tags query)
-        retained (into {}
-                       (keep (fn [{tag-name :name, :keys [snippet-id], :as tag}]
-                               (let [{stored-id :snippet-id, :as stored-tag} (get stored tag-name)]
-                                 (when (and (= :snippet (:type tag))
-                                            stored-id
-                                            (not (contains? configured tag-name))
-                                            (not= snippet-id stored-id))
-                                   [tag-name stored-tag]))))
-                       incoming)]
-    (if (seq retained)
-      (let [mp              (lib-be/application-database-metadata-provider (lib/database-id query))
-            sql             (lib/raw-native-query query)
-            configured-tags (select-keys (u/index-by :name incoming) configured)
-            direct-tags     (mapv (fn [tag] (get retained (:name tag) tag)) (lib/recognize-template-tags sql))]
-        (mapv (fn [tag] (get configured-tags (:name tag) tag))
-              (lib/extract-template-tags mp sql direct-tags)))
-      incoming)))
+            incoming))))
 
 (defn- keep-stored-template-tags
   "Merge stored tag settings by exact name and keep the incoming query's tag order.
@@ -602,7 +620,7 @@
         dashboard    (resolve-dashboard! dashboard_id)
         dashboard-id (:dashboard-id dashboard)
         new-query    (when (or (:query_handle args) (:query args) (:native args))
-                       (resolve-query-source args session-id token-scopes))
+                       (resolve-query-source args session-id token-scopes (:dataset_query card-before)))
         new-query    (if (and (or (:native args) (:query_handle args))
                               (lib/native-only-query? new-query)
                               (string? (get-in new-query [:stages 0 :native]))

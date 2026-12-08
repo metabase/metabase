@@ -485,7 +485,7 @@
             (is (= sql (lib/raw-native-query saved)))
             (is (= (lib/template-tags stored) (lib/template-tags saved)))))))))
 
-(deftest update-native-sql-via-query-handle-keeps-snippet-field-filter-test
+(deftest update-native-sql-keeps-snippet-field-filter-test
   (mt/with-model-cleanup [:model/McpQueryHandle]
     (mt/with-current-user (mt/user->id :crowberto)
       (mt/with-temp [:model/NativeQuerySnippet {snippet-id :id}
@@ -499,29 +499,48 @@
               query   (lib/native-query (lib-be/application-database-metadata-provider (mt/id)) sql)
               tag     (assoc (tag-by-name query "d") :type :dimension :field-id (mt/id :orders :total)
                              :widget-type :number/=)
-              stored  (lib/with-template-tags query [tag])]
+              stored  (lib/with-template-tags query [tag])
+              scopes  v2.tu/all-scopes
+              sid     (str (random-uuid))]
           (mt/with-temp [:model/Card {card-id :id} {:dataset_query stored}]
-            (letfn [(update-from-handle! [limit]
-                      (let [sid     (str (random-uuid))
-                            new-sql (str sql " LIMIT " limit)
-                            result  (call-tool v2.tu/all-scopes sid "execute_sql"
-                                               {:database_id (mt/id), :sql new-sql, :validate_only true})
-                            updated (call-tool v2.tu/all-scopes sid "question_write"
-                                               {:method "update", :id card-id,
-                                                :query_handle (:query_handle (payload result))})
-                            saved   (t2/select-one-fn :dataset_query :model/Card :id card-id)]
+            (letfn [(new-handle! [sql]
+                      (let [result (call-tool scopes sid "execute_sql"
+                                              {:database_id (mt/id), :sql sql, :validate_only true})]
                         (is (not (:isError result)) (-> result :content first :text))
+                        {:query_handle (:query_handle (payload result))}))
+                    (update-and-check! [new-sql source]
+                      (let [updated (call-tool scopes sid "question_write" (merge {:method "update", :id card-id} source))
+                            saved   (t2/select-one-fn :dataset_query :model/Card :id card-id)]
                         (is (not (:isError updated)) (-> updated :content first :text))
                         (is (= new-sql (lib/raw-native-query saved)))
                         (is (= ["minimum" "snippet: orders filter" "d"]
                                (mapv :name (lib/template-tags saved))))
                         (is (= (set (lib/template-tags stored))
                                (set (lib/template-tags saved))))))]
-              (update-from-handle! 50)
-              (testing "a saved snippet reference survives renaming and reuse of the old name"
+              (let [before-sql (str sql " LIMIT 50")
+                    old-handle (new-handle! before-sql)]
+                (update-and-check! before-sql (new-handle! before-sql))
                 (t2/update! :model/NativeQuerySnippet :id snippet-id {:name "renamed orders filter"})
-                (mt/with-temp [:model/NativeQuerySnippet _ {:name "orders filter", :content "total < {{other}}"}]
-                  (update-from-handle! 60))))))))))
+                (mt/with-temp [:model/NativeQuerySnippet _ {:name "orders filter", :content "total < {{other}}"
+                                                            :template_tags {"other" {:name "other", :type :text
+                                                                                     :display-name "Other"}}}]
+                  (let [after-sql (str sql " LIMIT 60")]
+                    (testing "a handle minted after the rename"
+                      (update-and-check! after-sql (new-handle! after-sql)))
+                    (testing "tags copied from get_content after the rename"
+                      (let [content (call-tool scopes sid "get_content" {:items [{:type "question", :id card-id}]})
+                            tags    (-> (payload content) :results first :template_tags)]
+                        (is (= "dimension" (get-in tags [:d :type])))
+                        (update-and-check! after-sql {:native {:database_id (mt/id), :sql after-sql, :template_tags tags}})))
+                    (testing "a handle minted before the rename"
+                      (update-and-check! before-sql old-handle))
+                    (testing "a setting for the replacement snippet is invalid"
+                      (let [result (call-tool scopes sid "question_write"
+                                              {:method "update", :id card-id,
+                                               :native {:database_id (mt/id), :sql after-sql,
+                                                        :template_tags {:other {:type "text"}}}})]
+                        (is (:isError result))
+                        (is (str/includes? (-> result :content first :text) "Template tag \"other\" does not appear"))))))))))))))
 
 (deftest update-native-sql-via-configured-query-handle-test
   (mt/with-model-cleanup [:model/McpQueryHandle]
