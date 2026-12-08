@@ -9,6 +9,7 @@
    [metabase.app-db.copy-spec :as app-db-copy]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
+   [metabase.logger.core :as logger]
    [metabase.models.interface :as mi]
    [metabase.permissions.core :as perms]
    [metabase.premium-features.core :as premium-features]
@@ -22,8 +23,7 @@
    [methodical.core :as methodical]
    [toucan2.core :as t2])
   (:import (clojure.lang PersistentQueue)
-           (java.time Clock)
-           (org.apache.commons.lang3.exception ExceptionUtils)))
+           (java.time Clock)))
 
 (set! *warn-on-reflection* true)
 
@@ -187,9 +187,7 @@
     :fqns      (str fqns)
     :msg       (elide-string (str msg) 4000)
     :process_uuid config/local-process-uuid}
-    e (assoc :exception
-             (take 20 (map #(elide-string (str %) 500)
-                           (seq (ExceptionUtils/getStackFrames e)))))))
+    e (assoc :exception (logger/exception-lines e))))
 
 (defn- add-log-capture-entry [{:keys [queue, trunc]} entry]
   (if (< (count queue) log-capture-truncation-threshold)
