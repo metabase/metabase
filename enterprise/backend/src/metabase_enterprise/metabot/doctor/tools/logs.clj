@@ -36,7 +36,8 @@
   [(tru "Sync issue troubleshooting") (tru "Linked filters troubleshooting") (tru "Serialization troubleshooting")])
 
 (def ^:private log-levels-path
-  "The path of the Log levels page, which `metabase/urls/monitor.ts` names `monitorLogLevels`."
+  "The path of the Log levels page, which `metabase/urls/monitor.ts` names `monitorLogLevels`. A test checks that
+  they match."
   "/monitor/logs/levels")
 
 (defn- min-level-pred
