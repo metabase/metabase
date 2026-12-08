@@ -355,9 +355,6 @@
         _          (metabot.usage/check-metabase-managed-free-limit!)
         profile-id (metabot.config/resolve-dynamic-profile-id profile_id (:entity_id metabot))
         perms      (metabot.scope/current-user-metabot-permissions)
-        ;; Refuse before `start-turn!` persists anything or the title job calls the LLM. The agent loop makes this
-        ;; check too, with the same `perms`.
-        _          (profiles/check-profile-access! (keyword profile-id) perms)
         ;; Only allow debug mode in dev — never in production
         debug?     (and config/is-dev? (boolean debug))
         hostname   (analytics.core/extract-hostname (:origin request-info))
@@ -366,6 +363,10 @@
     (let [out-of-sync! (make-out-of-sync-fn conversation_id parent_message_id retry_message_id)
           {:keys [messages message-ids turn]}
           (metabot.persistence/with-conversation-lock conversation_id
+            ;; Refuse before `start-turn!` persists anything or the title job calls the LLM, and in the lock, so that
+            ;; nobody joins the conversation between the check and the save. The agent loop makes this check too,
+            ;; with the same `perms`.
+            (profiles/check-profile-access! (keyword profile-id) perms conversation_id)
             (let [messages (metabot.persistence/live-messages conversation_id)
                   {:keys [action message-ids]} (check-turn! messages parent_message_id retry_message_id out-of-sync!)
                   turn     (try

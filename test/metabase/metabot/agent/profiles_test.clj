@@ -296,7 +296,7 @@
 ;;; ──────────────────────────────────────────────────────────────────
 
 (deftest check-profile-access-test
-  (let [check! profiles/check-profile-access!]
+  (let [check! #(profiles/check-profile-access! %1 %2 nil)]
     (testing "base metabot permission"
       (testing "metabot :no blocks any profile"
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
@@ -307,11 +307,10 @@
                               (check! :slackbot {:permission/metabot :no})))
         (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
                               (check! :embedding_next {:permission/metabot :no}))))
-      (testing "the 403 carries only the permission-denied tag and status, so the
-                exception middleware keeps the body a plain message"
+      (testing "the 403 has an error code, so the API sends it as JSON with its message"
         (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"permission"
                                       (check! :slackbot {:permission/metabot :no})))]
-          (is (= {:status-code 403 :type :metabot/permission-denied} (ex-data e)))))
+          (is (= {:status-code 403 :type :metabot/permission-denied :error-code "permission_denied"} (ex-data e)))))
       (testing "metabot :yes allows non-gated profiles"
         (is (nil? (check! :internal {:permission/metabot :yes})))
         (is (nil? (check! :slackbot {:permission/metabot :yes})))
@@ -339,7 +338,7 @@
         (is (nil? (check! :explorations {:permission/metabot :yes :permission/metabot-nlq :yes})))))))
 
 (deftest eval-only-profile-needs-an-eval-instance-test
-  (let [check!  profiles/check-profile-access!
+  (let [check!  #(profiles/check-profile-access! %1 %2 nil)
         sql-yes {:permission/metabot :yes :permission/metabot-sql-generation :yes}]
     (testing "without the eval setting, internal-sql is refused as an unknown profile, even with every permission"
       (let [e (is (thrown-with-msg? clojure.lang.ExceptionInfo #"^Unknown profile$" (check! :internal-sql sql-yes)))]

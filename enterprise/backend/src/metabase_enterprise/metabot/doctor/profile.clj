@@ -5,14 +5,16 @@
    [metabase-enterprise.metabot.doctor.tools :as doctor.tools]
    [metabase.metabot.agent.profiles :as profiles]))
 
-;; Superusers only: the doctor reads instance-wide state that only admins see.
+;; Superusers only, in a private conversation: the doctor reads instance-wide state that only admins see, and the
+;; owner of a conversation reads each tool output saved in it.
 ;; It needs its own token feature, `:metabot-doctor`, so that it can roll out apart from the other Metabot tools.
 ;; The profile has no skills yet, so it opts out of `load_skill`.
 (profiles/register-profile!
- {:name             :doctor
-  :prompt-template  "doctor.selmer"
-  :max-iterations   20
-  :superusers-only? true
-  :required-feature :metabot-doctor
-  :skills?          false
-  :tools            [#'doctor.tools/instance-status-tool]})
+ {:name                  :doctor
+  :prompt-template       "doctor.selmer"
+  :max-iterations        20
+  :superusers-only?      true
+  :private-conversation? true
+  :required-feature      :metabot-doctor
+  :skills?               false
+  :tools                 [#'doctor.tools/instance-status-tool]})

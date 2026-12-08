@@ -1064,7 +1064,7 @@
         scopes             (if api/*is-superuser?*
                              api-scope/unrestricted
                              (scope/user-metabot-perms->scopes perms))]
-    (profiles/check-profile-access! profile-id perms)
+    (profiles/check-profile-access! profile-id perms (:conversation-id opts))
     (reify clojure.lang.IReduceInit
       (reduce [_ rf init]
         (with-span :info {:name       :metabot.agent/run-agent-loop

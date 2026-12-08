@@ -213,6 +213,16 @@ const handleResponseError = (
         display: { type: "message" as const, message },
       }),
     )
+    .with(
+      {
+        status: 403,
+        data: { "error-code": "permission_denied", message: P.string },
+      },
+      ({ data: { message } }) => ({
+        error: { type: "permission_denied", message },
+        display: { type: "message" as const, message },
+      }),
+    )
     .with({ status: 409 }, () => ({
       error: { type: "conversation_out_of_sync" },
       display: { type: "message" as const, message: METABOT_ERR_MSG.outOfSync },

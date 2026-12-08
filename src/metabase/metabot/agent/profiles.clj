@@ -11,6 +11,7 @@
    [metabase.api-scope.core :as api-scope]
    [metabase.api.common :as api]
    [metabase.metabot.capabilities :as capabilities]
+   [metabase.metabot.db :as metabot.db]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.skills :as skills]
@@ -84,6 +85,8 @@
     opt in.
   - :superusers-only? - Optional boolean (default false). When true, only a superuser can use the profile, whatever
     Metabot permissions the user has (see [[check-profile-access!]]).
+  - :private-conversation? - Optional boolean (default false). When true, the profile runs only in a conversation
+    that no other user can read, so its tool output stays with the user who asked (see [[check-profile-access!]]).
   - :required-permission - Optional Metabot permission (one of [[scope/perm-types]]) that must be
     `:yes`, next to `:permission/metabot`, for a user to use the profile (see [[check-profile-access!]]). The agent
     loop also tracks each turn under it.
@@ -110,6 +113,7 @@
                [:terminal-tools {:optional true} [:set :string]]
                [:system-prompt-context {:optional true} [:fn ifn?]]
                [:superusers-only? {:optional true} :boolean]
+               [:private-conversation? {:optional true} :boolean]
                [:required-permission {:optional true} (into [:enum] scope/perm-types)]
                [:required-feature {:optional true} :keyword]
                [:eval-only? {:optional true} :boolean]
@@ -398,30 +402,44 @@
          (or (nil? required-feature)
              (premium-features/has-feature? required-feature)))))
 
+(defn- permission-denied
+  "The 403 of [[check-profile-access!]], with `message`. Its error code makes the API send it as JSON, so the chat
+  shows `message`."
+  [message]
+  (ex-info message {:status-code 403
+                    :type        :metabot/permission-denied
+                    :error-code  "permission_denied"}))
+
 (mu/defn check-profile-access! :- :nil
-  "Throw when the current user cannot use the profile `profile-id` with the Metabot permissions `perms`:
+  "Throw when the current user cannot use the profile `profile-id` with the Metabot permissions `perms`, in the
+  conversation `conversation-id` (nil when the turn has no conversation):
 
   - a 400 when the profile is not available on this instance. It has the message of an unknown profile, so an
     eval-only profile refused here looks like one that does not exist;
   - a 403 when only a superuser can use the profile and the current user is not one;
-  - a 403 when `perms` do not grant `:permission/metabot` or the profile's `:required-permission`."
-  [profile-id :- :keyword
-   perms      :- [:maybe :map]]
-  ;; A user can name any profile in a request, so this check is the gate, not the UI. The streaming API runs it before
-  ;; it saves a turn, and the agent loop runs it again.
+  - a 403 when `perms` do not grant `:permission/metabot` or the profile's `:required-permission`;
+  - a 403 when the profile has `:private-conversation?` and another user can read the conversation."
+  [profile-id      :- :keyword
+   perms           :- [:maybe :map]
+   conversation-id :- [:maybe :string]]
+  ;; A user can name any profile in a request, so this check is the gate, not the UI. The streaming API runs it in the
+  ;; conversation lock before it saves a turn, and the agent loop runs it again.
   (when-not (profile-available? profile-id)
     (throw (ex-info (tru "Unknown profile") {:status-code 400 :profile-id profile-id})))
-  (let [{:keys [superusers-only? required-permission]} (get @*profiles profile-id)]
+  (let [{:keys [superusers-only? required-permission private-conversation?]} (get @*profiles profile-id)]
     (when (and superusers-only? (not api/*is-superuser?*))
-      (throw (ex-info (tru "Only admins can use this assistant.")
-                      {:status-code 403
-                       :type        :metabot/permission-denied})))
+      (throw (permission-denied (tru "Only admins can use this assistant."))))
     (when-let [missing (scope/missing-permission perms required-permission)]
-      (throw (ex-info (if (= missing :permission/metabot)
-                        "You do not have permission to use the AI assistant."
-                        (format "You do not have permission to use the %s assistant." (name profile-id)))
-                      {:status-code 403
-                       :type        :metabot/permission-denied}))))
+      (throw (permission-denied (if (= missing :permission/metabot)
+                                  (tru "You do not have permission to use the AI assistant.")
+                                  (tru "You do not have permission to use the {0} assistant." (name profile-id))))))
+    ;; A superuser can post in the conversation of another user, and the owner reads each saved tool output.
+    (when (and private-conversation?
+               conversation-id
+               api/*current-user-id*
+               (metabot.db/conversation-open-to-others? conversation-id api/*current-user-id*))
+      (throw (permission-denied
+              (tru "This assistant works only in a conversation that nobody else can read. Start a new conversation.")))))
   nil)
 
 (defn get-profile
