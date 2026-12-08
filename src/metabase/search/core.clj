@@ -244,6 +244,23 @@
       (doto (promise) (deliver (f)))
       (future (f)))))
 
+(defn build-worktree-index!
+  "Build the indexes of the remote sync worktree, other than the default one, that this thread works in, for each
+  active engine that indexes worktrees, and make each active once it holds every document.
+  Returns the peak number of documents indexed in each model, or nil in the default worktree."
+  []
+  (when (mdb/non-default-worktree?)
+    (tracing/with-span :search "search.build-worktree-index" {}
+      (lib-be/with-metadata-provider-cache
+        (let [timer  (u/start-timer)
+              report (reduce (partial merge-with max)
+                             nil
+                             (for [e (search.engine/active-engines)]
+                               (search.engine/build-worktree-index! e)))]
+          (log/infof "Built the search index of worktree %d in %.0fms %s"
+                     (mdb/worktree-id) (u/since-ms timer) (sort-by (comp - val) report))
+          report)))))
+
 (defn reset-tracking!
   "Stop tracking the current indexes. Used when resetting the appdb."
   []

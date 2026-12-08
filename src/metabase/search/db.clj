@@ -492,6 +492,49 @@
    lang-code :- :string]
   (t2/select-one-fn :index_name :model/SearchIndexMetadata :engine engine :version version :lang_code lang-code :status :active))
 
+(mu/defn indexed-worktree-ids :- [:set pos-int?]
+  "The ids of the remote sync worktrees, other than the default one, with an active or pending index of `engine`,
+  `version` and `lang-code`."
+  [engine    :- :keyword
+   version   :- :string
+   lang-code :- :string]
+  (mdb/with-all-worktrees-scope
+    (into #{}
+          (map :worktree_id)
+          (t2/query {:select-distinct [:worktree_id]
+                     :from            [(t2/table-name :model/SearchIndexMetadata)]
+                     :where           [:and
+                                       [:= :engine (name engine)]
+                                       [:= :version version]
+                                       [:= :lang_code lang-code]
+                                       [:in :status ["active" "pending"]]
+                                       [:not= :worktree_id mdb/default-worktree-id]]}))))
+
+(mu/defn own-table-ids :- [:set pos-int?]
+  "The ids of the Tables with a TableUserSettings row in the default worktree or the one with `worktree-id`, whose search
+  documents differ between the two."
+  [worktree-id :- pos-int?]
+  (mdb/with-all-worktrees-scope
+    (into #{}
+          (map :table_id)
+          (t2/query {:select-distinct [:table_id]
+                     :from            [(t2/table-name :model/TableUserSettings)]
+                     :where           [:in :worktree_id [mdb/default-worktree-id worktree-id]]}))))
+
+(mu/defn table-settings-worktree-ids :- [:map-of pos-int? [:set pos-int?]]
+  "A map from the id of each Table among `table-ids` with a TableUserSettings row to the ids of the worktrees that have
+  one."
+  [table-ids :- [:sequential pos-int?]]
+  (mdb/with-all-worktrees-scope
+    (reduce (fn [acc {:keys [table_id worktree_id]}]
+              (update acc table_id (fnil conj #{}) worktree_id))
+            {}
+            (mdb/select-batched
+             #(t2/query {:select [:table_id :worktree_id]
+                         :from   [(t2/table-name :model/TableUserSettings)]
+                         :where  [:in :table_id %]})
+             table-ids))))
+
 (mu/defn recent-index-versions
   "The `:version`s of the `limit` most recently updated SearchIndexMetadata versions, across every worktree."
   [limit :- ms/PositiveInt]

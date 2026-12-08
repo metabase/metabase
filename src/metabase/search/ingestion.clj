@@ -14,6 +14,7 @@
    [metabase.search.spec :as search.spec]
    [metabase.tracing.core :as tracing]
    [metabase.util :as u]
+   [metabase.util.i18n :as i18n]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
@@ -183,6 +184,21 @@
 (defn- search-items-reducible []
   (reduce u/rconcat [] (map spec-index-reducible search.spec/search-models)))
 
+(def ^:private shared-search-models
+  "The search models whose rows every remote sync worktree shares, and whose documents the default worktree's index
+  holds for all of them."
+  #{"database" "table"})
+
+(defn- worktree-items-reducible
+  "The rows of the documents that the index of the remote sync worktree this thread works in holds: those of its own
+  content, and of the Tables whose documents differ from the default worktree's, see [[search.db/own-table-ids]]."
+  []
+  (let [table-ids (search.db/own-table-ids (mdb/worktree-id))]
+    (reduce u/rconcat []
+            (concat (map spec-index-reducible (remove shared-search-models search.spec/search-models))
+                    (when (seq table-ids)
+                      [(spec-index-reducible "table" [:in :this.id (vec (sort table-ids))])])))))
+
 (defn indexable-row?
   "Whether the row identified by `search-model` + `id` would be indexed, i.e. it satisfies the spec's `:where`.
   `id` is the toucan PK of the underlying model (not the compound `indexed-entity` id). Returns:
@@ -241,9 +257,12 @@
                   result)))))))))
 
 (defn searchable-documents
-  "Return all existing searchable documents from the database."
+  "Return all existing searchable documents from the database, or in a remote sync worktree other than the default one,
+  those its index holds."
   []
-  (query->documents (search-items-reducible)))
+  (query->documents (if (mdb/non-default-worktree?)
+                      (worktree-items-reducible)
+                      (search-items-reducible))))
 
 (defn search-items-count
   "Returns a count of all searchable items in the database."
@@ -266,7 +285,7 @@
 (defn update!
   "Update all active engines' existing indexes with the given documents. Passed remove-documents will be deleted from the index."
   [documents-reducible removed-models-reducible]
-  (doseq [e (seq (search.engine/active-engines))]
+  (doseq [e (search.engine/writing-engines)]
     ;; We are partitioning the documents into batches at this level and sending each batch to all the engines
     ;; to avoid having to retain the head of the sequences as we work through all the documents.
     ;; Individual engines may also partition the documents further if they prefer
@@ -385,17 +404,80 @@
     (:op message)
     :reindex))
 
+(declare ingest-updates!)
+
+(defn- own-table-ids-by-worktree
+  "A map from each of `worktree-ids` to the ids among `table-ids` of the Tables whose documents its index holds itself:
+  those with a TableUserSettings row in the default worktree or in that one."
+  [worktree-ids table-ids]
+  (let [settings (when (seq table-ids)
+                   (search.db/table-settings-worktree-ids (vec (sort table-ids))))]
+    (into {}
+          (map (fn [worktree-id]
+                 [worktree-id (filterv #(let [ws (get settings %)]
+                                          (or (contains? ws mdb/default-worktree-id)
+                                              (contains? ws worktree-id)))
+                                       (sort table-ids))]))
+          worktree-ids)))
+
+(defn- update-worktree-tables!
+  "Apply the default worktree's changes to Tables to the indexes of the remote sync worktrees, other than the default
+  one: re-derive the documents of `reindexed-ids` that a worktree holds itself, and remove those of `removed-ids` from
+  every worktree, since a deleted Table's settings rows are gone with it.
+  A worktree reads the documents of every other Table from the default worktree's index, so its index needs no write."
+  [reindexed-ids removed-ids]
+  (when (and (not (mdb/non-default-worktree?))
+             (or (seq reindexed-ids) (seq removed-ids)))
+    (when-let [worktree-ids (not-empty (search.db/indexed-worktree-ids :appdb
+                                                                       (search.spec/index-version-hash)
+                                                                       (i18n/site-locale-string)))]
+      (doseq [[worktree-id reindex] (own-table-ids-by-worktree worktree-ids reindexed-ids)
+              :when (or (seq reindex) (seq removed-ids))]
+        (mdb/with-worktree-scope worktree-id
+          (when (seq (search.engine/writing-engines))
+            (when (seq removed-ids)
+              (update! [] (map (fn [id] ["table" (str id)]) (sort removed-ids))))
+            (when (seq reindex)
+              (ingest-updates! [["table" [:in :this.id reindex]]]))))))))
+
+(defn- table-ids
+  "The ids of the Table documents among the `[search-model id]` pairs `pairs`."
+  [pairs]
+  (into #{} (keep (fn [[search-model id]] (when (= "table" search-model) (parse-long (str id))))) pairs))
+
 (defn- apply-tombstones!
-  "Remove the documents a run of [[tombstone]] messages names from every active engine."
+  "Remove the documents a run of [[tombstone]] messages names from every writing engine."
   [tombstones]
-  (update! [] (mapcat (fn [{:keys [search-model ids]}]
+  (let [pairs (mapcat (fn [{:keys [search-model ids]}]
                         (map (fn [id] [search-model id]) ids))
-                      tombstones)))
+                      tombstones)]
+    (update! [] pairs)
+    (update-worktree-tables! nil (table-ids pairs))))
+
+(defn- own-updates
+  "The re-index messages `updates`, in a remote sync worktree other than the default one kept to the documents its index
+  holds: none of Databases, and of Tables only those of [[search.db/own-table-ids]]. A message for any other Table
+  then purges the worktree's document of it, which a Table that loses its settings rows no longer needs."
+  [updates]
+  (if-not (mdb/non-default-worktree?)
+    updates
+    (let [own (delay (let [ids (search.db/own-table-ids (mdb/worktree-id))]
+                       (if (seq ids)
+                         [:in :this.id (vec (sort ids))]
+                         ;; no Table is the worktree's own; a constant that names no document id
+                         [:= 0 1])))]
+      (keep (fn [[search-model where-clause :as update]]
+              (case search-model
+                "database" nil
+                "table"    [search-model [:and where-clause @own]]
+                update))
+            updates))))
 
 (defn- ingest-updates!
   "Re-index the documents a run of re-index messages selects, and purge the ones that no longer resolve."
   [updates]
-  (let [documents        (->> (for [[search-model where-clauses] (u/group-by first second updates)]
+  (let [updates          (own-updates updates)
+        documents        (->> (for [[search-model where-clauses] (u/group-by first second updates)]
                                 (spec-index-reducible search-model (into [:or] (distinct where-clauses))))
                               ;; init collection is only for clj-kondo, as we know that the list is non-empty
                               (reduce u/rconcat [])
@@ -408,7 +490,8 @@
         ;; relationship or keyed by a compound id.
         ;; Deletes enumerate those up front instead, see [[metabase.search.core/cascading-documents]] and [[tombstone]].
         to-delete        (remove indexed-pairs passed-documents)]
-    (update! documents to-delete)))
+    (update! documents to-delete)
+    (update-worktree-tables! (table-ids indexed-pairs) (table-ids to-delete))))
 
 ;; Each chunk's survivor check and re-index are statements of their own, so their `IN` lists stay this size however
 ;; many documents the delete reached.
@@ -464,7 +547,7 @@
   [messages]
   (tracing/with-span :search "search.ingestion.bulk-ingest" {:search/update-count (count messages)}
     (lib-be/with-metadata-provider-cache
-      (when (seq (search.engine/active-engines))
+      (when (seq (search.engine/writing-engines))
         ;; Preserve the queue's relative ordering: an update after a tombstone is authoritative, while a prior update
         ;; must finish before the delete. Only contiguous re-index messages are coalesced.
         ;; Nothing retries a failed batch, so a failing run must not cost the runs after it, a tombstone above all.
@@ -509,26 +592,47 @@
     (when (.remove queue message)
       (swap! pending-updates dec))))
 
+(defn- worktree-tagger
+  "A fn that tags a queue message with the remote sync worktree, other than the default one, that this thread works in,
+  or leaves it as it is in the default worktree."
+  []
+  (if (mdb/non-default-worktree?)
+    (let [worktree-id (mdb/worktree-id)]
+      (fn [message] {::worktree-id worktree-id ::message message}))
+    identity))
+
+(defn- message-worktree-id
+  "The id of the remote sync worktree the queued `message` was made in."
+  [message]
+  (or (when (map? message) (::worktree-id message)) mdb/default-worktree-id))
+
+(defn- untagged
+  "The queued `message` without the tag of [[worktree-tagger]]."
+  [message]
+  (if (and (map? message) (contains? message ::message))
+    (::message message)
+    message))
+
 (defn ingest-maybe-async!
   "Update or create any search index entries related to the given updates.
   Will be async if the worker exists, otherwise it will be done synchronously on the calling thread.
   Can also be forced to run synchronously for testing.
-  Async updates are queued when the outermost transaction commits, and dropped if it rolls back. Writes in a
-  worktree update nothing: no index holds worktree rows."
+  Async updates are queued when the outermost transaction commits, and dropped if it rolls back. The worker applies
+  them in the remote sync worktree they were made in."
   ([updates]
    (ingest-maybe-async! updates (or *force-sync* (not (index-worker-exists?)))))
   ([updates sync?]
-   (when-not (or *disable-updates* (mdb/non-default-worktree?))
+   (when-not *disable-updates*
      (if sync?
        (bulk-ingest! updates)
-       (do
+       (let [tag (worktree-tagger)]
          ;; The worker reads rows back on its own connection, so it cannot see them before the commit.
          (mdb/do-after-commit
           (fn []
             (doseq [update updates]
               (log/trace "Queuing update" update)
               (swap! pending-updates inc)
-              (queue/put-with-delay! queue message-delay-ms update))
+              (queue/put-with-delay! queue message-delay-ms (tag update)))
             (track-queue-size!)))
          true)))))
 
@@ -559,9 +663,24 @@
               (Thread/sleep (long (max poll-ms (quot remaining-ns 1000000))))
               (recur)))))))
 
-(defn- ingest-batch! [updates]
+(defn- ingest-batch!
+  "Apply the queued `updates` of each remote sync worktree in that worktree, the default one first, keeping their order.
+  Every worktree's updates apply even when another's fail; the first failure is then rethrown."
+  [updates]
   (try
-    (bulk-ingest! updates)
+    (when-some [e (reduce (fn [first-error [worktree-id tagged]]
+                            (try
+                              (mdb/with-worktree-scope worktree-id
+                                (bulk-ingest! (mapv untagged tagged)))
+                              first-error
+                              (catch InterruptedException e
+                                (.interrupt (Thread/currentThread))
+                                (throw e))
+                              (catch Exception e
+                                (or first-error e))))
+                          nil
+                          (sort-by key (group-by message-worktree-id updates)))]
+      (throw e))
     (finally
       (swap! pending-updates - (count updates)))))
 

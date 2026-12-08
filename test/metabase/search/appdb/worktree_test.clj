@@ -4,8 +4,13 @@
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.search.appdb.index :as search.index]
+   [metabase.search.core :as search]
    [metabase.search.engine :as search.engine]
+   [metabase.search.ingestion :as search.ingestion]
+   [metabase.search.test-util :as search.tu]
+   [metabase.test :as mt]
    [metabase.test.fixtures :as fixtures]
+   [metabase.util.json :as json]
    [toucan2.core :as t2]))
 
 (set! *warn-on-reflection* true)
@@ -54,3 +59,121 @@
                {:metadata       (metadata-worktree-ids [main-table worktree-table])
                 :main-table     (search.index/exists? main-table)
                 :worktree-table (boolean (search.index/exists? worktree-table))}))))))
+
+(defn- indexed-ids
+  "The ids of the `search-model` documents in the index `table`."
+  [table search-model]
+  (t2/select-fn-set :model_id table :model search-model))
+
+(defn- display-data
+  "The `display_data` of the `search-model` document with `id` in the index `table`, or nil."
+  [table search-model id]
+  (some-> (t2/select-one-fn :display_data table :model search-model :model_id (str id)) json/decode+kw))
+
+(defn- written!
+  "Queue the search updates that the write of the `model` row with `id`, as it is now, makes in this thread's worktree,
+  as the search event handler does. `mt/with-temp` and `t2/update!` publish no lifecycle events."
+  [model id]
+  (search/bulk-update! [(t2/select-one model :id id)]))
+
+(defn- do-with-worktree-index!
+  "Call `f` with the id of a new worktree, inside its scope, after building its index. Deletes the worktree afterwards,
+  and sweeps its index."
+  [f]
+  (let [worktree-id (t2/insert-returning-pk! :model/RemoteSyncWorktree {:branch (str "search-test-" (random-uuid))})]
+    (try
+      (mdb/with-worktree-scope worktree-id
+        (search/build-worktree-index!)
+        (f worktree-id))
+      (finally
+        (t2/delete! :model/RemoteSyncWorktree :id worktree-id)
+        (search.index/delete-obsolete-tables!)))))
+
+(defn- ids [xs] (set (map str xs)))
+
+(deftest ^:synchronized worktree-index-documents-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    ;; outside the transaction of `mt/with-temp`, which would roll main's index metadata back
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Card              {main-card :id}      {:name "Worktree index main card"}
+                     :model/Table             {plain-table :id}    {:db_id (mt/id) :name "worktree_index_plain"}
+                     :model/Table             {main-set-table :id} {:db_id (mt/id) :name "worktree_index_main_set"}
+                     :model/Table             {wt-set-table :id}   {:db_id (mt/id) :name "worktree_index_wt_set"}
+                     :model/TableUserSettings _                    {:table_id main-set-table :is_published true}]
+        (written! :model/Card main-card)
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (mt/with-temp [:model/TableUserSettings {settings-id :id} {:table_id     wt-set-table
+                                                                      :display_name "Worktree display name"}
+                          :model/Card              {wt-card :id}     {:name "Worktree index worktree card"}]
+             (written! :model/TableUserSettings settings-id)
+             (written! :model/Card wt-card)
+             ;; writes in a worktree that reach shared rows, which its index leaves to main's
+             (written! :model/Table plain-table)
+             (written! :model/Database (mt/id))
+             (let [wt-index   (search.index/active-table)
+                   main-index (mdb/with-default-worktree-scope (search.index/active-table))]
+               (testing "a worktree's index holds its own content and the tables whose documents differ from main's"
+                 (is (= {:cards    (ids [wt-card])
+                         :tables   (ids [main-set-table wt-set-table])
+                         :database #{}}
+                        {:cards    (indexed-ids wt-index "card")
+                         :tables   (into #{} (filter (ids [plain-table main-set-table wt-set-table]))
+                                         (indexed-ids wt-index "table"))
+                         :database (set (indexed-ids wt-index "database"))})))
+               (testing "the worktree's documents of tables read the worktree's settings, not main's"
+                 (is (=? {:main-set-published false
+                          :wt-set-display     {:display_name "Worktree display name"}}
+                         {:main-set-published (t2/select-one-fn :is_published wt-index
+                                                                :model "table" :model_id (str main-set-table))
+                          :wt-set-display     (display-data wt-index "table" wt-set-table)})))
+               (testing "main's index keeps main's content only"
+                 (is (= {:main-card true, :wt-card false}
+                        {:main-card (contains? (indexed-ids main-index "card") (str main-card))
+                         :wt-card   (contains? (indexed-ids main-index "card") (str wt-card))})))))))))))
+
+(deftest ^:synchronized main-table-changes-reach-worktrees-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (search.tu/with-sync-search-indexing
+      (mt/with-temp [:model/Table {plain-table :id} {:db_id (mt/id) :name "worktree_fanout_plain"}
+                     :model/Table {set-table :id}   {:db_id (mt/id) :name "worktree_fanout_set"}]
+        (do-with-worktree-index!
+         (fn [_worktree-id]
+           (let [wt-index  (search.index/active-table)
+                 table-ids #(into #{} (filter (ids [plain-table set-table])) (indexed-ids wt-index "table"))]
+             (mdb/with-default-worktree-scope
+               (mt/with-temp [:model/TableUserSettings {settings-id :id} {:table_id set-table :is_published true}]
+                 (written! :model/TableUserSettings settings-id)
+                 (written! :model/Table plain-table)
+                 (testing "main publishing a table gives each worktree its own document of it, and nothing else"
+                   (is (= (ids [set-table]) (table-ids))))
+                 (t2/update! :model/Table :id set-table {:description "described in main"})
+                 (written! :model/Table set-table)
+                 (testing "main's change to a table a worktree holds reaches the worktree's document"
+                   (is (=? {:description "described in main"}
+                           (display-data wt-index "table" set-table))))
+                 (testing "main deleting a table removes the worktree's document of it"
+                   (let [table (t2/select-one :model/Table :id set-table)]
+                     (t2/delete! :model/TableUserSettings :id settings-id)
+                     (t2/delete! :model/Table :id set-table)
+                     (search/bulk-update! [table]))
+                   (is (= #{} (table-ids)))))))))))))
+
+(deftest ^:synchronized queued-updates-apply-in-their-worktree-test
+  (when (and config/ee-available? (search.engine/supported-engine? :search.engine/appdb))
+    (search.index/ensure-ready!)
+    (mt/with-temp [:model/Card {main-card :id} {:name "Queued main card"}]
+      (do-with-worktree-index!
+       (fn [_worktree-id]
+         (mt/with-temp [:model/Card {wt-card :id} {:name "Queued worktree card"}]
+           (let [message    (fn [id] ["card" [:= :this.id id]])
+                 wt-message ((#'search.ingestion/worktree-tagger) (message wt-card))
+                 wt-index   (search.index/active-table)
+                 main-index (mdb/with-default-worktree-scope (search.index/active-table))
+                 cards      #(into #{} (filter (ids [main-card wt-card])) (indexed-ids % "card"))]
+             (mdb/with-default-worktree-scope
+               (#'search.ingestion/ingest-batch! [(message main-card) wt-message]))
+             (is (= {:main (ids [main-card]), :worktree (ids [wt-card])}
+                    {:main (cards main-index), :worktree (cards wt-index)})))))))))

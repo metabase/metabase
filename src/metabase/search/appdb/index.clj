@@ -162,6 +162,15 @@
   (sync-tracking-atoms-if-stale!)
   (:pending (tracked)))
 
+(defn tracks-a-table?
+  "Whether there is an active or pending index table of the worktree this thread works in.
+  When none is tracked, this syncs the tracking state first, since another node may have built one since the last sync."
+  []
+  (boolean (or (active-table)
+               (pending-table)
+               (let [{:keys [active pending]} (sync-tracking-atoms!)]
+                 (or active pending)))))
+
 (defn gen-table-name
   "Generate a unique table name to use as a search index table. If no suffix is provided, none will be used"
   ([]
