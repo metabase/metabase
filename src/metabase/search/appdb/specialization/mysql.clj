@@ -5,6 +5,7 @@
    [metabase.app-db.core :as mdb]
    [metabase.search.appdb.specialization.api :as specialization]
    [metabase.search.db :as search.db]
+   [metabase.search.ingestion :as search.ingestion]
    [metabase.search.ingestion.query :as search.ingestion.query]
    [metabase.search.util :as search.util]
    [metabase.util :as u]
@@ -123,8 +124,8 @@
            (search.db/mysql-batch-upsert! conn table batch)
            (search.db/mysql-batch-upsert! table batch))
          (catch Exception e
-           ;; A document whose row alone is too large is left out, rather than the documents after it.
-           (if (and (= 1 (count batch)) (packet-too-large? e))
+           ;; Incremental updates can leave out an oversized row and continue with subsequent documents.
+           (if (and (not search.ingestion/*fail-on-error*) (= 1 (count batch)) (packet-too-large? e))
              (let [{:keys [model model_id]} (first batch)]
                (log/warnf "Skipping search document %s %s: its index row is larger than max_allowed_packet"
                           model model_id))
