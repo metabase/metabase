@@ -40,14 +40,15 @@ export const updateDraftValues = <F>(
 ) => {
   const draft = findDraftAt(editor.state.selection.$from);
   if (!draft) {
-    return false;
+    return;
   }
   setDraftValues(editor, draft, values);
-  if (!shouldCommit) {
-    return true;
+  if (shouldCommit) {
+    const updatedDraft = findDraftAt(editor.state.selection.$from);
+    if (updatedDraft) {
+      commitDraft(context, editor, updatedDraft);
+    }
   }
-  const updatedDraft = findDraftAt(editor.state.selection.$from);
-  return updatedDraft ? commitDraft(context, editor, updatedDraft) : false;
 };
 
 /** Forwards keystrokes and editor state to the value picker */
