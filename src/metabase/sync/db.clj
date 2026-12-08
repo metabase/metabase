@@ -625,6 +625,20 @@
                       [:= :active true]
                       [:= :is_defective_duplicate false]]}))
 
+(mu/defn table-writability :- [:sequential [:map {:closed true}
+                                            [:id          ::lib.schema.id/table]
+                                            [:schema      [:maybe :string]]
+                                            [:name        :string]
+                                            [:is_writable [:maybe :boolean]]]]
+  "The `id`, `schema`, `name` and `is_writable` of the Tables that [[described-tables]] gives."
+  [database-id :- ::lib.schema.id/database]
+  (t2/query {:select [:id :schema :name :is_writable]
+             :from   [(t2/table-name :model/Table)]
+             :where  [:and
+                      [:= :db_id database-id]
+                      [:= :active true]
+                      [:= :is_defective_duplicate false]]}))
+
 (mu/defn tables-with-ids :- [:sequential ::warehouse-schema.schema/table]
   "The Tables with `table-ids`."
   [table-ids :- [:sequential ::lib.schema.id/table]]
@@ -762,14 +776,24 @@
              :left-join [[(t2/table-name :model/TableUserSettings) :ts] [:= :ts.table_id :t.id]]
              :where     [:in :t.id table-ids]}))
 
+(defn- updated-at-sum
+  "A HoneySQL form for the sum of the times in `column`, each as the time since the epoch, to the microsecond. Unlike
+  the newest time, the sum moves when any one time moves, also when a transaction that commits late stamps its row
+  older than the newest."
+  [column]
+  [:sum (case (app-db/db-type)
+          ;; MySQL has no `extract(epoch ...)`; it sums a BIGINT as a DECIMAL, which does not overflow
+          :mysql [:timestampdiff :microsecond "1970-01-01 00:00:00" column]
+          [:extract :epoch column])])
+
 (mu/defn field-token-groups :- [:sequential [:map {:closed true}
                                              [:table_id          ::lib.schema.id/table]
-                                             [:fields_updated_at :any]
+                                             [:fields_updated_sum :any]
                                              [:field_count       :int]]]
-  "For each Table with `table-ids` that has Fields, the newest `updated_at` and the count of its Fields, any Field."
+  "For each Table with `table-ids` that has Fields, the [[updated-at-sum]] and the count of its Fields, any Field."
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (t2/query {:select   [:table_id
-                        [[:max :updated_at] :fields_updated_at]
+                        [(updated-at-sum :updated_at) :fields_updated_sum]
                         [[:count :*] :field_count]]
              :from     [(t2/table-name :model/Field)]
              :where    [:in :table_id table-ids]
@@ -777,13 +801,13 @@
 
 (mu/defn field-settings-token-groups :- [:sequential [:map {:closed true}
                                                       [:table_id                  ::lib.schema.id/table]
-                                                      [:field_settings_updated_at :any]
+                                                      [:field_settings_updated_sum :any]
                                                       [:field_settings_count      :int]]]
-  "For each Table with `table-ids` whose Fields have settings rows, the newest `updated_at` and the count of those
+  "For each Table with `table-ids` whose Fields have settings rows, the [[updated-at-sum]] and the count of those
   rows."
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (t2/query {:select   [:f.table_id
-                        [[:max :u.updated_at] :field_settings_updated_at]
+                        [(updated-at-sum :u.updated_at) :field_settings_updated_sum]
                         [[:count :*] :field_settings_count]]
              :from     [[(t2/table-name :model/FieldUserSettings) :u]]
              :join     [[(t2/table-name :model/Field) :f] [:= :f.id :u.field_id]]
@@ -801,14 +825,14 @@
 
 (mu/defn full-field-values-token-groups :- [:sequential [:map {:closed true}
                                                          [:table_id                ::lib.schema.id/table]
-                                                         [:field_values_updated_at :any]
+                                                         [:field_values_updated_sum :any]
                                                          [:field_values_count      :int]]]
-  "For each Table with `table-ids`, the newest `updated_at` and the count of the FieldValues rows of type `:full` of
+  "For each Table with `table-ids`, the [[updated-at-sum]] and the count of the FieldValues rows of type `:full` of
   the Fields whose values are sent (see [[field-values-field-clause]]), for the Tables that have any. It reads no
   values."
   [table-ids :- [:sequential ::lib.schema.id/table]]
   (t2/query {:select   [:f.table_id
-                        [[:max :v.updated_at] :field_values_updated_at]
+                        [(updated-at-sum :v.updated_at) :field_values_updated_sum]
                         [[:count :*] :field_values_count]]
              :from     [[(t2/table-name :model/FieldValues) :v]]
              :join     [[(t2/table-name :model/Field) :f] [:= :f.id :v.field_id]
@@ -874,10 +898,11 @@
 
 (mr/def ::merged-hash-row
   [:map {:closed true}
-   [:table_id    ::lib.schema.id/table]
-   [:tables_hash [:maybe :string]]
-   [:links_hash  [:maybe :string]]
-   [:stats_hash  [:maybe :string]]])
+   [:table_id     ::lib.schema.id/table]
+   [:tables_hash  [:maybe :string]]
+   [:links_hash   [:maybe :string]]
+   [:stats_hash   [:maybe :string]]
+   [:tables_token [:maybe :string]]])
 
 (mu/defn merged-hash-rows :- [:sequential ::merged-hash-row]
   "The stored merged hash rows of the Tables with `table-ids`."
@@ -901,11 +926,13 @@
                                                [:estimated_row_count [:maybe :int]]
                                                [:tables_hash [:maybe :string]]
                                                [:links_hash  [:maybe :string]]
-                                               [:stats_hash  [:maybe :string]]]]
+                                               [:stats_hash  [:maybe :string]]
+                                               [:tables_token [:maybe :string]]]]
   "The `id`, `schema`, `name` and `estimated_row_count` of the active Tables of the Database with `database-id`,
-  except the defective duplicates, each with its stored merged hashes, which are nil when it has none."
+  except the defective duplicates, each with its stored merged hashes and token, which are nil when it has none."
   [database-id :- ::lib.schema.id/database]
-  (t2/query {:select    [:t.id :t.schema :t.name :t.estimated_row_count :h.tables_hash :h.links_hash :h.stats_hash]
+  (t2/query {:select    [:t.id :t.schema :t.name :t.estimated_row_count
+                         :h.tables_hash :h.links_hash :h.stats_hash :h.tables_token]
              :from      [[(t2/table-name :model/Table) :t]]
              :left-join [[(t2/table-name :model/MetadataSyncMergedHash) :h] [:= :h.table_id :t.id]]
              :where     [:and

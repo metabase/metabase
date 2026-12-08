@@ -14,6 +14,7 @@
    [metabase.sync.metadata-sync.links :as links]
    [metabase.sync.metadata-sync.tables :as tables]
    [metabase.sync.metadata-sync.wire :as wire]
+   [metabase.types.core :as types]
    [metabase.util :as u]
    [metabase.util.date-2 :as u.date]
    [metabase.util.log :as log]
@@ -93,7 +94,8 @@
   {:model/Field {:visibility_type  (set lib.schema.metadata/column-visibility-types)
                  :has_field_values (set lib.schema.metadata/column-has-field-values-options)
                  :data_sensitivity (set lib.schema.metadata/column-data-sensitivity-types)}
-   :model/Table {:field_order     table/field-orderings
+   :model/Table {:entity_type     (descendants types/entity-hierarchy :entity/*)
+                 :field_order     table/field-orderings
                  ;; the model takes the others too, but they say how one instance made the Table
                  :data_source     (into #{} (map keyword) tables/sent-data-sources)}})
 
@@ -222,23 +224,33 @@
     (when cleaned
       (with-known-user-set cleaned (set tables/field-user-set-columns)))))
 
+(defn- under?
+  "Whether the Field path `path` is one of `paths` or nested under one of them."
+  [paths path]
+  (some #(contains? paths (subvec path 0 %)) (range 1 (inc (count path)))))
+
 (defn- accepted-table
-  "`[entry dropped]` for the Table entry `entry` as this Metabase takes it for the Database with `database-id`, with
-  its Fields, or nil when it takes no row for the Table or one of its Fields."
+  "`[entry dropped left-out]` for the Table entry `entry` as this Metabase takes it for the Database with
+  `database-id`, or nil when it takes no row for the Table. A Field that it takes no row for is left out with its
+  nested Fields: the Table is still merged, and its hash stored, so that the copy goes on. `dropped` counts the
+  columns left out, and `left-out` the Fields."
   [database-id entry]
-  (let [table  (without-unaccepted #(table-accepted? database-id %) (dissoc entry :fields) [:schema :name]
-                                   table-column-groups)
-        fields (map accepted-field (:fields entry))]
-    (when (and table (every? some? fields))
-      (let [[table-entry dropped] (with-known-user-set table (set tables/table-user-set-columns))]
-        [(assoc table-entry :fields (mapv first fields))
-         (transduce (map second) + dropped fields)]))))
+  (when-let [table (without-unaccepted #(table-accepted? database-id %) (dissoc entry :fields) [:schema :name]
+                                       table-column-groups)]
+    (let [fields  (mapv (juxt (comp vec :path) accepted-field) (:fields entry))
+          refused (into #{} (keep (fn [[path accepted]] (when-not accepted path))) fields)
+          kept    (keep (fn [[path accepted]] (when-not (under? refused path) accepted)) fields)
+          [table-entry dropped] (with-known-user-set table (set tables/table-user-set-columns))]
+      [(assoc table-entry :fields (mapv first kept))
+       (transduce (map second) + dropped kept)
+       (- (count fields) (count kept))])))
 
 ;;; ------------------------------------------------ Entries ------------------------------------------------
 
 (mr/def ::entries-batch
   "A tables, links or stats batch as the receiver first checks it: the ranges it covers, and its entries, each of
-  which is then checked by itself. A batch without ranges it cannot apply: it would not know which Tables are gone."
+  which is then checked by itself. The receiver cannot apply a batch without ranges: it would not know which Tables
+  are gone."
   [:map
    [:covers [:sequential ::blocks/range]]
    [:tables [:sequential :any]]])
@@ -265,8 +277,8 @@
 
 (defn- accepted-links
   "`[entries left-out]`: the links entries `entries` with only the FK links of the right shape, and how many entries
-  and links it left out. An entry keeps its hash when it is left with no link, so that the receiver stores it and
-  does not ask for it again."
+  and links it left out. An entry that is left with no link keeps its hash, so that the receiver stores the hash and
+  does not ask for the entry again."
   [entries]
   (let [readable (filterv #(mr/validate ::links-entry %) entries)
         kept     (for [entry readable]
@@ -301,7 +313,8 @@
                    [(assoc batch :tables (into [] (comp (keep identity) (map first)) accepted))
                     (assoc none
                            :values_dropped (transduce (keep second) + 0 accepted)
-                           :tables_skipped (+ (count unreadable) (count (remove some? accepted))))]))
+                           :tables_skipped (+ (count unreadable) (count (remove some? accepted)))
+                           :left_out       (transduce (keep #(get % 2)) + 0 accepted))]))
     "links"    (when (mr/validate ::entries-batch batch)
                  (let [[entries left-out] (accepted-links (:tables batch))]
                    [(assoc batch :tables entries) (assoc none :left_out left-out)]))
@@ -312,16 +325,16 @@
 
 (defn accepted-response
   "`{:response .. :counts ..}`: `response` as this Metabase applies it to the Database with `database-id`, and the
-  counts of what it left out: values (`values_dropped`), Tables with their Fields (`tables_skipped`), and batches,
-  links and stats entries (`left_out`) that only a newer version sends, that this version does not take, or that it
-  cannot read. The counts are logged, and hold none of the answer's values."
+  counts of what it left out: values (`values_dropped`), Tables with their Fields (`tables_skipped`), and Fields,
+  batches, links and stats entries (`left_out`) that only a newer version sends, that this version does not take, or
+  that it cannot read. The counts are logged, and hold none of the answer's values."
   [database-id response]
   (let [accepted (map #(accepted-batch database-id %) (:batches response))
         batches  (count (remove some? accepted))
         counts   (update (reduce (partial merge-with +) none (keep second accepted)) :left_out + batches)]
     (when (some pos? (vals counts))
       (log/warnf (str "An answer for Database %d holds what this version does not apply, which it leaves out:"
-                      " %d values, %d Tables, and %d batches, links or stats entries")
+                      " %d values, %d Tables, and %d Fields, batches, links or stats entries")
                  database-id (:values_dropped counts) (:tables_skipped counts) (:left_out counts)))
     {:response (assoc response :batches (into [] (comp (keep identity) (map first)) accepted))
      :counts   counts}))

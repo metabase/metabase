@@ -125,3 +125,18 @@
       (testing "no settings row is written"
         (is (= 1 (t2/count :model/FieldUserSettings
                            :field_id [:in (t2/select-pks-vec :model/Field :table_id orders-id)])))))))
+
+(deftest a-link-to-a-retired-table-is-set-when-the-table-comes-back-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (merge-tables! db-id)
+    (merge/merge-tables! db-id {:covers everything
+                                :tables [(assoc orders-entry :hash (tables/entry-hash orders-entry))]})
+    (is (false? (t2/select-one-fn :active :model/Table :db_id db-id :name "people")))
+    (merge-links! db-id [(fk "person_id")])
+    (merge-tables! db-id)
+    (is (true? (t2/select-one-fn :active :model/Table :db_id db-id :name "people")))
+    (testing "the stored links hash does not claim a link that the merge skipped"
+      (is (not= (links/links-hash [(fk "person_id")]) (links-hash db-id "orders"))))
+    (testing "the same links merged again set the FK target"
+      (merge-links! db-id [(fk "person_id")])
+      (is (= "people" (get (targets db-id) "person_id"))))))

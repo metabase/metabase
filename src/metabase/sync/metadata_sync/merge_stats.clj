@@ -18,8 +18,6 @@
    [metabase.warehouse-schema.models.table :as table]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (mr/def ::batch
   [:map
    [:covers [:sequential ::blocks/range]]
@@ -38,13 +36,15 @@
 (defn- field-values-write
   "The write of the sent `values` for `field`, whose `:full` FieldValues row is `current` or nil: `{:create row}`,
   `{:update row}`, or nil when the row already holds them or the Field cannot have field values."
-  [field current {:keys [values has_more_values]}]
+  [field current {:keys [values] more? :has_more_values}]
   (let [values          (vec values)
-        has-more-values (true? has_more_values)]
+        has-more-values (true? more?)]
     (cond
+      (not (field-values/field-should-have-field-values? field))
+      nil
+
       (nil? current)
-      (when (field-values/field-should-have-field-values? field)
-        {:create {:field_id (:id field) :type :full :values values :has_more_values has-more-values}})
+      {:create {:field_id (:id field) :type :full :values values :has_more_values has-more-values}}
 
       (and (= values (:values current)) (= has-more-values (true? (:has_more_values current))))
       nil
@@ -62,7 +62,8 @@
                     (keep (fn [sent]
                             (if-let [field (merge/resolve-field index table-id (:field sent))]
                               [field sent]
-                              (log/warnf "Skipped the field values of a Field of Table %d: the receiver does not have it"
+                              (log/warnf (str "Skipped the field values of a Field of Table %d: "
+                                              "the receiver does not have it")
                                          table-id))))
                     (m/distinct-by (comp :id first))
                     (map (fn [[field sent]] (field-values-write field (current (:id field)) sent))))]
@@ -72,12 +73,12 @@
      :updates      (keep :update writes)}))
 
 (mu/defn merge-stats! :- ::counts
-  "Merge the stats `batch` into the Database with `database-id`, and return counts of what it did. Each of `:tables`
-  is a Table's stats entry with its `:hash`. A Table gets the entry's row count, and each Field of the entry a
-  `:full` FieldValues row with the entry's values, created or changed through the model. The FieldValues of other
-  Fields are left alone: the receiver reads them from the warehouse when it needs them. A Table inside `:covers` that
-  the batch has no entry for has no stats on the sender now: its row count and its stats hash are cleared, and its
-  field values kept. The writes are in one transaction."
+  "Merge the stats `batch` into the Database with `database-id`, and return counts of what it did. Each of `:tables` is
+  a Table's stats entry with its `:hash`. A Table gets the entry's row count, and each Field of the entry that can have
+  field values a `:full` FieldValues row with the entry's values, created or changed through the model. The FieldValues
+  of other Fields are left alone: the receiver reads them from the warehouse when it needs them. A Table inside
+  `:covers` that the batch has no entry for has no stats on the sender now: its row count and its stats hash are
+  cleared, and its field values kept. The writes are in one transaction."
   [database-id :- ::lib.schema.id/database
    batch       :- ::batch]
   (t2/with-transaction [_conn]

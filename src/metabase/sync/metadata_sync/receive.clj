@@ -22,6 +22,7 @@
    [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.accept :as accept]
    [metabase.sync.metadata-sync.blocks :as blocks]
+   [metabase.sync.metadata-sync.hashes :as hashes]
    [metabase.sync.metadata-sync.merge :as merge]
    [metabase.sync.metadata-sync.merge-links :as merge-links]
    [metabase.sync.metadata-sync.merge-stats :as merge-stats]
@@ -39,7 +40,7 @@
 (set! *warn-on-reflection* true)
 
 (defn- receiving-database
-  "The Database with `database-id`, when a seed may write it. Throws for no such Database, a stub Database, the audit
+  "The Database with `database-id`, when a copy may write it. Throws for no such Database, a stub Database, the audit
   Database, which describes this Metabase's own app DB, or a destination Database of database routing, which has no
   metadata of its own."
   [database-id]
@@ -77,12 +78,29 @@
         (sort-by first blocks/key-compare)
         vec)))
 
-(defn- known
+(defn- forget-changed!
+  "`tables`, rows of [[sync.db/active-merged-tables]], each without its hashes when its rows changed since the last
+  merge into them, by anything but a merge: an admin's edit, for example. The stored hashes of those Tables are
+  deleted, so the sender sends them again, and the merges make them equal to the sender's."
+  [tables]
+  (let [hashed  (filterv (some-fn :tables_hash :links_hash :stats_hash) tables)
+        tokens  (hashes/change-tokens (mapv :id hashed))
+        changed (into #{}
+                      (comp (remove (fn [{:keys [id] token :tables_token}] (and token (= token (tokens id)))))
+                            (map :id))
+                      hashed)]
+    (doseq [batch (partition-all pages/query-batch-size changed)]
+      (sync.db/delete-merged-hash-rows! (vec batch)))
+    (for [table tables]
+      (cond-> table
+        (changed (:id table)) (assoc :tables_hash nil :links_hash nil :stats_hash nil)))))
+
+(defn- known!
   "What the receiver has of the Database `database`: the blocks of each kind of its active Tables, from their stored
   merged hashes, and the hash of its database values. A Table weighs its described Fields in a tables block, and one
   in a links or stats block, as the sender counts them."
   [{database-id :id :as database}]
-  (let [tables       (sync.db/active-merged-tables database-id)
+  (let [tables       (forget-changed! (sync.db/active-merged-tables database-id))
         field-counts (u/index-by :table_id :field_count (sync.db/described-field-counts database-id))]
     {:tables   (kind-blocks tables :tables_hash #(field-counts (:id %) 0))
      :links    (kind-blocks tables :links_hash (constantly 1))
@@ -90,16 +108,19 @@
      :database (wire/database-hash (wire/database-values database))}))
 
 (mu/defn request :- ::wire/request
-  "The request to send to the other Metabase for the metadata of the Database with `database-id`. It names the
-  Database by name and engine, with its schema filters, and what the receiver has of it."
+  "The request to send to the other Metabase for the metadata of the Database with `database-id`. It names the Database
+  by name and engine, and by its id here, which the answer repeats, with its schema filters, and what the receiver has
+  of it. It deletes the stored hashes of each Table that something other than a merge wrote since the last merge into
+  it."
   [database-id :- ::lib.schema.id/database]
   (let [database (receiving-database database-id)]
     (u/remove-nils
-     {:database        (:name database)
-      :engine          (u/qualified-name (:engine database))
-      :format_versions [wire/format-version]
-      :schema_filters  (schema-filters database-id)
-      :known           (known database)})))
+     {:database             (:name database)
+      :engine               (u/qualified-name (:engine database))
+      :receiver_database_id database-id
+      :format_versions      [wire/format-version]
+      :schema_filters       (schema-filters database-id)
+      :known                (known! database)})))
 
 ;;; ------------------------------------------------ Batches ------------------------------------------------
 
@@ -164,17 +185,18 @@
                     "metadata-sync-malformed-response"))))
 
 (defn- check-database [database response]
-  (when-not (and (= (:name database) (:database response))
+  (when-not (and (= (:id database) (:receiver_database_id response))
+                 (= (:name database) (:database response))
                  (= (u/qualified-name (:engine database)) (:engine response)))
     (throw (refused (tru "The answer of the other Metabase is for another Database than {0}."
                          (pr-str (:name database)))
                     "metadata-sync-answer-of-another-database"))))
 
 (defn- check-response
-  "Throw unless `response` is an answer this version can apply to `database`: of its format version, with the
-  envelope of an answer, and for this Database by name and engine. An entry it cannot read, and what it does not know
-  or take, is left out, not refused (see [[accept/accepted-response]]). No error repeats a value of the answer: they are
-  warehouse metadata."
+  "Throw unless `response` is an answer this version can apply to `database`: of its format version, with the envelope
+  of an answer, and for this Database by id, name and engine. An entry it cannot read, and what it does not know or
+  take, is left out, not refused (see [[accept/accepted-response]]). No error repeats a value of the answer other than
+  its format version: the values are warehouse metadata."
   [database response]
   (check-format-version response)
   (check-shape response)
@@ -188,7 +210,7 @@
   "What can be logged of the failure `e`: the class of each of its causes, with the SQLState of a SQL one, and the
   first frames of the deepest cause's stack. A cause's message is left out: it can hold the answer's values."
   [^Throwable e]
-  (let [causes (take-while some? (iterate #(.getCause ^Throwable %) e))
+  (let [causes (u/full-exception-chain e)
         cause  (fn [^Throwable t]
                  (cond-> (.getName (class t))
                    (instance? java.sql.SQLException t)
@@ -224,14 +246,20 @@
   "Apply the other Metabase's `response` to a [[request]] for the Database with `database-id`, and return whether
   there is more to ask for (`:more`), whether the answer changed what the next request is built from (`:progress`),
   and counts of what it did. A caller asks again while `:more`; when `:more` is true and `:progress` false, the next
-  answer would be the same, and the caller stops with an error.
+  answer would be the same, and the caller stops with an error. An answer applied again writes nothing, so it has no
+  `:progress`: after a lost response, the caller sends a new request.
 
   Before any write it refuses, with an `:error-code` in the ex-data, an answer of a format version it does not read,
   one without the envelope of an answer, and one that is for another Database. It leaves out what only a newer sender
-  sends, what it does not take, and what it cannot read, and counts it: a key, batch type or link kind it does not
-  know, a value (`values_dropped`), such as one longer than its column, a Table, with its Fields, that it takes no row
-  for or cannot read (`tables_skipped`), and a batch, link or stats entry (`left_out`). A null is a key left out. A
-  base type it does not know is the unknown type, as sync gives one. An answer is applied in one transaction, so one
+  sends, what it does not take, and what it cannot read, and counts it:
+
+  - a key, batch type or link kind that it does not know: not counted. A null is a key left out.
+  - a value that it does not take, such as one longer than its column: `values_dropped`.
+  - a Table, with its Fields, that it takes no row for or cannot read: `tables_skipped`.
+  - a Field that it takes no row for, with its nested Fields, and a batch, link or stats entry that it cannot read:
+    `left_out`.
+
+  A base type it does not know is the unknown type, as sync gives one. An answer is applied in one transaction, so one
   that fails while it is written writes nothing (`metadata-sync-apply-failed`), and can be sent again. Each Table a
   copy inserts counts as synced at once; once an answer has no more, the Database counts as synced too."
   [database-id :- ::lib.schema.id/database

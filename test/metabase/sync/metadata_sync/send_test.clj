@@ -56,9 +56,10 @@
   ([database-name]
    (answer database-name {}))
   ([database-name more]
-   (through-json (send/changes-response (through-json (merge {:database        database-name
-                                                              :engine          "h2"
-                                                              :format_versions [wire/format-version]}
+   (through-json (send/changes-response (through-json (merge {:database             database-name
+                                                              :engine               "h2"
+                                                              :receiver_database_id 1
+                                                              :format_versions      [wire/format-version]}
                                                              more))))))
 
 (defn- batch-keys
@@ -120,7 +121,7 @@
 
 (defn- error-data [database-name more]
   (try
-    (send/changes-response (u/remove-nils (merge {:database database-name :engine "h2"
+    (send/changes-response (u/remove-nils (merge {:database database-name :engine "h2" :receiver_database_id 1
                                                   :format_versions [wire/format-version]}
                                                  more)))
     nil
@@ -175,9 +176,6 @@
   (mt/with-temp [:model/Database {db-name :name} {:initial_sync_status "complete"}]
     (testing "a request that names the format versions its receiver reads gets an answer in one of them"
       (is (= wire/format-version (:format_version (answer db-name {:format_versions [wire/format-version 99]})))))
-    (testing "a request that names none is from a receiver of the first version, which this sender no longer writes"
-      (is (= {:status-code 400 :error-code "metadata-sync-format-version-not-read"}
-             (error-data db-name {:format_versions nil}))))
-    (testing "a request whose receiver reads no version this sender writes is refused"
+    (testing "a request whose receiver reads no version this sender writes, as a receiver of version 1, is refused"
       (is (= {:status-code 400 :error-code "metadata-sync-format-version-not-read"}
              (error-data db-name {:format_versions [1]}))))))

@@ -1,6 +1,7 @@
 (ns metabase.sync.metadata-sync.merge-test
   (:require
    [clojure.test :refer :all]
+   [metabase.app-db.core :as mdb]
    [metabase.sync.db :as sync.db]
    [metabase.sync.metadata-sync.merge :as merge]
    [metabase.sync.metadata-sync.pages :as pages]
@@ -196,6 +197,32 @@
       (is (=? {:tables_retired 0} (merge! db-id [])))
       (is (=? {:active true} (t2/select-one :model/Table :id scratch))))))
 
+(deftest workspace-schema-entries-are-not-written-test
+  (mt/with-temp [:model/Database {db-id :id}  {}
+                 :model/Table    {ws-out :id} {:db_id db-id :schema "mb__isolation_abc_1" :name "ws_out"
+                                               :description "Workspace output"}]
+    (testing "an entry in a workspace's own schema, which the sender never sends, is not written"
+      (merge! db-id [(assoc orders-entry :schema "mb__isolation_abc_1" :name "ws_out" :description "Overwritten")
+                     (assoc orders-entry :schema "mb__isolation_abc_1" :name "ws_new")])
+      (is (=? {:description "Workspace output" :active true} (t2/select-one :model/Table :id ws-out)))
+      (is (nil? (t2/select-one :model/Table :db_id db-id :name "ws_new"))))
+    (testing "the same entry in an ordinary schema is inserted"
+      (merge! db-id [(assoc orders-entry :schema "public" :name "ws_new")])
+      (is (=? {:active true} (t2/select-one :model/Table :db_id db-id :schema "public" :name "ws_new"))))))
+
+(deftest a-table-whose-name-is-too-long-to-send-is-not-retired-test
+  ;; a MySQL app DB holds no longer name
+  (when-not (= :mysql (mdb/db-type))
+    (let [of-length (fn [prefix n] (apply str prefix (repeat (- n (count prefix)) "x")))]
+      (mt/with-temp [:model/Database {db-id :id}    {}
+                     :model/Table    {too-long :id} {:db_id db-id :schema "public" :name (of-length "long_" 255)}
+                     :model/Table    {fits :id}     {:db_id db-id :schema "public" :name (of-length "fits_" 254)}]
+        (merge! db-id [orders-entry])
+        (testing "a Table that the sender has but never sends, since its name is too long, stays active"
+          (is (=? {:active true} (t2/select-one :model/Table :id too-long))))
+        (testing "a Table with a name that is sent, and that the batch does not have, is retired"
+          (is (=? {:active false} (t2/select-one :model/Table :id fits))))))))
+
 (deftest field-matching-test
   (mt/with-temp [:model/Database {db-id :id}    {}
                  :model/Table    {table-id :id} {:db_id db-id :schema "public" :name "orders" :active false}
@@ -227,6 +254,27 @@
       (is (=? {:active true :parent_id address} (field-row table-id "street"))))
     ;; `with-temp` deletes its own rows only, and a nested Field must go before its parent
     (t2/delete! :model/Field :table_id table-id :name "street")))
+
+(deftest the-active-field-or-else-the-newest-takes-an-entry-test
+  (testing "of two Fields with one lower-cased path, the active one takes the entry, even when it is older"
+    (mt/with-temp [:model/Database {db-id :id}    {}
+                   :model/Table    {table-id :id} {:db_id db-id :schema "public" :name "orders"}
+                   :model/Field    {active :id}   {:table_id table-id :name "TOTAL" :base_type :type/Decimal}
+                   :model/Field    {retired :id}  {:table_id table-id :name "Total" :base_type :type/Decimal
+                                                   :active false}]
+      (merge! db-id [orders-entry])
+      (is (=? {:name "total" :active true} (t2/select-one :model/Field :id active)))
+      (is (=? {:name "Total" :active false} (t2/select-one :model/Field :id retired)))))
+  (testing "of two inactive Fields with one lower-cased path, the newest takes the entry"
+    (mt/with-temp [:model/Database {db-id :id}    {}
+                   :model/Table    {table-id :id} {:db_id db-id :schema "public" :name "orders"}
+                   :model/Field    {older :id}    {:table_id table-id :name "TOTAL" :base_type :type/Decimal
+                                                   :active false}
+                   :model/Field    {newer :id}    {:table_id table-id :name "Total" :base_type :type/Decimal
+                                                   :active false}]
+      (merge! db-id [orders-entry])
+      (is (=? {:name "total" :active true} (t2/select-one :model/Field :id newer)))
+      (is (=? {:name "TOTAL" :active false} (t2/select-one :model/Field :id older))))))
 
 (defn- wide-entry
   "A one-Table entry with `n-fields` Fields, each with the columns a real one has."
@@ -334,6 +382,22 @@
         (is (= 0 (t2/count :model/TableUserSettings :table_id table-id)))
         (is (= 0 (t2/count :model/FieldUserSettings :field_id total-id)))))))
 
+(deftest a-field-the-receiver-hides-as-sensitive-stays-sensitive-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (merge! db-id [orders-entry])
+    (let [{table-id :id} (table-row db-id "orders")
+          total-id       (:id (field-row table-id "total"))]
+      (t2/insert! :model/FieldUserSettings {:field_id total-id :visibility_type :sensitive})
+      (t2/update! :model/Field :id total-id {:visibility_type :sensitive})
+      (merge! db-id [(-> orders-entry
+                         (assoc-in [:fields 1 :visibility_type] "normal")
+                         (assoc-in [:fields 1 :description] "Changed"))])
+      (testing "on a Table that is not published, the sender's other values arrive"
+        (is (=? {:description "Changed"} (field-row table-id "total"))))
+      (testing "and the Field stays sensitive, with its settings row"
+        (is (=? {:visibility_type :sensitive} (field-row table-id "total")))
+        (is (=? {:visibility_type :sensitive} (t2/select-one :model/FieldUserSettings :field_id total-id)))))))
+
 (defn- publish!
   "Publish the Table with `table-id` in a synced Collection, as a git import does."
   [table-id collection-id]
@@ -348,7 +412,8 @@
     (let [{table-id :id} (table-row db-id "orders")
           total-id       (:id (field-row table-id "total"))]
       (publish! table-id synced)
-      (t2/update! :model/TableUserSettings {:table_id table-id} {:description "Set on the receiver" :description_set true})
+      (t2/update! :model/TableUserSettings {:table_id table-id}
+                  {:description "Set on the receiver" :description_set true})
       (t2/update! :model/Table :id table-id {:description "Set on the receiver"})
       (t2/insert! :model/FieldUserSettings {:field_id total-id :description "Also set here" :description_set true})
       (t2/update! :model/Field :id total-id {:description "Also set here"})
@@ -389,7 +454,8 @@
       (testing "a column that no user set is copied"
         (is (=? {:semantic_type :type/Currency} (field-row table-id "total"))))
       (testing "no settings row is written for the Fields"
-        (is (= 0 (t2/count :model/FieldUserSettings :field_id [:in (t2/select-pks-vec :model/Field :table_id table-id)]))))
+        (is (= 0 (t2/count :model/FieldUserSettings
+                           :field_id [:in (t2/select-pks-vec :model/Field :table_id table-id)]))))
       (testing "a display name a user set on the sender gets the humanized name"
         (merge! db-id [(-> orders-entry
                            (assoc :display_name "Typed" :user_set ["display_name"])

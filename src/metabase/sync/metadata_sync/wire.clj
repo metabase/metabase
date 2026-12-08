@@ -23,13 +23,8 @@
 
 (def format-version
   "The version of the shape of what one Metabase sends another. A request names the versions its receiver reads, and a
-  sender answers in one of them; a request that names none is from a receiver that reads version 1, which no
-  sender writes any more. A receiver refuses an answer of a version it does not read."
+  sender answers in one of them. A receiver refuses an answer of a version it does not read."
   2)
-
-(def first-format-version
-  "The version that a receiver reads when its request names none: the first one."
-  1)
 
 (def database-columns
   "The Database columns that are sent. `default_schema` is not one: it depends on the login, so each instance reads
@@ -65,7 +60,10 @@
                            "know is ignored, so that a newer receiver is not refused")}
    [:database        ms/NonBlankString]
    [:engine          ms/NonBlankString]
-   [:format_versions {:optional true} [:sequential {:min 1} :int]]
+   ;; optional, so that the request of a version 1 receiver, which has none, gets the refusal of its format version;
+   ;; an answer must repeat it
+   [:receiver_database_id {:optional true} ms/PositiveInt]
+   [:format_versions [:sequential {:min 1} :int]]
    [:schema_filters  {:optional true} [:maybe ::tables/schema-filter]]
    [:known           {:optional true} [:maybe ::known]]])
 
@@ -128,12 +126,14 @@
    [:format_version :int]
    [:database       ms/NonBlankString]
    [:engine         ms/NonBlankString]
+   [:receiver_database_id ms/PositiveInt]
    [:batches        [:sequential [:map [:type ms/NonBlankString]]]]
    [:more           :boolean]])
 
 (mr/def ::response
-  "An answer. It names the Database of its request, by `database` and `engine`, so that a receiver can refuse an
-  answer that is for another Database."
+  "An answer. It names the Database of its request, by `database` and `engine`, and repeats the request's
+  `receiver_database_id`, so that a receiver can refuse an answer that is for another Database, also one of its own
+  with the same name and engine."
   [:merge
    ::envelope
    [:map

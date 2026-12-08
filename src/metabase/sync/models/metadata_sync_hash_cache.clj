@@ -6,8 +6,6 @@
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (methodical/defmethod t2/table-name :model/MetadataSyncHashCache [_model] :metadata_sync_hash_cache)
 
 (derive :model/MetadataSyncHashCache :metabase/model)

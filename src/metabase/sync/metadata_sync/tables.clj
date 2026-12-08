@@ -202,16 +202,17 @@
     "exclusion" [nil patterns]
     [nil nil]))
 
-(defn- sent-schema?
-  "Whether Tables in `schema` are sent: never the ones in a workspace's own schema, which no other instance has."
-  [inclusion-patterns exclusion-patterns schema]
+(defn sendable?
+  "Whether a sender can send `table`, a Table or an entry: never one in a workspace's own schema, which no other
+  instance has, or one with a name longer than [[max-table-name-length]]."
+  [{:keys [schema name]}]
   (and (not (driver.u/workspace-isolated-schema? schema))
-       (driver.s/include-schema? inclusion-patterns exclusion-patterns schema)))
+       (<= (count name) max-table-name-length)))
 
 (mu/defn selection :- [:sequential ::sync.db/described-table]
   "The Tables of the Database with `database-id` that are sent, as `id`, `schema`, `name` and `estimated_row_count`:
-  the active ones in the schemas `schema-filter` allows, or in every schema when it is nil, and never one in a
-  workspace's own schema or with a name longer than [[max-table-name-length]]. A Database whose driver has no schemas
+  the active ones that are [[sendable?]], in the schemas `schema-filter` allows, or in every schema when it is nil. A
+  Database whose driver has no schemas
   ignores the filter. They are in key order: by schema, nil first, then by name, compared in Clojure and not by the
   app DB's collation."
   [database-id   :- ::lib.schema.id/database
@@ -220,8 +221,8 @@
         [incl excl] (when (driver.u/supports? (:engine database) :schemas database)
                       (filter-patterns schema-filter))]
     (->> (sync.db/described-tables database-id)
-         (filter #(sent-schema? incl excl (:schema %)))
-         (filter #(<= (count (:name %)) max-table-name-length))
+         (filter sendable?)
+         (filter #(driver.s/include-schema? incl excl (:schema %)))
          (sort-by pages/table-key)
          vec)))
 

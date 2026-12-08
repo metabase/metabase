@@ -32636,9 +32636,14 @@
           },
           "more" : {
             "type" : "boolean"
+          },
+          "receiver_database_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "minimum" : 1,
+            "type" : "integer"
           }
         },
-        "required" : [ "format_version", "database", "engine", "batches", "more" ],
+        "required" : [ "format_version", "database", "engine", "receiver_database_id", "batches", "more" ],
         "type" : "object"
       },
       "metabase.sync.metadata-sync.wire.hashed" : {
@@ -32772,6 +32777,11 @@
               "type" : "null"
             } ]
           },
+          "receiver_database_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "minimum" : 1,
+            "type" : "integer"
+          },
           "schema_filters" : {
             "anyOf" : [ {
               "$ref" : "#/components/schemas/metabase.sync.metadata-sync.tables.schema-filter"
@@ -32780,11 +32790,11 @@
             } ]
           }
         },
-        "required" : [ "database", "engine" ],
+        "required" : [ "database", "engine", "format_versions" ],
         "type" : "object"
       },
       "metabase.sync.metadata-sync.wire.response" : {
-        "description" : "An answer. It names the Database of its request, by `database` and `engine`, so that a receiver can refuse an\n  answer that is for another Database.",
+        "description" : "An answer. It names the Database of its request, by `database` and `engine`, and repeats the request's\n  `receiver_database_id`, so that a receiver can refuse an answer that is for another Database, also one of its own\n  with the same name and engine.",
         "properties" : {
           "batches" : {
             "items" : {
@@ -32807,9 +32817,14 @@
           },
           "more" : {
             "type" : "boolean"
+          },
+          "receiver_database_id" : {
+            "description" : "value must be an integer greater than zero.",
+            "minimum" : 1,
+            "type" : "integer"
           }
         },
-        "required" : [ "format_version", "database", "engine", "batches", "more" ],
+        "required" : [ "format_version", "database", "engine", "receiver_database_id", "batches", "more" ],
         "type" : "object"
       },
       "metabase.sync.metadata-sync.wire.stats-batch" : {
@@ -84928,7 +84943,7 @@
     },
     "/api/warehouse/metadata/apply" : {
       "post" : {
-        "description" : "Apply `response`, the other Metabase's answer to a request from `POST /api/warehouse/metadata/request`, to the\n  Database with `database_id`. It makes the Tables and Fields in the ranges the answer covers equal to the sender's:\n  it inserts the Tables it does not have, updates the ones it has in place, retires the ones the sender no longer\n  has, and replaces FK targets, row counts and the field values the sender sends. On a Table that is published here,\n  the columns a user can set follow this Metabase's settings, not the sender's. Returns `more`, whether to ask again,\n  `progress`, whether the answer changed what the next request is built from, and counts of what it did. Each\n  inserted Table counts as synced at once, and after the last answer the Database does too. Needs a superuser.\n\n  An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. An answer\n  applied again writes nothing.\n\n  What only a newer sender sends is left out: a key, a batch type or a link kind that this version does not know, a\n  value it does not take, such as a type that only a newer Metabase knows or a name longer than its column, and an\n  entry it cannot read. A null is a key left out. The counts say how many values (`values_dropped`), Tables\n  (`tables_skipped`), and batches, links and stats entries (`left_out`) it left out.\n\n  Errors: the ones of `POST /api/warehouse/metadata/request`, and 422 for an answer it does not apply. Before any\n  write:\n\n  - `metadata-sync-format-version-differs`: the answer has a format version that this version does not read.\n  - `metadata-sync-malformed-response`: the answer has no format version, Database, engine, or list of batches with\n    a type each.\n  - `metadata-sync-answer-of-another-database`: the answer names another Database or engine than this one.\n\n  And `metadata-sync-apply-failed` for a write that failed. No message holds a value of the answer.",
+        "description" : "Apply `response`, the other Metabase's answer to a request from `POST /api/warehouse/metadata/request`, to the\n  Database with `database_id`. It makes the Tables and Fields in the ranges the answer covers equal to the sender's:\n  it inserts the Tables it does not have, updates the ones it has in place, retires the ones the sender no longer\n  has, and replaces FK targets, row counts and the field values the sender sends. On a Table that is published here,\n  the columns a user can set follow this Metabase's settings, not the sender's. Returns `more`, whether to ask again,\n  `progress`, whether the answer changed what the next request is built from, and counts of what it did. Each\n  inserted Table counts as synced at once, and after the last answer the Database does too. After the last answer,\n  this Metabase also reads the values that depend on its own warehouse login, which no answer holds: the Database's\n  default schema, and whether each Table is writable, with one query each. Needs a superuser.\n\n  An answer is applied in one transaction, so a refused answer writes nothing and can be sent again. An answer\n  applied again writes nothing, and so it has no `progress`: after a lost response, send a new request.\n\n  What only a newer sender sends is left out: a key, a batch type or a link kind that this version does not know, a\n  value it does not take, such as a type that only a newer Metabase knows or a name longer than its column, and an\n  entry it cannot read. A null is a key left out. The counts say how many it left out:\n\n  - `values_dropped`: values.\n  - `tables_skipped`: Tables, with their Fields, that it takes no row for or cannot read.\n  - `left_out`: Fields that it takes no row for, with their nested Fields, and batches, links and stats entries.\n\n  Errors: the ones of `POST /api/warehouse/metadata/request`, and 422 for an answer it does not apply. Before any\n  write:\n\n  - `metadata-sync-format-version-differs`: the answer has a format version that this version does not read.\n  - `metadata-sync-malformed-response`: the answer has no format version, Database, engine, `receiver_database_id`,\n    `more`, or list of batches with a type each.\n  - `metadata-sync-answer-of-another-database`: the answer names another Database or engine than this one, or is the\n    answer to a request for another Database of this Metabase.\n\n  And `metadata-sync-apply-failed` for a write that failed. No 422 message holds a value of the answer other than its\n  format version.",
         "operationId" : "post-api-warehouse-metadata-apply",
         "parameters" : [ ],
         "requestBody" : {
@@ -84974,7 +84989,7 @@
     },
     "/api/warehouse/metadata/changes" : {
       "post" : {
-        "description" : "What differs between the warehouse metadata of the Database named `database`, with the engine `engine`, and the\n  receiver's blocks in `known`, in a format version that `format_versions` names. A request with no `known` gets\n  everything. The answer holds the database values when they differ, then the tables (each Table with its Fields)\n  while a tables block differs, then the links (FK targets), then the stats (row counts and field values), up to a\n  soft limit. Each batch names the key ranges it describes in full (`covers`), and each entry has a `hash`. `more` says\n  whether to ask again. Every answer names the `database` and `engine` of its request. Needs a superuser.\n\n  Errors, each with an `error-code` in the body, so that a caller can tell them from a 404 of a Metabase without this\n  endpoint:\n\n  - 400 `metadata-sync-format-version-not-read`: `format_versions` does not name the version this Metabase writes, or\n    names none, as a receiver of version 1 does.\n  - 404 `metadata-sync-database-not-found`: no Database has exactly this name and engine. Stub Databases, the audit\n    Database and the destination Databases of database routing are left out.\n  - 409 `metadata-sync-database-ambiguous`: several Databases have this name and engine.\n  - 422 `metadata-sync-database-not-ready`: the Database's first sync is not complete.",
+        "description" : "What differs between the warehouse metadata of the Database named `database`, with the engine `engine`, and the\n  receiver's blocks in `known`, in a format version that `format_versions` names. A request with no `known` gets\n  everything, over several answers. An answer holds the database values when they differ, and one kind of entry, up to a\n  soft limit: the tables (each Table with its Fields) while a tables block differs, else the links (FK targets) while a\n  links block differs, else the stats (row counts and field values). Each batch names the key ranges it describes in\n  full (`covers`), and each entry has a `hash`. `more` says whether to ask again. Every answer names the `database` and\n  `engine` of its request. Needs a superuser.\n\n  Errors, each with an `error-code` in the body, so that a caller can tell them from a 404 of a Metabase without this\n  endpoint:\n\n  - 400 `metadata-sync-format-version-not-read`: `format_versions` does not name the version this Metabase writes, as\n    the `[1]` of a receiver of version 1 does not.\n  - 404 `metadata-sync-database-not-found`: no Database has exactly this name and engine. Stub Databases, the audit\n    Database and the destination Databases of database routing are left out.\n  - 409 `metadata-sync-database-ambiguous`: several Databases have this name and engine.\n  - 422 `metadata-sync-database-not-ready`: the Database's first sync is not complete.",
         "operationId" : "post-api-warehouse-metadata-changes",
         "parameters" : [ ],
         "requestBody" : {

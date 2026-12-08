@@ -153,7 +153,7 @@
                  :model/Field    _            {:table_id orders :name "id" :base_type :type/Integer}
                  :model/Field    _            {:table_id orders :name "total" :base_type :type/Decimal}
                  :model/Table    {people :id} {:db_id db-id :name "people"}]
-    (let [result (hashes/table-hashes (tables/selection db-id nil))]
+    (let [result (hashes/table-hashes! (tables/selection db-id nil))]
       (testing "each Table gets the hash of its entry and its number of Fields"
         (is (= {orders (expected-hash db-id "orders")
                 people (expected-hash db-id "people")}
@@ -177,10 +177,10 @@
                  :model/Table    {orders :id} {:db_id db-id :name "orders"}
                  :model/Field    _            {:table_id orders :name "id" :base_type :type/Integer}]
     (let [tables (tables/selection db-id nil)]
-      (hashes/table-hashes tables)
+      (hashes/table-hashes! tables)
       (testing "a stored hash whose token is unchanged is reused as it is"
         (make-stored-hash-stale! orders)
-        (let [[result statements] (counting-statements #(hashes/table-hashes tables))]
+        (let [[result statements] (counting-statements #(hashes/table-hashes! tables))]
           (is (= {orders {:hash stale-hash :field-count 1}} result))
           (testing "and no Field row is read"
             (is (= [] (filter (comp field-models :model) statements))))
@@ -192,30 +192,50 @@
                  :model/Table    {orders :id} {:db_id db-id :name "orders"}
                  :model/Field    {total :id}  {:table_id orders :name "total" :base_type :type/Decimal}]
     (let [tables (tables/selection db-id nil)]
-      (hashes/table-hashes tables)
+      (hashes/table-hashes! tables)
       (make-stored-hash-stale! orders)
       (t2/update! :model/Field :id total {:description "The total"})
       (let [expected (expected-hash db-id "orders")]
-        (is (= {orders expected} (hashes/table-hashes tables)))
+        (is (= {orders expected} (hashes/table-hashes! tables)))
         (testing "the new hash and token are stored"
           (is (=? {:tables_hash (:hash expected) :tables_token (token-of orders)}
                   (t2/select-one :model/MetadataSyncHashCache :table_id orders))))))))
+
+(deftest a-field-write-stamped-older-than-the-newest-moves-the-hash-test
+  (mt/with-temp [:model/Database {db-id :id}  {}
+                 :model/Table    {orders :id} {:db_id db-id :name "orders"}
+                 :model/Field    {total :id}  {:table_id orders :name "total" :base_type :type/Decimal}
+                 :model/Field    {id-id :id}  {:table_id orders :name "id" :base_type :type/Integer}]
+    (set-updated-at! :model/Field :id total #t "2026-01-01T00:00:00Z")
+    (set-updated-at! :model/Field :id id-id #t "2026-01-02T00:00:00Z")
+    (let [tables #(tables/selection db-id nil)
+          write! (fn [field-id description updated-at]
+                   (t2/update! (t2/table-name :model/Field) {:id field-id}
+                               {:description description :updated_at updated-at}))]
+      (hashes/table-hashes! (tables))
+      (testing "a Field write stamped newer than every Field moves the hash"
+        (write! id-id "The id" #t "2026-01-03T00:00:00Z")
+        (is (= {orders (expected-hash db-id "orders")} (hashes/table-hashes! (tables)))))
+      (testing "a Field write stamped older than another Field, as a transaction that commits late writes it, moves the
+                hash"
+        (write! total "The total" #t "2026-01-02T12:00:00Z")
+        (is (= {orders (expected-hash db-id "orders")} (hashes/table-hashes! (tables))))))))
 
 (deftest an-old-stored-hash-is-computed-again-test
   (mt/with-temp [:model/Database {db-id :id}  {}
                  :model/Table    {orders :id} {:db_id db-id :name "orders"}
                  :model/Field    _            {:table_id orders :name "total" :base_type :type/Decimal}]
     (let [tables (tables/selection db-id nil)]
-      (hashes/table-hashes tables)
+      (hashes/table-hashes! tables)
       (make-stored-hash-stale! orders)
       (testing "a stored hash younger than the expiry is reused"
         (t2/update! (t2/table-name :model/MetadataSyncHashCache) {:table_id orders}
                     {:computed_at (t/minus (t/offset-date-time) (t/hours 23))})
-        (is (= stale-hash (get-in (hashes/table-hashes tables) [orders :hash]))))
+        (is (= stale-hash (get-in (hashes/table-hashes! tables) [orders :hash]))))
       (testing "a stored hash older than the expiry is computed again, with the same token"
         (t2/update! (t2/table-name :model/MetadataSyncHashCache) {:table_id orders}
                     {:computed_at (t/minus (t/offset-date-time) (hashes/max-age-of orders) (t/minutes 1))})
-        (is (= {orders (expected-hash db-id "orders")} (hashes/table-hashes tables)))
+        (is (= {orders (expected-hash db-id "orders")} (hashes/table-hashes! tables)))
         (is (t/after? (t/offset-date-time (t2/select-one-fn :computed_at :model/MetadataSyncHashCache :table_id orders))
                       (t/minus (t/offset-date-time) (t/minutes 1))))))))
 
@@ -230,7 +250,7 @@
   (mt/with-temp [:model/Database {db-id :id}  {}
                  :model/Table    {orders :id} {:db_id db-id :name "orders"}]
     (testing "a Table with no stored row gets one with no delete: a delete of a row that is not there locks a gap"
-      (let [[_ statements] (counting-statements #(hashes/table-hashes (tables/selection db-id nil)))]
+      (let [[_ statements] (counting-statements #(hashes/table-hashes! (tables/selection db-id nil)))]
         (is (= [] (filter #(re-find #"(?i)^delete" (str (first (:query %)))) statements)))
         (is (t2/exists? :model/MetadataSyncHashCache :table_id orders))))))
 
@@ -240,7 +260,7 @@
     (testing "the stored hashes are a cache: a failed write, such as a race with another request, is only logged"
       (mt/with-dynamic-fn-redefs [sync.db/insert-hash-cache-rows! (fn [_] (throw (ex-info "duplicate key" {})))]
         (is (= {orders (expected-hash db-id "orders")}
-               (hashes/table-hashes (tables/selection db-id nil))))))))
+               (hashes/table-hashes! (tables/selection db-id nil))))))))
 
 ;;; ------------------------------------------------ Stats ------------------------------------------------
 
@@ -261,9 +281,12 @@
 (deftest stats-token-moves-with-the-field-values-test
   (mt/with-temp [:model/Database    {db-id :id}  {}
                  :model/Table       {orders :id} {:db_id db-id :name "orders"}
-                 :model/Field       {status :id} {:table_id orders :name "status" :base_type :type/Text :has_field_values :list}
-                 :model/Field       {kind :id}   {:table_id orders :name "kind" :base_type :type/Text :has_field_values :list}
-                 :model/Field       {old :id}    {:table_id orders :name "old" :base_type :type/Text :has_field_values :list}
+                 :model/Field       {status :id} {:table_id orders :name "status" :base_type :type/Text
+                                                  :has_field_values :list}
+                 :model/Field       {kind :id}   {:table_id orders :name "kind" :base_type :type/Text
+                                                  :has_field_values :list}
+                 :model/Field       {old :id}    {:table_id orders :name "old" :base_type :type/Text
+                                                  :has_field_values :list}
                  :model/FieldValues {fv-id :id}  {:field_id status :type :full :values ["a"]}
                  :model/FieldValues {old-fv :id} {:field_id old :type :full :values ["x"]}]
     (set-updated-at! :model/FieldValues :id fv-id #t "2026-01-02T00:00:00Z")
@@ -293,12 +316,13 @@
 (deftest table-stats-hashes-are-computed-and-stored-test
   (mt/with-temp [:model/Database    {db-id :id}  {}
                  :model/Table       {orders :id} {:db_id db-id :name "orders" :estimated_row_count 10}
-                 :model/Field       {status :id} {:table_id orders :name "status" :base_type :type/Text :has_field_values :list}
+                 :model/Field       {status :id} {:table_id orders :name "status" :base_type :type/Text
+                                                  :has_field_values :list}
                  :model/FieldValues _            {:field_id status :type :full :values ["a" "b"]}
                  :model/Table       {people :id} {:db_id db-id :name "people"}]
     (let [tables (tables/selection db-id nil)
-          _      (hashes/table-hashes tables)
-          result (hashes/table-stats-hashes tables)]
+          _      (hashes/table-hashes! tables)
+          result (hashes/table-stats-hashes! tables)]
       (testing "each Table with stats gets the hash of its entry and its size; a Table with no stats gets none"
         (is (= {orders (expected-stats db-id "orders")} result)))
       (testing "each stats hash is stored with its token, on the Table's hash row"
@@ -320,13 +344,14 @@
 (deftest unchanged-stats-reuse-the-stored-hash-test
   (mt/with-temp [:model/Database    {db-id :id}  {}
                  :model/Table       {orders :id} {:db_id db-id :name "orders" :estimated_row_count 10}
-                 :model/Field       {status :id} {:table_id orders :name "status" :base_type :type/Text :has_field_values :list}
+                 :model/Field       {status :id} {:table_id orders :name "status" :base_type :type/Text
+                                                  :has_field_values :list}
                  :model/FieldValues _            {:field_id status :type :full :values ["a" "b"]}]
     (let [tables (tables/selection db-id nil)]
-      (hashes/table-hashes tables)
-      (hashes/table-stats-hashes tables)
+      (hashes/table-hashes! tables)
+      (hashes/table-stats-hashes! tables)
       (t2/update! (t2/table-name :model/MetadataSyncHashCache) {:table_id orders} {:stats_hash stale-hash})
-      (let [[result statements] (counting-statements #(hashes/table-stats-hashes tables))]
+      (let [[result statements] (counting-statements #(hashes/table-stats-hashes! tables))]
         (testing "a stored stats hash whose token is unchanged is reused as it is"
           (is (= stale-hash (get-in result [orders :hash]))))
         (testing "and no FieldValues row is read"
@@ -340,17 +365,41 @@
                  :model/Table    {orders :id} {:db_id db-id :name "orders" :estimated_row_count 10}
                  :model/Field    {total :id}  {:table_id orders :name "total" :base_type :type/Decimal}]
     (let [tables #(tables/selection db-id nil)]
-      (hashes/table-hashes (tables))
-      (hashes/table-stats-hashes (tables))
+      (hashes/table-hashes! (tables))
+      (hashes/table-stats-hashes! (tables))
       (testing "a change of row count computes the stats hash again"
         (t2/update! (t2/table-name :model/MetadataSyncHashCache) {:table_id orders} {:stats_hash stale-hash})
         (t2/update! :model/Table :id orders {:estimated_row_count 11})
-        (is (= {orders (expected-stats db-id "orders")} (hashes/table-stats-hashes (tables))))
+        (is (= {orders (expected-stats db-id "orders")} (hashes/table-stats-hashes! (tables))))
         (is (= (stats-token-of orders) (t2/select-one-fn :stats_token :model/MetadataSyncHashCache :table_id orders))))
       (testing "a tables hash computed again drops the stored stats, so a stats hash lives no longer than its row"
         (t2/update! (t2/table-name :model/MetadataSyncHashCache) {:table_id orders} {:stats_hash stale-hash})
         (make-stored-hash-stale! orders)
         (t2/update! :model/Field :id total {:description "The total" :updated_at #t "2037-01-01T00:00:00Z"})
-        (hashes/table-hashes (tables))
+        (hashes/table-hashes! (tables))
         (is (=? {:stats_hash nil :stats_token nil} (t2/select-one :model/MetadataSyncHashCache :table_id orders)))
-        (is (= {orders (expected-stats db-id "orders")} (hashes/table-stats-hashes (tables))))))))
+        (is (= {orders (expected-stats db-id "orders")} (hashes/table-stats-hashes! (tables))))))))
+
+(deftest a-field-values-write-stamped-older-than-the-newest-moves-the-stats-hash-test
+  (mt/with-temp [:model/Database    {db-id :id}  {}
+                 :model/Table       {orders :id} {:db_id db-id :name "orders" :estimated_row_count 10}
+                 :model/Field       {status :id} {:table_id orders :name "status" :base_type :type/Text
+                                                  :has_field_values :list}
+                 :model/Field       {kind :id}   {:table_id orders :name "kind" :base_type :type/Text
+                                                  :has_field_values :list}
+                 :model/FieldValues {status-fv :id} {:field_id status :type :full :values ["a"]}
+                 :model/FieldValues {kind-fv :id}   {:field_id kind :type :full :values ["x"]}]
+    (set-updated-at! :model/FieldValues :id status-fv #t "2026-01-01T00:00:00Z")
+    (set-updated-at! :model/FieldValues :id kind-fv #t "2026-01-02T00:00:00Z")
+    (let [tables #(tables/selection db-id nil)
+          write! (fn [fv-id values updated-at]
+                   (t2/update! (t2/table-name :model/FieldValues) {:id fv-id}
+                               {:values (json/encode values) :updated_at updated-at}))]
+      (hashes/table-hashes! (tables))
+      (hashes/table-stats-hashes! (tables))
+      (testing "a FieldValues write stamped newer than every FieldValues row moves the stats hash"
+        (write! kind-fv ["x" "y"] #t "2026-01-03T00:00:00Z")
+        (is (= {orders (expected-stats db-id "orders")} (hashes/table-stats-hashes! (tables)))))
+      (testing "a FieldValues write stamped older than another FieldValues row moves the stats hash"
+        (write! status-fv ["a" "b"] #t "2026-01-02T12:00:00Z")
+        (is (= {orders (expected-stats db-id "orders")} (hashes/table-stats-hashes! (tables))))))))

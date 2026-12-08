@@ -60,11 +60,11 @@
            (set (sent-keys (changes/changes sender {:schema-filter {:type "inclusion" :patterns "sales"}})
                            "tables"))))))
 
-(defn- equal-receiver-blocks
+(defn- equal-receiver-blocks!
   "The tables and links blocks of a receiver that has every Table of the Database `db-id` as the sender has it."
   [db-id]
   (let [selected     (tables/selection db-id nil)
-        table-hashes (hashes/table-hashes selected)
+        table-hashes (hashes/table-hashes! selected)
         table-links  (links/table-links selected selected)
         entries      (fn [f] (->> selected
                                   (keep (fn [table] (when-let [entry (f table)]
@@ -85,7 +85,7 @@
                  :model/Field       {person :id} {:table_id people :name "id" :base_type :type/Integer}
                  :model/FieldValues _            {:field_id status :type :full :values ["a"]}]
     (t2/update! :model/Field :id status {:fk_target_field_id person})
-    (let [known (equal-receiver-blocks sender)]
+    (let [known (equal-receiver-blocks! sender)]
       (testing "while a tables block differs, only tables are sent"
         (is (=? {:batches [{:type "tables"}] :more true} (changes/changes sender {}))))
       (testing "when no tables block differs, the links are sent"
@@ -107,7 +107,7 @@
                 (changes/changes sender {:known known}))))
       (testing "when nothing differs, nothing is sent"
         (let [stats-blocks (blocks/receiver-blocks
-                            (->> (hashes/table-stats-hashes (tables/selection sender nil))
+                            (->> (hashes/table-stats-hashes! (tables/selection sender nil))
                                  (map (fn [[table-id {:keys [hash]}]]
                                         [(pages/table-key (t2/select-one :model/Table :id table-id)) hash 1]))
                                  (sort-by first blocks/key-compare)))]
@@ -117,9 +117,10 @@
 (deftest a-changed-table-sends-its-block-only-test
   (mt/with-temp [:model/Database {sender :id} {}]
     (add-tables! sender some-tables)
-    (let [known (equal-receiver-blocks sender)]
+    (let [known (equal-receiver-blocks! sender)]
       ;; a test runs in one transaction, where the app DB's time does not move
-      (t2/update! :model/Table {:db_id sender :name "leads"} {:description "Leads" :updated_at #t "2037-01-01T00:00:00Z"})
+      (t2/update! :model/Table {:db_id sender :name "leads"}
+                  {:description "Leads" :updated_at #t "2037-01-01T00:00:00Z"})
       (testing "the one block of the receiver differs, and its whole range is sent again"
         (is (=? {:batches [{:type "tables" :covers [{:from nil :to nil}]}] :more true}
                 (changes/changes sender {:known known})))

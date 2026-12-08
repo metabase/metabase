@@ -74,11 +74,12 @@
   "The last answer, with `batches`, that names the Database with `database-id`, as the answer to its request does."
   [database-id & batches]
   (let [{db-name :name engine :engine} (t2/select-one [:model/Database :name :engine] :id database-id)]
-    {:format_version wire/format-version
-     :database       db-name
-     :engine         (name engine)
-     :batches        (mapv with-hashes batches)
-     :more           false}))
+    {:format_version       wire/format-version
+     :database             db-name
+     :engine               (name engine)
+     :receiver_database_id database-id
+     :batches              (mapv with-hashes batches)
+     :more                 false}))
 
 (defn- one-table-answer [receiver-id]
   (answer-of receiver-id
@@ -107,17 +108,20 @@
 (defn- seed!
   "Copy the sender's Database named `sender-name` into the receiver's Database `receiver-id` as the app does: request,
   answer, apply, while the result has more. Returns the number of rounds and the summed counts. Throws when an answer
-  makes no progress."
-  [sender-name receiver-id]
-  (loop [rounds 1 counts {}]
-    (let [request                         (receive/request receiver-id)
-          {:keys [more progress] :as r}   (receive/apply-response! receiver-id (sender-answer sender-name request))
-          counts                          (merge-with + counts (:counts r))]
-      (cond
-        (not more)     {:rounds rounds :counts counts}
-        (not progress) (throw (ex-info "the copy makes no progress" {:rounds rounds :counts counts}))
-        (> rounds 50)  (throw (ex-info "the copy does not end" {:rounds rounds}))
-        :else          (recur (inc rounds) counts)))))
+  makes no progress. `carry` is applied to each answer on its way to the receiver."
+  ([sender-name receiver-id]
+   (seed! sender-name receiver-id identity))
+  ([sender-name receiver-id carry]
+   (loop [rounds 1 counts {}]
+     (let [request                       (receive/request receiver-id)
+           {:keys [more progress] :as r} (receive/apply-response! receiver-id
+                                                                  (carry (sender-answer sender-name request)))
+           counts                        (merge-with + counts (:counts r))]
+       (cond
+         (not more)     {:rounds rounds :counts counts}
+         (not progress) (throw (ex-info "the copy makes no progress" {:rounds rounds :counts counts}))
+         (> rounds 50)  (throw (ex-info "the copy does not end" {:rounds rounds}))
+         :else          (recur (inc rounds) counts))))))
 
 (defn- metadata
   "The metadata of the Database with `db-id` that a seed copies, by name, so two Databases can be compared."
@@ -171,12 +175,13 @@
                  :model/Database {pg-id :id}               {:engine  :postgres
                                                             :details {:schema-filters-type     "inclusion"
                                                                       :schema-filters-patterns "PUBLIC"}}]
-    (testing (str "a request names the Database by name and engine, the format versions this receiver reads, and what "
-                  "it has: no blocks, and the hash of its database values")
-      (is (= {:database        db-name
-              :engine          "h2"
-              :format_versions [wire/format-version]
-              :known           {:tables [] :links [] :stats [] :database (wire/database-hash {})}}
+    (testing (str "a request names the Database by name and engine, and its own Database by id, the format versions "
+                  "this receiver reads, and what it has: no blocks, and the hash of its database values")
+      (is (= {:database             db-name
+              :engine               "h2"
+              :receiver_database_id db-id
+              :format_versions      [wire/format-version]
+              :known                {:tables [] :links [] :stats [] :database (wire/database-hash {})}}
              (receive/request db-id))))
     (testing "with its schema filters, when its driver has them"
       (is (=? {:engine "postgres" :schema_filters {:type "inclusion" :patterns "PUBLIC"}}
@@ -275,6 +280,55 @@
          (is (= 1 rounds))
          (is (every? zero? (vals counts)))
          (is (= before (metadata receiver-id))))))))
+
+(deftest a-copy-undoes-an-edit-on-the-receiver-test
+  (do-with-sender-and-receiver!
+   (fn [tables sender-name receiver-id _sender]
+     (seed! sender-name receiver-id)
+     (let [receiver-total (field-id (t2/select-one-pk :model/Table :db_id receiver-id :name "orders") "total")
+           description    #(t2/select-one-fn :description :model/Field :id receiver-total)]
+       (testing "a copy after a change on the sender gives the receiver the sender's value"
+         ;; stamped later: a test runs in one transaction, where the app DB's now does not move
+         (t2/update! :model/Field :id (field-id (tables "orders") "total")
+                     {:description "from the sender" :updated_at #t "2037-01-01T00:00:00Z"})
+         (seed! sender-name receiver-id)
+         (is (= "from the sender" (description))))
+       (testing (str "a copy after an edit on the receiver, of a Table it does not publish, "
+                     "gives it the sender's value again")
+         (t2/update! :model/Field :id receiver-total
+                     {:description "edited on the receiver" :updated_at #t "2038-01-01T00:00:00Z"})
+         (seed! sender-name receiver-id)
+         (is (= "from the sender" (description))))))))
+
+(defn- with-a-field-name-too-long-in
+  "A `carry` for [[seed!]]: the first Field of the Table named `table-name` gets a name longer than this version's app
+  DB holds, as a newer sender with a wider column can send, so the receiver leaves that Field out in every tables
+  batch."
+  [table-name]
+  (fn [answer]
+    (update answer :batches
+            (partial mapv
+                     (fn [batch]
+                       (cond-> batch
+                         (= "tables" (:type batch))
+                         (update :tables (partial mapv #(cond-> %
+                                                          (= table-name (:name %))
+                                                          (assoc-in [:fields 0 :path]
+                                                                    [(apply str (repeat 300 "a"))]))))))))))
+
+(deftest a-field-left-out-holds-back-no-links-or-stats-test
+  (doseq [[what carry] [["with every Field taken" identity]
+                        ["with one Field left out" (with-a-field-name-too-long-in "leads")]]]
+    (testing what
+      (do-with-sender-and-receiver!
+       (fn [_tables sender-name receiver-id sender]
+         (seed! sender-name receiver-id carry)
+         (testing "the Table is on the receiver"
+           (is (some? (t2/select-one-pk :model/Table :db_id receiver-id :name "leads"))))
+         (testing "the other Tables get their FK targets and row counts"
+           (let [others [["PUBLIC" "orders"] ["PUBLIC" "people"]]]
+             (is (= (select-keys (metadata sender) others)
+                    (select-keys (metadata receiver-id) others))))))))))
 
 ;;; ------------------------------------------------ Refusals ------------------------------------------------
 
@@ -388,6 +442,12 @@
       (testing "an answer that names another engine"
         (is (= {:status-code 422 :error-code "metadata-sync-answer-of-another-database"}
                (refusal! receiver-id (assoc good :engine "postgres")))))
+      (testing "an answer to the request of another receiver Database, of the same name and engine"
+        (is (= {:status-code 422 :error-code "metadata-sync-answer-of-another-database"}
+               (refusal! receiver-id (update good :receiver_database_id inc)))))
+      (testing "an answer that names no receiver Database is malformed"
+        (is (= {:status-code 422 :error-code "metadata-sync-malformed-response"}
+               (refusal! receiver-id (dissoc good :receiver_database_id)))))
       (testing "an answer that names no Database is malformed"
         (is (= {:status-code 422 :error-code "metadata-sync-malformed-response"}
                (refusal! receiver-id (dissoc good :database)))))
@@ -443,7 +503,9 @@
               #(is (= 0 (:position (species %))))]
              ["a data layer it does not know is left out"
               #(in-table % :data_layer "nonsense")
-              #(is (=? {:data_layer :internal} (table %)))]]]
+              #(is (=? {:data_layer :internal} (table %)))]
+             ["an entity type it does not know is left out" #(in-table % :entity_type "entity/NoSuchType")
+              #(is (nil? (:entity_type (table %))))]]]
       (testing what
         (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
           (testing "the Table is inserted with the rest of its values, and the answer counts what it left out"
@@ -575,19 +637,25 @@
                                                     {:schema "PUBLIC" :name "people" :estimated_row_count 7
                                                      :field_values []}]}))))))))
 
-(deftest a-name-longer-than-its-column-skips-the-table-test
+(deftest a-name-longer-than-its-column-is-left-out-test
   (mt/with-temp [:model/Database {receiver-id :id} {:initial_sync_status "incomplete"}]
     (let [long-name (apply str (repeat 300 "a"))
-          field     (fn [field-name] {:path [field-name] :base_type "type/Integer" :database_type "INT"})]
-      (testing "a Table or Field name this version's app DB cannot hold skips the Table, and is counted"
-        (is (=? {:counts {:tables_inserted 1 :tables_skipped 2}}
+          field     (fn [& path] {:path (vec path) :base_type "type/Integer" :database_type "INT"})]
+      (testing "a Table name this version's app DB cannot hold skips the Table, and a Field name leaves out the Field
+                with its nested Fields, and each is counted"
+        (is (=? {:counts {:tables_inserted 2 :fields_inserted 2 :tables_skipped 1 :left_out 2}}
                 (receive/apply-response!
                  receiver-id
                  (answer-of receiver-id
                             {:type   "tables"
                              :tables [{:schema "PUBLIC" :name long-name :fields []}
-                                      {:schema "PUBLIC" :name "long_field" :fields [(field long-name)]}
-                                      {:schema "PUBLIC" :name "fine" :fields [(field "id")]}]}))))))))
+                                      {:schema "PUBLIC" :name "long_field"
+                                       :fields [(field "id") (field long-name) (field long-name "inner")]}
+                                      {:schema "PUBLIC" :name "fine" :fields [(field "id")]}]}))))
+        (is (= #{"long_field" "fine"} (t2/select-fn-set :name :model/Table :db_id receiver-id)))
+        (is (= #{"id"} (t2/select-fn-set :name :model/Field
+                                         :table_id (t2/select-one-pk :model/Table :db_id receiver-id
+                                                                     :name "long_field"))))))))
 
 (defn- app-db-columns
   "`{column {:size n :type java.sql.Types int}}` of the app DB table `table-name`, from the JDBC metadata."

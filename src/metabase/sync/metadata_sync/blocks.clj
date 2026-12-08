@@ -11,8 +11,6 @@
    [metabase.util.json :as json]
    [metabase.util.malli.registry :as mr]))
 
-(set! *warn-on-reflection* true)
-
 (mr/def ::key
   "A Table's place in the order of a Database's Tables: its schema, nil first, then its name."
   [:tuple [:maybe :string] :string])
@@ -43,8 +41,8 @@
   2000)
 
 (def response-field-limit
-  "The soft limit of Fields in one answer. An answer can pass it: a Table is never split, and a range that differs
-  always sends at least `:min-tables` of its Tables, two by default (see `send-range`)."
+  "The soft limit of Fields in one answer. An answer can pass it: a Table is never split, and the first differing
+  range of an answer always sends at least `:min-tables` of its Tables, two by default (see `send-range`)."
   20000)
 
 (def hash-version
@@ -151,13 +149,16 @@
 (defn- send-range
   "Add the `entries` of the differing range from `from` to `to` to the answer `acc`, Table by Table, until its Field
   count reaches `field-limit`. A Table with no Fields counts as one, so an answer holds a bounded number of Tables.
-  When it stops partway, the covered range ends at the first Table it did not send.
+  When it stops partway, the covered range ends at the first Table it did not send. When the answer already reached
+  the limit, it sends no Table of the range and sets `:more`.
 
-  It stops only after it sent at least `min-tables` Tables of the range, so that each answer makes progress. A first
+  Otherwise it stops only after it sent at least `min-tables` Tables of the range, so the first differing range of
+  each answer sends that many, and each answer makes progress. A first
   Table that alone passes the limit has more Fields than [[max-block-fields]], so on the receiver it is a block by
   itself. If the answer sent only that Table and the receiver already had it, the receiver would send the same blocks
   again and get the same answer. The second Table is past that block. This holds while the answer limit is above the
-  block limit. A kind whose receiver blocks weigh Tables differently from the sender raises `min-tables`."
+  block limit. When a receiver weighs Tables in its blocks differently from the sender, as for links and stats, the
+  caller passes a `min-tables` above the receiver's block size."
   [acc {:keys [from to]} entries field-limit min-tables]
   (if (>= (:fields acc) field-limit)
     (assoc acc :more true)
@@ -177,8 +178,8 @@
 (defn changes
   "Which of the sender's Tables to send, given the sender's `[key hash field-count]` `entries` sorted with
   [[key-compare]] and the receiver's `:blocks`. `:field-limit` defaults to [[response-field-limit]]. `:min-tables`, 2
-  by default, is the fewest Tables of a differing range that an answer sends before it stops at the limit (see
-  `send-range`).
+  by default, is the fewest Tables of the first differing range of an answer that it sends before it stops at the
+  limit (see `send-range`).
 
   The sender hashes its own Tables over each block's range and compares. For each range that differs, it sends every
   Table of the range, whole, until the answer passes the soft limit. Returns `{:tables keys :covered ranges :more
@@ -186,10 +187,10 @@
   that differs was not sent."
   [entries {:keys [blocks field-limit min-tables] :or {field-limit response-field-limit min-tables 2}}]
   (let [ranges (ranges blocks)]
-    (-> (reduce (fn [acc [range in-range]]
-                  (if (= (:hash range) (block-hash (map (juxt first second) in-range)))
+    (-> (reduce (fn [acc [block-range in-range]]
+                  (if (= (:hash block-range) (block-hash (map (juxt first second) in-range)))
                     acc
-                    (send-range acc range in-range field-limit min-tables)))
+                    (send-range acc block-range in-range field-limit min-tables)))
                 {:tables [] :covered [] :more false :fields 0}
                 (map vector ranges (split-by-ranges entries ranges)))
         (dissoc :fields))))

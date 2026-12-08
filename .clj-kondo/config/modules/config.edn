@@ -3193,6 +3193,7 @@
            lib
            lib.be
            lib.schema
+           lib.types
            models
            premium-features
            query-processor

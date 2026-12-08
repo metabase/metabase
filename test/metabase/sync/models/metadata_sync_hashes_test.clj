@@ -37,7 +37,7 @@
                  :model/Table    {table-id :id} {:db_id db-id :name "orders"}]
     (t2/insert! :model/MetadataSyncMergedHash {:table_id table-id :tables_hash hash-a :links_hash hash-b})
     (testing "a hash of each kind can be missing"
-      (is (= {:table_id table-id :tables_hash hash-a :links_hash hash-b :stats_hash nil}
+      (is (= {:table_id table-id :tables_hash hash-a :links_hash hash-b :stats_hash nil :tables_token nil}
              (into {} (t2/select-one :model/MetadataSyncMergedHash :table_id table-id)))))
     (testing "deleting the Table deletes its row"
       (t2/delete! :model/Table :id table-id)

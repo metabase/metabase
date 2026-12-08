@@ -39,7 +39,7 @@
   ([database-name]
    (request database-name {}))
   ([database-name more]
-   (merge {:database database-name :engine "h2" :format_versions [wire/format-version]} more)))
+   (merge {:database database-name :engine "h2" :receiver_database_id 1 :format_versions [wire/format-version]} more)))
 
 ;;; ------------------------------------------------ Sender ------------------------------------------------
 
@@ -48,8 +48,8 @@
     (add-tables! db-id some-tables)
     (let [{:keys [batches] :as response} (mt/user-http-request :crowberto :post 200 changes-url (request db-name))]
       (testing "the answer names the format version and its Database, and says there is more"
-        (is (= {:format_version wire/format-version :database db-name :engine "h2" :batches ["database" "tables"]
-                :more           true}
+        (is (= {:format_version wire/format-version :database db-name :engine "h2" :receiver_database_id 1
+                :batches ["database" "tables"] :more true}
                (update response :batches #(mapv :type %)))))
       (testing "the tables are every Table, in key order"
         (is (= [[nil "loose"] ["public" "orders"] ["public" "people"]]
@@ -91,6 +91,14 @@
     [status (:error-code body)]))
 
 (deftest sender-errors-test
+  (testing "a request of a version 1 receiver, which has no `receiver_database_id`, gets 400 with its own error code"
+    (is (= [400 "metadata-sync-format-version-not-read"]
+           (error-code changes-url (-> (request (mt/random-name))
+                                       (dissoc :receiver_database_id)
+                                       (assoc :format_versions [1]))))))
+  (mt/with-temp [:model/Database {database-name :name} {:initial_sync_status "complete"}]
+    (testing "a request of this version with no `receiver_database_id` gets 400"
+      (is (= 400 (first (error-code changes-url (dissoc (request database-name) :receiver_database_id)))))))
   (testing "a name that no Database has gets 404 with its own error code"
     (is (= [404 "metadata-sync-database-not-found"] (error-code changes-url (request (mt/random-name))))))
   (let [database-name (mt/random-name)]
@@ -107,11 +115,12 @@
 (defn- answer-of
   "The last answer, with `batches`, that names the Database with `db-id`, as the answer to its request does."
   [db-id & batches]
-  {:format_version wire/format-version
-   :database       (t2/select-one-fn :name :model/Database :id db-id)
-   :engine         "h2"
-   :batches        (vec batches)
-   :more           false})
+  {:format_version       wire/format-version
+   :database             (t2/select-one-fn :name :model/Database :id db-id)
+   :engine               "h2"
+   :receiver_database_id db-id
+   :batches              (vec batches)
+   :more                 false})
 
 (def ^:private one-table
   {:type   "tables"
@@ -168,7 +177,10 @@
 
 (deftest seed-over-http-test
   (mt/with-temp [:model/Database {sender :id sender-name :name} {:initial_sync_status "complete"}
-                 :model/Database {receiver :id}                 {:initial_sync_status "incomplete"}]
+                 ;; a receiver that reaches a warehouse, so that it can read its default schema
+                 :model/Database {receiver :id}                 {:initial_sync_status "incomplete"
+                                                                 :engine              :h2
+                                                                 :details             (:details (mt/db))}]
     (let [tables (add-tables! sender some-tables)]
       (t2/update! :model/Field :id (field-id (tables "orders") "user_id")
                   {:fk_target_field_id (field-id (tables "people") "id")})
@@ -184,9 +196,10 @@
           (let [req      (mt/user-http-request :crowberto :post 200 request-url {:database_id receiver})
                 response (mt/user-http-request :crowberto :post 200 changes-url (assoc req :database sender-name))
                 ;; both Databases are in one app DB, so the answer gets the name of the request back
-                {:keys [more progress]} (mt/user-http-request :crowberto :post 200 apply-url
-                                                              {:database_id receiver
-                                                               :response    (assoc response :database (:database req))})]
+                {:keys [more progress]} (mt/user-http-request
+                                         :crowberto :post 200 apply-url
+                                         {:database_id receiver
+                                          :response    (assoc response :database (:database req))})]
             (cond
               (not more)     nil
               (not progress) (throw (ex-info "the copy makes no progress" {:rounds rounds}))
@@ -208,4 +221,6 @@
           (is (= {:global {:distinct-count 2} :type {:type/Number {:min 1.0 :max 2.0}}} (:fingerprint total)))
           (is (= [1 2] (t2/select-one-fn :values :model/FieldValues :field_id (:id total) :type :full))))
         (testing "and its first sync is complete"
-          (is (= "complete" (t2/select-one-fn :initial_sync_status :model/Database :id receiver))))))))
+          (is (= "complete" (t2/select-one-fn :initial_sync_status :model/Database :id receiver))))
+        (testing "and the receiver read its default schema with its own login"
+          (is (= "PUBLIC" (t2/select-one-fn :default_schema :model/Database :id receiver))))))))

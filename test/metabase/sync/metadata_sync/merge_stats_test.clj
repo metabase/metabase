@@ -75,3 +75,18 @@
                  :model/Table    {table-id :id} {:db_id db-id :schema "public" :name "orders" :estimated_row_count 7}]
     (is (=? {:stats_tables_updated 0} (merge-stats! db-id {:estimated_row_count 3})))
     (is (=? {:estimated_row_count 7} (t2/select-one :model/Table :id table-id)))))
+
+(deftest a-field-that-cannot-have-field-values-keeps-its-stored-values-test
+  (mt/with-temp [:model/Database {db-id :id} {}]
+    (merge-tables! db-id)
+    (let [field-id (fn [field-name] (t2/select-one-pk :model/Field :table_id (:id (orders db-id)) :name field-name))]
+      (doseq [field-name ["status" "kind"]]
+        (t2/insert! :model/FieldValues {:field_id (field-id field-name) :type :full :values ["old"]}))
+      (t2/update! :model/Field :id (field-id "status") {:visibility_type :sensitive})
+      (merge-stats! db-id {:estimated_row_count 3
+                           :field_values        [{:field ["status"] :values ["new"]}
+                                                 {:field ["kind"] :values ["new"]}]})
+      (testing "a Field that can have field values gets the sent values"
+        (is (= ["new"] (get (full-values db-id) "kind"))))
+      (testing "a sensitive Field keeps the values of its existing row"
+        (is (= ["old"] (get (full-values db-id) "status")))))))

@@ -25,6 +25,7 @@
    [metabase.util :as u]
    [metabase.util.json :as json]
    [metabase.util.log :as log]
+   [metabase.warehouses.models.database :as database]
    [toucan2.core :as t2]
    [toucan2.pipeline :as t2.pipeline])
   (:import
@@ -446,12 +447,12 @@
   (t2/insert-returning-pk! :model/Database {:name db-name :engine :h2 :details {} :initial_sync_status "complete"}))
 
 (defn- delete-databases!
-  "Delete the Databases with `db-ids`, with the search entries of their Tables."
+  "Delete the Databases with `db-ids`, with the search entries of their Tables, which a Database's delete leaves."
   [db-ids]
   (let [table-ids (t2/select-pks-vec :model/Table :db_id [:in db-ids])]
     (doseq [batch (partition-all 1000 table-ids)]
       (search/delete! :model/Table (mapv str batch)))
-    (t2/delete! :model/Database :id [:in db-ids])))
+    (database/delete-databases! db-ids)))
 
 (defn do-with-sender-and-receiver!
   "Call `(f sender-id sender-name receiver)` with a new sender Database and a new empty receiver Database, and delete
@@ -485,7 +486,7 @@
 (defn- assert-limits! [{:keys [max-params max-params-sql max-fields-but-two]}]
   (testing "no statement comes near the bind params limit"
     (is (<= max-params max-params-ceiling) max-params-sql))
-  (testing "a response passes the soft limit by two Tables at most"
+  (testing "a tables answer passes the soft limit by two Tables at most"
     (is (< max-fields-but-two blocks/response-field-limit))))
 
 (defn- second-copy! [sender-name receiver]
@@ -564,7 +565,7 @@
          (@last-results case-name))))))
 
 (deftest realistic-small-test
-  (testing "a realistic Database of a few hundred Tables copies, round-trips, and a change sends one block"
+  (testing "a realistic Database of a few hundred Tables copies, round-trips, and a small change sends a few blocks"
     (run-realistic! :realistic-small {:schemas 3 :tables-per-schema 40})))
 
 (deftest realistic-scale-test

@@ -19,8 +19,6 @@
    [metabase.warehouse-schema.user-settings :as warehouse-schema.user-settings]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (mr/def ::batch
   [:map
    [:covers [:sequential ::blocks/range]]
@@ -39,16 +37,24 @@
 (defn- target-key [{{table-schema :schema table-name :table} :target}]
   (merge/unique-key {:schema table-schema :name table-name}))
 
+(defn- fk-links [entry]
+  (filter #(= "fk" (:kind %)) (:links entry)))
+
+(defn- retired-targets
+  "The keys of the Tables that the FK links of the `applied` entries point at and that the receiver has, retired."
+  [database-id merged applied]
+  (let [missing (into #{} (comp (mapcat (comp fk-links first)) (map target-key) (remove merged)) applied)]
+    (into #{} (keys (merge/tables-by-key database-id missing)))))
+
 (defn- wanted-targets
   "The FK target that each Field of the Table with `table-id` gets from the FK `links` of its entry, `{field-id
   {:target id :user-set? bool}}`. A link whose Field or target the receiver does not have is left out and counted
   in the log."
   [table-id links index merged]
-  (let [resolved (for [{:keys [field target user_set] :as link} links
-                       :when (= "fk" (:kind link))]
+  (let [resolved (for [{:keys [field target] user-set :user_set :as link} links]
                    [(merge/resolve-field index table-id field)
                     (merge/resolve-field index (:id (merged (target-key link))) (:field target))
-                    (true? user_set)])
+                    (true? user-set)])
         skipped  (count (remove (fn [[from to]] (and from to)) resolved))]
     (when (pos? skipped)
       (log/warnf "Skipped %d FK links of Table %d: the receiver does not have the Field or its target"
@@ -109,7 +115,9 @@
   "Merge the links `batch` into the Database with `database-id`, and return counts of what it did. Each of `:tables`
   is a Table's links with their `:hash`. A Table inside `:covers` that the batch has no entry for has no links: what
   an earlier merge gave it is cleared, and so is its links hash. A link whose Field or target the receiver does not
-  have is skipped and logged; the hash is stored anyway. The writes are in one transaction."
+  have is skipped and logged. The hash is stored anyway, unless a skipped target is a retired Table of the
+  receiver: then no links hash is stored, so the next request asks for the links again, and the link is set once the
+  Table is active again. The writes are in one transaction."
   [database-id :- ::lib.schema.id/database
    batch       :- ::batch]
   (t2/with-transaction [_conn]
@@ -126,14 +134,17 @@
                                                                     applied-ids)))
           published   (merge/published-table-ids applied-ids)
           plans       (for [[entry {table-id :id}] applied
-                            :let  [wanted (wanted-targets table-id (:links entry) index merged)]
+                            :let  [wanted (wanted-targets table-id (fk-links entry) index merged)]
                             field (by-table table-id)]
                         (field-plan field (wanted (:id field)) (settings (:id field)) (published table-id)))
           updates     (into [] (keep :update) plans)]
       (when (seq updates)
         (field/update-fields! updates))
       (write-settings! (keep :settings plans))
-      (merge/store-hashes! :links_hash (for [[entry {table-id :id}] applied] [table-id (:hash entry)]))
+      (let [retired (retired-targets database-id merged applied)]
+        (merge/store-hashes! :links_hash (for [[entry {table-id :id}] applied
+                                               :let [waits? (some (comp retired target-key) (fk-links entry))]]
+                                           [table-id (when-not waits? (:hash entry))])))
       {:link_tables_updated (count (filter (comp :hash first) applied))
        :link_tables_cleared (count (remove (comp :hash first) applied))
        :fks_changed         (count updates)})))

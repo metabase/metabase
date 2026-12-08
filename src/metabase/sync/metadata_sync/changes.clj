@@ -3,8 +3,9 @@
 
   A request names the receiver's blocks of each kind. The answer holds the entries of the ranges that differ, up to a
   soft limit, and says whether there is more. Each request is a new comparison: the sender keeps no state about its
-  receivers, apart from the stored hashes of its own Tables (see [[metabase.sync.metadata-sync.hashes]])."
+  receivers. It stores only the hashes of its own Tables (see [[metabase.sync.metadata-sync.hashes]])."
   (:require
+   [medley.core :as m]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.sync.metadata-sync.blocks :as blocks]
    [metabase.sync.metadata-sync.hashes :as hashes]
@@ -36,11 +37,6 @@
                            [:tables [:sequential :map]]]]]
    [:more    :boolean]])
 
-(defn- by-key
-  "`tables` by their keys."
-  [tables]
-  (into {} (map (juxt pages/table-key identity)) tables))
-
 (defn- batch
   "A batch of `batch-type` that covers `covers` with the entries `entries`, or none when it covers nothing."
   [batch-type covers entries]
@@ -54,7 +50,7 @@
   [selected entries known]
   (let [hash-of                              (into {} (map (juxt first second)) entries)
         {sent :tables :keys [covered more]}  (blocks/changes entries {:blocks (:tables known)})
-        sent-tables                          (into [] (keep (by-key selected)) sent)
+        sent-tables                          (into [] (keep (m/index-by pages/table-key selected)) sent)
         built                                (zipmap (map pages/table-key sent-tables) (tables/entries sent-tables))]
     {:batches (batch "tables" covered (mapv (fn [k] (assoc (built k) :hash (hash-of k))) sent))
      :more    more}))
@@ -63,8 +59,9 @@
   "The links batch for `selected`, or none, and `:more`. The number of a Table's links counts as its Field count for
   the soft limit.
 
-  A receiver counts each Table as one in its links blocks, so, as for stats, a differing range sends at least one
-  Table more than [[blocks/max-block-tables]] before it stops at the limit, and each answer makes progress."
+  A receiver counts each Table as one in its links blocks, so, as for stats, the first differing range of an answer
+  sends at least one Table more than [[blocks/max-block-tables]] before it stops at the limit, and each answer makes
+  progress."
   [selected known]
   (let [table-links                         (links/table-links selected selected)
         links-by-key                        (into {}
@@ -102,18 +99,18 @@
   [[stats-bytes-per-field]].
 
   A receiver counts each Table as one in its stats blocks, so a block holds up to [[blocks/max-block-tables]] Tables
-  whatever their size. A differing range therefore sends at least one Table more than that before it stops at the
-  limit: it then always gets past the receiver's block, and each answer makes progress."
+  whatever their size. The first differing range of an answer therefore sends at least one Table more than that
+  before it stops at the limit: it then always gets past the receiver's block, and each answer makes progress."
   [selected known]
-  (let [stats-hashes                        (hashes/table-stats-hashes selected)
+  (let [stats-hashes                        (hashes/table-stats-hashes! selected)
         with-stats                          (filterv (comp stats-hashes :id) selected)
         entries                             (mapv (fn [{table-id :id :as table}]
-                                                    (let [{:keys [hash size]} (stats-hashes table-id)]
-                                                      [(pages/table-key table) hash (stats-weight size)]))
+                                                    (let [{stats-hash :hash :keys [size]} (stats-hashes table-id)]
+                                                      [(pages/table-key table) stats-hash (stats-weight size)]))
                                                   with-stats)
         {sent :tables :keys [covered more]} (blocks/changes entries {:blocks     (:stats known)
                                                                      :min-tables (inc blocks/max-block-tables)})
-        sent-tables                         (into [] (keep (by-key with-stats)) sent)
+        sent-tables                         (into [] (keep (m/index-by pages/table-key with-stats)) sent)
         built                               (stats/table-stats sent-tables)]
     {:batches (batch "stats" covered (mapv (fn [{table-id :id table-schema :schema table-name :name}]
                                              (merge {:schema table-schema
@@ -137,10 +134,10 @@
    request     :- ::request]
   (let [{:keys [schema-filter known]} request
         selected                      (tables/selection database-id schema-filter)
-        table-hashes                  (hashes/table-hashes selected)
+        table-hashes                  (hashes/table-hashes! selected)
         entries                       (mapv (fn [{table-id :id :as table}]
-                                              (let [{:keys [hash field-count]} (table-hashes table-id)]
-                                                [(pages/table-key table) hash field-count]))
+                                              (let [{entry-hash :hash :keys [field-count]} (table-hashes table-id)]
+                                                [(pages/table-key table) entry-hash field-count]))
                                             selected)
         tables-answer                 (tables-changes selected entries known)]
     ;; each kind is sent once no block of the kinds before it differs

@@ -40,11 +40,11 @@
 
 (defn- check-format-versions
   "Throw an API error when `format-versions`, the versions the receiver reads, does not hold the one this sender
-  writes. No versions is a receiver of the first version."
+  writes."
   [format-versions]
-  (when-not (some #{wire/format-version} (or format-versions [wire/first-format-version]))
+  (when-not (some #{wire/format-version} format-versions)
     (throw (ex-info (tru "The receiver reads format versions {0}, and this Metabase writes version {1}."
-                         (pr-str (vec (filter int? format-versions))) (str wire/format-version))
+                         (pr-str (vec format-versions)) (str wire/format-version))
                     {:status-code 400 :error-code wire/format-version-not-read}))))
 
 (defn- database-batch
@@ -58,15 +58,21 @@
 (mu/defn changes-response :- ::wire/response
   "The answer to `request`: what differs between the Database it names and the receiver's blocks in `known`, up to a
   soft limit, and whether there is more. The database values come first, when their hash differs from the
-  receiver's. Every answer names the request's Database and engine."
-  [{database-name :database :keys [engine format_versions schema_filters known]} :- ::wire/request]
-  (check-format-versions format_versions)
+  receiver's. Every answer names the request's Database and engine, and repeats its `receiver_database_id`."
+  [{database-name :database receiver-id :receiver_database_id format-versions :format_versions
+    schema-filter :schema_filters :keys [engine known]} :- ::wire/request]
+  (check-format-versions format-versions)
+  (when-not receiver-id
+    (throw (ex-info (tru "A request of format version {0} names its receiver''s Database by `receiver_database_id`."
+                         (str wire/format-version))
+                    {:status-code 400})))
   (let [{database-id :id :as database} (served-database database-name engine)
-        {:keys [batches more]}         (changes/changes database-id {:schema-filter schema_filters
-                                                                     :known         (select-keys known
-                                                                                                 [:tables :links :stats])})]
-    {:format_version wire/format-version
-     :database       database-name
-     :engine         engine
-     :batches        (into (vec (database-batch database (:database known))) batches)
-     :more           more}))
+        {:keys [batches more]}         (changes/changes database-id
+                                                        {:schema-filter schema-filter
+                                                         :known         (select-keys known [:tables :links :stats])})]
+    {:format_version       wire/format-version
+     :database             database-name
+     :engine               engine
+     :receiver_database_id receiver-id
+     :batches              (into (vec (database-batch database (:database known))) batches)
+     :more                 more}))

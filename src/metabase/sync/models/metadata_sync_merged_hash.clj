@@ -7,8 +7,6 @@
    [methodical.core :as methodical]
    [toucan2.core :as t2]))
 
-(set! *warn-on-reflection* true)
-
 (methodical/defmethod t2/table-name :model/MetadataSyncMergedHash [_model] :metadata_sync_merged_hash)
 
 (derive :model/MetadataSyncMergedHash :metabase/model)
@@ -18,6 +16,6 @@
 ;;; ----------------------------------------------------- Specs ------------------------------------------------------
 
 (defmethod app-db-copy/spec :model/MetadataSyncMergedHash [_model]
-  ;; the Tables keep their ids, so the next copy from the sender sends only what changed
+  ;; the Tables keep their ids, so the next metadata copy from the sender sends only what changed
   {:skip?    false
    :sequence false})

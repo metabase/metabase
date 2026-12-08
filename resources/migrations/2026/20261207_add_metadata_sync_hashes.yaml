@@ -6,7 +6,8 @@
 ## again. It is not on metabase_table because a write there moves updated_at, which is part of the token.
 ##
 ## metadata_sync_merged_hash is on a receiver: the hashes that the sender gave for what was last merged into each
-## Table, from which the receiver builds its next request.
+## Table, from which the receiver builds its next request, with the change token of the Table's rows after that merge,
+## so that the receiver can tell that another write changed them since.
 
 databaseChangeLog:
   - changeSet:
@@ -108,5 +109,11 @@ databaseChangeLog:
                   remarks: The hash of the Table's stats that were last merged; null when none were
                   name: stats_hash
                   type: varchar(64)
+                  constraints:
+                    nullable: true
+              - column:
+                  remarks: The change token of the Table's rows after the last merge into them; null when none was
+                  name: tables_token
+                  type: varchar(254)
                   constraints:
                     nullable: true

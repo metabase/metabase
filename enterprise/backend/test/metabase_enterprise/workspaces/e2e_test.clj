@@ -1043,8 +1043,8 @@
                                         :error    (some #(when (not= 200 (:status %)) (:body %))
                                                         [request answer applied])}
         (not (:more (:body applied)))     {:statuses statuses :rounds rounds :counts counts}
-        (not (:progress (:body applied))) {:statuses statuses :error "the seed makes no progress"}
-        (> rounds 50)                     {:statuses statuses :error "the seed does not end"}
+        (not (:progress (:body applied))) {:statuses statuses :error "the copy makes no progress"}
+        (> rounds 50)                     {:statuses statuses :error "the copy does not end"}
         :else                             (recur (inc rounds) statuses counts)))))
 
 (defn- do-with-sender-and-receiver-of-a-workspace!
