@@ -3601,10 +3601,11 @@
   (with-mp-and-stubs!
     (fn []
       (testing "a ref to the grouped join's aggregation by name builds a query with the ref typed"
-        (let [result (construct/execute-representations-query (query-data (smallest-order-query "min")))]
-          (is (=? [#"stages\[0\].joins\[0\].stages\[0\].aggregation"
-                   #"stages\[0\].joins\[0\].stages\[0\].breakout"]
-                  (get-in result [:structured-output :notebook-warnings])))
+        (let [result   (construct/execute-representations-query (query-data (smallest-order-query "min")))
+              warnings (get-in result [:structured-output :notebook-warnings])]
+          (is (= 2 (count warnings)))
+          (is (some #(str/includes? % "stages[0].joins[0].stages[0].aggregation") warnings))
+          (is (some #(str/includes? % "stages[0].joins[0].stages[0].breakout") warnings))
           (is (=? [:field {:join-alias "First" :base-type :type/Float} "min"]
                   (get-in result [:structured-output :query :stages 0 :expressions 0 3])))))
       (testing "an unknown name is a retryable agent error"

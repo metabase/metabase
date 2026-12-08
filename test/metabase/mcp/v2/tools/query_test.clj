@@ -180,31 +180,34 @@
 
 ;; not ^:parallel: mt/with-model-cleanup on the shared query-handle table
 (deftest validate-only-test
-  (mt/with-current-user (mt/user->id :rasta)
-    (mt/with-model-cleanup [:model/McpQueryHandle]
-      (let [sid    (str (random-uuid))
-            result (call! sid {:query         (orders-query {:limit 3})
-                               :validate_only true})
-            body   (payload result)]
-        (testing "GHY-4142: validate_only mints a handle without executing"
-          (is (= 0 (:returned body)))
-          (is (false? (:truncated body)))
-          (is (string? (:query_handle body)))
-          (is (nil? (:rows body)))
-          (is (not (contains? body :notebook_warnings)))
-          (is (str/includes? (response-text result) "Query validated, not executed")))
-        (testing "GHY-4142: the affordance the message names works — the minted handle executes the validated query"
-          (let [run-body (payload (call! sid {:query_handle (:query_handle body)}))]
-            (is (= 3 (:returned run-body)))))))))
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-current-user (mt/user->id :rasta)
+      (mt/with-model-cleanup [:model/McpQueryHandle]
+        (let [sid    (str (random-uuid))
+              result (call! sid {:query         (orders-query {:limit 3})
+                                 :validate_only true})
+              body   (payload result)]
+          (testing "GHY-4142: validate_only mints a handle without executing"
+            (is (= 0 (:returned body)))
+            (is (false? (:truncated body)))
+            (is (string? (:query_handle body)))
+            (is (nil? (:rows body)))
+            (is (not (contains? body :notebook_warnings)))
+            (is (str/includes? (response-text result) "Query validated, not executed")))
+          (testing "GHY-4142: the affordance the message names works — the minted handle executes the validated query"
+            (let [run-body (payload (call! sid {:query_handle (:query_handle body)}))]
+              (is (= 3 (:returned run-body))))))))))
 
 (deftest hidden-notebook-step-warning-test
-  (mt/with-current-user (mt/user->id :rasta)
-    (mt/with-model-cleanup [:model/McpQueryHandle]
-      (doseq [validate-only? [true false]]
-        (let [query (orders-query {:aggregation [["count" {}]], :limit 1})
-              body  (payload (call! (str (random-uuid)) {:query query, :validate_only validate-only?}))]
-          (is (string? (:query_handle body)))
-          (is (=? [#"stages\[0\].limit"] (:notebook_warnings body))))))))
+  (mt/with-full-data-perms-for-all-users!
+    (mt/with-current-user (mt/user->id :rasta)
+      (mt/with-model-cleanup [:model/McpQueryHandle]
+        (doseq [validate-only? [true false]]
+          (let [query (orders-query {:aggregation [["count" {}]], :limit 1})
+                body  (payload (call! (str (random-uuid)) {:query query, :validate_only validate-only?}))]
+            (is (string? (:query_handle body)))
+            (is (= 1 (count (:notebook_warnings body))))
+            (is (some #(str/includes? % "stages[0].limit") (:notebook_warnings body)))))))))
 
 ;;; ------------------------------------------------ Cursor paging -------------------------------------------------
 
