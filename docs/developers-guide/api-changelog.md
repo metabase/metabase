@@ -138,10 +138,11 @@ summary: Breaking changes to the Metabase API, listed by release.
 - `GET /api/ee/remote-sync/has-remote-changes` ignores `force-refresh` and no longer returns `cached`, and the
   `remote-sync-check-changes-cache-ttl-seconds` setting has been removed.
 
-- The items of `GET /api/ee/remote-sync/dirty` are closed maps with `id`, `name`, `model` and `sync_status`, and, when
-  they apply, `collection` (the collection the change is in, with its `effective_ancestors`) and `parent` (the entity the
-  change shows within, such as the table of a segment). They no longer have `collection_id`, `created_at`, `updated_at`,
-  `authority_level`, `display`, `query_type`, `description`, `table_id`, `table_name` or `card_id`.
+- The items of `GET /api/ee/remote-sync/dirty` are closed maps with `id`, `name`, `model`, `sync_status` and `data`.
+  `data` holds the fields of the changed item that the list shows, such as a card's `collection` with its
+  `effective_ancestors`, or a segment's `table`. When the item no longer exists, `id` is `0` and `data` is `null`.
+  The items no longer have `collection_id`, `created_at`, `updated_at`, `authority_level`, `display`, `query_type`,
+  `description`, `table_id`, `table_name` or `card_id` at the top level.
 
 - `POST /api/revision/revert` with `entity` `transform-test` needs the Transforms Testing premium feature, as the
   `/api/ee/transform-test` endpoints do. Without it, it returns `402 Payment Required`. The revision history endpoints
