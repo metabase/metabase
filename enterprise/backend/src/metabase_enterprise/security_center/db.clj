@@ -36,10 +36,12 @@
   []
   (t2/reducible-select :model/SecurityAdvisory))
 
-(mu/defn advisories-with-statuses-reducible
-  "Reducible severity and acknowledgement time of the SecurityAdvisories whose match status is one of `statuses`."
+(mu/defn advisories-with-statuses
+  "Severity, acknowledgement time, match status and affected versions of the SecurityAdvisories whose match status is
+  one of `statuses`."
   [statuses :- [:set [:or :keyword :string]]]
-  (t2/reducible-select [:model/SecurityAdvisory :severity :acknowledged_at] :match_status [:in statuses]))
+  (t2/select [:model/SecurityAdvisory :severity :acknowledged_at :match_status :affected_versions]
+             :match_status [:in statuses]))
 
 (mu/defn unacknowledged-advisories-with-statuses
   "The unacknowledged SecurityAdvisories whose match status is one of `statuses`."

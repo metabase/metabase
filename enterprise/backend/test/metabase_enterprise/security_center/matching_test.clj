@@ -3,6 +3,7 @@
    [clojure.test :refer :all]
    [java-time.api :as t]
    [metabase-enterprise.security-center.matching :as matching]
+   [metabase-enterprise.security-center.version :as version]
    [metabase.app-db.core :as mdb]
    [metabase.config.core :as config]
    [metabase.models.interface :as mi]
@@ -20,29 +21,60 @@
 (deftest ^:parallel parse-version-test
   (testing "parses standard versions"
     (doseq [input ["v1.57.0" "1.57.0" "v0.50.2" "v1.57.16"]]
-      (is (some? (matching/parse-version input)) (str "should parse: " input))))
+      (is (some? (version/parse-version input)) (str "should parse: " input))))
   (testing "the segments after the edition become the Semver"
-    (are [input expected] (= expected (str (matching/parse-version input)))
+    (are [input expected] (= expected (str (version/parse-version input)))
       "v1.63.21.1"      "63.21.1"
       "v1.57.16"        "57.16.0"
       "v0.65.0.14-beta" "65.0.14-beta"
       "v0.58.0-beta"    "58.0.0-beta"
       "1.57"            "57.0.0"))
   (testing "pre-release sorts before stable"
-    (is (.isLowerThan ^Semver (matching/parse-version "v0.58.0-beta")
-                      ^Semver (matching/parse-version "v0.58.0")))
-    (is (.isLowerThan ^Semver (matching/parse-version "v0.65.0.14-beta")
-                      ^Semver (matching/parse-version "v0.65.0.14"))))
+    (is (.isLowerThan ^Semver (version/parse-version "v0.58.0-beta")
+                      ^Semver (version/parse-version "v0.58.0")))
+    (is (.isLowerThan ^Semver (version/parse-version "v0.65.0.14-beta")
+                      ^Semver (version/parse-version "v0.65.0.14"))))
   (testing "invalid formats return nil"
-    (are [input] (nil? (matching/parse-version input))
+    (are [input] (nil? (version/parse-version input))
       "vLOCAL_DEV"
       "v2.57.0"
       nil
       "")))
 
+(deftest ^:parallel effective-match-status-test
+  (let [advisory (fn [status] {:match_status      status
+                               :affected_versions [{:min "1.52.0" :fixed "1.58.42"}
+                                                   {:min "1.59.0" :fixed "1.64.8"}
+                                                   {:min "1.65.0" :fixed "1.65.6"}]})
+        status   (fn [stored tag] (version/effective-match-status (advisory stored) (version/parse-version tag)))]
+    (testing "out of range, the version part of the stored status is decided for the running version (GDGT-3584)"
+      (are [stored tag expected] (= expected (status stored tag))
+        :active       "v1.65.8"  :resolved
+        :error        "v1.65.8"  :not_affected
+        :unknown      "v1.65.8"  :not_affected
+        :resolved     "v1.65.8"  :resolved
+        :not_affected "v1.65.8"  :not_affected
+        :active       "v1.64.8"  :resolved
+        :active       "v1.58.42" :resolved
+        :active       "v1.65.10" :resolved
+        :active       "v1.51.9"  :resolved))
+    (testing "in range, the stored status reads as stored"
+      (are [stored tag] (= stored (status stored tag))
+        :active       "v1.65.5"
+        :active       "v1.65.0"
+        :active       "v1.64.7"
+        :active       "v1.58.41"
+        :error        "v1.59.0"
+        :unknown      "v1.52.0"
+        :not_affected "v1.65.5"
+        :resolved     "v1.65.5"))
+    (testing "a running version that does not parse keeps the stored status"
+      (are [stored] (= stored (status stored "vLOCAL_DEV"))
+        :active :error :unknown))))
+
 (deftest ^:parallel affected-by-version?-test
-  (let [v            matching/parse-version
-        in-range?    @#'matching/affected-by-version?
+  (let [v            version/parse-version
+        in-range?    version/affected-by-version?
         single-range [{:min "1.57.0" :fixed "1.57.16"}]
         multi-range  [{:min "1.57.0" :fixed "1.57.16"}
                       {:min "1.58.0" :fixed "1.58.10"}]
@@ -311,7 +343,7 @@
   (with-redefs [config/mb-version-info {:tag "v1.55.0"}]
     (doseq [tag ["vLOCAL_DEV" "vUNKNOWN"]]
       (testing (str "unparseable instance version " (pr-str tag) " never yields :active")
-        (is (nil? (matching/parse-version tag)))
+        (is (nil? (version/parse-version tag)))
         (mt/with-temp [:model/SecurityAdvisory advisory
                        {:advisory_id       (str "SC-MATCH-NIL-VER-" tag)
                         :severity          "high"
@@ -324,7 +356,7 @@
                         :match_status      "unknown"
                         :published_at      #t "2026-03-24T00:00:00Z"
                         :updated_at        #t "2026-03-24T00:00:00Z"}]
-          (matching/evaluate-advisory! advisory (matching/parse-version tag))
+          (matching/evaluate-advisory! advisory (version/parse-version tag))
           (let [reloaded (t2/select-one :model/SecurityAdvisory :id (:id advisory))]
             (is (not= :active (:match_status reloaded)))))))))
 

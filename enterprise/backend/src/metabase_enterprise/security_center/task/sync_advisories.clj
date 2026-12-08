@@ -13,6 +13,7 @@
    [metabase-enterprise.security-center.metrics :as metrics]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
+   [metabase-enterprise.security-center.version :as version]
    [metabase.config.core :as config]
    [metabase.premium-features.core :as premium-features]
    [metabase.settings.core :as setting]
@@ -37,9 +38,9 @@
       (t/before? (t/offset-date-time last_notified_at) cutoff))))
 
 (defn- unacknowledged-active-advisories
-  "Return all unacknowledged advisories with match_status in (:active :error)."
+  "Return all unacknowledged advisories whose match status for the running version is :active or :error."
   []
-  (security-center.db/unacknowledged-advisories-with-statuses ["active" "error"]))
+  (version/impacting-advisories (security-center.db/unacknowledged-advisories-with-statuses ["active" "error"])))
 
 (defn send-repeat-notifications!
   "Check all unacknowledged active/error advisories and send repeat notifications

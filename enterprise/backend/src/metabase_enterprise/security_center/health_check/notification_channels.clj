@@ -8,6 +8,7 @@
    [metabase-enterprise.security-center.health-check.util :as health-check.util]
    [metabase-enterprise.security-center.notification :as notification]
    [metabase-enterprise.security-center.settings :as settings]
+   [metabase-enterprise.security-center.version :as version]
    [metabase.channel.email :as email]
    [metabase.channel.settings :as channel.settings]
    [metabase.channel.slack :as slack]
@@ -177,6 +178,7 @@
   "Per channel name, how many open advisories' last notification through it failed."
   []
   (->> (security-center.db/unacknowledged-advisories-with-statuses ["active" "error"])
+       version/impacting-advisories
        (mapcat (let [fingerprints (notification/channel-fingerprints)]
                  #(notification/failed-channel-types % fingerprints)))
        (map name)
