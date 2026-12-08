@@ -197,10 +197,11 @@
    (prometheus/gauge :metabase-search/queue-size
                      {:description "Number of updates on the search indexing queue."})
    (prometheus/histogram :metabase-search/stage-duration-ms
-                         {:description (str "Search stage latency in milliseconds, including failures. "
+                         {:description (str "Search stage latency in milliseconds by outcome: success, rejected (HTTP 4xx), or error. "
                                             "Rank includes engine execution. Page includes requested model discovery. "
                                             "Enrich measures Metabot processing after hydration. Engine identifies the "
-                                            "selected engine, including when it falls back internally.")
+                                            "selected engine across fallbacks, mixed for multiple successful engines, or unknown. "
+                                            "Queue measures time waiting for a shared Metabot permit (engine=shared).")
                           :labels      [:engine :stage :outcome]
                           :buckets     [1 5 10 25 50 100 250 500 1000 2500 5000 10000]})
    (prometheus/histogram :metabase-search/stage-rows

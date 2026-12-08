@@ -42,6 +42,15 @@
                                    (catch Exception e e))))
       (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms labels)))))))
 
+(deftest rejected-stage-test
+  (mt/with-prometheus-system! [_ system]
+    (let [failure (ex-info "Invalid date filter" {:status-code 400})]
+      (is (identical? failure (try (instrumentation/with-stage (search-context :search.engine/appdb) :query
+                                     #(throw failure))
+                                   (catch Exception e e))))
+      (is (= 1.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms
+                                          {:engine "appdb", :stage "query", :outcome "rejected"})))))))
+
 (deftest stage-error-span-test
   (tracing.tu/with-span-exporter [exporter]
     (mt/with-dynamic-fn-redefs [tracing/group-enabled? (fn [group] (= group :search))]

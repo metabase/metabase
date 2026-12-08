@@ -334,23 +334,27 @@
 
 (defn- with-search-turn
   "Call `thunk` while holding a turn from [[search-turns]], or throw if none frees up in time."
-  [thunk]
-  (let [{:keys [^Semaphore permits wait-ms]} @search-turns]
-    (if (.tryAcquire permits wait-ms TimeUnit/MILLISECONDS)
-      (try
-        (thunk)
-        (finally
-          (.release permits)))
-      (throw (ex-info "Too many searches are running; try again shortly." {:status-code 503})))))
+  [query models thunk]
+  (let [{:keys [^Semaphore permits wait-ms]} @search-turns
+        acquired? (volatile! false)]
+    (try
+      (search/with-stage {:telemetry-engine :shared, :search-string query, :models models} :queue
+        #(if (.tryAcquire permits wait-ms TimeUnit/MILLISECONDS)
+           (vreset! acquired? true)
+           (throw (ex-info "Too many searches are running; try again shortly." {:status-code 503}))))
+      (thunk)
+      (finally
+        (when @acquired?
+          (.release permits))))))
 
 (defn- run-searches
   "Execute multiple search queries in parallel, at most [[max-concurrent-searches]] at a time across every call.
   `search-fn` returns `{:ranked results, :engine engine}`.
   Return one outcome per query, in order, or `{:error e}` when a query fails or cannot get a turn."
-  [search-fn search-engine all-queries]
+  [search-fn search-engine all-queries models]
   (let [attempt (fn [query]
                   (try
-                    (with-search-turn #(search-fn query search-engine))
+                    (with-search-turn query models #(search-fn query search-engine))
                     (catch Exception e
                       {:error e})))
         queries (vec all-queries)]
@@ -495,7 +499,7 @@
                                 ;; An engine may fold the queries into one search; a failure is then charged to
                                 ;; every query that search held.
                                 covered  (if (= 1 (count searches)) [queries] (map vector queries))]
-                            (mapv #(assoc %1 :queries %2) (run-searches ranked-fn search-engine searches) covered)))
+                            (mapv #(assoc %1 :queries %2) (run-searches ranked-fn search-engine searches search-models) covered)))
         ;; NOTE: if we add more semantic engines, e.g. 3rd party vector dbs, we'll need to make this more maintainable
         semantic?       #{:search.engine/semantic}
         semantic-engine (u/seek semantic? (search.engine/active-engines))
@@ -506,7 +510,7 @@
                           (and filters-only?
                                (empty? terms)
                                (empty? phrases))
-                          [[(with-search-turn #(ranked-fn nil nil))]]
+                          [[(with-search-turn nil search-models #(ranked-fn nil nil))]]
 
                           ;; Perform semantic and non-semantic search respectively, then fuse results.
                           semantic-engine
@@ -547,6 +551,7 @@
                                                                    :is-superuser?   api/*is-superuser?*
                                                                    :offset          (or offset 0)
                                                                    :limit           limit}))
+                               :telemetry-query-length (reduce max 0 (map count (concat terms phrases)))
                                :telemetry-engine (case (count page-engines)
                                                    0 :unknown
                                                    1 (first page-engines)

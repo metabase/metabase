@@ -27,6 +27,8 @@
    [metabase.segments.models.segment :as segment]
    [metabase.test :as mt]
    [metabase.test.util :as tu]
+   [metabase.tracing.core :as tracing]
+   [metabase.tracing.test-util :as tracing.tu]
    [metabase.transforms.feature-gating :as transforms.gating]
    [metabase.util :as u]
    [metabase.util.malli.registry :as mr]
@@ -1832,6 +1834,34 @@
               (is (= {:source_unavailable true}
                      (select-keys metric metric-source-keys))
                   "the source is explicitly marked unavailable"))))))))
+
+(deftest queue-timeout-metrics-test
+  (mt/with-test-user :rasta
+    (mt/with-prometheus-system! [_ system]
+      (do-with-search-turns
+       0 0
+       (fn [_]
+         (do-with-search-stub!
+          [:search.engine/appdb] {}
+          (fn []
+            (doseq [args [{:term-queries ["orders"]} {:filters-only? true}]]
+              (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Too many searches" (search/search args))))
+            (is (= 2.0 (:count (mt/metric-value system :metabase-search/stage-duration-ms
+                                                {:engine "shared", :stage "queue", :outcome "error"})))))))))))
+
+(deftest fused-page-query-spans-test
+  (mt/with-test-user :crowberto
+    (mt/with-dynamic-fn-redefs [tracing/group-enabled?        #(= % :search)
+                                search.engine/active-engines  (constantly [:search.engine/appdb])
+                                search.engine/default-engine  (constantly :search.engine/appdb)
+                                search-core/ranked-results    (constantly [])]
+      (doseq [[args length] [[{:term-queries ["id" "orders"]} 6] [{:filters-only? true} 0]]]
+        (tracing.tu/with-span-exporter [exporter]
+          (search/search args)
+          (is (=? [{:name "search.page", :attrs {"search.has_query" (pos? length), "search.query_length" length}}
+                   {:name "search.enrich", :attrs {"search.has_query" (pos? length), "search.query_length" length}}]
+                  (filter #(contains? #{"search.page" "search.enrich"} (:name %))
+                          (tracing.tu/finished-spans exporter)))))))))
 
 (deftest fused-page-engine-metrics-test
   (mt/with-test-user :crowberto
