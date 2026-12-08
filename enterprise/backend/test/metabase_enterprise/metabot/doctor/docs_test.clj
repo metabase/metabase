@@ -205,11 +205,15 @@
                            "/questions/filters.html"
                            " questions/filters.md "
                            "https://www.metabase.com/docs/latest/questions/filters.html"
-                           "https://www.metabase.com/docs/v0.58/questions/filters.html"]]
+                           "https://www.metabase.com/docs/v0.58/questions/filters.html"
+                           "https://www.metabase.com/docs/latest/questions/filters.html?utm_source=product"]]
           (is (= "questions/filters.md" (:path (doctor.docs/read-doc reference))) reference))
         (is (= "custom-expressions"
                (:anchor (doctor.docs/read-doc
-                         "https://www.metabase.com/docs/latest/questions/filters.html#custom-expressions")))))
+                         "https://www.metabase.com/docs/latest/questions/filters.html#custom-expressions"))))
+        (is (= "custom-expressions"
+               (:anchor (doctor.docs/read-doc
+                         "https://www.metabase.com/docs/latest/questions/filters.html?utm_source=x#custom-expressions")))))
       (testing "README.md is the folder on the docs site"
         (is (= "README.md" (:path (doctor.docs/read-doc "/"))))
         (is (re-matches #"https://www\.metabase\.com/docs/[^/]+/" (:url (doctor.docs/read-doc "README.md")))))
