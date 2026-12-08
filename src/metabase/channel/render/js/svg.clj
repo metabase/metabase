@@ -18,8 +18,15 @@
    (java.nio.charset StandardCharsets)
    (java.util.concurrent TimeUnit)
    (org.apache.batik.anim.dom SAXSVGDocumentFactory SVGOMDocument)
-   (org.apache.batik.transcoder TranscoderInput TranscoderOutput)
+   (org.apache.batik.bridge BridgeContext EmbededExternalResourceSecurity NoLoadScriptSecurity UserAgent)
+   (org.apache.batik.bridge.svg12 SVG12BridgeContext)
+   (org.apache.batik.transcoder
+    SVGAbstractTranscoder
+    SVGAbstractTranscoder$SVGAbstractTranscoderUserAgent
+    TranscoderInput
+    TranscoderOutput)
    (org.apache.batik.transcoder.image PNGTranscoder)
+   (org.apache.batik.util ParsedURL)
    (org.graalvm.polyglot Context)
    (org.w3c.dom Element Node)))
 
@@ -169,6 +176,30 @@
   "Height to render svg images. If not bound, will preserve aspect ratio of original image."
   nil)
 
+(defn- no-external-resources-user-agent
+  ^UserAgent [^SVGAbstractTranscoder transcoder]
+  (proxy [SVGAbstractTranscoder$SVGAbstractTranscoderUserAgent] [transcoder]
+    (getExternalResourceSecurity [^ParsedURL resource-url _document-url]
+      (EmbededExternalResourceSecurity. resource-url))
+    (getScriptSecurity [^String script-type _script-url _document-url]
+      (NoLoadScriptSecurity. script-type))))
+
+(defn- no-external-resources-transcoder
+  "A [[PNGTranscoder]] that loads only embedded (`data:`) resources and no scripts."
+  ^PNGTranscoder []
+  (proxy [PNGTranscoder] []
+    ;; Not `createUserAgent`: Batik calls that from the constructor, before a proxy's overrides exist.
+    (createBridgeContext
+      ([]
+       (BridgeContext. (no-external-resources-user-agent this)))
+      ([document-or-version]
+       (let [user-agent (no-external-resources-user-agent this)]
+         (if (or (= "1.2" document-or-version)
+                 (and (instance? SVGOMDocument document-or-version)
+                      (.isSVG12 ^SVGOMDocument document-or-version)))
+           (SVG12BridgeContext. user-agent)
+           (BridgeContext. user-agent)))))))
+
 (defn- render-svg
   ^bytes [^SVGOMDocument svg-document]
   (style/register-fonts-if-needed!)
@@ -176,7 +207,7 @@
     (let [^SVGOMDocument fixed-svg-doc (post-process svg-document fix-fill clear-style-node)
           in                           (TranscoderInput. fixed-svg-doc)
           out                          (TranscoderOutput. os)
-          transcoder                   (PNGTranscoder.)]
+          transcoder                   (no-external-resources-transcoder)]
       (.addTranscodingHint transcoder PNGTranscoder/KEY_WIDTH *svg-render-width*)
       (when *svg-render-height*
         (.addTranscodingHint transcoder PNGTranscoder/KEY_HEIGHT *svg-render-height*))

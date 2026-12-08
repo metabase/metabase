@@ -1100,10 +1100,11 @@
                                             :field-id (mt/id :categories :name)}}]]
         (mt/user-http-request :crowberto :put 200 (str "card/" card-id)
                               {:result_metadata metadata})
-        (is (=? [{:name               "CATEGORY_ID"
-                  :lib/external-remap {:lib/type :metadata.column.remapping/external
-                                       :field-id (mt/id :categories :name)}}]
-                (t2/select-one-fn :result_metadata :model/Card :id card-id)))))))
+        (testing "the column is saved without the remap key"
+          (let [saved (t2/select-one-fn :result_metadata :model/Card :id card-id)]
+            (is (=? [{:name "CATEGORY_ID"}]
+                    saved))
+            (is (not-any? :lib/external-remap saved))))))))
 
 (defn- updating-card-updates-metadata-query []
   (mt/mbql-query venues {:fields [$id $name]}))
