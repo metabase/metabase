@@ -76,21 +76,20 @@
   [{:keys [id docs query] :as case} rewrites label->id id->label]
   ;; The report models the fallback with PostgreSQL's app-db engine.
   (when (= :postgres (mdb/db-type))
-    (search.tu/with-temp-index-table
-      (search.tu/index-labelled-documents! docs label->id)
-      ;; Semantic search falls back to the first other engine.
-      ;; A configured in-place engine would take app-db's place.
-      ;; The threshold is the production default, which these catalogues are always below.
-      (mt/with-temporary-setting-values [search.settings/search-engine         "semantic"
-                                         semantic-search-min-results-threshold nil]
-        (testing (str id " semantic with fallback")
-          (is (= (fixtures/expected-hits case :semantic-with-fallback)
-                 (fallback-hits! query id->label))))
-        (doseq [comparison rewrites
-                :let [{:keys [query hits]} (fixtures/comparison-spec
-                                            case comparison :semantic-with-fallback)]]
-          (testing (str id " / " (:focus comparison) " semantic with fallback")
-            (is (= hits (fallback-hits! query id->label)))))))))
+    (search.tu/index-labelled-documents! docs label->id)
+    ;; Semantic search falls back to the first other engine.
+    ;; A configured in-place engine would take app-db's place.
+    ;; The threshold is the production default, which these catalogues are always below.
+    (mt/with-temporary-setting-values [search.settings/search-engine         "semantic"
+                                       semantic-search-min-results-threshold nil]
+      (testing (str id " semantic with fallback")
+        (is (= (fixtures/expected-hits case :semantic-with-fallback)
+               (fallback-hits! query id->label))))
+      (doseq [comparison rewrites
+              :let [{:keys [query hits]} (fixtures/comparison-spec
+                                          case comparison :semantic-with-fallback)]]
+        (testing (str id " / " (:focus comparison) " semantic with fallback")
+          (is (= hits (fallback-hits! query id->label))))))))
 
 (defn- frozen-embeddings
   "Select the frozen vectors for `inputs`; throws if any is missing."
@@ -109,34 +108,36 @@
     ;; Temporary cards keep the semantic engine's read-permission checks live.
     ;; Only the cards in `:docs` get indexed.
     ;; The test indexes them itself, so automatic ingestion stays off.
-    (search.tu/do-with-labelled-cards
-     docs
-     (fn [label->id]
-       (let [id->label    (set/map-invert label->id)
-             documents    (vec (indexed-documents docs label->id))
-             rewrites     (filter #(get-in % [:alternatives :semantic]) comparisons)
-             embeddings   (frozen-embeddings frozen (concat (map :embeddable_text documents)
-                                                            (map vectors/query-text
-                                                                 (vectors/semantic-queries case))))
-             query-vector (comp embeddings vectors/query-text)]
-         (semantic.tu/with-mock-embeddings embeddings
-           (jdbc/execute! (semantic.env/get-pgvector-datasource!)
-                          [(str "TRUNCATE TABLE \"" (:table-name index) "\"")])
-           (semantic.tu/upsert-index! documents :index index :serial? true)
-           (doseq [arm [:keyword :vector]]
-             (testing (str id " " (name arm) " arm")
-               (is (= (set (get-in expect [:semantic arm]))
-                      (sql-arm-hits! index (query-vector query) (search-context query) id->label arm)))))
-           (testing (str id " hybrid")
-             (is (= (fixtures/expected-hybrid-hits case)
-                    (hybrid-hits! index query id->label))))
-           (doseq [comparison rewrites
-                   :let [{:keys [query hits keyword]} (get-in comparison [:alternatives :semantic])]
-                   arm        [:vector :keyword]]
-             (testing (str id " / " (:focus comparison) " semantic " (name arm) " arm")
-               (is (= (set (if (= arm :vector) hits keyword))
-                      (sql-arm-hits! index (query-vector query) (search-context query) id->label arm)))))
-           (check-fallback! case rewrites label->id id->label)))))))
+    ;; Release the card transaction before dropping the temporary fallback index.
+    (search.tu/with-temp-index-table-if-supported
+      (search.tu/do-with-labelled-cards
+       docs
+       (fn [label->id]
+         (let [id->label    (set/map-invert label->id)
+               documents    (vec (indexed-documents docs label->id))
+               rewrites     (filter #(get-in % [:alternatives :semantic]) comparisons)
+               embeddings   (frozen-embeddings frozen (concat (map :embeddable_text documents)
+                                                              (map vectors/query-text
+                                                                   (vectors/semantic-queries case))))
+               query-vector (comp embeddings vectors/query-text)]
+           (semantic.tu/with-mock-embeddings embeddings
+             (jdbc/execute! (semantic.env/get-pgvector-datasource!)
+                            [(str "TRUNCATE TABLE \"" (:table-name index) "\"")])
+             (semantic.tu/upsert-index! documents :index index :serial? true)
+             (doseq [arm [:keyword :vector]]
+               (testing (str id " " (name arm) " arm")
+                 (is (= (set (get-in expect [:semantic arm]))
+                        (sql-arm-hits! index (query-vector query) (search-context query) id->label arm)))))
+             (testing (str id " hybrid")
+               (is (= (fixtures/expected-hybrid-hits case)
+                      (hybrid-hits! index query id->label))))
+             (doseq [comparison rewrites
+                     :let [{:keys [query hits keyword]} (get-in comparison [:alternatives :semantic])]
+                     arm        [:vector :keyword]]
+               (testing (str id " / " (:focus comparison) " semantic " (name arm) " arm")
+                 (is (= (set (if (= arm :vector) hits keyword))
+                        (sql-arm-hits! index (query-vector query) (search-context query) id->label arm)))))
+             (check-fallback! case rewrites label->id id->label))))))))
 
 (deftest semantic-query-semantics-test
   (mt/with-premium-features #{:semantic-search}
