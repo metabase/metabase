@@ -457,29 +457,51 @@
                                   "it — archive and move are separate operations.")])))
             (assoc updates :archived false :archived_directly false)))))
 
-(defn- check-field-filters-bare!
-  "Throw a teaching error when the SQL of native `query` compares a field filter it keeps from the stored query, named in `kept`, as a value."
-  [query kept]
-  (let [sql (lib/raw-native-query query)]
-    (doseq [tag-name kept
-            :when (re-find (re-pattern (str "(?i)(?:[=<>]|\\bin\\s*\\(|\\blike)\\s*\\{\\{\\s*"
-                                            (java.util.regex.Pattern/quote tag-name)
-                                            "\\s*\\}\\}"))
-                           sql)]
-      (common/throw-teaching-error
-       (message/msg [(str "Template tag %s is a field filter, which expands to a whole condition, so write it bare "
-                          "(WHERE %s), or pass template_tags with a raw variable type for it.")
-                     "%s"]
-                    tag-name (str "{{" tag-name "}}") skills/template-tag-contract)))))
+(def ^:private sql-comments-and-quoted-text
+  #"(?sx)
+    (--[^\r\n]*|/\*.*?(?:\*/|$))
+    | (?<![\w$])(?i:e)'(?:''|\\.|[^'\\])*'
+    | '(?:''|[^'])*'
+    | \"(?:\"\"|[^\"])*\"
+    | `(?:``|[^`])*`
+    | (?<![\w$])(\$(?:[A-Za-z_]\w*)?\$).*?\2")
+
+(defn- check-field-filter-comparisons!
+  "Reject direct SQL comparisons that use a retained field filter as a value."
+  [sql kept]
+  (when (seq kept)
+    (let [sql (str/replace sql sql-comments-and-quoted-text
+                           (fn [[_ comment]] (if comment " " "''")))]
+      (doseq [[_ tag-name] (re-seq #"(?i)(?:[=<>]|\bin\s*\(|\blike\b)\s*\{\{\s*([A-Za-z0-9_.]+)\s*\}\}" sql)
+              :when (contains? kept tag-name)]
+        (common/throw-teaching-error
+         (message/msg [(str "Template tag %s is a field filter, which expands to a whole condition. "
+                            "Use it as a condition (WHERE %s), or set a raw variable type in template_tags.")
+                       "%s"]
+                      tag-name (str "{{" tag-name "}}") skills/template-tag-contract))))))
+
+(defn- configured-template-tag-names
+  "Names of tags configured by the native update or carried with settings in its query handle."
+  [query native]
+  (if native
+    (into #{}
+          (keep (fn [[tag-name tag]]
+                  (when-not (contains? reference-tag-types (:type tag))
+                    (name tag-name))))
+          (:template_tags native))
+    ;; An execute_sql handle can contain the default tags extracted from raw SQL. The tag ID alone
+    ;; cannot tell those apart from configured tags because the SQL extractor assigns a fresh ID.
+    (let [defaults (u/index-by :name (lib/recognize-template-tags (lib/raw-native-query query)))]
+      (into #{}
+            (keep (fn [{tag-name :name :as tag}]
+                    (when (not= (dissoc tag :id) (some-> (get defaults tag-name) (dissoc :id)))
+                      tag-name)))
+            (lib/template-tags query)))))
 
 (defn- keep-stored-template-tags
-  "Give each tag of native `query` that `template_tags` does not configure the settings of the `stored-query` tag with the same name."
-  [query stored-query template_tags]
-  (let [configured (into #{}
-                         (keep (fn [[tag-name tag]]
-                                 (when-not (contains? reference-tag-types (:type tag))
-                                   (name tag-name))))
-                         template_tags)
+  "Keep settings for matching tags that the update does not configure."
+  [query stored-query native]
+  (let [configured (configured-template-tag-names query native)
         stored     (u/index-by :name (lib/template-tags stored-query))
         tags       (mapv (fn [{tag-name :name :as tag}]
                            (if-let [stored-tag (get stored tag-name)]
@@ -487,12 +509,13 @@
                                (assoc tag :id (:id stored-tag))
                                stored-tag)
                              tag))
-                         (lib/template-tags query))]
-    (check-field-filters-bare! query (into []
-                                           (comp (filter #(= :dimension (:type %)))
-                                                 (map :name)
-                                                 (remove configured))
-                                           tags))
+                         (lib/template-tags query))
+        kept       (into #{}
+                         (comp (filter #(= :dimension (:type %)))
+                               (map :name)
+                               (remove configured))
+                         tags)]
+    (check-field-filter-comparisons! (lib/raw-native-query query) kept)
     (lib/with-template-tags query tags)))
 
 (defn- update!
@@ -527,7 +550,7 @@
                               (lib/native-only-query? new-query)
                               (lib/native-only-query? (:dataset_query card-before))
                               (= (lib/database-id (:dataset_query card-before)) (lib/database-id new-query)))
-                       (keep-stored-template-tags new-query (:dataset_query card-before) (:template_tags (:native args)))
+                       (keep-stored-template-tags new-query (:dataset_query card-before) (:native args))
                        new-query)
         raw-updates  (cond-> {}
                        (contains? args :name)                   (assoc :name name)

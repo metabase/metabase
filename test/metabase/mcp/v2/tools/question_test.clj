@@ -263,7 +263,7 @@
                                    {:method "update"
                                     :id     card-id
                                     :native {:database_id (mt/id)
-                                             :sql         "SELECT * FROM orders WHERE {{d}} LIMIT 1000"}})]
+                                             :sql         "SELECT *, 'total = {{d}}' AS example FROM orders /* total > {{d}} */ WHERE {{d}} LIMIT 1000 -- total < {{d}}"}})]
         (is (not (:isError created)) (-> created :content first :text))
         (is (not (:isError updated)) (-> updated :content first :text))
         (let [query (t2/select-one-fn :dataset_query :model/Card :id card-id)]
@@ -384,18 +384,27 @@
                                                               :widget_type "number/="
                                                               :field_id    field-id}}}})
             card-id  (:id (payload created))
-            handle   (v2.queries/mint-query-handle!
-                      sid (mt/user->id :crowberto)
-                      (v2.queries/encode-serialized-query
-                       (lib/prepare-for-serialization
-                        (lib/native-query (mt/metadata-provider) "SELECT * FROM orders WHERE {{d}} LIMIT 1000"))))
-            updated  (call-tool scopes sid "question_write"
-                                {:method "update" :id card-id :query_handle handle})
-            query    (t2/select-one-fn :dataset_query :model/Card :id card-id)]
-        (is (not (:isError updated)) (-> updated :content first :text))
-        (is (= "SELECT * FROM orders WHERE {{d}} LIMIT 1000" (lib/raw-native-query query)))
-        (is (=? {:type :dimension :field-id field-id}
-                (tag-by-name query "d")))))))
+            saved    #(t2/select-one-fn :dataset_query :model/Card :id card-id)
+            tag-id   (:id (tag-by-name (saved) "d"))]
+        (letfn [(save! [query]
+                  (let [handle (v2.queries/mint-query-handle!
+                                sid (mt/user->id :crowberto)
+                                (v2.queries/encode-serialized-query (lib/prepare-for-serialization query)))
+                        result (call-tool scopes sid "question_write"
+                                          {:method "update", :id card-id, :query_handle handle})]
+                    (is (not (:isError result)) (-> result :content first :text))))]
+          (testing "An auto-extracted tag keeps the stored Field Filter"
+            (let [sql "SELECT * FROM orders WHERE {{d}} LIMIT 1000"]
+              (save! (lib/native-query (mt/metadata-provider) sql))
+              (is (= sql (lib/raw-native-query (saved))))
+              (is (=? {:type :dimension, :field-id field-id, :id tag-id}
+                      (tag-by-name (saved) "d")))))
+          (testing "A configured tag on the handle replaces the stored Field Filter"
+            (let [query (lib/native-query (mt/metadata-provider) "SELECT * FROM orders WHERE total > {{d}}")
+                  tag   (assoc (tag-by-name query "d") :type :number :display-name "Minimum total")]
+              (save! (lib/with-template-tags query [tag]))
+              (is (=? {:type :number, :display-name "Minimum total", :id tag-id}
+                      (tag-by-name (saved) "d"))))))))))
 
 (deftest create-question-happy-path-test
   (mt/with-model-cleanup [:model/Card]
