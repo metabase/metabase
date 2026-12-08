@@ -88,27 +88,27 @@
   #{"snippet" "card" "table"})
 
 (defn- apply-template-tags
-  "Apply caller-supplied `template_tags` to a native `query`. Every supplied tag name must
-   appear in the SQL (i.e. among the tags `lib/native-query` auto-extracted); unknown names
-   are a teaching error naming the tag."
+  "Apply caller-supplied settings to the template tags of a native query in SQL order.
+   Throw a teaching error if any supplied name does not appear in the SQL."
   [query template_tags]
   (if (empty? template_tags)
     query
-    (let [extracted        (lib/template-tags query)
-          existing-by-name (u/index-by :name extracted)]
-      (doseq [tag-name (keys template_tags)]
-        (when-not (contains? existing-by-name (name tag-name))
+    (let [extracted   (lib/template-tags query)
+          tag-names   (into #{} (map :name) extracted)
+          settings    (update-keys template_tags name)]
+      (doseq [tag-name (keys settings)]
+        (when-not (contains? tag-names tag-name)
           (common/throw-teaching-error
            (message/msg ["Template tag %s does not appear in the SQL — add %s to the query or drop the tag."]
-                        (name tag-name) (str "{{" (name tag-name) "}}")))))
+                        tag-name (str "{{" tag-name "}}")))))
       (lib/with-template-tags
         query
-        (into {}
-              (keep (fn [[tag-name tag]]
-                      (let [nm (name tag-name)]
-                        (when-not (contains? reference-tag-types (:type tag))
-                          [nm (->lib-template-tag (get existing-by-name nm) tag)]))))
-              template_tags)))))
+        (mapv (fn [{tag-name :name :as tag}]
+                (let [tag-settings (get settings tag-name)]
+                  (if (and tag-settings (not (contains? reference-tag-types (:type tag-settings))))
+                    (->lib-template-tag tag tag-settings)
+                    tag)))
+              extracted)))))
 
 (defn- ensure-pmbql-type
   "Fill in the MBQL 5 `:lib/type` discriminators a hand-written JSON `query` can't be expected to
