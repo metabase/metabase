@@ -128,7 +128,7 @@ describe("SimpleDateIntervalPicker", () => {
           value: defaultValue,
         });
 
-        await userEvent.click(screen.getByRole("textbox", { name: "Unit" }));
+        await userEvent.click(screen.getByRole("combobox", { name: "Unit" }));
         await userEvent.click(screen.getByText("years"));
 
         expect(onChange).toHaveBeenCalledWith({

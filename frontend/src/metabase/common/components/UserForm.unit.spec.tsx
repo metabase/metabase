@@ -386,7 +386,7 @@ describe("UserForm", () => {
         "misty@example.com",
       );
       await userEvent.click(
-        await screen.findByRole("textbox", { name: "Tenant" }),
+        await screen.findByRole("combobox", { name: "Tenant" }),
       );
       await userEvent.click(await screen.findByText("Acme Corp"));
 
@@ -453,7 +453,7 @@ describe("UserForm", () => {
 
       // Select a tenant
       await userEvent.click(
-        await screen.findByRole("textbox", { name: "Tenant" }),
+        await screen.findByRole("combobox", { name: "Tenant" }),
       );
       await userEvent.click(await screen.findByText("Acme Corp"));
 

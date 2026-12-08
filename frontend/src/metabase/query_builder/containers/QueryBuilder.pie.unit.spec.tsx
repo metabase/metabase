@@ -884,7 +884,7 @@ describe("QueryBuilder > pie chart", () => {
     expect(getSectorLabels(chart)).not.toContain("Gizmo");
 
     // change the outer ring from User → Source to Product → Category
-    await userEvent.click(within(getRingPickers()[1]).getByRole("textbox"));
+    await userEvent.click(within(getRingPickers()[1]).getByRole("combobox"));
     await userEvent.click(
       await screen.findByRole("option", { name: "Product → Category" }),
     );

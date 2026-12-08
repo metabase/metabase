@@ -74,7 +74,7 @@ describe("RelativeDatePicker", () => {
       "aria-selected",
       "true",
     );
-    expect(screen.getByRole("textbox", { name: "Unit" })).toHaveValue("days");
+    expect(screen.getByRole("combobox", { name: "Unit" })).toHaveValue("days");
   });
 
   it("should update an existing value to a single unit with an offset", async () => {
@@ -85,7 +85,7 @@ describe("RelativeDatePicker", () => {
     const input = screen.getByLabelText("Interval");
     await userEvent.clear(input);
     await userEvent.type(input, "1");
-    await userEvent.click(screen.getByRole("textbox", { name: "Unit" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Unit" }));
     await userEvent.click(screen.getByRole("option", { name: "year" }));
     await userEvent.click(await screen.findByLabelText("Starting from…"));
     const offsetInput = screen.getByLabelText("Starting from interval");

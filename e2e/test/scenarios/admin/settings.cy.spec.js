@@ -111,7 +111,7 @@ describe("scenarios > admin > settings", () => {
 
       // switch site url to use https
       cy.findByTestId("site-url-setting")
-        .findByRole("textbox", { name: "input-prefix" })
+        .findByRole("combobox", { name: "input-prefix" })
         .click();
     });
 
@@ -707,7 +707,7 @@ describe("scenarios > admin > localization", () => {
 
     // Runs after the currency toast assertion because saving the timezone shows another toast
     cy.log("should search for and select a new timezone");
-    cy.findByRole("textbox", { name: /timezone/i })
+    cy.findByRole("combobox", { name: /timezone/i })
       .as("timezoneSelect")
       .clear()
       .type("Centr");

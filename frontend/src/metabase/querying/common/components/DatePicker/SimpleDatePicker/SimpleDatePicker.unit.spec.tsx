@@ -72,7 +72,7 @@ describe("SimpleDatePicker", () => {
 
     await selectOperator("All time", "Previous");
     expect(screen.getByLabelText("Interval")).toHaveValue("30");
-    expect(screen.getByRole("textbox", { name: "Unit" })).toHaveValue("days");
+    expect(screen.getByRole("combobox", { name: "Unit" })).toHaveValue("days");
 
     const includeSwitch = screen.getByLabelText("Include today");
     expect(includeSwitch).not.toBeChecked();
@@ -101,7 +101,7 @@ describe("SimpleDatePicker", () => {
 
     expect(screen.getByLabelText("Include this year")).toBeChecked();
 
-    await userEvent.click(screen.getByRole("textbox", { name: "Unit" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Unit" }));
     await userEvent.click(screen.getByRole("option", { name: "quarters" }));
     expect(screen.getByLabelText("Include this quarter")).toBeChecked();
 

@@ -143,7 +143,7 @@ describe("data app embedding setup", () => {
       expect(screen.getByRole("button", { name: "Get code" })).toBeEnabled(),
     );
 
-    await userEvent.click(screen.getByRole("textbox", { name: "Data app" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Data app" }));
     await userEvent.click(await screen.findByRole("option", { name: "Sales" }));
     await userEvent.click(screen.getByRole("button", { name: "Get code" }));
 
@@ -214,12 +214,12 @@ describe("data app embedding setup", () => {
     await userEvent.click(screen.getByRole("radio", { name: /Data App/ }));
 
     await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "Data app" })).toHaveValue(
+      expect(screen.getByRole("combobox", { name: "Data app" })).toHaveValue(
         "Sales",
       ),
     );
 
-    await userEvent.click(screen.getByRole("textbox", { name: "Data app" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Data app" }));
     expect(screen.getByRole("option", { name: "Sales" })).toBeInTheDocument();
 
     // draft and outdated app must not be in the list of available apps
@@ -238,9 +238,9 @@ describe("data app embedding setup", () => {
     });
 
     await waitFor(() =>
-      expect(screen.getByRole("textbox", { name: "Data app" })).toBeEnabled(),
+      expect(screen.getByRole("combobox", { name: "Data app" })).toBeEnabled(),
     );
-    expect(screen.getByRole("textbox", { name: "Data app" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Data app" })).toHaveValue("");
     expect(screen.getByRole("button", { name: "Get code" })).toBeDisabled();
     expect(screen.queryByTitle("Data app preview")).not.toBeInTheDocument();
 
@@ -250,7 +250,7 @@ describe("data app embedding setup", () => {
       screen.getByText("Preview will appear when you select what to embed"),
     ).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("textbox", { name: "Data app" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Data app" }));
     expect(await screen.findByText("No data apps found")).toBeInTheDocument();
   });
 
@@ -294,7 +294,7 @@ describe("data app embedding setup", () => {
     setupDataApps({ apps: [] });
 
     await userEvent.click(screen.getByRole("radio", { name: /Data App/ }));
-    await userEvent.click(screen.getByRole("textbox", { name: "Data app" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Data app" }));
     expect(await screen.findByText("No data apps found")).toBeInTheDocument();
 
     expect(screen.getByRole("button", { name: "Get code" })).toBeDisabled();
@@ -345,7 +345,7 @@ describe("data app embedding setup", () => {
       screen.queryByTestId("preview-loading-indicator"),
     ).not.toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("textbox", { name: "Data app" }));
+    await userEvent.click(screen.getByRole("combobox", { name: "Data app" }));
     await userEvent.click(await screen.findByRole("option", { name: "Sales" }));
     expect(screen.getByTestId("preview-loading-indicator")).toBeInTheDocument();
 

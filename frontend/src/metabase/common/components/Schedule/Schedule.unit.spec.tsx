@@ -15,9 +15,13 @@ const scheduleFromCron = (cronString: string) =>
   checkNotNull(cronToBuilderValue(cronString));
 
 const getInputValues = () => {
-  const inputs = screen.getAllByRole("textbox");
-  const values = inputs.map((input) => input.getAttribute("value"));
-  return values;
+  const inputs = [
+    ...screen.queryAllByRole("combobox"),
+    ...screen.queryAllByRole("textbox"),
+  ].sort((a, b) =>
+    a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1,
+  );
+  return inputs.map((input) => input.getAttribute("value"));
 };
 
 const expectAmPmToBe = (label: string) =>

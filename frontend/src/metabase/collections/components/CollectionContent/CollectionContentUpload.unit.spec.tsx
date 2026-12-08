@@ -296,7 +296,7 @@ describe("CollectionContent file uploads", () => {
 
     // only appendable model should be pre-selected
     expect(
-      await screen.findByRole("textbox", { name: "Select a model" }),
+      await screen.findByRole("combobox", { name: "Select a model" }),
     ).toHaveValue("my uploaded model");
 
     await waitFor(() => expect(submitButton).toBeEnabled());
@@ -387,7 +387,7 @@ describe("CollectionContent file uploads", () => {
       await screen.findByRole("radio", { name: /Append to a model/ }),
     );
 
-    const modelSelect = await screen.findByRole("textbox", {
+    const modelSelect = await screen.findByRole("combobox", {
       name: "Select a model",
     });
     await waitFor(() =>
@@ -399,9 +399,9 @@ describe("CollectionContent file uploads", () => {
       await within(await screen.findByRole("listbox")).findByText("Cat Breeds"),
     );
 
-    expect(screen.getByRole("textbox", { name: "Select a model" })).toHaveValue(
-      "Cat Breeds",
-    );
+    expect(
+      screen.getByRole("combobox", { name: "Select a model" }),
+    ).toHaveValue("Cat Breeds");
 
     await userEvent.click(
       screen.getByRole("button", { name: "Append to model" }),

@@ -64,7 +64,7 @@ describe("siteUrlWidget", () => {
 
   it("should load existing value", async () => {
     setup({});
-    const selectInput = await screen.findByRole("textbox", {
+    const selectInput = await screen.findByRole("combobox", {
       name: "input-prefix",
     });
     expect(selectInput).toHaveValue("http://");
@@ -89,7 +89,7 @@ describe("siteUrlWidget", () => {
   it("can change from http to https", async () => {
     setup({});
     await userEvent.click(
-      await screen.findByRole("textbox", { name: "input-prefix" }),
+      await screen.findByRole("combobox", { name: "input-prefix" }),
     );
     await userEvent.click(await screen.findByText("https://"));
 
@@ -156,7 +156,7 @@ describe("siteUrlWidget", () => {
     setup({ isEnvSetting: false });
 
     expect(
-      await screen.findByRole("textbox", { name: "input-prefix" }),
+      await screen.findByRole("combobox", { name: "input-prefix" }),
     ).toBeInTheDocument();
     expect(await screen.findByDisplayValue("mysite.biz")).toBeInTheDocument();
   });

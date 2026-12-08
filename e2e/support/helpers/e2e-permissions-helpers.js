@@ -100,7 +100,7 @@ export function savePermissions() {
 
 export function selectImpersonatedAttribute(attribute) {
   cy.findByRole("dialog").within(() => {
-    cy.findByRole("textbox", { name: "User attribute" }).click();
+    cy.findByRole("combobox", { name: "User attribute" }).click();
   });
 
   popover().findByText(attribute).click();

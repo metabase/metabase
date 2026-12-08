@@ -847,7 +847,7 @@ describe("scalar viz settings", () => {
     const getFieldSelect = async () =>
       await within(
         await screen.findByTestId("chart-settings-widget-scalar.field"),
-      ).findByRole("textbox");
+      ).findByRole("combobox");
 
     expect(await getFieldSelect()).toHaveDisplayValue("FOO");
     await userEvent.click(await getFieldSelect());

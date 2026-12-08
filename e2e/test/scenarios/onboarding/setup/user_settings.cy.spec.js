@@ -98,7 +98,7 @@ describe("user > settings", () => {
 
     cy.visit("/account/profile");
 
-    cy.findByTestId("user-locale-select").findByRole("textbox").click();
+    cy.findByTestId("user-locale-select").findByRole("combobox").click();
 
     // eslint-disable-next-line metabase/no-unscoped-text-selectors -- deprecated usage
     H.popover().within(() => cy.findByText("Indonesian").click());

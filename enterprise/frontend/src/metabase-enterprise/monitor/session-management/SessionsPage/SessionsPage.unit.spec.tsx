@@ -518,7 +518,7 @@ describe("SessionsPage", () => {
 
       await openFilters();
       await userEvent.click(
-        within(await screen.findByRole("dialog")).getByRole("textbox", {
+        within(await screen.findByRole("dialog")).getByRole("combobox", {
           name: "Reason",
         }),
       );

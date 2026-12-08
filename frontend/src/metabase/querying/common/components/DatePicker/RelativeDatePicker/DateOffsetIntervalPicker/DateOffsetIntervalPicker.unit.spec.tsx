@@ -163,7 +163,7 @@ describe("DateOffsetIntervalPicker", () => {
           value: defaultValue,
         });
 
-        await userEvent.click(screen.getByRole("textbox", { name: "Unit" }));
+        await userEvent.click(screen.getByRole("combobox", { name: "Unit" }));
         await userEvent.click(screen.getByText("years"));
 
         expect(onChange).toHaveBeenCalledWith({
@@ -180,14 +180,14 @@ describe("DateOffsetIntervalPicker", () => {
           availableUnits: ["day", "year"],
         });
 
-        await userEvent.click(screen.getByRole("textbox", { name: "Unit" }));
+        await userEvent.click(screen.getByRole("combobox", { name: "Unit" }));
         expect(screen.getByText("days")).toBeInTheDocument();
         expect(screen.getByText("years")).toBeInTheDocument();
         expect(screen.queryByText("months")).not.toBeInTheDocument();
 
         const suffix = direction === "past" ? "ago" : "from now";
         await userEvent.click(
-          screen.getByRole("textbox", { name: "Starting from unit" }),
+          screen.getByRole("combobox", { name: "Starting from unit" }),
         );
         expect(screen.getByText(`days ${suffix}`)).toBeInTheDocument();
         expect(screen.getByText(`years ${suffix}`)).toBeInTheDocument();
@@ -279,7 +279,7 @@ describe("DateOffsetIntervalPicker", () => {
 
         const unitText = direction === "past" ? "years ago" : "years from now";
         await userEvent.click(
-          screen.getByRole("textbox", { name: "Starting from unit" }),
+          screen.getByRole("combobox", { name: "Starting from unit" }),
         );
 
         await userEvent.click(screen.getByText(unitText));
@@ -300,7 +300,7 @@ describe("DateOffsetIntervalPicker", () => {
         });
 
         await userEvent.click(
-          screen.getByRole("textbox", { name: "Starting from unit" }),
+          screen.getByRole("combobox", { name: "Starting from unit" }),
         );
 
         expect(screen.getByText(/months (ago|from now)/)).toBeInTheDocument();
@@ -323,7 +323,7 @@ describe("DateOffsetIntervalPicker", () => {
           await setup({ value: { ...defaultValue, unit } });
 
           await userEvent.click(
-            screen.getByRole("textbox", { name: "Starting from unit" }),
+            screen.getByRole("combobox", { name: "Starting from unit" }),
           );
 
           const suffix = direction === "past" ? "ago" : "from now";

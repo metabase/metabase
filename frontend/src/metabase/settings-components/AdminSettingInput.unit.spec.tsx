@@ -145,7 +145,7 @@ describe("AdminSettingInput", () => {
       ],
     });
 
-    const input = await screen.findByRole("textbox");
+    const input = await screen.findByRole("combobox");
     expect(input).toHaveClass("mb-mantine-Select-input");
     expect(input).toHaveValue("None");
   });
@@ -283,7 +283,7 @@ describe("AdminSettingInput", () => {
       ],
     });
 
-    const input = await screen.findByRole("textbox");
+    const input = await screen.findByRole("combobox");
     await userEvent.click(input);
     const option = await screen.findByText("Simple");
     await userEvent.click(option);
@@ -421,7 +421,7 @@ describe("AdminSettingInput", () => {
       ],
     });
 
-    const input = await screen.findByRole("textbox");
+    const input = await screen.findByRole("combobox");
     await userEvent.click(input);
     const option = await screen.findByText("Simple");
     await userEvent.click(option);
@@ -443,7 +443,7 @@ describe("AdminSettingInput", () => {
     });
     setupUpdateSettingEndpoint({ status: 500 });
 
-    const input = await screen.findByRole("textbox");
+    const input = await screen.findByRole("combobox");
     await userEvent.click(input);
     const option = await screen.findByText("Simple");
     await userEvent.click(option);
@@ -538,14 +538,14 @@ describe("AdminSettingInput", () => {
     });
     setupUpdateSettingEndpoint({ status: 500 });
 
-    const input = await screen.findByRole("textbox");
+    const input = await screen.findByRole("combobox");
     expect(input).toHaveValue("None");
     await userEvent.click(input);
     await userEvent.click(await screen.findByText("Simple"));
 
     await screen.findByText("Error saving humanization-strategy");
     await waitFor(() => {
-      expect(screen.getByRole("textbox")).toHaveValue("None");
+      expect(screen.getByRole("combobox")).toHaveValue("None");
     });
   });
 
