@@ -166,7 +166,7 @@
         (when created?
           ;; A reset may have orphaned the pending table it replaced. Drop it before populating, so a node still
           ;; writing to it finds it gone.
-          (search.index/delete-obsolete-tables-now!))
+          (search.index/delete-obsolete-tables!))
         (when (or created? re-populate?)
           (log/info "Populating index")
           (populate-index! (if created? :search/reindexing :search/updating)))))))
@@ -177,7 +177,7 @@
 (defmethod search.engine/reindex! :search.engine/appdb
   [_ {:keys [in-place?]}]
   (try
-    (search.index/delete-obsolete-tables-now!)
+    (search.index/delete-obsolete-tables!)
     (search.index/ensure-ready!)
     (if in-place?
       (when-let [table (search.index/active-table)]
@@ -186,7 +186,7 @@
       (search.index/maybe-create-pending!))
     (u/prog1 (populate-index! (if in-place? :search/updating :search/reindexing))
       (search.index/activate-table!)
-      (search.index/delete-obsolete-tables-now!))
+      (search.index/delete-obsolete-tables!))
     (catch Throwable e
       (log/errorf "Error during reindexing: %s" (ex-message e))
       (throw e))))

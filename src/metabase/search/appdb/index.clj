@@ -273,13 +273,6 @@
       (catch Exception e
         (log/warnf "Failed to clean up obsolete indexes: %s" (ex-message e))))))
 
-(defn delete-obsolete-tables-now!
-  "Run [[delete-obsolete-tables!]] on a connection of its own, so its drops commit at once.
-  In a caller's transaction, a drop would hold its lock until that transaction commits."
-  []
-  (t2/with-connection [_ (mdb/data-source)]
-    (delete-obsolete-tables!)))
-
 (defn create-table!
   "Create an index table with the given name. Should fail if it already exists."
   [table-name]
