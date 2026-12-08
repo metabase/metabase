@@ -24,9 +24,7 @@
       (testing "the text before the first section has no anchor and no heading"
         (is (str/includes? (search-output "intro") "- troubleshooting-guide/sync.md: Troubleshooting syncs\n")))
       (testing "one query gives one block, in the form of several queries"
-        (is (str/includes? (search-output "sync schedule") "for it.\n\nQuery \"sync schedule\":\n- "))
-        (is (str/includes? (search-output "zebra")
-                           "\n\nQuery \"zebra\":\nNo section matched. Try fewer or other keywords.")))
+        (is (str/includes? (search-output "sync schedule") "for it.\n\nQuery \"sync schedule\":\n- ")))
       (testing "the same query twice is one query"
         (is (= (search-output "sync schedule") (search-output "sync schedule" " sync schedule ")))))))
 
@@ -45,11 +43,24 @@
         (testing "a query with no hit says so in its block"
           (is (str/includes? out "Query \"zebra\":\nNo section matched. Try fewer or other keywords.")))
         (testing "a section that an earlier query listed shows only its path#anchor"
-          (is (str/includes? out "- troubleshooting-guide/sync.md#sync-schedule (listed above)")))
-        (testing "each query returns at most 5 hits"
-          (is (every? #(<= (count %) 5)
-                      (for [block (rest (str/split out #"\n\nQuery "))]
-                        (filter #(str/starts-with? % "- ") (str/split-lines block))))))))))
+          (is (str/includes? out "- troubleshooting-guide/sync.md#sync-schedule (listed above)")))))))
+
+(defn- hit-count
+  "The number of hits in the block of `query` in the search output `out`."
+  [out query]
+  (let [block (second (str/split out (re-pattern (str "Query \"" query "\":\n"))))]
+    (count (filter #(str/starts-with? % "- ") (take-while (complement str/blank?) (str/split-lines block))))))
+
+(deftest ^:parallel search-docs-hit-limits-test
+  (testing "one query gets all the hits of the search (8), and each query of several gets 5"
+    (docs-test/with-docs (into {} (for [i (range 6)]
+                                    [(str "page-" i ".md")
+                                     (str "# Page " i "\n\n## Alpha one\n\nAlpha.\n\n## Alpha two\n\nAlpha.")]))
+      (fn []
+        (is (= 8 (hit-count (search-output "alpha") "alpha")))
+        (let [out (search-output "alpha" "alphas")]
+          (is (= 5 (hit-count out "alpha")))
+          (is (= 5 (hit-count out "alphas"))))))))
 
 (deftest ^:parallel read-doc-test
   (docs-test/with-docs docs-test/fixture-pages
