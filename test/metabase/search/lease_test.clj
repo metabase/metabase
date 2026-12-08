@@ -1146,20 +1146,15 @@
                   search!       #(mt/user-http-request :crowberto :get 200 "search"
                                                        :q title :models ["collection"] :search_engine "appdb")]
               (try
-                (let [response (search!)]
-                  (is (= "search.engine/in-place" (:engine response)))
-                  (is (= [collection-id] (mapv :id (:data response)))))
-                (mt/with-test-user :crowberto
-                  (is (= [collection-id]
-                         (mapv :id (search/ranked-results
-                                    (search/search-context {:search-string         title
-                                                            :search-engine         "appdb"
-                                                            :models                #{"collection"}
-                                                            :current-user-id       (mt/user->id :crowberto)
-                                                            :is-impersonated-user? false
-                                                            :is-sandboxed-user?    false
-                                                            :is-routed-user?       false
-                                                            :is-superuser?         false}))))))
+                (let [search-api (mt/original-fn #'search/search)]
+                  (mt/with-dynamic-fn-redefs [search/search
+                                              (fn [context]
+                                                (is (= :search.engine/appdb (:search-engine context)))
+                                                (is (= [collection-id] (mapv :id (search/ranked-results context))))
+                                                (search-api context))]
+                    (let [response (search!)]
+                      (is (= "search.engine/in-place" (:engine response)))
+                      (is (= [collection-id] (mapv :id (:data response)))))))
                 (mt/with-dynamic-fn-redefs [search.ingestion/searchable-documents
                                             (fn []
                                               (is (nil? (search.index/active-table)))
