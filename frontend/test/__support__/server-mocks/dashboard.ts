@@ -55,27 +55,7 @@ export function setupUpdateDashboardEndpoint(
   );
 }
 
-/**
- * Answers `PUT /api/dashboard/:id` with an error.
- */
-export function setupUpdateDashboardEndpointWithError(
-  dashboardId: DashboardId,
-  { status = 500, body = {} }: { status?: number; body?: object } = {},
-) {
-  fetchMock.put(`path:/api/dashboard/${dashboardId}`, { status, body });
-}
-
-/**
- * Answers `POST /api/dashboard/:id/copy` with `copy`.
- */
-export function setupCopyDashboardEndpoint(
-  dashboardId: DashboardId,
-  copy: Dashboard,
-) {
-  fetchMock.post(`path:/api/dashboard/${dashboardId}/copy`, copy);
-}
-
-export type DashboardStoreOpts = {
+type DashboardStoreOpts = {
   /**
    * With `cards`, PUT also stores the dashcards of the request: it drops the
    * stored dashcards that the request does not list, and gives a question
@@ -84,13 +64,12 @@ export type DashboardStoreOpts = {
   cards?: Card[];
   /**
    * Builds the dashboard that PUT stores from the stored dashboard and the
-   * request body. It replaces the default merge. When it returns `null`, PUT
-   * answers with 400 and the store does not change.
+   * request body. It replaces the default merge.
    */
   updateDashboard?: (
     storedDashboard: Dashboard,
     body: Record<string, unknown>,
-  ) => Dashboard | null;
+  ) => Dashboard;
   /**
    * Builds the dashboard that GET and PUT answer with from the stored
    * dashboard, such as one with values that other requests change. By
@@ -141,14 +120,10 @@ export function setupDashboardStoreEndpoints(
     `path:/api/dashboard/${dashboard.id}`,
     (call) => {
       const fields = parseObjectRequestBody(call);
-      const updatedDashboard =
+      storedDashboard =
         updateDashboard != null
           ? updateDashboard(storedDashboard, fields)
           : mergeDashboard(storedDashboard, fields);
-      if (updatedDashboard == null) {
-        return { status: 400, body: {} };
-      }
-      storedDashboard = updatedDashboard;
       return serveDashboard(storedDashboard);
     },
     { name: updateRouteName },

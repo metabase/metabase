@@ -3,7 +3,6 @@ import fetchMock from "fetch-mock";
 
 import { callMockEvent } from "__support__/events";
 import {
-  parseRequestBody,
   setupActionsEndpoints,
   setupAuditInfoEndpoint,
   setupBookmarksEndpoints,
@@ -12,17 +11,13 @@ import {
   setupCollectionsEndpoints,
   setupDashboardEndpoints,
   setupDashboardQueryMetadataEndpoint,
-  setupDashboardStoreEndpoints,
   setupDatabasesEndpoints,
-  setupEntityRevisionsEndpoint,
-  setupGetDashboardEndpoint,
   setupRevisionsEndpoints,
   setupSearchEndpoints,
   setupTableEndpoints,
   setupUserEndpoints,
   setupUsersEndpoints,
 } from "__support__/server-mocks";
-import type { DashboardStoreOpts } from "__support__/server-mocks/dashboard";
 import { setupDashcardQueryEndpoints } from "__support__/server-mocks/dashcard";
 import {
   setupNotificationChannelsEndpoints,
@@ -56,7 +51,6 @@ import type {
   DashboardCard,
   DashboardId,
   DashboardParameterMapping,
-  DashboardQueryMetadata,
   Parameter,
   Revision,
   User,
@@ -111,6 +105,26 @@ const TEST_TABLE = createMockTable();
 
 const TestHome = () => <div />;
 
+// Like the real API, a GET after a PUT returns the updated dashboard
+function setupPersistedDashboardEndpoints(dashboard: Dashboard) {
+  let persistedDashboard = dashboard;
+  fetchMock.get(
+    `path:/api/dashboard/${dashboard.id}`,
+    () => persistedDashboard,
+  );
+  fetchMock.put(`path:/api/dashboard/${dashboard.id}`, (call) => {
+    const body: unknown = JSON.parse(String(call.options.body));
+    if (!isObject(body) || Array.isArray(body)) {
+      throw new Error("Expected a dashboard update object");
+    }
+    persistedDashboard = {
+      ...persistedDashboard,
+      ...body,
+    };
+    return persistedDashboard;
+  });
+}
+
 interface Options {
   dashboard?: Partial<Dashboard>;
   slug?: string;
@@ -119,9 +133,6 @@ interface Options {
   deferDashboard?: boolean;
   /** Holds the query metadata response until `resolveQueryMetadata` is called. */
   deferQueryMetadata?: boolean;
-  queryMetadata?: DashboardQueryMetadata;
-  /** Changes how the dashboard store answers GET and PUT. */
-  dashboardStore?: DashboardStoreOpts;
 }
 
 function renderDashboardApp({
@@ -130,13 +141,12 @@ function renderDashboardApp({
   deferQueryMetadata = false,
   currentUser = createMockUser(),
   deferDashboard = false,
-  queryMetadata = createMockDashboardQueryMetadata({
-    databases: [TEST_DATABASE_WITH_ACTIONS],
-  }),
-  dashboardStore,
 }: Options = {}) {
   const mockDashboard = createMockDashboard(dashboard);
   const dashboardId = mockDashboard.id;
+  const queryMetadata = createMockDashboardQueryMetadata({
+    databases: [TEST_DATABASE_WITH_ACTIONS],
+  });
   const queryMetadataRequest = defer();
   const dashboardRequest = defer();
 
@@ -144,14 +154,14 @@ function renderDashboardApp({
 
   setupDatabasesEndpoints([TEST_DATABASE_WITH_ACTIONS]);
   if (deferDashboard) {
-    setupGetDashboardEndpoint(dashboardId, () =>
+    fetchMock.get(`path:/api/dashboard/${dashboardId}`, () =>
       dashboardRequest.promise.then(() => mockDashboard),
     );
   } else {
-    setupDashboardStoreEndpoints(mockDashboard, dashboardStore);
+    setupPersistedDashboardEndpoints(mockDashboard);
   }
   if (deferQueryMetadata) {
-    setupDashboardQueryMetadataEndpoint(mockDashboard, () =>
+    fetchMock.get(`path:/api/dashboard/${dashboardId}/query_metadata`, () =>
       queryMetadataRequest.promise.then(() => queryMetadata),
     );
   } else {
@@ -890,29 +900,43 @@ describe("DashboardApp", () => {
     // Mirrors the backend: the last editor and edit time change only when the
     // PUT for this dashboard renames it.
     function setupLastEditInfo() {
-      return setup({
-        dashboard: {
-          id: DASHBOARD_ID,
-          name: "Orders in a dashboard",
+      let currentDashboard = createMockDashboard({
+        id: DASHBOARD_ID,
+        name: "Orders in a dashboard",
+        "last-edit-info": {
+          ...OTHER_EDITOR_INFO,
+          timestamp: "2023-05-17T13:33:30.198622-07:00",
+        },
+      });
+      // Registered before `setup` so this route wins over its static mock.
+      fetchMock.get(
+        `path:/api/dashboard/${DASHBOARD_ID}`,
+        () => currentDashboard,
+      );
+      fetchMock.put(`path:/api/dashboard/${DASHBOARD_ID}`, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        if (
+          typeof body !== "object" ||
+          body === null ||
+          !("name" in body) ||
+          typeof body.name !== "string"
+        ) {
+          return { status: 400, body: {} };
+        }
+        currentDashboard = {
+          ...currentDashboard,
+          name: body.name,
           "last-edit-info": {
-            ...OTHER_EDITOR_INFO,
-            timestamp: "2023-05-17T13:33:30.198622-07:00",
+            ...CURRENT_USER_INFO,
+            timestamp: new Date().toISOString(),
           },
-        },
+        };
+        return currentDashboard;
+      });
+
+      return setup({
+        dashboard: { id: DASHBOARD_ID, name: "Orders in a dashboard" },
         currentUser: CURRENT_USER,
-        dashboardStore: {
-          updateDashboard: (storedDashboard, body) =>
-            typeof body.name === "string"
-              ? {
-                  ...storedDashboard,
-                  name: body.name,
-                  "last-edit-info": {
-                    ...CURRENT_USER_INFO,
-                    timestamp: new Date().toISOString(),
-                  },
-                }
-              : null,
-        },
       });
     }
 
@@ -980,22 +1004,20 @@ describe("DashboardApp", () => {
       revisions,
     }: RevisionHistorySetupOpts) {
       let currentRevisions = revisions;
-      setupEntityRevisionsEndpoint(
-        "dashboard",
-        DASHBOARD_ID,
-        () => currentRevisions,
-      );
+      fetchMock.get("path:/api/revision", () => currentRevisions, {
+        query: { entity: "dashboard", id: String(DASHBOARD_ID) },
+      });
+      fetchMock.put(`path:/api/dashboard/${DASHBOARD_ID}`, async (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        currentRevisions = [RENAME_REVISION, ...currentRevisions];
+        return createMockDashboard({
+          ...(typeof body === "object" ? body : {}),
+          id: DASHBOARD_ID,
+        });
+      });
       setupUserEndpoints(createMockUser({ id: 1 }));
 
-      return setup({
-        dashboard: { id: DASHBOARD_ID, can_write: canWrite },
-        dashboardStore: {
-          updateDashboard: (storedDashboard, body) => {
-            currentRevisions = [RENAME_REVISION, ...currentRevisions];
-            return Object.assign({}, storedDashboard, body);
-          },
-        },
-      });
+      return setup({ dashboard: { id: DASHBOARD_ID, can_write: canWrite } });
     }
 
     const dashboardPutCalls = () =>
@@ -1167,8 +1189,8 @@ describe("DashboardApp", () => {
 
     // Like the backend, only rows matching both variables come back
     function setupSqlDashcardQueryEndpoint() {
-      setupDashcardQueryEndpoints(1, SQL_DASHCARD, (call) => {
-        const body = parseRequestBody(call);
+      fetchMock.post(DASHCARD_QUERY_URL, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
         const parameters: unknown[] =
           isObject(body) && Array.isArray(body.parameters)
             ? body.parameters
@@ -1207,22 +1229,27 @@ describe("DashboardApp", () => {
     }
 
     // Like the backend, a saved dashboard comes back with full dashcards
-    function updateSqlDashboard(
-      storedDashboard: Dashboard,
-      body: Record<string, unknown>,
-    ): Dashboard | null {
-      if (!Array.isArray(body.dashcards)) {
-        return null;
-      }
-      const dashcards: unknown[] = body.dashcards;
-      return {
-        ...storedDashboard,
-        dashcards: dashcards
-          .filter(isObject)
-          .map((dashcard) =>
-            Object.assign({}, SQL_DASHCARD, dashcard, { card: SQL_CARD }),
-          ),
-      };
+    function setupSqlDashboardEndpoints(dashboard: Dashboard) {
+      let persistedDashboard = dashboard;
+      fetchMock.get(
+        `path:/api/dashboard/${dashboard.id}`,
+        () => persistedDashboard,
+      );
+      fetchMock.put(`path:/api/dashboard/${dashboard.id}`, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        if (!isObject(body) || !Array.isArray(body.dashcards)) {
+          throw new Error("Expected a dashboard update with dashcards");
+        }
+        persistedDashboard = {
+          ...persistedDashboard,
+          dashcards: body.dashcards.map((dashcard: unknown) => ({
+            ...SQL_DASHCARD,
+            ...(isObject(dashcard) ? dashcard : {}),
+            card: SQL_CARD,
+          })),
+        };
+        return persistedDashboard;
+      });
     }
 
     function getDashcard() {
@@ -1237,10 +1264,8 @@ describe("DashboardApp", () => {
         parameters: [RATING_PARAMETER, NUMBER_PARAMETER],
         dashcards: [SQL_DASHCARD],
       });
-      await setup({
-        dashboard,
-        dashboardStore: { updateDashboard: updateSqlDashboard },
-      });
+      setupSqlDashboardEndpoints(dashboard);
+      await setup({ dashboard });
     }
 
     afterEach(() => {
@@ -1409,11 +1434,29 @@ describe("DashboardApp", () => {
     // Like the backend, the card is filtered only when the saved dashcard maps
     // the filter to Product.Price, and the query asks for Price = 3. A mapping
     // to the SQL template tag is ignored.
-    function setupRevertedDashboardEndpoints(): DashboardStoreOpts {
-      let savedDashcards: DashboardCard[] = [REVIEWS_DASHCARD];
-      let lastUsedParamValues: Dashboard["last_used_param_values"] | undefined;
-      setupDashcardQueryEndpoints(1, REVIEWS_DASHCARD, (call) => {
-        const body = parseRequestBody(call);
+    function setupRevertedDashboardEndpoints(dashboard: Dashboard) {
+      let persistedDashboard = dashboard;
+      fetchMock.get(
+        `path:/api/dashboard/${dashboard.id}`,
+        () => persistedDashboard,
+      );
+      fetchMock.put(`path:/api/dashboard/${dashboard.id}`, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        if (!isObject(body) || !Array.isArray(body.dashcards)) {
+          throw new Error("Expected a dashboard update with dashcards");
+        }
+        persistedDashboard = {
+          ...persistedDashboard,
+          dashcards: body.dashcards.map((dashcard: unknown) => ({
+            ...REVIEWS_DASHCARD,
+            ...(isObject(dashcard) ? dashcard : {}),
+            card: REVIEWS_CARD,
+          })),
+        };
+        return persistedDashboard;
+      });
+      fetchMock.post(DASHCARD_QUERY_URL, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
         const parameters: unknown[] =
           isObject(body) && Array.isArray(body.parameters)
             ? body.parameters
@@ -1424,10 +1467,13 @@ describe("DashboardApp", () => {
         const value = parameter?.value;
         // Like the backend, the query stores the user's last used value,
         // which the dashboard returns from now on
-        lastUsedParamValues = {
-          [NUMBER_PARAMETER.id]: isNumberArray(value) ? value : null,
+        persistedDashboard = {
+          ...persistedDashboard,
+          last_used_param_values: {
+            [NUMBER_PARAMETER.id]: isNumberArray(value) ? value : null,
+          },
         };
-        const isMappedToPrice = savedDashcards.some(
+        const isMappedToPrice = persistedDashboard.dashcards.some(
           (dashcard) =>
             dashcard.id === REVIEWS_DASHCARD.id &&
             dashcard.parameter_mappings?.some(
@@ -1459,28 +1505,6 @@ describe("DashboardApp", () => {
           },
         });
       });
-
-      return {
-        updateDashboard: (storedDashboard, body) => {
-          if (!Array.isArray(body.dashcards)) {
-            return null;
-          }
-          const updates: unknown[] = body.dashcards;
-          savedDashcards = updates.filter(isObject).map((dashcard) =>
-            Object.assign({}, REVIEWS_DASHCARD, dashcard, {
-              card: REVIEWS_CARD,
-            }),
-          );
-          return { ...storedDashboard, dashcards: savedDashcards };
-        },
-        serveDashboard: (storedDashboard) =>
-          lastUsedParamValues != null
-            ? {
-                ...storedDashboard,
-                last_used_param_values: lastUsedParamValues,
-              }
-            : storedDashboard,
-      };
     }
 
     function getDashcard() {
@@ -1512,21 +1536,21 @@ describe("DashboardApp", () => {
     it("should remove the broken connection and connect the filter to the GUI question", async () => {
       // the table virtualizes its rows, so it needs a size to render them
       mockGetBoundingClientRect({ width: 800, height: 400 });
-      const dashboardStore = setupRevertedDashboardEndpoints();
-      setupSubscriptionsEndpoint([]);
-      // The filter value comes from the URL, as after the drill back from the question
-      const { router } = await setup({
-        slug: "1?number=3",
-        dashboard: {
+      // Registered before `setup` so these routes win over its static mocks
+      fetchMock.get(
+        "path:/api/dashboard/1/query_metadata",
+        createMockDashboardQueryMetadata({ databases: [SAMPLE_DATABASE] }),
+      );
+      setupRevertedDashboardEndpoints(
+        createMockDashboard({
           id: 1,
           parameters: [NUMBER_PARAMETER],
           dashcards: [REVIEWS_DASHCARD],
-        },
-        queryMetadata: createMockDashboardQueryMetadata({
-          databases: [SAMPLE_DATABASE],
         }),
-        dashboardStore,
-      });
+      );
+      setupSubscriptionsEndpoint([]);
+      // The filter value comes from the URL, as after the drill back from the question
+      const { router } = await setup({ slug: "1?number=3" });
       await expectFilterIsDisconnected();
 
       await userEvent.click(screen.getByLabelText("Edit dashboard"));
@@ -1682,23 +1706,31 @@ describe("DashboardApp", () => {
 
     // Like the backend, the GET after a PUT returns the saved parameters and
     // mappings. The update has no `card`, so the dashcards keep theirs.
-    function updateStructuredDashboard(
-      storedDashboard: Dashboard,
-      body: Record<string, unknown>,
-    ): Dashboard | null {
-      if (!Array.isArray(body.dashcards) || !Array.isArray(body.parameters)) {
-        return null;
-      }
-      const updates: unknown[] = body.dashcards;
-      return Object.assign({}, storedDashboard, {
-        parameters: body.parameters,
-        dashcards: storedDashboard.dashcards.map((saved) =>
-          Object.assign(
-            {},
-            saved,
-            updates.filter(isObject).find(({ id }) => id === saved.id),
-          ),
-        ),
+    function setupStructuredDashboardEndpoints(dashboard: Dashboard) {
+      let persistedDashboard = dashboard;
+      fetchMock.get(
+        `path:/api/dashboard/${dashboard.id}`,
+        () => persistedDashboard,
+      );
+      fetchMock.put(`path:/api/dashboard/${dashboard.id}`, (call) => {
+        const body: unknown = JSON.parse(String(call.options.body));
+        if (
+          !isObject(body) ||
+          !Array.isArray(body.dashcards) ||
+          !Array.isArray(body.parameters)
+        ) {
+          throw new Error("Expected a dashboard update with dashcards");
+        }
+        const updates: unknown[] = body.dashcards;
+        persistedDashboard = {
+          ...persistedDashboard,
+          parameters: body.parameters,
+          dashcards: dashboard.dashcards.map((saved) => ({
+            ...saved,
+            ...updates.filter(isObject).find(({ id }) => id === saved.id),
+          })),
+        };
+        return persistedDashboard;
       });
     }
 
@@ -1710,17 +1742,17 @@ describe("DashboardApp", () => {
       dashcards: DashboardCard[];
     }) {
       const dashboard = createMockDashboard({ id: 1, parameters, dashcards });
+      // Registered before `setup` so these routes win over its static mocks
+      fetchMock.get(
+        "path:/api/dashboard/1/query_metadata",
+        createMockDashboardQueryMetadata({ databases: [SAMPLE_DATABASE] }),
+      );
+      setupStructuredDashboardEndpoints(dashboard);
       dashcards.forEach((dashcard) =>
         setupDashcardQueryEndpoints(1, dashcard, createMockDataset()),
       );
       setupSubscriptionsEndpoint([]);
-      await setup({
-        dashboard,
-        queryMetadata: createMockDashboardQueryMetadata({
-          databases: [SAMPLE_DATABASE],
-        }),
-        dashboardStore: { updateDashboard: updateStructuredDashboard },
-      });
+      await setup({ dashboard });
     }
 
     function getDashcards() {
