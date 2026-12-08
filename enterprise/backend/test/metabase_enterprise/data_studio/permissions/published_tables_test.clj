@@ -137,7 +137,7 @@
           (perms/set-table-permission! group-id plain-allowed :perms/create-queries :query-builder)
           ;; ...and pub-blocked-by-view-data, where view-data is :blocked overriding the db default
           (perms/set-table-permission! group-id pub-blocked-by-view-data :perms/view-data :blocked)
-          (let [visible-ids (fn [correlate?]
+          (let [visible-ids (fn [use-grant-sets?]
                               (t2/select-pks-set :model/Table
                                                  {:where [:and [:= :db_id db-id]
                                                           (perms/visible-tables-filter-clause
@@ -149,9 +149,9 @@
                                                             :perms/create-queries :query-builder}
                                                            {:active-only?                      false
                                                             :include-published-via-collection? true
-                                                            :correlate-table-id?               correlate?})]}))
+                                                            :use-grant-sets?                   use-grant-sets?})]}))
                 visible     (visible-ids false)]
-            (is (= visible (visible-ids true)) "probing each Table preserves published and explicit grants")
+            (is (= visible (visible-ids true)) "grant sets preserve the same table visibility")
             (testing "the data-perms grant and the published+visible-collection table pass"
               (is (= #{plain-allowed pub-allowed} visible)))
             (testing "unpublished or non-visible-collection tables do not pass via the published path"

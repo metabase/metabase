@@ -157,16 +157,21 @@
                              table-ids))
 
 (mu/defn published-table-clause :- [:fn vector?]
-  "A clause holding when the Table aliased `table-alias` has published settings, aliased `published_settings`, that
-  match `settings-clause`."
+  "A clause holding when the Table aliased `table-alias` has published settings that match `settings-clause`.
+  With `use-grant-sets?`, use membership in the set of matching Table IDs."
   [table-alias     :- :keyword
-   settings-clause :- [:fn vector?]]
-  [:exists ^:allow-subquery {:select [1]
-                             :from   [[(t2/table-name :model/TableUserSettings) :published_settings]]
-                             :where  [:and
-                                      [:= :published_settings.table_id (u/qualified-key table-alias :id)]
-                                      [:= :published_settings.is_published true]
-                                      settings-clause]}])
+   settings-clause :- [:fn vector?]
+   use-grant-sets? :- :boolean]
+  (let [table-id (u/qualified-key table-alias :id)
+        settings ^:allow-subquery
+        {:from  [[(t2/table-name :model/TableUserSettings) :published_settings]]
+         :where (into (if use-grant-sets?
+                        [:and]
+                        [:and [:= :published_settings.table_id table-id]])
+                      [[:= :published_settings.is_published true] settings-clause])}]
+    (if use-grant-sets?
+      [:in table-id (assoc settings :select [:published_settings.table_id])]
+      [:exists (assoc settings :select [1])])))
 
 (mu/defn published-table-visible-to-user?
   "Whether the Table with `table-id` is published in a Collection the User with `user-id` can read."

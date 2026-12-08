@@ -1,10 +1,10 @@
 (ns metabase.search.permissions
   (:require
-   [clojure.string :as str]
    [metabase.app-db.core :as mdb]
    [metabase.data-apps.core :as data-apps]
    [metabase.permissions.core :as perms]
    [metabase.search.config :as search.config :refer [SearchContext]]
+   [metabase.search.hierarchy :as search.hierarchy]
    [metabase.util.malli :as mu]))
 
 (defn sandboxed-impersonated-or-routed-user?
@@ -60,12 +60,11 @@
     :is-data-analyst? is-data-analyst?}
    {:perms/view-data      :unrestricted
     :perms/create-queries :query-builder}
-   ;; PostgreSQL can otherwise plan a scan of every Table and JIT-compile its permission checks
-   ;; even when the keyword matches only a few index rows.
    {:active-only?                      true
     :include-published-via-collection? true
-    :correlate-table-id?               (and (contains? #{:search.engine/appdb :search.engine/fulltext} search-engine)
-                                            (not (str/blank? search-string))
+    ;; PostgreSQL can reuse the sets across keyword matches instead of probing grants for each table.
+    :use-grant-sets?                   (and (isa? search.hierarchy/hierarchy search-engine :search.engine/appdb)
+                                            (some? search-string)
                                             (= :postgres (mdb/db-type)))}))
 
 (mu/defn permitted-data-apps-clause
