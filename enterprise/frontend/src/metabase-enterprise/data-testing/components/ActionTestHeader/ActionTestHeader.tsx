@@ -55,7 +55,11 @@ export function ActionTestHeader({
     <PaneHeader
       title={
         <PanelHeaderTitle>
-          {run !== undefined ? <DataTestRunTitle run={run} /> : test.name}
+          {run !== undefined ? (
+            <DataTestRunTitle startTime={run.start_time} />
+          ) : (
+            test.name
+          )}
         </PanelHeaderTitle>
       }
       icon="test_tube"
