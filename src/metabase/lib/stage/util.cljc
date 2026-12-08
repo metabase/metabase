@@ -10,15 +10,16 @@
    [metabase.util.malli :as mu]
    [metabase.util.performance :refer [not-empty]]))
 
+(defn stage-clauses
+  "The operations on a stage, excluding its source and namespaced metadata."
+  [stage]
+  (m/filter-keys simple-keyword? (dissoc stage :source-table :source-card)))
+
 (mu/defn has-clauses? :- :boolean
   "Does given query stage have any clauses?"
   [query        :- ::lib.schema/query
    stage-number :- :int]
-  (-> (lib.util/query-stage query stage-number)
-      (dissoc :source-table :source-card)
-      (->> (m/filter-keys simple-keyword?))
-      not-empty
-      boolean))
+  (boolean (not-empty (stage-clauses (lib.util/query-stage query stage-number)))))
 
 (mu/defn append-stage :- ::lib.schema/query
   "Adds a new blank stage to the end of the pipeline."
