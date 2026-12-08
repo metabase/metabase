@@ -2,7 +2,7 @@ import { c, t } from "ttag";
 
 import { ForwardRefLink } from "metabase/common/components/Link";
 import { MoreMenuButton } from "metabase/common/data-studio/components/MoreMenuButton";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { useSelector } from "metabase/redux";
 import { Box, Icon, Menu } from "metabase/ui";
 import * as Urls from "metabase/urls";
@@ -15,9 +15,7 @@ export type TableMoreMenuProps = {
 };
 
 export function TableMoreMenu({ table, onOpenModal }: TableMoreMenuProps) {
-  const remoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const remoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   const dbId = "db_id" in table ? table.db_id : table.database_id;
 

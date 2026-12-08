@@ -15,7 +15,7 @@ type Props = {
 
 /**
  * The API key an admin is scoping the page to — the primary dimension of this view (see EMB-2391
- * discussion), kept separate from the shared `ConversationFilters` bar since that component is also
+ * discussion), kept separate from the shared `MonitorFilters` bar since that component is also
  * used by pages with no notion of an API key.
  */
 export function ApiKeyFilterSelect({ value, onChange, groupId }: Props) {

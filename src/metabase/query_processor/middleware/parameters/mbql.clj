@@ -2,7 +2,6 @@
   "Code for handling parameter substitution in MBQL queries."
   (:refer-clojure :exclude [every?])
   (:require
-   [clojure.string :as str]
    [metabase.lib.core :as lib]
    [metabase.lib.filter :as lib.filter]
    [metabase.lib.metadata :as lib.metadata]
@@ -81,9 +80,8 @@
    param-value :- ::lib.schema.parameter/parameter.value.scalar
    a-ref       :- [:or :mbql.clause/field :mbql.clause/expression]]
   (cond-> param-value
-    (and (string? param-value)
-         (isa? (field-type query stage-path a-ref) :type/Date))
-    (str/replace #"T[0-9:]+" "")))
+    (string? param-value)
+    (params.dates/date-string-for-type (field-type query stage-path a-ref))))
 
 (mu/defn- build-filter-clause :- [:maybe ::lib.schema.expression/boolean]
   [query                                                             :- ::lib.schema/query

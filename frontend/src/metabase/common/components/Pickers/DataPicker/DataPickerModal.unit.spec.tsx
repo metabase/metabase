@@ -10,7 +10,9 @@ import {
   setupDatabasesEndpoints,
   setupLibraryEndpoints,
   setupRecentViewsAndSelectionsEndpoints,
+  setupSchemaTablesNotFoundEndpoint,
   setupSearchEndpoints,
+  setupTableEndpoints,
 } from "__support__/server-mocks";
 import { mockSettings } from "__support__/settings";
 import { createMockState } from "__support__/state";
@@ -894,6 +896,79 @@ describe("DataPickerModal", () => {
     });
   });
 
+  describe("table in schema that is no longer synced (metabase#67491)", () => {
+    const UNSYNCED_TABLE = createMockTable({
+      id: 10,
+      db_id: 1,
+      schema: "public",
+      display_name: "Old Orders",
+      active: false,
+    });
+    const SYNCED_TABLES = [
+      createMockTable({
+        id: 20,
+        db_id: 1,
+        schema: "other",
+        display_name: "Orders",
+      }),
+      createMockTable({
+        id: 21,
+        db_id: 1,
+        schema: "other",
+        display_name: "People",
+      }),
+      createMockTable({
+        id: 22,
+        db_id: 1,
+        schema: "third",
+        display_name: "Items",
+      }),
+    ];
+
+    it.each([
+      {
+        title: "tables of only synced schema",
+        syncedSchemas: ["other"],
+        expectedItems: ["Orders", "People"],
+      },
+      {
+        title: "synced schemas",
+        syncedSchemas: ["other", "third"],
+        expectedItems: ["other", "third"],
+      },
+    ])("opens database at $title", async ({ syncedSchemas, expectedItems }) => {
+      setupTableEndpoints(UNSYNCED_TABLE);
+      setupSchemaTablesNotFoundEndpoint(1, "public");
+
+      await setup({
+        value: { model: "table", id: UNSYNCED_TABLE.id, database_id: 1 },
+        databases: [
+          createMockDatabase({
+            id: 1,
+            name: "Warehouse",
+            tables: SYNCED_TABLES.filter((table) =>
+              syncedSchemas.includes(table.schema),
+            ),
+          }),
+        ],
+        collections: [ROOT],
+        collectionItems: [{ collection: ROOT, items: [] }],
+      });
+
+      for (const name of expectedItems) {
+        expect(await findPickerItem(2, name)).toBeInTheDocument();
+      }
+      expect(getPickerItem(1, "Warehouse")).toHaveAttribute(
+        "data-active",
+        "true",
+      );
+      expect(screen.queryByText("Not found.")).not.toBeInTheDocument();
+      expect(fetchMock.callHistory.called("database-1-schema-public")).toBe(
+        false,
+      );
+    });
+  });
+
   describe("hidden tables", () => {
     const TABLES = ["Orders", "People", "Products", "Reviews"].map(
       (name, index) =>
@@ -929,7 +1004,7 @@ describe("DataPickerModal", () => {
       });
       fetchMock.put(`path:/api/table/${ORDERS_TABLE.id}`, (call) => {
         const body = JSON.parse(String(call.options.body));
-        if (body.visibility_type === "hidden") {
+        if (body.data_layer === "hidden") {
           hiddenTableIds.add(Number(ORDERS_TABLE.id));
         }
         return { ...ORDERS_TABLE, ...body };

@@ -91,8 +91,13 @@
          results)))
 
 (defenterprise results
-  "Enterprise implementation of semantic search results with improved fallback logic. Falls back to appdb search only
-  when semantic search returns too few results and some results were filtered out (e.g. due to permission checks)."
+  "Enterprise implementation of semantic search results.
+  A blank query can fall back to the keyword engine.
+  A nonblank query with raw hits and fewer final results than
+  [[semantic.settings/semantic-search-min-results-threshold]] appends results from the fallback engine,
+  even if permission checks removed every raw hit.
+  In the `:metabot` context, only blank queries can get supplemental results.
+  If semantic search throws, any context can fall back to the keyword engine."
   :feature :semantic-search
   [search-ctx]
   (tracing/with-span :search "search.semantic.execute" {:search/query-length (count (:search-string search-ctx))}
@@ -102,15 +107,19 @@
                                          (semantic.env/get-index-metadata)
                                          search-ctx)
             final-count (count results)
-            threshold (semantic.settings/semantic-search-min-results-threshold)]
+            threshold   (semantic.settings/semantic-search-min-results-threshold)
+            ;; :search-string is nil when using search to populate the list of tables for a given database in the
+            ;; native query editor. Semantic search doesn't support this, so fallback in this case.
+            blank?      (str/blank? (:search-string search-ctx))]
         (if (or (>= final-count threshold)
-                (and (zero? raw-count)
-                     ;; :search-string is nil when using search to populate the list of tables for a given database in
-                     ;; the native query editor. Semantic search doesn't support this, so fallback in this case.
-                     (not (str/blank? (:search-string search-ctx)))))
+                (and (not blank?)
+                     (or (zero? raw-count)
+                         ;; Metabot and MCP search run their keyword queries on the fallback engine themselves, and an
+                         ;; agent can search again, so a short list stays short rather than mixing in another
+                         ;; engine's matches.
+                         (= :metabot (:context search-ctx)))))
           results
-          ;; Fallback: semantic search found results but some were filtered out (e.g. due to permission checks), so try to
-          ;; supplement with appdb search.
+          ;; Supplement a short result list for an eligible search, including a blank query.
           (let [fallback (fallback-engine)]
             (log/debugf "Semantic search returned %d final results (< %d) from %d raw results, supplementing with %s search"
                         final-count threshold raw-count fallback)

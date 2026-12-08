@@ -1,3 +1,6 @@
+import { setupEnterpriseOnlyPlugin } from "__support__/enterprise";
+import { mockSettings } from "__support__/settings";
+import { reinitialize } from "metabase/plugins";
 import { registerVisualizations } from "metabase/visualizations/register";
 import type {
   AnalysisFindingError,
@@ -34,6 +37,7 @@ import {
   createMockTable,
   createMockTableDependencyNode,
   createMockTableDependencyNodeData,
+  createMockTokenFeatures,
   createMockTransformDependencyNode,
   createMockUserInfo,
 } from "metabase-types/api/mocks";
@@ -269,6 +273,93 @@ describe("getNodeLink", () => {
   ])("should not link the $type node in a data app's collection", (node) => {
     expect(getNodeLink(node)).toBeNull();
   });
+
+  describe("with library", () => {
+    beforeEach(() => {
+      mockSettings({
+        "token-features": createMockTokenFeatures({ library: true }),
+      });
+      setupEnterpriseOnlyPlugin("library");
+    });
+
+    afterEach(() => {
+      reinitialize();
+    });
+
+    it("should link metric in library to its Data Studio page (metabase#84380)", () => {
+      const node = createMockCardDependencyNode({
+        id: 1,
+        data: createMockCardDependencyNodeData({
+          type: "metric",
+          name: "My metric",
+          collection: createMockCollection({ type: "library-metrics" }),
+        }),
+      });
+      expect(getNodeLink(node)).toEqual({
+        label: "View this metric",
+        url: "/data-studio/library/metrics/1",
+      });
+    });
+
+    it("should link metric outside library to its main app page", () => {
+      const node = createMockCardDependencyNode({
+        id: 1,
+        data: createMockCardDependencyNodeData({
+          type: "metric",
+          name: "My metric",
+          collection: createMockCollection({ type: null }),
+        }),
+      });
+      expect(getNodeLink(node)?.url).toBe("/metric/1-my-metric");
+    });
+
+    it("should link metric's library collection to Data Studio library", () => {
+      const node = createMockCardDependencyNode({
+        id: 1,
+        data: createMockCardDependencyNodeData({
+          type: "metric",
+          dashboard: null,
+          document: null,
+          collection: createMockCollection({
+            id: 7,
+            name: "Metrics",
+            type: "library-metrics",
+            location: "/5/",
+          }),
+        }),
+      });
+      expect(getNodeLocationInfo(node)).toEqual({
+        icon: "collection",
+        links: [
+          {
+            label: "Metrics",
+            url: "/data-studio/library?expandedId=5&expandedId=7",
+          },
+        ],
+      });
+    });
+
+    it("should link question's Library Dashboards collection to main app", () => {
+      const node = createMockCardDependencyNode({
+        id: 1,
+        data: createMockCardDependencyNodeData({
+          type: "question",
+          dashboard: null,
+          document: null,
+          collection: createMockCollection({
+            id: 9,
+            name: "Dashboards",
+            type: "library-dashboards",
+            location: "/5/",
+          }),
+        }),
+      });
+      expect(getNodeLocationInfo(node)).toEqual({
+        icon: "collection",
+        links: [{ label: "Dashboards", url: "/collection/9-dashboards" }],
+      });
+    });
+  });
 });
 
 describe("getNodeTypeInfo", () => {
@@ -471,6 +562,19 @@ describe("getParameterIcon", () => {
 });
 
 describe("getNodeLocationInfo", () => {
+  it("should link only database for table without schema", () => {
+    const node = createMockTableDependencyNode({
+      data: createMockTableDependencyNodeData({
+        db_id: 1,
+        schema: "",
+        db: createMockDatabase({ id: 1, name: "Sample Database" }),
+      }),
+    });
+    expect(getNodeLocationInfo(node)?.links).toEqual([
+      { label: "Sample Database", url: expect.any(String) },
+    ]);
+  });
+
   it("should return dashboard location for card in dashboard", () => {
     const node = createMockCardDependencyNode({
       data: createMockCardDependencyNodeData({

@@ -83,6 +83,17 @@
                                  :name     "ID [internal remap]"}}
            (lib.metadata/field metadata-provider 33)))))
 
+(deftest ^:parallel parse-field-leaves-out-fingerprint-origin-test
+  (testing "a Field keeps its fingerprint and leaves out where the fingerprint came from"
+    (let [metadata #js {:fields #js {"36" #js {"id"                 36
+                                               "name"               "CATEGORY_ID"
+                                               "fingerprint"        #js {"global" #js {"distinct-count" 28}}
+                                               "fingerprint_origin" #js {"source" "sample"
+                                                                         "method" "unspecified"}}}}
+          field    (lib.metadata/field (lib.js.metadata/metadata-provider 1 metadata) 36)]
+      (is (=? {:id 36, :fingerprint {:global {:distinct-count 28}}} field))
+      (is (not (contains? field :fingerprint-origin))))))
+
 (deftest ^:parallel do-not-remove-during-normalization-test
   (let [metadata #js {:fields #js {"36" mock-field-metadata-with-external-remap}}
         mp       (lib.js.metadata/metadata-provider 1 metadata)

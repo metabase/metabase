@@ -5,7 +5,8 @@
    [metabase.collections.models.collection :as collection]
    [metabase.permissions.core :as perms]
    [metabase.test :as mt]
-   [metabase.test.fixtures :as fixtures]))
+   [metabase.test.fixtures :as fixtures]
+   [toucan2.core :as t2]))
 
 (defn with-advanced-permissions-fixture [f]
   (mt/with-premium-features #{:advanced-permissions}
@@ -50,6 +51,25 @@
                     (is (= "card" (:model-type response)))
                     (is (seq (:message response))))
                   (perms/grant-collection-readwrite-permissions! (perms/all-users-group) private-collection))))))))))
+
+(deftest permission-debug-root-collection-test
+  (testing "GET /api/ee/permission_debug with model_id=root"
+    (testing "explains the root collection for collection/read"
+      (is (=? {:model-type "collection"
+               :model-id   "root"
+               :reasons    {:collection {:collection-id nil}}}
+              (mt/user-http-request :crowberto :get 200 "ee/permission_debug"
+                                    :user_id (str (mt/user->id :rasta))
+                                    :model_id "root"
+                                    :action_type "collection/read"))))
+    (testing "is refused for every other action"
+      (doseq [action ["card/read" "card/query" "card/download-data" "dashboard/read" "dashboard/query"]]
+        (testing action
+          (is (= "Invalid Request."
+                 (mt/user-http-request :crowberto :get 400 "ee/permission_debug"
+                                       :user_id (str (mt/user->id :rasta))
+                                       :model_id "root"
+                                       :action_type action))))))))
 
 (deftest permission-debug-card-query-scenarios-test
   (testing "GET /api/ee/permission_debug for card/query scenarios"
@@ -106,8 +126,10 @@
   (testing "GET /api/ee/permission_debug for invalid scenarios"
     (testing "should handle unknown permission types"
       (is (= {:specific-errors
-              {:action_type ["should be either :card/read, :card/query or :card/download-data, received: :unknown/permission"]},
-              :errors {:action_type "enum of :card/read, :card/query, :card/download-data"}}
+              {:action_type [(str "should be either :card/read, :card/query, :card/download-data, :dashboard/read, "
+                                  ":dashboard/query or :collection/read, received: :unknown/permission")]},
+              :errors {:action_type (str "enum of :card/read, :card/query, :card/download-data, :dashboard/read, "
+                                         ":dashboard/query, :collection/read")}}
              (mt/user-http-request :crowberto :get 400 "ee/permission_debug"
                                    :user_id "1"
                                    :model_id "999"
@@ -157,3 +179,40 @@
         (testing "data and suggestions should be maps"
           (is (map? (:data response)))
           (is (map? (:suggestions response))))))))
+
+(defn- previewable-users
+  "The `GET /api/ee/permission_debug/preview/users` response for `tenancy`, narrowed to the users named \"Paged …\"."
+  [tenancy & paging]
+  (-> (apply mt/user-http-request :crowberto :get 200 "ee/permission_debug/preview/users"
+             :tenancy tenancy :query "paged" paging)
+      (update :data #(map :common_name %))))
+
+(deftest previewable-users-test
+  (mt/with-premium-features #{:advanced-permissions :tenants}
+    (mt/with-temporary-setting-values [use-tenants true]
+      (mt/with-temp [:model/Tenant {open-tenant :id}   {:name "Open tenant" :slug "open-tenant"}
+                     :model/Tenant {closed-tenant :id} {:name "Closed tenant" :slug "closed-tenant"}
+                     :model/User   _                   {:first_name "Paged" :last_name "Internal 2"}
+                     :model/User   _                   {:first_name "Paged" :last_name "Internal 1"}
+                     :model/User   _                   {:first_name "Paged" :last_name "Internal 3"}
+                     :model/User   _                   {:first_name "Paged" :last_name "Admin" :is_superuser true}
+                     :model/User   _                   {:first_name "Paged" :last_name "Deactivated" :is_active false}
+                     :model/User   _                   {:first_name "Paged" :last_name "Tenant 1" :tenant_id open-tenant}
+                     :model/User   _                   {:first_name "Paged" :last_name "Tenant 2" :tenant_id open-tenant}
+                     :model/User   {closed-user :id}   {:first_name "Paged" :last_name "Closed" :tenant_id closed-tenant}]
+        (t2/update! :model/Tenant :id closed-tenant {:is_active false})
+        (t2/update! :model/User :id closed-user {:is_active true})
+        (testing "internal users, sorted by name, never admins or deactivated users"
+          (is (= {:data ["Paged Internal 1" "Paged Internal 2" "Paged Internal 3"] :total 3 :limit nil :offset nil}
+                 (previewable-users "internal"))))
+        (testing "tenant users of active tenants only, even when the user is still active themself"
+          (is (= {:data ["Paged Tenant 1" "Paged Tenant 2"] :total 2 :limit nil :offset nil}
+                 (previewable-users "external"))))
+        (testing "limit and offset page through, and the total counts every page"
+          (is (= {:data ["Paged Internal 1" "Paged Internal 2"] :total 3 :limit 2 :offset 0}
+                 (previewable-users "internal" :limit 2 :offset 0)))
+          (is (= {:data ["Paged Internal 3"] :total 3 :limit 2 :offset 2}
+                 (previewable-users "internal" :limit 2 :offset 2))))
+        (testing "only admins can list them"
+          (is (= "You don't have permissions to do that."
+                 (mt/user-http-request :rasta :get 403 "ee/permission_debug/preview/users" :tenancy "internal"))))))))

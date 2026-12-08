@@ -56,6 +56,10 @@ type SummaryWellsProps = {
   onPivotToggle: () => void;
   onPick: (wellId: SummaryWellId, field: SummaryField) => void;
   onChange: (nextQuery: Lib.Query, options?: SummaryQueryChangeOptions) => void;
+  onFocusedWellChange: (
+    wellId: SummaryWellId | null,
+    nextFocus: EventTarget | null,
+  ) => void;
 };
 
 export function SummaryWells({
@@ -75,7 +79,13 @@ export function SummaryWells({
   onPivotToggle,
   onPick,
   onChange,
+  onFocusedWellChange,
 }: SummaryWellsProps) {
+  const handleFocusChange = (
+    wellId: SummaryWellId,
+    isFocused: boolean,
+    nextFocus: EventTarget | null,
+  ) => onFocusedWellChange(isFocused ? wellId : null, nextFocus);
   const isEditing = (clause?: SummaryFormulaClause) =>
     !isEmpty(clause) &&
     !isEmpty(editingFormulaClause) &&
@@ -128,6 +138,9 @@ export function SummaryWells({
           hasItems={valueItems.length > 0}
           autoFocus
           onPick={(field) => onPick("values", field)}
+          onFocusChange={(isFocused, nextFocus) =>
+            handleFocusChange("values", isFocused, nextFocus)
+          }
           onRemoveLast={() => {
             const lastItem = valueItems.at(-1);
             if (lastItem) {
@@ -171,6 +184,9 @@ export function SummaryWells({
           sections={dimensionSections}
           hasItems={columnItems.length > 0}
           onPick={(field) => onPick("columns", field)}
+          onFocusChange={(isFocused, nextFocus) =>
+            handleFocusChange("columns", isFocused, nextFocus)
+          }
           onRemoveLast={() => {
             const lastItem = columnItems.at(-1);
             if (lastItem) {
@@ -211,6 +227,9 @@ export function SummaryWells({
             sections={dimensionSections}
             hasItems={rowItems.length > 0}
             onPick={(field) => onPick("rows", field)}
+            onFocusChange={(isFocused, nextFocus) =>
+              handleFocusChange("rows", isFocused, nextFocus)
+            }
             onRemoveLast={() => {
               const lastItem = rowItems.at(-1);
               if (lastItem) {
