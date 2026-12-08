@@ -56,6 +56,20 @@ above or the notes below, follow the skill.
 
 Enterprise functionality MUST use the plugin system. It is very important to not expose enterprise code in the OSS version.
 
+### Subpath deployments
+
+Metabase can be served under a path, such as `/metabase`. The router (`Link`, `useNavigate`) and the API client
+add that basename; nothing else does. A root-relative URL anywhere else leaves the subpath:
+
+- Wrap root-relative URLs in raw `<a href>` or Mantine `Anchor href`, `window.open`, `window.location.href =`
+  and `fetch` with `getSubpathSafeUrl` from `metabase/urls`.
+- Build an absolute link, such as a copied link, with `getWithSiteUrl`, or as
+  `` `${window.location.origin}${getSubpathSafeUrl(path)}` ``. Never use `window.location.origin + path`.
+- `window.location.pathname` and the router state's `location.pathname` include the basename; `useLocation()`
+  does not. Compare paths with `useLocation()` or `getPathnameWithoutSubPath` from `metabase/utils/dom`, and
+  never navigate to `window.location.pathname`.
+- Test a new link or path comparison with `setupBasename("/metabase")` from `__support__/basename`.
+
 ### Scripts
 
 @../.claude/skills/_shared/typescript-commands.md
