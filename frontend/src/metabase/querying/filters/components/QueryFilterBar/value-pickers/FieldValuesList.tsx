@@ -13,13 +13,7 @@ import {
 } from "metabase/querying/common/components/FieldValuePicker/utils";
 import { getFieldOptions } from "metabase/querying/common/utils";
 import { Center, Loader, Text } from "metabase/ui";
-import type * as Lib from "metabase-lib";
 import type { FieldId, FieldValue } from "metabase-types/api";
-
-import {
-  canListFieldValues,
-  canSearchFieldValues,
-} from "../../FilterPicker/FilterValuePicker/utils";
 
 import { CheckboxValueList } from "./CheckboxValueList";
 
@@ -40,27 +34,22 @@ const PickerLoader = () => (
 );
 
 type FieldValuesListProps = ValuePickerProps & {
-  fieldInfo: Lib.FieldSearchInfo & { fieldId: FieldId };
+  fieldId: FieldId;
+  canListValues: boolean;
+  canSearchValues: boolean;
 };
 
 export const FieldValuesList = ({
-  fieldInfo,
+  fieldId,
+  canListValues,
+  canSearchValues,
   ...props
 }: FieldValuesListProps) => {
-  const { fieldId, searchFieldId } = fieldInfo;
-
-  const canListValues = canListFieldValues(fieldInfo);
-  const canSearchValues = canSearchFieldValues(fieldInfo);
   const {
     data: fieldData,
     isLoading,
     isError,
   } = useGetFieldValuesQuery(canListValues ? fieldId : skipToken);
-
-  if (searchFieldId && fieldId !== searchFieldId) {
-    // FIXME: Unimplemented (remapped values)
-    return null;
-  }
 
   const fieldValues = fieldData?.values ?? [];
 

@@ -13,7 +13,9 @@ import { FieldValuesList } from "./FieldValuesList";
 
 type ValuePickerType = {
   type: "field-values";
-  fieldInfo: Lib.FieldSearchInfo & { fieldId: FieldId };
+  fieldId: FieldId;
+  canListValues: boolean;
+  canSearchValues: boolean;
 };
 
 const LIST_OPERATORS = ["=", "!="];
@@ -30,19 +32,36 @@ const getValuePickerType = (
     return null;
   }
   const fieldInfo = Lib.fieldSearchInfo(query, column);
-  const { fieldId } = fieldInfo;
-  const hasValues =
-    canListFieldValues(fieldInfo) || canSearchFieldValues(fieldInfo);
-  if (fieldId == null || !hasValues) {
+  const { fieldId, searchFieldId } = fieldInfo;
+  if (fieldId == null) {
     return null;
   }
-  return { type: "field-values", fieldInfo: { ...fieldInfo, fieldId } };
+
+  const canListValues = canListFieldValues(fieldInfo);
+  const canSearchValues = canSearchFieldValues(fieldInfo);
+  if (!canListValues && !canSearchValues) {
+    return null;
+  }
+  if (searchFieldId != null && fieldId !== searchFieldId) {
+    // FIXME: Unimplemented (remapped values)
+    return null;
+  }
+
+  return { type: "field-values", fieldId, canListValues, canSearchValues };
 };
 
 export const renderValuePicker = (query: Lib.Query, props: ValuePickerProps) =>
   match(getValuePickerType(query, props.parts))
-    .with({ type: "field-values" }, ({ fieldInfo }) => (
-      <FieldValuesList {...props} fieldInfo={fieldInfo} />
-    ))
+    .with(
+      { type: "field-values" },
+      ({ fieldId, canListValues, canSearchValues }) => (
+        <FieldValuesList
+          {...props}
+          fieldId={fieldId}
+          canListValues={canListValues}
+          canSearchValues={canSearchValues}
+        />
+      ),
+    )
     .with(null, () => null)
     .exhaustive();
