@@ -4360,6 +4360,7 @@
           metabase-enterprise.data-testing.segment-api
           metabase-enterprise.data-testing.suite-api}
    :uses #{actions
+           analytics
            api
            api.eid-translation
            app-db
