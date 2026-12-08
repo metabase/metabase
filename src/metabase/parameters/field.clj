@@ -4,6 +4,7 @@
    [metabase.api.common :as api]
    [metabase.lib-be.core :as lib-be]
    [metabase.lib.core :as lib]
+   [metabase.lib.metadata :as lib.metadata]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.parameters.chain-filter :as chain-filter]
    [metabase.parameters.db :as parameters.db]
@@ -77,6 +78,16 @@
          (log/errorf "Error searching field values: %s" (ex-message e)))
        []))))
 
+(defn- in-sensitive-column?
+  "Whether `field` is nested in a column marked \"Do not include\". Such a Field has no FieldValues, like a column
+  marked \"Do not include\" itself."
+  [{field-id :id, table-id :table_id, :keys [parent_id nfc_path]}]
+  (when (and table-id (or parent_id (seq nfc_path)))
+    (when-let [db-id (get (parameters.db/table-database-ids #{table-id}) table-id)]
+      (let [mp (lib-be/application-database-metadata-provider db-id)]
+        (lib.metadata/nested-in-sensitive-column?
+         mp {:id field-id, :table-id table-id, :parent-id parent_id, :nfc-path nfc_path})))))
+
 (mu/defn field->values :- ms/FieldValuesResult
   "Fetch FieldValues, if they exist, for a `field` and return them in an appropriate format for public/embedded
   use-cases."
@@ -85,14 +96,16 @@
        ::warehouse-schema.schema/field
        [:map {:closed true}
         [:has_more_values {:optional true} [:maybe :boolean]]]]]
-  ;; TODO: explain why using remapped fields is restricted to `has_field_values=list`
-  (if-let [remapped-field-id (when (= has-field-values-type :list)
-                               (chain-filter/remapped-field-id field-id))]
-    {:values          (search-values (api/check-404 field)
-                                     (api/check-404 (parameters.db/field remapped-field-id)))
-     :field_id        field-id
-     :has_more_values (boolean has_more_values)}
-    (params.field-values/get-or-create-field-values-for-current-user! (api/check-404 field))))
+  (if (in-sensitive-column? field)
+    {:values [], :field_id field-id, :has_more_values false}
+    ;; TODO: explain why using remapped fields is restricted to `has_field_values=list`
+    (if-let [remapped-field-id (when (= has-field-values-type :list)
+                                 (chain-filter/remapped-field-id field-id))]
+      {:values          (search-values (api/check-404 field)
+                                       (api/check-404 (parameters.db/field remapped-field-id)))
+       :field_id        field-id
+       :has_more_values (boolean has_more_values)}
+      (params.field-values/get-or-create-field-values-for-current-user! (api/check-404 field)))))
 
 (defn- resolve-search-fields
   "Resolve the `[field search-field]` pair for a `field-id` param-values search: `field` is permission-checked

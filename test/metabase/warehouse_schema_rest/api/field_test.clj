@@ -441,6 +441,36 @@
                                     [3 "Artisan"]]}
                         (mt/user-http-request :crowberto :get 200 (format "field/%d/values" (mt/id :venues :category_id))))))))))
 
+(deftest field-values-of-field-in-sensitive-column-test
+  (testing "GET /api/field/:id/values returns no values for a Field nested in a column marked \"Do not include\" (SEC-1442)"
+    (mt/with-temp [:model/Field {by-parent :id} {:table_id         (mt/id :users)
+                                                 :parent_id        (mt/id :users :password)
+                                                 :name             "inner"
+                                                 :base_type        :type/Text
+                                                 :has_field_values :list}
+                   :model/Field {by-path :id}   {:table_id         (mt/id :users)
+                                                 :nfc_path         ["PASSWORD" "inner"]
+                                                 :name             "PASSWORD → inner"
+                                                 :base_type        :type/Text
+                                                 :has_field_values :list}
+                   :model/Field {control :id}   {:table_id         (mt/id :users)
+                                                 :nfc_path         ["NAME" "inner"]
+                                                 :name             "NAME → inner"
+                                                 :base_type        :type/Text
+                                                 :has_field_values :list}
+                   :model/FieldValues _ {:field_id by-parent, :type :full, :values ["secret"]}
+                   :model/FieldValues _ {:field_id by-path, :type :full, :values ["secret"]}
+                   :model/FieldValues _ {:field_id control, :type :full, :values ["visible"]}]
+      (doseq [[label field-id] {"nested by parent_id" by-parent
+                                "nested by nfc_path"  by-path}
+              user [:rasta :crowberto]]
+        (testing (str label ", as " user)
+          (is (= {:values [], :field_id field-id, :has_more_values false}
+                 (mt/user-http-request user :get 200 (format "field/%d/values" field-id))))))
+      (testing "a Field nested in a column that is not \"Do not include\" keeps its values"
+        (is (= {:values [["visible"]], :field_id control, :has_more_values false}
+               (mt/user-http-request :rasta :get 200 (format "field/%d/values" control))))))))
+
 (deftest field-values-requests-share-in-flight-scan-test
   (testing "GET /api/field/:id/values requests made while the values of the Field are being fetched wait on that fetch instead of each scanning the warehouse again (#66342)"
     (mt/test-driver :h2
