@@ -163,12 +163,13 @@
         (log/info "Forcing early reindex because existing index is old")
         (search.engine/reindex! :search.engine/appdb {}))
       (let [created? (search.index/ensure-ready! opts)]
-        (when created?
-          ;; A reset may have orphaned the pending table it replaced.
-          (search.index/delete-obsolete-tables!))
-        (when (or created? re-populate?)
-          (log/info "Populating index")
-          (populate-index! (if created? :search/reindexing :search/updating)))))))
+        (u/prog1 (when (or created? re-populate?)
+                   (log/info "Populating index")
+                   (populate-index! (if created? :search/reindexing :search/updating)))
+          ;; A reset may have orphaned the pending table it replaced. Sweep after populating: inside a caller's
+          ;; transaction, a drop holds its lock until that transaction commits.
+          (when created?
+            (search.index/delete-obsolete-tables!)))))))
 
 (defmethod search.engine/sync-from-restored-db! :search.engine/appdb [_]
   (search.index/sync-from-restored-db!))
