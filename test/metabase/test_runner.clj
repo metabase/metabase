@@ -94,9 +94,9 @@
    "test_config"
    "test_resources"])
 
-;; snowflake and bigquery tests are very unreliable; let's bypass an additional
+;; snowflake tests are very unreliable; let's bypass an additional
 ;; potential source of unreliability by running tests without any parallelism.
-(def ^:private non-parallel-drivers #{:snowflake :bigquery-cloud-sdk})
+(def ^:private non-parallel-drivers #{:snowflake})
 
 (defn- default-options []
   {:namespace-pattern   #"^(?:(?:metabase.*)|(?:hooks\..*))" ; anything starting with `metabase*` (including `metabase-enterprise`) or `hooks.*`
