@@ -19,17 +19,10 @@ export function CardTestRunPage() {
       run={run}
       isLoading={isLoading || isLoadingRun}
       error={error ?? runError}
-      header={
-        card !== undefined &&
-        test !== undefined && (
-          <CardTestHeader
-            card={card}
-            test={test}
-            selectedTab="runs"
-            run={run}
-          />
-        )
-      }
+      subject={card}
+      renderHeader={(card, test) => (
+        <CardTestHeader card={card} test={test} selectedTab="runs" run={run} />
+      )}
     />
   );
 }

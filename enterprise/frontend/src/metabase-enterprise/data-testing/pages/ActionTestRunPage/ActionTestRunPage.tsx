@@ -19,17 +19,15 @@ export function ActionTestRunPage() {
       run={run}
       isLoading={isLoading || isLoadingRun}
       error={error ?? runError}
-      header={
-        action !== undefined &&
-        test !== undefined && (
-          <ActionTestHeader
-            action={action}
-            test={test}
-            selectedTab="runs"
-            run={run}
-          />
-        )
-      }
+      subject={action}
+      renderHeader={(action, test) => (
+        <ActionTestHeader
+          action={action}
+          test={test}
+          selectedTab="runs"
+          run={run}
+        />
+      )}
     />
   );
 }

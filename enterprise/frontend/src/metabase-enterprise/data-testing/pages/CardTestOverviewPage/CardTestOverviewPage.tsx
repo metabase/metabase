@@ -12,12 +12,10 @@ export function CardTestOverviewPage() {
       test={test}
       isLoading={isLoading}
       error={error}
-      header={
-        card !== undefined &&
-        test !== undefined && (
-          <CardTestHeader card={card} test={test} selectedTab="overview" />
-        )
-      }
+      subject={card}
+      renderHeader={(card, test) => (
+        <CardTestHeader card={card} test={test} selectedTab="overview" />
+      )}
     />
   );
 }

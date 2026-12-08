@@ -88,7 +88,7 @@ export function DataTestRuns<K extends DataTestType>({
   }
 
   const isLoadingPage = isLoadingTest || isLoadingReadOnly;
-  const isReady = test != null && !isLoadingPage && readOnlyError == null;
+  const isReady = test !== undefined && !isLoadingPage && readOnlyError == null;
 
   if (!isReady) {
     return (

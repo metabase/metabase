@@ -10,27 +10,30 @@ import { DataTestOverview } from "../DataTestOverview";
 import { DataTestRun } from "../DataTestRun";
 import { DataTestRuns } from "../DataTestRuns";
 
-type DataTestPageProps<K extends DataTestType> = {
+type DataTestPageProps<K extends DataTestType, S> = {
   readonly testType: K;
   readonly view: "overview" | "runs" | "run";
+  readonly subject: S | undefined;
   readonly test: DataTestByType[K] | undefined;
   readonly run?: DataTestRunDetail;
   readonly isLoading: boolean;
   readonly error: unknown;
-  readonly header: ReactNode;
+  readonly renderHeader: (subject: S, test: DataTestByType[K]) => ReactNode;
 };
 
-export function DataTestPage<K extends DataTestType>({
+export function DataTestPage<K extends DataTestType, S>({
   testType,
   view,
+  subject,
   test,
   run,
   isLoading,
   error,
-  header,
-}: DataTestPageProps<K>) {
+  renderHeader,
+}: DataTestPageProps<K, S>) {
   const isMissingRun = view === "run" && run === undefined;
-  const isReady = test !== undefined && !isMissingRun && !isLoading && !error;
+  const isLoaded = subject !== undefined && test !== undefined && !isMissingRun;
+  const isReady = isLoaded && !isLoading && !error;
 
   if (!isReady) {
     return (
@@ -42,7 +45,7 @@ export function DataTestPage<K extends DataTestType>({
 
   return (
     <PageContainer data-testid={`${testType}-test-${view}`}>
-      {header}
+      {renderHeader(subject, test)}
       {view === "overview" && (
         <DataTestOverview testType={testType} testId={test.id} />
       )}

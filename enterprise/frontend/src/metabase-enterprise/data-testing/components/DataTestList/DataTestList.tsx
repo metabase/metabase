@@ -56,7 +56,7 @@ export function DataTestList<K extends DataTestType>({
   } = definition.useReadOnly({ subjectId, tests: tests ?? [] });
 
   const isLoading = isLoadingTests || isLoadingReadOnly;
-  const isReady = tests != null && !isLoading && readOnlyError == null;
+  const isReady = tests !== undefined && !isLoading && readOnlyError == null;
 
   if (!isReady) {
     return (

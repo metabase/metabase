@@ -12,12 +12,10 @@ export function ActionTestRunsPage() {
       test={test}
       isLoading={isLoading}
       error={error}
-      header={
-        action !== undefined &&
-        test !== undefined && (
-          <ActionTestHeader action={action} test={test} selectedTab="runs" />
-        )
-      }
+      subject={action}
+      renderHeader={(action, test) => (
+        <ActionTestHeader action={action} test={test} selectedTab="runs" />
+      )}
     />
   );
 }

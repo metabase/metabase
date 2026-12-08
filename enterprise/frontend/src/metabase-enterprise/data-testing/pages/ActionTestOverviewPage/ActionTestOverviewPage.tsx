@@ -12,16 +12,10 @@ export function ActionTestOverviewPage() {
       test={test}
       isLoading={isLoading}
       error={error}
-      header={
-        action !== undefined &&
-        test !== undefined && (
-          <ActionTestHeader
-            action={action}
-            test={test}
-            selectedTab="overview"
-          />
-        )
-      }
+      subject={action}
+      renderHeader={(action, test) => (
+        <ActionTestHeader action={action} test={test} selectedTab="overview" />
+      )}
     />
   );
 }
