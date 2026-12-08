@@ -10,9 +10,12 @@
   here."
   (:require
    [clojure.java.io :as io]
+   [medley.core :as m]
+   [metabase.appearance.core :as appearance]
    [metabase.metabot.scope :as scope]
    [metabase.metabot.settings :as metabot.settings]
    [metabase.metabot.skills :as skills]
+   [metabase.metabot.util :as metabot.u]
    [metabase.util.log :as log]
    [selmer.parser :as selmer]))
 
@@ -131,6 +134,14 @@
 
 ;;; High-Level API
 
+(defn- apply-application-name-to-skills
+  "`variables` with the skill texts naming the product by their `:application_name`, as the templates do."
+  [{:keys [application_name] :as variables}]
+  (let [rename #(metabot.u/apply-application-name % application_name)]
+    (-> variables
+        (m/update-existing :skill_always_on #(mapv rename %))
+        (m/update-existing :skill_catalog #(some->> % (mapv (fn [skill] (update skill :description rename))))))))
+
 (defn build-system-message-content
   "Build complete system message content from profile and context.
 
@@ -173,6 +184,8 @@
                                       has-sql?
                                       (scope/sql-execution-allowed?))
             template-context     {:metabot_name              (metabot.settings/metabot-name)
+                                  :application_name          (appearance/application-name)
+                                  :show_metabase_links       (appearance/show-metabase-links)
                                   ;; `not-empty` so an empty catalog is nil (falsy) — Selmer treats
                                   ;; an empty vector as truthy, which would render the "# Available
                                   ;; skills … load the skill(s) you need" header with nothing to
@@ -204,11 +217,11 @@
                                                                (metabot.settings/metabot-sql-system-prompt)
                                                                ;; default: internal.selmer and any other templates
                                                                (metabot.settings/metabot-chat-system-prompt)))}]
-        (render-system-prompt template (merge context template-context)))
+        (render-system-prompt template (apply-application-name-to-skills (merge context template-context))))
       ;; Fallback if template not found
       (do
         (log/error "System prompt template not found:" template-name)
-        (str "You are " (metabot.settings/metabot-name) ", a data analysis assistant for Metabase.")))))
+        (str "You are " (metabot.settings/metabot-name) ", a data analysis assistant for " (appearance/application-name) ".")))))
 
 (defn context-injection
   "The formatted context block that goes before the user's message, or nil when `context` has nothing to show."

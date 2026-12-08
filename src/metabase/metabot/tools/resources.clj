@@ -68,6 +68,7 @@
    [clojure.string :as str]
    [metabase.activity-feed.core :as activity-feed]
    [metabase.api.common :as api]
+   [metabase.appearance.core :as appearance]
    [metabase.audit-app.core :as audit]
    [metabase.collections.models.collection :as collection]
    [metabase.documents.core :as documents]
@@ -217,7 +218,8 @@
   "The string is not a metabase:// URI at all."
   {:payload [:map {:closed true} [:uri :string]]}
   [{:keys [uri]}]
-  {:message  (str (pr-str (uri-preview uri)) " is not a Metabase resource URI. One starts with `metabase://` and"
+  {:message  (str (pr-str (uri-preview uri)) " is not a " (appearance/application-name) " resource URI. One starts"
+                  " with `metabase://` and"
                   " has at least one path segment, for example `metabase://databases`.")
    :recovery [kinds-step search-step]})
 

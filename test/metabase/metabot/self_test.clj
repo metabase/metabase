@@ -3317,6 +3317,26 @@
         (is (=? {:error-code "ai_provider_unavailable" :message #"The AI provider is having problems.*"}
                 (mt/as-admin (self/provider-error (provider-api-error! "anthropic" 529 {})))))))))
 
+(deftest whitelabeled-provider-errors-name-application-test
+  (mt/with-premium-features #{:whitelabel}
+    (mt/with-temporary-setting-values [llm-providers        llm.tu/default-connections
+                                       llm-metabot-provider "anthropic/claude-sonnet-4-6"
+                                       application-name     "Betamase"]
+      (let [auth-error (provider-api-error! "anthropic" 401 {:error {:type    "authentication_error"
+                                                                     :message "invalid x-api-key"}})]
+        (testing "an admin"
+          (is (= "Anthropic rejected the API key or credentials that Betamase sent. Check them in the AI settings."
+                 (:message (mt/as-admin (self/provider-error auth-error)))))
+          (is (= (str "Anthropic is rate limiting requests from Betamase. Try again in a moment, and if it keeps "
+                      "happening, check the rate limits for your account.")
+                 (:message (mt/as-admin (self/provider-error (provider-api-error! "anthropic" 429
+                                                                                  {:error {:type    "rate_limit_error"
+                                                                                           :message "Too many requests."}})))))))
+        (testing "everyone else"
+          (is (= "The AI provider rejected the credentials that Betamase sent. Please contact your administrator."
+                 (:message (mt/with-current-user (mt/user->id :rasta)
+                             (self/provider-error auth-error))))))))))
+
 (deftest call-failure-openrouter-403-test
   (testing "an OpenRouter 403 for the content of the exchange has no kind, and one for a permission is `:auth`"
     (are [kind error]

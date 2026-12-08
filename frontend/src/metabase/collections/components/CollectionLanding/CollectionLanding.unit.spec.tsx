@@ -134,7 +134,7 @@ async function setup() {
       }),
     }),
   });
-  setupEnterpriseOnlyPlugin("collections");
+  setupEnterpriseOnlyPlugin("official_collections");
 
   renderWithProviders(
     <Route path="/collection/:slug" element={<CollectionLanding />}>

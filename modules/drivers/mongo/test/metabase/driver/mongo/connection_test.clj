@@ -4,6 +4,7 @@
    [clojure.string :as str]
    [clojure.test :refer :all]
    [metabase.config.core :as config]
+   [metabase.driver :as driver]
    [metabase.driver.mongo.connection :as mongo.connection]
    [metabase.driver.mongo.database :as mongo.db]
    [metabase.driver.mongo.util :as mongo.util]
@@ -53,6 +54,24 @@
     (is (true? (#'mongo.db/fqdn? "replica-01.db.mongo.com")))
     (is (false? (#'mongo.db/fqdn? "localhost")))
     (is (false? (#'mongo.db/fqdn? "localhost.localdomain")))))
+
+(deftest ^:parallel validate-db-details-test
+  (testing "DNS SRV on a host that is not fully qualified, and a connection URI with no database, are refused"
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                          #"Using DNS SRV requires a FQDN for host"
+                          (driver/validate-db-details! :mongo (assoc mock-details :host "localhost"))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo
+                          #"No database name specified in URI\."
+                          (driver/validate-db-details! :mongo {:use-conn-uri true
+                                                               :conn-uri     "mongodb://db.example.com:27017"}))))
+  (testing "other details are accepted"
+    (is (nil? (driver/validate-db-details! :mongo mock-details)))
+    (is (nil? (driver/validate-db-details! :mongo {:use-conn-uri true
+                                                   :conn-uri     "mongodb://db.example.com:27017/datadb"}))))
+  (testing "a `mongodb+srv://` URI is checked without a DNS lookup, which a host label over 63 characters would fail"
+    (is (nil? (driver/validate-db-details! :mongo {:use-conn-uri true
+                                                   :conn-uri     (str "mongodb+srv://" (str/join (repeat 64 "a"))
+                                                                      ".example.com/datadb")})))))
 
 (deftest ^:parallel srv-conn-str-test
   (let [db-details {:user "test-user"

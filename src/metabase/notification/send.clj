@@ -246,7 +246,8 @@
                 (log/info "Skipping" {:skip-reason skip-reason})
                 (do
                   (log/debugf "Found %d handlers" (count handlers))
-                  (doseq [handler handlers]
+                  (doseq [handler handlers
+                          :let  [attachment-dir (channel/attachment-dir)]]
                     (log/with-context {:handler_id   (:id handler)
                                        :channel_type (:channel_type handler)}
                       (try
@@ -254,7 +255,7 @@
                               messages     (channel/render-notification
                                             channel-type
                                             notification-payload
-                                            handler)]
+                                            (assoc handler :attachment_dir attachment-dir))]
                           (log/debugf "Got %d messages for channel %s with template %d"
                                       (count messages)
                                       (handler->channel-name handler)
@@ -264,7 +265,9 @@
                               (vswap! failures conj (handler-failure handler error)))))
                         (catch Exception e
                           (log/errorf "Error sending to channel %s: %s" (handler->channel-name handler) (failure-message e))
-                          (vswap! failures conj (handler-failure handler (failure-error e)))))))
+                          (vswap! failures conj (handler-failure handler (failure-error e))))
+                        (finally
+                          (channel/delete-attachment-dir! attachment-dir)))))
                   (log/info "Done processing notification")))
               (do-after-notification-sent hydrated-notification notification-payload (some? skip-reason))
               (throw-when-handlers-failed id @failures)
