@@ -694,7 +694,7 @@
               [:= :s.is_published true]
               [:= :t.data_layer "final"]
               [:!= :t.db_id audit-app/audit-db-id]
-              (boolean (premium-features/has-feature? :library))))))
+              (premium-features/has-feature? :library)))))
 
 (defn schema-count
   "Number of distinct schema names in a [[readable-schema-query]]."

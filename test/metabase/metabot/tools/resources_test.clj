@@ -1931,36 +1931,12 @@
           (is (str/includes? output (str "uri=\"metabase://model/" model-id "\"")))
           (is (not (str/includes? output "Q-Skip"))))))))
 
-(deftest read-database-schemas-test
-  (mt/with-current-user (mt/user->id :crowberto)
-    (mt/with-temp [:model/Database {db-id :id} {}
-                   :model/Table _ {:db_id  db-id
-                                   :schema "PUBLIC"
-                                   :name   "t1"
-                                   :active true}
-                   :model/Table _ {:db_id  db-id
-                                   :schema "PRIVATE"
-                                   :name   "t2"
-                                   :active true}
-                   :model/Table _ {:db_id  db-id
-                                   :schema nil
-                                   :name   "t3"
-                                   :active true}
-                   :model/Table _ {:db_id  db-id
-                                   :schema ""
-                                   :name   "t4"
-                                   :active true}]
-      (testing "metabase://database/{id}/schemas emits a drill-in URI per schema"
-        (let [uri   (llm-shape/metabase-uri :database db-id "schemas")
-              items (get-in (read-uris {:uris [uri]}) [:resources 0 :content :structured-output :items])]
-          (is (=? [{:name "PRIVATE", :uri (str uri "/PRIVATE/tables")}
-                   {:name "PUBLIC",  :uri (str uri "/PUBLIC/tables")}]
-                  items)))))))
-
 (deftest read-database-schema-pagination-test
   (mt/with-temp [:model/Database {db-id :id} {}
                  :model/Table {denied :id} {:db_id db-id, :schema "00-denied", :name "denied"}
                  :model/Table {managed :id} {:db_id db-id, :schema "schema-26", :name "managed"}
+                 :model/Table _ {:db_id db-id, :schema nil, :name "no-schema"}
+                 :model/Table _ {:db_id db-id, :schema "", :name "empty-schema"}
                  :model/Table _ {:db_id db-id, :schema "00-hidden", :name "hidden", :data_layer :hidden}
                  :model/Table _ {:db_id db-id, :schema "00-inactive", :name "inactive", :active false}
                  :model/Table _ {:db_id db-id, :schema "schema-00", :name "duplicate"}]
