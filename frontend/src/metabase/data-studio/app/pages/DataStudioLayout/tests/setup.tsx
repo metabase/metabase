@@ -4,6 +4,7 @@ import {
   setupCollectionsEndpoints,
   setupLibraryEndpoints,
   setupPropertiesEndpoints,
+  setupRemoteSyncIsDirtyEndpoint,
   setupRemoteSyncWorktreesEndpoint,
   setupSettingsEndpoints,
   setupUserKeyValueEndpoints,
@@ -71,6 +72,7 @@ export const setup = ({
     value: isNavbarOpened,
   });
   setupLibraryEndpoints({ hasLibrary: false });
+  setupRemoteSyncIsDirtyEndpoint();
   setupRemoteSyncWorktreesEndpoint();
 
   const state = createMockState({
