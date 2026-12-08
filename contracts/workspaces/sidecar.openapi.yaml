@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Workspace instance API (sidecar Metabase)
-  version: 2026-12-04
+  version: 2026-12-08
   description: |
     The API that MB Code (Metabase Code, the desktop app) uses on a sidecar to put it in workspace mode and to
     inspect its table remappings. Same terms and the same `x-status` and `x-source` conventions as
@@ -56,8 +56,9 @@ info:
     Release version. Detect what a sidecar supports by its Metabase release, in the `X-Metabase-Version` header,
     as "Release version" in `parent.openapi.yaml` describes. Every response of the `/api/ee/workspace-instance`
     routes carries it: a 2xx, the 401, the 402, every error that an endpoint throws, and the 404 of a path that no
-    route matches. A tag that is not a release (`-SNAPSHOT`, `vLOCAL_DEV`, `vUNKNOWN`) is a build of a branch and
-    can have anything. The workspaces API needs Metabase 1.66 or later.
+    route matches. Read the tag by the rule in that section: a `-SNAPSHOT` tag by its numbers (`v1.67.0-SNAPSHOT` is
+    1.67), and `vLOCAL_DEV`, `vUNKNOWN` or no tag as a build of no release with every feature. The workspaces API
+    needs Metabase 1.66 or later.
 
     Workspace mode is two ordinary settings (#86735), so the settings API, env vars and `config.yml` set it as
     well as `/current`:

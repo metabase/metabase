@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Workspaces manager API (parent Metabase)
-  version: 2026-12-07
+  version: 2026-12-08
   description: |
     The API a caller uses to create a workspace on the parent Metabase. The callers are MB Code (Metabase Code, the
     desktop app) and CI.
@@ -47,8 +47,11 @@ info:
 
     Release version. Detect what a parent supports by its Metabase release, in the `X-Metabase-Version` header
     (for example `v1.67.0`). Every response of these routes carries it: a 2xx, the 401, the 402, every error that
-    an endpoint throws, and the 404 of a path that no route matches. A tag that is not a release (`-SNAPSHOT`,
-    `vLOCAL_DEV`, `vUNKNOWN`) is a build of a branch and can have anything.
+    an endpoint throws, and the 404 of a path that no route matches. MB Code and rde-harness read the tag this way:
+    - A tag that starts with `v<major>.<minor>.<patch>` is that release. A snapshot (a build of master or of a
+      release branch) reads by its numbers: `v1.67.0-SNAPSHOT` is 1.67.
+    - Any other tag (`vLOCAL_DEV`, `vUNKNOWN`), or none, is a build of no release. Read it as having every feature,
+      also when the build predates one.
     The workspaces API needs Metabase 1.66 or later. changeWorkspaceSchemas ships in 1.67.0 and in a 1.66.x patch
     (backport #89030; the patch number is not known yet). So a client of a 1.66 parent tries the route, and a 404
     for a workspace that exists means "not built".
