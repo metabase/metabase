@@ -18,8 +18,8 @@
   [[sql.qp/apply-top-level-clause]] `:limit` transform (notably SQL Server's `TOP N` rewrite,
   which reads from `:select` and doesn't see `:select-distinct`).
 
-  The cast goes through [[sql.qp/cast-to-text]] so each driver picks its native text type
-  (Oracle's `VARCHAR2`, SQL Server's `VARCHAR(MAX)`, Spark SQL's `STRING`, etc.). The LIMIT
+  The cast is the `::sql.qp/cast-to-text` clause, so each driver picks its native text type
+  (Oracle's `VARCHAR2`, SQL Server's `VARCHAR`, Spark SQL's `STRING`, etc.). The LIMIT
   goes through [[sql.qp/apply-top-level-clause]] so Oracle gets `WHERE rownum <= N` and
   SQL Server gets `SELECT TOP N`.
 
@@ -83,8 +83,8 @@
                        (h2x/identifier :table name))))
 
 (defn- cast-to-text-honeysql
-  "Driver-correct HoneySQL fragment for `CAST(col AS <driver's text type>)`. The clause's options carry the
-  field's database type, so a driver can cast a type whose plain text form does not work, such as MySQL's `BIT`."
+  "Driver-correct HoneySQL that casts `field`'s column (its `:name`) to the driver's text type. Gives the driver
+  `field`'s `:database_type`, so that a driver can cast a type whose plain cast does not give readable text."
   [driver field]
   (sql.qp/->honeysql driver [::sql.qp/cast-to-text
                              {:database-type (:database_type field)}
