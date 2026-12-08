@@ -35,7 +35,7 @@ import { getRoutes as getModelRoutes } from "metabase/models/routes";
 import { getMonitorRedirects, getMonitorRoutes } from "metabase/monitor/routes";
 import { CollectionPermissionsModal } from "metabase/permissions";
 import {
-  PLUGIN_COLLECTIONS,
+  PLUGIN_COLLECTION_CLEANUP,
   PLUGIN_DATA_APPS,
   PLUGIN_TABLE_EDITING,
   PLUGIN_TENANTS,
@@ -288,7 +288,7 @@ export const getRoutes = (store: AppStore): RouteObject[] => [
               ...toRouteObjects(getMetabotRoutes()),
 
               ...(PLUGIN_DATA_APPS.isEnabled
-                ? toRouteObjects(PLUGIN_DATA_APPS.getRoutes())
+                ? toRouteObjects(PLUGIN_DATA_APPS.getRoutes(IsAdmin))
                 : []),
 
               // The global all hands routes, things in here are for all the folks
@@ -365,7 +365,7 @@ export const getRoutes = (store: AppStore): RouteObject[] => [
                         "move-questions-dashboard",
                         MoveQuestionsIntoDashboardsModal,
                       )}
-                      {PLUGIN_COLLECTIONS.cleanUpRoute}
+                      {PLUGIN_COLLECTION_CLEANUP.getCleanUpRoutes()}
                     </>,
                   ),
                   ...getCollectionTimelineRoutes(),

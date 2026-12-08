@@ -454,7 +454,7 @@
 (def ^:private activation-days 3)
 
 (defn- sufficient-users?
-  "Returns a Boolean indicating whether the number of non-internal users created within `activation-days` is greater
+  "Returns a Boolean indicating whether the number of personal users created within `activation-days` is greater
   than or equal to `num-users`"
   [num-users]
   (let [users-in-activation-period
@@ -513,14 +513,14 @@
   :- [:map [:ok :int] [:not-found :int] [:invalid-format :int] [:total :int]]
   "Get and clear the entity-id translation counter. This is meant to be called during the daily stats collection process."
   []
-  (let [counter (setting/get-value-of-type :json :entity-id-translation-counter)]
+  (let [counter (eid-translation/entity-id-translation-counter)]
     (merge counter {:total (apply + (vals counter))})))
 
 (mu/defn- clear-translation-count!
   "We want to reset the eid translation count on every stat ping, so we do it here."
   []
   (u/prog1 eid-translation/default-counter
-    (setting/set-value-of-type! :json :entity-id-translation-counter <>)))
+    (eid-translation/entity-id-translation-counter! <>)))
 
 (defn- ->one-day-ago []
   (t/minus (t/offset-date-time) (t/days 1)))
@@ -1130,10 +1130,9 @@
   "Collect usage stats and phone them home"
   []
   (when (analytics.settings/anon-tracking-enabled)
-    (let [start-time-ms                  (System/currentTimeMillis)
+    (let [timer                          (u/start-timer)
           {:keys [stats snowplow-stats]} (generate-instance-stats!)
-          end-time-ms                    (System/currentTimeMillis)
-          elapsed-secs                   (quot (- end-time-ms start-time-ms) 1000)
+          elapsed-secs                   (quot (long (u/since-ms timer)) 1000)
           snowplow-data                  (-> snowplow-stats
                                              (assoc "metadata" [{"key"   "stats_export_time_seconds"
                                                                  "value" elapsed-secs}])

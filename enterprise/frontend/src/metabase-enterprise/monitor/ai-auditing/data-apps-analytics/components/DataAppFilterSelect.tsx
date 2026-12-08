@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import { t } from "ttag";
 
 import { skipToken, useGetAdhocQueryQuery } from "metabase/api";
-import { FILTER_WIDTH } from "metabase/monitor/constants";
 import type { DateFilterValue } from "metabase/querying/common/types";
 import { Select } from "metabase/ui";
 import { useListDataAppsQuery } from "metabase-enterprise/api";
@@ -47,6 +46,7 @@ type DataAppFilterSelectProps = {
   provider: Lib.MetadataProvider | null;
   table: Lib.TableMetadata | Lib.CardMetadata | null;
   dateFilter: DateFilterValue;
+  width: number;
 };
 
 export function DataAppFilterSelect({
@@ -55,6 +55,7 @@ export function DataAppFilterSelect({
   provider,
   table,
   dateFilter,
+  width,
 }: DataAppFilterSelectProps) {
   const { data: dataApps } = useListDataAppsQuery();
 
@@ -86,7 +87,7 @@ export function DataAppFilterSelect({
       onChange={(val) => onChange(val === ALL_DATA_APPS ? null : val)}
       aria-label={t`Data app`}
       searchable
-      w={FILTER_WIDTH}
+      w={width}
       bdrs="xs"
       data-testid="data-app-filter-select"
     />

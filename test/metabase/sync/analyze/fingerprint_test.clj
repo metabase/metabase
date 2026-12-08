@@ -7,12 +7,13 @@
    [metabase.app-db.core :as app-db]
    [metabase.driver :as driver]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.core :as lib]
    [metabase.lib.metadata :as lib.metadata]
    [metabase.query-processor :as qp]
    [metabase.sync.analyze.fingerprint :as sync.fingerprint]
    [metabase.sync.analyze.fingerprint-run :as fingerprint-run]
    [metabase.sync.analyze.test-util :as analyze.tu]
-   [metabase.sync.interface :as i]
+   [metabase.sync.interface :as sync.interface]
    [metabase.test :as mt]
    [metabase.test.data :as data]
    [metabase.util :as u]
@@ -149,7 +150,7 @@
 ;; Make sure that the above functions are used correctly to determine which Fields get (re-)fingerprinted
 (defn- field-was-fingerprinted?! [fingerprint-versions field-properties]
   (let [fingerprinted? (atom false)]
-    (binding [i/*fingerprint-version->types-that-should-be-re-fingerprinted* fingerprint-versions]
+    (binding [sync.interface/*fingerprint-version->types-that-should-be-re-fingerprinted* fingerprint-versions]
       (mt/with-dynamic-fn-redefs [qp/process-query              (fn process-query
                                                                   [_query rff]
                                                                   (transduce identity (rff :metadata) [[1] [2] [3] [4] [5]]))
@@ -170,7 +171,7 @@
 (deftest fingerprint-table!-limits-fields-per-table-test
   (testing "fingerprints up to fingerprint-max-fields-per-table fields and skips the rest (avoids OOM on very wide tables)"
     (let [saved (atom 0)]
-      (binding [i/*fingerprint-version->types-that-should-be-re-fingerprinted* {2 #{:type/Float}}]
+      (binding [sync.interface/*fingerprint-version->types-that-should-be-re-fingerprinted* {2 #{:type/Float}}]
         (mt/with-dynamic-fn-redefs [qp/process-query                   (fn [_query rff]
                                                                          (transduce identity (rff :metadata) [[1 1] [2 2] [3 3] [4 4] [5 5]]))
                                     sync.fingerprint/save-fingerprints! (fn [rows _] (swap! saved + (count (filter :fingerprint rows))))]
@@ -290,7 +291,7 @@
                                        :fingerprint         nil
                                        :fingerprint_version 1
                                        :last_analyzed       #t "2017-08-09T00:00:00"}]
-      (binding [i/*latest-fingerprint-version* 3]
+      (binding [sync.interface/*latest-fingerprint-version* 3]
         ;; fingerprinters/fingerprinter is a multimethod, so we can't use with-dynamic-fn-redefs
         (with-redefs [qp/process-query             (fn [_query rff]
                                                      (transduce identity (rff :metadata) [[1] [2] [3] [4] [5]]))
@@ -377,8 +378,8 @@
                                      :base_type           :type/Text
                                      :fingerprint         nil
                                      :fingerprint_version 0}]
-    (binding [i/*latest-fingerprint-version*                                 5
-              i/*fingerprint-version->types-that-should-be-re-fingerprinted* {5 #{:type/Text}}]
+    (binding [sync.interface/*latest-fingerprint-version*                                 5
+              sync.interface/*fingerprint-version->types-that-should-be-re-fingerprinted* {5 #{:type/Text}}]
       (with-redefs-fn redefs
         (fn [] (sync.fingerprint/fingerprint-table! table))))
     (t2/select-one-fn :fingerprint_version :model/Field :id (u/the-id field))))
@@ -463,7 +464,7 @@
             (is (= stub-fingerprint (t2/select-one-fn :fingerprint :model/Field :id (u/the-id good-fd))))
             (testing "and the Fields of the failed Table are not retried on every sync"
               (is (=? {:fingerprint         nil
-                       :fingerprint_version i/*latest-fingerprint-version*}
+                       :fingerprint_version sync.interface/*latest-fingerprint-version*}
                       (t2/select-one [:model/Field :fingerprint :fingerprint_version] :id (u/the-id bad-fd)))))))))))
 
 (deftest fingerprint-sample-failure-is-isolated-per-table-test
@@ -483,7 +484,7 @@
           (is (= stub-fingerprint (t2/select-one-fn :fingerprint :model/Field :id (u/the-id good-fd))))
           (testing "and the Fields of the failed Table are not retried on every sync"
             (is (=? {:fingerprint         nil
-                     :fingerprint_version i/*latest-fingerprint-version*}
+                     :fingerprint_version sync.interface/*latest-fingerprint-version*}
                     (t2/select-one [:model/Field :fingerprint :fingerprint_version] :id (u/the-id gone-fd))))))))))
 
 (deftest fingerprint-save-error-is-not-retried-per-table-test
@@ -504,18 +505,26 @@
           (is (= 1 @saves)))))))
 
 (deftest fingerprint-records-its-origin-test
-  (testing "each fingerprint sync saves records where it came from"
+  (testing "a fingerprint that sync saves records its origin"
     (mt/with-temp-copy-of-db
-      (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 100})
-      (mt/with-clock #t "2026-01-02T03:04:05Z"
+      (testing "(venues has 100 rows, so an estimate of 7 cannot be the number of rows the sample read)"
+        (let [mp (mt/metadata-provider)]
+          (is (= [[100]] (-> (lib/query mp (lib.metadata/table mp (mt/id :venues)))
+                             (lib/aggregate (lib/count))
+                             qp/process-query
+                             mt/rows)))))
+      ;; the copy holds the origins that the load of test-data wrote, so clear them first
+      (t2/update! :model/Field {:table_id (mt/id :venues)} {:fingerprint_origin nil})
+      (t2/update! :model/Table :id (mt/id :venues) {:estimated_row_count 7})
+      (mt/with-clock #t "2026-01-01T21:04:05-06:00[America/Chicago]"
         (binding [sync.fingerprint/*refingerprint?* true]
           (sync.fingerprint/fingerprint-table! (t2/select-one :model/Table :id (mt/id :venues)))))
       (let [origin (t2/select-one-fn :fingerprint_origin :model/Field :id (mt/id :venues :name))]
         (testing "a sample read with table-rows-sample, whose method sync cannot know"
           (is (=? {:source :sample, :method :unspecified} origin)))
-        (testing "with the row count estimate of the table at that time"
-          (is (= 100 (:row-count origin))))
-        (testing "and the time, in UTC"
+        (testing "with the row count estimate of the Table at that time"
+          (is (= 7 (:row-count origin))))
+        (testing "and the time, in UTC on a clock in another zone"
           (is (= "2026-01-02T03:04:05Z" (:collected-at origin))))))))
 
 (driver/register! ::catalog, :parent :h2)

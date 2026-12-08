@@ -233,9 +233,9 @@
           handler (fn [req respond _raise]
                     (respond
                      (compojure.response/render
-                      (streaming-response/streaming-response {:content-type "application/gzip"} [os _canceled-chan]
+                      (streaming-response/streaming-response {:content-type "application/octet-stream"} [os _canceled-chan]
                         (doto (GzipCompressorOutputStream. os)
-                          (.write (.getBytes payload "UTF-8"))
+                          (.write (.getBytes ^String payload "UTF-8"))
                           .finish))
                       req)))
           gunzip  (fn [ba]
@@ -252,6 +252,32 @@
                          (= "gzip" (get-in res [:headers "content-encoding"])) gunzip)]
               (is (= payload
                      (some-> ^bytes (gunzip body) (String. "UTF-8")))))))))))
+
+(deftest gzip-content-is-not-gzip-encoded-again-test
+  (testing "A client that accepts gzip gets gzip content as it was written, not gzip-encoded a second time (#75165)"
+    (let [archive (let [os (ByteArrayOutputStream.)]
+                    (with-open [gzip (GzipCompressorOutputStream. os)]
+                      (.write gzip (.getBytes "0123456789abcdefghij" "UTF-8")))
+                    (.toByteArray os))
+          handler (fn [content-type]
+                    (fn [req respond _raise]
+                      (respond
+                       (compojure.response/render
+                        (streaming-response/streaming-response {:content-type content-type} [os _canceled-chan]
+                          (.write os ^bytes archive))
+                        req))))]
+      (doseq [[content-type content-encoding] [["application/gzip" nil]
+                                               ["application/octet-stream" "gzip"]]]
+        (testing (str "Content-Type: " content-type)
+          (server.tu/with-test-server [url (handler content-type)]
+            (let [res  (server.tu/request url :get "" {:as      :byte-array
+                                                       :headers {"accept-encoding" "gzip"}})
+                  body (cond-> (:body res)
+                         content-encoding (-> ByteArrayInputStream. GZIPInputStream. .readAllBytes))]
+              (is (= content-encoding
+                     (get-in res [:headers "content-encoding"])))
+              (is (= (seq archive)
+                     (seq body))))))))))
 
 (def ^:private ^:dynamic *number-of-cans* nil)
 

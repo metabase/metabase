@@ -6,33 +6,43 @@
    [metabase.sql-parsing.sqlglot-java.ast :as ast]
    [metabase.util :as u])
   (:import
-   (com.metabase.sqlglot.ast Expressions$Anonymous Expressions$Column Expressions$Delete Expressions$Dot
-                             Expressions$DynamicIdentifier Expressions$Func
-                             Expressions$Insert Expressions$Parameter Expressions$PropertyEQ Expressions$Query
-                             Expressions$Select Expressions$SetOperation Expressions$Subquery
-                             Expressions$Table Expressions$TableAlias Expressions$Update
-                             Expressions$WithTableHint)
-   (com.metabase.sqlglot.reference ParseError)))
+   (com.metabase.sqlglot ParseError)
+   (com.metabase.sqlglot.expressions Expressions$Anonymous Expressions$Column Expressions$Command Expressions$Delete
+                                     Expressions$Dot Expressions$DynamicIdentifier Expressions$Func
+                                     Expressions$Insert Expressions$Literal Expressions$Parameter Expressions$PropertyEQ
+                                     Expressions$Query Expressions$Refresh
+                                     Expressions$Select Expressions$SetOperation Expressions$Subquery
+                                     Expressions$Table Expressions$TableAlias Expressions$Update
+                                     Expressions$WithTableHint)))
 
 (set! *warn-on-reflection* true)
 
-(defn- split-placeholder-casts
+(defn placeholder-cast-offsets
+  "The offsets in `sql`, ascending, at which [[split-placeholder-casts]] puts a space: after the `?` of each `?::`
+  token. Empty for Databricks, which reads `?::` itself, and for `sql` that does not tokenize.
+  Port of `_placeholder_cast_offsets`."
+  [^String sql dialect]
+  (if (or (= dialect "databricks") (not (str/includes? sql "?::")))
+    []
+    (try
+      (into []
+            (keep (fn [[token-type _text start]]
+                    (when (= token-type "QDCOLON")
+                      (inc (long start)))))
+            (ast/tokenize sql dialect))
+      (catch Exception _
+        []))))
+
+(defn split-placeholder-casts
   "`sql` with `?::` written `? ::` outside Databricks. sqlglot's tokenizer reads `?::` as one token that only the
   Databricks parser consumes, so `select ?::text` fails to parse anywhere else (#81373).
   Port of `_split_placeholder_casts`."
   [^String sql dialect]
-  (if (or (= dialect "databricks") (not (str/includes? sql "?::")))
-    sql
-    (try
-      ;; Insert right to left so the earlier offsets stay valid.
-      (reduce (fn [^String sql [token-type _text start]]
-                (if (= token-type "QDCOLON")
-                  (str (subs sql 0 (inc start)) " " (subs sql (inc start)))
-                  sql))
-              sql
-              (rseq (ast/tokenize sql dialect)))
-      (catch Exception _
-        sql))))
+  ;; Insert right to left so the earlier offsets stay valid.
+  (reduce (fn [^String sql at]
+            (str (subs sql 0 at) " " (subs sql at)))
+          sql
+          (rseq (placeholder-cast-offsets sql dialect))))
 
 ;; Nodes that write, lock, or run something other than a query. A SELECT can hold some of these: `SELECT ... INTO`
 ;; creates a table, `FOR UPDATE`/`FOR SHARE` take row locks, and Postgres lets a CTE body be a DELETE ... RETURNING.
@@ -235,22 +245,115 @@
   [stmt]
   (not-any? writes-or-locks? (ast/walk stmt)))
 
+(def ^:private quoted-token-types
+  "The token types of a string literal or a quoted name."
+  #{"STRING" "NATIONAL_STRING" "BYTE_STRING" "RAW_STRING" "HEREDOC_STRING" "UNICODE_STRING" "HEX_STRING" "BIT_STRING"
+    "IDENTIFIER"})
+
+(defn- quoted-spans
+  "`[start end]` of each string literal and quoted name that sqlglot reads in `sql`, in order, `end` exclusive. Empty
+  when `sql` does not tokenize. Port of `_quoted_spans`."
+  [^String sql dialect]
+  (try
+    (into []
+          ;; After a command word such as SHOW or EXECUTE, sqlglot gives the rest of the statement as one STRING token
+          ;; whose text is that SQL as written. Only a token that is longer in `sql` than its text, by its quotes, is
+          ;; quoted text.
+          (keep (fn [[token-type ^String text start end]]
+                  (when (and (quoted-token-types token-type)
+                             (>= (- (long end) (long start)) (+ (count text) 2)))
+                    [start end])))
+          ;; For a nil dialect the tokenizer throws on a literal that holds a space. The empty name is the same
+          ;; dialect.
+          (ast/tokenize sql (or dialect "")))
+    (catch Exception _
+      [])))
+
+(defn- outside?
+  "Whether `pattern` matches in `sql` somewhere not wholly inside one of `spans`, which are in order.
+  Port of `_outside`."
+  [pattern ^String sql spans]
+  (let [m (re-matcher pattern sql)
+        n (count spans)]
+    (loop [i 0]
+      (if-not (.find m)
+        false
+        (let [i (long (loop [i i]
+                        (if (and (< i n) (< (long (second (nth spans i))) (.end m)))
+                          (recur (inc i))
+                          i)))]
+          (if (or (= i n) (< (.start m) (long (first (nth spans i)))))
+            true
+            (recur i)))))))
+
+(def ^:private comment-forms
+  "`[name pattern mysql-family-only?]` of each comment form, in the order [[comment-form]] reports them."
+  [["lone-carriage-return" #"\r(?!\n)" false]
+   ["executable-comment" #"/\*M?!" true]
+   ;; MySQL reads `--` as a comment before ASCII whitespace or a control character; this reports it before any control
+   ;; character but whitespace. The characters are spelled out rather than left to `\s`.
+   ["bare-dash-comment" #"--(?![ \t\n\r\f\x0B]|\z)" true]])
+
+(defn- comment-form
+  "The name of a comment form in `sql` that sqlglot and some database read differently, so that text is a comment to
+  one and SQL to the other, else nil: `\"lone-carriage-return\"` in every dialect (a carriage return with no newline
+  after it), and in the MySQL family `\"executable-comment\"` (`/*!` or `/*M!`) and `\"bare-dash-comment\"` (`--`
+  before anything but ASCII whitespace or the end of `sql`; the server does not read such a `--` as the start of a
+  comment, except before a control character, which is reported too). A form inside a string literal or a quoted name
+  counts only when `in-quotes?`, or when `sql` does not tokenize. The literals are those sqlglot reads: with
+  `NO_BACKSLASH_ESCAPES` in its SQL mode, MySQL ends a literal at a quote after a backslash, where sqlglot does not.
+  Port of `_ambiguous_comment`."
+  [dialect ^String sql in-quotes?]
+  (let [mysql-family? (contains? mysql-family-dialects dialect)]
+    (when-let [forms (seq (filter (fn [[_form pattern mysql-family-only?]]
+                                    (and (or mysql-family? (not mysql-family-only?))
+                                         (re-find pattern sql)))
+                                  comment-forms))]
+      (let [spans (if in-quotes? [] (quoted-spans sql dialect))]
+        (some (fn [[form pattern]]
+                (when (outside? pattern sql spans)
+                  form))
+              forms)))))
+
+(defn- command-word
+  "The command word of `node` when it is an unparsed command, else nil."
+  [node]
+  (cond
+    (instance? Expressions$Command node)
+    (str (ast/this node))
+
+    ;; Where a dialect has no REFRESH statement, as Postgres has none, Python keeps `REFRESH ...` as a `Command`. The
+    ;; port gives a `Refresh` node whose `this` is the rest of the statement as a string literal.
+    (and (instance? Expressions$Refresh node) (instance? Expressions$Literal (ast/this node)))
+    "REFRESH"))
+
+(defn unparsed-commands
+  "The command word of each unparsed command in `sql`, in order; empty when `sql` holds none. An unparsed command is a
+  statement, or a part of one, that sqlglot keeps as text (`Command`) and lists no table for. Port of
+  `unparsed_commands`."
+  [dialect sql]
+  (into []
+        (comp (remove nil?)
+              (mapcat ast/walk)
+              (keep command-word))
+        (ast/parse sql dialect)))
+
 (defn- hidden-sql
   "`[reason detail]` when `sql` holds text its database would run and sqlglot would not parse as a statement of its
   own, else nil.
 
-  The MySQL marks are looked for in the raw text, string literals included: MySQL's `NO_BACKSLASH_ESCAPES` mode ends
-  a literal where sqlglot does not, so a backslash before a quote is refused. A `U&\"...\"` identifier is refused in
-  every dialect, since Postgres reads its escapes and the function checks above never see the name.
+  A comment form of [[comment-form]] is refused, with the form's name as the reason, inside a string literal or a
+  quoted name too.
 
-  A carriage return with no newline after it is refused in every dialect. sqlglot ends a `--` or `#` comment at one,
-  and MySQL does not, so the text after it would be a comment to one and SQL to the other.
+  In the MySQL family, a backslash before a quote is refused, in the raw text: MySQL's `NO_BACKSLASH_ESCAPES` mode
+  ends a literal where sqlglot does not. A `U&\"...\"` identifier is refused in every dialect, since Postgres reads
+  its escapes and the function checks above never see the name.
 
   The T-SQL statement words are looked for only when `select?` says the statement is a SELECT, since a write statement
   starts with one. Port of `_hidden_sql`."
   [sql dialect select?]
-  (or (when (re-find #"\r(?!\n)" sql)
-        ["lone-carriage-return" nil])
+  (or (when-let [form (comment-form dialect sql true)]
+        [form nil])
       (when (re-find #"(?<![\w\$])[uU]&\"" sql)
         ["unicode-identifier" nil])
       (when (and (= dialect "tsql") select?)
@@ -264,13 +367,164 @@
                            ["statement-word" (u/upper-case-en %)])
                         (str/split text #"(?U)(?:[^\w@#$]|[\x{200C}\x{200D}])+"))))
               (ast/tokenize sql dialect)))
-      (when (contains? mysql-family-dialects dialect)
+      (when (and (contains? mysql-family-dialects dialect)
+                 (re-find #"\\['\"`]" sql))
+        ["backslash-quote" nil])))
+
+;; A Postgres name: it may hold `$` and digits after its first character, so `a$q$` is one name, not a dollar quote.
+(def ^:private pg-word #"[A-Za-z_\x{80}-\x{10FFFF}][A-Za-z_0-9$\x{80}-\x{10FFFF}]*")
+(def ^:private pg-dollar-quote #"\$(?:[A-Za-z_\x{80}-\x{10FFFF}][A-Za-z_0-9\x{80}-\x{10FFFF}]*)?\$")
+
+(defn- looking-at
+  "The text `pattern` matches starting at index `i` of `sql`, as `[text end]`, or nil."
+  [pattern ^String sql i]
+  (let [m (doto (re-matcher pattern sql) (.region (int i) (count sql)))]
+    (when (.lookingAt m)
+      [(.group m) (.end m)])))
+
+;; The characters Postgres reads as whitespace, and `\v`, which it refuses outside a literal or a comment. It reads any
+;; other character from U+0080 up as part of a name.
+(def ^:private pg-space #{\space \tab \newline \return \formfeed (char 11)})
+
+(defn- index-after
+  "The index after the first `s` in `sql` at or after `from`, or nil."
+  [^String sql ^String s from]
+  (let [i (.indexOf sql s (int from))]
+    (when-not (neg? i)
+      (+ i (count s)))))
+
+(defn- pg-quoted-end
+  "The index after the `quote` that ends the literal or quoted name whose text starts at `i`, a doubled `quote`
+  standing for one, or nil when it does not end. Port of `_pg_quoted_end`."
+  [^String sql i quote backslash-escapes?]
+  (let [n       (count sql)
+        quote   (char quote)
+        doubled (str quote quote)]
+    (loop [i i]
+      (when (< i n)
+        (let [c (.charAt sql i)]
+          (cond
+            (and (= c \\) backslash-escapes?) (recur (+ i 2))
+            (= c quote)                       (if (.startsWith sql doubled i) (recur (+ i 2)) (inc i))
+            :else                             (recur (inc i))))))))
+
+(defn- pg-token-end
+  "The index at which to resume scanning after index `i` of `sql`, as Postgres reads it with
+  `standard_conforming_strings` on, its default: the end of the word, literal, quoted name or dollar quote that starts
+  at `i`, else `i + 1`. The character at `i` is not whitespace, `;` or the start of a comment. Nil when a literal,
+  quoted name or dollar quote starting at `i` does not end."
+  [^String sql i]
+  (let [c (.charAt sql i)]
+    (if-let [[word word-end] (looking-at pg-word sql i)]
+      (let [prefix (u/lower-case-en word)]
         (cond
-          (or (str/includes? sql "/*!") (str/includes? sql "/*M!")) ["executable-comment" nil]
-          ;; MySQL reads `--` as a comment only before ASCII whitespace or a control character, so the characters are
-          ;; spelled out rather than left to `\s`.
-          (re-find #"--(?![ \t\n\r\f\x0B]|\z)" sql)                   ["bare-dash-comment" nil]
-          (re-find #"\\['\"`]" sql)                                  ["backslash-quote" nil]))))
+          (not (or (.startsWith sql "'" (int word-end))
+                   (and (= prefix "u") (.startsWith sql "&'" (int word-end)))))
+          word-end
+          ;; E'' reads backslash escapes whatever the setting; B'', X'' and U&'' read none. N'' is an ordinary
+          ;; literal after its prefix.
+          (= prefix "e")         (pg-quoted-end sql (inc word-end) \' true)
+          (#{"b" "x"} prefix)    (pg-quoted-end sql (inc word-end) \' false)
+          (= prefix "u")         (pg-quoted-end sql (+ word-end 2) \' false)
+          :else                  (pg-quoted-end sql (inc word-end) \' false)))
+      (cond
+        (= c \')
+        (pg-quoted-end sql (inc i) \' false)
+
+        (= c \")
+        (pg-quoted-end sql (inc i) \" false)
+
+        :else
+        (if-let [[dollar dollar-end] (looking-at pg-dollar-quote sql i)]
+          (index-after sql dollar dollar-end)
+          ;; Any other character is one token here. A digit before a letter lets the letter start a word, so
+          ;; `1e'...'` reads as `1` and an E'' literal, as Postgres before 15 reads it; Postgres 15 and later refuse it.
+          (inc i))))))
+
+(defn- line-comment-end
+  "The index after the line end that ends the `--` comment at `i` of `sql`, or the length of `sql`."
+  ^long [^String sql i]
+  (let [m (re-matcher #"[\n\r]" sql)]
+    (if (.find m (int i)) (.end m) (count sql))))
+
+(defn- block-comment
+  "`[end nested?]` of the `/*` comment at `i` of `sql`, comments nesting as Postgres nests them: the index after the
+  `*/` that ends it, or the length of `sql`, and whether it holds a `/*`. Port of `_pg_block_comment`."
+  [^String sql i]
+  (let [n (count sql)]
+    (loop [depth 1, nested? false, i (long (+ i 2))]
+      (cond
+        (or (>= i n) (zero? depth)) [i nested?]
+        (.startsWith sql "/*" i)    (recur (inc depth) true (+ i 2))
+        (.startsWith sql "*/" i)    (recur (dec depth) nested? (+ i 2))
+        :else                       (recur depth nested? (inc i))))))
+
+(defn- postgres-statement-count
+  "The number of statements Postgres reads in `sql` with `standard_conforming_strings` on, its default, counting a piece
+  between semicolons only when it holds more than whitespace and comments. A literal or quoted name that does not end
+  ends the count, and its piece counts; a comment that does not end runs to the end of `sql`.
+  Port of `_postgres_statement_count`."
+  [^String sql]
+  (let [n (count sql)]
+    (loop [i 0, stmt-count 0, content? false]
+      (if (>= i n)
+        (cond-> stmt-count content? inc)
+        (let [c (.charAt sql i)]
+          (cond
+            (= c \;)                 (recur (inc i) (cond-> stmt-count content? inc) false)
+            (pg-space c)             (recur (inc i) stmt-count content?)
+            (.startsWith sql "--" i) (recur (line-comment-end sql i) stmt-count content?)
+            (.startsWith sql "/*" i) (recur (long (first (block-comment sql i))) stmt-count content?)
+            :else                    (if-let [end (pg-token-end sql i)]
+                                       (recur (long end) stmt-count true)
+                                       (inc stmt-count))))))))
+
+(defn- postgres-nested-comment?
+  "Whether Postgres, with `standard_conforming_strings` on, its default, reads in `sql` a `/* ... */` comment that
+  holds a `/*`. The text after a literal or quoted name that does not end is not read.
+  Port of `_postgres_nested_comment`."
+  [^String sql]
+  (let [n (count sql)]
+    (loop [i 0]
+      (if (>= i n)
+        false
+        (let [c (.charAt sql i)]
+          (cond
+            (.startsWith sql "--" i) (recur (line-comment-end sql i))
+            (.startsWith sql "/*" i) (let [[end nested?] (block-comment sql i)]
+                                       (or nested? (recur (long end))))
+            (or (= c \;) (pg-space c)) (recur (inc i))
+            :else                    (if-let [end (pg-token-end sql i)]
+                                       (recur (long end))
+                                       false)))))))
+
+(def ^:private nested-comment-pattern
+  "A `/*` with another `/*` before the next `*/`. The match is the first `/*`."
+  #"(?s)/\*(?=(?:(?!\*/).)*?/\*)")
+
+(defn- nested-comment?
+  "Whether `sql` holds a `/* ... */` comment that holds a `/*`. For `\"postgres\"` the comment is looked for as
+  Postgres reads `sql` with `standard_conforming_strings` on, which a data test sets before each statement. For any
+  other dialect, any `/*` outside the string literals and quoted names sqlglot reads starts a comment, and the comment
+  holds a `/*` when one comes before the next `*/`. A `/*` in a line comment starts a comment too. Port of
+  `_nested_comment`."
+  [dialect ^String sql]
+  (if (= dialect "postgres")
+    (postgres-nested-comment? sql)
+    ;; sqlglot's reading of a comment that holds a `/*` does not make the spans wrong for this: before the first such
+    ;; comment every comment ends at its first `*/`, for sqlglot and for the database, whether or not either nests.
+    (boolean (and (re-find nested-comment-pattern sql)
+                  (outside? nested-comment-pattern sql (quoted-spans sql dialect))))))
+
+(defn ambiguous-comment
+  "The name of a comment form in `sql`, outside its string literals and quoted names, that sqlglot and some database
+  read differently, else nil. The forms are those of [[comment-form]] for `dialect`, and in every dialect
+  `\"nested-comment\"`: a `/* ... */` comment that holds a `/*` ([[nested-comment?]]). Some databases nest comments,
+  and sqlglot does not end every such comment where they do. Port of `ambiguous_comment`."
+  [dialect ^String sql]
+  (or (comment-form dialect sql false)
+      (when (nested-comment? dialect sql)
+        "nested-comment")))
 
 (defn- unbracketed
   "`stmt` without the brackets around the whole query: `(SELECT 1)` parses as a subquery with no alias.
@@ -309,6 +563,23 @@
     (not (read-only? (first stmts)))                                   ["writes-or-locks" nil]
     :else                                                              (statement-reason (first stmts) sql dialect)))
 
+(declare single-stmt-of-type)
+
+(defn- rebuild-problem
+  "`[reason detail]` for why `rebuilt`, sqlglot's regenerated SQL of the statement `sql` of `stmt-type`, fails the
+  checks of a rebuild, else nil. Port of `_rebuild_problem`."
+  [dialect ^String sql ^String rebuilt stmt-type]
+  ;; The checks of `sql` read `sql`, and the caller runs `rebuilt`. sqlglot's generator does not always produce text
+  ;; that reads back as the tree it wrote: an E'' string holding `\\` comes back with one backslash, so its quote
+  ;; moves, and a dollar-quoted alias comes back bare.
+  (or ;; A rebuild equal to `sql` reads as `sql` did, so it is not parsed again.
+   (when (not= rebuilt sql)
+     (let [again (single-stmt-of-type dialect rebuilt stmt-type false)]
+       (when-not (:allowed_stmt_type? again)
+         ["rebuild-differs" (:reason again)])))
+   (when (and (= dialect "postgres") (> (postgres-statement-count rebuilt) 1))
+     ["rebuild-differs" "multiple-statements"])))
+
 (defn single-stmt-of-type
   "Whether `sql` is a single read statement (`\"read\"`, a SELECT), a single read-only SELECT (`\"read-only\"`), or a
   single write statement (anything else: INSERT, UPDATE, DELETE), with the statement as regenerated SQL.
@@ -316,8 +587,12 @@
   `\"read-only\"` also refuses a SELECT holding anything that writes or locks anywhere in its tree, and does not count
   a statement holding only a comment after the last semicolon. Every mode applies the checks the statement types
   share. `:reason` (and `:reason_detail`) say why a query is refused for what it holds.
-  Port of `is_single_stmt_of_type`."
-  [dialect sql stmt-type]
+
+  With `check-rebuild?`, the regenerated SQL of a statement of the allowed type must also pass the same checks
+  (`:reason` `\"rebuild-differs\"`, with the regenerated SQL's own reason, when it has one, as `:reason_detail`), and
+  for `\"postgres\"`, Postgres must read it as one statement with `standard_conforming_strings` on, its default
+  (`:reason` `\"rebuild-differs\"`, `:reason_detail` `\"multiple-statements\"`). Port of `is_single_stmt_of_type`."
+  [dialect sql stmt-type check-rebuild?]
   (let [read-only-type? (= stmt-type "read-only")
         ;; Filled in as it goes, so a failure part way keeps what was found before it.
         result          (volatile! {:is_single_stmt? false, :allowed_stmt_type? false})]
@@ -325,19 +600,25 @@
       (let [stmts   (cond->> (vec (ast/parse (split-placeholder-casts sql dialect) dialect))
                       read-only-type? ast/nonempty-statements)
             allowed (if (#{"read" "read-only"} stmt-type) read-classes write-classes)
+            [stmt]  stmts
             problem (cond
                       read-only-type?        (not-read-only-reason stmts sql dialect)
-                      (= 1 (count stmts))    (statement-reason (first stmts) sql dialect))
-            [stmt]  stmts]
+                      (= 1 (count stmts))    (statement-reason stmt sql dialect))
+            rebuilt  (when (= 1 (count stmts))
+                       (when-not stmt
+                         (throw (ex-info "'NoneType' object has no attribute 'sql'" {})))
+                       (ast/sql stmt dialect))
+            allowed? (and rebuilt (ast/instance-of-any? allowed (unbracketed stmt)))
+            problem  (if (and (nil? problem) check-rebuild? allowed?)
+                       (rebuild-problem dialect sql rebuilt stmt-type)
+                       problem)]
         (when problem
           (vswap! result assoc :reason (first problem) :reason_detail (second problem)))
-        (when (= 1 (count stmts))
+        (when rebuilt
           (vswap! result assoc :is_single_stmt? true)
-          (when (and (ast/instance-of-any? allowed (unbracketed stmt)) (nil? problem))
+          (when (and allowed? (nil? problem))
             (vswap! result assoc :allowed_stmt_type? true))
-          (when-not stmt
-            (throw (ex-info "'NoneType' object has no attribute 'sql'" {})))
-          (vswap! result assoc :sql (ast/sql stmt dialect))))
+          (vswap! result assoc :sql rebuilt)))
       ;; Python's `except Exception` also catches the RecursionError of SQL nested too deeply.
       (catch StackOverflowError _
         (vswap! result assoc :error "maximum recursion depth exceeded"))

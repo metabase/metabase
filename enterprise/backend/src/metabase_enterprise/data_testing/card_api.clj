@@ -3,12 +3,15 @@
   (:require
    [metabase-enterprise.data-testing.db :as data-testing.db]
    [metabase-enterprise.data-testing.errors :as data-testing.errors]
+   [metabase-enterprise.data-testing.models :as data-testing.models]
    [metabase-enterprise.data-testing.models.card-test :as data-testing.models.card-test]
    [metabase-enterprise.data-testing.runner :as data-testing.runner]
    [metabase-enterprise.data-testing.schema :as data-testing.schema]
+   [metabase-enterprise.data-testing.subject :as data-testing.subject]
    [metabase.api.common :as api]
    [metabase.api.macros :as api.macros]
    [metabase.api.routes.common :refer [+auth]]
+   [metabase.eid-translation.core :as eid-translation]
    [metabase.lib.schema.id :as lib.schema.id]
    [metabase.models.interface :as mi]
    [metabase.util.malli :as mu]
@@ -45,10 +48,11 @@
 (api.macros/defendpoint :get "/:id" :- ::data-testing.schema/card-test.response
   "Get a card test with its newest run.
 
-  A card test, with its inputs and expectations, is readable by every user who can read its card."
+  A card test, with its inputs and expectations, is readable by every user who can read its card. `id` is a numeric id
+  or an entity id."
   [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]]
-  (-> (api/read-check :model/CardTest id)
+                    [:id ms/IdOrEntityId]]]
+  (-> (api/read-check :model/CardTest (eid-translation/->id-or-404 :model/CardTest id))
       (t2/hydrate :last_run)))
 
 (mr/def ::create-request
@@ -74,9 +78,15 @@
   retired. A test that it accepts can still fail when it runs. On a database that keeps the case of column names, a
   declared name that differs from the table's only in case does not match it.
 
+  A test is refused when the card's SQL, or the SQL of an input or of an expectation, is or holds a statement that
+  the SQL parser keeps as text and lists no table for, such as `CALL`: the test cannot find the tables that such a
+  statement names.
+
   A test of an archived card is refused.
 
-  A test of a card with no query is refused as one whose query cannot be compiled."
+  A test of a card with no query returns 403 for every user, admins included: native query access is checked on the
+  database of the card's query, and there is none. A test of a card whose query is on the audit database returns 403 for
+  every user, admins included: no one has native query access to the audit database."
   [_route-params
    _query-params
    {:keys [card_id] :as body} :- ::create-request]
@@ -89,29 +99,33 @@
 
   A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.
   A run is refused when the card's result has two columns of one name, since the run stores the result in a table.
-  On a database that ignores case in column names, two names that differ only in case are one name."
-  [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]
+  On a database that ignores case in column names, two names that differ only in case are one name.
+
+  `id` is a numeric id or an entity id."
+  [{id-or-entity-id :id} :- [:map {:closed true}
+                             [:id ms/IdOrEntityId]]
    _query-params
    body :- ::update-request]
-  (let [card-test (api/read-check :model/CardTest id)]
+  (let [id        (eid-translation/->id-or-404 :model/CardTest id-or-entity-id)
+        card-test (api/read-check :model/CardTest id)]
     (api/update-check card-test body)
-    (refusing #(data-testing.models.card-test/check-edit (merge card-test body) (vec (keys body))))
+    (refusing #(data-testing.models/check-edit :model/CardTest (merge card-test body) (vec (keys body))))
     (when (seq body)
-      (data-testing.models.card-test/update-card-tests! [(assoc body :id id)])))
-  (data-testing.db/card-test id))
+      (data-testing.models.card-test/update-card-tests! [(assoc body :id id)]))
+    (data-testing.db/card-test id)))
 
 (api.macros/defendpoint :delete "/:id" :- :nil
-  "Delete a card test."
-  [{:keys [id]} :- [:map {:closed true}
-                    [:id ms/PositiveInt]]]
-  (api/write-check :model/CardTest id)
-  (data-testing.models.card-test/delete-card-tests! [id])
-  nil)
+  "Delete a card test. `id` is a numeric id or an entity id."
+  [{id-or-entity-id :id} :- [:map {:closed true}
+                             [:id ms/IdOrEntityId]]]
+  (let [id (eid-translation/->id-or-404 :model/CardTest id-or-entity-id)]
+    (api/write-check :model/CardTest id)
+    (data-testing.models.card-test/delete-card-tests! [id])
+    nil))
 
 (api.macros/defendpoint :post "/:id/run" :- ::data-testing.schema/run-result
   "Run a card test. Needs read access to the test, permission to run its card's query, and native query access to the
-  database of that query.
+  database of that query, with no connection impersonation there.
 
   A card with a parameter that needs a value and has no default cannot be tested: a test cannot set parameter values.
   A run is refused when the card's result has two columns of one name, since the run stores the result in a table.
@@ -120,15 +134,22 @@
   A 200 means the run happened: `:status` is then `passed` or `failed`, and every expectation reports what it found,
   including one that could not be evaluated, which comes back as that expectation's own `:error`.
 
-  Any other status means the run was refused and nothing meaningful ran. A refusal of the test itself carries the
-  `:error-code` naming which refusal it was; a missing test (404), missing permission (403) or missing feature (402)
-  carries none.
+  A 422 whose `:error-code` ends in `setup-failed`, `query-failed` or `duplicate-output-columns` means the run started
+  and failed: it is recorded in the run history with the status `error`. Any other 4xx status means the run was
+  refused and nothing ran. A refusal of the test itself carries the `:error-code` naming which refusal it was,
+  including the two 403s: the one for a user whose connection to the database is impersonated, and
+  `card-test.unreadable-fixture`, for an input that names a test fixture when the user may not read test fixtures.
+  A missing test (404), missing read or run permission (403) or missing feature (402) carries none.
 
-  A run of a test whose card is archived is refused. A run of a test of a card with no query is refused as one whose
-  query cannot be compiled."
+  A run of a test whose card is archived is refused. A run of a test of a card with no query returns 403 for every
+  user, admins included: native query access is checked on the database of the card's query, and there is none. A run of
+  a test of a card whose query is on the audit database returns 403 for every user, admins included: no one has native
+  query access to the audit database."
   [{:keys [id]} :- [:map {:closed true}
                     [:id ms/PositiveInt]]]
   (let [card-test (api/read-check :model/CardTest id)]
+    (refusing #(data-testing.subject/check-not-impersonated
+                (data-testing.models.card-test/card-database-id (some-> (:card_id card-test) data-testing.db/card))))
     (api/check-403 (mi/can-query? (t2/hydrate card-test :can_query)))
     (refusing #(data-testing.runner/run-test! :card
                                               (data-testing.models.card-test/testable-card (:card_id card-test))

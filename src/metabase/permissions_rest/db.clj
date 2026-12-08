@@ -89,9 +89,18 @@
   (t2/select-one :model/PermissionsGroupMembership :id id))
 
 (mu/defn group-member-ids :- [:sequential ms/PositiveInt]
-  "The ids of the Users with a membership in the PermissionsGroup with `group-id`, active or not."
+  "The ids of the Users with a membership in the PermissionsGroup with `group-id`, active or not, leaving out a
+  permission preview's stand-in."
   [group-id :- ms/PositiveInt]
-  (t2/select-fn-vec :user_id :model/PermissionsGroupMembership :group_id group-id))
+  (t2/select-fn-vec :user_id [:model/PermissionsGroupMembership :pgm.user_id]
+                    {:from  [[(t2/table-name :model/PermissionsGroupMembership) :pgm]]
+                     :join  [[(t2/table-name :model/User) :u] [:= :u.id :pgm.user_id]]
+                     :where [:and [:= :pgm.group_id group-id] [:not= :u.type "permission-preview"]]}))
+
+(mu/defn permission-preview-user?
+  "Whether the User with `user-id` is a permission preview's stand-in."
+  [user-id :- ms/PositiveInt]
+  (t2/exists? :model/User :id user-id :type :permission-preview))
 
 (mu/defn non-destination-database-ids
   "The ids of the Databases that are not routing destinations, excluding `excluded-database-id` (nil for no
@@ -105,30 +114,32 @@
   "The reducible rows [[data-permissions-reducible]] gives for one partition of `group-ids`."
   [perm-type db-id group-id group-ids excluded-database-id]
   (t2/reducible-query
-   {:select   [[:perm_type :type]
-               [:group_id :group-id]
-               [:perm_value :value]
-               [:db_id :db-id]
-               [:schema_name :schema]
-               [:table_id :table-id]]
-    :from     [(t2/table-name :model/DataPermissions)]
-    :where    (conj (into [:and]
-                          (keep identity)
-                          [(when perm-type [:= :perm_type (u/qualified-name perm-type)])
-                           (when db-id [:= :db_id db-id])
-                           (when group-id [:= :group_id group-id])
-                           (when group-ids [:in :group_id group-ids])
-                           (when excluded-database-id [:not= :db_id excluded-database-id])])
-                    [:not [:exists ^:allow-subquery {:select [1]
-                                                     :from   [[(t2/table-name :model/Database) :router_db]]
-                                                     :where  [:and
-                                                              [:not= :router_db.router_database_id nil]
-                                                              [:= :router_db.id :db_id]]}]])
-    :order-by [:group_id :db_id]}))
+   {:select    [[:p.perm_type :type]
+                [:p.group_id :group-id]
+                [:p.perm_value :value]
+                [:p.db_id :db-id]
+                [:p.schema_name :schema]
+                [:p.table_id :table-id]]
+    :from      [[(t2/table-name :model/DataPermissions) :p]]
+    :left-join [[(t2/table-name :model/Table) :mt] [:= :mt.id :p.table_id]]
+    :where     (conj (into [:and]
+                           (keep identity)
+                           [(when perm-type [:= :p.perm_type (u/qualified-name perm-type)])
+                            (when db-id [:= :p.db_id db-id])
+                            (when group-id [:= :p.group_id group-id])
+                            (when group-ids [:in :p.group_id group-ids])
+                            (when excluded-database-id [:not= :p.db_id excluded-database-id])
+                            [:or [:= :p.table_id nil] [:= :mt.active true]]])
+                     [:not [:exists ^:allow-subquery {:select [1]
+                                                      :from   [[(t2/table-name :model/Database) :router_db]]
+                                                      :where  [:and
+                                                               [:not= :router_db.router_database_id nil]
+                                                               [:= :router_db.id :p.db_id]]}]])
+    :order-by  [:p.group_id :p.db_id]}))
 
 (mu/defn data-permissions-reducible
   "A reducible of the type, group id, value, database id, schema, and table id of the DataPermissions rows of
-  non-destination Databases, optionally narrowed to `perm-type`, `db-id`, `group-id`, `group-ids`, and excluding
+  non-destination Databases and of their active Tables, optionally narrowed to `perm-type`, `db-id`, `group-id`, `group-ids`, and excluding
   `excluded-database-id` (nil for no restriction), ordered by group and database."
   [{:keys [perm-type db-id group-id group-ids excluded-database-id]}
    :- [:map {:closed true}
@@ -144,6 +155,6 @@
      [group-ids])))
 
 (mu/defn tables-for-databases
-  "The id, Database id, and schema of the Tables of the Databases with `database-ids`."
+  "The id, Database id, schema, and active flag of the Tables of the Databases with `database-ids`."
   [database-ids :- [:set ::lib.schema.id/database]]
-  (mdb/select-batched #(t2/select [:model/Table :id :db_id :schema] :db_id [:in %]) database-ids))
+  (mdb/select-batched #(t2/select [:model/Table :id :db_id :schema :active] :db_id [:in %]) database-ids))

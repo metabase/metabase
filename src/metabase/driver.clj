@@ -465,7 +465,7 @@
 (defmulti describe-database
   "Return a map containing information that describes all of the tables in a `database`, an instance of the `Database`
   model. It is expected that this function will be performant and avoid draining meaningful resources of the database.
-  Results should match the [[metabase.sync.interface/DatabaseMetadata]] schema.
+  Results should match the `:metabase.sync.schema/database-metadata` schema.
   Multimethod for backwards compatibility, but should not be extended directly, should instead implement [[describe-database*]].
   Default impl invokes [[describe-database*]] wrapped in [[do-with-resilient-connection]]"
   {:added "0.32.0" :arglists '([driver database])}
@@ -481,7 +481,7 @@
   "Return a map containing a single field `:fields` that describes the fields in a `table`. `database` will be an
   instance of the `Database` model; and `table`, an instance of the `Table` model. It is expected that this function
   will be performant and avoid draining meaningful resources of the database. The value of `:fields` should be a set of
-  values matching the [[metabase.sync.interface/TableMetadataField]] schema."
+  values matching the `:metabase.sync.schema/table-metadata-field` schema."
   {:added "0.32.0" :arglists '([driver database table])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -493,7 +493,7 @@
   Takes keyword arguments to narrow down the results to a set of
   `schema-names` or `table-names`.
 
-  Results match [[metabase.sync.interface/FieldMetadataEntry]].
+  Results match `:metabase.sync.schema/field-metadata-entry`.
   Results are optionally filtered by `schema-names` and `table-names` provided.
   Results are ordered by `table-schema`, `table-name`, and `database-position` in ascending order."
   {:added    "0.49.1"
@@ -504,7 +504,7 @@
 (defmulti describe-table-indexes
   "Returns a set of map containing information about the indexes of a table.
   Currently we only sync single column indexes or the first column of a composite index.
-  Results should match the [[metabase.sync.interface/TableIndexMetadata]] schema."
+  Results should match the `:metabase.sync.schema/table-index-metadata` schema."
   {:added "0.49.0" :arglists '([driver database table])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
@@ -517,7 +517,7 @@
   Takes keyword arguments to narrow down the results to a set of
   `schema-names` or `table-names`.
 
-  Results match [[metabase.sync.interface/FieldIndexMetadata]].
+  Results match `:metabase.sync.schema/field-index-metadata`.
   Results are optionally filtered by `schema-names` and `table-names` provided."
   {:added "0.51.4" :arglists '([driver database & {:keys [schema-names table-names]}])}
   dispatch-on-initialized-driver
@@ -584,7 +584,7 @@
   ascending order."
   [:maybe
    [:or
-    [:sequential [:ref :metabase.sync.interface/FKMetadataEntry]]
+    [:sequential [:ref :metabase.sync.schema/fk-metadata-entry]]
     ;; reducible sequence of FK metadata entries
     (lib.schema.common/instance-of-class clojure.lang.IReduceInit)]])
 
@@ -721,12 +721,15 @@
      :qp/original-stages <original MBQL stages if this was compiled from MBQL>
      :info               ...}
 
-  Otherwise `query` is in a Legacy MBQL shape:
+  Otherwise `query` is the same native query in the Legacy MBQL shape:
 
-    {:native {:query  \"SELECT * FROM table WHERE id = ?\"
-              :params [1]}
-     :query  <original legacy MBQL 'inner query' if this was compiled from MBQL>
-     :info   ...}
+    {:type               :native
+     :native             {:query  \"SELECT * FROM table WHERE id = ?\"
+                          :params [1]}
+     :qp/original-stages <original MBQL stages if this was compiled from MBQL>
+     :info               ...}
+
+  In both shapes `:qp/original-stages` are MBQL 5 stages; the original MBQL is not converted to Legacy MBQL.
 
   Note that in 69 or later `query` will always be in an MBQL 5 shape as legacy shapes will be unsupported.
 
@@ -1355,25 +1358,6 @@
   behavior accordingly."
   false)
 
-(defmulti splice-parameters-into-native-query
-  "Deprecated and unused in 0.51.0+; multimethod declaration left here so drivers implementing it can still compile
-  until we remove this method completely in 0.54.0 or later.
-
-  Instead of implementing this method, you should instead look at the value
-  of [[metabase.driver/*compile-with-inline-parameters*]] in your implementation of [[metabase.driver/mbql->native]]
-  and adjust behavior accordingly."
-  {:added "0.32.0", :arglists '([driver inner-query]), :deprecated "0.51.0"}
-  dispatch-on-initialized-driver
-  :hierarchy #'hierarchy)
-
-;; default impl of the deprecated multimethod; throws to point implementers at the replacement
-#_{:clj-kondo/ignore [:deprecated-var]}
-(defmethod splice-parameters-into-native-query ::driver
-  [_driver _query]
-  (throw (ex-info (str "metabase.driver/splice-parameters-into-native-query is deprecated, bind"
-                       " metabase.driver/*compile-with-inline-parameters* during query compilation instead.")
-                  {:type ::qp.error-type/driver})))
-
 ;; TODO -- shouldn't this be called `notify-database-updated!`, since the expectation is that it is done for side
 ;; effects? issue: https://github.com/metabase/metabase/issues/39367
 (defmulti notify-database-updated
@@ -1402,7 +1386,7 @@
 
 (defmulti table-rows-seq
   "Return a sequence of *all* the rows in a given `table`, which is guaranteed to have at least `:name` and `:schema`
-  keys. (It is guaranteed to satisfy the `DatabaseMetadataTable` schema in `metabase.sync.interface`.) Currently, this
+  keys. (It is guaranteed to satisfy the `:metabase.sync.schema/database-metadata-table` schema.) Currently, this
   is only used for iterating over the values in a `_metabase_metadata` table. As such, the results are not expected to
   be returned lazily. There is no expectation that the results be returned in any given order.
 
@@ -1435,12 +1419,6 @@
 (defmethod db-default-timezone ::driver
   [_driver _database]
   nil)
-
-(defmulti substitute-native-parameters
-  "DEPRECATED: Implement [[substitute-native-parameters-method]] going forward."
-  {:added "0.34.0" :arglists '([driver legacy-mbql-native-inner-query]), :deprecated "0.62.0"}
-  dispatch-on-initialized-driver
-  :hierarchy #'hierarchy)
 
 (defmulti substitute-native-parameters-in-stage-method
   "Implementation for [[substitute-native-parameters-in-stage]]; avoid calling this directly and
@@ -1521,10 +1499,10 @@
     (:oauth :azure-managed-identity)
     (let [{:keys [access_token expires_in]} auth-provider-response]
       (cond-> (assoc details :password access_token)
-        expires_in (assoc :password-expiry-timestamp (+ (System/currentTimeMillis)
-                                                        (* (- (parse-long expires_in)
-                                                              auth-provider/azure-auth-token-renew-slack-seconds)
-                                                           1000)))))
+        expires_in (assoc :password-expiry-timestamp (u/wallclock-ms-in
+                                                      (* (- (parse-long expires_in)
+                                                            auth-provider/azure-auth-token-renew-slack-seconds)
+                                                         1000)))))
 
     (merge details auth-provider-response)))
 
@@ -2530,6 +2508,40 @@
   {:added "0.59.0" :arglists '([driver database workspace input])}
   dispatch-on-initialized-driver
   :hierarchy #'hierarchy)
+
+(defmulti revoke-workspace-read-access!
+  "Revoke the read access that [[grant-workspace-read-access!]] gave the workspace's isolated user/role on each
+   schema in `schemas`, a sequence of schema-name strings (database names on ClickHouse), each as the warehouse resolves
+   it. The workspace's output schema is never among them, and its privileges there stay.
+
+   Idempotent: a schema the user has no grant on, or one that no longer exists, is skipped without error.
+
+   On return, no permission granted to the user itself reads `schemas`, whoever granted it: none on the schemas, on
+   their objects or columns, or on the whole database. Revoke each such permission, or report it: when one survives
+   its REVOKE, for example one another role made, or is one the implementation does not revoke, such as CONTROL on the
+   whole database, throw an `ex-info` with `:status-code 412` that names it, rather than return. Out of scope, as for
+   [[grant-workspace-read-access!]]: what the user reads through a role it is a member of, through PUBLIC, through a
+   server-level permission of its login, through an object it owns, or through a view or routine in a schema it keeps,
+   and a permission that lets the user give itself access, such as ALTER on a role.
+
+   Refuse with an `ex-info` carrying a `:status-code`, and an `:error-code` when the caller should tell the refusal
+   apart, when revoking would break something outside the workspace, or when it cannot revoke every grant on the
+   schemas. The refusal's message says whether the revokes that ran before it stay. Postgres rolls them back; Redshift
+   and SQL Server keep them; ClickHouse keeps them unless its message says that it granted them back.
+
+   The `:default` method refuses with 400 and changes nothing.
+
+   Same admin-connection-scope contract as [[init-workspace-isolation!]]: callers
+   bind [[metabase.driver.connection/with-admin-connection]] before invoking."
+  {:added "0.66.0" :arglists '([driver database workspace schemas])}
+  dispatch-on-initialized-driver
+  :hierarchy #'hierarchy)
+
+(defmethod revoke-workspace-read-access! :default
+  [driver _database _workspace _schemas]
+  (throw (ex-info (format "The %s driver cannot remove input schemas from a workspace. Nothing was changed."
+                          (name driver))
+                  {:status-code 400})))
 
 (defmulti validate-impersonated-query
   "Validates a query for impersonation. Returns the query if it is valid and throws otherwise."

@@ -42,13 +42,6 @@
 
 ;;; -------------------------------------------------- Model setup ---------------------------------------------------
 
-(def visibility-types
-  "Valid values for `Table.visibility_type` (field may also be `nil`).
-   (Basically any non-nil value is a reason for hiding the table.)
-
-  Deprecated and will eventually be replaced by data-layer"
-  #{:hidden :technical :cruft})
-
 (def data-sources
   "Valid values for data source"
   #{:unknown :ingested :metabase-transform :transform :source-data :upload})
@@ -64,23 +57,6 @@
   :hidden    - low quality, hidden, not synced"
   #{:final :internal :hidden})
 
-(defn visibility-type->data-layer
-  "Convert legacy visibility_type to data_layer.
-  Used when updating via the legacy field."
-  [visibility-type]
-  (if (contains? #{:hidden :retired :sensitive :technical :cruft} visibility-type)
-    :hidden
-    :internal))
-
-(defn data-layer->visibility-type
-  "Convert data_layer back to legacy visibility_type.
-  Used for rollback compatibility to v56."
-  [data-layer]
-  (case data-layer
-    :hidden :hidden
-    ;; internal,final all map to visible (nil)
-    nil))
-
 (def field-orderings
   "Valid values for `Table.field_order`.
   `:database`     - use the same order as in the table definition in the DB;
@@ -93,17 +69,15 @@
 (def writable-data-authority-types
   "Valid values we can configure for `Table.data_authority`.
   `:unconfigured`  - no data authority status has been set yet;
-  `:authoritative` - this table is the authoritative source of truth;
-  `:computed`      - this table is derived/computed from other authoritative sources within metabase;
-  `:ingested`      - this table is ingested from external sources;"
-  #{:unconfigured :authoritative :computed :ingested})
+  `:computed`      - this table is derived/computed from other sources within metabase;
+  `:ingested`      - this table is ingested from external sources, e.g. an uploaded CSV;"
+  #{:unconfigured :computed :ingested})
 
 (def readable-data-authority-types
   "Valid values we can return for `Table.data_authority`.
   `:unconfigured`  - no data authority status has been set yet;
-  `:authoritative` - this table is the authoritative source of truth;
-  `:computed`      - this table is derived/computed from other authoritative sources within metabase;
-  `:ingested`      - this table is ingested from external sources;
+  `:computed`      - this table is derived/computed from other sources within metabase;
+  `:ingested`      - this table is ingested from external sources, e.g. an uploaded CSV;
   `:unknown`       - fallback for an unexpected value from the database, e.g. from a newer version we rolled back from."
   (conj writable-data-authority-types :unknown))
 
@@ -149,7 +123,6 @@
 (t2/deftransforms :model/Table
   {:entity_type             mi/transform-keyword
    :show_in_getting_started mi/transform-boolean
-   :visibility_type         mi/transform-keyword
    :data_layer              (mi/transform-validator-with-fixes
                              mi/transform-keyword
                              (partial mi/assert-optional-enum data-layers)
@@ -180,24 +153,7 @@
   (when (and (contains? changes :data_source)
              (= (some-> (:data_source original) keyword) :metabase-transform)
              (not= (some-> (:data_source changes) keyword) :metabase-transform))
-    (throw (ex-info (tru "Cannot change data_source from metabase-transform") {:status-code 400})))
-  (when (and (contains? changes :visibility_type)
-             (contains? changes :data_layer)
-             (not= (keyword (:visibility_type changes)) (keyword (:visibility_type original)))
-             (not= (keyword (:data_layer changes)) (keyword (:data_layer original))))
-    (throw (ex-info (tru "Cannot update both visibility_type and data_layer") {:status-code 400}))))
-
-(defn- visibility-changes
-  "The other half of the `visibility_type`/`data_layer` pair, derived from the half `changes` changes in `original`."
-  [{:keys [visibility_type data_layer] :as changes} original]
-  (cond
-    (and (contains? changes :visibility_type)
-         (not= (keyword visibility_type) (keyword (:visibility_type original))))
-    {:data_layer (visibility-type->data-layer (keyword visibility_type))}
-
-    (and (contains? changes :data_layer)
-         (not= (keyword data_layer) (keyword (:data_layer original))))
-    {:visibility_type (data-layer->visibility-type (keyword data_layer))}))
+    (throw (ex-info (tru "Cannot change data_source from metabase-transform") {:status-code 400}))))
 
 (defn- activity-changes
   "The `deactivated_at` and `archived_at` that a change of `active` in `changes` from `original` sets."
@@ -223,7 +179,7 @@
   (let [changes  (t2/changes table)
         original (t2/original table)]
     (check-changes changes original)
-    (merge table (visibility-changes changes original) (activity-changes changes original))))
+    (merge table (activity-changes changes original))))
 
 (defn- group-perm-defaults
   "Build the list of {:group-id G :perm-type PT :default-value V} triples for a new table."
@@ -338,8 +294,8 @@
     #{}))
 
 (methodical/defmethod t2/batched-hydrate [:model/Table :can_write]
-  "Whether the current user can change the metadata of each of `tables`, answered together, which nobody can when a
-  read-only instance syncs the Table."
+  "Whether the current user can change the metadata of each of `tables`, answered together, which nobody can when
+  the Table is synced where synced content is read-only."
   [_model k tables]
   (let [rows     (into [] (remove nil?) tables)
         _        (run! check-permission-keys rows)
@@ -611,18 +567,33 @@
   [database-id :- ::lib.schema.id/database]
   (warehouse-schema.db/table-ids-of-database database-id))
 
+(defmulti delete-for-tables!
+  "Delete the rows of `model` that belong to the Table rows `tables`, through the write functions of `model`, as
+  [[delete-tables!]] deletes those Tables. Each model of [[table-follower-models]] implements it in its own model file."
+  {:arglists '([model tables])}
+  (fn [model _tables] model))
+
+(def ^:private table-follower-models
+  "The models that implement [[delete-for-tables!]], in the order their rows are deleted."
+  [:model/Measure :model/Segment])
+
 (defn- delete-table-content-and-publish!
-  "Delete the Fields of the Table rows `tables`, nested ones first, and the implicit Actions that write to them, then
+  "Delete, for the Table rows `tables`, the rows of each model that implements [[delete-for-tables!]] (Measures and
+  Segments, with their tests), the Tables' Fields, nested ones first, and the implicit Actions that write to them, then
   publish the Tables' delete event."
   [tables]
+  (doseq [model table-follower-models]
+    (t2/resolve-model model)
+    (delete-for-tables! model tables))
   (let [batches (partition-all mdb/delete-partition-size (map :id tables))]
     (field/delete-fields! (into [] (mapcat #(warehouse-schema.db/field-ids-for-tables (vec %))) batches))
     (actions.models/delete-actions! (into [] (mapcat #(actions.models/action-ids-of-tables (vec %))) batches)))
   (events/publish-event! :event/table-delete (events/delete-event tables)))
 
 (mu/defn delete-tables! :- :nil
-  "Delete the Tables with `ids`, their Fields, nested ones first, and the implicit Actions that write to them, in one
-  transaction, publishing their delete event after those and before the Tables' own statements."
+  "Delete the Tables with `ids`, the rows of each model that implements [[delete-for-tables!]] (Measures and Segments,
+  with their tests), the Tables' Fields, nested ones first, and the implicit Actions that write to them, in one
+  transaction, publishing the Tables' delete event after those and before the Tables' own statements."
   [ids :- [:sequential ::lib.schema.id/table]]
   (mdb/delete-batched! :model/Table ids {:before-delete delete-table-content-and-publish!}))
 
@@ -642,6 +613,37 @@
         values
         (serialization/column-ids store :model/User (map #(when-not (int? %) %) values) opts)))
 
+(defn retired-data-authority?
+  "Whether `data-authority`, a string or keyword, is the retired `authoritative`.
+  Older exports can hold it."
+  [data-authority]
+  (= "authoritative" (some-> data-authority name)))
+
+(defn- import-data-authorities
+  "A transform fn importing data authorities.
+  Older exports can hold the retired `authoritative`.
+  It imports as `ingested` for an upload and `unconfigured` otherwise, as the app DB migration that retired it does."
+  [_store entities values _opts]
+  (mapv (fn [{:keys [is_upload]} v]
+          (if (retired-data-authority? v)
+            (if is_upload :ingested :unconfigured)
+            (some-> v keyword)))
+        entities
+        values))
+
+(defn- keep-configured-data-authorities
+  "The load `items` of Tables, where an entity holding the retired `authoritative` keeps the stored Table's
+  configured data authority.
+  A configured data authority can't go back to `unconfigured`, which an authoritative non-upload imports as."
+  [items]
+  (mapv (fn [{:keys [entity local] :as item}]
+          (let [stored (keyword (:data_authority local :unconfigured))]
+            (cond-> item
+              (and (retired-data-authority? (:data_authority entity))
+                   (not= :unconfigured stored))
+              (assoc-in [:row :data_authority] stored))))
+        items))
+
 (defn- storage-paths
   "The storage path of each of the Table `entities`, in the directory of its Database and schema."
   [entities _ctx]
@@ -657,28 +659,39 @@
    :transform warehouse-schema.app-db-copy/transform-table})
 
 (defmethod change-log/spec :model/Table [_model]
-  {:track [:name :description :entity_type :active :db_id :display_name :visibility_type :schema :points_of_interest
+  {:track [:name :description :entity_type :active :db_id :display_name :schema :points_of_interest
            :caveats :show_in_getting_started :field_order :is_upload :database_require_filter :deactivated_at
            :archived_at :is_writable :data_authority :data_source :data_layer :owner_email :owner_user_id
            :transform_target]
    :skip  [:estimated_row_count :initial_sync_status :view_count :is_defective_duplicate :unique_table_helper]})
 
+(defn- loaded-entities
+  "The Table `entities` an import loads, with `data_layer` hidden for those an older export marks with a
+  `visibility_type`, the only place such an export says that a cruft Table is hidden."
+  [entities]
+  (mapv (fn [entity]
+          (cond-> (dissoc entity :visibility_type)
+            (some? (:visibility_type entity)) (assoc :data_layer "hidden")))
+        entities))
+
 (defmethod serialization/spec :model/Table [_]
   {:schema              ::warehouse-schema.schema/external-table
    :identity            [:db_id :schema :name]
-   :copy                [:name :description :entity_type :active :display_name :visibility_type :schema
+   :copy                [:name :description :entity_type :active :display_name :schema
                          :points_of_interest :caveats :show_in_getting_started :field_order :is_upload
-                         :database_require_filter :is_writable :data_authority :data_source :data_layer
-                         :owner_email]
+                         :database_require_filter :is_writable :data_source :data_layer :owner_email]
    :skip                [:estimated_row_count :initial_sync_status :view_count :transform_target
                          :is_defective_duplicate :unique_table_helper]
    :transform           {:archived_at    serialization/date-transform
                          :deactivated_at serialization/date-transform
                          :db_id          serialization/database-transform
-                         :owner_user_id  (assoc serialization/user-transform :import import-owner-ids)}
+                         :owner_user_id  (assoc serialization/user-transform :import import-owner-ids)
+                         :data_authority {:export serialization/export-unchanged :import import-data-authorities}}
    :defaults            {:is_upload               false
                          :show_in_getting_started false}
+   :before-load         keep-configured-data-authorities
    :storage-paths       storage-paths
+   :loaded-entities     loaded-entities
    :insert!             create-tables!
    :update!             #(do (update-tables! %) %)
    :delete!             delete-tables!
@@ -690,8 +703,7 @@
                     :database_require_filter :deactivated_at :description :display_name :entity_type
                     :estimated_row_count :field_order :initial_sync_status :is_defective_duplicate
                     :is_upload :is_writable :owner_email :owner_user_id :points_of_interest :schema
-                    :show_in_getting_started :transform_target :unique_table_helper
-                    :visibility_type]
+                    :show_in_getting_started :transform_target :unique_table_helper]
    :skip           [:view_count]
    :topics         {}})
 
@@ -712,8 +724,7 @@
                    :collection-type     :collection.type
                    :collection-location :collection.location
                    :root-collection-type {:batch-fn collection/root-collection-types}
-                   :data-layer          :data_layer
-                   :data-authority      :data_authority}
+                   :data-layer          :data_layer}
     :search-terms {:name         search/explode-camel-case
                    :display_name true
                    :description  true}
@@ -732,7 +743,7 @@
                                                  :else nil]]}
     :where        [:and
                    :this.active
-                   [:= :this.visibility_type nil]
+                   [:not= :this.data_layer "hidden"]
                    [:= :db.router_database_id nil]
                    [:not= :this.db_id [:inline audit/audit-db-id]]]
     :joins        {:db         [:model/Database   [:= :db.id :this.db_id]]
@@ -743,7 +754,7 @@
   {:type  :table
    :items warehouse-schema.db/dependency-table-items
 
-   :output-columns #{:name :schema :display_name :active :visibility_type}})
+   :output-columns #{:name :schema :display_name :active :data_layer}})
 
 (defmethod replacement/spec :model/Table [_model]
   {:source-database-id :db_id})

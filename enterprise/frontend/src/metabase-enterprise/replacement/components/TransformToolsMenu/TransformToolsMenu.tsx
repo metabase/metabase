@@ -1,17 +1,15 @@
 import { t } from "ttag";
 
 import { Link } from "metabase/common/components/Link";
+import { getIsCurrentWorktreeReadOnly } from "metabase/common/remote-sync/selectors";
 import { getUserIsAdmin } from "metabase/current-user";
-import { PLUGIN_REMOTE_SYNC } from "metabase/plugins";
 import { useSelector } from "metabase/redux";
 import { Button, Icon, Menu, Tooltip } from "metabase/ui";
 import * as Urls from "metabase/urls";
 
 export function TransformToolsMenu() {
   const isAdmin = useSelector(getUserIsAdmin);
-  const isRemoteSyncReadOnly = useSelector(
-    PLUGIN_REMOTE_SYNC.getIsRemoteSyncReadOnly,
-  );
+  const isRemoteSyncReadOnly = useSelector(getIsCurrentWorktreeReadOnly);
 
   if (!isAdmin) {
     return null;
@@ -21,7 +19,7 @@ export function TransformToolsMenu() {
     <Menu>
       <Menu.Target>
         <Tooltip
-          label={t`Transform tools can't be used when Remote Sync is in read-only mode`}
+          label={t`Transform tools can't be used while synced content is read-only here`}
           disabled={!isRemoteSyncReadOnly}
         >
           <Button

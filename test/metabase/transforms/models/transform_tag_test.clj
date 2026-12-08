@@ -6,6 +6,7 @@
    [metabase.events.core :as events]
    [metabase.events.test-util :as events.tu]
    [metabase.models.interface :as mi]
+   [metabase.serialization.core :as serialization]
    [metabase.test :as mt]
    [metabase.transforms.models.transform-tag :as transform-tag]
    [metabase.util :as u]
@@ -157,12 +158,11 @@
                                                {:id (:id tag-b) :name c}
                                                {:id (:id tag-c) :name d}])
         (is (= [b c d] (mapv #(t2/select-one-fn :name :model/TransformTag :id (:id %)) [tag-a tag-b tag-c]))))
-      (testing "two tags swapping names are refused"
-        (is (= 400 (:status-code (try (transform-tag/update-transform-tags! [{:id (:id tag-a) :name c}
-                                                                             {:id (:id tag-b) :name d}
-                                                                             {:id (:id tag-c) :name b}])
-                                      nil
-                                      (catch clojure.lang.ExceptionInfo e (ex-data e))))))))))
+      (testing "three tags rotating their names take exactly their new names"
+        (transform-tag/update-transform-tags! [{:id (:id tag-a) :name c}
+                                               {:id (:id tag-b) :name d}
+                                               {:id (:id tag-c) :name b}])
+        (is (= [c d b] (mapv #(t2/select-one-fn :name :model/TransformTag :id (:id %)) [tag-a tag-b tag-c])))))))
 
 (deftest update-transform-tags-with-different-rows-test
   (mt/with-model-cleanup [:model/TransformTag]
@@ -230,3 +230,63 @@
           (is (= (str (i18n/trs "monthly")) (str (:name object))))
           (is (nil? (:built_in_type object)))
           (is (not-any? vector? (vals object))))))))
+
+(defn- names-of
+  "The name of each TransformTag with an id in `ids`, in order."
+  [ids]
+  (mapv #(t2/select-one-fn :name :model/TransformTag :id %) ids))
+
+(defn- exported-tags
+  "The entities of the TransformTags with `ids` as an export writes them."
+  [ids]
+  (serialization/export-batch :model/TransformTag (t2/select :model/TransformTag :id [:in ids] {:order-by [:id]})))
+
+(defn- import-error
+  "The status code and message of the exception the import of the TransformTag `entities` throws, or nil when it
+  loads."
+  [entities]
+  (try
+    (serialization/load :model/TransformTag entities)
+    nil
+    (catch clojure.lang.ExceptionInfo e
+      (some #(when-let [status-code (:status-code (ex-data %))] [status-code (ex-message %)])
+            (take-while some? (iterate ex-cause e))))))
+
+(deftest import-loads-renames-of-tags-holding-each-others-names-test
+  (mt/with-model-cleanup [:model/TransformTag]
+    (let [ids                   (mapv :id (transform-tag/create-transform-tags!
+                                           [{:name "Import one"} {:name "Import two"} {:name "Import three"}]))
+          [one two three]       (exported-tags ids)]
+      (testing "two tags swapping names take exactly the swapped names"
+        (serialization/load :model/TransformTag [(assoc one :name "Import two") (assoc two :name "Import one")])
+        (is (= ["Import two" "Import one" "Import three"] (names-of ids))))
+      (testing "three tags rotating names take exactly the rotated names"
+        (serialization/load :model/TransformTag [(assoc one :name "Import three")
+                                                 (assoc two :name "Import one")
+                                                 (assoc three :name "Import two")])
+        (is (= ["Import three" "Import one" "Import two"] (names-of ids))))
+      (testing "a chain of renames takes exactly the new names"
+        (serialization/load :model/TransformTag [(assoc one :name "Import two")
+                                                 (assoc two :name "Import four")
+                                                 (assoc three :name "Import one")])
+        (is (= ["Import two" "Import four" "Import one"] (names-of ids)))))))
+
+(deftest import-refuses-name-two-tags-would-hold-test
+  (mt/with-model-cleanup [:model/TransformTag]
+    (let [ids       (mapv :id (transform-tag/create-transform-tags! [{:name "Held one"} {:name "Held two"}]))
+          [one two] (exported-tags ids)
+          new-tag   (assoc one :entity_id (u/generate-nano-id) :name "Held new")]
+      (testing "a new tag with the name of a tag outside the import is refused, and nothing is written"
+        (is (= [400 "A tag with the name 'Held one' already exists."] (import-error [(assoc new-tag :name "Held one")])))
+        (is (zero? (t2/count :model/TransformTag :entity_id (:entity_id new-tag)))))
+      (testing "two new tags with one name are refused, and nothing is written"
+        (is (= [400 "A tag with the name 'Held new' already exists."]
+               (import-error [new-tag (assoc new-tag :entity_id (u/generate-nano-id))])))
+        (is (zero? (t2/count :model/TransformTag :name "Held new"))))
+      (testing "a renamed tag taking the name of a tag outside the import is refused, and nothing is written"
+        (is (= [400 "A tag with the name 'Held two' already exists."] (import-error [(assoc one :name "Held two")])))
+        (is (= ["Held one" "Held two"] (names-of ids))))
+      (testing "two tags renamed to one name are refused, and nothing is written"
+        (is (= [400 "A tag with the name 'Held three' already exists."]
+               (import-error [(assoc one :name "Held three") (assoc two :name "Held three")])))
+        (is (= ["Held one" "Held two"] (names-of ids)))))))

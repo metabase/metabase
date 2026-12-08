@@ -9,7 +9,12 @@
    [metabase.util.i18n :refer [tru]]
    [metabase.util.malli.registry :as mr]
    [metabase.util.malli.schema :as ms]
-   [metabase.warehouses.schema]))
+   [metabase.warehouses.schema])
+  (:import
+   (java.time Instant)
+   (java.time.format DateTimeParseException)))
+
+(set! *warn-on-reflection* true)
 
 (mr/def ::dimension.type
   [:enum {:decode/normalize lib.schema.common/normalize-keyword} :internal :external])
@@ -73,28 +78,49 @@
     [:target                     {:optional true} [:maybe [:ref ::field]]]
     [:table                      {:optional true} [:maybe [:ref ::table]]]]])
 
-(mr/def ::field.fingerprint-origin
-  "Where the fingerprint of a Field came from. `:source` is `:sample` for a fingerprint
-  from a sample of rows. `:method` is how the sample was read: `:unspecified` when the driver's `table-rows-sample`
-  read it, since sync cannot know how. `:row-count` is the row count estimate of the Table at that time (nil when the
-  driver gives none), and `:collected-at` the time, as an ISO-8601 instant in UTC.
+(defn- instant-string?
+  "Whether `s` parses as an instant."
+  [s]
+  (try
+    (Instant/parse s)
+    true
+    (catch DateTimeParseException _
+      false)))
 
-  More keys can come later, so the map is open. When statistics from the database's catalog fill some parts of a
-  fingerprint, `:parts` holds the origin of each of them, as entries with the `:part`, such as
-  `global.distinct-count`, and its `:source`, `:kind` and `:collected-at`. A Field with no origin, such as one whose
-  fingerprint came from before this was recorded or from a metadata seed, has an unknown origin."
+(mr/def ::field.fingerprint-origin.collected-at
+  "An ISO-8601 instant in UTC, as the `:collected-at` of a fingerprint origin and of its `:parts`."
+  [:and
+   [:re #"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$"]
+   [:fn instant-string?]])
+
+(mr/def ::field.fingerprint-origin
+  "Where the fingerprint of a Field came from, for the whole fingerprint. `:source` is `:sample` for a fingerprint
+  from a sample of rows. `:method` is how the sample was read: `:unspecified` when [[metabase.driver/table-rows-sample]]
+  read it. `:fraction` is the part of the Table's rows that the sample read, and `:runs` the number of separate runs of
+  rows that it read; a method that has neither leaves them out. `:row-count` is the row count estimate of the Table
+  when the fingerprint was taken (nil when the Table has none). `:collected-at` is the time the fingerprint was taken,
+  as an ISO-8601 instant in UTC.
+
+  When statistics from the database's catalog fill some parts of a fingerprint, `:parts` holds the origin of each of
+  them, as entries with the `:part`, such as `global.distinct-count`, and its `:source`, `:kind` and `:collected-at`.
+
+  The map is open, so that later sample methods can add keys. A nil origin means that the origin is unknown, as for a
+  fingerprint taken before origins were recorded or copied by a metadata seed. A Metabase version that does not record
+  origins leaves the stored origin in place when it saves a fingerprint, so an origin can describe an older
+  fingerprint."
   [:map
    [:source       :keyword]
    [:method       {:optional true} [:maybe :keyword]]
    [:fraction     {:optional true} [:maybe number?]]
    [:runs         {:optional true} [:maybe :int]]
    [:row-count    {:optional true} [:maybe :int]]
-   [:collected-at {:optional true} [:maybe [:re #"^\d{4}-\d{2}-\d{2}T.*Z$"]]]
+   [:collected-at {:optional true} [:maybe [:ref ::field.fingerprint-origin.collected-at]]]
    [:parts        {:optional true} [:maybe [:sequential [:map
                                                          [:part :string]
                                                          [:source :keyword]
                                                          [:kind {:optional true} [:maybe :keyword]]
-                                                         [:collected-at {:optional true} [:maybe :string]]]]]]])
+                                                         [:collected-at {:optional true}
+                                                          [:maybe [:ref ::field.fingerprint-origin.collected-at]]]]]]]])
 
 (mr/def ::field.update
   "What an update of a Field takes: its `:id` and the columns of `:metabase_field` to change, each optional."
@@ -272,7 +298,6 @@
    [:display_name            {:optional true} [:maybe :string]]
    [:description             {:optional true} [:maybe :string]]
    [:entity_type             {:optional true} [:maybe ::lib.schema.common/keyword]]
-   [:visibility_type         {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:caveats                 {:optional true} [:maybe :string]]
    [:points_of_interest      {:optional true} [:maybe :string]]
    [:data_layer              {:optional true} [:maybe ::lib.schema.common/keyword]]
@@ -285,7 +310,6 @@
    [:is_published            {:optional true} [:maybe :boolean]]
    [:collection_id           {:optional true} [:maybe ::lib.schema.id/collection]]
    [:description_set         {:optional true} :boolean]
-   [:visibility_type_set     {:optional true} :boolean]
    [:caveats_set             {:optional true} :boolean]
    [:points_of_interest_set  {:optional true} :boolean]
    [:data_layer_set          {:optional true} :boolean]
@@ -310,6 +334,7 @@
     [:transform               {:optional true} [:maybe [:ref :metabase.transforms.schema/transform]]]
     [:collection              {:optional true} [:maybe :metabase.collections.schema/collection-or-root]]
     [:can_query               {:optional true} [:maybe :boolean]]
+    [:can_write               {:optional true} [:maybe :boolean]]
     [:owner                   {:optional true} [:maybe [:map {:closed true}
                                                         [:id          {:optional true} ::lib.schema.id/user]
                                                         [:email       {:optional true} :string]
@@ -329,7 +354,6 @@
    [:active                  {:optional true} [:maybe :boolean]]
    [:db_id                   {:optional true} [:maybe ::lib.schema.id/database]]
    [:display_name            {:optional true} [:maybe :string]]
-   [:visibility_type         {:optional true} [:maybe ::lib.schema.common/keyword]]
    [:schema                  {:optional true} [:maybe :string]]
    [:points_of_interest      {:optional true} [:maybe :string]]
    [:caveats                 {:optional true} [:maybe :string]]
@@ -406,10 +430,10 @@
   "A TableUserSettings as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
-    [:select-keys ::table-user-settings [:display_name :description :entity_type :visibility_type :field_order
+    [:select-keys ::table-user-settings [:display_name :description :entity_type :field_order
                                          :caveats :points_of_interest :show_in_getting_started :data_authority
                                          :data_source :owner_email :is_published :description_set
-                                         :visibility_type_set :data_layer_set :data_source_set :collection_id
+                                         :data_layer_set :data_source_set :collection_id
                                          :owner_user_id :data_layer :table_id]]
     [:map {:closed true}
      [:serdes/meta {:optional true} ::models.schema/external-meta]]]])
@@ -418,7 +442,7 @@
   "A Table as serialization writes it, with portable references in place of ids."
   [:schema {:registry lib.schema.id/external-registry}
    [:merge
-    [:select-keys ::table [:name :description :entity_type :active :display_name :visibility_type :schema
+    [:select-keys ::table [:name :description :entity_type :active :display_name :schema
                            :points_of_interest :caveats :show_in_getting_started :field_order :is_upload
                            :database_require_filter :is_writable
                            :data_authority :data_source :owner_email :data_layer :db_id

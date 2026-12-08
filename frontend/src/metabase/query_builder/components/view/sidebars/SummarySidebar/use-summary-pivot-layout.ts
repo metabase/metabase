@@ -44,15 +44,19 @@ export function useSummaryPivotLayout({
     { open: turnPivotToggleOn, close: turnPivotToggleOff },
   ] = useDisclosure(false);
   const [storedLayout, setStoredLayout] = useState(NO_PIVOT_LAYOUT);
-  const layout = useMemo(
-    () =>
-      getPivotLayout(
-        query,
-        stageIndex,
-        canPivot ? (pivotColumnSplit ?? storedLayout) : NO_PIVOT_LAYOUT,
-      ),
-    [query, stageIndex, canPivot, pivotColumnSplit, storedLayout],
-  );
+  const layout = useMemo(() => {
+    const nextLayout = getPivotLayout(
+      query,
+      stageIndex,
+      canPivot ? (pivotColumnSplit ?? storedLayout) : NO_PIVOT_LAYOUT,
+    );
+    // Ignore the stored layout if it would turn a regular table into a pivot table.
+    const isStaleLayout =
+      pivotColumnSplit === undefined && isNotNull(getPivotSplit(nextLayout));
+    return isStaleLayout
+      ? getPivotLayout(query, stageIndex, NO_PIVOT_LAYOUT)
+      : nextLayout;
+  }, [query, stageIndex, canPivot, pivotColumnSplit, storedLayout]);
   const wellItems = useMemo(
     () => getWellItems(query, stageIndex, layout),
     [query, stageIndex, layout],
@@ -62,6 +66,9 @@ export function useSummaryPivotLayout({
   const pivotSplit = getPivotSplit(layout);
 
   const storeLayout = (nextLayout: ColumnNameColumnSplitSetting) => {
+    if (!isPivotMode && nextLayout.rows.length > 0) {
+      turnPivotToggleOn();
+    }
     const pivotChange = getPivotChange(pivotSplit, getPivotSplit(nextLayout));
     setStoredLayout(
       pivotChange?.type === "show" ? NO_PIVOT_LAYOUT : nextLayout,

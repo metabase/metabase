@@ -13,6 +13,6 @@ databaseChangeLog:
               - column:
                   name: fingerprint_origin
                   type: ${text.type}
-                  remarks: JSON map of where the fingerprint came from; null for fingerprints from before it was recorded
+                  remarks: JSON map of where the fingerprint came from; null when unknown, as for a fingerprint from before origins were recorded or from a metadata seed
                   constraints:
                     nullable: true

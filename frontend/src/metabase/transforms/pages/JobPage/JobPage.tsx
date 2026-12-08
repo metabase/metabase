@@ -50,8 +50,7 @@ export function JobPage() {
   });
 
   const { isLoadingDatabases, databasesError } = useTransformPermissions();
-  const { readOnly, isCheckingPermissions, onNameChange } =
-    useJobHeaderState(jobId);
+  const { readOnly, onNameChange } = useJobHeaderState(jobId);
 
   if (isPolling !== isPollingNeeded(job)) {
     setIsPolling(isPollingNeeded(job));
@@ -68,28 +67,17 @@ export function JobPage() {
   }
 
   return (
-    <JobPageBody
-      job={job}
-      readOnly={readOnly}
-      isCheckingPermissions={isCheckingPermissions}
-      onNameChange={onNameChange}
-    />
+    <JobPageBody job={job} readOnly={readOnly} onNameChange={onNameChange} />
   );
 }
 
 type JobPageBodyProps = {
   job: TransformJob;
   readOnly?: boolean;
-  isCheckingPermissions?: boolean;
   onNameChange: (name: string) => void;
 };
 
-function JobPageBody({
-  job,
-  readOnly,
-  isCheckingPermissions,
-  onNameChange,
-}: JobPageBodyProps) {
+function JobPageBody({ job, readOnly, onNameChange }: JobPageBodyProps) {
   const [updateJob] = useUpdateTransformJobMutation();
   const [jobModal, setJobModal] = useState<JobModalState>();
   const { sendErrorToast, sendSuccessToast, sendUndoToast } =
@@ -144,7 +132,6 @@ function JobPageBody({
         menu={!readOnly && <JobMoreMenu job={job} onOpenModal={setJobModal} />}
         tabs={<JobTabs jobId={job.id} />}
         readOnly={readOnly}
-        isCheckingPermissions={isCheckingPermissions}
         onNameChange={onNameChange}
         onScheduleChange={handleScheduleChange}
         onTagListChange={handleTagListChange}

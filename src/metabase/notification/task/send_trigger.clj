@@ -127,8 +127,7 @@
   (assert (task/scheduler) "Scheduler must be started before initializing SendNotification triggers")
 
   ;; Get all existing triggers and subscription IDs
-  (let [existing-triggers                  (remove #(get-in % [:data "worktree-id"])
-                                                   (:triggers (task/job-info send-notification-job-key)))
+  (let [existing-triggers                  (:triggers (task/job-info send-notification-job-key))
         existing-triggers-subscription-ids (map #(get-in % [:data "subscription-id"]) existing-triggers)
         subscription-id->subscription      (active-cron-subscription-id->subscription)
         db-subscription-ids                (keys subscription-id->subscription)

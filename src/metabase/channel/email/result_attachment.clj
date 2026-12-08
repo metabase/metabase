@@ -1,6 +1,7 @@
 (ns metabase.channel.email.result-attachment
   (:require
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [medley.core :as m]
    [metabase.channel.render.body :as body]
    [metabase.channel.render.util :as render.util]
@@ -70,15 +71,15 @@
 
 (defn- create-temp-file!
   "Separate from `create-temp-file-or-throw` primarily so that we can simulate exceptions in tests"
-  [suffix]
-  (doto (File/createTempFile "metabase_attachment" suffix)
-    .deleteOnExit))
+  [dir suffix]
+  (channel.shared/attachment-file! dir "metabase_attachment" suffix))
 
 (defn- create-temp-file-or-throw!
-  "Tries to create a temp file, will give the users a better error message if we are unable to create the temp file"
-  [suffix]
+  "Tries to create a temp file in `dir`, will give the users a better error message if we are unable to create the temp
+  file"
+  [dir suffix]
   (try
-    (create-temp-file! suffix)
+    (create-temp-file! dir suffix)
     (catch IOException e
       (let [ex-msg (tru "Unable to create temp file in `{0}` for email attachments "
                         (System/getProperty "java.io.tmpdir"))]
@@ -89,8 +90,8 @@
     {:type         :attachment
      :content-type content-type
      :file-name    (format "%s_%s.%s"
-                           (or card-name "query_result")
-                           (streaming.common/export-filename-timestamp)
+                           (str/replace (or card-name "query_result") #"[\\/:*?\"<>|]" "_")
+                           (streaming.common/portable-export-filename-timestamp)
                            (name export-type))
      :content      (-> attachment-file .toURI .toURL)
      :description  (format "More results for '%s'" card-name)}))
@@ -167,16 +168,17 @@
             (map vector indexes levels))))
 
 (defn result-attachment
-  "The result attachments of `part` for an email, gated at send time by `download-level`, the subscription creator's
-  download level for its query from [[download-levels]], and built with `providers`, the optional result of
-  [[metadata-providers]]."
-  ([part download-level]
-   (result-attachment part download-level nil))
+  "The result attachments of `part` for an email, written to files in `dir`, gated at send time by `download-level`, the
+  subscription creator's download level for its query from [[download-levels]], and built with `providers`, the
+  optional result of [[metadata-providers]]."
+  ([part download-level dir]
+   (result-attachment part download-level nil dir))
   ([{{format-rows :format_rows pivot-results :pivot_results :as card} :card
      dashcard :dashcard
      :as part}
     download-level
-    providers]
+    providers
+    dir]
    (when (instance? Throwable download-level)
      (throw download-level))
    (when (and (attachment-wanted? part)
@@ -186,17 +188,18 @@
            attach   (fn []
                       (let [result           (:result (channel.shared/maybe-realize-data-rows part))
                             ;; the dashboard-level title override (incl. the visualizer's) names the attachment, matching the card's
-                            ;; displayed title; falls back to the card's own name (see [[render.util/dashcard-title]]).
-                            filename-prefix  (render.util/dashcard-title card dashcard)]
+                            ;; displayed title; falls back to the card's own name when there is none (see [[render.util/dashcard-title]]).
+                            filename-prefix  (or (not-empty (render.util/dashcard-title card dashcard))
+                                                 (:name card))]
                         (when-not (:render/too-large? result)
                           (->>
                            [(when-let [temp-file (and (:include_csv card)
-                                                      (create-temp-file-or-throw! "csv"))]
+                                                      (create-temp-file-or-throw! dir "csv"))]
                               (with-open [os (io/output-stream temp-file)]
                                 (stream-api-results-to-export-format! os {:export-format :csv :format-rows? format-rows :pivot? pivot-results :csv-include-bom? true} result))
                               (create-result-attachment-map "csv" filename-prefix temp-file))
                             (when-let [temp-file (and (:include_xls card)
-                                                      (create-temp-file-or-throw! "xlsx"))]
+                                                      (create-temp-file-or-throw! dir "xlsx"))]
                               (with-open [os (io/output-stream temp-file)]
                                 (stream-api-results-to-export-format! os {:export-format :xlsx :format-rows? format-rows :pivot? pivot-results} result))
                               (create-result-attachment-map "xlsx" filename-prefix temp-file))]

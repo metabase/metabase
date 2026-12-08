@@ -118,9 +118,9 @@ java.lang.RuntimeException: boom
 </testcase>
 </testsuite>`;
 
-// hawk's var-less error file (mb_hawk_var_less_errors.xml, hawk PR #50): an
-// error with no test var — a fixture-init throw or namespace load/compile
-// failure. The testcase carries a `name` but deliberately NO `classname`, so it
+// hawk's file for errors with no test var (`mb_hawk_fixture_errors.<namespace>.xml`
+// or `mb_hawk_errors_outside_tests.xml`): a fixture that throws, or an error
+// outside any namespace. The testcase carries a `name` but deliberately NO `classname`, so it
 // must parse to a namespace-less (`path` undefined) failure — that's what forces
 // the granular-rerun collector into a full rerun rather than a narrow one.
 const VAR_LESS_ERROR = `<?xml version='1.0' encoding='UTF-8'?>

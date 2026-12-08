@@ -1,7 +1,8 @@
 (ns metabase.util.compress
   (:require
    [clojure.java.io :as io]
-   [clojure.string :as str])
+   [clojure.string :as str]
+   [metabase.util :as u])
   (:import
    (java.io File OutputStream)
    (org.apache.commons.compress.archivers.tar TarArchiveEntry TarArchiveInputStream TarArchiveOutputStream)
@@ -34,7 +35,7 @@
   (let [prefix (.getPath (.getParentFile src))]
     (with-open [tar (-> (io/output-stream dst)
                         (GzipCompressorOutputStream. (doto (GzipParameters.)
-                                                       (.setModificationTime (System/currentTimeMillis))))
+                                                       (.setModificationTime (u/now-epoch-ms))))
                         (TarArchiveOutputStream. 512 "UTF-8"))]
       (.setLongFileMode tar TarArchiveOutputStream/LONGFILE_POSIX)
       (.setBigNumberMode tar TarArchiveOutputStream/BIGNUMBER_POSIX)

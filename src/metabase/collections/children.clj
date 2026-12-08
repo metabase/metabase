@@ -49,19 +49,20 @@
   the root, if `collection-id` is `nil`) and its immediate children, to avoid reading the entire collection tree when it
   is not necessary.
 
-  For archived, we can either include only archived items (when archived is truthy) or exclude archived items (when
-  archived is falsey).
+  With `archived` true, this selects only archived collections and the Trash Collection (the container for archived
+  items); with `archived` false, it leaves out both; with `archived` nil, it leaves out archived collections and keeps
+  the Trash Collection.
 
-  The Trash Collection itself (the container for archived items) is *always* included.
-
-  This will select only collections where `personal_owner_id` is not `nil`.
+  If `personal-only` is true, this selects only personal collections, those whose `personal_owner_id` is not `nil`.
 
   To include library collections and their descendants, pass in `include-library?` as `true`.
   By default, library-type collections are excluded.
 
-  To select only collections of some types, pass them as the set `collection-types`. "
+  To select only collections of some types, pass them as the set `collection-types`.
+
+  To select only collections with one authority level, pass it as `authority-level`."
   [{:keys [archived exclude-other-user-collections namespaces shallow collection-id personal-only include-library?
-           collection-types]}]
+           collection-types authority-level]}]
   (cond->>
    (collections.db/collections-matching
     {:where [:and
@@ -78,6 +79,8 @@
              (when personal-only
                [:!= :personal_owner_id nil])
              (collection-types-clause collection-types)
+             (when authority-level
+               [:= :authority_level (name authority-level)])
              (when exclude-other-user-collections
                [:or [:= :personal_owner_id nil] [:= :personal_owner_id api/*current-user-id*]])
              (when-not include-library?

@@ -4,16 +4,21 @@
   DatabaseMetaData to get this information."
   (:require
    [clojure.set :as set]
+   [metabase.analytics-interface.core :as analytics]
    [metabase.driver :as driver]
    [metabase.driver.connection :as driver.conn]
    [metabase.driver.sql-jdbc.sync :as sql-jdbc.sync]
    [metabase.driver.util :as driver.u]
+   [metabase.lib.schema.metadata :as lib.schema.metadata]
    [metabase.sync.db :as sync.db]
-   [metabase.sync.interface :as i]
+   [metabase.sync.schema :as sync.schema]
    [metabase.sync.util :as sync-util]
+   [metabase.tracing.core :as tracing]
+   [metabase.util :as u]
    [metabase.util.log :as log]
    [metabase.util.malli :as mu]
    [metabase.util.malli.fn :as mu.fn]
+   [metabase.warehouse-schema.schema :as warehouse-schema.schema]
    [metabase.workspaces.table-remapping :as ws.table-remapping]))
 
 (defn table-remapper
@@ -66,30 +71,57 @@
          (log/errorf "Error while fetching metadata with '%s': %s" ~function-name (ex-message e#)))
        (throw e#))))
 
-(mu/defn db-metadata :- i/DatabaseMetadata
-  "Get basic Metadata about a `database` and its Tables. Doesn't include information about the Fields."
-  [database :- i/DatabaseInstance]
+(defn- do-catalog-read
+  "Call `thunk`, a catalog read named `read-name` on `driver`, in a tracing span `sync.catalog.<read-name>` with
+  `span-attrs`, and add it to the Prometheus metrics `metabase-sync/catalog-reads` and
+  `metabase-sync/catalog-read-ms`, whether it succeeds or throws."
+  [driver read-name span-attrs thunk]
+  (let [timer (u/start-timer)]
+    (try
+      (tracing/with-span :sync (str "sync.catalog." read-name) span-attrs
+        (thunk))
+      (finally
+        (let [labels {:driver (name driver) :read read-name}]
+          (analytics/inc! :metabase-sync/catalog-reads labels)
+          (analytics/inc! :metabase-sync/catalog-read-ms labels (u/since-ms timer)))))))
+
+(mu/defn db-metadata :- ::sync.schema/database-metadata
+  "Get basic Metadata about a `database` and its Tables. Doesn't include information about the Fields.
+
+  Not a [[do-catalog-read]]: `:tables` can be a reducible that the sync-tables step reads while it writes, so the time
+  of this call is not the time of the read."
+  [database :- ::lib.schema.metadata/database]
   (log-if-error "db-metadata"
     (let [driver (driver.u/database->driver database)]
       (driver/describe-database driver database))))
 
+(defn searches-nested-fields?
+  "Whether [[include-nested-fields-for-table]] searches a table of `database` whose columns are `fields` for nested
+  field columns. Callers that count the searches use this, so that the count and the searches agree."
+  [database fields]
+  (and (some sql-jdbc.sync/nested-field-source? fields)
+       (driver.u/supports? (driver.u/database->driver database) :nested-field-columns database)))
+
 (defn include-nested-fields-for-table
-  "`fields` with the nested field columns of `table`, read from the warehouse location that `remap-table` gives."
+  "`fields` with the nested field columns of `table`, read from the warehouse location that `remap-table` gives. When
+  no field in `fields` has a `:type/JSON` base type, or the driver does not support `:nested-field-columns`, returns
+  `fields` without querying the warehouse."
   [fields database table remap-table]
   (let [driver (driver.u/database->driver database)]
-    (do-with-effective-table
-     database remap-table table
-     (fn [{effective-schema :schema effective-name :name}]
-       (let [effective-table (assoc table :schema effective-schema :name effective-name)]
-         (cond-> fields
-           (driver.u/supports? driver :nested-field-columns database)
-           (set/union (sql-jdbc.sync/describe-nested-field-columns driver database effective-table))))))))
+    (if-not (searches-nested-fields? database fields)
+      fields
+      (do-with-effective-table
+       database remap-table table
+       (fn [{effective-schema :schema effective-name :name}]
+         (let [effective-table (assoc table :schema effective-schema :name effective-name)]
+           (set/union fields (do-catalog-read driver "nested-field-columns" {:sync/table (:name table)}
+                                              #(sql-jdbc.sync/describe-nested-field-columns driver database effective-table)))))))))
 
-(mu/defn table-fields-metadata :- [:set i/TableMetadataField]
+(mu/defn table-fields-metadata :- [:set ::sync.schema/table-metadata-field]
   "The Fields of `table`, read from the warehouse with [[driver/describe-fields]] or [[driver/describe-table]] at the
   location that `remap-table`, the [[table-remapper]] of `database`, gives."
-  [database    :- i/DatabaseInstance
-   table       :- i/TableInstance
+  [database    :- ::lib.schema.metadata/database
+   table       :- ::warehouse-schema.schema/table
    remap-table :- ifn?]
   (log-if-error "table-fields-metadata"
     (let [driver (driver.u/database->driver database)]
@@ -97,12 +129,13 @@
        database remap-table table
        (fn [{effective-schema :schema effective-name :name}]
          (let [effective-table (assoc table :schema effective-schema :name effective-name)]
-           (if (driver.u/supports? driver :describe-fields database)
-             (set (driver/describe-fields driver
-                                          database
-                                          :table-names [effective-name]
-                                          :schema-names [effective-schema]))
-             (:fields (driver/describe-table driver database effective-table)))))))))
+           (do-catalog-read driver "describe-table-fields" {:sync/table effective-name}
+                            #(if (driver.u/supports? driver :describe-fields database)
+                               (set (driver/describe-fields driver
+                                                            database
+                                                            :table-names [effective-name]
+                                                            :schema-names [effective-schema]))
+                               (:fields (driver/describe-table driver database effective-table))))))))))
 
 (def ^:private describe-table-batch-size
   "How many Tables [[describe-fields-using-describe-table]] reads from the app DB at a time."
@@ -138,7 +171,7 @@
   "Effectively a wrapper for [[metabase.driver/describe-fields]] that also validates the output against the schema.
   If the driver doesn't support [[metabase.driver/describe-fields]] it uses [[driver/describe-table]] instead.
   This will be deprecated in "
-  [database :- i/DatabaseInstance & {:as args} :- [:maybe ::driver/describe-fks.options]]
+  [database :- ::lib.schema.metadata/database & {:as args} :- [:maybe ::driver/describe-fks.options]]
   (log-if-error "fields-metadata"
     (let [driver             (driver.u/database->driver database)
           describe-fields-fn (if (driver.u/supports? driver :describe-fields database)
@@ -151,7 +184,7 @@
       (cond->> (describe-fields-fn driver database args)
         ;; This is a workaround for the fact that [[mu/defn]] can't check reducible collections yet
         (mu.fn/instrument-ns? *ns*)
-        (eduction (map #(mu.fn/validate-output {} i/FieldMetadataEntry %)))))))
+        (eduction (map #(mu.fn/validate-output {} ::sync.schema/field-metadata-entry %)))))))
 
 (defn- workspace-fk-metadata
   "[[driver/describe-fks]] on a database with table remappings. Expands `:schema-names` to include
@@ -180,7 +213,7 @@
 
   On a database with table remappings, see [[workspace-fk-metadata]]. Otherwise the driver's reducible is returned
   as is, so it streams."
-  [database     :- i/DatabaseInstance
+  [database     :- ::lib.schema.metadata/database
    & {:as args} :- [:maybe ::driver/describe-fks.options]]
   (log-if-error "fk-metadata"
     (let [driver (driver.u/database->driver database)]
@@ -190,17 +223,19 @@
                    (driver/describe-fks driver database args))
           ;; This is a workaround for the fact that [[mu/defn]] can't check reducible collections yet
           (mu.fn/instrument-ns? *ns*)
-          (eduction (map #(mu.fn/validate-output {} i/FKMetadataEntry %))))))))
+          (eduction (map #(mu.fn/validate-output {} ::sync.schema/fk-metadata-entry %))))))))
 
-(mu/defn index-metadata :- [:maybe i/TableIndexMetadata]
+(mu/defn index-metadata :- [:maybe ::sync.schema/table-index-metadata]
   "The indexes of `table`, read from the warehouse table that `remap-table`, the [[table-remapper]] of
   `database`, gives."
-  [database    :- i/DatabaseInstance
-   table       :- i/TableInstance
+  [database    :- ::lib.schema.metadata/database
+   table       :- ::warehouse-schema.schema/table
    remap-table :- ifn?]
   (log-if-error "index-metadata"
     (do-with-effective-table
      database remap-table table
      (fn [{effective-schema :schema effective-name :name}]
-       (let [effective-table (assoc table :schema effective-schema :name effective-name)]
-         (driver/describe-table-indexes (driver.u/database->driver database) database effective-table))))))
+       (let [effective-table (assoc table :schema effective-schema :name effective-name)
+             driver          (driver.u/database->driver database)]
+         (do-catalog-read driver "describe-table-indexes" {:sync/table effective-name}
+                          #(driver/describe-table-indexes driver database effective-table)))))))
