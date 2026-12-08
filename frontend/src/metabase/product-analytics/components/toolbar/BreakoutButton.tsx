@@ -95,8 +95,8 @@ export const BreakoutButton = ({
                 if (newValue !== null) {
                   onChange(newValue);
                 }
-                setIsOpened(false);
               }}
+              onClose={() => setIsOpened(false)}
             />
           )}
         </Popover.Dropdown>
@@ -123,6 +123,7 @@ type BreakoutPickerProps = {
   query: Lib.Query;
   breakout: Lib.BreakoutClause | null;
   onSelect: (column: Lib.ColumnMetadata) => void;
+  onClose: () => void;
 };
 
 /**
@@ -137,7 +138,12 @@ const isBreakoutColumn = ({ breakoutPositions = [] }: Lib.ColumnDisplayInfo) =>
  * and binning. The current breakout's column is checked, and shows its bucket
  * or binning.
  */
-const BreakoutPicker = ({ query, breakout, onSelect }: BreakoutPickerProps) => {
+const BreakoutPicker = ({
+  query,
+  breakout,
+  onSelect,
+  onClose,
+}: BreakoutPickerProps) => {
   const columnGroups = useMemo(() => {
     // Breakoutable columns don't carry the breakout's bucket or binning. Swap
     // in the breakout's own column, so the picker shows them.
@@ -164,6 +170,7 @@ const BreakoutPicker = ({ query, breakout, onSelect }: BreakoutPickerProps) => {
       withInfoIcons
       checkIsColumnSelected={isBreakoutColumn}
       onSelect={onSelect}
+      onClose={onClose}
     />
   );
 };

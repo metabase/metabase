@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
-import { renderWithProviders, screen } from "__support__/ui";
+import { renderWithProviders, screen, waitFor } from "__support__/ui";
 import { checkNotNull } from "metabase/utils/types";
 import * as Lib from "metabase-lib";
 import { SAMPLE_PROVIDER } from "metabase-lib/test-helpers";
@@ -115,6 +115,20 @@ describe("BreakoutButton", () => {
       "aria-selected",
       "false",
     );
+  });
+
+  it("closes the picker when the stored breakout's column is picked again", async () => {
+    const { onChange } = setup({ value: getJsBreakout(TABLE_QUERY, "Tax") });
+
+    await userEvent.click(screen.getByRole("button", { name: "By Tax" }));
+    await userEvent.click(await screen.findByText("Tax"));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("option", { name: /Tax/ }),
+      ).not.toBeInTheDocument(),
+    );
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("removes the breakout", async () => {
