@@ -258,7 +258,8 @@
                                 (when-let [changes (not-empty (into {} (remove (fn [[k v]] (= v (get channel k)))) (dissoc update :id)))]
                                   (assoc changes :id id)))))
                       updates)]
-    (delete-destinations-of! (into [] (comp (filter #(false? (:active %))) (map :id) (filter (comp :active id->stored))) changed))
+    (delete-destinations-of! (into [] (comp (filter #(false? (:active %))) (map :id) (filter (comp :active id->stored)))
+                                   changed))
     changed))
 
 (defn- publish-channel-updates

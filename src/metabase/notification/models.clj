@@ -892,15 +892,15 @@
   (let [handlers         (notification.db/handlers-for-channels channel-ids)
         notification-ids (when (seq handlers)
                            (into [] (comp (filter :active) (map :id))
-                                 (notification.db/notifications-by-id (into [] (comp (map :notification_id) (distinct)) handlers))))]
+                                 (notification.db/notifications-by-id
+                                  (into [] (comp (map :notification_id) (distinct)) handlers))))]
     {:handlers         handlers
      :notification-ids notification-ids
      :stopping-ids     (when (seq notification-ids)
                          (notification-ids-without-delivery notification-ids (set channel-ids)))}))
 
 (mr/def ::channel-usage
-  "How many active Notifications send to a Channel, and for how many of them it is the only destination that can
-  deliver."
+  "The counts of the active Notifications that send to a Channel."
   [:map {:closed true}
    [:notifications                           ms/IntGreaterThanOrEqualToZero]
    [:notifications_with_no_other_destination ms/IntGreaterThanOrEqualToZero]])
@@ -1329,16 +1329,23 @@
     (delete-notification-recipients! (mapv :id (notification.db/recipients-for-users user-ids))))
   nil)
 
+(mu/defn remove-notification-handlers-for-channels! :- :nil
+  "Delete the NotificationHandlers that send to the Channels with `channel-ids`, in one transaction, and deactivate
+  each Notification left with no handler that can deliver, publishing its update event."
+  [channel-ids :- [:sequential ms/PositiveInt]]
+  (t2/with-transaction [_conn]
+    ;; which Notifications stop is read before the delete, while their handlers still exist
+    (let [{:keys [handlers stopping-ids]} (channel-removal channel-ids)]
+      (when (seq handlers)
+        (notification.db/delete-handlers! (mapv :id handlers)))
+      ;; deactivating a Notification removes its trigger, so it no longer runs its query
+      (when (seq stopping-ids)
+        (update-notifications! (mapv #(hash-map :id % :active false) stopping-ids)))))
+  nil)
+
 (defmethod models.channel/delete-for-channels! :model/NotificationHandler
   [_model channel-ids _opts]
-  ;; which Notifications stop is read before the delete, while their handlers still exist
-  (let [{:keys [handlers stopping-ids]} (channel-removal channel-ids)]
-    (when (seq handlers)
-      (notification.db/delete-handlers! (mapv :id handlers)))
-    ;; a Notification left with nothing to deliver to is deactivated, which removes its trigger, so it no longer runs
-    ;; its query
-    (when (seq stopping-ids)
-      (update-notifications! (mapv #(hash-map :id % :active false) stopping-ids)))))
+  (remove-notification-handlers-for-channels! channel-ids))
 
 (defn unsubscribe-user!
   "Unsubscribe a user from a notification by deleting its NotificationRecipients, as [[delete-notification-recipients!]]

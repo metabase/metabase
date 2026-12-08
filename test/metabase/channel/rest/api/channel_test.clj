@@ -118,8 +118,8 @@
                    :model/Channel      {other :id}    (assoc default-test-channel :name (mt/random-name))
                    :model/Pulse        {pulse :id}    {:name "Sends to the channel"}
                    :model/Pulse        {archived :id} {:name "Archived" :archived true}
-                   :model/PulseChannel _              {:pulse_id pulse :channel_id chn :channel_type "http" :enabled true}
-                   :model/PulseChannel _              {:pulse_id archived :channel_id chn :channel_type "http" :enabled true}]
+                   :model/PulseChannel _              {:pulse_id pulse :channel_id chn :channel_type "http"}
+                   :model/PulseChannel _              {:pulse_id archived :channel_id chn :channel_type "http"}]
       (let [handler (fn [channel-id] {:channel_type notification.tu/test-channel-type :channel_id channel-id})
             create! (fn [handlers & {:keys [active] :or {active true}}]
                       (models.notification/create-notifications!
@@ -129,8 +129,8 @@
         (create! [(handler chn)])
         (create! [(handler chn) (handler other)])
         (create! [(handler chn)] :active false)
-        (testing (str "counts the active notifications that send to the channel, those that it is the only destination of, "
-                      "and the unarchived dashboard subscriptions that send to it")
+        (testing (str "counts the active notifications that send to the channel, those that it is the only "
+                      "destination of, and the unarchived dashboard subscriptions that send to it")
           (is (= {:notifications 2 :notifications_with_no_other_destination 1 :dashboard_subscriptions 1}
                  (usage :crowberto 200 chn)))
           (is (= {:notifications 1 :notifications_with_no_other_destination 0 :dashboard_subscriptions 0}

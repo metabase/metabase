@@ -386,10 +386,11 @@
   [handler-ids :- [:sequential {:min 1} ms/PositiveInt]]
   (mdb/sum-batched mdb/delete-partition-size
                    (fn [chunk]
-                     ;; the recipients go with their handler through ON DELETE CASCADE, which the change log does not see
-                     (change-log/log-rows! :model/NotificationRecipient :delete :notification_handler_id [:in (vec chunk)])
-                     (change-log/log-rows! :model/NotificationHandler :delete :id [:in (vec chunk)])
-                     (t2/delete! :model/NotificationHandler :id [:in (vec chunk)]))
+                     (let [ids [:in (vec chunk)]]
+                       ;; the recipients go with their handler through ON DELETE CASCADE, which the change log misses
+                       (change-log/log-rows! :model/NotificationRecipient :delete :notification_handler_id ids)
+                       (change-log/log-rows! :model/NotificationHandler :delete :id ids)
+                       (t2/delete! :model/NotificationHandler :id ids)))
                    handler-ids))
 
 (mu/defn delete-recipients!

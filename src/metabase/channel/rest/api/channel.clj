@@ -103,10 +103,10 @@
   (models.channel/update-channels! [(assoc body :id id)])
   (channel.db/channel id))
 
-(api.macros/defendpoint :get "/:id/usage-info" :- [:map {:closed true}
-                                                   [:notifications                           ms/IntGreaterThanOrEqualToZero]
-                                                   [:notifications_with_no_other_destination ms/IntGreaterThanOrEqualToZero]
-                                                   [:dashboard_subscriptions                 ms/IntGreaterThanOrEqualToZero]]
+(api.macros/defendpoint :get "/:id/usage-info" :- [:merge
+                                                   ::models.notification/channel-usage
+                                                   [:map {:closed true}
+                                                    [:dashboard_subscriptions ms/IntGreaterThanOrEqualToZero]]]
   "What sends to the channel with `id`: the number of active alerts, the number of those for which it is the only
   destination, and the number of unarchived dashboard subscriptions. Returns a 400 outside the default remote sync
   worktree, where the channel cannot be changed."

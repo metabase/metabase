@@ -75,9 +75,12 @@
   (mt/with-temp-scheduler!
     (task/init! ::task.notification/SendNotifications)
     (notification.tu/with-notification-cleanup!
-      (mt/with-temp [:model/Channel {chn :id}   (assoc notification.tu/default-can-connect-channel :name (mt/random-name))
-                     :model/Channel {other :id} (assoc notification.tu/default-can-connect-channel :name (mt/random-name))
-                     :model/Channel {dead :id}  (assoc notification.tu/default-can-connect-channel :name (mt/random-name) :active false)]
+      (mt/with-temp [:model/Channel {chn :id}   (assoc notification.tu/default-can-connect-channel
+                                                       :name (mt/random-name))
+                     :model/Channel {other :id} (assoc notification.tu/default-can-connect-channel
+                                                       :name (mt/random-name))
+                     :model/Channel {dead :id}  (assoc notification.tu/default-can-connect-channel
+                                                       :name (mt/random-name) :active false)]
         (let [handler      (fn [channel-id] {:channel_type notification.tu/test-channel-type :channel_id channel-id})
               email        {:channel_type :channel/email
                             :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}
@@ -93,8 +96,10 @@
               with-other   (create! [(handler chn) (handler other)])
               with-dead    (create! [(handler chn) (handler dead)])
               inactive     (create! [(handler chn)] :active false)
-              state        (fn [id] {:active   (t2/select-one-fn :active :model/Notification :id id)
-                                     :channels (set (t2/select-fn-vec :channel_id :model/NotificationHandler :notification_id id))})]
+              state        (fn [id]
+                             {:active   (t2/select-one-fn :active :model/Notification :id id)
+                              :channels (set (t2/select-fn-vec :channel_id :model/NotificationHandler
+                                                               :notification_id id))})]
           (testing "an update that keeps the channel active changes no notification"
             (models.channel/update-channels! [{:id chn :name (mt/random-name)}])
             (is (= {:active true :channels #{chn}} (state only-channel)))
@@ -371,9 +376,8 @@
                 email       {:channel_type :channel/email
                              :recipients   [{:type :notification-recipient/user :user_id (mt/user->id :crowberto)}]}
                 deactivate! (fn [n]
-                              (let [ids (mapv :id (models.channel/create-channels!
-                                                   (vec (repeatedly n #(assoc notification.tu/default-can-connect-channel
-                                                                              :name (mt/random-name))))))]
+                              (let [channel #(assoc notification.tu/default-can-connect-channel :name (mt/random-name))
+                                    ids     (mapv :id (models.channel/create-channels! (vec (repeatedly n channel))))]
                                 (swap! created into ids)
                                 (models.notification/create-notifications!
                                  (vec (mapcat (fn [id]
