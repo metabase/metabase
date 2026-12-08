@@ -96,6 +96,10 @@ jobs:
             --force-run="${FORCE_RUN}"
             --pr-labels="${{ join(github.event.pull_request.labels.*.name, ',') }}"
           )
+          # Set only by a test.profile-backend.yml dispatch; empty on every other run.
+          if [ -n "${ONLY_DRIVER}" ]; then
+            MAGE_ARGS+=(--only-driver="${ONLY_DRIVER}")
+          fi
           echo "Running:"
           echo "./bin/mage -driver-decisions ${MAGE_ARGS[*]}"
           echo ""
@@ -109,6 +113,7 @@ jobs:
         env:
           BASE_REF: ${{ needs.gate.outputs.diff-base || github.event.pull_request.base.ref || github.ref_name }}
           FORCE_RUN: ${{ needs.gate.outputs.force-run == 'true' }}
+          ONLY_DRIVER: ${{ github.event.inputs.driver }}
         shell: bash
 
   be-tests-athena-ee:
