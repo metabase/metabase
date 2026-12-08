@@ -23,7 +23,7 @@ import {
 } from "./columns";
 import { buildFilterClause, findOperator, getOperators } from "./operators";
 import { toFilterClause } from "./query-to-stages";
-import { renderValuePicker } from "./value-pickers";
+import { renderValuePicker } from "./value-pickers/value-pickers";
 
 const toFilter = (
   query: Lib.Query,

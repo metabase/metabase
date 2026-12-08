@@ -1,45 +1,18 @@
-import { match } from "ts-pattern";
 import { t } from "ttag";
 
 import { useGetFieldValuesQuery } from "metabase/api";
 import type { ValuePickerProps } from "metabase/filter-bar";
 import { getFieldOptions } from "metabase/querying/common/utils";
 import { Center, Loader, Text } from "metabase/ui";
-import * as Lib from "metabase-lib";
 import type { FieldId } from "metabase-types/api";
 
-import { canListFieldValues } from "../FilterPicker/FilterValuePicker/utils";
-
 import { CheckboxValueList } from "./CheckboxValueList";
-
-type ValuePickerType = { type: "field-values-list"; fieldId: FieldId };
-
-const LIST_OPERATORS = ["=", "!="];
-
-const getValuePickerType = (
-  query: Lib.Query,
-  { column: { value: column }, operator }: ValuePickerProps["parts"],
-): ValuePickerType | null => {
-  const isListColumn =
-    Lib.isColumnMetadata(column) &&
-    !Lib.isBoolean(column) &&
-    !Lib.isTemporal(column);
-  if (!isListColumn || !LIST_OPERATORS.includes(operator.operator)) {
-    return null;
-  }
-  const fieldInfo = Lib.fieldSearchInfo(query, column);
-  const { fieldId } = fieldInfo;
-  if (fieldId == null || !canListFieldValues(fieldInfo)) {
-    return null;
-  }
-  return { type: "field-values-list", fieldId };
-};
 
 type FieldValuesListProps = ValuePickerProps & {
   fieldId: FieldId;
 };
 
-const FieldValuesList = ({
+export const FieldValuesList = ({
   fieldId,
   parts,
   query,
@@ -77,11 +50,3 @@ const FieldValuesList = ({
     />
   );
 };
-
-export const renderValuePicker = (query: Lib.Query, props: ValuePickerProps) =>
-  match(getValuePickerType(query, props.parts))
-    .with({ type: "field-values-list" }, ({ fieldId }) => (
-      <FieldValuesList {...props} fieldId={fieldId} />
-    ))
-    .with(null, () => null)
-    .exhaustive();
