@@ -261,7 +261,8 @@
   "Adapt a canonical Anthropic Messages request body for `InvokeModelWithResponseStream`: the model goes in the URL
   and the API version in the body, and there is no `stream` flag.
 
-  The top-level `cache_control` moves to the last message, as in [[->mantle-anthropic-body]]."
+  The top-level `cache_control` moves onto a block of the last message (see
+  [[claude/move-cache-control-to-last-block]])."
   [body]
   (-> body
       claude/move-cache-control-to-last-block
@@ -423,8 +424,8 @@
 (defn ->mantle-anthropic-body
   "Adapt a canonical Anthropic Messages request body for the mantle endpoint.
 
-  The top-level `cache_control`, which caches the message history, moves to the last message (see
-  [[claude/move-cache-control-to-last-block]]). Content-block-level markers are left alone."
+  The top-level `cache_control`, which caches the message history, moves onto a block of the last
+  message (see [[claude/move-cache-control-to-last-block]])."
   [body]
   ;; Not every Claude model on Bedrock accepts the top-level key. Anthropic says that `bedrock-runtime` returns a 400
   ;; for it (https://platform.claude.com/docs/en/build-with-claude/prompt-caching). AWS lists the Claude models that

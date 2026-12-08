@@ -401,7 +401,7 @@
                                                    {:type :tool-output :id "call-1"
                                                     :result {:output "12:00"}}]})
               last-block (last (:content (last (:messages body))))]
-          (is (not (contains? body :cache_control)))
+          (is (=? {:cache_control (symbol "nil #_\"key is not present.\"")} body))
           (is (= "tool_result" (:type last-block)))
           (is (= {:type "ephemeral"} (:cache_control last-block)))
           (testing "no other message block has a marker"
@@ -412,7 +412,7 @@
         (let [body (captured-body! {:model  model
                                     :system "be brief"
                                     :schema {:type "object"}})]
-          (is (not (contains? body :cache_control)))
+          (is (=? {:cache_control (symbol "nil #_\"key is not present.\"")} body))
           (is (= {:type "ephemeral"} (:cache_control (last (:content (last (:messages body)))))))
           (is (= 2 (cache-marker-count body))))))))
 

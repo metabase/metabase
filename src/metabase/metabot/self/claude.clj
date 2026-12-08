@@ -293,9 +293,9 @@
 
 (defn- cacheable-block?
   "Whether a content `block` can carry a `cache_control` marker: thinking blocks and blank text blocks cannot."
-  [{:keys [type text]}]
-  (not (or (#{"thinking" "redacted_thinking"} type)
-           (and (= "text" type) (str/blank? text)))))
+  [{block-type :type, :keys [text]}]
+  (not (or (#{"thinking" "redacted_thinking"} block-type)
+           (and (= "text" block-type) (str/blank? text)))))
 
 (defn- last-cacheable-index
   "The index of the last block in `blocks` that can carry a `cache_control` marker, or nil."
@@ -313,13 +313,13 @@
 
   This is the block-level form of the top-level key, for an endpoint that rejects the key. Thinking blocks and blank
   text blocks cannot carry a marker, so it uses the nearest earlier block that can carry one, inside the last message
-  only. When there is none, no block gets a marker. A string `content` that gets the marker becomes a text block. A
-  body without the top-level key is returned unchanged."
-  [{:keys [cache_control messages] :as body}]
+  only. When there is none, no block gets a marker. A marker already on the chosen block is replaced. A string
+  `content` that gets the marker becomes a text block. A body without the top-level key is returned unchanged."
+  [{cache-control :cache_control, :keys [messages] :as body}]
   ;; Anthropic's automatic caching puts the marker on "the last cacheable block", and "silently walks backward to
   ;; find the nearest eligible block" (https://platform.claude.com/docs/en/build-with-claude/prompt-caching).
   (let [body (dissoc body :cache_control)]
-    (if-not cache_control
+    (if-not cache-control
       body
       ;; `vec` makes list `messages` and list `content` indexable for `assoc-in`.
       (let [messages    (vec messages)
@@ -328,7 +328,7 @@
             block-idx   (last-cacheable-index blocks)]
         (cond-> body
           block-idx (assoc :messages (assoc-in messages [message-idx :content]
-                                               (assoc-in blocks [block-idx :cache_control] cache_control))))))))
+                                               (assoc-in blocks [block-idx :cache_control] cache-control))))))))
 
 (def ^:private system-cache-breakpoint-sentinel
   "Literal marker placed in selmer templates to indicate where the static cacheable
