@@ -37,31 +37,33 @@
          (contains? permission-exclusions (-> result :details :excluded-by)))
     (assoc :type :not-permitted)))
 
-(defn- in-results?
-  "Run the actual ranked search and check whether `(expected-model, expected-id)` is in the returned page."
-  [search-ctx expected-model expected-id]
-  (->> (:data (search.impl/search search-ctx))
-       (some (fn [row] (and (= expected-model (:model row)) (= expected-id (:id row)))))
-       boolean))
+(defn- contains-result?
+  [rows expected-model expected-id]
+  (boolean (some (fn [row] (and (= expected-model (:model row)) (= expected-id (:id row)))) rows)))
 
 (defn- terminal-result
-  "Check the returned page for a candidate or a possible fallback match.
+  "Check the returned page for a candidate.
   Only an engine `:candidate` gets `:would-be-candidate? true`."
   [search-ctx expected-model expected-id {:keys [type details]}]
   (let [candidate? (= :candidate type)
         details    (cond-> details candidate? (assoc :would-be-candidate? true))]
-    (cond
-      (in-results? search-ctx expected-model expected-id)
+    (if (contains-result? (:data (search.impl/search search-ctx)) expected-model expected-id)
       {:type :matched, :details details}
-
-      (= :needs-fallback-check type)
-      {:type :not-matching, :details details}
-
-      :else
       {:type    :ranked-out
        :details (assoc details :note (if candidate?
                                        "passes all stages; ranked below the result/distance limit"
                                        "Absent from the page after vector floor selection and ranking."))})))
+
+(defn- fallback-result
+  "Check whether fallback put the row on the requested page or elsewhere in the ranked results."
+  [search-ctx expected-model expected-id details]
+  (let [ranked (search.impl/ranked-results search-ctx)
+        page   (search.impl/paginate-results search-ctx ranked)]
+    {:type (cond
+             (contains-result? page expected-model expected-id)   :matched
+             (contains-result? ranked expected-model expected-id) :ranked-out
+             :else                                                :not-matching)
+     :details details}))
 
 (mu/defn diagnose :- DiagnosisResult
   "Explain why `expected-model`/`expected-id` does not appear in the results of the search described by `search-ctx`.
@@ -90,7 +92,8 @@
         result         (or (not-searchable-result expected-model expected-id)
                            (let [r (split-not-permitted
                                     (search.engine/diagnose search-ctx expected-model expected-id))]
-                             (if (#{:candidate :needs-ranked-search :needs-fallback-check} (:type r))
-                               (terminal-result search-ctx expected-model expected-id r)
+                             (case (:type r)
+                               (:candidate :needs-ranked-search) (terminal-result search-ctx expected-model expected-id r)
+                               :needs-fallback-check (fallback-result search-ctx expected-model expected-id (:details r))
                                r)))]
     (update result :details merge engine-details)))

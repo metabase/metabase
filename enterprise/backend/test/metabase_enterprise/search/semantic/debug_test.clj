@@ -132,12 +132,14 @@
                   :archived false, :collection_id collection_id
                   :legacy_input {:model "card", :id id, :name name, :collection_id collection_id}}))
               (let [params   [:q "plann" :search_engine "semantic" :models ["card"] :vector_selection "cutoff"]
-                    diagnose (fn [context]
+                    diagnose (fn [context & page]
                                (apply mt/user-http-request :crowberto :get 200 "search/debug"
-                                      :expected_result_id id :expected_result_type "card" :context context params))]
+                                      :expected_result_id id :expected_result_type "card" :context context
+                                      (concat params page)))]
                 (is (some #(= id (:id %)) (:data (apply mt/user-http-request :crowberto :get 200 "search"
                                                         :context "api" params))))
                 (is (=? {:type "matched", :details {:distance #(> % 0.7)}} (diagnose "api")))
+                (is (=? {:type "ranked-out"} (diagnose "api" :limit 1 :offset 2)))
                 (is (=? {:type "not-matching"} (diagnose "metabot")))))))))))
 
 (deftest ^:synchronized nested-collection-debug-test
